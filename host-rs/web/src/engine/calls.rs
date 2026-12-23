@@ -225,16 +225,27 @@ impl Calls {
         drop(self.place.lock().await);
     }
 
-    /// Asks a question of this server's own, at the cost of the request.
-    async fn own(&self, question: &Question) -> Result<Value, NoAnswer> {
-        let asked = async { self.client.ask(question, &mut |_| ()).await };
-        let said = tokio::select! {
+    /// Does `work` in one turn of the model, which may ask it several questions with `asked`. None: the
+    /// request is over.
+    pub async fn holding<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::select! {
             biased;
-            () = self.closed() => return Err(NoAnswer::Stopped),
-            said = self.within(asked) => said.map_err(|_| NoAnswer::Failed)?,
-        };
+            () = self.closed() => None,
+            done = self.within(work) => Some(done),
+        }
+    }
+
+    /// The answer to a question of this server's own, at the cost of the request.
+    pub async fn asked(&self, question: &Question) -> Result<Value, Failed> {
+        let said = self.client.ask(question, &mut |_| ()).await?;
         let _ = self.told.send(Told::Spent(Spent::read(&said["usage"])));
         Ok(said)
+    }
+
+    /// Asks a question of this server's own, at the cost of the request.
+    async fn own(&self, question: &Question) -> Result<Value, NoAnswer> {
+        let said = self.holding(self.asked(question)).await;
+        said.ok_or(NoAnswer::Stopped)?.map_err(|_| NoAnswer::Failed)
     }
 
     /// Whether the reply to `words` leaves nothing of a requested site to do. This can keep a site
@@ -286,7 +297,7 @@ impl Asks for Calls {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use anyhow::Context as _;
     use tokio::{
         sync::{
@@ -302,7 +313,7 @@ mod tests {
     };
 
     /// The line of all requests, with a turn for one.
-    struct Line {
+    pub struct Line {
         free: Semaphore,
         /// Whether this request wants a turn, and whether it has one.
         is_in: Mutex<(bool, bool)>,
@@ -350,7 +361,7 @@ mod tests {
         Does::Says(200, said.to_string())
     }
 
-    async fn calls(
+    pub async fn calls(
         does: impl IntoIterator<Item = Does>,
         free: usize,
     ) -> (Arc<Calls>, UnboundedReceiver<Told>, Stand, Arc<Line>) {

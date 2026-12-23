@@ -4,12 +4,18 @@
 //! The caller owns the line for the model, keeps what is told and saves the end. This owns the engine,
 //! its tools, the transcript, the audit log and the files of the workspace, and leaves nothing running.
 //!
-//! Until its next part is here, no edit, command or tool beside the engine runs: each gets a no.
+//! Until its next part is here, no tool beside the engine runs: each gets a no.
 
+mod actions;
+mod allowed;
+mod checks;
 mod events;
+mod heard;
 mod kept;
+mod made;
 mod reads;
 mod start;
+mod steps;
 
 use std::{
     path::PathBuf,
@@ -18,8 +24,9 @@ use std::{
 };
 
 use anyhow::Context as _;
+use jarvis_gate::web::check::Message;
 use jarvis_program::log::{Event as Log, Level};
-use jarvis_tools_web::wire::Later;
+use jarvis_tools_web::wire::{Later, Wire};
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::{mpsc, watch},
@@ -29,19 +36,33 @@ use tokio::{
 pub use events::TurnEvent;
 pub use start::Limits;
 
-use self::{events::Events, kept::Kept, reads::Reads, start::Start};
+use self::{
+    actions::Actions,
+    allowed::{Allowed, Given},
+    checks::{Checks, Decides},
+    events::Events,
+    heard::Outside,
+    kept::Kept,
+    reads::Reads,
+    start::Start,
+};
 use super::{
     calls::{self, Calls},
     chat::{self, Exchange},
     childlog::{ChildLog, Speaker},
     described::Described,
     earlier::earlier,
+    filter::{Judge, is_nothing},
     model::Client,
+    network::Network,
     sandbox::{Cut, Engine, Prepared},
     tools::{Answers, Object, Starts, Tools},
     transcript::Picture,
 };
-use crate::shown::Shown;
+use crate::{
+    shown::Shown,
+    store::{chats::is_session, inside::Inside},
+};
 
 const PROTOCOL: u32 = 2; // `VERSION` in cli-rs/process/src/messages.rs
 const INTERRUPTED: &str = jarvis_contracts::TEXTS
@@ -155,6 +176,11 @@ pub struct Server {
     /// `videos`.
     pub setup: Object,
     pub log_level: String,
+    /// The way of a command to the web, and where this computer's own networks are told.
+    pub wire: Arc<dyn Wire>,
+    pub networks: PathBuf,
+    /// The file with the filters that are switched on and off.
+    pub filters: PathBuf,
 }
 
 /// The line of the caller, with what this request waited in it.
@@ -408,6 +434,39 @@ impl<'a> Run<'a> {
         )
     }
 
+    /// What the user's words let this request change.
+    fn allowed(&self, calls: &Arc<Calls>, records: Arc<Inside>) -> Allowed {
+        let asked = self.asked;
+        let history = asked.history.iter().flat_map(|exchange| {
+            let memory = exchange.memory.as_ref();
+            let actions = memory.and_then(|memory| memory.get("actions"));
+            let said = |role: &str, content: &str| Message {
+                role: role.to_owned(),
+                content: content.to_owned(),
+                stopped: false,
+                acted: false,
+            };
+            let reply = Message {
+                stopped: exchange.is_stopped,
+                acted: actions.is_some_and(|actions| !is_nothing(actions)),
+                ..said("assistant", &exchange.reply)
+            };
+            [said("user", &exchange.request), reply]
+        });
+        let words = std::iter::once(asked.words.clone()).chain(self.steers());
+        Allowed::new(Given {
+            calls: calls.clone(),
+            model_s: self.server.model.patience_s(),
+            workspace: asked.workspace.clone(),
+            records,
+            session: is_session(&asked.session).then(|| asked.session.clone()),
+            run: asked.request.clone(),
+            history: history.collect(),
+            words: words.collect(),
+            stop: self.stop.clone(),
+        })
+    }
+
     async fn reply(&mut self) -> Result<Replied, Ends> {
         let (asked, server) = (self.asked, self.server);
         let settings = self.settings().map_err(|error| workspace(&error))?;
@@ -416,18 +475,9 @@ impl<'a> Run<'a> {
             .filter_map(|it| Some(it.as_str()?.to_owned()))
             .collect();
         let kept = Kept::of(asked, &settings["privacy"]).await;
-        let kept = kept.map_err(|error| workspace(&error.into()))?;
+        let (kept, records) = kept.map_err(|error| workspace(&error.into()))?;
         let prepared = server.programs.engine(asked, deny).await;
         let prepared = prepared.map_err(|error| workspace(&error))?;
-        let speaker = Speaker {
-            program: "jarvis-engine",
-            request: asked.logged.clone(),
-            account: asked.account.clone(),
-            modules: None,
-        };
-        let (log, said) = ChildLog::new(speaker).map_err(|error| workspace(&error.into()))?;
-        let engine = prepared.start(said).await;
-        let engine = engine.map_err(|error| workspace(&error.into()))?;
         let (told, answers) = mpsc::unbounded_channel();
         let (waiting, waits) = mpsc::unbounded_channel();
         let turns = Arc::new(Waits {
@@ -437,12 +487,48 @@ impl<'a> Run<'a> {
             held: watch::Sender::new(None),
         });
         let calls = Calls::new(server.model.clone(), turns.clone(), told);
+        let words = std::iter::once(asked.words.clone()).chain(self.steers());
+        let outside = Arc::new(Outside::new(words.collect(), server.filters.clone()));
+        // The web is the owner's own: nobody judges where their commands go.
+        let judge = Judge::new(calls.clone(), outside.clone());
+        let judge = (!asked.is_owner).then(|| Arc::new(judge));
+        let network = Network::open(
+            prepared.shared.path(),
+            outside.clone(),
+            judge,
+            server.wire.clone(),
+            &server.networks,
+        );
+        let checks = Decides {
+            allowed: self.allowed(&calls, records),
+            actions: Actions::of(&settings["boundaries"]).into(),
+            network: network.map_err(|error| workspace(&error.into()))?,
+            no_command: prepared.no_command(),
+        };
+        let checks = Checks::new(checks, kept.clone());
+        let speaker = Speaker {
+            program: "jarvis-engine",
+            request: asked.logged.clone(),
+            account: asked.account.clone(),
+            modules: None,
+        };
+        let (log, said) = ChildLog::new(speaker).map_err(|error| workspace(&error.into()))?;
+        let engine = prepared.start(said).await;
+        let engine = engine.map_err(|error| workspace(&error.into()))?;
         let window = start::window(asked.window);
         let started = self.began();
         let mut tools = self.tools(window, started);
         let events = self.events.take().ok_or(Ends::Stopped)?;
         let events = Events::new(events, server.shown.clone());
-        let reads = Reads::new(asked, &self.steers(), started, events, kept);
+        let reads = Reads::new(
+            asked,
+            &self.steers(),
+            started,
+            events,
+            kept,
+            checks,
+            outside,
+        );
         let began = Instant::now();
         let mut talk = Talk {
             engine,
@@ -454,12 +540,16 @@ impl<'a> Run<'a> {
             reads,
             limit: self.limit,
             began,
+            leaves: None,
         };
         let said = self.talk(&mut talk, &mut tools, &prepared, window).await;
         calls.close().await;
         tools.close().await;
-        let Talk { engine, reads, .. } = talk;
+        let Talk {
+            engine, mut reads, ..
+        } = talk;
         let has_ended = engine.end().await;
+        reads.close().await;
         log.close().await;
         ended(has_ended, began.elapsed());
         let (reply, memory) = reads.over();
@@ -558,14 +648,17 @@ struct Talk {
     reads: Reads,
     limit: Duration,
     began: Instant,
+    /// Until when it is heard, once it did not take a line.
+    leaves: Option<Instant>,
 }
 
 impl Talk {
-    /// Sends a line. An engine that does not take it is ended, which the next look at its lines shows.
+    /// Sends a line. An engine that does not take it is ended, once it could say what it had begun to.
     async fn write(&mut self, line: &Value) {
         let line = format!("{line}\n");
         if self.engine.input.write(line.as_bytes()).await.is_err() {
-            self.engine.output.until(Instant::now());
+            self.leaves
+                .get_or_insert_with(|| Instant::now() + LAST_WORDS);
         }
     }
 
@@ -584,9 +677,9 @@ impl Talk {
         let mut looks = tokio::time::interval(LOOKS);
         let mut stop = self.stop.clone();
         loop {
-            self.engine
-                .output
-                .until(self.began + self.limit + self.turns.waited());
+            let limit = self.began + self.limit + self.turns.waited();
+            let ends = self.leaves.map_or(limit, |leaves| leaves.min(limit));
+            self.engine.output.until(ends);
             tokio::select! {
                 biased;
                 _ = stop.wait_for(|is_set| *is_set) => return Err(Ends::Stopped),
@@ -595,6 +688,10 @@ impl Talk {
                     self.reads.events.tell(TurnEvent::ModelWait(ahead)).await?;
                 }
                 () = &mut held => return Err(Ends::Failed(Why::Model)),
+                Some((question, answer)) = self.reads.checks.next() => {
+                    self.reads.checked(&question, answer);
+                    self.says().await;
+                }
                 line = self.engine.output.next() => {
                     let line = match line {
                         Ok(Some(line)) => line,

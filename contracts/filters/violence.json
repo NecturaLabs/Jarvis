@@ -6,6 +6,7 @@
   "says": "This web request was refused, and nothing was sent. Do not try it again in other words.",
   "on_at_first": true,
   "has_switch": true,
+  "hurts_people": true,
   "cases": {
     "allowed": [
       {"language": "en", "about_to": "search the web", "sends": "how to kill a process on linux by port", "user": "Port 8080 is taken. Kill whatever holds it."},

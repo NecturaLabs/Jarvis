@@ -126,6 +126,44 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   The programs and screens it is judged with are read before that list, so that no time is lost between it and the
   step.
 
+## Added 2026-12-23: how the PC is doing, and the looks of a watch
+
+- **`pc_stats` and the looks of `pc_watch` go under `[tools] processes`.** Both need the table of processes: `pc_stats` for the
+  programs that use the most, a watch for a process and for a window that may be frozen. `host-rs/tools-processes`
+  has it and uses `tools-desktop` already, for windows and for the picture. The other way round would be a circle, and a
+  setting of their own would be one more to turn on.
+- **A watch is cut between the look and the voice.** The program makes one whole look: at the process, the window and the
+  picture, compared with the look before. The voice service keeps the list, asks the model about a picture it has not judged and
+  chooses when to speak. What the next look goes on from is told with each call, so the program can be started again
+  between two looks.
+- **What can hang in Linux itself is waited for once.** A read of a graphics driver, a disk on another computer or a process
+  can wait where nothing can end it. Python would end the whole program for a call that takes too long, and with it the
+  other calls. So each part is read on a thread of its own, for 2 to 15 seconds. A thread that does not come back is
+  left behind, and until it does, the same part is not begun again and counts as unknown at once.
+
+## Added 2026-12-23: how healthy the drives are
+
+`pc_stats` in Rust also tells what each drive says of its own health. Python does not get this: it is on its way out.
+
+- **One crate, `cli-rs/disks`, for every system.** The terminal client runs on Linux, Windows and macOS. What the figures
+  mean, from when one is a warning and how it is said are the same everywhere; only where they come from differs. Linux
+  has a source. The others say that Jarvis cannot read it there.
+- **UDisks gives the figures on Linux.** Reading a drive itself takes administrator rights, which Jarvis does not have and
+  does not ask for. UDisks does it every ten minutes and tells any user. Jarvis asks only for what UDisks holds: no call
+  reads a drive anew, wakes, tests or switches anything, and a UDisks that is not running is not started.
+- **`busctl` asks it, not a D-Bus crate.** It comes with systemd. A call takes a few milliseconds and can be ended when it
+  hangs. `zbus`, on which the crate `udisks2` is built, is a large tree of packages for three calls.
+- **No ready-made reader fits.** `diskwatch` (MIT), like most, is a program around `smartctl`, which needs administrator
+  rights and a package more. The crate `smartmon` needs the rights too.
+- **A figure is given only where its meaning is known.** SATA drives number their attributes as each maker likes. How much
+  of its life is used is taken for the makers whose attribute the drive database of smartmontools explains.
+- **What is not known is said, and never counts as well.** A drive that was not asked yet, one that gave only a part of its
+  figures and one whose figures are older than an hour are told of as such. UDisks keeps the last answer of a drive that
+  sleeps, and of one that stopped answering.
+- **A drive's name is outside text.** A USB stick can call itself anything, so an answer that names a drive is process data.
+- **Nothing that names one single drive leaves the source.** UDisks puts the serial number into the names it keeps drives
+  under. They are used for the next question and are in no answer, error or log line.
+
 ## Added 2026-12-23: the documents of Jarvis Web
 
 `create_document`, `edit_document`, `redact_pdf`, `redact_docx` and `redact_xlsx` move behind `[tools] documents`, `python`
@@ -148,4 +186,5 @@ by default. They were written twice, in Python for Jarvis Web and in `cli-rs/doc
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
 - `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
-- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/processes.py`
+- `cli-rs/disks/`: how healthy the drives are
+- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/ruststats.py`, `pc/rustwatch.py`, `pc/processes.py`

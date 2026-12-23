@@ -47,6 +47,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
                 "reader": {"command": [], "environment": {}, "first": null},
             },
             "spotify": null, "spotify_in_python": false,
+            "profile": {"audio": {}, "usual": "", "shown": "", "wait_s": 1.0}, "diagnostics": {"search": ""},
         },
     });
     python.write_all(hello.to_string().as_bytes()).unwrap();
@@ -88,6 +89,7 @@ async fn all_of_it(api: &Arc<Api>, path: &str, profile: &'static str) -> Option<
         is_framed: false,
         head: 0,
         length: None,
+        kind: String::new(),
         upgrade: None,
         abilities: Default::default(),
     };

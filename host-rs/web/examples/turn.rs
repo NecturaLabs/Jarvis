@@ -17,12 +17,16 @@ mod door;
 mod engine;
 #[path = "../src/files.rs"]
 mod files;
+#[path = "../src/hardware.rs"]
+mod hardware;
 #[path = "../src/head.rs"]
 mod head;
 #[path = "../src/link.rs"]
 mod link;
 #[path = "../src/pages/mod.rs"]
 mod pages;
+#[path = "../src/pictures.rs"]
+mod pictures;
 #[path = "../src/plain.rs"]
 mod plain;
 #[path = "../src/query.rs"]
@@ -53,7 +57,8 @@ mod workspace;
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io::{BufRead as _, Write as _},
+    io::{self, BufRead as _, Write as _},
+    net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -69,7 +74,7 @@ use engine::{
     turn::{Limits, Programs, Server, TurnAsked, TurnEnd, TurnEvent, Turns, turn},
     usrview::Computer,
 };
-use jarvis_tools_web::wire::Later;
+use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -135,6 +140,8 @@ struct Has {
     setup: Object,
     log_level: String,
     folders: [PathBuf; 4],
+    /// The file with the filters that are switched on and off.
+    filters: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -346,6 +353,23 @@ fn asked(asked: Asked) -> anyhow::Result<TurnAsked> {
     })
 }
 
+/// No site is reached from a test.
+struct Nowhere;
+
+impl Wire for Nowhere {
+    fn resolve<'a>(&'a self, _host: &'a str, _port: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+    }
+
+    fn open<'a>(
+        &'a self,
+        _address: SocketAddr,
+        _secure: Option<Secure<'a>>,
+    ) -> Later<'a, io::Result<Opened>> {
+        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+    }
+}
+
 fn parts(command: Vec<String>) -> Vec<OsString> {
     command.into_iter().map(Into::into).collect()
 }
@@ -400,6 +424,9 @@ fn server(has: Has) -> anyhow::Result<Server> {
         },
         setup: has.setup,
         log_level: has.log_level,
+        wire: Arc::new(Nowhere),
+        networks: "/proc/net".into(),
+        filters: has.filters,
     })
 }
 

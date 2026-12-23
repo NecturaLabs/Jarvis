@@ -57,6 +57,7 @@ on:
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/disks/**"
       - "cli-rs/documents/**"
       - "cli-rs/engine/**"
       - "cli-rs/grounding/**"
@@ -181,6 +182,7 @@ on:
       - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
+      - "cli-rs/disks/**"
       - "cli-rs/documents/**"
       - "cli-rs/engine/**"
       - "cli-rs/grounding/**"
@@ -418,6 +420,8 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_processes_plugin -m "not local" tests/test_pc_processes.py
+          uv run --no-sync pytest -q -p rust_watch_plugin -m "not local" \
+            tests/test_pc_stats.py tests/test_pc_watch.py tests/test_pc_procwatch.py
 
       - name: The document tools' tests, with the program at work
         env:

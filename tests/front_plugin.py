@@ -6,8 +6,8 @@
 Each `Server` a test starts then listens through `jarvis-web`: what the test asks reaches the
 program first, as in the live service with `webchat.server = "rust"`.
 
-A server without accounts is Python's alone. The tests of requests start such ones, so theirs get
-the account `local`, which every page is signed in to.
+A server without accounts is Python's alone. The tests of requests and of what an account sees of
+itself start such ones, so theirs get the account `local`, which every page is signed in to.
 """
 
 import os
@@ -36,7 +36,15 @@ _close = Server.server_close
 _send = httpx.Client.send
 _run_of = ChatService.run_of
 
-ABOUT_REQUESTS = ("test_webchat_queue.py", "test_webchat_runs.py", "test_webchat_steering.py")
+ABOUT_REQUESTS = (
+    "test_webchat_queue.py",
+    "test_webchat_runs.py",
+    "test_webchat_steering.py",
+    # What an account sees of itself.
+    "test_the_profiles_memories_are_listed_searched_and_forgotten",
+    "test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten",
+    "test_image_upload_reencodes_attaches_and_enforces_limits",
+)
 # They change the Python server from within, so it answers them by itself.
 # `test_webchat_front_queue.py` checks the same on both.
 PYTHONS_OWN = (
