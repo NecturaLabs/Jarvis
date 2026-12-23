@@ -20,13 +20,13 @@ use hyper::{
     client::conn::{http1, http2},
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use jarvis_system::until::Until;
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::{
     address::Target,
     facts::{FACTS, seconds},
     guard::{self, Refusal},
-    until::Until,
     wire::{Opened, Owed, Secure, Watched, Wire},
 };
 

@@ -15,9 +15,46 @@ pub struct Line {
     pub agent: Argument,
     /// How `status` says why there is no state of the model.
     pub no_model: HashMap<String, String>,
+    pub overview: Overview,
+    pub shown: Shown,
+    /// What `pause`, `resume` and `hush` say.
+    pub control: HashMap<String, String>,
     pub groups: Vec<Group>,
     /// The last lines of the list of commands.
     pub closing: Vec<String>,
+}
+
+/// What it says without a command.
+#[derive(Deserialize)]
+pub struct Overview {
+    /// How the states of a systemd unit are named.
+    pub units: HashMap<String, String>,
+    /// So many days before the login at Spotify ends, it is to be renewed.
+    pub renew_days: i64,
+    pub said: HashMap<String, String>,
+}
+
+/// What the settings commands say when they change nothing.
+#[derive(Deserialize)]
+pub struct Shown {
+    /// Where the models of the wake words lie in the data folder, and how their files end.
+    pub wake_folder: String,
+    pub wake_suffix: String,
+    pub said: HashMap<String, String>,
+}
+
+/// A sentence with each value in the place of its `{name}`. What a value holds is not looked at
+/// again.
+pub fn filled(sentence: &str, about: &[(&str, &str)]) -> String {
+    let mut parts = sentence.split('{');
+    let mut whole = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, after) = part.split_once('}').unwrap_or_default();
+        let value = about.iter().find(|(known, _)| *known == name);
+        whole += value.map_or("", |(_, value)| value);
+        whole += after;
+    }
+    whole
 }
 
 #[derive(Deserialize)]

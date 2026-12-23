@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import PIL
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -35,6 +36,7 @@ if TYPE_CHECKING:
 WORKSPACE = "/workspace"
 LIMIT = 300  # seconds one command may run: the default of the server's setting
 _limit = LIMIT
+_no_web = ""  # why no command of this worker process reaches the web, or ""
 MAX_OUTPUT = 8192
 OPEN_FILES = 512  # of one command
 MAX_EGRESS_BYTES = 128 * 1024 * 1024
@@ -184,6 +186,12 @@ def _write_private(path: Path, text: str, mode: int = 0o600) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, "w", encoding="ascii") as handle:
         handle.write(text)
+
+
+def shut_web(why: str) -> None:
+    """Let no command of this worker process reach the web, and say `why` when one tries."""
+    global _no_web  # ruff: ignore[global-statement] - one setting for the worker process
+    _no_web = why
 
 
 def set_limit(seconds: int) -> None:
@@ -433,13 +441,17 @@ def _run_in(
     asked: dict[str, str] = {}  # each host contacted, with how outside text named it
 
     def refuse(host: str) -> str:
+        if _no_web:
+            asked[host] = _no_web
+            return _no_web
         if request is None:
             return ""
         if host not in asked:
             asked[host] = named_outside(host, request)
         return "Only outside text named this host, not the user." if asked[host] else ""
 
-    with _egress(refuse if request is not None and read_outside(request) else None) as egress:
+    guarded = _no_web or (request is not None and read_outside(request))
+    with _egress(refuse if guarded else None) as egress:
         filter_fd = _filter_fd()
         try:
             line = _command_line(
@@ -462,7 +474,8 @@ def _run_in(
         finally:
             os.close(filter_fd)
     shut = sorted(set(asked.values()) - {""})
-    return replace(result, note=shut_note(shut)) if shut else result
+    note = _no_web or shut_note(shut)
+    return replace(result, note=note) if shut else result
 
 
 def shut_note(hosts: list[str]) -> str:
@@ -494,7 +507,7 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
     output = bytearray()
     total = 0
     category = "timeout"
-    stop = "Command timed out."
+    stop = contract.TEXTS["receipt"]["timed_out"]
     eof = False
     end = time.monotonic() + _limit
     try:

@@ -20,8 +20,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use jarvis_system::file::is_swapped;
-use jarvis_tools_web::until::Until;
+use jarvis_system::{file::is_swapped, until::Until};
 use rustix::{
     fs::{AtFlags, CWD, FileType, Mode, OFlags, mkdirat, openat, renameat, unlinkat},
     io::Errno,
@@ -623,17 +622,19 @@ fn link(path: &Path) -> String {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::fs::Permissions;
+    use std::{fs::Permissions, time::Duration};
 
     use serde_json::{Value, json};
 
     use super::*;
     use crate::home::{Home, asked, names};
 
+    const MINUTE: Duration = Duration::from_secs(60);
+
     fn bound(home: &Home, mut args: Value) -> Write {
         let bound = home.bind(&asked(args.clone())).unwrap().unwrap();
         let bound = serde_json::to_value(bound).unwrap();
-        args["until"] = json!(Until::now() + 60.0);
+        args["until"] = json!(Until::after(MINUTE));
         args.as_object_mut()
             .unwrap()
             .extend(bound.as_object().unwrap().clone());
@@ -670,7 +671,7 @@ mod tests {
         let path = workspace.join("a.md");
         let judged = home.workspace(&path, "it").unwrap();
         assert!(judged.is_some());
-        let until = Until(f64::MAX);
+        let until = Until::after(MINUTE);
         assert!(home.open(&workspace, 0, judged, until, "it").is_ok());
 
         fs::set_permissions(&workspace, Permissions::from_mode(0o777)).unwrap();
@@ -692,7 +693,7 @@ mod tests {
             shown: name,
             single: true,
             old: Some(state(&found)),
-            until: Until(f64::MAX),
+            until: Until::after(MINUTE),
         }
     }
 
@@ -746,7 +747,7 @@ mod tests {
         ] {
             let args = json!({"path": format!("~/Documents/{name}"), "content": "x", "mode": mode});
             let mut write = bound(&home, args);
-            write.until = Until(Until::now());
+            write.until = Until::default();
             let failed = home.write(&write).unwrap_err();
             assert!(
                 failed.text.contains("took too long"),
@@ -757,7 +758,7 @@ mod tests {
         }
 
         let mut target = target(&home, "todo.md");
-        target.until = Until(Until::now() + 0.05);
+        target.until = Until::after(Duration::from_millis(50));
         let slow = || {
             std::thread::sleep(std::time::Duration::from_millis(100));
             Ok(())

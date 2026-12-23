@@ -7,6 +7,7 @@
 //! before a redirect is followed.
 
 pub mod address;
+pub mod alike;
 pub mod archive;
 pub mod body;
 pub mod client;
@@ -20,7 +21,6 @@ mod search;
 pub mod service;
 pub mod text;
 mod tools;
-pub mod until;
 mod weather;
 pub mod wire;
 

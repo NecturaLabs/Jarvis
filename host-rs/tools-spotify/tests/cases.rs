@@ -19,6 +19,7 @@ use std::{
 };
 
 use http::Method;
+use jarvis_system::until::Until;
 use jarvis_tools_spotify::{
     api::{Api, Request},
     failed::{Done, Failed},
@@ -27,7 +28,6 @@ use jarvis_tools_spotify::{
 };
 use jarvis_tools_web::{
     client::Client,
-    until::Until,
     wire::{Later, Opened, Secure, Wire},
 };
 use serde_json::{Map, Value, json};
@@ -165,6 +165,8 @@ struct Net {
     lasts: Duration,
 }
 
+/// Long enough for every test.
+const MINUTE: Duration = Duration::from_secs(60);
 const SPOTIFY: [u8; 4] = [1, 1, 1, 1];
 const ACCOUNTS: [u8; 4] = [1, 1, 1, 2];
 
@@ -322,7 +324,7 @@ async fn a_request_goes_as_the_case_says() {
             .write(&json!({"access_token": "acc-0", "refresh_token": "ref-0", "expires_at": 1e11}));
         let client = Client::new(Arc::new(net.clone()), "/nonexistent");
         let tokens = tokens(&net, &folder, clock.clone(), &Refreshing::default());
-        let api = Api::new(tokens, client, clock.clone()).until(Until(f64::MAX));
+        let api = Api::new(tokens, client, clock.clone()).until(Until::after(MINUTE));
         for step in list(&case["steps"]) {
             *clock.now.lock().unwrap() += step["after"].as_f64().unwrap_or_default();
             clock.slept.lock().unwrap().clear();
@@ -411,7 +413,12 @@ async fn a_finished_login_is_saved_as_the_case_says() {
         let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
 
         let done = tokens
-            .exchange("c", "http://127.0.0.1:1/callback", "v", Until(f64::MAX))
+            .exchange(
+                "c",
+                "http://127.0.0.1:1/callback",
+                "v",
+                Until::after(MINUTE),
+            )
             .await;
 
         check(&case, &done, &net, &folder);
@@ -422,7 +429,7 @@ async fn a_finished_login_is_saved_as_the_case_says() {
 #[tokio::test]
 async fn no_command_is_sent_too_late_also_when_the_time_ends_while_it_connects() {
     let opens = Duration::from_millis(60);
-    for (left, opens) in [(0.0, Duration::ZERO), (0.02, opens)] {
+    for (left, opens) in [(0, Duration::ZERO), (20, opens)] {
         let net = Net {
             opens,
             ..Net::default()
@@ -434,7 +441,7 @@ async fn no_command_is_sent_too_late_also_when_the_time_ends_while_it_connects()
         let clock = Arc::new(Clock::default());
         let client = Client::new(Arc::new(net.clone()), "/nonexistent");
         let tokens = tokens(&net, &folder, clock.clone(), &Refreshing::default());
-        let api = Api::new(tokens, client, clock).until(Until(Until::now() + left));
+        let api = Api::new(tokens, client, clock).until(Until::after(Duration::from_millis(left)));
 
         let next = api
             .request(Method::POST, Request::to("/me/player/next"))
@@ -452,7 +459,7 @@ async fn a_finished_login_is_not_sent_too_late() {
     let (net, folder) = (answering(&new_tokens()), Folder::new());
     folder.write(&old_login());
     let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
-    let late = Until(Until::now());
+    let late = Until::default();
 
     let done = tokens
         .exchange("c", "http://127.0.0.1:1/callback", "v", late)

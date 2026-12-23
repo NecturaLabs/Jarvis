@@ -2,9 +2,9 @@
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import config
+from jarvis import config, contract
 from jarvis.model import ModelStatus
 from jarvis_host import services
 from jarvis_host.app import strata_model
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
 
 
-WAKE_DIR = "wake"
+WAKE_DIR: Final[str] = contract.jarvisctl()["shown"]["wake_folder"]
 VAD_MODEL = "vad/silero_vad.onnx"
 AZURE_PYTHON = "azure-wake/venv/bin/python"
 

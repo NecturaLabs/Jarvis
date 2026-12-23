@@ -9,12 +9,13 @@ import time
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from jarvis import (
     cliout,
     config,
+    contract,
     efforts,
     paths,
 )
@@ -249,7 +250,8 @@ def _model_url(cfg: config.Config) -> list[tuple[bool, str, str]]:
     ]
 
 
-RENEW_WARNING_DAYS = 14
+_OVERVIEW: dict[str, Any] = contract.jarvisctl()["overview"]
+RENEW_WARNING_DAYS: int = _OVERVIEW["renew_days"]
 
 
 def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
@@ -257,17 +259,18 @@ def spotify_login(cfg: config.Config) -> tuple[bool, str, str]:
 
     Spotify ends a login six months after it was granted; refreshing does not extend it.
     """
-    fix = "jarvisctl spotify-login"
+    said: dict[str, str] = _OVERVIEW["said"]
+    fix = said["login_fix"]
     tokens = TokenStore(cfg.spotify.client_id, spotify_token_file())
     if not tokens.has_login():
-        return False, "Spotify login", fix
+        return False, said["login_missing"], fix
     days = tokens.days_left()
     if days is None:
-        return True, "Spotify login (expiry unknown: logged in before Jarvis kept the date)", fix
+        return True, said["login_undated"], fix
     if days <= 0:
-        return False, "Spotify login expired", fix
-    soon = f"; renew soon with `{fix}`" if days <= RENEW_WARNING_DAYS else ""
-    return True, f"Spotify login ({days} days left{soon})", fix
+        return False, said["login_expired"], fix
+    soon = said["login_soon"].format(fix=fix) if days <= RENEW_WARNING_DAYS else ""
+    return True, said["login"].format(days=days, soon=soon), fix
 
 
 def _spotify_scope_notes(cfg: config.Config) -> list[str]:
@@ -784,6 +787,19 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, toolprogram.problem(path))
 
 
+def web_filter_notes(cfg: config.Config) -> list[str]:
+    """Say which web filter is off, and when none can judge (ADR 0079)."""
+    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
+
+    notes = [
+        f"note the web filter {name} is off: jarvisctl webchat filter {name} on turns it on"
+        for name in filterswitch.off()
+    ]
+    if why := toolprogram.problem(toolprogram.chosen(cfg.tools)):
+        notes.append(f"note the web filters: {why}, so only owners have the web in Jarvis Web")
+    return notes
+
+
 def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
     """Fail for a program that is there and cannot be used. Without one Python does the work.
 
@@ -819,6 +835,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
     )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
+    notes.extend(web_filter_notes(cfg))
     if cfg.strata.mode != "backend":
         # Not among the essential ones: no update mends a server that is off, so none is undone.
         checks.extend(speech_server_check(cfg))

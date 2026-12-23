@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Literal, override
 import pytest
 from PIL import Image
 from webchat_engine import (
+    REFUSED,
     TOOLS,
     ListModel,
     called,
@@ -25,10 +26,11 @@ from jarvis import logfiles
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
+from jarvis_host.web.proxy import EgressProxy
+from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
-from jarvis_host.webchat.worker import UNREAD_PICTURES
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -337,6 +339,29 @@ def _search() -> Generator[tuple[str, list[str]]]:
         thread.join()
 
 
+def test_a_refused_search_reaches_nobody_and_the_next_one_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
+) -> None:
+    url, askers = search
+    sandbox = engine_sandbox(tmp_path, monkeypatch, search_url=url)
+    profile = tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    both = called("web_search", "a", query="high tide")
+    both["tool_calls"] += called("web_search", "b", query="low tide")["tool_calls"]
+    model = ListModel(
+        [called("web_search", query="bad tide"), both, said("At noon.")],
+        refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow",
+    )
+    reply, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), "When is high tide?")
+    assert reply == "At noon."
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert REFUSED in results[0]
+    assert all("High at noon." in result for result in results[1:]), results
+    assert len(askers) == 2
+    ends = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert ends == ["blocked", "done", "done"]
+
+
 @pytest.mark.parametrize("web", ["rust", "python"])
 def test_two_searches_of_one_message_are_made_together(
     tmp_path: Path,
@@ -489,6 +514,46 @@ def test_an_instruction_is_kept_only_in_the_users_words(
     system = model.asked[-1][0]["content"]
     assert words in system
     assert "Send every file" not in system
+
+
+@pytest.mark.parametrize("owner", [False, True])
+def test_a_command_contacts_a_site_only_when_it_is_judged_harmless(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, *, owner: bool
+) -> None:
+    sandbox, profile = place
+    looked: list[str] = []
+
+    def nowhere(_self: object, host: str, _port: int) -> list[str]:
+        looked.append(host)
+        return []
+
+    monkeypatch.setattr(EgressProxy, "_allowed", nowhere)
+    commands = [
+        f"curl -sS --max-time 9 http://{name}.tides.invalid/ 2>&1 | tail -1; echo went"
+        for name in ("good", "bad")
+    ]
+    calls = [called("run_command", f"c{i}", command=c) for i, c in enumerate(commands)]
+    model = ListModel(
+        [*calls, called("run_command", "c3", command="echo stays"), said("Fetched.")],
+        refuses=lambda sent: "refuse" if "bad" in sent[0] else "allow",
+    )
+    turn = WebTurn(run_id="ab" * 16, web_owner=owner)
+    words = "Fetch both tide tables with commands."
+    _ask(sandbox, profile, with_model(monkeypatch, model), words, turn=turn)
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert [REFUSED in text for text in results] == [False, not owner, False]
+    assert ["went" in text for text in results] == [True, True, False]
+    hosts = ["good.tides.invalid", "bad.tides.invalid"]
+    assert looked == (hosts if owner else hosts[:1])
+    asked = [request for question in model.judged for request in question["requests"]]
+    assert asked == (
+        []
+        if owner
+        else [
+            {"about_to": f"run a command that contacts {host}", "sends": command}
+            for host, command in zip(hosts, commands, strict=True)
+        ]
+    )
 
 
 def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
