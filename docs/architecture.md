@@ -130,7 +130,7 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
-| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
+| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
@@ -169,9 +169,9 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
-| `longterm/cli.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve a request not the owner's; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
+| `longterm/store.py`, `memoryprogram.py` | Long-term memory in a private SQLite file (ADR 0040, 0084). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |

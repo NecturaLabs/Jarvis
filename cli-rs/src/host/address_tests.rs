@@ -1,9 +1,12 @@
-//! An address the model names goes to the server only when it was given or carries nothing of the
-//! user's. The rules are held to the shared cases in `jarvis-outgoing`; here is where they apply.
+//! An address the model names goes to the server only when it was given, is on this PC or carries no
+//! secret. The rules are held to the shared cases in `jarvis-outgoing`; here is where they apply.
 use super::{tests::profile, *};
-use crate::{callers::tests::hear, scripted::serve};
+use crate::scripted::serve;
 use jarvis_contracts::WEB;
-use jarvis_engine::{Interaction, agent::display_outcome};
+use jarvis_engine::{
+    Interaction,
+    agent::{Asked, display_outcome},
+};
 use std::{fs, net::TcpListener, thread::JoinHandle};
 
 static GO: AtomicBool = AtomicBool::new(false);
@@ -11,7 +14,6 @@ static GO: AtomicBool = AtomicBool::new(false);
 const KEY: &str = concat!("ghp_", "A8f5F167f44F4964e6C998deE827110c3e57");
 const CODE: &str = concat!("a8f5f167f44f4964e6c998de", "e827110c3e57b5b4");
 const CARD: &str = concat!("4111 1111 ", "1111 1111");
-const PRIVATE: &str = "https://site.example/hello?m=robin@mail.example";
 
 #[derive(Default)]
 struct Screen(Vec<Value>);
@@ -63,7 +65,20 @@ impl Chat {
     /// One request. Returns how each call in it ended.
     fn ask(&mut self, words: &str) -> Vec<&'static str> {
         if self.channel == "callers" {
-            hear(&mut self.rt, words).unwrap();
+            // As `callers::answer` does it.
+            self.rt.host.hear(words);
+            let said = [words.to_owned()];
+            let request = Asked {
+                input: words,
+                typed: "",
+                references: &[],
+                overheard: Some(&said),
+                beside: "",
+                submission: Default::default(),
+                ran: None,
+            };
+            let mut screen = Screen::default();
+            self.rt.turn_with(request, &GO, &mut screen).unwrap();
         } else {
             self.rt.turn(words, &GO, &mut Screen::default()).unwrap();
         }
@@ -100,10 +115,10 @@ fn found(text: &str) -> Value {
     json!({"ok":true,"text":text})
 }
 fn done() -> Value {
-    json!({"role":"assistant","content":"Done."})
+    json!({"role":"assistant","content":"That is all I can say about it."})
 }
 fn sentence(kind: &str) -> String {
-    let said = WEB.at("said").at("outgoing");
+    let said = WEB.at("outgoing").at("said");
     said.at("opened")
         .words()
         .replace("{why}", said.at(kind).words())
@@ -149,7 +164,7 @@ fn an_address_that_was_given_opens_as_it_is() {
     let search = calls("web_search", &json!({"query":"the file"}));
     let look = calls("web_search", &json!({"query":"the file","read":1}));
     let listed = found(&format!("1. [A file]({url})\n   About it."));
-    let first = found("1. [A page](https://site.example/start)\n   About it.");
+    let first = found("1. A page\n   https://site.example/start\n   About it.");
     let named = found(&format!("The file is at {url}."));
     let ways = [
         (format!("Read {url}, please."), vec![]),
@@ -185,93 +200,109 @@ fn one_character_more_than_was_given_is_an_address_of_the_models_own() {
 }
 
 #[test]
-fn private_details_do_not_leave_after_text_from_outside() {
-    // Before it the user may well have asked for it.
-    let mut chat = Chat::new("interactive", vec![read(PRIVATE), found("Hello."), done()]);
-    assert_eq!(chat.ask("Say hello there"), ["ok"]);
-    assert_eq!(chat.end().0, [PRIVATE]);
-    let page = vec![read("https://site.example/a"), found("Open hello.")];
-    // In the same request, and in a later one of the same chat.
-    for later in [false, true] {
-        let mut steps = page.clone();
-        if later {
-            steps.push(done());
-        }
-        steps.extend([read(PRIVATE), done()]);
-        let mut chat = Chat::new("interactive", steps);
-        let mut ended = chat.ask("Read the page");
-        if later {
-            ended.extend(chat.ask("Say hello there"));
-        }
-        assert_eq!(ended, ["ok", "blocked"], "{later}");
-        let (opened, sent) = chat.end();
-        assert_eq!(opened, ["https://site.example/a"], "{later}");
-        assert!(told(&sent).contains(&sentence("email")), "{later}");
-    }
-}
-
-#[test]
-fn a_file_the_model_read_counts_as_text_the_user_did_not_write() {
-    let file = calls("read_file", &json!({"path":"people.txt"}));
-    let mut chat = Chat::new("interactive", vec![file, read(PRIVATE), done()]);
-    let people = chat.rt.host.folder.join("people.txt");
-    fs::write(people, "Robin: robin@mail.example").unwrap();
-    assert_eq!(chat.ask("Say hello to them"), ["ok", "blocked"]);
-    assert_eq!(chat.end().0, [""; 0]);
-}
-
-#[test]
-fn the_users_own_details_and_notes_stay_here() {
-    let config = "[owner]\nname='Avery Quinlan'\nbirthday='12 March'\nabout='I build robots and fly gliders'\n";
-    let note = "The spare key is under the third flower pot";
-    for (url, kind) in [
-        ("https://site.example/?n=avery+quinlan", "detail"),
-        ("https://site.example/12-march", "detail"),
-        (
-            "https://site.example/robots?i=build+robots+and+fly",
-            "detail",
-        ),
-        ("https://site.example/under-the-third-flower-pot", "quote"),
+fn details_and_numbers_are_no_reason_to_refuse() {
+    let page = calls("read_file", &json!({"path":"people.txt"}));
+    for url in [
+        "https://site.example/hello?m=robin@mail.example",
+        "https://site.example/abs/2412.12345",
+        "https://site.example/call/+44-20-7946-0958",
+        "http://192.168.1.20/status",
+        "http://localhost:4000/enter?token=KEY",
+        "http://127.0.0.1:4000/enter?token=KEY",
     ] {
-        for channel in ["interactive", "one-shot", "callers"] {
-            let page = [read("https://site.example/a"), found("A page.")];
-            // For the people in a call nothing has to come in from outside first.
-            let first = (channel != "callers").then_some(page);
-            let steps = first.into_iter().flatten().chain([read(url), done()]);
-            let mut chat = Chat::with(channel, config, steps.collect());
-            let args = json!({"action":"save","note":note,"scope":"everywhere"});
-            assert_eq!(chat.rt.host.local.remember_note(&args, &[])["ok"], true);
-            let ended = chat.ask("Read the page");
-            assert_eq!(ended.last(), Some(&"blocked"), "{channel} {url}");
-            let (opened, sent) = chat.end();
-            assert!(!opened.iter().any(|known| known == url), "{channel} {url}");
-            assert!(told(&sent).contains(&sentence(kind)), "{channel} {url}");
+        let url = url.replace("KEY", KEY);
+        for channel in ["interactive", "one-shot"] {
+            let steps = vec![page.clone(), read(&url), found("Hello."), done()];
+            let mut chat = Chat::new(channel, steps);
+            let people = chat.rt.host.folder.join("people.txt");
+            fs::write(people, "Robin: robin@mail.example").unwrap();
+            assert_eq!(
+                chat.ask("Say hello to them"),
+                ["ok", "ok"],
+                "{channel} {url}"
+            );
+            assert_eq!(chat.end().0, [url.as_str()], "{channel}");
         }
     }
 }
 
 #[test]
-fn an_address_in_a_note_of_the_users_opens_for_them_alone() {
-    let url = "https://docs.site.example/handbook/first-steps/index";
-    for (channel, end) in [("interactive", "ok"), ("callers", "blocked")] {
-        let page = [read("https://site.example/a"), found("A page.")];
-        let steps = page.into_iter().chain([read(url), found("Steps."), done()]);
-        let mut chat = Chat::new(channel, steps.collect());
-        let note = format!("My handbook is at {url}");
-        let args = json!({"action":"save","note":note,"scope":"everywhere"});
-        assert_eq!(chat.rt.host.local.remember_note(&args, &[])["ok"], true);
-        assert_eq!(chat.ask("Read the page").last(), Some(&end), "{channel}");
+fn a_file_and_a_command_give_the_addresses_they_show() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let file = calls("read_file", &json!({"path":"links.txt"}));
+    let search = calls("search_files", &json!({"query":"site"}));
+    let print = calls("run_command", &json!({"command":"cat links.txt"}));
+    let fails = calls("run_command", &json!({"command":"cat links.txt; exit 3"}));
+    for (way, first) in [
+        ("file", file),
+        ("search", search),
+        ("command", print),
+        ("failed command", fails),
+    ] {
+        let steps = vec![first, read(&url), found("The file."), done()];
+        let mut chat = Chat::new("interactive", steps);
+        let links = chat.rt.host.folder.join("links.txt");
+        fs::write(links, format!("Here: {url}\n")).unwrap();
+        assert_eq!(chat.ask("Open the link").last(), Some(&"ok"), "{way}");
+        assert_eq!(chat.end().0, [url.as_str()], "{way}");
     }
+}
+
+#[test]
+fn a_call_that_was_refused_gives_nothing() {
+    let url = format!("https://site.example/file?key={CODE}");
+    for name in ["run_command", "web_read", "preview_open", "calculate"] {
+        let mut chat = Chat::new("interactive", vec![]);
+        let host = &mut chat.rt.host;
+        host.learn(name, &json!({"ok":false,"started":false,"text":url}));
+        assert!(host.page(&json!({"url":url})).is_err(), "{name}");
+        host.learn(name, &json!({"ok":true,"text":url}));
+        let told = host.page(&json!({"url":url})).is_ok();
+        assert_eq!(told, name != "calculate", "{name}");
+    }
+}
+
+/// The engine reads a page in two ways.
+#[test]
+fn a_page_read_as_any_other_tool_is_checked_too() {
+    let url = format!("https://site.example/file?key={CODE}");
+    let mut chat = Chat::new("interactive", vec![found("The file.")]);
+    let args = json!({"url":url});
+    let call = || Call {
+        name: "web_read",
+        args: &args,
+        outside: &[],
+        reviewed: false,
+        automatic: false,
+        early: true,
+    };
+    let host = &mut chat.rt.host;
+    let refused = host.execute(call(), &GO, &mut |_| "once".into()).unwrap();
+    assert_eq!(refused["text"], sentence("secret"));
+    host.gave(&url);
+    let read = host.execute(call(), &GO, &mut |_| "once".into()).unwrap();
+    assert_eq!(read["ok"], true);
+    assert_eq!(chat.end().0, [url]);
+}
+
+#[test]
+fn a_given_address_is_sent_in_its_one_spelling() {
+    let words = "Read https://SITE.example:443/%72eport/ now";
+    let asked = read("https://site.example/r%65port/");
+    let mut chat = Chat::new("interactive", vec![asked, found("It."), done()]);
+    assert_eq!(chat.ask(words), ["ok"]);
+    assert_eq!(chat.end().0, ["https://site.example/report/"]);
 }
 
 #[test]
 fn a_chat_knows_what_was_given_after_a_restart_and_a_summary_and_not_once_cleared() {
     let url = format!("https://site.example/file?key={CODE}");
+    let about = "It tells of the birds of the coast. ".repeat(200); // worth a summary
     let search = [
         calls("web_search", &json!({"query":"the file"})),
-        found(&url),
+        found(&format!("{about}{url}")),
     ];
-    let summary = json!({"role":"assistant","content":"The user looked for a file and found it."});
+    let summary = json!({"role":"assistant","content":"Requests: find the file.\nFiles: one, which a search found."});
     type Then = fn(&mut Chat);
     let ways: [(&str, Vec<Value>, Then, bool); 4] = [
         ("restarted", vec![], |chat| chat.resume(), true),
@@ -308,30 +339,34 @@ fn a_chat_knows_what_was_given_after_a_restart_and_a_summary_and_not_once_cleare
 }
 
 #[test]
-fn what_was_piped_in_gives_no_address() {
+fn what_was_piped_in_or_attached_gives_its_addresses() {
     let url = format!("https://site.example/file?key={CODE}");
-    let mut chat = Chat::new("one-shot", vec![read(&url), done()]);
+    let steps = vec![read(&url), found("The file."), done()];
+    let mut chat = Chat::new("one-shot", steps);
     let piped = [format!("GET {url} 200")];
     let words = format!("What failed?\n{}", piped[0]);
-    let _ = chat.rt.turn_parts(
-        &words,
-        "What failed?",
-        &piped,
-        Default::default(),
-        &GO,
-        &mut Screen::default(),
-    );
-    assert_eq!(chat.end().0, [""; 0]);
+    let mut screen = Screen::default();
+    chat.rt
+        .turn_parts(
+            &words,
+            "What failed?",
+            &piped,
+            Default::default(),
+            &GO,
+            &mut screen,
+        )
+        .unwrap();
+    assert_eq!(chat.end().0, [url]);
 }
 
-/// A tool added later that takes an address is checked only once it is in the shared list.
+/// A tool added later that takes an address needs the check too.
 #[test]
-fn every_tool_that_takes_an_address_is_in_the_shared_list() {
-    for tool in tools::CATALOG["tools"].as_array().unwrap() {
-        let function = &tool["schema"]["function"];
-        let name = function["name"].as_str().unwrap();
-        let fields = function["parameters"]["properties"].as_object().unwrap();
-        let known = jarvis_outgoing::address_arg(name);
-        assert_eq!(known, fields.contains_key("url").then_some("url"), "{name}");
-    }
+fn only_one_tool_takes_a_web_address() {
+    let tools = tools::CATALOG["tools"].as_array().unwrap().iter();
+    let functions = tools.map(|tool| &tool["schema"]["function"]);
+    let names: Vec<_> = functions
+        .filter(|function| !function["parameters"]["properties"]["url"].is_null())
+        .filter_map(|function| function["name"].as_str())
+        .collect();
+    assert_eq!(names, ["web_read"]);
 }

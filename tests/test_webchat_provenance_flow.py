@@ -21,7 +21,7 @@ from jarvis_host.webchat import sandbox, worker
 from jarvis_host.webchat import worker as worker_module
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.web_state import WebTurn, snapshot_web_state
+from jarvis_host.webchat.web_state import WebTurn, restore_web_state, snapshot_web_state
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
@@ -250,3 +250,42 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
     assert history is not None
     assert len(history[1]) == 2
     assert "reply_images" not in history[1][-1]
+
+
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("end", ["answered", "stopped"])
+def test_an_address_the_user_wrote_stays_given_though_the_turn_called_nothing(
+    tmp_path: Path, end: str, *, known: bool
+) -> None:
+    signed = f"{_PAGE}?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    old = Found()
+    old.listed.add([_PAGE])
+    prior = snapshot_web_state(old)
+    chats = Chats(tmp_path / "tester" / "chat.sqlite3")
+    if known:
+        chats.add("fixture", "First request", "Search", "Found it.", 1, web_state=prior)
+    stopped = False
+
+    class FakeSandbox:
+        @staticmethod
+        def reply(*_args: object, web_turn: WebTurn, **_kwargs: object) -> str:
+            nonlocal stopped
+            web_turn.partial = "Shall I"
+            stopped = end == "stopped"
+            return "Shall I open it?"
+
+    site = ChatService(_strata(), sandbox=cast("sandbox.Sandbox", FakeSandbox()))
+    events: list[str] = []
+    site.reply(
+        chats,
+        "fixture" if known else None,
+        f"Here is my report: {signed}",
+        lambda: stopped,
+        lambda kind, **_v: events.append(kind),
+    )
+    assert ("stopped" in events) is (end == "stopped")
+    key = "fixture" if known else str(chats.recent()[0]["id"])
+    found = restore_web_state(chats.web_state(key))
+    assert signed in found.given
+    assert f"{signed}&more=1" not in found.given
+    assert list(found.listed.items.values()) == ([_PAGE] if known else [])

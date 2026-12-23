@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
-description = "The one rule for what a search or a web address may not carry off this PC"
+description = "The one rule for which web addresses the model may open"
 publish = false
 
 [dependencies]
@@ -12,7 +12,6 @@ jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }
 regex = "=1.13.2"
 sha2 = "=0.11.3"
-unicase = "=2.10.0"
 unicode-normalization = "=0.1.26"
 unicode-properties = { version = "=0.1.5", default-features = false, features = ["general-category"] }
 

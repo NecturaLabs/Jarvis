@@ -7,9 +7,6 @@ use regex::{Captures, Regex};
 use serde_json::Value;
 use std::{borrow::Cow, sync::LazyLock};
 
-mod shapes;
-pub use shapes::{Held, held};
-
 pub const MARK: &str = "[redacted]";
 
 struct Secrets {

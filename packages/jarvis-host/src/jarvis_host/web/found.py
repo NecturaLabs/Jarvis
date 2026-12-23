@@ -173,7 +173,7 @@ class Found:
             self.given.read(*texts)
 
     def was_given(self, address: str) -> bool:
-        """Whether this very address came from the user, a search or a page."""
+        """Whether the conversation gave this very address, and the model did not make it up."""
         if address in self.given:
             return True
         with self.lock:

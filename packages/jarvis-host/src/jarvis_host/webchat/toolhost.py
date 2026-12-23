@@ -43,7 +43,7 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.policy import Origin, Verdict, action_hash, decide
+from jarvis.policy import GIVES_ADDRESSES, Origin, Verdict, action_hash, decide
 from jarvis_host import enginelink
 from jarvis_host.app import build, files_boundary
 from jarvis_host.media import watch
@@ -484,8 +484,10 @@ class Calls:
         heard, marks = objs(call.get("heard")), obj(call.get("marks"))
         if not beside or heard or marks != self._marks:  # a look-up under way may be reading them
             self.settle()
-        for text in heard:
-            take_in(self.request, heard_again(text))
+        for row in heard:
+            take_in(self.request, text := heard_again(row))
+            if text.origin in GIVES_ADDRESSES:
+                self.host.found.given.read(text.text)
         if marks != self._marks:
             _marked(self.request, marks)
             self._marks = marks

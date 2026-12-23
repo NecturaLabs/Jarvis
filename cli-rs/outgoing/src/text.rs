@@ -28,10 +28,6 @@ pub(crate) fn in_name(c: char) -> bool {
     in_word(c) || c == '-'
 }
 
-pub(crate) fn is_letter(c: char) -> bool {
-    c.general_category_group() == GeneralCategoryGroup::Letter
-}
-
 pub(crate) fn is_digit(c: char) -> bool {
     c.general_category() == GeneralCategory::DecimalNumber
 }

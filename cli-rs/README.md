@@ -89,6 +89,13 @@ resumes or reads them. The next chat opened in the terminal or an editor deletes
 
 What the people in the call say goes to your signed-in server to find the wake word and to write requests down. Tell them.
 
+## Which pages Jarvis opens
+
+An address that you wrote, or that a search, a page, a file, a preview or a command showed in the chat, opens as it is.
+One that Jarvis put together itself is refused when it holds a key, a token, a password or a card number, unless it leads to
+this computer. The crate `outgoing` holds the rule, and `host-rs/tools-web` reads addresses with it, too. The chat keeps
+digests of the addresses, never the addresses, so a resumed or compacted chat still knows them.
+
 ## Answer a clarifying question
 
 The interactive terminal highlights the recommended choice first. Use the arrow

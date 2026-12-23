@@ -1,4 +1,4 @@
-//! The addresses that came from the user, a search or a page.
+//! The addresses a conversation gave: in the user's words, a search, a page, a file or a command.
 use std::collections::HashMap;
 
 use jarvis_contracts::words::hex;
@@ -102,6 +102,19 @@ fn digest(address: &str) -> Option<String> {
     })
 }
 
+/// A given address in its one spelling, so that how it was written tells nothing.
+///
+/// A slash at the end of the path stays: it may be another page.
+pub fn spelled(address: &str) -> String {
+    let one = canonical(address);
+    let ended = |text: &str| split(text).is_some_and(|parts| parts.path.ends_with('/'));
+    if !ended(address) || ended(&one) {
+        return one;
+    }
+    let at = one.find(['?', '#']).unwrap_or(one.len());
+    format!("{}/{}", &one[..at], &one[at..])
+}
+
 /// `address` with the spellings that name one resource written one way, its fragment kept.
 ///
 /// Only what cannot change which page is asked for or carry anything to it: the scheme and host in
@@ -128,19 +141,19 @@ fn canonical(address: &str) -> String {
         (_, None) | ("http", Some(80)) | ("https", Some(443)) => String::new(),
         (_, Some(port)) => format!(":{port}"),
     };
-    let path = spelled(&parts.path);
+    let path = unescaped(&parts.path);
     let path = Some(path.trim_end_matches('/')).filter(|path| !path.is_empty());
     let mut whole = format!("{scheme}://{host}{port}{}", path.unwrap_or("/"));
     for (mark, part) in [('?', &parts.query), ('#', &parts.fragment)] {
         if let Some(part) = part.as_deref().filter(|part| !part.is_empty()) {
             whole.push(mark);
-            whole.push_str(&spelled(part));
+            whole.push_str(&unescaped(part));
         }
     }
     whole
 }
 
-fn spelled(text: &str) -> String {
+fn unescaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('%') {

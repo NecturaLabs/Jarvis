@@ -1,0 +1,108 @@
+{
+  "lines": [
+    {"text": "The owner's bike is red.", "kept": "The owner's bike is red."},
+    {"text": "  two\t words\r\nand\u00a0a\u2003third ", "kept": "two words and a third"},
+    {"text": "hidden\u200bmark and\u0000null", "kept": "hidden mark and null"},
+    {"text": "٣", "kept": "٣"},
+    {"text": "—!?…", "refused": "a memory needs some words"},
+    {"text": " \u0301 \u0903", "refused": "a memory needs some words"},
+    {"text": "", "refused": "a memory needs some words"}
+  ],
+  "long_lines": [
+    {"character": "é", "count": 300, "kept": true},
+    {"character": "é", "count": 301, "kept": false},
+    {"character": "🚲a", "count": 150, "kept": true}
+  ],
+  "topics": [
+    {"given": ["bike", " bike ", "", "red\nframe"], "kept": ["bike", "red frame"]},
+    {"given": ["a1", "", "a2", "a2", "a3", "a4", "a5", "a6"], "kept": ["a1", "a2", "a3", "a4"]},
+    {"given": ["0123456789 abcdefghij 0123456789 abcdefghi"], "refused": "a memory takes at most 40 characters"}
+  ],
+  "same": [
+    {"text": "The OWNER'S bike -- is_red!", "form": "the owner s bike is red"},
+    {"text": "Straße, STRASSE", "form": "strasse strasse"},
+    {"text": "Ὀδυσσεύς ὈΔΥΣΣΕΎΣ", "form": "ὀδυσσεύσ ὀδυσσεύσ"},
+    {"text": "ﬁne ofﬁce ①", "form": "fine office 1"},
+    {"text": "ŉ ǰ ΐ", "form": "ʼn j ι"},
+    {"text": "ᾳ ᾼ", "form": "αι αι"},
+    {"text": "Ꭰꭰ", "form": "ᎠᎠ"},
+    {"text": "İstanbul", "form": "i stanbul"},
+    {"text": "हिन्दी", "form": "ह न द"},
+    {"text": "cafe\u0301 café", "form": "café café"},
+    {"text": "Ⓐ ﾊﾟﾝ ½", "form": "a パン 1 2"}
+  ],
+  "secrets": [
+    {"text": "The owner's bike is red.", "why": ""},
+    {"text": "The token is ghp_abcdefghijklmnopqrstuvwxyz0123.", "why": "it holds a key, a token or a password in an address"},
+    {"text": "password=hunter2", "why": "it holds a key, a token or a password in an address"},
+    {"text": "The backup phrase is 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822c.", "why": "it holds a long key or code"},
+    {"text": "The code is é9f86d081884c7d659a2feaa0c55ad015é", "why": "it holds a long key or code"},
+    {"text": "The code is 9f86d081884c7d659a2feaa0c55ad01", "why": ""},
+    {"text": "The word is supercalifragilisticexpialidocious.", "why": ""},
+    {"text": "The card is 4111 1111 1111 1111.", "why": "it holds a card number"},
+    {"text": "The card is 4111-1111-1111-1111, expiring soon.", "why": "it holds a card number"},
+    {"text": "The card is 378282246310005", "why": "it holds a card number"},
+    {"text": "The card is 4222222222222", "why": "it holds a card number"},
+    {"text": "The card is 1111 1111 1111 1111.", "why": ""},
+    {"text": "The order number was 1234 5678 9012 3456.", "why": ""},
+    {"text": "No separator that counts: 4111  1111  1111  1111", "why": ""},
+    {"text": "gate 5 4111 1111 1111 1111", "why": "it holds a card number"},
+    {"text": "4111 1111 1111 1111 12/27", "why": "it holds a card number"},
+    {"text": "4111 1111 1111 1111 9", "why": "it holds a card number"},
+    {"text": "7-4111-1111-1111-1111-9", "why": "it holds a card number"},
+    {"text": "12 3782 822463 10005 3", "why": "it holds a card number"},
+    {"text": "1234567 4111111111111111 12", "why": "it holds a card number"},
+    {"text": "-7 41 111 11111 111111 2-", "why": "it holds a card number"},
+    {"text": "020 7946 0001 020 7946 0001", "why": ""},
+    {"text": "ref-4111111111111111-", "why": "it holds a card number"},
+    {"text": "x4111111111111111y", "why": "it holds a card number"},
+    {"text": "call 050 5555 5555 5555 4444 12/27", "why": "it holds a card number"},
+    {"text": "call 050 2223 0031 2200 3222 12/27", "why": "it holds a card number"},
+    {"text": "call 050 3056 930902 5904 12/27", "why": "it holds a card number"},
+    {"text": "call 050 2200 0000 0000 0004 12/27", "why": "it holds a card number"},
+    {"text": "The number is 1234 5678 9012 3452, 0000 0000 0000 0000 or 2800 0000 0000 0008.", "why": ""},
+    {"text": "٤١١١ ١١١١ ١١١١ ١١١٢", "why": "it holds a card number"},
+    {"text": "The phone number is 020 7946 0000.", "why": ""}
+  ],
+  "store": [
+    {"text": "The owner's bike is red.", "topics": ["cycling"]},
+    {"text": "The owner's sister Ann lives in Porto."},
+    {"text": "Bikes are kept in the shed behind the house."},
+    {"text": "The café on the corner opens at seven."},
+    {"text": "The shed key hangs behind the door."},
+    {"text": "El perro de la casa se llama Luna."},
+    {"text": "The house has a red door."},
+    {"text": "Birthdays: Ann on 4 May, Ben on 9 June."}
+  ],
+  "searches": [
+    {"query": "bike", "found": [3, 1]},
+    {"query": "red bike", "found": [1, 7, 3]},
+    {"query": "BIKES!", "found": [3, 1]},
+    {"query": "cafe", "found": [4]},
+    {"query": "Ann's birthday", "found": [8, 2]},
+    {"query": "cycle", "found": []},
+    {"query": "cycling", "found": [1]},
+    {"query": "where is the shed door", "found": [5, 7, 3]},
+    {"query": "the is of", "found": []},
+    {"query": "x", "found": []},
+    {"query": "perro luna", "found": [6]},
+    {"query": "\"red\" OR NOT (bike*", "found": [1, 7, 3]}
+  ],
+  "entries": [
+    {
+      "row": {"id": 1, "text": "The café opens early.", "topics": "hours\ncoffee", "saved": 0.0, "changed": 1.9999996, "outside": true, "recalled": "1970-01-02 1970-01-04", "revision": 2},
+      "entry": {"id": 1, "text": "The café opens early.", "topics": ["hours", "coffee"], "saved": "1970-01-01T00:00:00+00:00", "changed": "1970-01-01T00:00:02+00:00", "used": "1970-01-04T00:00:00+00:00", "outside": true},
+      "stamp": "713909570641685befda6f1d54f43c34907e0fd6e8b56e4fa3910ac041fa2864"
+    },
+    {
+      "row": {"id": 7, "text": "Later.", "topics": "", "saved": 1800000000.75, "changed": 1800000001.25, "outside": false, "recalled": "2027-01-15", "revision": 1},
+      "entry": {"id": 7, "text": "Later.", "topics": [], "saved": "2027-01-15T08:00:00+00:00", "changed": "2027-01-15T08:00:01+00:00", "used": "2027-01-15T08:00:01+00:00", "outside": false},
+      "stamp": "5bc1618b538140560602e75e460817a6f9cd612e8693ae9cbcba8439c23b0089"
+    },
+    {
+      "row": {"id": 12, "text": "She said \"né\\à\" \u007f 👋 / \u2028.", "topics": "", "saved": 1791475729.17578125, "changed": 1791475729.17578125, "outside": false, "recalled": "", "revision": 3},
+      "entry": {"id": 12, "text": "She said \"né\\à\" \u007f 👋 / \u2028.", "topics": [], "saved": "2026-10-08T16:08:49+00:00", "changed": "2026-10-08T16:08:49+00:00", "used": "2026-10-08T16:08:49+00:00", "outside": false},
+      "stamp": "0830ca02d8a51453caf6c3cf2cf45c5e998fc8ab56577089bda3042f8bd117c7"
+    }
+  ]
+}

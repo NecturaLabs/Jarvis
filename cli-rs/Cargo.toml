@@ -15,6 +15,7 @@ default = ["voice"]
 voice = ["dep:jarvis-voice"]
 
 [dependencies]
+unicase = "=2.10.0"
 unicode-normalization = "=0.1.26"
 jarvis-contracts = { path = "contracts" }
 jarvis-media = { path = "media" }
@@ -22,8 +23,8 @@ jarvis-distribution = { path = "distribution" }
 jarvis-documents = { path = "documents" }
 jarvis-voice = { path = "voice", optional = true }
 jarvis-local = { path = "local" }
+jarvis-memory = { path = "memory" }
 jarvis-outgoing = { path = "outgoing" }
-jarvis-secrets = { path = "secrets" }
 jarvis-terminal = { path = "terminal" }
 jarvis-gateway = { path = "gateway" }
 jarvis-engine = { path = "engine" }

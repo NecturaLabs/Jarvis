@@ -14,6 +14,7 @@ from jarvis.grounding import MAX_KEPT, plain, taken_from
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
+from jarvis.redact import named_plainly
 from jarvis.toolgroups import CORE, CORE_NAME, GROUPS, ToolGroup
 
 if TYPE_CHECKING:
@@ -241,6 +242,7 @@ class Request:
     noted: str = ""
     delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
+    tell: Callable[[str], None] = field(default=lambda _words: None)  # given what is `added`
     sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
     said: str = field(default="", repr=False)  # what a request heard in PC audio said (ADR 0043)
     # The numbers someone gave the model, not the model: the agent adds what the owner pasted,
@@ -408,6 +410,7 @@ class Request:
         """Note words the owner typed into the request while it ran, as their own."""
         self.steered.append(words)
         self.sources.give(words)
+        self.tell(words)
 
     def take_over(self, heard: str, *, pc_overlap: bool) -> None:
         """Make a request PC audio began the owner's: the owner spoke over it (ADR 0008).
@@ -500,8 +503,12 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
     delegated: bool = False,
     pc_overlap: bool = False,
     said: str = "",
+    tell: Callable[[str], None] = lambda _words: None,
 ) -> Generator[Request]:
-    """Mark everything run inside as part of one new request; `words` are the owner's own."""
+    """Mark everything run inside as part of one new request; `words` are the owner's own.
+
+    `tell` is given those the owner adds while it runs.
+    """
     request = Request(
         foreign,
         typed=words,
@@ -514,6 +521,7 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
         noted=noted,
         delegated=delegated,
         pc_overlap=pc_overlap,
+        tell=tell,
     )
     with handling(request):
         yield request
@@ -619,11 +627,11 @@ class Operation:
     current" binds the exact target the audit log records.
     `shortcuts` are the phrasings that mean this operation without the model's help.
     `hashed` names the arguments the audit log keeps only as a SHA-256 and a length, never as
-    text. `withheld` names more of them for one call: an address with a secret in it. `verbatim`
-    names the string arguments kept exactly as written, not trimmed: file text,
-    whose leading spaces and line breaks matter. With `audit_text=False` the audit log keeps a
-    result's text only as a SHA-256 and a length (a shell command's output can hold anything the
-    owner's user can read).
+    text. `withheld` names more of them for one call: an address with a secret in it. `kept_text`
+    returns a result's text as the log may hold it. `verbatim` names the string arguments kept
+    exactly as written, not trimmed: file text, whose leading spaces and line breaks matter. With
+    `audit_text=False` the audit log keeps a result's text only as a SHA-256 and a length (a shell
+    command's output can hold anything the owner's user can read).
     `clamped` names the number arguments that are amounts: a value past either end of its range
     is brought to that end instead of refused (a volume of 200 is the most, 100). Never a number
     that picks something (an id, a PID, a listed number): the nearest one is another thing.
@@ -677,6 +685,7 @@ class Operation:
     shortcuts: tuple[Shortcut, ...] = ()
     hashed: frozenset[str] = frozenset()
     withheld: Callable[[Mapping[str, Any]], Collection[str]] | None = None
+    kept_text: Callable[[str], str] | None = None
     verbatim: frozenset[str] = frozenset()
     clamped: frozenset[str] = frozenset()
     audit_text: bool = True
@@ -895,7 +904,8 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
         if key not in props:
             # Naming what it takes lets the model fix the call at once, not guess again.
             offered = ", ".join(repr(name) for name in props) or "none"
-            raise ArgumentError(f"unknown argument {key!r} (its arguments: {offered})")
+            named = f" {key!r}" if named_plainly(str(key)) else ""  # not an address, for the log
+            raise ArgumentError(f"unknown argument{named} (its arguments: {offered})")
         kind = props[key].get("type")
         if key in op.verbatim and kind == "string":
             cleaned[key] = _check_string(key, props[key], value, verbatim=True)
@@ -917,22 +927,27 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
 class Registry:
     """The operations offered to the model; anything else is refused."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - what is told to them, by keyword
         self,
         ops: Iterable[Operation],
         *,
         resets: Iterable[Callable[[], None]] = (),
         leaves: Iterable[Callable[[], None]] = (),
+        heard: Iterable[Callable[[str], None]] = (),
+        gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
-        `leaves` end what they keep running once Jarvis leaves the mode they belong to.
+        `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
+        told the owner's own words of each request, and `gave` what files and commands gave.
         """
         super().__init__()
         self.web_root = ""
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
+        self._heard = tuple(heard)
+        self._gave = tuple(gave)
         self._index(ops, groups)
 
     def _index(self, ops: Iterable[Operation], groups: tuple[ToolGroup, ...]) -> None:
@@ -949,6 +964,16 @@ class Registry:
         """Make the operations forget what they keep from the conversation (search results)."""
         for reset in self._resets:
             reset()
+
+    def heard(self, words: str) -> None:
+        """Tell the operations words the owner said or typed, also when none of them is called."""
+        for hears in self._heard:
+            hears(words)
+
+    def gave(self, text: str) -> None:
+        """Tell the operations what a file or a command gave."""
+        for hears in self._gave:
+            hears(text)
 
     def leave(self) -> None:
         """End what the operations keep running: Jarvis left their mode (a dev server)."""
@@ -970,7 +995,14 @@ class Registry:
         return self._copy(kept)
 
     def _copy(self, ops: Iterable[Operation], web_root: str = "") -> Registry:
-        copied = Registry(ops, resets=self._resets, leaves=self._leaves, groups=self._groups)
+        copied = Registry(
+            ops,
+            resets=self._resets,
+            leaves=self._leaves,
+            heard=self._heard,
+            gave=self._gave,
+            groups=self._groups,
+        )
         copied.web_root = web_root or self.web_root
         return copied
 

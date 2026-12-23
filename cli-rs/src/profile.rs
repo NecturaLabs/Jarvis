@@ -1,6 +1,6 @@
 //! Use the client profile only. Never look in the host or coding agents' folders.
 use jarvis_contracts::{LIMITS, TEXTS, folders::Folders};
-use jarvis_local::ProfileDir;
+use jarvis_local::{ProfileDir, auditlog};
 use serde_json::json;
 use std::time::{Duration, Instant};
 use std::{
@@ -201,6 +201,14 @@ impl Profile {
         self.setting(section, key)
             .and_then(Item::as_str)
             .unwrap_or(fallback)
+    }
+    /// What `[privacy]` says of the audit log.
+    pub fn audit_rules(&self) -> auditlog::Rules {
+        let words = self.setting("privacy", "audit_text").and_then(Item::as_str);
+        auditlog::Rules {
+            keep_days: self.number("privacy", "keep_days", 30).min(3650) as u32,
+            digest: words == Some("digest"),
+        }
     }
     pub fn number(&self, section: &str, key: &str, default: usize) -> usize {
         self.setting(section, key)
@@ -449,6 +457,15 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
         if !seconds.is_some_and(|n| (0.0..=86400.0).contains(&n)) {
             return Err("chat.ask_timeout_s must be a number between 0 and 86400".into());
         }
+    }
+    if let Some(words) = settings.get("privacy").and_then(|it| it.get("audit_text"))
+        && !matches!(words.as_str(), Some("full" | "digest"))
+    {
+        return Err(validation(
+            "privacy.audit_text",
+            "literal_error",
+            "Input should be 'full' or 'digest'",
+        ));
     }
     if let Some(boundaries) = settings.get("boundaries") {
         let boundaries = boundaries

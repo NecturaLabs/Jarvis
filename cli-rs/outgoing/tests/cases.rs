@@ -1,77 +1,26 @@
-//! What a look-up may carry off this PC, from the cases Python is held to as well
-//! (`contracts/cases/outgoing.json` and `contracts/cases/addresses.json`).
+//! Which addresses may be opened, from the cases Python is held to as well.
 use jarvis_contracts::{Json, WEB};
-use jarvis_outgoing::{
-    Given, Measure, address_arg, opened_refusal, place_refusal, refusal, typed_refusal,
-};
+use jarvis_outgoing::{Given, refusal, spelled};
 use serde::Deserialize;
 
-const SAID: Json = WEB.at("said").at("outgoing");
+const SAID: Json = WEB.at("outgoing").at("said");
 
-#[derive(Deserialize)]
-struct Search {
-    query: Vec<String>, // in parts, so that no secret stands in the file
-    why: String,
-    outside: bool,
-    #[serde(default)]
-    place: bool, // of `time_now` and `weather`, not a search
-    #[serde(default)]
-    mine: Vec<String>,
-    #[serde(default)]
-    kept: Vec<String>,
-    #[serde(default)]
-    said: String,
-}
-
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-#[derive(Default)]
-struct Address {
-    address: Vec<String>,
-    typed: Vec<String>,
+struct Case {
+    address: Vec<String>, // in parts, so that no secret stands in the file
     why: String,
-    outside: bool,
     given: Vec<Vec<String>>,
     read: Vec<Vec<String>>,
+    earlier: Vec<String>,
     words: String,
     cleared: bool,
-    mine: Vec<String>,
-    kept: Vec<String>,
-}
-
-fn why(kind: &str) -> Option<&'static str> {
-    (!kind.is_empty()).then(|| SAID.at(kind).words())
-}
-fn sentence(name: &str, kind: &str) -> Option<String> {
-    why(kind).map(|why| SAID.at(name).words().replace("{why}", why))
-}
-
-#[test]
-fn a_query_leaves_as_the_shared_cases_say() {
-    let cases = include_str!("../../../contracts/cases/outgoing.json");
-    let cases: Vec<Search> = serde_json::from_str(cases).unwrap();
-    assert!(!cases.is_empty());
-    for (at, case) in cases.into_iter().enumerate() {
-        let query = case.query.concat();
-        if case.place {
-            let expected = sentence("place", &case.why);
-            assert_eq!(place_refusal(&query, case.outside), expected, "{at}");
-            continue;
-        }
-        let by = Measure {
-            outside: case.outside,
-            mine: case.mine,
-            kept: case.kept,
-            said: case.said,
-        };
-        assert_eq!(refusal(&query, &by), why(&case.why), "{at}: {query:?}");
-    }
 }
 
 #[test]
 fn an_address_leaves_as_the_shared_cases_say() {
     let cases = include_str!("../../../contracts/cases/addresses.json");
-    let cases: Vec<Address> = serde_json::from_str(cases).unwrap();
+    let cases: Vec<Case> = serde_json::from_str(cases).unwrap();
     assert!(!cases.is_empty());
     for (at, case) in cases.into_iter().enumerate() {
         let mut given = Given::default();
@@ -81,26 +30,41 @@ fn an_address_leaves_as_the_shared_cases_say() {
         for text in &case.read {
             given.read(&text.concat());
         }
+        given.read(&case.earlier.concat());
         if case.cleared {
             given = Given::default();
         }
         given.read(&case.words);
         // A chat keeps them as this list, and takes them back from it.
         let given = Given::restored(given.newest());
-        let by = Measure {
-            outside: case.outside,
-            mine: case.mine,
-            kept: case.kept,
-            said: case.words,
-        };
-        let (refused, name, asked) = if case.typed.is_empty() {
-            let asked = case.address.concat();
-            (opened_refusal(&asked, &given, &by), "opened", asked)
-        } else {
-            let asked = case.typed.concat();
-            (typed_refusal(&asked, &given, &by), "typed", asked)
-        };
-        assert_eq!(refused, sentence(name, &case.why), "{at}: {asked:?}");
+        let asked = case.address.concat();
+        let why = (!case.why.is_empty()).then(|| SAID.at(&case.why).words());
+        let expected = why.map(|why| SAID.at("opened").words().replace("{why}", why));
+        assert_eq!(refusal(&asked, &given), expected, "{at}: {asked:?}");
+    }
+}
+
+#[test]
+fn a_given_address_has_one_spelling() {
+    for (written, sent) in [
+        (
+            "https://BIRDS.example:443/a/b//?x=~",
+            "https://birds.example/a/b/?x=~",
+        ),
+        (
+            "https://birds.example/%72ep%6frt/?a=%2f",
+            "https://birds.example/report/?a=%2F",
+        ),
+        ("https://birds.example", "https://birds.example/"),
+        ("https://birds.example/a#b", "https://birds.example/a#b"),
+        (
+            "https://me@birds.example/%72",
+            "https://me@birds.example/%72",
+        ),
+        // Not to be told apart, so nothing opens it. It stays as it is.
+        ("http://127.0.0.1:80\u{2100}", "http://127.0.0.1:80\u{2100}"),
+    ] {
+        assert_eq!(spelled(written), sent);
     }
 }
 
@@ -138,11 +102,4 @@ fn a_long_address_or_one_beyond_the_text_that_is_read_is_not_given() {
     let text = limits.at("text").whole();
     given.read(&format!("{} https://late.example/a", "é".repeat(text)));
     assert!(!given.has("https://late.example/a"));
-}
-
-#[test]
-fn the_tools_that_open_an_address_are_known() {
-    assert_eq!(address_arg("web_read"), Some("url"));
-    assert_eq!(address_arg("watch_video"), Some("source"));
-    assert_eq!(address_arg("web_search"), None);
 }

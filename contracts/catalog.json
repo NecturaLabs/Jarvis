@@ -1076,7 +1076,7 @@
         "type": "function",
         "function": {
           "name": "web_read",
-          "description": "Read by full URL. Use find for passages, reddit_read for post IDs. Cite only opened pages. Use another source after a challenge or refusal.",
+          "description": "Read by full URL. Use find for passages, reddit_read for post IDs. Cite only opened pages. Use another source after a challenge or refusal. Never write the user's details into an address.",
           "parameters": {
             "type": "object",
             "properties": {

@@ -23,7 +23,6 @@ from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
-from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -63,6 +62,7 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
+from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
@@ -892,7 +892,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         )
 
     shown = chat_pictures() if channel == "chat" else None
-    memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
+    memory = memory or MemoryOps(memory_store(paths.memory_file(), config.tools), web=web_turn)
     online = web_ops(
         web,
         shown,
@@ -1029,6 +1029,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
+        gave=(online.addresses.gave,),
     )
 
 
@@ -1432,7 +1434,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     notes, memory = (
         NotesStore(paths.notes_file(), person=person),
         MemoryOps(
-            MemoryStore(paths.memory_file(), language=persona.language),
+            memory_store(paths.memory_file(), config.tools, language=persona.language),
             web=web_turn,
             person=person,
         ),

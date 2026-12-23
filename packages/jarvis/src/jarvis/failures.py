@@ -16,6 +16,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
 )
 from jarvis.policy import TRUSTED_ORIGINS
+from jarvis.redact import BOUND, untyped
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -28,10 +29,13 @@ MAX_AUDIT_TEXT = 300  # characters the audit log keeps of a reason, an error or 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
     """Return the arguments as the audit log keeps them.
 
-    An operation's `hashed` ones are digests, and so are those it has `withheld` of this call.
+    An operation's `hashed` ones are digests, and so are those it has `withheld` of this call. Words
+    for a page are left out until the page was asked what they are for (`BOUND`).
     """
     if op is None:
         return with_digests(args, ())
+    if BOUND not in args:
+        args = untyped(op.name, args)
     return with_digests(args, {*op.hashed, *(op.withheld(args) if op.withheld else ())})
 
 

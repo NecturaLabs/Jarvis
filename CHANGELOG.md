@@ -43,6 +43,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `desktop = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
+- `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
+  (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it too. Before its first
+  change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
+  days. A request waits at most a quarter of a second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts and the owner's pages. It passes the
@@ -259,20 +263,40 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
-- Jarvis opens an address that holds a key, a token, a password or a card number only when you wrote it, a search
-  returned it or a page showed it, exactly so, in the same conversation. After Jarvis has read text from outside, the same goes for an
-  address with an e-mail address, a phone number, a private address, your own details or words of a long-term memory.
-  It also holds for addresses that Jarvis types into a page's form. Links with a signature or a token open
-  as before. The audit log keeps a refused address, and one with a secret in it, only as a length and a SHA-256.
+- Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
+  so: you wrote it, also in an earlier message, a search returned it, or a page, a preview, a file or a command showed it.
+  Links with a signature or a token open as before, and an address on this PC is never refused for one. The audit log keeps
+  an address with a secret, and a key typed into a form, only as a length and a SHA-256.
+- The terminal client holds the pages it reads to the same rule, also in an editor, with `jarvis -p` and for the people in a call.
+  It decides on your computer, and a resumed or compacted chat still knows the addresses it was given.
+- Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
+  such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
+  address itself.
+- `browser_act` types a password into a preview or a page on this PC, and into another site's page only when you wrote that
+  password in the conversation. The audit log, transcripts, logs, steps and results never hold it.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
-  number or a private address with one of them in it is told like any other.
+  number or a private address with some of them in it is told like any other.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
-  Settings that nothing reads any more are named as before, and no longer send every command to Python. The same program
+  Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
+  in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
-  follows a linked `sandbox` folder to the transcripts there.
+  follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
+- `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
+  several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
+  log cannot be written, the command says so and ends with 1; before, only the log files told of it.
+- `jarvis memory` in the terminal client says that a linked folder is why it cannot use its memories, as when
+  `~/.local/state` is on another drive. It stopped there before, too, with "unable to open database file". The client
+  still keeps nothing behind a link. `jarvisctl` and Jarvis itself do.
+- The terminal client keeps its audit log as the host does. `privacy.keep_days` (30 by default) and
+  `privacy.audit_text` now apply to it. A log that reaches 5 MB is moved aside, with five older ones kept, which
+  `jarvis archive` and `jarvis forget` include. Two clients never write at once, and secrets in an event are masked.
+  Before, the log grew without end. Each event has its time under `ts`, as on the host. A log that cannot be moved
+  aside is written on, on the host too, where the event and an older log were lost. `jarvis archive` and
+  `jarvis forget` wait until no other client writes to it, and a word other than `full` or `digest` for
+  `privacy.audit_text` is reported.
 - A long request goes on when its earlier work cannot be summarized: the oldest steps are left out, and the model is
   told so. It ended with an error before in the terminal client, in Coding chats on the web and on the Rust engine.
 - Reports saved as HTML artifacts work as they were made when you preview or share them: their styles show and the
@@ -284,6 +308,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   masks the end of ordinary words such as "risk-assessment" or "Risk-Classification". Values such as `password=None` and
   comparisons such as `password==entered` stay. A key that a terminal's colour or an unseen character stands before or
   in is masked too, also in the titles of chats.
+- Long-term memory refuses a card number that stands among other numbers, as with its expiry date
+  ("4111 1111 1111 1111 12/27") or a house number before it. Before, most of these were kept, and a web search that held
+  one was sent. A number that begins as no card does is no longer taken for one, so two phone numbers in a row are
+  kept. What is already kept stays as it is.
+- The terminal client's input history leaves out every line that gives a value to the name of a secret, such as
+  `cookie: ...`, `passwd=...` or a password in JSON. Before, it knew only `token`, `api_key`, `password` and `secret`.
+- `jarvis memory correct` sees that a memory is already kept in Hindi and other scripts with vowel signs, as `jarvisctl`
+  does. Before, it kept the same words twice.
 - Jarvis reads the certificates for its model client once and not for each call, which took 3 to 4 ms a time: about
   10 ms less for a request with one tool.
 - Every setting of the host, with its limits, is now defined once, in `contracts/settings.json`. The configuration page
@@ -1381,6 +1413,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   each reply. The model server then reads the whole conversation again only once in many requests.
 - When the Rust engine's program goes missing or no longer fits while Jarvis Web runs, the Python worker answers, as it does
   when that is so at the start. The engine answers again once its program is back.
+- When Jarvis Web forgot some of the memories you chose and then failed on one, the audit log named none of them. It
+  now names those that are gone, and says so when one got no answer (`memory_forget_unknown`).
 - The audit log of Jarvis Web takes only the Rust engine's own decisions from it, not any event the engine names.
 - A Word or Excel file with tags nested thousands deep no longer ends the terminal client; it is refused like any other
   damaged file.

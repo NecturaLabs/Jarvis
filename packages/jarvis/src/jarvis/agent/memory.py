@@ -72,6 +72,7 @@ class AgentMemory(AgentBase):
         session = self._bind_session(foreign=origin not in TRUSTED_ORIGINS)
         self._follow_index()
         self._read_digest = self._prompt_digest()  # what this request's first call starts with
+        self._told(request.words)  # after a conversation that ended was forgotten
         if kept:
             self._keep_request(session, text, (origin, request, sum(map(len, pasted))), pictures)
         return session

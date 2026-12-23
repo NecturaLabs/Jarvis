@@ -32,6 +32,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import action_hash, decide
+from jarvis.redact import BOUND, untyped
 from jarvis.toolgroups import CORE_NAME
 
 if TYPE_CHECKING:
@@ -361,7 +362,7 @@ class AgentGate(AgentWords):
             args = validate_args(op, asked)
         except ArgumentError as exc:
             if hooks.call_shown is not None and isinstance(asked, dict):
-                hooks.call_shown(CallShown(name, cast("dict[str, Any]", asked), ""))
+                hooks.call_shown(CallShown(name, untyped(name, cast("dict[str, Any]", asked)), ""))
             self._audit.record("tool_rejected", op=name, reason=str(exc))
             return Result(
                 wording.line(wording.NOT_RUN, str(exc), "Fix the arguments and call it again."),
@@ -391,6 +392,7 @@ class AgentGate(AgentWords):
         if self._registry.web_root:
             turn.web_actions[id(call)] = digest
         if turn.hooks and turn.hooks.call_shown is not None:
+            args = args if BOUND in args else untyped(op.name, args)
             turn.hooks.call_shown(CallShown(op.name, args, digest))
 
     def _unbind(
