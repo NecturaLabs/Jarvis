@@ -48,7 +48,7 @@ beside the command's output, or nothing if it is empty.
 [`contracts/engine.json`](../../contracts/engine.json) holds the fields of every message with an example. Both
 sides write one JSON object per line. Every message has a `type`, and all but `hello` and `error` carry
 the `request` they belong to. An answer repeats the `id` of its question. `call` names the tool call that a
-question is about. It is null unless `checkpoints` is on and the tool changes something.
+question is about, by the model's name of it. It is null for work that the engine does by itself.
 
 To the engine:
 
