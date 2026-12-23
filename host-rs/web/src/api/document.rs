@@ -7,13 +7,12 @@
 
 use std::sync::LazyLock;
 
-use anyhow::Context as _;
-use fancy_regex::Regex;
 use http::StatusCode;
 use jarvis_contracts::artifacts::{LARGEST, is_path, kind};
+use regex_lite::Regex;
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Halt, POLICY, Said,
+    Answer, Api, Asked, Halt, POLICY, Said,
     artifacts::text,
     files::{Access, UNAVAILABLE, UNREADABLE, no},
     shared::{MOST_FIELDS, NOT_FOUND, PAGE, page, plainly, sent},
@@ -39,18 +38,35 @@ pub fn is_document(path: &str) -> bool {
     artifact(path).is_some()
 }
 
-/// What a browser asks others for at once: where a tag of that kind begins.
-static CLOSED: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    let kinds = pages::rules("closed").join("|");
-    Regex::new(&format!("(?i)<(?={kinds})")).ok()
+/// The tags of a closed kind that do nothing of that sort.
+static OPEN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    let forms = pages::rules("open").join("|");
+    Regex::new(&format!("^(?:{forms})")).ok()
 });
 
 /// `document` as it is sent: nothing in it makes a browser turn to others at once. No policy stops
 /// `<link rel=preconnect>`, and a frame inside could hold one written in entities. A refresh is
 /// stopped only after its host was looked up. Such a tag is sent as a comment.
-fn closed(document: &str) -> anyhow::Result<String> {
-    let kinds = CLOSED.as_ref().context("the tags to close are unknown")?;
-    Ok(kinds.try_replacen(document, 0, "<!")?.into_owned())
+fn closed(document: &str) -> String {
+    let is_kind = |rest: &str, kind: &String| {
+        let name = rest.as_bytes().get(..kind.len());
+        name.is_some_and(|name| name.eq_ignore_ascii_case(kind.as_bytes()))
+    };
+    let is_open = |rest: &str| OPEN.as_ref().is_some_and(|open| open.is_match(rest));
+    let mut parts = document.split('<');
+    let mut sent = parts.next().unwrap_or_default().to_owned();
+    for rest in parts {
+        sent.push('<');
+        if pages::rules("closed")
+            .iter()
+            .any(|kind| is_kind(rest, kind))
+            && !is_open(rest)
+        {
+            sent.push('!');
+        }
+        sent.push_str(rest);
+    }
+    sent
 }
 
 /// `said` with the headers of a document that only this site, or its page elsewhere, may frame.
@@ -92,7 +108,7 @@ impl Api {
             _ => Err(no(NOT_FOUND)),
         };
         let said = match content {
-            Ok(("html", words)) => page(StatusCode::OK, closed(&words).after_change()?),
+            Ok(("html", words)) => page(StatusCode::OK, closed(&words)),
             Ok(_) => plainly(no(NOT_FOUND)),
             Err(refused) => plainly(refused),
         };
@@ -102,7 +118,7 @@ impl Api {
     /// `/api/artifact/preview?path=<path>&revision=<revision>`
     pub(super) fn preview(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         let said = match self.own_html(asked, user)? {
-            Ok(content) => page(StatusCode::OK, closed(&content).after_change()?),
+            Ok(content) => page(StatusCode::OK, closed(&content)),
             Err(refused) => plainly(refused),
         };
         Ok(sealed(asked, said, &self.page))

@@ -275,10 +275,12 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_queue.py tests/test_webchat_front_runs.py \
             tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
-            tests/test_webchat_front_spotify.py tests/test_webchat_front_voice.py \
-            tests/test_webchat_front_voice_waits.py \
+            tests/test_webchat_front_socket.py tests/test_webchat_front_spotify.py \
+            tests/test_webchat_front_voice.py tests/test_webchat_front_voice_waits.py \
             tests/test_webchat_http3.py \
+            tests/test_webchat_line.py tests/test_webchat_changeover.py \
             tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
@@ -474,15 +476,18 @@ jobs:
           chown -R me: .
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
+          export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup override set 1.100.1
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+            tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
           wait "$coding" || { cat coding.txt; exit 1; }

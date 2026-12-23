@@ -494,8 +494,8 @@ def test_stop_ends_the_run_by_its_request_or_by_its_chat_after_the_page_came_bac
         seen = _send_and_leave(origin, {"message": "Long.", "request": "a" * 32}, read=1)
         chat = seen[0]["id"]
         assert sandbox.started.wait(5)
-        run = service.run_of("local", chat)
-        assert run is not None
+        page, lines, joined = _follow(origin, chat, after=0)
+        assert joined.wait(5)
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             # A page that was closed does not know the request: it names the chat.
             client.post(
@@ -503,8 +503,8 @@ def test_stop_ends_the_run_by_its_request_or_by_its_chat_after_the_page_came_bac
                 json={"request": "f" * 32, "chat": chat},
                 headers={"Origin": origin},
             )
-        _until(lambda: run.finished, "the run stopping")
-        assert _events(run)[-1]["type"] == "stopped"
+        page.join(10)
+        assert lines[-1]["type"] == "stopped"
         _until(lambda: service.run_of("local") is None)
         assert _chats(tmp_path).get(chat) is None  # stopped before it wrote or did anything
     finally:
@@ -739,8 +739,8 @@ def test_stop_and_steer_name_the_chat_alone_from_a_page_that_did_not_start_the_r
         seen = _send_and_leave(origin, {"message": "Long.", "request": "a" * 32}, read=1)
         chat = seen[0]["id"]
         assert sandbox.started.wait(5)
-        run = service.run_of("local", chat)
-        assert run is not None
+        page, lines, joined = _follow(origin, chat, after=0)
+        assert joined.wait(5)
         # Another tab, or the page after a reload, knows the run only by its chat.
         steered = _post(origin, "/api/steer", {"chat": chat, "message": "Also this."})
         assert steered.status_code == 200
@@ -748,8 +748,8 @@ def test_stop_and_steer_name_the_chat_alone_from_a_page_that_did_not_start_the_r
         stopped = _post(origin, "/api/stop", {"chat": chat})
         assert stopped.status_code == 200
         assert stopped.json() == {"stopped": True}
-        _until(lambda: run.finished, "the run stopping")
-        assert _events(run)[-1]["type"] == "stopped"
+        page.join(10)
+        assert lines[-1]["type"] == "stopped"
         for body in ({}, {"chat": "x"}, {"request": 5}):
             assert _post(origin, "/api/stop", body).status_code == 400
     finally:
@@ -1218,6 +1218,26 @@ def test_invalid_recovery_timestamp_never_interrupts_startup(tmp_path: Path, bad
     again.gate.set()
     assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 0
     assert not again.words
+
+
+@pytest.mark.parametrize("how", ["", "replaced"])
+def test_a_request_the_program_noted_as_stopped_does_not_go_on(tmp_path: Path, how: str) -> None:
+    first, worker = _open()
+    chats = _chats(tmp_path, "mine")
+    chats.recent()
+    run = first.start_run(chats, None, "Long.", request="e" * 32)
+    assert worker.started.wait(5)
+    first.drain(wait_s=10)
+    assert run.file
+    run.file.with_suffix(".stopped").write_text(how)
+    second, again = _open()
+    again.gate.set()
+    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 0
+    assert not again.words
+    assert not list(run.file.parent.iterdir())
+    _, messages = chats.get(run.chat) or ("", [])
+    # The page gives back the words of a stopped one, but nobody those of a replaced one.
+    assert [message["content"] for message in messages] == (["Long.", ""] if how else [])
 
 
 @pytest.mark.parametrize("resumes", [0, 3])

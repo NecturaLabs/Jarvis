@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
+from jarvis import contract
 from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
@@ -10,10 +11,7 @@ if TYPE_CHECKING:
 
     from jarvis.pictures import Picture
 
-UNREAD_PICTURES = (
-    "The pictures sent with this message could not be read, so there is nothing to look at. "
-    "Attach them again."
-)
+UNREAD_PICTURES = contract.TEXTS["request"]["unread_pictures"]
 
 
 def attachment_note(root: Path, pictures: list[Picture]) -> str:

@@ -2,23 +2,24 @@
 //!
 //! Python still does this: nothing here is called yet, so its parts are built for their tests alone.
 
-mod calls;
-mod chat;
+pub mod calls;
+pub mod chat;
 mod childlog;
 mod described;
 mod earlier;
 mod filter;
 mod lines;
-mod model;
+pub mod model;
 mod network;
 mod outside;
-mod sandbox;
+pub mod sandbox;
 mod scratch;
 mod seccomp;
-mod shut;
+pub mod shut;
 mod told;
 mod toolbox;
-mod tools;
-mod transcript;
+pub mod tools;
+pub mod transcript;
+pub mod turn;
 mod typed;
-mod usrview;
+pub mod usrview;

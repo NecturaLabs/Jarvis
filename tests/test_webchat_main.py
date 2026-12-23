@@ -133,8 +133,9 @@ def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> No
         asked.append(root)
         return 2
 
-    site = SimpleNamespace(chat=SimpleNamespace(resume_runs=resume_runs), auth_store=None)
-    entry.resume_cut_runs(cast("Any", site), cast("Any", object()), tmp_path)
+    chat = SimpleNamespace(resume_runs=resume_runs)
+    site = SimpleNamespace(chat=chat, auth_store=None, root=tmp_path)
+    entry.front.resume(cast("Any", site))
     assert asked == [tmp_path]
 
 

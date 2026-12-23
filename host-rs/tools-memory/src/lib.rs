@@ -22,6 +22,7 @@ use jiff::{Timestamp, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+pub use facts::recall_limit;
 use facts::{refused, say, wrapper};
 use request::{Facts, Whose};
 

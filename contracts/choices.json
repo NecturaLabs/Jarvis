@@ -90,6 +90,17 @@
     "stopped": {},
     "error": {}
   },
+  "run_essential": [
+    "started",
+    "queued",
+    "todos",
+    "context",
+    "resumed"
+  ],
+  "run_live": [
+    "audio",
+    "ping"
+  ],
   "usage_tier": {
     "T0": {},
     "T1": {},
