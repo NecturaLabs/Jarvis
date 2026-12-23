@@ -63,6 +63,8 @@ fn failure(error: Failure, name: &str, origin: &str, action: bool, for_callers: 
 impl Gateway {
     /// Execute one already authorized, schema-validated remote operation.
     /// Outside content is returned verbatim with its origin for the agent to delimit.
+    /// `gives` holds the parts of a look-up or a list of sites whose addresses may be opened as
+    /// they are, without the words the model asked with.
     pub fn execute(&mut self, name: &str, args: &Value, cancel: &AtomicBool) -> Value {
         self.execute_inner(name, args, cancel, &mut SearchLimits::default())
     }

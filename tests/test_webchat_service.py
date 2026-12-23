@@ -3597,8 +3597,15 @@ class _KeptSpeech(Speech):
         return wav_bytes(pcm, 24_000), pcm, 24_000
 
     @override
-    def _synthesize(self, setting: str, text: str, *, fallback: str = "") -> bytes:
-        del setting, fallback
+    def _synthesize(
+        self,
+        setting: str,
+        text: str,
+        *,
+        fallback: str = "",
+        stopped: Callable[[], bool] | None = None,
+    ) -> bytes:
+        del setting, fallback, stopped
         self.whole.append(text)
         return wav_bytes(bytes(480), 24_000)
 

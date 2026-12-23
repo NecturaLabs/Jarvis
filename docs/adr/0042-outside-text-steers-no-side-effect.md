@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources. Amended by [ADR 0066](0066-web-workspace.md) and [ADR 0067](0067-the-workspace-is-the-limit.md) (Web commands).
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources. Amended 2026-12-23 (below): what a shown path is compared with. Amended by [ADR 0066](0066-web-workspace.md) and [ADR 0067](0067-the-workspace-is-the-limit.md) (Web commands).
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -56,7 +56,7 @@ everything stops "look it up and remind me".
   that any text holds ("at the end of") can now refuse a reminder, so measure it (below). A part the owner said is theirs wherever else it is written. The request
   keeps what it read for this, as the model read it (a result cut to `tool_text_chars` is kept cut,
   so what the model never saw is not compared), in memory only (`Request.heard_text`: at most
-  200,000 characters, the newest, and out of the object's repr), never logged or saved.
+  1,000,000 characters, 200,000 in Jarvis Web, the newest, and out of the object's repr), never logged or saved.
 - **Effect refusal.** Four operations have no target to compare, and the gate names them
   (`BY_EFFECT` in `agent/constants.py`, as `HEARD_NEVER_CHANGES` names the volume tools already):
   `pc_power`, `pc_volume`, `spotify_set_volume`, `spotify_change_volume`. After outside text such a
@@ -275,3 +275,21 @@ each result so remote files and pages still receive their own checks.
 YOLOFR additionally lets the local shell and file writer act on outside text.
 That choice applies only to the CLI on the computer running it. The host,
 web chat, editor and remote operations keep their existing checks.
+
+## Amendment (2026-12-23): what a shown path is compared with
+
+A path that Jarvis printed itself, in a listing or as the file it read, may be acted on without the user naming it.
+It is now compared with everything else the request read: the lines a search shows and the text of every other file
+count, also when the same result printed the path. Only the names in a listing and a file's own text about itself are
+left out, and so is what the files of one project in Jarvis's workspace (the same first folder) say about another file
+of it: a command may change those as well, and they name one another. The file tools return their names apart from the text (`Result.entries`, `Result.prose`).
+
+A request keeps the newest 1,000,000 characters of outside text (`grounding.MAX_HEARD`, about 50 full reads; 200,000 in
+Jarvis Web, as before). Once some of it is gone, a call runs only on what the
+user's words name: the whole value, the last part of a path, or half the words of a longer text (`grounding.named`).
+Jarvis Web's files and the terminal client already worked this way. A long piece of work through `jarvisctl acp` or
+`jarvisctl -p` that reads more than that must name the files it changes, or be split into shorter requests.
+
+Limits that stay: the name of a file can itself hold words, and names are not compared. A file that another of the user's
+files mentions is refused until the user names it in full, with its ending; the refusal says so. That is common among
+notes that link to one another.

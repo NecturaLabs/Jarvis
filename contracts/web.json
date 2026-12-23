@@ -40,6 +40,14 @@
   "outgoing": {
     "long_code": 32,
     "mixed_code": 24,
+    "parts": 9,
+    "shown_characters": 4000,
+    "given": {"kept": 500, "characters": 2000, "text": 200000},
+    "said": {
+      "secret": "it holds what looks like a key, a token, a password or a card number",
+      "long": "it is too long to be checked",
+      "opened": "the address was not opened, because {why} and nothing in this conversation gave it exactly so"
+    },
     "unseen": [
       "034F",
       "115F-1160",

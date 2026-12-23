@@ -29,7 +29,7 @@ from jarvis import contract, logfiles
 from jarvis.logline import event
 from jarvis.operations import OperationStoppedError
 from jarvis_host import hostprogram
-from jarvis_host.hostprogram import START_S, end, hang_up, log_level
+from jarvis_host.hostprogram import LAST_S, START_S, end, hang_up, log_level
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -38,13 +38,10 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 # Both ends must speak the same one: raise it with `PROTOCOL` in host-rs/tools/src/lib.rs.
-PROTOCOL: Final = 3
+PROTOCOL: Final = 4
 NAME: Final = "jarvis-tools"
 BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
-# For the program to end once its socket is closed. It may be renewing a Spotify login first, and a
-# new token it could not save would be lost.
-LAST_S = 30.0
 _STOPPED: Final[str] = contract.MEDIA["said"]["watch"]["stopped"]
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again

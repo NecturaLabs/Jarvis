@@ -5,7 +5,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 
 | File | Holds |
 |---|---|
-| `limits.json` | How large and how long things may be, which fields a computer’s model call may have, by the type each must be, and how many chat sockets there are and for how long. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
+| `limits.json` | How large and how long things may be, which fields a computer’s model call may have, by the type each must be, how many chat sockets there are and for how long, and how long a client may be silent while it is listened to. Where a name has a unit, it says so, such as `bytes`, `characters` or `_s` for seconds. |
 | `choices.json` | The values each option may have, in order, most with the label shown. |
 | `texts.json` | Sentences that more than one side says, or that one side recognizes when the other says it. Installed clients compare some of them, so reword one only if it is acceptable that an older client no longer recognizes it. |
 | `errors.json` | The error numbers an editor gets over ACP. |
@@ -21,8 +21,8 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `help.json` | The terminal client's commands, help text and settings names. |
 | `replies.json` | What Jarvis's own answers are checked for. By the engine and in Python: the words that the result of a call begins with when it did not work (`failed_call`), the stock interjections before one (`openers`), and as regular expressions a stock offer of more help after one (`offer`). In Python so far: the claim that a program is open or running (`program_state`; a match with the group `then` does not count) and a question about what was meant (`asked_meant`). They are matched without regard to case, and never against what the user says. |
 | `logs.json` | What a log line of any program holds: its fields, levels and outcomes, how a code and an error of Python look, and every event with what it means. |
-| `web.json` | What the web tools of the host share: the services and limits, the words for each failure, what counts as unseen or as a long code in what goes out, the tables of countries, regions and weather, in `leaves` which tool sends what to the web, for the filters, and in `public_code` the hosts that builds read from. |
-| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, and the words of each answer and failure. |
+| `web.json` | What the web tools of the host share: the services and limits, the words for each failure, what counts as unseen or as a long code in what goes out, how many given addresses a chat keeps, the tables of countries, regions and weather, in `leaves` which tool sends what to the web, for the filters, and in `public_code` the hosts that builds read from. |
+| `spotify.json` | What Python and Rust share about Spotify: its addresses, what a login asks for, every limit and wait, the operations with the arguments each takes, and the words of each answer and failure. |
 | `settings.json` | Every setting of the host: its type, default, limits, further rules and what it does, with the words of each error ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md)). Rust reads `config.toml` by it. The Python models have the same rules for one more release, and a test compares them. |
 | `jarvisctl.json` | What `jarvisctl` takes on its command line, and its help: every command, action and option. It also holds what `status` says without a model and what bare `jarvisctl` says, `speed`, `pc-audio` and `wake` without a value, `pause`, `resume` and `hush`, `unload`, what `archive` writes, which commands the sandbox refuses, and which have no answer for an agent. Python builds its parser from it, and `host-rs/ctl` writes the help pages from it. |
 | `kept.json` | What the host keeps in its state folder: what `jarvisctl forget --everything` deletes, in order, what it leaves and why, and what it says. A new file in that folder goes into one of the two lists. |
@@ -46,7 +46,7 @@ How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
-  Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json`, `tools-media` `media.json` and
+  Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools-processes` `processes.json`, `schedule` `schedule.json`, `settings` `settings.json`,
   `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.

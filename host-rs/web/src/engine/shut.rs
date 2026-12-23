@@ -427,7 +427,10 @@ mod tests {
         let both = by("*.key");
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))?;
         let both: Vec<_> = both?.into_keys().collect();
-        assert_eq!(both, [SCRATCH, "/workspace/.tmp", "/workspace/keys/door.key"]);
+        assert_eq!(
+            both,
+            [SCRATCH, "/workspace/.tmp", "/workspace/keys/door.key"]
+        );
 
         fs::set_permissions(place.path(), fs::Permissions::from_mode(0o000))?;
         let (listed, led) = (deny("*.key")?.masks(place.path()), deny("/workspace/a"));

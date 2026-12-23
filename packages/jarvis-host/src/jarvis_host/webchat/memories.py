@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs
 
 from jarvis.audit import AuditLog
-from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, StoreError, UnknownError
 from jarvis_host.memoryprogram import store as chosen_store
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
 from jarvis_host.persona import PersonaStore
+from jarvis_host.rustmemory import memory_ops
 from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.runs import state_folder
 
@@ -54,8 +54,14 @@ def memory_store(
 def recalled(root: Path, words: str, tools: ToolsConfig) -> Recalled:
     """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
     language = PersonaStore(_state(root) / "persona.json").language
-    store = memory_store(root, tools, language=language)
-    return MemoryOps(store, web=True, person="user").recall(words, include_outside=False)
+    ops = memory_ops(
+        _state(root) / "memory.sqlite",
+        tools,
+        language=language,
+        web=True,
+        person="user",
+    )
+    return ops.recall(words, include_outside=False)
 
 
 def notes_store(root: Path) -> NotesStore:

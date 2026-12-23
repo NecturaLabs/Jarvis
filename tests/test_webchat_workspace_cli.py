@@ -724,10 +724,11 @@ def test_gateway_voice_uses_the_signed_in_profile(
             return True
 
         @staticmethod
-        def say(root: Path, session: str, text: str) -> bytes:
+        @contextmanager
+        def spoken(root: Path, text: str, _worker: object) -> Generator[bytes]:
             assert root == ws_server.site.root / "profiles" / ws_server.tester_a_profile
-            assert (session, text) == ("", "hello")
-            return b"wave"
+            assert text == "hello"
+            yield b"wave"
 
     monkeypatch.setattr(ws_server.site.chat, "speech", Speaker())
     with ws_server.cli(ws_server.tester_a_token) as client:
