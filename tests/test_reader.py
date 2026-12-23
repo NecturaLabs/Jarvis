@@ -143,7 +143,7 @@ def tried(what, how):
         said[what] = type(exc).__name__
 libc = ctypes.CDLL(None, use_errno=True)
 def called(number, *args):
-    if libc.syscall(number, *args) < 0:
+    if libc.syscall(number, *map(ctypes.c_long, args)) < 0:
         raise OSError(ctypes.get_errno(), "refused")
 tried("internet", lambda: socket.socket(socket.AF_INET))
 tried("unix", lambda: socket.socket(socket.AF_UNIX))
@@ -164,6 +164,7 @@ socket.socket(fileno=0).sendall(json.dumps(said).encode() + b"\\n")
     refused = {key: value for key, value in said.items() if key not in {"environment", "open"}}
     assert refused.keys() >= {"internet", "unix", "memory", "trace", "file", "home", "writes"}
     assert "done" not in refused.values()
+    assert refused["memory"] == refused["trace"] == "PermissionError"  # by the filter
 
 
 @pytest.mark.parametrize("page", ["hangs", "computes", "eats", "dies", "writes", "lies", "points"])
@@ -383,11 +384,12 @@ class _Ups(LookUps):
         return {"ok": True, "text": "One \ud83d two", "listed": []}
 
 
-def test_each_question_has_its_answer_on_its_own_socket() -> None:
+def test_each_question_has_its_answer_on_its_own_socket(caplog: pytest.LogCaptureFixture) -> None:
     link, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     serving = threading.Thread(target=entry.serve, args=(theirs, _Ups(Pages())))
     serving.start()
-    question = {"what": "look_up", "request": "1", "profile": "2", "args": {}, "judged": False}
+    question = {"what": "look_up", "request": "1", "profile": "2", "judged": False}
+    question["args"] = {"url": "https://marzipan.example/"}
     for name, heard in (
         ("reads", b'{"ok":true,"listed":[],"bytes":9}\nOne ? two'),
         ("fails", b""),
@@ -403,6 +405,9 @@ def test_each_question_has_its_answer_on_its_own_socket() -> None:
     serving.join(10)
     theirs.close()
     assert not serving.is_alive()
+    assert "RuntimeError" in caplog.text
+    assert "words of a page" not in caplog.text
+    assert "marzipan" not in caplog.text
 
 
 def test_a_stop_does_not_end_it_before_its_socket_closes() -> None:
