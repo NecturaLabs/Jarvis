@@ -98,8 +98,8 @@ from outside still cannot make a site public, act on Spotify, or save a memory o
 - [ADR 0042](0042-outside-text-steers-no-side-effect.md): its refusal of a Web command after outside text
   becomes a refused connection, and only to a host that text named
 - [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
-- `packages/jarvis-host/src/jarvis_host/webchat/outside_host.py`,
+- `host-rs/web/src/engine/outside.rs`,
   `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
-  `packages/jarvis-host/src/jarvis_host/webchat/taskcheck.py` (`_change_check`),
+  `host-rs/gate/src/web/check.rs`,
   `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
   `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`
