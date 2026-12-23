@@ -14,12 +14,12 @@ pub const BREAKS: [char; 10] = [
 
 /// The answer of one that has none: the lines it says to people, without colour, and what it says as
 /// errors.
-pub fn lines(command: &str, said: &str, errors: &[String], code: u8) -> String {
+pub fn lines(command: impl Into<Value>, said: &str, errors: &[String], code: u8) -> String {
     let lines = said.split(BREAKS).filter(|line| !strip(line).is_empty());
     let lines: Vec<_> = lines.map(|line| COLOUR.replace_all(line, "")).collect();
     let after = [("output", lines.into()), ("errors", errors.into())];
     let after = after.map(|(name, value)| (name.to_owned(), value));
-    written(command, Map::new(), code, Map::from_iter(after))
+    written(command.into(), Map::new(), code, Map::from_iter(after))
 }
 
 /// The answer of a command that said something to people as errors, with its own fields when it did
@@ -28,17 +28,17 @@ pub fn told(command: &str, fields: Map<String, Value>, errors: &[String], code: 
     let lines = errors.iter().flat_map(|error| error.split(BREAKS));
     let lines: Vec<_> = lines.filter(|line| !strip(line).is_empty()).collect();
     let after = (!lines.is_empty()).then(|| ("errors".to_owned(), lines.into()));
-    written(command, fields, code, after.into_iter().collect())
+    written(command.into(), fields, code, after.into_iter().collect())
 }
 
 fn written(
-    command: &str,
+    command: Value,
     before: Map<String, Value>,
     code: u8,
     after: Map<String, Value>,
 ) -> String {
     let mut answer = Map::new();
-    answer.insert("command".into(), command.into());
+    answer.insert("command".into(), command);
     answer.extend(before);
     answer.insert("ok".into(), (code == 0).into());
     answer.insert("exit".into(), code.into());

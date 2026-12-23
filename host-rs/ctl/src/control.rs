@@ -7,13 +7,11 @@
 use std::{
     io::{self, ErrorKind, Write as _},
     os::unix::net::UnixStream,
-    path::Path,
     process::ExitCode,
     time::{Duration, Instant},
 };
 
 use jarvis_services::{Mode, Place, Strata, holds, text_of};
-use jarvis_settings::folders::Folders;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -45,14 +43,13 @@ pub fn answer(command: &str, agent: bool) -> Answer {
 
 /// Asks the model server of this computer to free the model, when the answer is asked for. `None`
 /// for Python.
-pub fn unload(agent: bool, settings: &Settings, python: &Path) -> Option<Answer> {
+pub fn unload(agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
     let Settings { values, notes } = settings;
     if values["strata"]["mode"] != "local" {
         return None;
     }
     let strata = Strata::of(values, Mode::Normal);
-    let place = Place::new(&Folders::of_user()?, false, python)?;
-    let server = Server::of(values, &strata, &place)?;
+    let server = Server::of(values, &strata, place)?;
     let notes = notes.clone();
     Some(Answer::Goes(Box::new(move || {
         let freed = server.unload();

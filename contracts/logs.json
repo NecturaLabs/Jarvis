@@ -86,6 +86,7 @@
     "commands.failed": "A shell command could not be started, or its scope was not seen to end: which of them and why",
     "commands.tools_left_out": "A folder of tools could not be opened, so a project's command went without it: why",
     "tools.call.ended": "The tool program did a call: which, how long and how it ended",
+    "tools.line.unread": "A line to the tool program was not sent, or it could not read one: why",
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
