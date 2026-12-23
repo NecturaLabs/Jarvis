@@ -41,6 +41,9 @@ pub use checkpoint::{Since, Unreadable, shorten};
 use checkpoint::{interrupted, pending};
 use dispatch::page_address;
 use jarvis_contracts::TEXTS;
+#[cfg(test)]
+pub use notes::added;
+pub use notes::added_words;
 pub use notes::named;
 pub use notes::{heard_at, overheard};
 pub use receipts::display_outcome;

@@ -119,6 +119,22 @@ STEPS: list[tuple[str, Step]] = [
         for path in [*READ, "", "../notes.txt", "artifacts/notes/link.md", "artifacts/plans/no.md"]
     ),
     ("read nothing", get("/api/artifact", "tester")),
+    *(
+        (f"preview {what!r}", get(f"/api/artifact/preview{what}", who, extra=extra))
+        for what, who, extra in (
+            (f"?path={PAGE}", "tester", ""),
+            (f"?path={PAGE}&revision={'0' * 48}", "tester", "Sec-Fetch-Dest: iframe\r\n"),
+            (f"?path={PAGE}&revision=&a=1", "tester", "Sec-Fetch-Mode: navigate\r\n"),
+            (f"?path={PAGE}&path={PAGE}", "tester", ""),
+            (f"?path={LAUNCH}", "tester", "Sec-Fetch-Dest: iframe\r\n"),
+            (f"?path={PAGE}&a&b&c&d", "tester", ""),
+            ("?path=artifacts/html/none.html", "tester", "Sec-Fetch-Dest: document\r\n"),
+            ("", "tester", ""),
+            (f"?path={PAGE}&a=2", "owner", ""),
+            (f"?path={PAGE}&a=3", "second", ""),
+            (f"?path={PAGE}&a=4", "", ""),
+        )
+    ),
     ("read two", get(f"/api/artifact?path={LAUNCH}&path={PAGE}", "tester")),
     ("read with much", get(f"/api/artifact?path={LAUNCH}&a&b&c&d", "tester")),
     ("read for a page", get("/api/artifact", "tester", extra="Sec-Fetch-Mode: navigate\r\n")),

@@ -14,7 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 DAY_S = 86_400.0
-TODAY = time.strftime("%Y-%m-%d")
+SAVED_AT = time.time() - 2 * DAY_S
+SAVED = time.strftime("%Y-%m-%d", time.localtime(SAVED_AT))
 DENTIST = "The owner's dentist is Dr. Okafor on Mill Lane."
 KEY = "The spare key is under the blue flowerpot."
 
@@ -63,15 +64,15 @@ def test_an_empty_memory_says_so_and_makes_no_file(capsys: pytest.CaptureFixture
 def test_the_listing_gives_each_memory_its_number_day_text_and_topics(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _store().save(DENTIST, topics=["health", "teeth"])
-    _store().save(KEY, outside=True)
+    _store(lambda: SAVED_AT).save(DENTIST, topics=["health", "teeth"])
+    _store(lambda: SAVED_AT).save(KEY, outside=True)
 
     assert main(["memory"]) == 0
 
     assert capsys.readouterr().out.splitlines() == [
         "2 kept, newest first:",
-        f"[2] {TODAY}  {KEY}  (saved beside outside text)",
-        f"[1] {TODAY}  {DENTIST}  (topics: health, teeth)",
+        f"[2] {SAVED}  {KEY}  (saved beside outside text)",
+        f"[1] {SAVED}  {DENTIST}  (topics: health, teeth)",
     ]
 
 
@@ -145,15 +146,15 @@ def test_unused_takes_a_day_or_more(days: str, capsys: pytest.CaptureFixture[str
 def test_forget_shows_the_line_asks_and_deletes_on_yes(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _store().save(DENTIST)
-    _store().save(KEY)
+    _store(lambda: SAVED_AT).save(DENTIST)
+    _store(lambda: SAVED_AT).save(KEY)
     asked = _typed(monkeypatch, " Y ")
 
     assert main(["memory", "forget", "1"]) == 0
 
     out = capsys.readouterr().out
     assert asked == ["Forget this memory for good? [y/N] "]
-    assert f"[1] {TODAY}  {DENTIST}" in out
+    assert f"[1] {SAVED}  {DENTIST}" in out
     assert "forgot [1]" in out
     assert _texts() == [KEY]
 
@@ -306,7 +307,7 @@ def test_forget_takes_numbers_only(values: list[str], monkeypatch: pytest.Monkey
 def test_correct_puts_new_words_in_place_and_keeps_number_and_topics(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _store().save(DENTIST, topics=["health"], outside=True)
+    _store(lambda: SAVED_AT).save(DENTIST, topics=["health"], outside=True)
     new = "The owner's dentist is Dr. Lindqvist on Quay Street."
 
     assert (
@@ -319,7 +320,8 @@ def test_correct_puts_new_words_in_place_and_keeps_number_and_topics(
     # The topics were written beside outside text and stay, so the mark stays with them.
     assert kept.outside is True
     out = capsys.readouterr().out
-    assert f"[1] {TODAY}  {new}  (topics: health; saved beside outside text)" in out
+    corrected = time.strftime("%Y-%m-%d", time.localtime(kept.changed))
+    assert f"[1] {corrected}  {new}  (topics: health; saved beside outside text)" in out
     assert "--topics" in out  # how to take the mark off is said
 
 

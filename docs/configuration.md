@@ -249,6 +249,11 @@ installer's default checkout, and leaves a `jarvisctl` link it did not record ma
 asks you to type `yes` (`--yes` goes on without asking; without a terminal it refuses). It removes nothing when a unit will not stop. A second run finds nothing and
 changes nothing.
 
+The `.venv` goes only when all that is in it came with Jarvis. With one file or link of yours in it, or a folder that
+cannot be read, all of it stays, and a note names the file. Move or delete that file and run the command again. The
+environment and the link are looked at once more right before they go, so a file you put there meanwhile stays, too.
+The command then exits 1.
+
 Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
 transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
 always stay. The end of the command says where they are, so that you can delete them by hand. The options
@@ -1410,7 +1415,8 @@ After its sources change, it is not used until there is a new build.
 | `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login, also for the accounts connected to your server. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
-| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the open windows, and finds the installed programs and Steam games that Jarvis can open. Opening and changing them stays on Python. Without a usable program Python does all of it. |
+| `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
+| `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web

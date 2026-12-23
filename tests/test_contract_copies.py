@@ -56,6 +56,7 @@ OWN_NUMBERS = {
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat/shell.py:OPEN_FILES": "files a program of a command may have open",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
+    "host-rs/web/src/engine/sandbox.rs:OPEN_FILES": "the files one command may hold open",
 }
 
 _STRINGS = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')
@@ -308,3 +309,15 @@ def test_only_the_tests_of_a_rust_file_are_left_out(tmp_path: Path) -> None:
     )
     assert list(_numbers(file)) == [("A", 1), ("B", 2), ("C", 3)]
     assert list(_option_lists(file)) == [frozenset({"a", "b"})]
+
+
+def _named_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    names = [name for name, _ in pairs]
+    assert len(set(names)) == len(names), sorted({name for name in names if names.count(name) > 1})
+    return dict(pairs)
+
+
+def test_no_contract_names_a_thing_twice() -> None:
+    """Two branches that add the same line leave it twice, and the last one counts unseen."""
+    for file in CONTRACTS.rglob("*.json"):
+        json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=_named_once)

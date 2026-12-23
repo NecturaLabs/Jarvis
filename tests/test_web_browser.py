@@ -1285,6 +1285,33 @@ def test_a_page_that_moves_to_another_site_while_it_is_read_shows_nothing(tmp_pa
         made.open("https://site.example/")
 
 
+def test_a_page_that_moves_between_names_nobody_can_decode_shows_nothing(tmp_path: Path) -> None:
+    fake = FakeAgentBrowser()
+    made, _, _ = _browser(tmp_path, fake)
+    fake.on["open"] = lambda _c: setattr(fake.page, "url", "https://xn--n3h.example/")
+    assert made.open("https://site.example/").url == "https://xn--n3h.example/"
+    fake.on["snapshot"] = lambda _c: setattr(fake.page, "url", "https://xn--i-7iq.example/")
+    with pytest.raises(BrowserError, match="moved on to another site"):
+        made.open("https://site.example/")
+
+
+@pytest.mark.parametrize("address", ["blob:https://site.example/1", "about:blank", "data:,birds"])
+def test_only_a_page_with_a_web_address_is_shown(tmp_path: Path, address: str) -> None:
+    fake = FakeAgentBrowser()
+    made, _, _ = _browser(tmp_path, fake)
+    made.open("https://site.example/")
+    fake.on["screenshot"] = lambda _c: setattr(fake.page, "url", address)
+    with pytest.raises(BrowserError, match="no web address"):
+        made.screenshot(1)
+    fake.on["screenshot"] = lambda _c: setattr(fake.page, "url", "https://site.example/")
+    with pytest.raises(BrowserError, match="no web address"):  # as it was before the picture
+        made.screenshot(1)
+    fake.on["screenshot"] = lambda _c: setattr(fake.page, "url", address)
+    fake.on["open"] = fake.on["screenshot"]
+    with pytest.raises(BrowserError, match="no web address"):
+        made.open("https://site.example/")
+
+
 def test_no_screenshot_without_a_page(tmp_path: Path) -> None:
     fake = FakeAgentBrowser()
     made, _, _ = _browser(tmp_path, fake)

@@ -7,7 +7,7 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    os::fd::AsRawFd as _,
+    os::fd::AsRawFd,
     process::ExitCode,
     sync::Arc,
     time::Duration,
@@ -106,7 +106,7 @@ impl World for Relay {
 
 impl Runner for Relay {
     /// The test stands in for a program that runs, as far as it has one: it is given the command line,
-    /// and the file on standard input by its place in `/proc`.
+    /// the file on standard input by its place in `/proc`, and the numbers of the other open ones.
     fn run(&self, job: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
         Box::pin(async move {
             let input = job
@@ -114,16 +114,20 @@ impl Runner for Relay {
                 .as_ref()
                 .map(|file| format!("/proc/{}/fd/{}", std::process::id(), file.as_raw_fd()));
             let asked = json!({
-                "command": job.command,
+                "command": job.command.iter().map(|word| word.to_string_lossy()).collect::<Vec<_>>(),
                 "unit": job.unit,
                 "limit": job.limit.as_secs_f64(),
                 "keep": job.keep,
                 "input": input,
+                "given": job.given.iter().map(AsRawFd::as_raw_fd).collect::<Vec<_>>(),
             });
             let said = self.told(format!("run {asked}")).await;
             let said: Value = serde_json::from_str(&said).unwrap_or_default();
             if said["real"] == true {
                 return Systemd.run(job, stop).await;
+            }
+            if said["missing"] == true {
+                return Err(Trouble::NotStarted(io::ErrorKind::NotFound));
             }
             if said["stopped"] == true {
                 return Err(Trouble::Stopped { ended: true });

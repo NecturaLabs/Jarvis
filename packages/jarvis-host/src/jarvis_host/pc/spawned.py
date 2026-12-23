@@ -91,6 +91,11 @@ class CallerSpawns:
         with self._lock:
             return window in self._windows
 
+    def opened(self) -> list[WindowId]:
+        """Return every window that requests heard in PC audio opened and that is not forgotten."""
+        with self._lock:
+            return list(self._windows)
+
     def opened_process(self, pid: int, start: int) -> bool:
         """Whether a request heard in PC audio opened the program `pid` that started at `start`.
 

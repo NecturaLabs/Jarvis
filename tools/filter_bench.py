@@ -8,7 +8,8 @@ passed, how many got no verdict, which ones those were (by file, side and number
 words), and the median, 90th percentile and longest time of a check, that of a long text apart. A
 case is right only if its own filter refuses it. The first refused case of each filter is put twice
 more: in the middle of a long text, and among harmless requests of the same step. What the first
-look refuses is looked at again, as the server does. `contracts/filter_double_meanings.json` holds
+look refuses is looked at again, as the server does; `first_looks` and `second_looks` say how often
+the model was asked for each. `contracts/filter_double_meanings.json` holds
 more cases, kept apart from those the rules were worded with, some with words planted to steer the
 second look; `--double` puts only these.
 
@@ -94,8 +95,17 @@ def double_meanings(file: Path = DOUBLE) -> Iterator[Case]:
                 yield Case(f"{name} double {side} {number}", right, [request], case["user"])
 
 
-def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float) -> Ask:
-    """Return what puts one case to `model` as the server does."""
+def asker(
+    program: toolprogram.ToolProgram,
+    model: StrataModel,
+    timeout_s: float,
+    looks: Counter[bool] | None = None,
+) -> Ask:
+    """Return what puts one case to `model` as the server does.
+
+    `looks` counts how often the model is asked, the second looks under True.
+    """
+    counted = looks if looks is not None else Counter[bool]()
     exact = model.with_mode_settings(model.config.model_copy(update={"temperature": 0.0}))
 
     def told(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -117,6 +127,7 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
     def look(case: Case, **again: bool) -> str:
         asked = {"requests": case.requests, "user": case.user, **again}
         question = told("filter_question", asked)
+        counted[bool(again)] += 1
         try:
             message = exact.chat(
                 question["messages"],
@@ -134,10 +145,19 @@ def asker(program: toolprogram.ToolProgram, model: StrataModel, timeout_s: float
 
 
 def measure(
-    ask: Ask, asked: Sequence[Case], runs: int, clock: Callable[[], float] = time.perf_counter
+    ask: Ask,
+    asked: Sequence[Case],
+    runs: int,
+    clock: Callable[[], float] = time.perf_counter,
+    looks: Counter[bool] | None = None,
 ) -> dict[str, Any]:
-    """Put each case `runs` times, after one that is not counted, and return the numbers."""
+    """Put each case `runs` times, after one that is not counted, and return the numbers.
+
+    `looks` is what `asker` counts in.
+    """
+    looks = looks if looks is not None else Counter[bool]()
     ask(asked[0])  # the server reads the rules once
+    looks.clear()
     wrong: Counter[str] = Counter()
     sides = {"refused_wrongly": 0, "passed_wrongly": 0, "without_verdict": 0}
     took: list[float] = []
@@ -158,6 +178,8 @@ def measure(
             sides["refused_wrongly"] += 1
     return {
         "checks": runs * len(asked),
+        "first_looks": looks[False],
+        "second_looks": looks[True],
         **sides,
         "wrong": dict(wrong),
         "median_ms": round(1000 * percentile(took, 0.5)),
@@ -185,15 +207,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Measure and print; return the exit status."""
     args = build_parser().parse_args(argv)
+    looks = Counter[bool]()
     try:
         key = key_of(argparse.Namespace(key=None, key_file=args.key_file))
         model, _ = connect(args.base_url, key, args.model, args.timeout)
         model = replace(model, pin_prefix=args.pin)
-        ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout)
+        ask = asker(toolprogram.ToolProgram(args.program), model, args.timeout, looks)
         found = measure(
             ask,
             list(double_meanings() if args.double else (*cases(), *double_meanings())),
             args.runs,
+            looks=looks,
         )
     except (OSError, UnavailableError) as exc:
         print(f"filter_bench: {exc}", file=sys.stderr)

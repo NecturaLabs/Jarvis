@@ -34,6 +34,7 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
+      - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -55,6 +56,7 @@ on:
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
@@ -92,6 +94,7 @@ on:
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
+      - "contracts/sandbox/*"
       - "cli-rs/Cargo.*"
       - "cli-rs/contracts/**"
       - "cli-rs/engine/**"
@@ -110,6 +113,7 @@ on:
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
+      - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
       - "tests/rust_*.py"
@@ -180,6 +184,7 @@ jobs:
           set -euo pipefail
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
+            tests/test_webchat_artifact_document.py \
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
@@ -234,13 +239,24 @@ jobs:
             tests/test_pc_files.py tests/test_workspace.py
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
 
-      - name: The window tools' tests, with the program at work
+      - name: The shell commands' tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" tests/test_pc_windows.py
+          uv run --no-sync pytest -q -p rust_commands_plugin -m "not local" tests/test_pc_shell.py
+          uv run --no-sync pytest -q -p rust_coding_plugin -m "not local" tests/test_pc_coding_shell.py
+
+      - name: The desktop tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_desktop_plugin -m "not local" \
+            tests/test_pc_windows.py tests/test_pc_screenshot.py
+          uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

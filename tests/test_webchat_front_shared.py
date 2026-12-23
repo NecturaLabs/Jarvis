@@ -106,6 +106,7 @@ def _views(who: str = "", viewer: str = "") -> list[tuple[str, Step]]:
         for kind, path in (
             ("page", f"/a/{{{name} id}}"),
             ("words", f"/api/shared/artifact?id={{{name} id}}"),
+            ("document", f"/a/{{{name} id}}/document"),
         )
     ]
 
@@ -142,7 +143,7 @@ def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
         assert status[f"words of others for {who}"] == "403"
     assert "View only<" in said["page of listed for guest"]
     assert "for few" not in said["page of listed for a stranger"]
-    assert 'sandbox=""' in said["page of page for a stranger"]
+    assert '/document"></iframe>' in said["page of page for a stranger"]
     assert "<script>alert" not in said["page of page for a stranger"]
 
 
@@ -163,6 +164,10 @@ ODD: list[tuple[str, Step]] = [
     *(
         (f"page {path!r}", get(path))
         for path in ("/a/" + "x" * 24, "/a/short", "/a/" + "x" * 49, "/a/%41" + "x" * 20)
+    ),
+    *(
+        (f"document {path!r}", get(path, extra="Sec-Fetch-Dest: iframe\r\n"))
+        for path in ("/a/{page id}/document", "/a/" + "x" * 24 + "/document", "/a/document")
     ),
     ("words without an ID", get("/api/shared/artifact")),
     ("words of two", get("/api/shared/artifact?id={words id}&id={page id}")),

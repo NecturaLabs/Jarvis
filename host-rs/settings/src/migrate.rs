@@ -17,6 +17,8 @@ pub struct Migration {
     pub found: i64,
     /// What changed, a sentence each.
     pub notes: Vec<String>,
+    /// The notes on settings that nothing reads any more. Every command says them.
+    pub retired: Vec<String>,
     /// The keys that changed: those taken out, and those that got a value.
     pub(crate) changes: Vec<(Vec<String>, Option<Value>)>,
 }
@@ -89,10 +91,12 @@ pub fn migrate(file: &mut DocumentMut) -> Result<Migration, String> {
     for (section, keys) in &DEFINITION.retired.0 {
         for key in keys {
             if steps.remove(section, key).is_some() {
-                steps.note("retired", &[("key", &format!("{section}.{key}"))]);
+                let note = DEFINITION.say("retired", &[("key", &format!("{section}.{key}"))]);
+                steps.done.retired.push(note);
             }
         }
     }
+    steps.done.notes.extend_from_slice(&steps.done.retired);
     Ok(steps.done)
 }
 

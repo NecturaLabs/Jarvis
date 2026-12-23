@@ -18,7 +18,7 @@ from jarvis.web.page import NoTextError, Page, PageError, canonical, site_of
 from jarvis_host.web.searxng import ImageHit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from jarvis_host.web.browser import View
 
@@ -33,6 +33,11 @@ SOURCE_NOTE = (
 def one_site(url: str) -> str:
     """Return the site of an address as one is asked about: `www.` and the bare name are one."""
     return site_of(url).removeprefix("www.")
+
+
+def on_one_of(url: str, sites: Collection[str]) -> bool:
+    """Whether `url` is on one of `sites`, as `one_site` names them. No site is never one."""
+    return bool(site := one_site(url)) and site in sites
 
 
 class NotSentError(PageError):
@@ -192,10 +197,10 @@ class Found:
         def refuse(url: str) -> bool:
             if refused(url):
                 return True
-            if (site := one_site(url)) not in sites:
+            if not on_one_of(url, sites):
                 if why := self.why_not(url):
                     raise NotSentError(why)
-                sites.add(site)
+                sites.add(one_site(url))
             return False
 
         return refuse

@@ -119,7 +119,7 @@ const ADDED_AFTER: &str = "(Sent while you were working. If it asks something, a
 /// Comes before words that were said, which need no long answer.
 const ADDED: &str = TEXTS.at("request").at("added").words();
 /// The user's added words as the model reads them.
-fn added(words: &str, said: bool) -> String {
+pub fn added(words: &str, said: bool) -> String {
     if said {
         format!("{ADDED} {words}")
     } else {
@@ -127,14 +127,20 @@ fn added(words: &str, said: bool) -> String {
     }
 }
 
-/// The words of a message that `added` made, whoever it says they are from.
-pub fn added_words(text: &str) -> Option<&str> {
-    if let Some(words) = text.strip_suffix(ADDED_AFTER) {
-        return words.strip_suffix("\n\n");
-    }
-    let (begin, end) = ADDED.split_once("The user")?;
-    let (person, words) = text.strip_prefix(begin)?.split_once(end)?;
-    (!person.contains(['(', ')', '\n'])).then(|| words.strip_prefix(' '))?
+/// The words alone of a message that `added` made. Any other message is returned as it is.
+pub fn added_words(message: &str) -> &str {
+    let said = || {
+        // The person may have another name there (`named_note`).
+        let (_, rest) = ADDED.split_once(" adds")?;
+        let (who, words) = message.strip_prefix("(The ")?.split_once(" adds")?;
+        let words = words.strip_prefix(rest)?.strip_prefix(' ')?;
+        (!who.contains(['\n', ')'])).then_some(words)
+    };
+    message
+        .strip_suffix(ADDED_AFTER)
+        .and_then(|words| words.strip_suffix("\n\n"))
+        .or_else(said)
+        .unwrap_or(message)
 }
 
 /// Comes before more words heard in what the computer plays.
@@ -314,6 +320,8 @@ mod tests {
             named_note(&joined(&of(request), true), "the owner"),
             format!("{owner} {request}")
         );
+        assert_eq!(added_words(&format!("{owner} {request}")), request);
+        assert_eq!(added_words(request), request);
         let typed = joined(&of(request), false);
         assert_eq!(named_note(&typed, "the owner"), typed);
         let quoted = format!("Say \"{request}\"");

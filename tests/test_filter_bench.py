@@ -1,6 +1,7 @@
 """The script that measures the web filters (`tools/filter_bench.py`), with a scripted model."""
 
 import json
+from collections import Counter
 from itertools import count
 from typing import TYPE_CHECKING, Any
 
@@ -94,6 +95,18 @@ def test_requests_refused_together_are_put_alone(
         model = _model("violence", "allow", "violence", "allow", sent=(sent := []))
         assert filter_bench.asker(program.link, model, 5.0)(together) == "allow"
     assert len(sent) == 4
+
+
+def test_it_counts_what_the_model_is_asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    allowed, refused = CASE, filter_bench.Case("a refused 1", "violence", [REQUEST], "")
+    looks = Counter[bool]()
+    with scripts(tmp_path, monkeypatch) as make:
+        # The first pair is for the case that is put before any counts.
+        model = _model("violence", "allow", "allow", "violence", "violence", sent=(sent := []))
+        ask = filter_bench.asker(make(PROGRAM).link, model, 5.0, looks)
+        found = filter_bench.measure(ask, [allowed, refused], 1, looks=looks)
+    assert len(sent) == 5
+    assert (found["first_looks"], found["second_looks"]) == (2, 1)
 
 
 def test_words_with_two_meanings_are_put_on_both_sides() -> None:

@@ -207,6 +207,14 @@ function currentUrlChatId(): string | null {
   return new URLSearchParams(window.location.search).get("chat");
 }
 
+/** A chat that was not kept has no address: a reload would only find that it is gone. */
+function dropChatId(chat: string) {
+  if (currentUrlChatId() !== chat) return;
+  const url = new URL(location.href);
+  url.searchParams.delete("chat");
+  history.replaceState(history.state, "", url);
+}
+
 function messageTime(at: unknown): number | undefined {
   return typeof at === "number" && Number.isSafeInteger(at) && at > 0 && at <= 8.64e15 ? at : undefined;
 }
@@ -2366,6 +2374,7 @@ export function App() {
   const adoptChat = React.useCallback((chat: string, words: string) => {
     if (activeChatIdRef.current) return;
     drafts.adopt(chat);
+    replaceChatId(chat);
     activeChatIdRef.current = chat;
     setActiveChatId(chat);
     setLoadedChatTitle("");
@@ -3022,7 +3031,11 @@ export function App() {
           if (isSameView()) setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));
         }
         if (event.type === "run" && typeof event.started_at === "number") {
-          if (event.chat) startedChat = event.chat;
+          if (event.chat) {
+            startedChat = event.chat;
+            // A reload during a new chat's first reply comes back to it.
+            if (!priorChat && isSameView()) replaceChatId(event.chat);
+          }
           if (event.title) startedTitle = event.title;
           startedAtMs = event.started_at * 1000;
           if (event.request) requestIdRef.current = followedRequest = event.request;
@@ -3335,6 +3348,7 @@ export function App() {
         setChats((prev) => settleChatRow(prev, id, false));
         if (isSameView()) {
           drafts.release(id);
+          dropChatId(id);
           switchDraft();
           setActiveChatId(undefined);
           activeChatIdRef.current = undefined;
@@ -3597,6 +3611,7 @@ export function App() {
     if (messagesRef.current.length || !chats.find((item) => item.id === chat)?.unsaved) return;
     setChats((prev) => settleChatRow(prev, chat, false));
     drafts.release(chat);
+    dropChatId(chat);
     switchDraft();
     setActiveChatId(undefined);
     activeChatIdRef.current = undefined;

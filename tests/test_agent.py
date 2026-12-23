@@ -371,7 +371,7 @@ def test_a_token_in_a_result_is_masked_in_the_audit_but_not_for_the_model() -> N
 
     assert token in json.dumps(model.seen[1])
     (logged,) = [e for e in audit.events if e["event"] == "tool_result"]
-    assert "ghp_a1" in str(logged["text"])
+    assert str(logged["text"]).endswith("x token = [redacted]")
     assert "a1B2c3D4" not in json.dumps(audit.events)
 
 

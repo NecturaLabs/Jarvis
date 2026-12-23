@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import PIL
 
+from jarvis import contract
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -41,8 +42,8 @@ OPEN_FILES = 512  # of one command
 MAX_EGRESS_BYTES = 128 * 1024 * 1024
 MAX_EGRESS_CONNECTIONS = 16
 BWRAP = "/usr/bin/bwrap"
-GITCONFIG = Path(__file__).with_name("gitconfig")
-HOSTS = Path(__file__).with_name("hosts")  # the sandbox's own loopback, never the PC's hosts file
+GITCONFIG = contract.GITCONFIG
+HOSTS = contract.HOSTS  # the sandbox's own loopback, never the PC's hosts file
 SYSTEM = (
     "--ro-bind",
     "/usr",
@@ -506,7 +507,7 @@ def _output(process: subprocess.Popen[bytes], request: Request | None) -> Result
     output = bytearray()
     total = 0
     category = "timeout"
-    stop = "Command timed out."
+    stop = contract.TEXTS["receipt"]["timed_out"]
     eof = False
     end = time.monotonic() + _limit
     try:
