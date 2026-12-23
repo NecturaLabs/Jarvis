@@ -1446,6 +1446,7 @@ dependencies = [
  "jarvis-system",
  "jarvis-tools-web",
  "jiff",
+ "rusqlite",
  "rustix",
  "ruzstd",
  "serde",
