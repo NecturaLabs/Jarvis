@@ -1472,6 +1472,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web can show or look at a picture again that a search listed earlier in the chat. The next message had
+  forgotten it.
 - T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a
   message of its own as a forgery.
 - In T3 Code, a `/clear` that waits for a stopped request is always answered, and at most three prompts wait, `/clear`
