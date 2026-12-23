@@ -27,6 +27,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/activity.py"
       - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
+      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -122,6 +123,8 @@ on:
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
+      - "tests/test_rustgate.py"
+      - "tests/test_rustgate_requests.py"
       - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -162,6 +165,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/activity.py"
       - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
+      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -252,6 +256,8 @@ on:
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
+      - "tests/test_rustgate.py"
+      - "tests/test_rustgate_requests.py"
       - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
@@ -479,16 +485,37 @@ jobs:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q tests/test_besidegate.py
+          uv run --no-sync pytest -q tests/test_besidegate.py tests/test_rustgate.py tests/test_rustgate_requests.py
           uv run --no-sync python tests/rust_gate.py "$ASK" --calls 40000 >calls.txt 2>&1 &
           calls=$!
+          uv run --no-sync python tests/rust_gate.py "$JARVIS_TOOLS_PROGRAM" --decides --calls 40000 >decides.txt 2>&1 &
+          decides=$!
           uv run --no-sync python tests/rust_gate.py "$ASK" --chats --calls 40000 >chats.txt 2>&1 &
           chats=$!
           failed=0
           wait "$calls" || failed=1
           wait "$chats" || failed=1
-          tail -n 40 calls.txt chats.txt
+          wait "$decides" || failed=1
+          tail -n 40 calls.txt chats.txt decides.txt
           exit "$failed"
+
+      - name: The tests of the rules and of the agent, with Rust deciding each call
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_gate_plugin -m "not local" \
+            tests/test_gate_cases.py tests/test_outside_refusals.py tests/test_policy.py \
+            tests/test_injection_matrix.py tests/test_agent.py tests/test_agent_cases.py \
+            tests/test_agent_parallel.py tests/test_agent_long_runs.py tests/test_agent_steer.py \
+            tests/test_caller_powers.py tests/test_sandbox.py tests/test_sandbox_security.py \
+            tests/test_sandbox_steering.py tests/test_schedule_serious.py tests/test_coding_mode.py \
+            tests/test_engineagent.py tests/test_engineagent_wire.py tests/test_notes.py \
+            tests/test_owner.py tests/test_persona.py tests/test_pc_apps.py tests/test_pc_hearing.py \
+            tests/test_pc_power.py tests/test_pc_processes.py tests/test_pc_shell.py \
+            tests/test_pc_windows.py tests/test_browser_ops.py tests/test_browser_passwords.py \
+            tests/test_web_addresses.py tests/test_sing_ops.py tests/test_voice_pc.py
 
       - name: The guides' tests, with the program at work
         env:
@@ -622,7 +649,13 @@ jobs:
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
-          uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py >turns.txt 2>&1 &
+          {
+            uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
+              tests/test_webchat_turn_random.py
+            # Today's tests of requests, with the turn in Rust in the place of Python's.
+            PYTHONPATH=tests uv run --no-sync pytest -q -p turn_plugin tests/test_webchat_engine.py \
+              tests/test_webchat_engine_server.py tests/test_webchat_both.py
+          } >turns.txt 2>&1 &
           turns=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat_turn_program.py \

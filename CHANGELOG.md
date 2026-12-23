@@ -385,7 +385,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   has a second name on disk (a hard link) is neither read nor changed.
 - `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
   Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). With `gate = "rust"` that version decides by itself, by the
+  same rules: a call that it gives no answer about is refused, and Jarvis says that it could not decide.
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
@@ -407,6 +408,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
   the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
   Only a browser that runs as the same user of the PC can bring the login back.
+- `jarvisctl tools` is answered by the Rust program too, in about 10 ms instead of half a second, with the same words and
+  exit codes. It says once that Jarvis's own folder cannot be used, no longer repeats which of Omarchy's guides do not fit,
+  and does not make the folder only to list the tools.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.
@@ -1484,6 +1488,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   only when all of it was read. Plugins: Git gets no saved login and no settings of the user, also when the data folder
   lies in a repository. A repository with more than 100,000 files and folders is refused before any is written. Git may
   take 2 GB of memory, and it ends when Jarvis does.
+- Jarvis Web can show or look at a picture again that a search listed earlier in the chat. The next message had
+  forgotten it.
 - T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a
   message of its own as a forgery.
 - In T3 Code, a `/clear` that waits for a stopped request is always answered, and at most three prompts wait, `/clear`

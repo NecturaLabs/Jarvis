@@ -45,6 +45,7 @@ use crate::{
     overview, plugins, private,
     shown::{self, said},
     status::Settings,
+    tools::{self, Tool},
 };
 
 /// The version of the files that hold the mutes and the authority over what is heard on the PC.
@@ -63,17 +64,8 @@ pub type Values = Map<String, Value>;
 
 /// Does it, or leaves it to Python before anything is said.
 pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
-    let Settings { values, notes } = settings;
-    let call = Call {
-        command: LINE.command_name(asked.command)?,
-        place: place.clone(),
-        agent,
-        // People read them before the answer.
-        errors: if agent { notes.clone() } else { Vec::new() },
-        lines: Vec::new(),
-        fields: Map::new(),
-        unheard: false,
-    };
+    let values = &settings.values;
+    let call = Call::of(asked, agent, settings, place)?;
     match asked.command {
         "speed" => speed(call, asked.value("value")?),
         "voice" => voice(call, asked.value("name")?, &values["audio"]),
@@ -81,7 +73,6 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
             let (action, code) = (asked.value("action")?, asked.value("code"));
             language(call, action == "add", code, &values["audio"])
         }
-        "tools" => tool(call, asked.value("name")?, asked.value("setting"), values),
         "pc-audio" => pc_audio(call, asked),
         "wake" => wake(call, asked),
         "plugins" => plugins::answer(call, asked, values),
@@ -127,6 +118,23 @@ impl Talk for Call {
 }
 
 impl Call {
+    pub fn of(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Self> {
+        Some(Self {
+            command: LINE.command_name(asked.command)?,
+            place: place.clone(),
+            agent,
+            // People read them before the answer.
+            errors: if agent {
+                settings.notes.clone()
+            } else {
+                Vec::new()
+            },
+            lines: Vec::new(),
+            fields: Map::new(),
+            unheard: false,
+        })
+    }
+
     /// The answer that `work` gives, which returns the exit code.
     pub fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
         Answer::Goes(Box::new(move || {
@@ -439,33 +447,39 @@ fn language_lines(action: &str, code: &str, audio: &Value, changed: bool) -> [St
     ]
 }
 
-fn tool(call: Call, name: &str, setting: Option<&str>, values: &Values) -> Option<Answer> {
-    let Some(setting) = setting else {
-        return Some(call.goes(|call| {
-            call.trouble(&said("tool_how", &[]));
-            2
-        }));
+/// Says that it lacks what the tool is to be set to.
+pub fn tool_how(call: Call) -> Answer {
+    call.goes(|call| {
+        call.trouble(&said("tool_how", &[]));
+        2
+    })
+}
+
+/// Switches one of the tools `all` on or off. `values` are the settings.
+pub fn tool(
+    call: Call,
+    name: &str,
+    setting: &str,
+    all: Vec<Tool>,
+    values: &Values,
+) -> Option<Answer> {
+    let Some(mut tool) = all.into_iter().find(|tool| tool.name == name) else {
+        let name = quoted(name);
+        return Some(call.refused(said("tool_unknown", &[("name", &name)])));
     };
-    // Which other tools there are, and what an agent reads of each, is Python's to say.
-    let name = LINE.shown.tools.iter().find(|one| *one == name)?.as_str();
-    if call.agent {
-        return None;
-    }
+    let name = jarvis_operations::names().find(|one| *one == name)?;
     let way = ["boundaries", "classes", name];
-    let class = move |values: &Values| match values["boundaries"]["classes"][name] == "deny" {
-        true => "deny",
-        false => "safe",
-    };
+    tool.is_on = setting != "off";
+    let (is_on, to) = (tool.is_on, tools::class(tool.is_on));
     // Every tool ships switched on, and what is as it ships is no entry.
-    let to = if setting == "off" { "deny" } else { "safe" };
-    let new = move || if to == "deny" { to.into() } else { Value::Null };
+    let new = move || if is_on { Value::Null } else { to.into() };
     if call.place.planned(&[(&way, new())]).ok()?.is_empty() || kept_by(values).is_none() {
         return None;
     }
     Some(call.goes(move |call| {
         let mut was = to;
         let saved = call.save_what(|now| {
-            was = class(now);
+            was = tools::class(tools::is_on(now, name));
             Ok(Some(vec![(&way[..], new())]))
         });
         let values = match saved {
@@ -477,8 +491,9 @@ fn tool(call: Call, name: &str, setting: Option<&str>, values: &Values) -> Optio
         });
         let noted = call.audit(&values, &event);
         let restarted = call.restart();
-        let label = if to == "deny" { "off" } else { "on" };
+        let label = tools::label(is_on);
         call.line(&said("tool_set", &[("name", name), ("label", label)]));
+        call.fields.insert("tool".into(), tool.told());
         u8::from(!(restarted && noted))
     }))
 }

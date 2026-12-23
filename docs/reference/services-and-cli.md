@@ -6,7 +6,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `toolswitch.py`
 
-**Owns.** Each tool's setting for `jarvisctl tools` and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.SOMETIMES` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
+**Owns.** Each tool's setting for `jarvisctl tools` where `host-rs/ctl/src/tools.rs` leaves it to Python, and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.SOMETIMES` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
@@ -76,8 +76,8 @@ whether a model server on another computer answers, and the state of one here at
 ### `cli/settings.py`
 
 **Owns.** `jarvisctl speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`, with what each says in
-`contracts/jarvisctl.json` (`shown`). `host-rs/ctl` answers them (`shown.rs`, `change.rs`) and leaves to this file the list of
-tools, a tool that is only there with some setting or program, an agent's `tools`, and a value it refuses. The PC-audio listening switch applies
+`contracts/jarvisctl.json` (`shown`). `host-rs/ctl` answers them (`shown.rs`, `change.rs`, `tools.rs`) and leaves to this
+file a value it refuses. The PC-audio listening switch applies
 over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
 `reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
 

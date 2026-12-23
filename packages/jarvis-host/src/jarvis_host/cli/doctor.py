@@ -749,7 +749,7 @@ def engine_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.webchat.engine_program)
     why = enginelink.problem(path)
-    return _program_check(_say("program_web_engine"), path, why, needed=True)
+    return _program_check(_say("program_web_engine"), path, why, needed="program_needed")
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -761,7 +761,7 @@ def agent_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.agent.engine_program)
     why = enginelink.problem(path)
-    return _program_check(_say("program_engine"), path, why, needed=True)
+    return _program_check(_say("program_engine"), path, why, needed="program_needed")
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
@@ -775,6 +775,15 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, toolprogram.problem(path))
 
 
+def gate_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that decides about tool calls can (ADR 0086), if one is to."""
+    if cfg.tools.gate != "rust":
+        return [], []
+    path = toolprogram.chosen(cfg.tools)
+    why = toolprogram.problem(path)
+    return _program_check(_say("program_gate"), path, why, needed="program_refuses")
+
+
 def web_filter_notes(cfg: config.Config) -> list[str]:
     """Say which web filter is off, and when none can judge (ADR 0079)."""
     from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
@@ -785,10 +794,11 @@ def web_filter_notes(cfg: config.Config) -> list[str]:
     return notes
 
 
-def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
+def _program_check(what: str, path: Path, why: str, *, needed: str = "") -> _Checks:
     """Fail for a program that is there and cannot be used. Without one Python does the work.
 
-    One that is `needed` has nothing in its place, so it fails without the program as well.
+    One that is `needed` has nothing in its place, so it fails without the program as well, with the
+    sentence of that name.
     """
     if not needed and not path.exists():
         return [], [_say("program_absent", what=what, why=why)]
@@ -804,7 +814,7 @@ def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> 
     if is_damaged and checkouts:
         installer = shlex.quote(str(checkouts[0] / "install.sh"))
         fix = _say("program_damaged_fix", installer=installer)
-    said = "program_needed" if needed else "program_wrong"
+    said = needed or "program_wrong"
     if is_damaged and path.name == CTL:
         said = "program_stopped"
     return [(False, _say(said, what=what, why=why), fix)], []
@@ -821,6 +831,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         web_program_check(cfg),
         engine_program_check(cfg),
         tools_program_check(cfg),
+        gate_program_check(cfg),
     )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from jarvis import offers
+from jarvis import contract, offers
 from jarvis.config import ConfigError
 from jarvis.policy import OpClass, effective_class
 from jarvis_host.app import CHANNEL_VIEWS, channel_limits, channel_registry
@@ -24,7 +24,8 @@ if TYPE_CHECKING:
 LABELS = {OpClass.SAFE: "on", OpClass.DENY: "off"}
 # The words `jarvisctl tools <name> <word>` takes; `default` goes back to the shipped class.
 WORDS = dict(zip(TOOL_SWITCHES, (OpClass.SAFE, OpClass.DENY), strict=True))
-_SUMMARY = 70  # characters of a tool's description shown beside it
+# Characters of a tool's description shown beside it.
+_SUMMARY: int = contract.jarvisctl()["shown"]["tool_characters"]
 
 
 @dataclass(frozen=True, slots=True)
