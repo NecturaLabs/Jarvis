@@ -67,13 +67,6 @@ impl Ran {
 }
 
 impl Receipts {
-    pub fn new(acting: impl IntoIterator<Item = String>) -> Self {
-        Self {
-            acting: acting.into_iter().collect(),
-            ..Self::default()
-        }
-    }
-
     /// Which of the tools beside the engine change something.
     pub fn acts(&mut self, acting: impl IntoIterator<Item = String>) {
         self.acting = acting.into_iter().collect();
@@ -284,14 +277,16 @@ mod tests {
             .as_array()
             .context("no cases")?
         {
-            let mut receipts = Receipts::new(list(&case["acting"])?);
+            let mut receipts = Receipts::default();
+            receipts.acts(list(&case["acting"])?);
             for call in case["ended"].as_array().context("no calls")? {
                 let name = call[0].as_str().context("no name")?;
                 let args = call[1].as_object().context("no arguments")?;
                 let code = call[2].as_str().context("no code")?;
                 receipts.ended(name, args, code, call[3].as_i64());
             }
-            let mut again = Receipts::new(list(&case["acting"])?);
+            let mut again = Receipts::default();
+            again.acts(list(&case["acting"])?);
             again.restore(&receipts.kept());
             for one in [receipts, again] {
                 let reply = case["reply"].as_str().context("no reply")?;

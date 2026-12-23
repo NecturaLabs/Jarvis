@@ -26,13 +26,14 @@ pub mod sites;
 pub mod spotify;
 #[cfg(test)]
 mod tests;
+mod turn_sites;
 mod voice;
 mod waiting;
 
 use std::{
     cell::OnceCell,
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex, Weak, atomic::AtomicBool},
     time::Duration,
 };
 
@@ -41,7 +42,7 @@ use http::StatusCode;
 use jarvis_accounts::site::is_closed;
 use jarvis_model::server::Model;
 use jarvis_program::pyjson;
-use jarvis_tools_web::wire::authorities;
+use jarvis_tools_web::wire::{System, authorities};
 use serde_json::{Map, Value, json};
 use tokio::{
     runtime::Handle,
@@ -53,7 +54,7 @@ use tokio::{
 use crate::{
     door::{Call, Wanted},
     link::{Accounts, Link, Provider, Question},
-    runs::{Life, Stores},
+    runs::{Life, Stores, engine::Engines},
     shown::Shown,
     store::{
         Db,
@@ -155,6 +156,15 @@ impl Said {
 
     fn error(status: StatusCode, words: &str) -> Self {
         Self::json(status, &json!({"error": words}))
+    }
+
+    /// The words of an [`Said::error`], or "".
+    fn words(&self) -> String {
+        let Content::Whole(body) = &self.body else {
+            return String::new();
+        };
+        let body: Value = serde_json::from_slice(body).unwrap_or_default();
+        body["error"].as_str().unwrap_or_default().to_owned()
     }
 
     fn empty(status: StatusCode, extra: Vec<(&'static str, String)>) -> Self {
@@ -576,8 +586,13 @@ impl Api {
             maintenance: accounts.maintenance.clone(),
         };
         let roots = authorities(&accounts.certificates).map_err(anyhow::Error::msg)?;
+        let owners = Arc::clone(&access);
+        let engines = Engines::new(
+            Arc::new(System::new(roots.clone())?),
+            Arc::new(move |profile| owners.is_owner(profile)),
+        );
         Ok(Self {
-            life: Life::new(Arc::clone(&link), stores, accounts.slots),
+            life: Life::new(Arc::clone(&link), stores, accounts.slots, engines),
             access,
             consent: Consent {
                 db: db(accounts.consent, 5),
@@ -631,6 +646,12 @@ impl Api {
             pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),
         })
+    }
+
+    /// Has the requests of accounts change their sites here.
+    pub fn serves_requests(self: &Arc<Self>) {
+        let sites: Weak<Self> = Arc::downgrade(self);
+        self.life.engines.with_sites(sites);
     }
 
     /// Waits until nothing is under way that a restart would lose.

@@ -16,7 +16,7 @@ mod scratch;
 mod seccomp;
 pub mod shut;
 mod told;
-mod toolbox;
+pub mod toolbox;
 pub mod tools;
 pub mod turn;
 pub mod usrview;

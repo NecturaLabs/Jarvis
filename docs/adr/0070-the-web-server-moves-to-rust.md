@@ -412,6 +412,19 @@ the program that passes the request on to Python. The program was built without 
 | The wake words | 0.6 and 1.1 ms | 0.4 and 0.3 ms |
 | The model that finds speech | 1.0 and 1.4 ms | 0.7 and 0.6 ms |
 
+## Amendment (2026-12-23): the engine's part of a reply
+
+`jarvis-web` now starts the engine of a request, answers it and keeps its records (`host-rs/web/src/runs/engine.rs`,
+`engine/turn/`). The Python worker still prepares a request, saves its reply, names its chat and reads it aloud, and
+still runs the tools beside the engine. It asks for the engine's part on the socket it has, with protocol 19:
+
+- **The model's turns, added words and the stop** come from the program's own line. The worker is only told.
+- **Every event goes by the worker,** in the order it came, and so does a checkpoint: what a request did is in its file
+  before the state that says so. The engine waits for that only while the worker reads.
+- **A site is changed here,** once, after the reply, and only as the request found it.
+- **When either side ends,** the engine and its tools end with it, and the next program goes on from the checkpoint, as before.
+- **Python answers requests itself** only when the program could not be started.
+
 ## Amendment (2026-12-23): `jarvisctl webchat` works on the same files in Rust
 
 `jarvisctl webchat` answers in Rust, but for `serve`: `allow`, `revoke`, `tier`, `usage`, `reset-usage`, `maintenance`

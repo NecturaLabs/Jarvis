@@ -11,6 +11,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
   reads the settings, makes the files of accounts and trusts the certificate authorities of your system. It is off by
   default.
+- The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
+  as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
+  whether the change of a site it was about to make was left out, or that nobody knows.
 - `jarvisctl` notices when its Rust program was damaged on the drive. It then starts nothing, names the command that
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.

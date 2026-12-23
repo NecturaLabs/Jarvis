@@ -48,6 +48,7 @@ OWNER_READS: Final = frozenset({"/api/sites"})
 OWNER_WRITES: Final = frozenset({"/api/sites/create", "/api/sites/update", "/api/sites/delete"})
 _SITE_ID: Final = re.compile(SITE_ID)
 _TITLE_MAX: Final[int] = contract.LIMITS["site"]["title_characters"]
+RECEIPT: Final[dict[str, str]] = contract.TEXTS["site_receipt"]
 _TEXT: Final = "text/plain; charset=utf-8"
 _HTML: Final = "text/html; charset=utf-8"
 CONTENT_TYPES: Final[dict[str, str]] = {
@@ -521,7 +522,7 @@ def finish_chat(  # ruff: ignore[too-many-parameters] - immutable turn snapshot 
     action = plan.get("action")
     key = plan.get("id")
     row = next((r for r in rows if r["id"] == key), None)
-    conflict = "Sites could not apply the update. Refresh Sites to check the current release."
+    conflict = RECEIPT["conflict"]
     if not isinstance(action, str) or (
         key is not None and (not row or row["revision"] != plan.get("revision"))
     ):
@@ -532,7 +533,7 @@ def finish_chat(  # ruff: ignore[too-many-parameters] - immutable turn snapshot 
         return conflict
     answer = _chat_action(site, profile, plan, cancelled)
     if action == "stop" and answer.status == HTTPStatus.OK:
-        return "Hosting stopped. The source files are still in Files."
+        return RECEIPT["stopped"]
     return _receipt(site, profile, answer, delivery)
 
 
@@ -561,18 +562,18 @@ def _chat_action(
     elif isinstance(action, str) and action in contract.CHOICES["site_visibility"]:
         target["visibility"] = action
     else:
-        return _error(HTTPStatus.BAD_REQUEST, "Invalid Sites action.")
+        return _error(HTTPStatus.BAD_REQUEST, RECEIPT["action"])
     return update_site(site, profile, target, cancelled=cancelled)
 
 
 def _receipt(
     site: ServerSite, profile: str, answer: workspace_api.Answer, delivery: dict[str, object] | None
 ) -> str:
-    conflict = "Refresh Sites to check the current release."
+    conflict = RECEIPT["refresh"]
     body = answer.body or {}
     item = body.get("site")
     if not isinstance(item, dict):
-        return f"Sites made no change. {body.get('error', conflict)}"
+        return RECEIPT["unchanged"].format(why=body.get("error", conflict))
     try:
         live = store_for(site).owner(profile, item["id"])
     except SiteError:
@@ -582,4 +583,4 @@ def _receipt(
     if delivery is not None:
         delivery.update(url=item["url"], visibility=live.visibility, revision=live.revision)
     url = site.origin.rstrip("/") + str(item["url"])
-    return f"[Open site]({url}) · {live.visibility} · revision {live.revision}"
+    return RECEIPT["released"].format(url=url, visibility=live.visibility, revision=live.revision)

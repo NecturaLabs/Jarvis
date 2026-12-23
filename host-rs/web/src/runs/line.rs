@@ -13,11 +13,14 @@ use std::{
 };
 
 use jarvis_contracts::LIMITS;
+use jarvis_tools_web::wire::Later;
 use serde::Serialize;
 use tokio::{
     sync::Notify,
     time::{Instant, timeout, timeout_at},
 };
+
+use crate::engine::{calls, turn::Turns};
 
 /// Requests that wait for their first turn at the model.
 const LONGEST_LINE: usize = 24;
@@ -202,6 +205,12 @@ pub struct Ticket {
     line: Arc<Line>,
     id: u64,
     pub stop: Stop,
+}
+
+/// A request's place at the model. It ends with its [`Ticket`].
+pub struct Calls {
+    line: Arc<Line>,
+    id: u64,
 }
 
 /// An account's files while they are changed.
@@ -458,6 +467,18 @@ impl Seat {
 }
 
 impl Ticket {
+    /// Whether this is the place of that request. One of an older version had no name.
+    pub fn is_of(&self, profile: &str, request: &str) -> bool {
+        let is_it = |asked: &Asked| {
+            asked.profile == profile && (asked.request.is_empty() || asked.request == request)
+        };
+        let state = self.line.lock();
+        state
+            .seats
+            .get(&self.id)
+            .is_some_and(|seat| is_it(&seat.asked))
+    }
+
     fn change<T>(&self, change: impl FnOnce(&mut Seat) -> T) -> Option<T> {
         self.line
             .change(|state| state.seats.get_mut(&self.id).map(change))
@@ -491,6 +512,74 @@ impl Ticket {
         }
     }
 
+    /// Its place at the model, for those who ask the model for it.
+    pub fn calls(&self) -> Calls {
+        Calls {
+            line: self.line.clone(),
+            id: self.id,
+        }
+    }
+
+    /// Asks for a turn at the model, before each call after the first.
+    pub fn want(&self) {
+        self.calls().want();
+    }
+
+    /// Waits for the turn that was asked for.
+    pub async fn turn(&self) {
+        self.calls().turn().await;
+    }
+
+    /// How many are before it, once that is not `told` any more.
+    pub async fn moved(&self, told: Option<usize>) -> usize {
+        self.calls().moved(told).await
+    }
+
+    /// Gives the turn back.
+    pub fn done(&self) {
+        self.change(|seat| {
+            seat.holds = false;
+            seat.is_ready = false;
+        });
+    }
+
+    /// Gives back the turn, or the place in the line for one: the request makes no more calls.
+    pub fn leaves(&self) {
+        self.calls().leaves();
+    }
+
+    /// The reply is sent: the account's next request may follow in a moment.
+    pub fn ends(&self) {
+        self.change(|seat| seat.is_ending = true);
+    }
+
+    /// The run made its last event: a stop that names its chat means another one.
+    pub fn over(&self) {
+        self.change(|seat| seat.is_over = true);
+    }
+
+    pub fn told(&self) -> Told {
+        let state = self.line.lock();
+        let seat = state.seats.get(&self.id);
+        seat.map_or_else(Told::default, |seat| seat.told)
+    }
+
+    /// Notes that a tool runs, or that it ended. A stop that waits for the tools comes after the last.
+    pub fn tool(&self, id: u64, runs: bool) {
+        self.change(|seat| {
+            if runs {
+                seat.tools.insert(id);
+                return;
+            }
+            seat.tools.remove(&id);
+            if seat.settles && seat.tools.is_empty() {
+                seat.stop.set();
+            }
+        });
+    }
+}
+
+impl Calls {
     /// Asks for a turn at the model, before each call after the first.
     pub fn want(&self) {
         self.line.change(|state| {
@@ -531,14 +620,6 @@ impl Ticket {
         moved.await.unwrap_or(0) // it waits without an end, so there is always one
     }
 
-    /// Gives the turn back.
-    pub fn done(&self) {
-        self.change(|seat| {
-            seat.holds = false;
-            seat.is_ready = false;
-        });
-    }
-
     /// Gives back the turn, or the place in the line for one: the request makes no more calls.
     pub fn leaves(&self) {
         self.line.change(|state| {
@@ -550,35 +631,25 @@ impl Ticket {
             }
         });
     }
+}
 
-    /// The reply is sent: the account's next request may follow in a moment.
-    pub fn ends(&self) {
-        self.change(|seat| seat.is_ending = true);
+impl calls::Turns for Calls {
+    fn want(&self) {
+        self.want();
     }
 
-    /// The run made its last event: a stop that names its chat means another one.
-    pub fn over(&self) {
-        self.change(|seat| seat.is_over = true);
+    fn turn(&self) -> Later<'_, ()> {
+        Box::pin(self.turn())
     }
 
-    pub fn told(&self) -> Told {
-        let state = self.line.lock();
-        let seat = state.seats.get(&self.id);
-        seat.map_or_else(Told::default, |seat| seat.told)
+    fn leaves(&self) {
+        self.leaves();
     }
+}
 
-    /// Notes that a tool runs, or that it ended. A stop that waits for the tools comes after the last.
-    pub fn tool(&self, id: u64, runs: bool) {
-        self.change(|seat| {
-            if runs {
-                seat.tools.insert(id);
-                return;
-            }
-            seat.tools.remove(&id);
-            if seat.settles && seat.tools.is_empty() {
-                seat.stop.set();
-            }
-        });
+impl Turns for Calls {
+    fn ahead(&self, told: Option<usize>) -> Later<'_, usize> {
+        Box::pin(self.moved(told))
     }
 }
 

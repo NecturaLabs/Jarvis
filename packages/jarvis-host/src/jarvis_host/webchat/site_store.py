@@ -115,6 +115,12 @@ class SiteStore:
             ).fetchone()
             return json.loads(row[0]) if row else []
 
+    def claimed(self, profile: str, run: str) -> bool:
+        """Whether a run has begun to change a site."""
+        asked = "SELECT 1 FROM site_turn WHERE profile=? AND run=? AND claimed=1"
+        with self._open() as db:
+            return db.execute(asked, (profile, run)).fetchone() is not None
+
     def claim(self, profile: str, run: str) -> bool:
         """Reserve one attempt before applying it. Recovery cannot repeat an uncertain effect."""
         with self._open() as db:

@@ -36,7 +36,7 @@ from jarvis_host.webchat.engine_sandbox import prepared
 from jarvis_host.webchat.engine_scope import Lookups, RequestLimits
 from jarvis_host.webchat.engine_shut import Shut
 from jarvis_host.webchat.engine_tools import FINISH_S, Described, HostTools, fingerprint, named
-from jarvis_host.webchat.engine_turn import HERE, EngineLines, Kept
+from jarvis_host.webchat.engine_turn import HERE, SITES, EngineLines, Kept
 from jarvis_host.webchat.memories import recalled
 from jarvis_host.webchat.profile import settings
 from jarvis_host.webchat.profilefiles import checked, held
@@ -86,7 +86,6 @@ log = logging.getLogger(__name__)
 NO_LIMIT_S: Final = 86_400.0  # the most the engine takes
 STOP_S: Final = 3.0  # the engine ends its commands and says what was done
 END_S: Final = 2.0
-SITES: Final = "site_manage"
 
 
 def settings_of(profile: Path) -> config.Config:
@@ -665,11 +664,21 @@ class _Run:
         self, lines: EngineLines, relay: TurnRelay, reply: str, *, complete: bool
     ) -> tuple[str, object]:
         """Return the reply with what the user is told of the work, and the change to a site."""
+        turn = self.events.web_turn
+        begun = turn is not None and turn.site_begun  # whoever asks tells how that ended
+        told, change = self._told_by_tools(lines, relay, reply, complete=complete, begun=begun)
+        if lines.lost_change and not (begun or change or INCOMPLETE in told):
+            told += INCOMPLETE
+        return told, change
+
+    def _told_by_tools(
+        self, lines: EngineLines, relay: TurnRelay, reply: str, *, complete: bool, begun: bool
+    ) -> tuple[str, object]:
         tools, changed = lines.tools, lines.seen.get("changed")
         pages = any(str(path).endswith(".html") for path in changed) if changed else False
-        staged = SITES in lines.asked
+        staged = SITES in lines.asked and not begun
         site = (staged or pages or lines.seen.get("built") is True) and (
-            SITES in tools.names and lines.outcome == "completed"
+            SITES in tools.names and lines.outcome == "completed" and not begun
         )
         if staged and not site:  # the request failed, so nobody can say that the site is done
             reply += INCOMPLETE

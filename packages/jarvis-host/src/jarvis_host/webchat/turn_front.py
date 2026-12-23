@@ -1,0 +1,276 @@
+"""The engine's part of a reply, done by `jarvis-web` in place of `EngineSandbox.reply`.
+
+The program that keeps the line and the run (`turn_worker.py`) also starts the engine and answers
+it (`host-rs/web/src/runs/engine.rs`). It says in lines of JSON what happens, and this passes each
+on to whoever listens here, in the order it came.
+"""
+
+from __future__ import annotations
+
+import base64
+import sys
+import threading
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
+
+import certifi
+import PIL
+
+import jarvis
+import jarvis_host
+from jarvis import contract, logfiles, paths
+from jarvis.model import REMOTE_CONNECT_S, ModelCancelledError, ModelError
+from jarvis_host.hostprogram import log_level
+from jarvis_host.webchat import engine_sandbox, filterswitch, steps, usrview, verification
+from jarvis_host.webchat.reply_images import clean_reply_image
+from jarvis_host.webchat.sandbox import SOURCE, find_agent_browser
+from jarvis_host.webchat.toolhost import GATE, GROUPS
+from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.workspaces import WorkspaceError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from jarvis.model import StrataModel
+    from jarvis.pictures import Picture
+    from jarvis_host.webchat.engine import EngineSandbox
+    from jarvis_host.webchat.steering import Steering
+    from jarvis_host.webchat.store import Message
+    from jarvis_host.webchat.turns import Keeper
+    from jarvis_host.webchat.web_state import WebTurn
+
+NO_ENGINE: Final = "There is no usable engine."
+
+
+def can_ask(model: StrataModel) -> bool:
+    """Whether another program can ask the model. A test's stand-in answers in this process only."""
+    return not (model.transport or model.resolve)
+
+
+def model_server(model: StrataModel) -> dict[str, object]:
+    """Return where the model server is, as `jarvis_model::server::Told` reads it."""
+    patience = model.config.request_timeout_s
+    return {
+        "address": model.config.base_url,
+        "key": model.api_key,
+        "patience_s": patience,
+        "connect_s": min(patience, REMOTE_CONNECT_S) if model.remote else patience,
+        "is_remote": model.remote,
+        "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class FrontTurn:
+    """One request that the program at `front` answers for `sandbox`."""
+
+    sandbox: EngineSandbox
+    front: Keeper
+
+    def reply(  # ruff: ignore[too-many-parameters] - as `EngineSandbox.reply`
+        self,
+        profile: Path,
+        model: StrataModel,
+        history: list[Message],
+        words: str,
+        *,
+        cancelled: Callable[[], bool],
+        web_turn: WebTurn,
+        stats: dict[str, object],
+        pictures: Sequence[Picture] = (),
+        **more: Any,  # ruff: ignore[any-type] - who hears what, and what else a request has
+    ) -> str:
+        """Run one request and return its reply, as `EngineSandbox.reply` does.
+
+        The change of a site that it proposed is made by then, and the reply says so.
+        """
+        setup = self.sandbox.setup
+        workspace = setup.workspaces.mount(profile.name)
+        known = logfiles.current()
+        asked: dict[str, object] = {
+            "profile": str(profile),
+            "workspace": str(workspace),
+            "request": web_turn.run_id,
+            "logged": known.get("request", ""),
+            "account": known.get("account", ""),
+            "session": more["session"],
+            "words": words,
+            "history": [
+                {
+                    "request": user["content"],
+                    "reply": reply["content"],
+                    "is_stopped": bool(reply.get("stopped")),
+                    "memory": reply.get("memory"),
+                }
+                for user, reply in zip(history[::2], history[1::2], strict=True)
+            ],
+            "summary": web_turn.prior_summary,
+            "pictures": [
+                {"name": one.name, "mime": one.mime, "data": base64.b64encode(one.data).decode()}
+                for one in pictures
+            ],
+            "effort": more["effort"],
+            "sees": more["vision"],
+            "window": more["window"],
+            "resume": more["resume"],
+            "goes_on": web_turn.recovering,
+            "web_state": web_turn.previous,
+            "sites": [],  # it has them itself
+            "is_owner": web_turn.web_owner,
+            "watches": setup.videos is not None,
+            "todos": web_turn.todos,
+        }
+        ended: dict[str, Any] = {}
+        over = threading.Event()
+        try:
+            for said in self.front.follow(asked, self.server(model)):
+                match said["say"]:
+                    case "told":
+                        self._hear(said["kind"], said["value"], web_turn, stats, more)
+                    case "watch":
+                        watch = partial(self._watch, workspace, said["call"], over, cancelled)
+                        threading.Thread(target=watch, name="jarvis-web-video", daemon=True).start()
+                    case _:
+                        ended = said
+        finally:
+            over.set()
+        return self._ends(ended, web_turn, stats)
+
+    def server(self, model: StrataModel) -> dict[str, object]:
+        """Return what this server has for every request. Nothing in it is of one account."""
+        sandbox, setup, cfg = self.sandbox, self.sandbox.setup, model.config
+        thinking, limits = cfg.thinking_temperature, setup.limits
+        rea, program = usrview.REA_PACKAGE, sandbox.tool_program()
+        browser = find_agent_browser(setup.agent_browser)
+        return {
+            "is_usable": sandbox.usable(),
+            "engine": {
+                "program": {
+                    "engine": str(sandbox.program),
+                    "pillow": str(Path(PIL.__file__).parent),
+                    "packages": [sys.prefix],
+                    "rea": str(rea) if (rea / "scripts/rea.mjs").is_file() else None,
+                    "is_scoped": bool(engine_sandbox.SCOPE),
+                }
+            },
+            "tools": {
+                "toolbox": {
+                    "host": str(SOURCE),
+                    "jarvis": str(Path(jarvis.__file__).resolve().parents[1]),
+                    "contracts": str(contract.FOLDER),
+                    "python": sys.prefix,
+                    "browser": str(browser) if browser else None,
+                    "program": str(program) if program else None,
+                    "resolver": str(Path("/etc/resolv.conf").resolve()),
+                }
+            },
+            "modules": str(Path(jarvis_host.__file__).parents[1]),
+            "model": model_server(model),
+            "served": {
+                "name": cfg.model,
+                "temperature": cfg.temperature,
+                "thinking_temperature": None if thinking == "model" else thinking,
+                "logit_bias": dict(model.bias()),
+                "efforts": model.efforts.table(),
+                "patience_s": cfg.request_timeout_s,
+            },
+            "shown": {
+                "private": steps.private_values(),
+                "receipt_label": verification.LABEL,
+                "receipt": verification.RECEIPT_SENTENCE.pattern,
+            },
+            "chat": limits.chat,
+            "coding": limits.coding,
+            "shell_s": limits.shell_s,
+            "setup": {
+                "in_rust": [
+                    name for name in (*GROUPS, GATE) if getattr(sandbox.tools, name) != "python"
+                ],
+                "spotify": setup.spotify_client_id,
+                "search_url": setup.search_url,
+                "videos": setup.videos is not None and setup.videos.offered(),
+            },
+            "log_level": log_level(),
+            "filters": str(filterswitch.file().absolute()),
+            "folders": [
+                str(folder)
+                for folder in (
+                    Path.home(),
+                    paths.xdg_config_home(),
+                    paths.xdg_state_home(),
+                    paths.xdg_data_home(),
+                )
+            ],
+        }
+
+    def _hear(
+        self,
+        kind: str,
+        value: Any,  # ruff: ignore[any-type] - each kind has its own
+        turn: WebTurn,
+        stats: dict[str, object],
+        more: dict[str, Any],
+    ) -> None:
+        """Pass an event on to whoever listens for it."""
+        match kind:
+            case "spent":
+                before, now = stats.get("spent"), Spent(*value)
+                stats["spent"] = before + now if isinstance(before, Spent) else now
+            case "picture":
+                if (picture := clean_reply_image(*value)) is not None:
+                    turn.images.append(picture)
+            case "steered":
+                steering: Steering = more["steering"]
+                more["steered"](steering.took_all(value))
+            case "checkpoint":
+                if (keeps := more.get("checkpoint")) is not None:
+                    keeps(value)
+                self.front.say("took")
+            case _:
+                if (hears := more.get(kind)) is not None:
+                    hears(value)
+
+    def _watch(
+        self,
+        workspace: Path,
+        call: dict[str, Any],
+        over: threading.Event,
+        cancelled: Callable[[], bool],
+    ) -> None:
+        """Watch a video for the tools of the request, until that is over."""
+        answer: dict[str, Any] = {}
+        try:
+            if (videos := self.sandbox.setup.videos) is not None:
+                answer = videos.answer(
+                    {"id": "watch", **call}, workspace, lambda: over.is_set() or cancelled()
+                )
+                answer.pop("id", None)
+        finally:
+            if not over.is_set():
+                self.front.say("watched", answer=answer)
+
+    def _ends(self, said: dict[str, Any], turn: WebTurn, stats: dict[str, object]) -> str:
+        """Return the reply, once what is left of the request is noted.
+
+        Raises:
+            ModelCancelledError: the request was stopped, or the program is gone.
+            ModelError: there is no engine, or it ended early.
+            WorkspaceError: its sandbox could not be made.
+        """
+        turn.memory, turn.summary = said.get("memory"), said.get("summary")
+        turn.current = said.get("web_state")
+        turn.site = said.get("site") or {}
+        turn.changed = said["text"] if said.get("is_changed") else ""
+        stats.update(said.get("stats") or {})
+        match said.get("end"):
+            case "reply":
+                return said["text"]
+            case "stopped" | None:  # None: the program is gone, and the next one goes on
+                raise ModelCancelledError
+            case "workspace":
+                raise WorkspaceError
+            case _:
+                msg = "The engine stopped before finishing."
+                raise ModelError(msg if self.sandbox.usable() else NO_ENGINE)

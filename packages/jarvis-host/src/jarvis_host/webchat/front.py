@@ -32,7 +32,6 @@ import certifi
 from jarvis import contract, logfiles
 from jarvis.config import SAVE_LOCK_WAIT_S, PersonaConfig, SpotifyConfig
 from jarvis.logline import event
-from jarvis.model import REMOTE_CONNECT_S
 from jarvis_host import espeak, hostprogram
 from jarvis_host.hostprogram import END_S, LAST_S, START_S, end
 from jarvis_host.personaprompt import web_personality
@@ -45,6 +44,7 @@ from jarvis_host.webchat import (
     run_control,
     site_api,
     steps,
+    turn_front,
     turn_worker,
     verification,
     webprefs,
@@ -313,17 +313,7 @@ def provider(auth: OAuthProvider | None, user_url: str = "") -> dict[str, object
 
 def _model(model: StrataModel) -> dict[str, object] | None:
     """Return the model server for computers' calls, None for a test's stand-in in this process."""
-    if model.transport or model.resolve:
-        return None
-    patience = model.config.request_timeout_s
-    return {
-        "address": model.config.base_url,
-        "key": model.api_key,
-        "patience_s": patience,
-        "connect_s": min(patience, REMOTE_CONNECT_S) if model.remote else patience,
-        "is_remote": model.remote,
-        "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
-    }
+    return turn_front.model_server(model) if turn_front.can_ask(model) else None
 
 
 def resume(site: Site) -> None:
@@ -580,7 +570,7 @@ class FrontServer(Relay):
             raise FrontError(msg) from None
         with theirs:
             try:
-                process = hostprogram.start(self._path, theirs, also=MEMORY)
+                process = hostprogram.start(self._path, theirs, session=True, also=MEMORY)
             except OSError as exc:
                 link.close()
                 msg = f"it did not start: {exc.strerror}"
