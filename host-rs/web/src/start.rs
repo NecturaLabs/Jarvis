@@ -44,6 +44,10 @@ const LONGEST_STOP: Duration = Duration::from_secs(45);
 /// A stop that reaches both programs may end the Python server before it is seen here.
 const MOMENT: Duration = Duration::from_millis(200);
 const NAME: &str = "program.jarvis-web";
+/// Whose a line is, and what wrote it: only the log files say so.
+const OF_FILES: [&str; 9] = [
+    "request", "session", "account", "channel", "source", "process", "pid", "logger", "thread",
+];
 const AGAIN: Duration = Duration::from_millis(20);
 
 /// Serves until the Python server ends, or says why not.
@@ -98,14 +102,17 @@ fn plain(line: &str) -> Option<String> {
     let mut line: Map<String, Value> = serde_json::from_str(line).ok()?;
     let mut taken = |name: &str| Some(line.shift_remove(name)?.as_str()?.to_owned());
     let (_, level, said) = (taken("ts"), taken("level")?, taken("msg")?);
-    let about: Vec<_> = line
-        .iter()
+    let about = line.iter();
+    let about: Vec<_> = about
+        .filter(|(name, _)| !OF_FILES.contains(&name.as_str()))
         .map(|(name, value)| match value.as_str() {
             Some(text) => format!("{name}={text}"),
             None => format!("{name}={value}"),
         })
         .collect();
-    Some(format!("{level} {NAME}: {said} [{}]", about.join(" ")))
+    let line = format!("{level} {NAME}: {said} [{}]", about.join(" "));
+    // So that no second line looks like another record.
+    Some(line.replace('\n', "\n  "))
 }
 
 /// What asks this program to stop.
@@ -227,7 +234,7 @@ mod tests {
 
     #[test]
     fn the_journal_has_a_line_as_python_writes_it() {
-        let line = r#"{"ts":"2026-12-23T11:53:50.278Z","level":"INFO","event":"web.x","msg":"It ended","n":2}"#;
+        let line = r#"{"ts":"2026-12-23T11:53:50.278Z","level":"INFO","event":"web.x","msg":"It ended","request":"0123abcd","account":"profile-1","channel":"web","pid":7,"n":2}"#;
         let expected = "INFO program.jarvis-web: It ended [event=web.x n=2]";
         assert_eq!(plain(line).as_deref(), Some(expected));
         assert_eq!(plain("no line"), None);
