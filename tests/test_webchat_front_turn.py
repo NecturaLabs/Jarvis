@@ -142,6 +142,10 @@ class _Serves:
         return [json.loads(line)["event"] for line in file.read_text().splitlines()]
 
 
+def _names_chats() -> bool:
+    return any(thread.name == "jarvis-web-titles" for thread in threading.enumerate())
+
+
 @contextmanager
 def _serving(
     root: Path, *, rust: bool, who: str = "owner", videos: VideoHost | None = None
@@ -165,7 +169,7 @@ def _serving(
             try:
                 yield _Serves(side, model, root, who)
             finally:
-                assert wait_until(lambda: not side.site.chat._title_worker)
+                assert wait_until(lambda: not _names_chats())
         model.shutdown()
         assert bool(runs) is not rust, "the other language answered"
 
