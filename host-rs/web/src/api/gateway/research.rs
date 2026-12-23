@@ -6,7 +6,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, LazyLock},
     time::Duration,
 };
@@ -215,6 +215,14 @@ impl LookUps {
     }
 }
 
+/// The filters that are off by what the owner chose in `file`. It is read each time, so that a switch
+/// holds from the next look-up on. A file that cannot be read chose nothing.
+pub fn switched_off(file: &Path) -> Vec<String> {
+    let chosen = read_written(file, LARGEST_CHOICE);
+    let chosen = chosen.and_then(|chosen| serde_json::from_slice(&chosen).ok());
+    jarvis_filter::off(&chosen.unwrap_or_default())
+}
+
 /// What the judge hears of the request a look-up is part of.
 struct Heard {
     words: String,
@@ -226,12 +234,8 @@ impl Request for Heard {
         self.words.clone()
     }
 
-    /// Read each time, so that a switch holds from the next look-up on. A file that cannot be read
-    /// chose nothing.
     fn off(&self) -> Vec<String> {
-        let chosen = read_written(&self.filters, LARGEST_CHOICE);
-        let chosen = chosen.and_then(|chosen| serde_json::from_slice(&chosen).ok());
-        jarvis_filter::off(&chosen.unwrap_or_default())
+        switched_off(&self.filters)
     }
 }
 

@@ -170,7 +170,8 @@ pub fn leaving(name: &str, args: &Map<String, Value>, listed: &HashSet<String>) 
     Some(Leaving::new(&road.about_to, words))
 }
 
-fn is_nothing(value: &Value) -> bool {
+/// Whether Python counts the value as nothing.
+pub fn is_nothing(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => true,
         Value::Number(number) => number.as_f64() == Some(0.0),

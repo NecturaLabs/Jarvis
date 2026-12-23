@@ -418,8 +418,7 @@ fn weighed(call: &Call, salt: &[u8]) -> Decision {
         lines.push(json!({
             "event": "action_limit", "action": digest, "limit": limit, "window_s": window_s,
         }));
-        let with = [("limit", &*limit.to_string()), ("span", &span(window_s))];
-        refusal = Some(Refusal::new("limit", &with));
+        refusal = Some(limited(*limit, window_s));
         why = "action_limit".into();
     }
     Decision {
@@ -427,6 +426,12 @@ fn weighed(call: &Call, salt: &[u8]) -> Decision {
         reason: why,
         lines,
     }
+}
+
+/// Why an action does not run that had no place among those of a while.
+pub fn limited(limit: u64, window: &Number) -> Refusal {
+    let with = [("limit", &*limit.to_string()), ("span", &span(window))];
+    Refusal::new("limit", &with)
 }
 
 /// A while as it is said: "10 minutes", "45 seconds".

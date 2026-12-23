@@ -39,6 +39,12 @@ pub fn digest(tool: &str, args: &Args, salt: &[u8]) -> String {
     sha256(&pyjson::canonical(&json!({"op": tool, "args": args})))
 }
 
+/// A digest and a length in place of an argument.
+pub fn digested(value: &Value) -> Value {
+    let text = text(value);
+    json!({"sha256": sha256(&text), "chars": text.chars().count()})
+}
+
 /// The arguments as they are kept: a digest and a length for each one that is not kept whole.
 pub fn kept(tool: &Tool, args: &Args) -> Args {
     let mut args = args.clone();
@@ -50,8 +56,7 @@ pub fn kept(tool: &Tool, args: &Args) -> Args {
     }
     for (name, value) in &mut args {
         if tool.hashed.contains(name) || tool.withheld.contains(name) {
-            let text = text(value);
-            *value = json!({"sha256": sha256(&text), "chars": text.chars().count()});
+            *value = digested(value);
         }
     }
     args
