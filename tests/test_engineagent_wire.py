@@ -1153,11 +1153,11 @@ def test_a_call_after_the_time_of_the_request_is_refused_here(tmp_path: Path) ->
 
     def look(args: dict[str, Any]) -> Result:
         ran.append(args)
-        time.sleep(1.1)
+        time.sleep(3.1)
         return Result("Seen.")
 
     plan = [*_calls("look", what="a"), *_calls("look", key="t2", what="b"), _ends("Done.")]
-    run = _plays(tmp_path, plan, ops=[_op("look", look)], limits=Limits(max_seconds=1.0))
+    run = _plays(tmp_path, plan, ops=[_op("look", look)], limits=Limits(max_seconds=3.0))
 
     run.agent.handle("look", Hooks())
 
