@@ -14,7 +14,7 @@ from jarvis import paths
 from jarvis.operations import Result, current_request
 from jarvis.policy import Origin
 from jarvis.transcript import SEARCH_NAME, TranscriptSearch
-from jarvis_host.rustmemory import asker, raise_failed
+from jarvis_host.rustmemory import asker, done_with
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -70,11 +70,10 @@ class RustTranscriptSearch(TranscriptSearch):
 
     @override
     def _run(self, args: dict[str, Any], room: int) -> Result:
-        said = self._call(args, room)
-        if not said:
+        said = self._call(args, room) or {}
+        done = done_with(said, "the request ended before the search did", ("text", "outside"))
+        if not done:
             return super()._run(args, room)
-        raise_failed(said, "the request ended before the search did")
-        done = said["done"]
         return Result(done["text"], Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS)
 
 

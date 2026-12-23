@@ -33,9 +33,24 @@ pub struct Files {
     pub skipped: Vec<String>,
     /// The ends of the names of picture files, without the dot.
     pub pictures: Vec<String>,
+    /// What the second profile opens in place of its settings'.
+    pub sandbox: Opened,
     /// Words by what they are about, then by name.
     #[serde(flatten)]
     said: HashMap<String, HashMap<String, String>>,
+}
+
+/// The folders that the file tools open, as `[files]` has them.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Opened {
+    pub read_roots: Vec<String>,
+    pub write_roots: Vec<String>,
+    /// Names and paths that stay shut all the same.
+    #[serde(default)]
+    pub deny: Vec<String>,
+    pub hidden_allow: Vec<String>,
+    /// Jarvis's own folder.
+    pub workspace: String,
 }
 
 /// Seconds end in `_s`, sizes in `_bytes`. The rest are counts and characters.

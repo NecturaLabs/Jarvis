@@ -9,7 +9,7 @@
         },
         {
           "$when": "web",
-          "$say": "Your name, version and context window, as Diagnostics gives them."
+          "$say": "Your name, version and context window."
         }
       ],
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},

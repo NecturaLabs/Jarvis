@@ -72,6 +72,7 @@
     "server": "the model server",
     "memory": "the memory for the model",
     "around": "T3 Code and your skills",
+    "plugins": "the plugins",
     "updates": "what is newer"
   },
   "said": {
@@ -163,9 +164,11 @@
     "program_web_engine": "the Rust engine for Jarvis Web",
     "program_engine": "the Rust engine for your requests",
     "program_tools": "the Rust program for {names}",
+    "program_gate": "the Rust program that decides about tool calls",
     "program_absent": "note {what}: {why}, so Python does this",
     "program_wrong": "{what}: {why}, so Python does this",
     "program_needed": "{what}: {why}, so Jarvis answers none of them",
+    "program_refuses": "{what}: {why}, so Jarvis makes no tool call",
     "program_fix": "run jarvisctl update --apply. To build it yourself, run cargo build --release --locked --manifest-path {manifest} --target-dir {target}",
     "program_fix_place": "{fix} and put the new program at {path}",
     "program_missing": "there is no program at {path}",
@@ -235,7 +238,6 @@
     "python_fix": "run uv sync --locked in {checkout}",
     "python_slow": "nothing within {seconds} s",
     "python_wake": "whether the wake word models load",
-    "python_plugins": "how the plugins are",
     "python_server": "whether the model server answers",
     "slow": "{what} (no answer within {seconds} s)",
     "slow_fix": "try again; a drive or a service that hangs holds it up",

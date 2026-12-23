@@ -5,7 +5,10 @@
 
 mod common;
 
-use std::{collections::BTreeMap, os::unix::net::UnixListener};
+use std::{
+    collections::BTreeMap, io::Write as _, os::unix::net::UnixListener, sync::mpsc, thread,
+    time::Duration,
+};
 
 use common::{Root, call, cases, hyprland};
 use jarvis_tools_desktop::{entries::Programs, game};
@@ -116,6 +119,32 @@ fn windows_that_cannot_be_read_are_an_error() {
     let said = call("pc_windows", json!({}), json!({"socket": socket})).unwrap();
     assert!(said["failed"]["text"].is_string(), "{said}");
     drop(hangs);
+}
+
+/// The limit is for the whole answer, not for each piece of it.
+#[test]
+fn an_answer_that_comes_byte_by_byte_is_not_waited_for() {
+    let root = Root::new(&BTreeMap::new());
+    let socket = root.0.join("socket");
+    let slow = UnixListener::bind(&socket).unwrap();
+    thread::spawn(move || {
+        for stream in slow.incoming() {
+            let mut stream = stream.unwrap();
+            thread::spawn(move || {
+                while stream.write_all(b"[").is_ok() {
+                    thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+    });
+
+    let (answered, answer) = mpsc::channel();
+    thread::spawn(move || answered.send(call("pc_windows", json!({}), json!({"socket": socket}))));
+    let said = answer
+        .recv_timeout(Duration::from_secs(20))
+        .unwrap()
+        .unwrap();
+    assert!(said["failed"]["text"].is_string(), "{said}");
 }
 
 #[test]

@@ -48,6 +48,7 @@
     "sync_failed": "uv sync --locked failed",
     "check_failed": "updated Jarvis failed its {phase} check",
     "too_slow": "{name} ran past {seconds} s and was stopped",
+    "was_stopped": "{name} was stopped",
     "interrupted": "interrupted",
     "up_to_date": "up to date at {commit}",
     "offered": "{remote}/{branch} {before} → {target}",

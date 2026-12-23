@@ -85,7 +85,16 @@ def cut_inert(text: str, room: int) -> str:
 
 
 class UncertainOutcomeError(Exception):
-    """An operation may or may not have taken effect (a timeout after the request was sent)."""
+    """An operation may or may not have taken effect (a timeout after the request was sent).
+
+    The model is told what the call was, by its summary. `origin` says where that has words from: a
+    window's title is not Jarvis's own.
+    """
+
+    def __init__(self, message: str, *, origin: Origin = Origin.TOOL_STATUS) -> None:
+        """Keep the message, and the origin of the words in the call's summary."""
+        super().__init__(message)
+        self.origin = origin
 
 
 class ArgumentError(ValueError):
@@ -990,6 +999,12 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
     return cleaned
 
 
+# What decides about a call in Rust (`[tools] gate`): it is given the call as `gatewire.asked` tells
+# it and what says that nobody wants the answer any more; then it raises `OperationStoppedError`.
+# Whatever else it raises or returns that is no decision refuses the call.
+type Decides = Callable[[dict[str, Any], Callable[[], bool]], object]
+
+
 class Registry:
     """The operations offered to the model; anything else is refused."""
 
@@ -1003,16 +1018,19 @@ class Registry:
         gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
         beside: Callable[[dict[str, Any], Result | None], None] | None = None,
+        decides: Decides | None = None,
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
         told the owner's own words of each request, and `gave` what files and commands gave.
-        `beside` is told each decision of the gate, to compare it with Rust's (`[tools] gate`).
+        `beside` is told each decision of the gate, to compare it with Rust's (`[tools] gate`), and
+        `decides` is Rust's gate when it decides instead.
         """
         super().__init__()
         self.web_root = ""
         self.beside = beside
+        self.decides = decides
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
         self._heard = tuple(heard)
@@ -1072,6 +1090,7 @@ class Registry:
             gave=self._gave,
             groups=self._groups,
             beside=self.beside,
+            decides=self.decides,
         )
         copied.web_root = web_root or self.web_root
         return copied

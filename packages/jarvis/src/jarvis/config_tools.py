@@ -19,7 +19,8 @@ class ToolsConfig(BaseModel):
     guides the model reads, `about` what Jarvis says of itself and its own settings files, and
     `documents` making and changing PDF, Word and Excel files in
     Jarvis Web. With `gate` on `compare` Python decides whether a call may run and the program is
-    asked too. Empty `program`: the one built in the checkout's `host-rs/`.
+    asked too; on `rust` the program decides, and a call it gives no answer about is refused.
+    Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -27,18 +28,18 @@ class ToolsConfig(BaseModel):
     web: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     media: Literal["python", "rust"] = "rust"
-    pc: Literal["python", "rust"] = "python"
-    desktop: Literal["python", "rust"] = "python"
-    memory: Literal["python", "rust"] = "python"
-    commands: Literal["python", "rust"] = "python"
-    processes: Literal["python", "rust"] = "python"
-    artifacts: Literal["python", "rust"] = "python"
-    documents: Literal["python", "rust"] = "python"
-    calculate: Literal["python", "rust"] = "python"
-    schedule: Literal["python", "rust"] = "python"
-    gate: Literal["python", "compare"] = "python"
-    guides: Literal["python", "rust"] = "python"
-    about: Literal["python", "rust"] = "python"
+    pc: Literal["python", "rust"] = "rust"
+    desktop: Literal["python", "rust"] = "rust"
+    memory: Literal["python", "rust"] = "rust"
+    commands: Literal["python", "rust"] = "rust"
+    processes: Literal["python", "rust"] = "rust"
+    artifacts: Literal["python", "rust"] = "rust"
+    documents: Literal["python", "rust"] = "rust"
+    calculate: Literal["python", "rust"] = "rust"
+    schedule: Literal["python", "rust"] = "rust"
+    gate: Literal["python", "compare", "rust"] = "python"
+    guides: Literal["python", "rust"] = "rust"
+    about: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
