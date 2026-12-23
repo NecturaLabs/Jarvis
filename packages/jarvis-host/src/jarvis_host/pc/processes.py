@@ -5,7 +5,8 @@ processes whose names match a spoken name, with PIDs, and `stop_process` stops o
 listing returned in the same request. Before it runs, the PID is bound to its program and start
 time, so the call stops that exact process; just before the signal, the process is held by a
 pidfd and checked again, so a PID that ended and was reused in between is never signalled. A
-request heard in PC audio may stop nothing.
+request heard in PC audio may stop only what was opened from PC audio (`pc/spawned.py`): the
+program, and every window that closes with it.
 
 Without a name, `find_processes` lists every running program of the owner's instead, with its
 processes' resident memory and CPU added up (`usage` gives the same to `pc_stats`). That listing
@@ -26,14 +27,15 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.operations import (
     Operation,
     OperationError,
     OperationRefusedError,
     Result,
+    UncertainOutcomeError,
     current_request,
     inert,
 )
@@ -42,8 +44,7 @@ from jarvis_host.pc import hyprland
 from jarvis_host.pc.crashrisk import marked_game, may_be_game
 from jarvis_host.pc.hyprland import HYPR_TIMEOUT_S
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
+from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -52,95 +53,45 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-MAX_SHOWN = 8
-LIST_COUNT, MAX_LISTED = 12, 40  # programs a listing without a name shows: by default, at most
-CPU_SAMPLE_S = 0.5  # how long a listing without a name measures CPU use
-SORTS = ("memory", "cpu", "newest")
+_FACTS: Final = contract.PROCESSES
+_LIMITS: Final = _FACTS["limits"]
+_SAID: Final[dict[str, dict[str, str]]] = _FACTS["said"]
+MAX_SHOWN: Final[int] = _LIMITS["shown"]
+# Programs a listing without a name shows: by default, at most.
+LIST_COUNT: Final[int] = _LIMITS["listed"]
+MAX_LISTED: Final[int] = _LIMITS["listed_most"]
+CPU_SAMPLE_S: Final[float] = _LIMITS["sample_s"]  # how long such a listing measures CPU use
+SORTS: Final[list[str]] = _FACTS["sorts"]
 GIB, MIB = 1 << 30, 1 << 20
-MAX_PROTECTED_SHOWN = 5
-MAX_NAME = 80
-MAX_TITLE = 80
-MAX_PROGRAM = 60
+MAX_PROTECTED_SHOWN: Final[int] = _LIMITS["protected_shown"]
+MAX_NAME: Final[int] = _LIMITS["name"]
+MAX_TITLE: Final[int] = _LIMITS["title"]
+MAX_PROGRAM: Final[int] = _LIMITS["program"]
+MIN_SPOKEN: Final[int] = _LIMITS["spoken_least"]  # one letter is no name
 MAX_PID = 4_194_304  # PID_MAX_LIMIT on 64-bit Linux
-STOP_WAIT_S = 3.0
-COMM_MAX = 15  # a command name is cut to this many characters
+STOP_WAIT_S: Final[float] = _LIMITS["stop_wait_s"]
+MAX_GAME: Final[int] = _LIMITS["game"]  # characters shown of a fullscreen game's name
+COMM_MAX: Final[int] = _LIMITS["command"]  # a command name is cut to this many characters
 PF_KTHREAD = 0x00200000
 KTHREADD = 2
-STAT_PPID, STAT_FLAGS, STAT_START = 1, 6, 19  # fields 4, 9 and 22, counted after the comm
+STAT_PPID, STAT_SESSION = 1, 3  # fields 4 and 6, counted after the comm
+STAT_FLAGS, STAT_START = 6, 19  # and 9 and 22
 STAT_UTIME, STAT_STIME = 11, 12  # fields 14 and 15
 MINUTE_S, HOUR_S, DAY_S = 60, 3600, 86400
 
-# Programs never stopped (never matched by name, marked in a listing of all), by the casefolded
-# name of their command, executable or argv[0], with why.
-PROTECTED_PROGRAMS = {
-    "systemd": "the service manager: stopping it ends the session",
-    "(sd-pam)": "part of the user's service manager",
-    "dbus-daemon": "the message bus the desktop's programs talk over",
-    "dbus-broker": "the message bus the desktop's programs talk over",
-    "dbus-broker-launch": "the message bus the desktop's programs talk over",
-    "pipewire": "the sound server: every program's sound and Jarvis's microphone",
-    "pipewire-pulse": "the sound server's PulseAudio side, which most programs play through",
-    "wireplumber": "the sound server's session manager",
-    "hyprland": "the compositor: stopping it ends the desktop session",
-    "start-hyprland": "starts and watches the compositor",
-    "xwayland": "shows every X11 program at once, Wine and Proton games among them",
-    "uwsm": "the session manager that runs the compositor",
-    "waybar": "the bar at the top of the screen",
-    "quickshell": "Omarchy's shell: the bar and its widgets",
-    "hyprlock": "the lock screen: stopping it would unlock the session",
-    "hypridle": "locks the screen when the PC is left alone",
-    "voxtype": "Omarchy's dictation, which Jarvis listens through",
-    "voxtype-audio-bridge": "part of Omarchy's dictation",
-    "voxtype-osd-quickshell": "part of Omarchy's dictation",
-    "strata": "the model server Jarvis thinks with",
-    "jarvis": "Jarvis itself",
-    "xdg-desktop-portal": "the desktop portal: file pickers, screen sharing and screenshots",
-    "xdg-desktop-portal-hyprland": "the desktop portal's Hyprland side: screen sharing",
-    "xdg-desktop-portal-gtk": "the desktop portal's GTK side: file pickers and settings",
-    "xdg-document-portal": "gives sandboxed apps the files they were handed",
-    "xdg-permission-store": "keeps the permissions the desktop portal granted",
-    "gnome-keyring-daemon": "the keyring that holds saved passwords and logins",
-    "polkit-gnome-authentication-agent-1": "asks for the password when a program needs rights",
-    "hyprpolkitagent": "asks for the password when a program needs rights",
-    "dconf-service": "stores the desktop's and GTK programs' settings",
-    "at-spi-bus-launcher": "the accessibility bus: screen readers and assistive tools",
-    "at-spi2-registryd": "the accessibility registry: screen readers and assistive tools",
-    "mako": "shows the desktop's notifications",
-    "swayosd-server": "shows the volume and brightness pop-ups",
-    "hyprsunset": "the night light",
-    "walker": "the app launcher",
-    "elephant": "the app launcher's data service",
-    "fcitx5": "the input method: typing in other scripts and languages",
-}
-
-# Programs never stopped (as above), by the start of their casefolded name, with why.
-PROTECTED_PREFIXES = {
-    "gvfs": "GNOME's virtual file systems: mounts, the trash and network shares",
-    "omarchy-": "one of Omarchy's own desktop helpers: its watchers and launchers",
-}
-
-# Systemd units whose processes are never stopped (as above), by the last part of their cgroup.
-PROTECTED_UNITS = {
-    JARVIS_UNIT: "Jarvis's voice service",
-    STRATA_UNIT: "the model server Jarvis thinks with",
-    SPEECH_UNIT: "the speech models Jarvis talks with",
-}
-
-# Processes never stopped (as above) for what they are, whatever their name.
-PROTECTED_RULES = {
-    "init": "PID 1, the system's service manager",
-    "kernel": "a kernel thread, part of Linux itself",
-    "other_user": "it runs as another user, or with another user's rights",
-    "jarvis": "Jarvis itself, or a program Jarvis runs inside (its terminal or shell)",
-    "session": "it started the desktop session",
-    "login_shell": "the login shell of a session",
-    "session_scope": "it belongs to the login session itself: stopping it can end the desktop",
-    "foreign_parent": "another user started it (or its parent cannot be seen): a session's leader",
-}
+# Processes never stopped (never matched by name, marked in a listing of all), with why.
+_PROTECTED: Final = _FACTS["protected"]
+# By the casefolded name of their command, executable or argv[0], or by its start.
+PROTECTED_PROGRAMS: Final[dict[str, str]] = dict(_PROTECTED["programs"])
+PROTECTED_PREFIXES: Final[dict[str, str]] = dict(_PROTECTED["beginnings"])
+# By their systemd unit: the last part of their cgroup.
+PROTECTED_UNITS: Final[dict[str, str]] = dict(_PROTECTED["units"])
+# For what they are, whatever their name.
+PROTECTED_RULES: Final[dict[str, str]] = _PROTECTED["rules"]
 
 _SESSION_SCOPE = re.compile(r"session-\d+\.scope")
 
-_FILLER = frozenset({"the", "process", "processes", "app", "application", "program", "game"})
+_FILLER = frozenset(_FACTS["filler"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +104,13 @@ class Window:
     workspace: str = ""
     fullscreen: bool = False
     game: bool = False  # Hyprland lists it as one (`crashrisk.marked_game`)
+    address: str = ""
+    stable: str = ""  # Hyprland's stable id, "" when it gave none
+
+    @property
+    def identity(self) -> WindowId:
+        """What tells this window apart from a later one at the same address."""
+        return WindowId(self.address, self.stable, self.klass, self.pid)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,6 +123,7 @@ class _Proc:
     kernel: bool
     state: str
     cpu_ticks: int
+    session: int  # the process that leads its session: a shell in a terminal, say
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +160,33 @@ class _Program:
     start: int = 0  # the newest process's
     never: str | None = None  # why some or all of its processes are never stopped
     stoppable: int = 0  # how many of its processes may be stopped
+
+
+class NoNameError(ValueError):
+    """What was said names no program; the message says so."""
+
+
+@dataclass(frozen=True, slots=True)
+class Shown:
+    """A process a listing shows: its program, start time and row.
+
+    `title` is the window title it matched by, when nothing else of it did.
+    """
+
+    pid: int
+    program: str
+    started: int
+    title: str
+    row: str
+
+
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """What `find_processes` says, and the processes it shows."""
+
+    text: str
+    note: str
+    shown: list[Shown] = field(default_factory=list[Shown])
 
 
 @dataclass(slots=True)
@@ -285,6 +271,7 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
     for client in clients:
         pid, title, klass = client.get("pid"), client.get("title"), client.get("class")
         full = [client.get(key) for key in ("fullscreen", "fullscreenClient")]
+        address, stable = client.get("address"), client.get("stableId")
         windows.append(
             Window(
                 pid if isinstance(pid, int) else 0,
@@ -293,6 +280,8 @@ def hyprland_windows(timeout_s: float = HYPR_TIMEOUT_S) -> list[Window]:
                 hyprland.workspace_of(client.get("workspace")) or "",
                 any(isinstance(f, int) and f > 0 for f in full),
                 marked_game(client),
+                address if isinstance(address, str) else "",
+                stable if isinstance(stable, str) and hyprland.STABLE_ID.fullmatch(stable) else "",
             )
         )
     return windows
@@ -326,6 +315,11 @@ def _matches(spoken: list[str], name: str) -> bool:
         return True
     size = len(spoken)
     return any(words[i : i + size] == spoken for i in range(len(words) - size + 1))
+
+
+def _said(about: str, what: str, **with_: object) -> str:
+    """Return one of the texts that the Rust program says as well."""
+    return _SAID[about][what].format(**with_)
 
 
 def _basename(path: str) -> str:
@@ -411,12 +405,13 @@ class ProcessOps:
             return None
         try:
             ppid, flags, start = (int(fields[i]) for i in (STAT_PPID, STAT_FLAGS, STAT_START))
+            session = int(fields[STAT_SESSION])
             cpu_ticks = int(fields[STAT_UTIME]) + int(fields[STAT_STIME])
         except ValueError:
             return None
         comm = head.partition("(")[2]
         kernel = bool(flags & PF_KTHREAD) or KTHREADD in {pid, ppid}
-        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks)
+        return _Proc(pid, ppid, uids, comm, start, kernel, fields[0], cpu_ticks, session)
 
     def _table(self) -> dict[int, _Proc]:
         table: dict[int, _Proc] = {}
@@ -604,20 +599,20 @@ class ProcessOps:
         for size, unit in ((DAY_S, "day"), (HOUR_S, "hour"), (MINUTE_S, "minute")):
             if seconds >= size:
                 count = seconds // size
-                return f"started {count} {unit}{'' if count == 1 else 's'} ago"
-        return "started just now"
+                return _said("age", unit if count == 1 else f"{unit}s", count=count)
+        return _said("age", "now")
 
     def _line(self, item: _Found) -> str:
-        parts = [f"PID {item.proc.pid}: {item.program}"]
+        parts = [_said("row", "process", pid=item.proc.pid, program=item.program)]
         if item.window is not None and item.window.title.strip():
-            parts.append(f'window "{_printable(item.window.title, MAX_TITLE)}"')
+            parts.append(_said("row", "window", title=_printable(item.window.title, MAX_TITLE)))
         with contextlib.suppress(OSError, ValueError):
             parts.append(self._age(item.proc.start))
         if item.children:
-            many = "es" if item.children != 1 else ""
-            parts.append(f"with {item.children} child process{many}")
+            name = "child" if item.children == 1 else "children"
+            parts.append(_said("row", name, count=item.children))
         if not item.by_name:
-            parts.append("matched only by a window title: stopping it closes all its windows")
+            parts.append(_said("row", "by_title"))
         return "- " + ", ".join(parts)
 
     def _rss(self, pid: int) -> int:
@@ -682,25 +677,25 @@ class ProcessOps:
         return [Usage(item.name, len(item.pids), item.rss, item.ticks * scale) for item in programs]
 
     def _program_line(self, item: _Program, windows: dict[int, Window], scale: float) -> str:
-        size = f"{item.rss / GIB:.1f} GB" if item.rss >= GIB else f"{item.rss // MIB} MB"
+        large = item.rss >= GIB
+        size = f"{item.rss / GIB:.1f}" if large else item.rss // MIB
         count = len(item.pids)
         parts = [
-            f"- {item.name}: {count} process{'es' if count != 1 else ''}",
-            f"{size} of memory",
-            f"{item.ticks * scale:.0f}% CPU",
+            _said("all", "one" if count == 1 else "many", name=item.name, count=count),
+            _said("all", "gigabytes" if large else "megabytes", size=size),
+            _said("all", "cpu", percent=f"{item.ticks * scale:.0f}"),
         ]
         window = next((windows[pid] for pid in sorted(item.pids) if pid in windows), None)
         if window is not None and window.title.strip():
-            parts.append(f'window "{_printable(window.title, MAX_TITLE)}"')
+            parts.append(_said("row", "window", title=_printable(window.title, MAX_TITLE)))
         with contextlib.suppress(OSError, ValueError):
-            parts.append(self._age(item.start).replace("started", "newest started"))
-        if item.never is not None and item.stoppable:
-            parts.append(f"some of its processes are never stopped ({item.never})")
-        elif item.never is not None:
-            parts.append(f"never stopped ({item.never})")
-        return ", ".join(parts)
+            parts.append(_said("all", "newest", age=self._age(item.start)))
+        if item.never is not None:
+            name = "some_protected" if item.stoppable else "protected"
+            parts.append(_said("all", name, why=item.never))
+        return "- " + ", ".join(parts)
 
-    def _list_all(self, sort: str, count: int) -> Result:
+    def _list_all(self, sort: str, count: int) -> Listing:
         """List every running program of the owner's, sorted by `sort`; it binds no PID."""
         programs, sample_s = self._programs()
         scale = self._cpu_scale(sample_s)
@@ -713,77 +708,83 @@ class ProcessOps:
         shown = programs[:count]
         windows = self._windows_by_pid()
         processes = sum(len(item.pids) for item in programs)
-        head = (
-            f"The owner's running programs ({len(programs)}, {processes} processes), by {sort}; "
-            f"CPU over {CPU_SAMPLE_S:g} s:"
-        )
-        lines = [head]
+        facts = {"programs": len(programs), "processes": processes, "sort": sort}
+        lines = [_said("all", "heading", **facts, seconds=f"{CPU_SAMPLE_S:g}")]
         lines.extend(self._program_line(item, windows, scale) for item in shown)
         if len(programs) > len(shown):
-            lines.append(f"{len(programs) - len(shown)} more are not listed.")
-        return Result(
-            "\n".join(lines),
-            Origin.PROCESS,
-            note="No PID is listed here. To stop a program, call find_processes with its name.",
-        )
+            lines.append(_said("all", "more", count=len(programs) - len(shown)))
+        return Listing("\n".join(lines), _said("all", "note"))
 
-    def find(self, args: dict[str, Any]) -> Result:
-        """List the owner's stoppable processes that match the spoken name, or every program."""
+    def look(self, args: dict[str, Any]) -> Listing:
+        """List the owner's stoppable processes that match the spoken name, or every program.
+
+        Raises:
+            NoNameError: what was said names no program.
+        """
         if "name" not in args:
             return self._list_all(
                 str(args.get("sort", "memory")), int(args.get("count", LIST_COUNT))
             )
         name = str(args["name"])
         spoken = spoken_words(name)
-        if len("".join(spoken)) < 2:  # ruff: ignore[magic-value-comparison] - one letter is no name
-            return Result(
-                wording.line(wording.FAILED, "that is not a program name", wording.ASK_WHICH),
-                ok=False,
+        if len("".join(spoken)) < MIN_SPOKEN:
+            raise NoNameError(_said("find", "no_name"))
+        found, protected = self._match(spoken, self._table())
+        shown = [
+            Shown(
+                item.proc.pid,
+                item.program,
+                item.proc.start,
+                ""
+                if item.by_name or item.window is None
+                else _printable(item.window.title, MAX_TITLE),
+                self._line(item),
             )
-        table = self._table()
-        found, protected = self._match(spoken, table)
-        shown = found[:MAX_SHOWN]
+            for item in found[:MAX_SHOWN]
+        ]
+        lines: list[str] = []
+        steps: list[str] = []
+        if not found and protected:
+            lines.append(_said("find", "only_protected", name=name))
+            steps.append(_said("step", "why"))
+        elif not found:
+            lines.append(_said("find", "none", name=name))
+            steps.append(self._open_instead(lines))
+        else:
+            lines.append(_said("find", "heading", name=name))
+            lines.extend(item.row for item in shown)
+            if len(found) > len(shown):
+                lines.append(_said("find", "more", count=len(found) - len(shown)))
+                steps.append(_said("step", "exact"))
+            steps.append(_said("step", "one"))
+            if len(shown) > 1:
+                steps.append(_said("step", "which"))
+        if protected:
+            lines.append(_said("find", "protected", programs="; ".join(protected)))
+        return Listing("\n".join(lines), " ".join(steps), shown)
+
+    def find(self, args: dict[str, Any]) -> Result:
+        """List what `look` finds, and keep which PIDs this request was shown."""
+        try:
+            listing = self.look(args)
+        except NoNameError as exc:
+            no_name = wording.line(wording.FAILED, str(exc), wording.ASK_WHICH)
+            return Result(no_name, ok=False)
+        if "name" not in args:
+            return Result(listing.text, Origin.PROCESS, note=listing.note)
         with self._lock:
             request = current_request()
             if self._shown.request is not request:
                 self._shown = _Shown(request)
             self._shown.message = request.message if request is not None else 0
-            for item in shown:
-                title = "" if item.by_name or item.window is None else item.window.title
-                self._shown.targets[item.proc.pid] = (
-                    item.program,
-                    item.proc.start,
-                    _printable(title, MAX_TITLE),
-                )
-        lines: list[str] = []
-        steps: list[str] = []
-        if not found and protected:
-            lines.append(f'Only programs that are never stopped match "{name}".')
-            steps.append(
-                "Tell the owner why; do not search again with a wider name or guess another one."
-            )
-        elif not found:
-            lines.append(f'No program of the owner\'s matches "{name}".')
-            steps.append(self._open_instead(lines))
-        else:
-            lines.append(f'The owner\'s programs matching "{name}":')
-            lines.extend(self._line(item) for item in shown)
-            if len(found) > len(shown):
-                lines.append(f"{len(found) - len(shown)} more match but are not listed.")
-                steps.append("Ask the owner for a more exact name to see the rest.")
-            steps.append("stop_process takes one PID from this list.")
-            if len(shown) > 1:
-                steps.append(
-                    "More than one matches: read these to the owner and ask which one. Never guess."
-                )
-        if protected:
-            lines.append("Also matching, but never stopped: " + "; ".join(protected) + ".")
-        rows = {item.proc.pid: inert(self._line(item)) for item in shown}
+            for item in listing.shown:
+                self._shown.targets[item.pid] = (item.program, item.started, item.title)
+        rows = {item.pid: inert(item.row) for item in listing.shown}
         return Result(
-            "\n".join(lines),
+            listing.text,
             Origin.PROCESS,
             delivered=self._reached(request, rows),
-            note=" ".join(steps),
+            note=listing.note,
         )
 
     def _open_instead(self, lines: list[str]) -> str:
@@ -793,13 +794,9 @@ class ProcessOps:
         """
         opened = self._window_programs()
         if not opened:
-            return "Tell the owner; do not search again with a wider name or guess another program."
-        lines.append(f"Programs with a window open: {', '.join(opened)}.")
-        return (
-            "The name may be misheard: if it sounds like one of these, or the conversation was "
-            "just about one, call find_processes with that name. Otherwise tell the owner none "
-            "matches; never stop one they did not mean."
-        )
+            return _said("step", "tell")
+        lines.append(_said("find", "open", programs=", ".join(opened)))
+        return _said("step", "misheard")
 
     def _window_programs(self) -> list[str]:
         """Return the programs with a window open, each once by what its first window is called."""
@@ -875,46 +872,66 @@ class ProcessOps:
             raise OperationError(msg)
         return target
 
-    def _check(self, pid: int, program: str, start: int) -> None:
-        """Refuse unless `pid` is still the listed process and still not protected.
+    def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
+        """Refuse unless `pid` is still the listed process and may be stopped with its windows.
+
+        `foreign` is a request heard in PC audio.
 
         Raises:
-            OperationError: the process ended or is another one now.
-            OperationRefusedError: it is protected.
+            OperationError: the process ended or is another one now, or the window list could not
+                be read.
+            OperationRefusedError: it is protected, or it has a window that must stay.
         """
         table = self._table()
         proc = table.get(pid)
         if proc is None or proc.start != start or self._program(proc) != program:
-            msg = f"PID {pid} is no longer the {program} that was listed."
-            raise OperationError(msg, origin=Origin.PROCESS, note="Nothing was stopped.")
+            msg = _said("stop", "another", pid=pid, program=program)
+            raise OperationError(msg, origin=Origin.PROCESS, note=_said("stop", "nothing"))
         reason = self._protection(proc, table, self._guarded(table))
         if reason is not None:
-            msg = f"PID {pid} is never stopped: {reason}."
+            msg = _said("stop", "never", pid=pid, why=reason)
             raise OperationRefusedError(msg)
-        self._spare_fullscreen(pid, program, table)
-
-    def _spare_fullscreen(self, pid: int, program: str, table: dict[int, _Proc]) -> None:
-        """Refuse to stop a program with a window beside another program's fullscreen window.
-
-        Its windows closing would change the windows around a fullscreen game, which can crash
-        it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
-        what was asked. A window list that cannot be read, or a window
-        whose workspace is unknown, rules nothing out.
-
-        Raises:
-            OperationError: the window list could not be read.
-            OperationRefusedError: a window of the process or its children may share a workspace
-                with a fullscreen window that is not theirs.
-        """
         try:
-            windows = self._windows()
+            windows = self._windows()  # after the processes, so that each has its process there
         except Exception as exc:
-            msg = "the window list could not be read, so nothing was stopped."
-            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
+            msg = _said("stop", "no_windows")
+            raise OperationError(msg, origin=Origin.PROCESS, note=_said("stop", "tell")) from exc
         tree = {pid}
         for child in sorted(table):
             if pid in self._chain(child, table):
                 tree.add(child)
+        if foreign:
+            # What a script started and left has another parent, and still ends with its terminal.
+            ends = tree | {other.pid for other in table.values() if other.session in tree}
+            self._spare_not_opened([w for w in windows if w.pid in ends or w.pid not in table])
+        self._spare_fullscreen(program, windows, tree)
+
+    def _spare_not_opened(self, windows: list[Window]) -> None:
+        """Refuse to stop for PC audio what has a window that was not opened from PC audio.
+
+        One process may show many windows, and all of them close with it. `windows` are those of
+        the process, its children and their sessions, and those of which no process is known: they
+        could be theirs.
+
+        Raises:
+            OperationRefusedError: one of them was not opened from PC audio.
+        """
+        if not all(self._spawns.opened_window(window.identity) for window in windows):
+            raise OperationRefusedError(_said("stop", "not_opened"))
+
+    @staticmethod
+    def _spare_fullscreen(program: str, windows: list[Window], tree: set[int]) -> None:
+        """Refuse to stop a program with a window beside another program's fullscreen window.
+
+        Its windows closing would change the windows around a fullscreen game, which can crash
+        it, as `pc_window_close` refuses. The fullscreen program itself may be stopped: that is
+        what was asked. A window whose workspace is unknown rules nothing out. `tree` is the
+        process and its children.
+
+        Raises:
+            OperationRefusedError: a window of the process or its children may share a workspace
+                with a fullscreen window that is not theirs.
+        """
         games = [w for w in windows if w.fullscreen and w.pid not in tree and may_be_game(w)]
         for window in windows:
             if window.pid not in tree:
@@ -922,12 +939,9 @@ class ProcessOps:
             # A workspace that is not named could be any: it is never taken to be another one.
             game = next((g for g in games if _may_share(g, window)), None)
             if game is not None:
-                msg = (
-                    f"{program} has a window beside the fullscreen "
-                    f"{_printable(game.klass, 40) or 'window'}, "
-                    "which can crash when the windows around it change."
-                )
-                raise OperationRefusedError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER)
+                name = _printable(game.klass, MAX_GAME) or _said("stop", "window")
+                msg = _said("stop", "beside_game", program=program, game=name)
+                raise OperationRefusedError(msg, origin=Origin.PROCESS, note=_said("stop", "tell"))
 
     def watched(self, pid: int) -> tuple[str, int]:
         """Return the program and start time of a PID `find_processes` listed in this request.
@@ -1004,7 +1018,8 @@ class ProcessOps:
 
         Raises:
             OperationRefusedError: the request is not the owner's own, or one heard in PC audio
-                asks to stop a program it did not open.
+                asks to stop a program that was not opened from PC audio, or that has a window
+                which was not.
         """
         pid = int(args["pid"])
         request = self._owner_request()
@@ -1016,7 +1031,7 @@ class ProcessOps:
                 "audio, and this one was not."
             )
             raise OperationRefusedError(msg)
-        self._check(pid, program, start)
+        self.check(pid, program, start, foreign=request.foreign)
         return {
             "pid": pid,
             "force": bool(args["force"]),
@@ -1028,33 +1043,20 @@ class ProcessOps:
     def stop(self, args: dict[str, Any]) -> Result:
         """Stop the bound process, if it is still that process, and say whether it ended.
 
-        Raises:
-            OperationError: what `prepare` refuses, checked again with the process held, or the
-                process ended or could not be reached before the signal.
+        What `prepare` refuses is refused here too: it is checked again with the process held.
         """
         bound = args if "started" in args else self.prepare(args)
         pid, program, start = int(bound["pid"]), str(bound["program"]), int(bound["started"])
-        self._listed(self._owner_request(), pid)
+        request = self._owner_request()
+        self._listed(request, pid)
+        force, foreign = bool(bound["force"]), request.foreign
         try:
-            handle = self._stopper.open(pid)
-        except ProcessLookupError as exc:
-            msg = f"{program} (PID {pid}) has already ended."
-            raise OperationError(msg, origin=Origin.PROCESS) from exc
-        except OSError as exc:
-            log.warning("%s (PID %s) could not be reached: %s", program, pid, exc)
-            msg = f"{program} (PID {pid}) could not be reached."
-            raise OperationError(msg, origin=Origin.PROCESS, note=wording.TELL_OWNER) from exc
-        try:
-            self._check(pid, program, start)
-            signum = signal.SIGKILL if bound["force"] else signal.SIGTERM
-            try:
-                self._stopper.send(handle, signum)
-            except ProcessLookupError as exc:
-                msg = f"{program} (PID {pid}) has already ended."
-                raise OperationError(msg, origin=Origin.PROCESS) from exc
-            ended = self._stopper.wait(handle, STOP_WAIT_S)
-        finally:
-            self._stopper.close(handle)
+            ended = self.end(pid, program, start, force=force, foreign=foreign)
+        except UncertainOutcomeError as exc:
+            # Said here, and not by the caller: the program's name is not Jarvis's own words.
+            log.warning("a stop may or may not have gone through: %s", exc)
+            text = wording.line(wording.UNCERTAIN, str(exc))
+            return Result(text, Origin.PROCESS, ok=False, uncertain=True)
         if ended:
             return Result(f"{program} has ended.", Origin.PROCESS)
         return Result(
@@ -1068,6 +1070,32 @@ class ProcessOps:
             acted=True,
             note="Only if the owner asks, stop it again with force=true.",
         )
+
+    def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
+        """Tell the listed process to end, and return whether it did in `STOP_WAIT_S`.
+
+        Raises:
+            OperationError: it ended before, could not be reached, or `check` refuses it.
+        """
+        gone = _said("stop", "ended_before", program=program, pid=pid)
+        unreached = _said("stop", "unreached", program=program, pid=pid)
+        try:
+            handle = self._stopper.open(pid)
+        except ProcessLookupError as exc:
+            raise OperationError(gone, origin=Origin.PROCESS) from exc
+        except OSError as exc:
+            log.warning("%s (PID %s) could not be reached: %s", program, pid, exc)
+            note = _said("stop", "tell")
+            raise OperationError(unreached, origin=Origin.PROCESS, note=note) from exc
+        try:
+            self.check(pid, program, start, foreign=foreign)
+            try:
+                self._stopper.send(handle, signal.SIGKILL if force else signal.SIGTERM)
+            except ProcessLookupError as exc:
+                raise OperationError(gone, origin=Origin.PROCESS) from exc
+            return self._stopper.wait(handle, STOP_WAIT_S)
+        finally:
+            self._stopper.close(handle)
 
     def operations(self) -> list[Operation]:
         """Return `find_processes` and `stop_process`."""

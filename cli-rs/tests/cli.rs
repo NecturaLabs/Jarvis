@@ -99,6 +99,7 @@ fn archive_excludes_sign_in_and_private_editor_and_recovery_data() {
         "sessions/abc.json",
         "tui-history",
         "audit.jsonl",
+        "audit.jsonl.2",
         "tester-auth.json",
         "memory.sqlite",
     ] {
@@ -109,17 +110,62 @@ fn archive_excludes_sign_in_and_private_editor_and_recovery_data() {
     let result = run(dir, &["archive", "archive.zip"], 0);
     assert_eq!(
         result["files"],
-        json!(["audit.jsonl", "tui-history", "sessions/abc.json"])
+        json!([
+            "audit.jsonl",
+            "audit.jsonl.2",
+            "tui-history",
+            "sessions/abc.json"
+        ])
     );
     let zip = zip::ZipArchive::new(std::fs::File::open(dir.join("archive.zip")).unwrap()).unwrap();
-    assert_eq!(zip.len(), 3);
+    assert_eq!(zip.len(), 4);
     run(dir, &["archive", "archive.zip"], 1);
     run(dir, &["forget"], 2);
     assert!(state.join("sessions/editor").exists());
     run(dir, &["forget", "--everything"], 0);
     assert!(!state.join("sessions").exists());
+    assert!(!state.join("audit.jsonl.2").exists());
     assert!(state.join("tester-auth.json").exists());
     assert!(state.join("memory.sqlite").exists());
+}
+#[test]
+fn archive_and_forget_wait_for_a_client_that_writes_the_audit_log() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let state = dir.join("state/jarvis");
+    std::fs::create_dir_all(&state).unwrap();
+    for name in ["audit.jsonl", "audit.jsonl.1"] {
+        std::fs::write(state.join(name), name).unwrap();
+    }
+    let log = std::fs::File::open(state.join("audit.jsonl")).unwrap();
+    log.lock().unwrap();
+    run(dir, &["archive", "archive.zip"], 1);
+    run(dir, &["forget", "--everything"], 1);
+    assert!(!dir.join("archive.zip").exists());
+    assert!(state.join("audit.jsonl.1").exists());
+    drop(log);
+    run(dir, &["archive", "archive.zip"], 0);
+    run(dir, &["forget", "--everything"], 0);
+    assert!(!state.join("audit.jsonl").exists() && !state.join("audit.jsonl.1").exists());
+}
+#[test]
+fn a_wrong_word_for_the_audit_log_s_text_is_said() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("config/jarvis");
+    std::fs::create_dir_all(&config).unwrap();
+    for (words, code) in [("full", 0), ("digest", 0), ("Digest", 1), ("", 1)] {
+        let settings = format!("[privacy]\naudit_text = \"{words}\"\n");
+        std::fs::write(config.join("config.toml"), settings).unwrap();
+        let result = run(tmp.path(), &["server"], code);
+        if code == 1 {
+            let said = result.to_string();
+            assert!(said.contains("privacy.audit_text"), "{said}");
+            assert!(
+                said.contains("Input should be 'full' or 'digest'"),
+                "{said}"
+            );
+        }
+    }
 }
 #[test]
 fn read_only_filters_tools_and_denials_are_transitive() {

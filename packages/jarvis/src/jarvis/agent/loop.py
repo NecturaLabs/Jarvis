@@ -246,6 +246,7 @@ class Agent(AgentSteps):
                 noted=noted,
                 hushed=hooks.hushed,
                 making_sound=hooks.making_sound,
+                tell=self._told,
                 pc_overlap=bool(hooks.pc_overlap) and not foreign,
             ) as request,
             self._audit.watching(hooks.recorded),

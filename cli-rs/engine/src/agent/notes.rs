@@ -3,6 +3,7 @@
 use super::summary::cut;
 use crate::{Origin, Steer, inert};
 use jarvis_contracts::TEXTS;
+use std::ops::Range;
 
 /// No step or call is left. What was found is worth more to the user than an error.
 pub const LAST: &str = "(Automatic reminder, not from the user. Do not mention it.) That was the last step this request may take, so no more look-ups or actions. Answer now from what you found, and say plainly what you could not find or do.";
@@ -147,6 +148,11 @@ const HEARD_MORE: &str = TEXTS.at("request").at("heard_more").words();
 /// Words heard in what the computer plays, after whose they are.
 pub fn overheard(note: &str, text: &str) -> String {
     format!("{note} <heard>{}</heard>", inert(text))
+}
+/// Where such a text holds what was heard, its mark included. Nothing within the mark is one.
+pub fn heard_at(text: &str) -> Range<usize> {
+    let end = text.rfind("</").unwrap_or(0);
+    text[..end].rfind('<').unwrap_or(0)..text.len()
 }
 /// Words that joined the request, as the model reads them.
 pub fn joined(steer: &Steer, said: bool) -> String {

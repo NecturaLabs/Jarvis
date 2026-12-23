@@ -72,6 +72,7 @@ async fn asked(reach: Reach) -> (Result<StatusCode, Unanswered>, Vec<IpAddr>) {
         target: &Target::of_service("http://service.example/").unwrap(),
         headers: &HeaderMap::new(),
         body: Bytes::new(),
+        until: None,
     };
     let manner = Manner {
         reach,

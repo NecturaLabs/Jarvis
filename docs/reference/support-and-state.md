@@ -32,7 +32,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `redact.py`
 
-**Owns.** `redact` and `redact_value`: mask what looks like a secret in what Jarvis keeps and shows, each as `[redacted]`: private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's login, what follows `password=` and the like, and a field with such a name. No part of a key stays: the audit log tells which one it was by the tool that ran and what it read. The patterns are in `contracts/masks.json`; `cli-rs/secrets` holds the same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers.
+**Owns.** `redact` and `redact_value`: mask what looks like a secret in what Jarvis keeps and shows, each as `[redacted]`: private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's login, what follows `password=` and the like, and a field with such a name. No part of a key stays: the audit log tells which one it was by the tool that ran and what it read. The patterns are in `contracts/masks.json`; `cli-rs/secrets` holds the same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers. The audit log is shared the same way: `audit.py` and `cli-rs/local/src/auditlog.rs`, by `contracts/audit.json` and its cases.
 
 **Must not.** Mask what the model reads.
 
@@ -298,7 +298,7 @@ those of the conversations.
 | `conversation.json`, `chat-conversation.json`, `acp-sessions/*.memory.json` | `memory.py` | 1 | set aside |
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
-| `schedule.json` | `schedule.py` | 1 | kept in place; no reminder can be changed |
+| `schedule.json` | `schedule.py` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
@@ -333,8 +333,9 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and
-  watch videos, read and write files, run shell commands, and list windows and programs: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
-  `host-rs/tools-media/`, `host-rs/tools-pc/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
+  watch videos, read and write files, save artifacts, run shell commands, and list windows and programs:
+  `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`, `host-rs/tools-pc/`,
+  `host-rs/tools-artifacts/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
   `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and which download becomes one,
   `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
@@ -343,5 +344,5 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
-- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
+- each account's own workspace files and shared artifacts: `artifacts.py`, `rustartifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/gateway_reports.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
 - the terminal client, with its credentials, folder trust and approvals: `cli-rs/`.

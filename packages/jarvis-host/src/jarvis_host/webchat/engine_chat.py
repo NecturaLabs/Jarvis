@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis.agent.content import remembered_marks
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import Conversation, Turn
+from jarvis.redact import untyped_message
 from jarvis_host.webchat.turn_memory import (
     MAX_TURN_MEMORY,
     clean_summary,
@@ -86,6 +87,8 @@ def kept_turn(raw: object) -> dict[str, Any] | None:
     if not turn:
         return None
     turn.pop("activity", None)  # the chat keeps the steps itself
+    if work := objs(turn.get("work")):
+        turn["work"] = [untyped_message(message) for message in work]
     if _size(turn) <= MAX_TURN_MEMORY:
         return turn
     short = {key: value for key, value in turn.items() if key not in _WORK_KEYS}

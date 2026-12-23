@@ -22,6 +22,7 @@ from jarvis.model import (
     ModelError,
     ModelMemoryError,
     ModelMissingError,
+    ModelOffError,
     Thinking,
 )
 from jarvis.policy import Origin
@@ -35,7 +36,7 @@ if TYPE_CHECKING:
     from jarvis.pictures import Picture
 
 TEXTS: Final = contract.TEXTS["model"]
-PROTOCOL: Final = 1  # `VERSION` in cli-rs/process/src/messages.rs
+PROTOCOL: Final = 2  # `VERSION` in cli-rs/process/src/messages.rs
 NAME: Final = "jarvis-engine"
 BUILT = hostprogram.BUILT / NAME
 LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
@@ -165,7 +166,8 @@ def failure(exc: ModelError) -> dict[str, object]:
         return {"text": "Stopped.", "code": "stopped"}
     if isinstance(exc, ModelContextError):
         return {"text": TEXTS["too_long"], "code": "context"}
-    lasting = isinstance(exc, ModelMemoryError | ModelMissingError)
+    off = isinstance(exc, ModelMemoryError | ModelMissingError | ModelOffError)
+    lasting = exc.refused or off
     return {"text": TEXTS["no_answer"], "code": "model", "passing": not lasting}
 
 

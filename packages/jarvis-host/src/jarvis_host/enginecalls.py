@@ -68,8 +68,10 @@ class EngineCalls(EngineGiven):
             return None
         if ready.op.slow:
             self._tell_slow(hooks, turn, ready.op.name)
+        asked.outcome = (ready, _STOPPED)  # should the request end before it runs
 
         def run() -> None:
+            asked.outcome = None
             if hooks.cancelled():  # stopped while it was decided or made ready
                 asked.outcome = (ready, _STOPPED)
                 return

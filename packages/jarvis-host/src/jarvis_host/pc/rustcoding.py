@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
-from jarvis.operations import Result
+from jarvis.operations import (
+    OperationStoppedError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis.policy import Origin
 from jarvis_host.pc import shell
 from jarvis_host.pc.background import START_WAIT_S
@@ -72,11 +77,21 @@ class RustCodingShell(CodingShell):
         # What the program was asked to keep running, by id: the scope and the command.
         self._kept: dict[str, tuple[str, str]] = {}
 
-    def _ask(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
-        """Return what the program says, nothing when it is not there, ended or hung."""
+    def _ask(self, name: str, args: dict[str, Any], *, only_reads: bool = False) -> dict[str, Any]:
+        """Return what the program says, nothing when it is not there, ended or hung.
+
+        A call that `only_reads` is left when the request is stopped (`ToolProgram.call`).
+        """
+        request = current_request()
         try:
             said = self._program.call(
-                name, args, session=SESSION, within=ENDING_S, setting=self._setting
+                name,
+                args,
+                session=SESSION,
+                within=ENDING_S,
+                setting=self._setting,
+                stopped=request.cancelled if only_reads and request is not None else None,
+                only_reads=only_reads,
             )
         except TimeoutError:
             return {}
@@ -84,7 +99,7 @@ class RustCodingShell(CodingShell):
 
     @override
     def folder(self, raw: str) -> Path:
-        said = self._ask("bind_project", {"folder": raw})
+        said = self._ask("bind_project", {"folder": raw}, only_reads=True)
         match said:
             case {"failed": failed} if has(failed, FAILED):
                 raise not_run(failed)
@@ -109,6 +124,9 @@ class RustCodingShell(CodingShell):
             return super().run(args)
         if job and done["ok"]:
             self._kept[job] = (unit, str(args["command"]))
+            request = current_request()
+            if request is not None and request.cancelled():
+                self._end_unheard(job)
         return Result(
             done["text"],
             Origin.SHELL,
@@ -116,6 +134,23 @@ class RustCodingShell(CodingShell):
             spoken=done["spoken"],
             acted=done["acted"],
         )
+
+    def _end_unheard(self, job: str) -> None:
+        """End a command that the program let run just before it was told of the stop.
+
+        Raises:
+            OperationStoppedError: it ended.
+            UncertainOutcomeError: it was not seen to end.
+        """
+        said = self._ask("stop_command", {"id": job, "whose": self._whose})
+        unit, _ = self._kept.pop(job)
+        if has(done := said.get("done"), DONE):
+            ended = done["ok"] or not done["acted"]  # neither: it had ended by itself
+        else:  # the program ended, and the command with it, or hung
+            ended = shell.end_scope(unit)
+        if not ended:
+            raise UncertainOutcomeError(contract.SHELL["said"]["left"])
+        raise OperationStoppedError(shell.STOPPED)
 
     @override
     def stop(self, args: dict[str, Any]) -> Result:

@@ -41,7 +41,7 @@ Paths are relative to either Python package.
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
   `forms.py`, `pdf.py`, `office.py`; `research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
-  `gateway_voice.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
+  `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
   `wake_listen.py`: wake words (ADR 0062).
 
 ### Voice pipeline
@@ -130,10 +130,10 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
-| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts, download, or type a password. |
+| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
 | `web/preview.py`, `web/inspection.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
-| `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what a query carries; best parts of a page. | Reach beyond `research.searxng_url`. |
+| `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
 | `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
 | `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
@@ -144,7 +144,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py` | Run them. | Pass the environment; retry a refusal. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `web/rustclients.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
@@ -169,9 +169,9 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona` and `PersonaStore`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the standing instructions the owner asked to keep. | Keep anything else; change a rule. |
-| `longterm/cli.py` | `jarvisctl memory`: list, search, correct and forget memories. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
+| `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
 | `longterm/ops.py` | `memory_save`, `memory_search`, `memory_forget`, each request's recall. | Serve a request not the owner's; return a memory as instructions. |
-| `longterm/store.py` | `MemoryStore`: long-term memory in a private SQLite file (ADR 0040). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
+| `longterm/store.py`, `memoryprogram.py` | Long-term memory in a private SQLite file (ADR 0040, 0084). | Keep a secret; drop a memory the owner did not ask to drop; load a model. |
 | `longterm/words.py` | Grammar words left out when memories are ranked. | Read or route a request. |
 | `owner.py` | `set_owner_details` and `OwnerDetails`: the owner's details in `[owner]`, read into each request. | Change any other setting. |
 | `transcript.py` | `Transcript`: each session in JSON Lines; `search_transcripts` (ADR 0036). | Send it anywhere; read the session in progress back. |
@@ -180,7 +180,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acp.py` | `jarvisctl acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `artifacts.py` | `artifact_*` tools: saved workspace artifacts sorted under `artifacts/`. | Follow symlinks or write outside `artifacts/`. |
+| `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |
@@ -212,12 +212,12 @@ See [PC operations](reference/pc-tools.md).
 | `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
 | `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a screen condition watched. | Act, run a tool or keep a picture. |
-| `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
-| `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for anyone else. |
-| `pc/serious.py` | `serious_command`: why a shell command is serious. | Be the boundary. |
+| `pc/processes.py`, `rustprocesses.py` | List and stop programs. | Stop by name or pattern. |
+| `pc/shell.py`, `rustshell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for others. |
+| `pc/serious.py` | `serious_command`: why a command is serious. | Be the boundary. |
 | `pc/coding_shell.py`, `rustcoding.py` | `run_command` in a `bwrap` sandbox. | Write outside the project; leave a process. |
 | `pc/background.py` | Servers `run_command` keeps running, each ended by its own scope. | Stop another scope's; leave a server open to the network. |
-| `pc/ownerrequest.py` | `refuse_unless_owner`: the one owner-only refusal. | Run for a request not the owner's. |
+| `pc/ownerrequest.py` | `refuse_unless_owner`: the owner-only refusal. | Run for anyone else. |
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what nears its limit, then specs. | Start a program. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
@@ -233,7 +233,7 @@ See [Support, threads and state](reference/support-and-state.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `worker.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | Workers | |
+| `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, images, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |

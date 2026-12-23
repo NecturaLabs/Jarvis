@@ -312,7 +312,6 @@ def _toolbox(monkeypatch: pytest.MonkeyPatch, *, whole: bool) -> list[str]:
             profile,
             Path("/files"),
             agent_browser=Path("/agent-browser") if whole else None,
-            module="jarvis_host.webchat.toolhost",
             tool_program=Path("/jarvis-tools") if whole else None,
         )
     resolver = str(Path("/etc/resolv.conf").resolve())

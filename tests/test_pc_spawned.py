@@ -1,8 +1,10 @@
 """`CallerSpawns`: what a request heard in PC audio opened, kept by identity (PCD-1)."""
 
+import os
+import subprocess
 from typing import TYPE_CHECKING
 
-from jarvis_host.pc.spawned import CallerSpawns, WindowId, process_start
+from jarvis_host.pc.spawned import CallerSpawns, WindowId, carries, process_start
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -54,3 +56,21 @@ def test_process_start_reads_the_22nd_field_and_none_once_gone(tmp_path: Path) -
 
     assert process_start(77, tmp_path) == 123456
     assert process_start(78, tmp_path) is None
+
+
+def test_only_what_was_started_with_the_mark_carries_it(tmp_path: Path) -> None:
+    command = ["/usr/bin/sh", "-c", "sh -c 'echo $$; read -r _'; :"]
+    env = {"JARVIS_OPENED": "a1", "OTHER": "JARVIS_OPENED=b2"}
+    pipe = subprocess.PIPE
+    with subprocess.Popen(command, env=env, stdin=pipe, stdout=pipe, text=True) as program:
+        assert program.stdout is not None
+        child = int(program.stdout.readline())
+        assert child != program.pid
+        for pid in (program.pid, child):  # what it starts carries it too
+            assert carries(pid, "a1")
+            assert not carries(pid, "a")
+            assert not carries(pid, "b2")
+
+    assert not carries(os.getpid(), "a1")
+    assert not carries(0, "a1")
+    assert not carries(4242, "a1", proc=tmp_path)  # gone

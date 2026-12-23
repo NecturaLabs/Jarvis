@@ -58,9 +58,37 @@ could say what had changed.
   Killed later, the program takes the command with it (`setpriv --pdeathsig`), and Python ends the scope by its name, says
   that what the command did is not known, and does not run it again. Before, a command that was stopped in its first
   moments could go on in a scope that was made only after it had been "ended".
+- **A command in the background that is stopped while it starts ends, too, and is never said to run.** Python looks at the
+  stop once more after the program's answer. It is said to have ended only when its scope was seen to be gone. A stop that
+  comes later, after the answer "Started" and before the model has written its reply, does not end the command. The user
+  may then not hear of it, but the model reads it in the next request.
+- **One case is left**, in Python as well: when Jarvis is killed, in Rust when the program is killed with it, nobody ends
+  the scope of a `pc_shell` command. The shell itself is killed, but what it had started goes on until its time limit. A
+  `run_command` is killed with all that it started, as its sandbox ends with it. Python ties a command to itself with
+  `setpriv`, as the program does, and a line of `sh` then starts it only if Jarvis is still there.
+- **What is tied to its starter is tied to a thread**, not to the program: `bwrap --die-with-parent` and
+  `setpriv --pdeathsig` end a command with the thread that started it. So a command in the background is started by a
+  thread of its own, which stays as long as the command does, in Python as in Rust.
+- **A `run_command` begins only once its sandbox ends with Jarvis.** `bwrap` starts the sandbox's first process, which
+  ties itself to `bwrap` in its own time. The script of the network fence, which runs before the command, waits until that
+  is done and then looks whether that `bwrap` is still there. It hears so from a pipe whose writing end that `bwrap` alone
+  holds (`--json-status-fd`), and it leaves when the pipe has hung up. The script and the line of bash that makes the pipe
+  are in `contracts/coding.json`, so both languages do the same, and nothing new runs in the sandbox.
+- **The end of a scope is a kill and then a stop.** A scope whose launcher was killed as it was made holds nothing, and a
+  kill alone never ends that one.
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
+- **The list of running programs has a setting of its own**, `[tools] processes`, `python` by default. It covers
+  `find_processes` and `stop_process`. The program reads the processes and Hyprland's windows, says which of them are
+  never stopped, and stops one. Python still decides whose request may stop one, remembers which PIDs a request was
+  shown, and watches them.
+  The program is not Jarvis's own process, so it is told that one and counts itself as Jarvis, too. The words, the limits
+  and the names of what is never stopped are in `contracts/processes.json`.
+- **A process is stopped only as it was listed**, by its PID, its program and when it started. The program holds it by a
+  pidfd first, checks it while it is held and signals only what it holds, so a PID that another process got is never
+  signalled. It signals nothing later than 5 seconds after Python asked. A stop that got no answer is not made again:
+  Jarvis looks whether the process is gone, and else says that it may or may not have been told to stop.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -92,11 +120,15 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 - **A request that ends between the steps does not stop them.** A window left half-way is worse than a move that nobody
   waits for any more. No step is begun 25 seconds after the first, as the PC may have slept.
 - **What could harm does stop them:** a game that is fullscreen by then where the window is or goes, or below it. So does a
-  window that closed, as Hyprland may give its address to the next one. Jarvis then says how far it got.
+  window that closed, as Hyprland may give its address to the next one. Jarvis then says how far it got, and that the
+  next one may have been changed: the window may have closed just before the last step was sent.
 - Each step is judged by the same list of windows that showed the step before as done, so nothing is looked at twice.
+  The programs and screens it is judged with are read before that list, so that no time is lost between it and the
+  step.
 
 ## Related
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
 - `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-processes/`, `pc/rustprocesses.py`, `pc/processes.py`

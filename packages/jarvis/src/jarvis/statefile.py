@@ -28,6 +28,7 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.jsonutil import obj
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
 from jarvis.secretfile import read_private, write_private
@@ -40,9 +41,9 @@ log = logging.getLogger(__name__)
 
 MAX_BYTES = 32 * 1024 * 1024  # a state file larger than this is not Jarvis's own
 KEPT_BAD = 3  # the set-aside copies kept for each file, newest first
-BAD_MARK = ".bad-"
-# What releases before `.bad-` added to a file they set aside.
-EARLIER_MARKS = (".unreadable-", ".damaged")
+# What is added to the name of a file that is set aside, now and by releases before.
+MARKS: tuple[str, ...] = tuple(contract.kept()["set_aside"])
+BAD_MARK = MARKS[0]
 
 type Step = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -60,8 +61,7 @@ class NewerStateError(ValueError):
 def set_aside_copies(path: Path) -> list[Path]:
     """Return the copies of the file at `path` that were set aside, now or by an earlier release."""
     name = glob.escape(path.name)
-    marks = (BAD_MARK, *EARLIER_MARKS)
-    return sorted(copy for mark in marks for copy in path.parent.glob(f"{name}{mark}*"))
+    return sorted(copy for mark in MARKS for copy in path.parent.glob(f"{name}{mark}*"))
 
 
 def _narrow(path: Path) -> None:
@@ -268,8 +268,28 @@ class StateFile:
         self._prune()
         return aside
 
+    def keep_copy(self) -> Path | None:
+        """Keep the file as it is now as `<name>.bad-<UTC time>` too, for a write that drops some.
+
+        The file stays in its place. None when no copy could be made (logged).
+        """
+        aside = self._aside()
+        try:
+            os.link(self.path, aside, follow_symlinks=False)
+        except OSError as exc:
+            log.warning("the file holding %s could not be copied: %s", self.what, exc)
+            return None
+        self._prune()
+        return aside
+
+    def _aside(self) -> Path:
+        """Return a name of its own for a copy: the second, then its nanoseconds."""
+        second = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        name = f"{self.path.name}{BAD_MARK}{second}-{time.time_ns() % 10**9:09d}"
+        return self.path.with_name(name)
+
     def _move_aside(self) -> Path:
-        """Rename the file in one step to a name of its own: the second, then its nanoseconds.
+        """Rename the file in one step to a name of its own (`_aside`).
 
         So a file written meanwhile is moved whole or left where it is, never deleted, and
         processes at it together never replace each other's copy. A missing file raises
@@ -281,9 +301,7 @@ class StateFile:
         if stat.S_ISDIR(os.lstat(self.path).st_mode):
             msg = f"{self.path.name} is a folder"
             raise IsADirectoryError(msg)
-        second = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        name = f"{self.path.name}{BAD_MARK}{second}-{time.time_ns() % 10**9:09d}"
-        return self.path.replace(self.path.with_name(name))
+        return self.path.replace(self._aside())
 
     def _prune(self) -> None:
         """Delete all but the newest `KEPT_BAD` set-aside copies of this file."""

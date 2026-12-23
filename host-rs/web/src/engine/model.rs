@@ -46,6 +46,9 @@ const LOOKS: Duration = Duration::from_secs(5);
 const TOO_LONG: &str = "exceeds the context window";
 const NO_BIAS: &str = "does not support token biases";
 
+/// What it answers when the same request may be taken later: too slow, too early, too many.
+const PASSING: [u16; 3] = [408, 425, 429];
+
 /// What a call to the model server says of the model besides the question.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Served {
@@ -226,7 +229,8 @@ pub enum Failed {
     Stopped,
     /// The question does not fit into the model's window.
     TooLong,
-    /// The model cannot come back by itself: its file is gone, or it has no room.
+    /// The server will not take this request, however often it is asked, or cannot come back by itself:
+    /// it was turned off, its file is gone, or it has no room.
     Lasting,
     Lost,
 }
@@ -418,6 +422,9 @@ impl Client {
                 }
                 Err(No::Refused(400, why)) if why.contains(TOO_LONG) => {
                     return Err(Failed::TooLong);
+                }
+                Err(No::Refused(status @ 400..500, _)) if !PASSING.contains(&status) => {
+                    return Err(Failed::Lasting);
                 }
                 Err(No::Refused(..) | No::Unreadable) => return Err(Failed::Lost),
                 Err(No::Dropped) => {

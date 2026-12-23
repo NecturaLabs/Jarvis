@@ -75,7 +75,7 @@ impl Place {
         let mut process = self.command().spawn().unwrap();
         let lines = BufReader::new(process.stdout.take().unwrap());
         let mut engine = Engine { process, lines };
-        engine.say(json!({"type":"hello","versions":[1]}));
+        engine.say(json!({"type":"hello","versions":[2]}));
         engine.next("hello");
         engine.say(start(false));
         engine
@@ -85,7 +85,7 @@ impl Place {
         let mut process = self.command().spawn().unwrap();
         let lines = BufReader::new(process.stdout.take().unwrap());
         let mut engine = Engine { process, lines };
-        engine.say(json!({"type":"hello","versions":[1]}));
+        engine.say(json!({"type":"hello","versions":[2]}));
         engine.say(start(true));
         engine
     }

@@ -1,6 +1,7 @@
 # ADR: Move the web server to Rust behind a program that holds the address
 
-**Status:** accepted; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings the programs before it changes anything
+**Status:** accepted; amended by [ADR 0077](0077-builds-of-the-rust-programs.md): an update brings the programs before it changes anything, and by
+[ADR 0085](0085-artifacts-are-filled-templates.md): only a page that our code builds, or HTML from before, is shown as a page
 **Date:** 2026-12-22
 **Amends:** [ADR 0048](0048-webchat-transport-and-egress.md)
 
@@ -109,6 +110,12 @@ to compare the two halves in use. Option 4 adds a program to install and configu
     reads, and between two words. The socket is ready for the next call at once.
   - WebSocket frames are read and written in `socket.rs`, without a library. The ones there are hand over a message
     when all of it has come, and here its bytes must count before that. No extension is offered.
+- The program also answers for hosted sites (ADR 0061): `/api/sites`, `/gateway/v1/sites` and the pages below `/sites/`.
+  - Making a release, `create` and the action `release`, stays with the Python server for now: it reads the HTML of
+    the build. So does what a chat does with a site.
+  - It looks at everything that can be refused before it changes the file, so nothing has to be taken back.
+  - Everyone who opens a file at the same time shares one copy of it. A visitor who asks for a large file many times
+    and takes nothing costs its bytes once.
 - The program keeps who may see an account's saved artifacts, in the `artifacts.sqlite3` that the Python server
   makes, with that server's rules. A new file starts private even where a shared one had its name. An edited one
   is private again. What is shared is the exact content that was approved, by its SHA-256. The names and

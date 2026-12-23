@@ -499,7 +499,7 @@ def speech_process_checks(cfg: config.Config, *, no_service: bool) -> list[tuple
 
         client = SpeechClient(cfg, "tool")
         with contextlib.closing(client):
-            fix = f"systemctl --user restart {JARVIS_UNIT}, then jarvisctl logs"
+            fix = f"systemctl --user restart {SPEECH_UNIT}, then jarvisctl logs"
             checks.append((client.ready(), "speech process", fix))
     return checks
 
@@ -742,19 +742,12 @@ def web_program_check(cfg: config.Config) -> _Checks:
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:
-    """Say whom the Rust engine answers in Jarvis Web, and whether it can (ADR 0073)."""
-    listed = len(cfg.webchat.engine_accounts)
-    if cfg.webchat.engine != "rust" and not listed:
-        return [], []
-
+    """Say whether the Rust engine can answer Jarvis Web's requests (ADR 0073)."""
     from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
-    who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
-    if cfg.webchat.engine == "rust" and listed:
-        who = f"all accounts but {listed}"
     path = enginelink.program(cfg.webchat.engine_program)
-    what = f"the Rust engine for {who} in Jarvis Web"
-    return _program_check(what, path, enginelink.problem(path))
+    why = enginelink.problem(path)
+    return _program_check("the Rust engine for Jarvis Web", path, why, needed=True)
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -777,7 +770,10 @@ def tools_program_check(cfg: config.Config) -> _Checks:
         "videos": cfg.tools.media,
         "files": cfg.tools.pc,
         "windows and programs": cfg.tools.desktop,
+        "long-term memory": cfg.tools.memory,
         "commands": cfg.tools.commands,
+        "processes": cfg.tools.processes,
+        "artifacts": cfg.tools.artifacts,
     }
     which = [name for name, side in chosen.items() if side == "rust"]
     if not which:
@@ -1065,7 +1061,7 @@ def _finish_health(cfg: config.Config) -> int:
         "voice.loop",
         "speechproc.server",
         "webchat.server",
-        "webchat.worker",
+        "webchat.toolhost",
     ):
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)
@@ -1081,6 +1077,8 @@ def _finish_health(cfg: config.Config) -> int:
     # An engine the settings name by its path is not brought by an update. When it is one for
     # another protocol, this version would start and answer nothing.
     checks, _notes = agent_program_check(cfg)
+    if cfg.webchat.engine_program:
+        checks = [*checks, *engine_program_check(cfg)[0]]
     return int(bool(print_checks([check for check in checks if not check[0]])))
 
 

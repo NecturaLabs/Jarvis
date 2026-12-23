@@ -256,14 +256,15 @@ def is_one_word(url: str) -> bool:
     return url.isprintable() and not any(char.isspace() for char in url)
 
 
-def canonical(url: str) -> str:
+def canonical(url: str, *, fragment: bool = False) -> str:
     """Return `url` with the spellings that name one resource written one way.
 
     Only what cannot change which page is asked for or carry anything to it: the scheme and
     host in lower case, a default port left out, no fragment (never sent), a trailing slash
     after a path left out, and percent-escapes in capitals with those of plain characters
     undone. The query stays as it is, and an address with a user name or password stays whole,
-    so it only equals itself.
+    so it only equals itself. With `fragment` that is kept too: it is not sent, but the page's
+    scripts read it.
     """
     try:
         parts = urlsplit(url)
@@ -278,7 +279,8 @@ def canonical(url: str) -> str:
         netloc += f":{port}"
     path = _spelled(parts.path).rstrip("/") or "/"
     query = f"?{_spelled(parts.query)}" if parts.query else ""
-    return f"{scheme}://{netloc}{path}{query}"
+    kept = f"#{_spelled(parts.fragment)}" if fragment and parts.fragment else ""
+    return f"{scheme}://{netloc}{path}{query}{kept}"
 
 
 _WRITTEN_HOST = re.compile(

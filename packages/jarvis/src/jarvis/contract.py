@@ -34,6 +34,12 @@ def jarvisctl() -> dict[str, Any]:
 
 
 @functools.cache
+def kept() -> dict[str, Any]:
+    """What the host keeps in its state folder, and what of it `jarvisctl forget` deletes."""
+    return _read("kept")
+
+
+@functools.cache
 def filters() -> dict[str, dict[str, Any]]:
     """What nobody but the owner may use web access for, by name (ADR 0079)."""
     found = (_read(f"filters/{file.stem}") for file in sorted((_LINKS / "filters").iterdir()))
@@ -55,12 +61,18 @@ TEXTS: Final[dict[str, dict[str, str]]] = _read("texts")
 PATTERNS: Final[dict[str, str]] = _read("patterns")
 # What is masked wherever text is kept or shown: secrets, and what names how Jarvis is set up.
 MASKS: Final[dict[str, Any]] = _read("masks")
+# The words and shapes long-term memory goes by, the same in Python and in the terminal client.
+MEMORY: Final[dict[str, Any]] = _read("memory")
+# How the audit log is written, by Python and by the terminal client.
+AUDIT: Final[dict[str, Any]] = _read("audit")
 # The numbers that name what went wrong, for programs that read them.
 ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 # What an answer is checked for, in words Jarvis uses, the same in Python and in Rust.
 REPLIES: Final[dict[str, Any]] = _read("replies")
 # What the web tools know and say, the same in Python and in Rust.
 WEB: Final[dict[str, Any]] = _read("web")
+# What the people in a call may have the terminal client do (ADR 0078).
+CALLERS: Final[dict[str, Any]] = _read("callers")
 # What the Spotify tools know and say, the same in Python and in Rust.
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).
@@ -71,6 +83,10 @@ SERIOUS: Final[dict[str, Any]] = _read("serious")
 MEDIA: Final[dict[str, Any]] = _read("media")
 # What the desktop tools know and say, the same in Python and in Rust.
 DESKTOP: Final[dict[str, Any]] = _read("desktop")
+# What the process tools know and say, the same in Python and in Rust.
+PROCESSES: Final[dict[str, Any]] = _read("processes")
+# What reminders and scheduled requests know and say, the same in Python and in Rust.
+SCHEDULE: Final[dict[str, Any]] = _read("schedule")
 # What is said of a file that is not read, the same in Python and in Rust.
 FILES: Final[dict[str, Any]] = _read("files")
 # What the host writes for systemd and Strata, and says of it, the same in Python and in Rust.

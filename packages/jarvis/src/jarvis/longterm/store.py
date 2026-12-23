@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from jarvis import contract
 from jarvis.longterm.words import grammar_words
@@ -52,23 +52,31 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-SCHEMA = 1  # `PRAGMA user_version` of the file; none before it
-MAX_TEXT = 300  # characters a memory may take
-MAX_ITEMS = 100_000  # memories kept; one more is refused, never an older one dropped
-MAX_TOPICS = 6  # words the model may add for finding a memory
-MAX_TOPIC = 40  # characters of one
-SEARCH_HITS = 8  # memories one search gives
-RECALL_ITEMS = 3  # memories given with a request
-RECALL_CHARS = 600  # ... and their characters together
-RECALL_READ = 2_000  # characters of one request that are read for it, from its start
-RECALL_WORDS = 40  # ... and the words of them that are looked up, the longest
-SEARCH_DEPTH = 200  # memories the best of a search reaches, however many share its words
-RECALL_CANDIDATES = 64  # memories ranked by the index that a recall weighs in full
-CLOSE_CANDIDATES = 64  # ... and a save weighs for being close to the new one
-SCAN_ROWS = 10_000  # holders of the request's words that the index reads to pick candidates
-COUNT_ROWS = 20_000  # holders of a request's words counted without overlap, in all
-HISTORY = 10  # days of use kept for a memory, the newest
-LOCK_WAIT_S = 2.0  # how long a call waits for the other process (the voice, the chat)
+SCHEMA: Final[int] = contract.MEMORY["version"]  # `PRAGMA user_version` of the file; none before it
+_LIMITS: Final = contract.LIMITS["memory"]
+_RANKING: Final = contract.MEMORY["ranking"]
+MAX_TEXT: Final[int] = _LIMITS["characters"]  # a memory may take
+MAX_ITEMS: Final[int] = _LIMITS["kept"]  # one more is refused, never an older one dropped
+MAX_TOPICS: Final[int] = _LIMITS["topics"]  # words the model may add for finding a memory
+MAX_TOPIC: Final[int] = _LIMITS["topic_characters"]  # of one
+SEARCH_HITS: Final[int] = _RANKING["search_hits"]  # memories one search gives
+RECALL_ITEMS: Final[int] = _RANKING["recall_items"]  # memories given with a request
+RECALL_CHARS: Final[int] = _RANKING["recall_characters"]  # ... and their characters together
+RECALL_READ: Final[int] = _RANKING["recall_read"]  # characters read of one request, from its start
+RECALL_WORDS: Final[int] = _RANKING["recall_words"]  # ... and its longest words looked up
+# Memories the best of a search reaches, however many share its words.
+SEARCH_DEPTH: Final[int] = contract.MEMORY["search_depth"]
+# Memories ranked by the index that a recall weighs in full.
+RECALL_CANDIDATES: Final[int] = _RANKING["recall_candidates"]
+# ... and that a save weighs for being close to the new one.
+CLOSE_CANDIDATES: Final[int] = _RANKING["close_candidates"]
+# Holders of the request's words that the index reads to pick candidates.
+SCAN_ROWS: Final[int] = _RANKING["scan_rows"]
+# Holders of a request's words counted without overlap, in all.
+COUNT_ROWS: Final[int] = _RANKING["count_rows"]
+HISTORY: Final[int] = contract.MEMORY["days_of_use"]  # kept for a memory, the newest
+# How long a call waits for the other process (the voice, the chat).
+LOCK_WAIT_S: Final[float] = contract.MEMORY["lock_wait_s"]
 JOURNAL = "delete"  # the rollback journal: beside the file only while a change is written
 # Ranking. Counts from a store smaller than `SMALL` say little, so a word's weight is worked out
 # as if the store held that many. A request recalls a memory when the words they share weigh at
@@ -77,49 +85,21 @@ JOURNAL = "delete"  # the rollback journal: beside the file only while a change 
 # about something else shares one word in several, often a verb in another form. A new memory is
 # close to a kept one when the words they share weigh `CLOSE_SHARE` of all the words of both.
 # Chosen on the invented set in `tests/fixtures/longterm/recall.json` (`test_longterm_recall.py`).
-SMALL = 20
-RECALL_SHARE = 0.7
-RECALL_COVER = 0.3
-NEAR_MATCH = 0.5
-CLOSE_SHARE = 0.6
+SMALL: Final[int] = _RANKING["small"]
+RECALL_SHARE: Final[float] = _RANKING["recall_share"]
+RECALL_COVER: Final[float] = _RANKING["recall_cover"]
+NEAR_MATCH: Final[float] = _RANKING["near_match"]
+CLOSE_SHARE: Final[float] = _RANKING["close_share"]
 # A use `d` days ago counts d ** -0.5: the power law of practice and forgetting.
-STRENGTH_DECAY = 0.5
+STRENGTH_DECAY: Final[float] = _RANKING["strength_decay"]
 _DAY_S = 86_400.0
-_TOKENIZER = "unicode61 remove_diacritics 2"
-_SCHEMA = (
-    """CREATE TABLE memories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        text TEXT NOT NULL,
-        topics TEXT NOT NULL DEFAULT '',
-        same TEXT NOT NULL,
-        saved REAL NOT NULL,
-        changed REAL NOT NULL,
-        outside INTEGER NOT NULL DEFAULT 0,
-        recalled TEXT NOT NULL DEFAULT '',
-        revision INTEGER NOT NULL DEFAULT 1
-    )""",
-    "CREATE INDEX memories_same ON memories(same)",
-    (
-        "CREATE VIRTUAL TABLE memory_words USING fts5("
-        f"text, topics, content='memories', content_rowid='id', tokenize='{_TOKENIZER}')"
-    ),
-    "CREATE VIRTUAL TABLE memory_vocab USING fts5vocab(memory_words, row)",
-    # Without this the index keeps a deleted memory's words in its file until it is merged.
-    "INSERT INTO memory_words(memory_words, rank) VALUES ('secure-delete', 1)",
-    """CREATE TRIGGER memories_added AFTER INSERT ON memories BEGIN
-        INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics);
-    END""",
-    """CREATE TRIGGER memories_gone AFTER DELETE ON memories BEGIN
-        INSERT INTO memory_words(memory_words, rowid, text, topics)
-        VALUES ('delete', old.id, old.text, old.topics);
-    END""",
-    """CREATE TRIGGER memories_changed AFTER UPDATE OF text, topics ON memories BEGIN
-        INSERT INTO memory_words(memory_words, rowid, text, topics)
-        VALUES ('delete', old.id, old.text, old.topics);
-        INSERT INTO memory_words(rowid, text, topics) VALUES (new.id, new.text, new.topics);
-    END""",
-    f"PRAGMA user_version = {SCHEMA}",
-)
+_COPY_KEPT_S: Final[float] = contract.MEMORY["backup_kept_days"] * _DAY_S
+_COPY_MARK: Final = int(contract.MEMORY["backup_mark"]).to_bytes(4)
+_HEADER = 100  # the bytes of a SQLite file's header
+_MARK_AT = slice(68, 72)  # where it holds `PRAGMA application_id`
+_TOKENIZER: Final[str] = contract.MEMORY["tokenizer"]
+# The tables, a statement each, and at the end the version they are of.
+_SCHEMA: Final = (*contract.MEMORY["tables"], f"PRAGMA user_version = {SCHEMA}")
 _BY_IDS = (
     "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
     " WHERE id IN (SELECT value FROM json_each(?))"
@@ -136,16 +116,27 @@ _BEFORE = (
     "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
     " WHERE changed < ?"
 )
+_TEXTS: Final = contract.TEXTS["memory"]
+_FILE: Final = contract.TEXTS["memory_file"]
 _WORD = re.compile(r"[^\W_]+")
 # Shapes of a secret beyond the ones `redact` masks: an unbroken run of 32 or more letters and
 # digits that mixes both (a key, a hash, a seed), and 13 to 19 digits that pass a card number's
-# checksum.
-_LONG_TOKEN = re.compile(r"(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{32,}(?![A-Za-z0-9+/_=-])")
-_CARD = re.compile(r"(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])")
+# checksum (`_numbers`).
+_LONG_KEY = re.compile(contract.MEMORY["secret"]["long_key"])
+_CARD_DIGITS: Final[dict[str, int]] = contract.MEMORY["secret"]["card_digits"]
+_CARD_BEGINS = re.compile(contract.MEMORY["secret"]["card_begins"])
+_CARD_GROUPS: Final = [
+    [int(size) for size in shape.split()] for shape in contract.MEMORY["secret"]["card_groups"]
+]
+_DIGITS = re.compile(r"-?\d(?:[ -]?\d)*-?")
 
 
 class StoreError(Exception):
     """The memory file cannot be used: not private, damaged, busy or written by a newer Jarvis."""
+
+
+class UnknownError(StoreError):
+    """A change was sent to the program that keeps the file, and whether it was made is unknown."""
 
 
 class SecretError(ValueError):
@@ -196,6 +187,22 @@ class Memory:
         day = datetime.fromisoformat(self.recalled[-1]).replace(tzinfo=UTC)
         return max(self.changed, day.timestamp())
 
+    def entry(self) -> dict[str, object]:
+        """Return the memory as programs read it, with its times in UTC."""
+
+        def when(seconds: float) -> str:
+            return datetime.fromtimestamp(seconds, UTC).isoformat(timespec="seconds")
+
+        return {
+            "id": self.id,
+            "text": self.text,
+            "topics": list(self.topics),
+            "saved": when(self.saved),
+            "changed": when(self.changed),
+            "used": when(self.used),
+            "outside": self.outside,
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class Saved:
@@ -242,17 +249,60 @@ def one_line(text: str, most: int = MAX_TEXT) -> str:
     """
     line = " ".join("".join(c if c.isprintable() else " " for c in text).split())
     if len(line) > most:
-        msg = f"a memory takes at most {most} characters"
+        msg = _TEXTS["too_long"].format(characters=most)
         raise ValueError(msg)
     return line
 
 
-def _luhn(digits: str) -> bool:
+def luhn(digits: str) -> bool:
+    """Whether digits pass the checksum of a card number."""
     total = 0
     for place, digit in enumerate(reversed(digits)):
         value = int(digit) * (2 if place % 2 else 1)
         total += value - 9 if value > 9 else value  # ruff: ignore[magic-value-comparison] - Luhn
     return total % 10 == 0
+
+
+def _numbers(run: str) -> Generator[str]:
+    """Yield the digits of each part of `run` that could be one card number, of any length.
+
+    `run` is digits with at most one space or `-` between two, and maybe a `-` at either end. The
+    parts are its digits cut at the most a card has, as many whole groups between spaces as fit
+    one card (from the start, and on after them), each group alone, and groups as cards are written
+    ("gate 5 4111 1111 1111 1111").
+    """
+    most = _CARD_DIGITS["most"]
+    digits = re.sub(r"[ -]", "", run)
+    for start in range(0, len(digits), most):
+        yield digits[start : start + most]
+    spaced, start = run.split(" "), 0
+    while start < len(spaced):
+        after = start + 1
+        for end in range(len(spaced), start, -1):
+            part = " ".join(spaced[start:end])
+            number = re.sub(r"[ -]", "", part)
+            if _CARD_DIGITS["least"] <= len(number) <= most and part.strip("-") == part:
+                yield number
+                after = end
+                break
+        start = after
+    groups = re.findall(r"\d+", run)
+    yield from groups
+    for shape in _CARD_GROUPS:
+        for start in range(len(groups) - len(shape) + 1):
+            part = groups[start : start + len(shape)]
+            if [len(group) for group in part] == shape:
+                yield "".join(part)
+
+
+def _is_card(number: str) -> bool:
+    """Whether `number` is as long as a card's, begins as one and passes the checksum.
+
+    Of digits in another script, the length alone counts.
+    """
+    if not _CARD_DIGITS["least"] <= len(number) <= _CARD_DIGITS["most"]:
+        return False
+    return not number.isascii() or (_CARD_BEGINS.match(number) is not None and luhn(number))
 
 
 def looks_secret(text: str) -> str:
@@ -263,13 +313,12 @@ def looks_secret(text: str) -> str:
     description tells the model not to save one.
     """
     if redact(text) != text:
-        return contract.TEXTS["memory"]["credential"]
-    for run in _LONG_TOKEN.findall(text):
+        return _TEXTS["credential"]
+    for run in _LONG_KEY.findall(text):
         if any(c.isdigit() for c in run) and any(c.isalpha() for c in run):
-            return "it holds a long key or code"
-    for run in _CARD.findall(text):
-        if _luhn(re.sub(r"\D", "", run)):
-            return "it holds a card number"
+            return _TEXTS["long_key"]
+    if any(_is_card(number) for run in _DIGITS.findall(text) for number in _numbers(run)):
+        return _TEXTS["card"]
     return ""
 
 
@@ -314,6 +363,22 @@ def _quoted(terms: Iterable[str]) -> str:
     return " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
 
 
+def _is_copy(file: Path) -> bool:
+    """Whether `file` is a copy that Jarvis made: the mark in SQLite's header says so.
+
+    An empty one was cut off before its first byte. One that is not there, or cannot be read, is an
+    `OSError`.
+    """
+    status = file.lstat()
+    if not stat.S_ISREG(status.st_mode):
+        return False
+    if not status.st_size:
+        return True
+    with file.open("rb") as opened:
+        start = opened.read(_HEADER)
+    return start.startswith(b"SQLite format 3\0") and start[_MARK_AT] == _COPY_MARK
+
+
 class MemoryStore:
     """The memories kept in one private SQLite file.
 
@@ -336,6 +401,34 @@ class MemoryStore:
         self._limit = limit
         self._language = language
 
+    def drop_copy(self) -> str:
+        """Delete the copy that the store in Rust made before its first change; say why it stays.
+
+        Words that are gone from the file must not stay in the copy. Each change that takes words
+        out tries it before it is there for good, since the program may end right after: whoever
+        says that one is done, or does not know it, asks here first.
+        """
+        copy = self._path.with_name(self._path.name + contract.MEMORY["backup"])
+        try:
+            if not _is_copy(copy):
+                return _FILE["foreign"].format(name=copy.name)
+            copy.unlink()
+        except FileNotFoundError:
+            return ""
+        except OSError:
+            return _FILE["copy"].format(name=copy.name)
+        return ""
+
+    def _drop_old_copy(self) -> None:
+        """Delete a copy older than `_COPY_KEPT_S`, or dated in the future, which has no age."""
+        copy = self._path.with_name(self._path.name + contract.MEMORY["backup"])
+        try:
+            age = time.time() - copy.lstat().st_mtime
+        except OSError:
+            return
+        if not -_DAY_S <= age <= _COPY_KEPT_S:
+            self.drop_copy()  # tried again with the next use
+
     # --- the file ---------------------------------------------------------------------------
 
     def _check(self) -> os.stat_result | None:
@@ -357,13 +450,13 @@ class MemoryStore:
             msg = f"the memory file could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if stat.S_ISLNK(status.st_mode):
-            msg = contract.TEXTS["memory_file"]["link"]
+            msg = _FILE["link"]
             raise StoreError(msg)
         if not stat.S_ISREG(status.st_mode) or not is_effective_owner_uid(status.st_uid):
-            msg = contract.TEXTS["memory_file"]["owner"]
+            msg = _FILE["owner"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and status.st_mode & 0o077:
-            msg = contract.TEXTS["memory_file"]["private"]
+            msg = _FILE["private"]
             raise StoreError(msg)
         return status
 
@@ -382,7 +475,7 @@ class MemoryStore:
             msg = f"the memory folder could not be read ({exc.strerror})"
             raise StoreError(msg) from exc
         if not is_effective_owner_uid(status.st_uid):
-            msg = contract.TEXTS["memory_file"]["folder"]
+            msg = _FILE["folder"]
             raise StoreError(msg)
         if HAS_POSIX_PERMS and stat.S_IMODE(status.st_mode) & 0o077:
             try:
@@ -414,7 +507,7 @@ class MemoryStore:
             StoreError: SQLite holds another file, or it could not be checked.
         """
         if db.execute("PRAGMA database_list").fetchone()[2] != self._real_name():
-            msg = "the memory file changed while it was opened, so it is not used"
+            msg = _FILE["swapped"]
             raise StoreError(msg)
         db.execute("PRAGMA trusted_schema = OFF")
         db.execute("PRAGMA schema_version")  # SQLite opens the file to read its header
@@ -449,11 +542,11 @@ class MemoryStore:
             except OSError:
                 continue  # closed meanwhile, or the listing's own descriptor
             if (status.st_dev, status.st_ino) != (checked.st_dev, checked.st_ino):
-                msg = "the memory file changed while it was opened, so it is not used"
+                msg = _FILE["swapped"]
                 raise StoreError(msg)
             held = True
         if not held:
-            msg = "the memory file changed while it was opened, so it is not used"
+            msg = _FILE["swapped"]
             raise StoreError(msg)
 
     def _create(self) -> None:
@@ -479,7 +572,7 @@ class MemoryStore:
             raise StoreError(msg) from exc
         if status := self._check():
             return status
-        msg = "the memory file went away as it was made"
+        msg = _FILE["gone"]
         raise StoreError(msg)
 
     @staticmethod
@@ -496,12 +589,12 @@ class MemoryStore:
         # A write-ahead log would keep a changed page's old bytes beside the file.
         mode = str(db.execute(f"PRAGMA journal_mode = {JOURNAL}").fetchone()[0]).lower()
         if mode != JOURNAL:
-            msg = f"the memory file is in a journal mode Jarvis does not use ({mode})"
+            msg = _FILE["journal"].format(mode=mode)
             raise StoreError(msg)
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         version = int(db.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA:
-            msg = contract.TEXTS["memory_file"]["newer"]
+            msg = _FILE["newer"]
             raise StoreError(msg)
         if version == 0:
             if not write:  # made by the other front end just now, not yet filled
@@ -525,6 +618,7 @@ class MemoryStore:
         if checked is None:
             yield None
             return
+        self._drop_old_copy()
         timeout = LOCK_WAIT_S if wait is None else wait
         # `mode=rw` makes no file: at this name there may by now be a link to where none is yet.
         uri = f"{self._path.absolute().as_uri()}?mode=rw"
@@ -836,7 +930,7 @@ class MemoryStore:
         """
         line = one_line(text)
         if not has_words(line):  # nothing a search could find, and every such line "the same"
-            msg = "a memory needs some words"
+            msg = _TEXTS["no_words"]
             raise ValueError(msg)
         found = dict.fromkeys(one_line(topic, MAX_TOPIC) for topic in (topics or ())[:MAX_TOPICS])
         about = tuple(topic for topic in found if topic)
@@ -868,17 +962,20 @@ class MemoryStore:
                         replaces,
                     ),
                 )
-                return Saved("replaced", self._by_ids(db, [replaces])[0])
-            if not separate and (close := self._close(db, line)):
+                saved = Saved("replaced", self._by_ids(db, [replaces])[0])
+                self.drop_copy()
+            elif not separate and (close := self._close(db, line)):
                 return Saved("similar", similar=tuple(close))
-            if self._count(db) >= self._limit:
+            elif self._count(db) >= self._limit:
                 raise FullError
-            made = db.execute(
-                "INSERT INTO memories(text, topics, same, saved, changed, outside)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (line, "\n".join(about), _same(line), now, now, outside),
-            ).lastrowid
-            return Saved("saved", self._by_ids(db, [int(made or 0)])[0])
+            else:
+                made = db.execute(
+                    "INSERT INTO memories(text, topics, same, saved, changed, outside)"
+                    " VALUES (?, ?, ?, ?, ?, ?)",
+                    (line, "\n".join(about), _same(line), now, now, outside),
+                ).lastrowid
+                saved = Saved("saved", self._by_ids(db, [int(made or 0)])[0])
+        return saved
 
     def _held(
         self, db: sqlite3.Connection, number: int, revision: int | None, stamp: str | None = None
@@ -971,7 +1068,8 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             gone = self._held(db, number, revision, stamp)
             db.execute("DELETE FROM memories WHERE id = ?", (number,))
-            return gone
+            self.drop_copy()
+        return gone
 
     def clear(self) -> int:
         """Delete every memory and return how many there were."""
@@ -979,7 +1077,8 @@ class MemoryStore:
             assert db is not None  # ruff: ignore[assert] - a write always has the file
             count = self._count(db)
             db.execute("DELETE FROM memories")
-            return count
+            self.drop_copy()
+        return count
 
     # --- finding ----------------------------------------------------------------------------
 

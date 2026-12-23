@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from front_files import alike_on_both, files_of, lend
+from front_files import alike_on_both, count_as_older, files_of, lend
 from front_program import needs_program
 from front_sides import (
     SECOND,
@@ -58,6 +58,7 @@ def sides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[Si
         for side, name in zip(servers, ("python files", "rust files"), strict=True):
             lend(side, tmp_path / name)
             _share(side)
+            count_as_older(side.site.artifact_store())
         yield servers
 
 

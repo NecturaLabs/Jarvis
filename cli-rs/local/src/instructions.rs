@@ -1,4 +1,4 @@
-use crate::{Error, Local, Result, inert, storage, trust};
+use crate::{Error, Folders, Local, Result, inert, storage};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -29,9 +29,8 @@ impl Local {
                 String::new()
             })
         };
-        let user = trust::homes()
-            .0
-            .map(|home| load(&home.join("jarvis"), "user"))
+        let user = Folders::of_user()
+            .map(|user| load(&user.config.join("jarvis"), "user"))
             .unwrap_or_default();
         let folder = self.root.join(".jarvis");
         let shut =

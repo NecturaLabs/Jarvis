@@ -108,6 +108,7 @@ impl Setting {
         let shown = tools.tools(&self.tools, &self.boundary, left_out);
         let shown = shown.map_err(failed)?;
         let mut line = self.limits.scope(&asked.unit, time_s, None);
+        line.extend(CODING.fence.held.iter().map(OsString::from));
         line.push(self.bwrap.clone().into());
         line.extend(CODING.sandbox.iter().map(OsString::from));
         for (name, value) in self.environment(&shown, port) {

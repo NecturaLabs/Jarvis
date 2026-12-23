@@ -22,7 +22,10 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
+      - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -40,12 +43,17 @@ on:
       - "cli-rs/engine/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
+      - "cli-rs/memory/**"
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/processes.json"
+      - "contracts/cases/stops.json"
+      - "contracts/cases/stops_opened.json"
+      - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -58,7 +66,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_artifact*.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
@@ -67,11 +76,13 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
   pull_request:
     branches: [dev]
@@ -81,7 +92,10 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
+      - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -99,12 +113,17 @@ on:
       - "cli-rs/engine/**"
       - "cli-rs/local/**"
       - "cli-rs/log/**"
+      - "cli-rs/memory/**"
       - "cli-rs/process/**"
       - "cli-rs/secrets/**"
       - "contracts/cases/web_*.json"
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/processes.json"
+      - "contracts/cases/stops.json"
+      - "contracts/cases/stops_opened.json"
+      - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -114,7 +133,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
-      - "tests/test_ctl_program.py"
+      - "tests/test_artifact*.py"
+      - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
@@ -123,11 +143,13 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
       - "tools/engine_tests.py"
+      - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
 
 permissions: {}
@@ -140,6 +162,8 @@ concurrency:
 jobs:
   linux:
     name: x86_64-unknown-linux-gnu
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -177,6 +201,7 @@ jobs:
       - name: The web server's tests, with the program in front
         env:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
@@ -186,7 +211,8 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
-            tests/test_webchat_front_shared.py tests/test_webchat_http3.py \
+            tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
+            tests/test_webchat_http3.py \
             tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
@@ -196,7 +222,12 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
-        run: uv run --no-sync pytest -q tests/test_ctl_program.py
+        run: uv run --no-sync pytest -q tests/test_ctl_*.py
+
+      - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
       - name: The web tools' tests, with the program at the network
         env:
@@ -256,6 +287,20 @@ jobs:
             tests/test_pc_windows.py tests/test_pc_screenshot.py
           uv run --no-sync pytest -q -p rust_apps_plugin -m "not local" tests/test_pc_apps.py
 
+      - name: The process tools' tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_processes_plugin -m "not local" tests/test_pc_processes.py
+
+      - name: Long-term memory, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: uv run --no-sync pytest -q tests/test_memory_program.py
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: host-x86_64-unknown-linux-gnu
@@ -266,6 +311,8 @@ jobs:
   # In Arch, the system Jarvis runs on: the engine's sandboxes show a command that system's own folders.
   engine:
     name: Engine in its sandboxes
+    # The push has tested a branch of this repository already; a pull request from a fork has no such run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
     container:
       image: archlinux@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36 # base-devel
@@ -307,6 +354,12 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py
+          uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
+          coding=$!
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+            tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
+            tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py
+          wait "$coding" || { cat coding.txt; exit 1; }
+          tail -n 1 coding.txt
           uv run --no-sync python tools/engine_tests.py
           EOF

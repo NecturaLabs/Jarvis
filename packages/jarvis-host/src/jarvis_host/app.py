@@ -20,10 +20,8 @@ from jarvis import (
     replyguard,
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
-from jarvis.artifacts import ArtifactOps
 from jarvis.audit import AuditLog
 from jarvis.longterm.ops import MemoryOps
-from jarvis.longterm.store import MemoryStore
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -63,12 +61,12 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
+from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
 from jarvis_host.pc.files import MAX_CONTENT, Boundary
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
-from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.rustcoding import coding_shell
 from jarvis_host.pc.rustdesktop import (
     app_ops,
@@ -81,6 +79,7 @@ from jarvis_host.pc.rustdesktop import (
     window_ops,
 )
 from jarvis_host.pc.rustfiles import file_ops
+from jarvis_host.pc.rustprocesses import process_ops
 from jarvis_host.pc.rustshell import shell_ops
 from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.stats import StatsOps
@@ -111,6 +110,7 @@ from jarvis_host.personaprompt import (
 from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
+from jarvis_host.rustartifacts import artifact_operations
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
@@ -632,6 +632,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         act_preview_only=web_turn,
         check_page=online.check_page if web_turn else None,
         why_not=online.why_not,
+        addresses=online.addresses,
     )
 
 
@@ -696,7 +697,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
     """
     boundary = files_boundary(config, home)
     windows = window_ops(config.tools) if watching is None else watching.windows
-    processes = ProcessOps() if watching is None else watching.processes
+    processes = process_ops(config.tools) if watching is None else watching.processes
     return [
         *StatsOps(
             Sampler(), usage=processes.usage, unit=config.weather.temperature_unit
@@ -891,7 +892,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         )
 
     shown = chat_pictures() if channel == "chat" else None
-    memory = memory or MemoryOps(MemoryStore(paths.memory_file()), web=web_turn)
+    memory = memory or MemoryOps(memory_store(paths.memory_file(), config.tools), web=web_turn)
     online = web_ops(
         web,
         shown,
@@ -991,7 +992,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *(
             [
                 todo_operation(todos or TodoList()),
-                *ArtifactOps.operations_for(files_boundary(config).workspace),
+                *artifact_operations(
+                    config.tools, files_boundary(config).workspace, limits.tool_text_chars
+                ),
             ]
             if channel == "chat"
             else []
@@ -1010,7 +1013,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     ]
     if web_turn and "browser_preview" in off:
         off = {*off, "browser_act"}
-    ops = [op for op in ops if op.name not in off]
+    ops = [online.addresses.withheld(op) for op in ops if op.name not in off]
     online.browser_offered = "browser_open" in (offered := {op.name for op in ops})
     usable = skills.filtered(shipped, offered, offered_lines)
     if usable != shipped:
@@ -1028,6 +1031,8 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
+        gave=(online.addresses.gave,),
     )
 
 
@@ -1349,7 +1354,7 @@ def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
     """Return the voice service's screen watches, over the window tools and the screen capture."""
     windows = window_ops(tools)
     shots = screenshot_ops(tools, windows, save_folder(Path.home(), os.environ))
-    return ScreenWatch(windows, shots, ProcessOps(), audit=audit)
+    return ScreenWatch(windows, shots, process_ops(tools), audit=audit)
 
 
 def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:
@@ -1369,6 +1374,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     via: str | None = None,
     session: str = "",
     units: mode_state.Units | None = None,
+    model_off: Callable[[], bool] | None = None,
     listening: Listening | None = None,
     pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
@@ -1389,6 +1395,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     """Assemble the agent from the config.
 
     `via` and `session` label audit events. The desktop follows `units` unless `mode` is fixed.
+    `model_off` says whether the model server was turned off, so that a request can say so.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
     `web_elsewhere` are tools the program that asks the model has by itself.
@@ -1405,6 +1412,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     units = None if mode is not None or own_mode or paths.profile() == paths.SANDBOX else units
     if model_client is None:
         config, key, model = _agent_model(config)
+        if model_off is not None and not model.remote:
+            model = replace(model, server_off=model_off)
     else:
         model, key = model_client, ""
     privacy.expire_kept(config.privacy)
@@ -1431,7 +1440,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     notes, memory = (
         NotesStore(paths.notes_file(), person=person),
         MemoryOps(
-            MemoryStore(paths.memory_file(), language=persona.language),
+            memory_store(paths.memory_file(), config.tools, language=persona.language),
             web=web_turn,
             person=person,
         ),

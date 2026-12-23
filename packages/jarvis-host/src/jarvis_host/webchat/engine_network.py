@@ -1,7 +1,7 @@
 """The way out of each command the Rust engine runs: a proxy of its own, opened and closed here.
 
 The engine's sandbox has no network. For every command it connects to a socket here, and this
-server starts an `EgressProxy` for that one command, as the Python worker does for its commands.
+server starts an `EgressProxy` for that one command.
 Which hosts stay shut follows from this server's own record of the request (ADR 0067), not from
 anything the sandbox says. The proxy ends with the connection.
 """

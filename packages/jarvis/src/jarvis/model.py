@@ -12,6 +12,7 @@ import weakref
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import cache
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
@@ -90,6 +91,8 @@ def _tool_choice(*, require_tool: bool | str) -> str | dict[str, Any]:
 class ModelError(Exception):
     """The model server could not answer."""
 
+    refused = False  # it will not take this request, however often it is asked
+
 
 class ModelCancelledError(ModelError):
     """The caller stopped waiting for the model."""
@@ -126,6 +129,10 @@ def _overflow(response: httpx.Response) -> ModelContextError | None:
 
 class ModelMissingError(ModelError):
     """The model server is down and its model file is not there (its drive not mounted, say)."""
+
+
+class ModelOffError(ModelError):
+    """The model server was turned off, so nothing will answer until somebody starts it."""
 
 
 class ModelMemoryError(ModelError):
@@ -316,6 +323,12 @@ class ChatModel(Protocol):
         ...
 
 
+def _refused(response: httpx.Response) -> bool:
+    """Return whether the same request can only be refused again."""
+    passing = {HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.TOO_EARLY, HTTPStatus.TOO_MANY_REQUESTS}
+    return response.is_client_error and response.status_code not in passing
+
+
 def _message(response: httpx.Response) -> dict[str, Any]:
     """Return the assistant message of a chat completion answer.
 
@@ -327,7 +340,9 @@ def _message(response: httpx.Response) -> dict[str, Any]:
         if too_long is not None:
             raise too_long
         msg = f"model server answered {response.status_code}: {response.text[:200]}"
-        raise ModelError(msg)
+        refusal = ModelError(msg)
+        refusal.refused = _refused(response)
+        raise refusal
     try:
         data = obj(response.json())
         choices = objs(data.get("choices"))
@@ -581,6 +596,8 @@ class StrataModel:
     # Says whether the model fits in the memory free now, for the file the server loads; asked
     # before any load, and by a local server's request that must load it or finds it down.
     ram_guard: Callable[[Path | None], RamVerdict] | None = None
+    # Says whether a local server that is down was turned off: then nothing is waited for.
+    server_off: Callable[[], bool] | None = None
     remote: bool = False
     tls_ca: Path | None = None
     resolve: Callable[[str], list[str]] | None = None  # tests answer name lookups in place of DNS
@@ -914,7 +931,7 @@ class StrataModel:
 
         `cancelled` is checked while waiting for output, and raises ModelCancelledError.
         A failed request raises ModelError. A local server that is down with its model file
-        missing raises ModelMissingError.
+        missing raises ModelMissingError, and one that was turned off ModelOffError.
 
         Raises:
             ModelMemoryError: the request must load the model (`load_s`) and the memory that is
@@ -1119,6 +1136,9 @@ class StrataModel:
             raise ModelMissingError(msg) from error
         if why := self._no_room():  # its unit's own check refused the start
             raise ModelMemoryError(why) from error
+        if self.server_off is not None and self.server_off():
+            msg = "the model server is turned off"
+            raise ModelOffError(msg) from error
         if not retry:
             msg = f"model server unreachable: {error}"
             raise ModelError(msg) from error
@@ -1130,7 +1150,9 @@ class StrataModel:
             if too_long is not None:
                 raise too_long
             msg = f"remote model server returned HTTP {response.status_code}"
-            raise RemoteModelError(msg)
+            refusal = RemoteModelError(msg)
+            refusal.refused = _refused(response)
+            raise refusal
         return _message(response)
 
     def _streamed(

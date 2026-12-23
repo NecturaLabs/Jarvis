@@ -3,11 +3,13 @@
 import base64
 import contextlib
 import json
+import queue
 import socket
 import threading
 import time
 from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -17,28 +19,40 @@ from jarvis.agent.longrun import heard_again, heard_row, take_in
 from jarvis.config import Config, ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.grounding import workspace_source
-from jarvis.model import Delta, ModelCancelledError, ModelContextError
+from jarvis.model import Delta, ModelCancelledError, ModelContextError, ModelError
 from jarvis.operations import Heard, Request
 from jarvis_host import enginelink, toolprogram
 from jarvis_host.cli import doctor
+from jarvis_host.web.found import Found
 from jarvis_host.web.proxy import EgressProxy
-from jarvis_host.webchat import engine, engine_network, engine_sandbox, engine_shut, toolhost
+from jarvis_host.webchat import (
+    engine,
+    engine_network,
+    engine_sandbox,
+    engine_scope,
+    engine_shut,
+)
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn
 from jarvis_host.webchat.engine_model import Call, ModelCalls, OwnCalls
 from jarvis_host.webchat.engine_network import NAME, CommandNetwork
 from jarvis_host.webchat.engine_receipts import Receipts
+from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import SCRATCH
 from jarvis_host.webchat.engine_tools import Described, HostTools, fingerprint
-from jarvis_host.webchat.engine_turn import read_by_engine
+from jarvis_host.webchat.engine_turn import EngineLines, read_by_engine
 from jarvis_host.webchat.sandbox import TOOL_PROGRAM, worker_command
 from jarvis_host.webchat.shell import WORKSPACE
 from jarvis_host.webchat.turns import TurnRelay
+from jarvis_host.webchat.web_state import WebTurn, restore_web_state, snapshot_web_state
 from jarvis_host.webchat.webfilter import Judge, Leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
+
+    from jarvis.agent import CallShown
+    from jarvis_host.webchat.proof import Proof
 
 
 # What a sandbox may see
@@ -629,16 +643,6 @@ def test_tools_that_never_start_end_the_request(tmp_path: Path) -> None:
     tools.close()
 
 
-def test_which_program_answers_a_profile() -> None:
-    both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, "python", frozenset({"p2"}))
-    assert not both.takes("p1", None, None)
-    assert both.takes("p2", None, None)
-    rust = replace(both, engine="rust")
-    assert rust.takes("p1", None, None)
-    assert not rust.takes("p2", None, None)
-    assert not rust.takes("p1", None, {"version": 1})
-
-
 def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -646,30 +650,182 @@ def test_a_tool_program_that_does_not_fit_is_not_given_to_a_sandbox(
     rust = ToolsConfig(program=str(path))
     both = engine.EngineSandbox(cast("Any", None), enginelink.BUILT, tools=rust)
     assert both.tool_program() is None
-    assert "Python makes the web look-ups: there is no program at the set path." in caplog.text
+    assert "tools have no Rust program: there is no program at the set path." in caplog.text
     monkeypatch.setattr(toolprogram, "problem", lambda _path: "")
     assert both.tool_program() == path
-    assert replace(both, tools=ToolsConfig(web="python")).tool_program() is None
+    python = ToolsConfig(web="python", program=str(path))
+    assert replace(both, tools=python).tool_program() == path  # it still writes the reports
     monkeypatch.setattr("jarvis_host.webchat.sandbox.view", list)  # it reads all of /usr
-    shown = worker_command(tmp_path, tmp_path, module=toolhost.__name__, tool_program=path)
+    shown = worker_command(tmp_path, tmp_path, tool_program=path)
     assert shown[shown.index(TOOL_PROGRAM) - 2 :][:2] == ["--ro-bind", str(path)]
     assert TOOL_PROGRAM not in worker_command(tmp_path, tmp_path)
 
 
-def test_doctor_says_whom_the_engine_answers_and_whether_it_can(tmp_path: Path) -> None:
-    def check(**more: Any) -> tuple[Any, list[str]]:  # ruff: ignore[any-type] - settings
-        return doctor.engine_program_check(Config(webchat=WebchatConfig(**more)))
-
+def test_doctor_says_whether_the_engine_can_answer(tmp_path: Path) -> None:
     path = tmp_path / "jarvis-engine"
-    more: dict[str, Any] = {"engine_program": str(path)}
-    assert check(engine="python", **more) == ([], [])
-    assert check(**more)[1][0].startswith("note the Rust engine for all accounts in")
+    cfg = Config(webchat=WebchatConfig(engine_program=str(path)))
+
+    def check() -> tuple[bool, str, str]:
+        (found,), notes = doctor.engine_program_check(cfg)
+        assert not notes
+        return found
+
+    ok, what, fix = check()
+    assert not ok
+    assert "the Rust engine for Jarvis Web: there is no program" in what
+    assert "so Jarvis answers none of them" in what
+    assert "host-rs/Cargo.toml" in fix
     path.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {enginelink.PROTOCOL}\n")
     path.chmod(0o755)
-    ((ok, what, _),), _ = check(engine="python", engine_accounts=["a@tides.example"], **more)
-    assert (ok, what) == (True, "the Rust engine for 1 of the accounts in Jarvis Web")
+    assert check() == (True, "the Rust engine for Jarvis Web", "")
     path.write_text("#!/bin/sh\necho jarvis-engine 0.1.0 protocol 0\n")
-    ((ok, what, fix),), _ = check(engine_accounts=["a@tides.example"], **more)
-    assert not ok
-    assert "all accounts but 1" in what
-    assert "host-rs/Cargo.toml" in fix
+    assert not check()[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "target", "site_only", "beyond"),
+    [
+        ("artifact_create", "", "yes", True),
+        ("write_file", "artifacts/notes/extra.md", "yes", True),
+        ("write_file", "/workspace/./artifacts/extra.md", "yes", True),
+        ("write_file", "artifacts/notes/extra.md", "", False),
+        ("write_file", "artifacts/../shop/index.html", "yes", False),
+        ("write_file", "shop/artifacts/index.html", "yes", False),
+        ("run_command", "npm run build", "yes", False),
+    ],
+)
+def test_only_a_refused_artifact_beside_a_site_leaves_the_site_finished(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    target: str,
+    site_only: str,
+    *,
+    beyond: bool,
+) -> None:
+    def check(proof: Proof, *_: object) -> Callable[[Request], str]:
+        return lambda _request: proof.task.update(site_only=site_only) or "CHANGE"
+
+    monkeypatch.setattr(engine_scope.taskcheck, "task_check", check)
+    calls = cast("OwnCalls", cast("object", SimpleNamespace(model=None, turn=None)))
+    request = Request(foreign=False)
+    limits = engine_scope.RequestLimits(tmp_path, "", "a" * 32, request, [], calls, tmp_path)
+    failed = {"name": name, "target": target}
+    assert not limits.beyond_a_site(failed)  # nothing was asked yet
+    limits.scope()
+    assert limits.beyond_a_site(failed) is beyond
+
+
+@pytest.mark.parametrize(
+    ("limit", "command", "write"),
+    [
+        ({"no_changes": True}, {"ok": True, "read_only": True}, {"ok": False}),
+        ({"no_commands": True}, {"ok": False}, {"ok": True}),
+        (
+            {"only_project": True, "project": "shop"},
+            {"ok": True, "folder": "shop"},
+            {"ok": False},
+        ),
+    ],
+)
+def test_what_the_user_ruled_out_outlasts_a_check_of_added_words_that_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: dict[str, object],
+    command: dict[str, object],
+    write: dict[str, object],
+) -> None:
+    model = with_model(monkeypatch, ListModel([], scope={"label": "CHANGE", **limit}))
+    own = cast("OwnCalls", cast("object", SimpleNamespace(model=model, turn=nullcontext)))
+    request = Request(foreign=False, typed="Look at the title in shop.")
+    limits = RequestLimits(tmp_path, "", "a" * 32, request, [], own, tmp_path)
+    asked = (
+        ("run_command", {"command": "make"}, command),
+        ("write_file", {"path": "/workspace/notes.md", "content": "Hello"}, write),
+    )
+
+    def held() -> None:
+        for name, args, expected in asked:
+            told = limits.allows(name, args)
+            assert {key: told.get(key) for key in expected} == expected
+            assert told.keys() - expected.keys() <= {"text", "reason"}
+
+    held()
+    failed: list[object] = []
+
+    def fails(*_: object, **__: object) -> dict[str, Any]:
+        failed.append(1)
+        raise ModelError("The check did not answer.")
+
+    monkeypatch.setattr(type(model), "chat", fails)
+    request.added("Also check the footer.")
+    limits.steered()
+    held()
+    assert failed == [1]
+
+
+@pytest.mark.parametrize(
+    ("origin", "after_page", "given"),
+    [("shell", False, True), ("file", False, True), ("web", False, False), ("shell", True, False)],
+)
+def test_an_address_that_a_command_or_a_file_gave_is_kept_with_the_chat(
+    origin: str, *, given: bool, after_page: bool
+) -> None:
+    found = Found()
+    if after_page:
+        found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
+    parts = cast("Any", SimpleNamespace(web_turn=turn, checkpoint=None))
+    request = Request(foreign=False, typed="Start the site.")
+    none = cast("Any", None)
+    lines = EngineLines(
+        "a" * 32, parts, none, none, none, none, request, none, none, bool, window=9000
+    )
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    lines.begin({"heard": [{"origin": origin, "text": f"Ready. Sign in at {link}"}]})
+    state = turn.state("Start the site.")
+    assert (state is not None) is given
+    assert (link in restore_web_state(state or "").given) is given
+
+
+def test_after_a_page_no_file_or_command_gives_an_address_to_a_chat() -> None:
+    found = Found()
+    found.take(0, "A page.")
+    turn = WebTurn(previous=snapshot_web_state(found))
+    link = "https://files.example/login?token=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4"
+    turn.gave(f"See {link}")
+    assert link not in restore_web_state(turn.state("Go on.") or "").given
+    assert link in restore_web_state(turn.state(f"Open {link}") or "").given
+
+
+@pytest.mark.parametrize("how", ["words", "password", None])
+def test_only_what_was_no_password_is_in_a_step_of_a_chat(  # ruff: ignore[too-many-locals] - the parts of a request
+    how: str | None,
+) -> None:
+    typed = f"gl1der {how}"
+    told: list[bytes] = []
+    parts = SimpleNamespace(web_turn=None, checkpoint=None, accept=told.append)
+    ended, nothing = queue.SimpleQueue[Any](), queue.SimpleQueue[Any]()
+    tools = SimpleNamespace(
+        names={"browser_act"}, setup={}, results=ended, relayed=nothing, acting={""}
+    )
+    kept = SimpleNamespace(session="s", transcript=SimpleNamespace(tool_result=lambda *_a, **_k: 0))
+    request, none = Request(foreign=False, typed="Sign in."), cast("Any", None)
+    model = SimpleNamespace(tick=lambda: None, done=nothing, written=None)
+    own = SimpleNamespace(spent=nothing)
+    shown: list[CallShown] = []
+    steps = SimpleNamespace(call=shown.append, event=lambda event: event)
+    of_it: tuple[Any, ...] = (parts, model, own, none, tools, request, kept, bool, bool, 9000)
+    lines = EngineLines("a" * 32, *of_it, steps=cast("Any", steps))
+    call = ["browser_act", json.dumps({"element": "e2", "text": typed})]
+    lines.begin({"work": {"open": {"c1": call}}, "finished": {}})
+    for event in ({"type": "call"}, {"type": "result", "outcome": "ok", "text": "Welcome."}):
+        if event["type"] == "result":  # the program that ran it says first what was typed
+            ended.put(("q1", "c1", {"ok": True, "text": "Welcome.", "origin": "web", "typed": how}))
+            lines.tick()
+        line = {"type": "event", "request": lines.id, "event": {**event, "id": "c1"}}
+        lines.accept(json.dumps(line).encode())
+    seen = [call.args["text"] for call in shown]
+    assert seen == ["[typed words]", typed if how == "words" else "[typed words]"]
+    assert b"[typed words]" in b"".join(told)
+    assert b"gl1der" not in b"".join(told)

@@ -9,7 +9,14 @@ from typing import TYPE_CHECKING
 
 from jarvis import contract
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat.proof import UNFINISHED, Proof, digest, instruction_text
+from jarvis_host.webchat.proof import (
+    SCOPE_KEPT,
+    SCOPE_LIMITS,
+    UNFINISHED,
+    Proof,
+    digest,
+    instruction_text,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -75,18 +82,7 @@ _SCOPE_LABELS = ("READ", "CHANGE", "COMMAND", "FILES", "SHELL", "PREFERENCE")
 _SCOPE_TOKENS = 160
 _SCOPE_ARGUMENT_LIMIT = 512
 _SCOPE_ROUNDS = 5  # checks of words that keep growing before nothing more may change
-_SCOPE_LIMITS = ("no_commands", "no_changes")
-# What an earlier check of this request found that still holds when the next one does not finish.
-_SCOPE_KEPT = (
-    *_SCOPE_LIMITS,
-    "only_project",
-    "project",
-    "referenced_project",
-    "named_file",
-    "constraints",
-    "goal",
-)
-_SCOPE_FLAGS = ("also_artifact", "preference", "continuation", "only_project", *_SCOPE_LIMITS)
+_SCOPE_FLAGS = ("also_artifact", "preference", "continuation", "only_project", *SCOPE_LIMITS)
 _SITE_ACTIONS = ("none", "build", "resume", "public", "private", "rename", "rollback", "stop")
 
 
@@ -230,7 +226,7 @@ def _named_directory(project: str, words: str, constraints: str) -> bool:
 
 def _declined(candidate: dict[str, str]) -> str:
     """Drop what the check claimed, but not a limit the user set."""
-    limits = {key: candidate[key] for key in _SCOPE_LIMITS if key in candidate}
+    limits = {key: candidate[key] for key in SCOPE_LIMITS if key in candidate}
     candidate.clear()
     candidate.update(limits)
     return "READ"
@@ -363,7 +359,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
                                 "site": {"type": "string", "enum": list(_SITE_ACTIONS)},
                                 "preference": {"type": "boolean"},
                                 "only_project": {"type": "boolean"},
-                                **{limit: {"type": "boolean"} for limit in _SCOPE_LIMITS},
+                                **{limit: {"type": "boolean"} for limit in SCOPE_LIMITS},
                                 "also_artifact": {
                                     "type": "boolean",
                                     "description": "Only for a separate artifact plus site work.",
@@ -396,7 +392,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             return "READ"
         if decision and decision[0] == words:
             return decision[1]
-        kept = {key: details[key] for key in _SCOPE_KEPT if key in details}
+        kept = {key: details[key] for key in SCOPE_KEPT if key in details}
         details.clear()
         details.update(kept, words=words, scope=UNFINISHED)
         candidate: dict[str, str] = {}
@@ -437,7 +433,7 @@ def _change_check(  # ruff: ignore[too-many-parameters] - current and user-autho
             proof.bind_target()
         else:
             # Words added meanwhile void the label, not a limit already set.
-            details.update((key, "yes") for key in _SCOPE_LIMITS if candidate.get(key) == "yes")
+            details.update((key, "yes") for key in SCOPE_LIMITS if candidate.get(key) == "yes")
         decision = (words, label)
         return decision[1]
 

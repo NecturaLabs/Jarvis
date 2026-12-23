@@ -2,6 +2,12 @@
 use crate::{Error, find::names};
 use regex::Regex;
 use std::path::{Component, Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
+
+/// An accent is stored with its letter or apart from it, and both look the same.
+fn one_form(name: &str) -> String {
+    name.nfc().collect()
+}
 
 #[derive(Default)]
 pub struct Shut {
@@ -16,11 +22,11 @@ impl Shut {
         let words = |e: Error| e.text;
         let paths = paths_shut.iter().map(|path| {
             let depth = Path::new(path).components().count();
-            Ok((depth, names(path, false).map_err(words)?))
+            Ok((depth, names(&one_form(path), false).map_err(words)?))
         });
         Ok(Self {
             names: (names_shut.iter())
-                .map(|name| names(name, true).map_err(words))
+                .map(|name| names(&one_form(name), true).map_err(words))
                 .collect::<Result<_, _>>()?,
             paths: paths.collect::<Result<_, String>>()?,
         })
@@ -29,13 +35,14 @@ impl Shut {
     pub(crate) fn holds(&self, root: &Path, path: &Path) -> bool {
         let below = path.strip_prefix(root).unwrap_or(path);
         let named = |part: Component| {
-            let name = part.as_os_str().to_string_lossy();
+            let name = one_form(&part.as_os_str().to_string_lossy());
             self.names.iter().any(|shut| shut.is_match(&name))
         };
         below.components().any(named)
             || self.paths.iter().any(|(depth, shut)| {
                 let start: PathBuf = path.components().take(*depth).collect();
-                start.components().count() == *depth && shut.is_match(&start.to_string_lossy())
+                start.components().count() == *depth
+                    && shut.is_match(&one_form(&start.to_string_lossy()))
             })
     }
 }

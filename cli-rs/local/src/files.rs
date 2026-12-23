@@ -219,6 +219,7 @@ impl Local {
                 pages,
             });
         }
+        let whole = seen.as_ref().is_some_and(|s| s.end == content.len());
         if let Some(seen) = seen {
             self.turn.inspections.insert(label.clone(), seen);
         }
@@ -229,7 +230,7 @@ impl Local {
             .is_some_and(|d| *d == digest(&content));
         let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
             "note":page_note(&info.revision,offset,more,"read_file"),"revision":info.revision,
-            "next_offset":offset,"truncated":more,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
+            "next_offset":offset,"truncated":more,"whole":whole,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
         if encoding == Encoding::Unknown {
             let note = result["note"].as_str().unwrap_or_default();
             result["note"] = json!(format!(

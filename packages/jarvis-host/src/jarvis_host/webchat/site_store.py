@@ -26,15 +26,14 @@ if TYPE_CHECKING:
 
 
 SITE_ID = r"[A-Za-z0-9_-]{16,48}"
+SAID = contract.TEXTS["sites"]
 VISIBILITY = frozenset(contract.CHOICES["site_visibility"])
 BAD_VISIBILITY = "Visibility must be public or private."
 DEFAULT_TTL_HOURS: int = contract.LIMITS["site"]["hours_default"]
 MIN_TTL_HOURS: int = contract.LIMITS["site"]["hours_min"]
 MAX_TTL_HOURS: int = contract.LIMITS["site"]["hours_max"]
-BAD_TTL = (
-    f"Serving duration must be between {MIN_TTL_HOURS} and {MAX_TTL_HOURS} hours (3 days max)."
-)
-NOT_FOUND = "Site not found."
+BAD_TTL = SAID["hours"].format(least=MIN_TTL_HOURS, most=MAX_TTL_HOURS)
+NOT_FOUND = SAID["missing"]
 
 MAX_STORAGE = 256 * 1024 * 1024
 _SELECT = """SELECT site.*, coalesce(head.version,0) AS version,
@@ -126,6 +125,11 @@ class SiteStore:
     db_path: Path
     verify: Callable[[Site, bytes, sqlite3.Connection], None] | None = None
     probe: sqlite3.Connection | None = None
+
+    def prepare(self) -> None:
+        """Make the tables, for a program that never makes them itself."""
+        with self._open():
+            pass
 
     def start(
         self, profile: str, run: str, rows: list[dict[str, object]], *, recovering: bool
@@ -242,7 +246,7 @@ class SiteStore:
         updated = current.updated
         if rollback:
             if not previous:
-                raise SiteError("There is no earlier release.")
+                raise SiteError(SAID["no_earlier"])
             version, previous = previous, version
             updated = time()
         elif files is not None:
@@ -273,7 +277,7 @@ class SiteStore:
                 (key, row.version),
             ).fetchone()
             if not live or not live[0] or (files and live[0] != files["index.html"]):
-                raise SiteError("Release verification failed.")
+                raise SiteError(SAID["unverified"])
             published = current.visibility == "private" and row.visibility == "public"
             needs_verify = bool(files or rollback or resume) or published
             if self.verify and needs_verify:
@@ -352,9 +356,9 @@ class SiteStore:
             if current is None:
                 raise SiteError(NOT_FOUND)
             if expected is not None and current["revision"] != expected:
-                raise SiteConflictError("This site changed. Refresh before updating.")
+                raise SiteConflictError(SAID["changed"])
             if resume and not current["version"]:
-                raise SiteError("This site has no verified release to resume.")
+                raise SiteError(SAID["nothing_to_resume"])
             if visibility is not None:
                 if visibility not in VISIBILITY:
                     raise SiteError(BAD_VISIBILITY)
@@ -396,7 +400,7 @@ class SiteStore:
         with self._open() as db:
             row = db.execute(_SELECT + " WHERE site_id=?", (site_id,)).fetchone()
             if expected is not None and (not row or row["revision"] != expected):
-                raise SiteConflictError("This site changed. Refresh before stopping.")
+                raise SiteConflictError(SAID["changed_stop"])
             db.execute("DELETE FROM site WHERE site_id = ?", (site_id,))
             if cancelled and cancelled():
                 raise SiteConflictError("Hosting cancellation received.")

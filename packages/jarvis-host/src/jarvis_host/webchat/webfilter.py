@@ -14,14 +14,13 @@ import json
 import logging
 import queue
 import threading
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from jarvis import contract
 from jarvis.jsonutil import obj, objs
 from jarvis.logfiles import carrying
 from jarvis.model import ModelCancelledError, ModelError
-from jarvis.operations import Result
 from jarvis_host.web.found import one_site
 
 if TYPE_CHECKING:
@@ -29,7 +28,6 @@ if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
     from jarvis.model import StrataModel
-    from jarvis.operations import Registry
 
 log = logging.getLogger(__name__)
 
@@ -96,20 +94,6 @@ LISTED: Final = frozenset(_LEAVES["listed"])  # the arguments that may name what
 # Tools that reach no site somebody could name: they work in the profile, or ask a fixed service
 # for the time, the weather or music. A preview reaches only the site it shows.
 STAY: Final = frozenset(_LEAVES["stay"])
-
-
-def without_web(registry: Registry) -> Registry:
-    """Return `registry` with every road to the web shut.
-
-    The Python worker works for anybody but the owner only while the engine cannot, and nothing
-    judges there what it is about to send.
-    """
-
-    def shut(_args: dict[str, Any]) -> Result:
-        return Result(NO_WEB, ok=False, category="blocked")
-
-    found = (op for name in ROADS if (op := registry.get(name)) is not None)
-    return registry.with_replaced(replace(op, run=shut) for op in found)
 
 
 def known(web_state: str | None) -> frozenset[str]:

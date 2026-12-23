@@ -7,6 +7,7 @@ mod calls;
 pub mod chat;
 mod messages;
 pub mod model;
+mod reports;
 mod trust;
 mod words;
 
@@ -19,8 +20,13 @@ use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, Value, json};
 use tokio::runtime::Handle;
 
-use super::{Answer, Api, Asked, Halt, MAINTENANCE, Route, Said, files, room::Patience};
+use super::{
+    Answer, Api, Asked, Halt, LARGEST_BODY as LARGEST_SMALL, MAINTENANCE, Route, Said, files,
+    room::Patience,
+};
 use crate::{store::devices::Holder, told};
+
+pub(super) use reports::whole as with_report;
 
 const PREFIX: &str = "/gateway/v1/";
 pub const USAGE: &str = "/gateway/v1/usage";
@@ -35,6 +41,8 @@ pub const LARGEST_CALL: usize = jarvis_contracts::LIMITS
     .at("model_call")
     .at("bytes")
     .whole();
+const SITES_UPDATE: &str = "/gateway/v1/sites/update";
+const SITES_DELETE: &str = "/gateway/v1/sites/delete";
 const NO_CALL: &str = "invalid_request";
 const TEXTS: Json = jarvis_contracts::TEXTS.at("gateway");
 
@@ -69,6 +77,8 @@ pub fn is_call(path: &str) -> bool {
 pub fn largest_body(path: &str) -> usize {
     if is_call(path) {
         LARGEST_CALL
+    } else if matches!(path, SITES_UPDATE | SITES_DELETE) {
+        LARGEST_SMALL
     } else {
         LARGEST_BODY
     }
@@ -112,12 +122,15 @@ pub(super) fn route(is_post: bool, path: &str) -> Option<Route> {
         (false, "models") => Api::models,
         // `Api::answer` has it answered elsewhere.
         (true, "chat/completions") | (false, "chat/ws") => |_, _, _| Err(Halt::HandOn),
+        (false, "sites") => Api::sites,
+        (true, "sites/update") => Api::change_site,
+        (true, "sites/delete") => Api::delete_site,
         (false, "workspace/files") => |api, asked, profile| api.files(asked, profile, true),
-        (false, "workspace/file") => |api, asked, profile| api.files(asked, profile, false),
+        (false, "workspace/file") => Api::file_with_report,
         (false, "workspace/download") => Api::download,
-        (true, "workspace/create") => Api::create_file,
-        (true, "workspace/update") => Api::update_file,
-        (true, "workspace/rename") => Api::rename_file,
+        (true, "workspace/create") => Api::create_or_build,
+        (true, "workspace/update") => Api::update_or_build,
+        (true, "workspace/rename") => Api::rename_no_page,
         (true, "workspace/delete" | "workspace/delete-if-current") => Api::delete_file,
         _ => return None,
     }))
