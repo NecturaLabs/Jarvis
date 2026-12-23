@@ -5,6 +5,7 @@ They run with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/ja
 
 import contextlib
 import os
+import re
 import socket
 import subprocess
 import threading
@@ -36,6 +37,8 @@ PAGES: list[list[str]] = [
         for action in command.get("actions", {}).get("of", {})
     ),
 ]
+# A library that only Python loads says this of some virtual computers.
+OF_A_LIBRARY = r"\S* ?\S+ \[W:onnxruntime:"
 # In place of Python: says how it was started, then ends as a command that failed.
 PYTHON = '#!/bin/sh\necho "$$ $(pwd) $*"\nexit 7\n'
 
@@ -62,6 +65,12 @@ def state(host_namespace: None) -> Path:
     del host_namespace
     paths.state_dir().mkdir(parents=True, exist_ok=True)
     return paths.state_dir()
+
+
+def without_a_library(errors: str) -> str:
+    """Return what was said on the error stream, without what a library of Python's said there."""
+    lines = errors.splitlines(keepends=True)
+    return "".join(line for line in lines if not re.match(OF_A_LIBRARY, line))
 
 
 def ask_program(
