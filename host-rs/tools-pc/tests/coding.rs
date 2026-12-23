@@ -31,6 +31,9 @@ use jarvis_system::{
 use jarvis_tools_pc::commands::Commands;
 use serde_json::{Value, json};
 
+/// Nearer than the time that every command here is asked with.
+const FAR: Duration = Duration::from_secs(1_000_000_000);
+
 /// Keeps the command lines it is given, and says that each ended in one way.
 struct Stand {
     ran: (Option<i32>, &'static str),
@@ -51,7 +54,7 @@ impl Runner for Stand {
         named.sort();
         given.sort();
         assert_eq!(named, given, "each open file is mounted");
-        assert_eq!(job.until.map(|until| until.0), Some(1e12));
+        assert!(job.until.is_some_and(|until| until.left() > FAR));
         self.asked.lock().unwrap().push(job.command);
         let (status, output) = self.ran;
         let ran = Ran {
@@ -215,7 +218,7 @@ struct Servers {
 impl Runner for Servers {
     fn run(&self, job: Job, stop: Stop) -> Later<'_, Result<Ran, Trouble>> {
         self.asked.lock().unwrap().push(job.command.clone());
-        assert_eq!(job.until.map(|until| until.0), Some(1e12));
+        assert!(job.until.is_some_and(|until| until.left() > FAR));
         let running = self.running.clone();
         running.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
