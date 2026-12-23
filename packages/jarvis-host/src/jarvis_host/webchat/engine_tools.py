@@ -189,6 +189,7 @@ class HostTools:
     ) -> None:
         """Run a call. Its result, or that nobody knows it, comes in `results`.
 
+        `read` in `call` is the revision at which the engine read all of the file it changes.
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
         record. It is emptied once they are told. `barred` says why a tool may not run
         now, and the reason in one word; it gets the name and whether the tool changes something.
@@ -215,6 +216,8 @@ class HostTools:
             self._over(question, failed("Not run: the tools ended early.", started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
+        if read := call.get("read"):
+            asked["read"] = read
         marks = {
             "outside": sorted(request.outside),
             "first": request.first_outside,

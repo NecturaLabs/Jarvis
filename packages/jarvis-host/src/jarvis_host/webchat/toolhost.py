@@ -102,6 +102,8 @@ ORIGINS = {
     "search_transcripts": Origin.TRANSCRIPT,
     "see_pictures": Origin.PICTURE,
 }
+# Why a call never ran that may be made as it is once the file was read, or read again.
+_READ_FIRST = frozenset({"incomplete", "stale"})
 NO_LIMIT_S = 86_400.0
 
 
@@ -227,12 +229,17 @@ class ToolHost:
             reply = self.sites.deliver(reply, output, verify=lambda: self.verified(reply))
         return {"reply": reply, **output}
 
-    def call(self, given: str, raw: object) -> dict[str, object]:
-        """Run one call and return its result; what goes wrong is a result too."""
+    def call(self, given: str, raw: object, read: str = "") -> dict[str, object]:
+        """Run one call and return its result; what goes wrong is a result too.
+
+        `read` is the revision at which the engine read all of the file the call changes.
+        """
         name = NAMES.get(given, given)
         op = None if name in ENGINES else self.registry.get(name)
         with self.lock:
             admitted = self._admitted(name, op, raw)
+        if read and not isinstance(admitted, Result):
+            self.proof.edits.read_by_engine(str(admitted[1].get("path", "")), read)
         result = admitted if isinstance(admitted, Result) else self._run(*admitted)
         with self.lock:
             return self._answer(result, op)
@@ -297,7 +304,10 @@ class ToolHost:
             notes.append(op.first_note)
         if result.delivered is not None:
             result.delivered(result.text)
-        return enginelink.told(result, op, notes)
+        told = enginelink.told(result, op, notes)
+        if not result.ok and result.category in _READ_FIRST:
+            told["retry"] = True
+        return told
 
 
 @dataclass(slots=True)
@@ -512,7 +522,9 @@ class Calls:
         if self.clock.over():  # while it waited its turn
             result = failed(STOPPED, started=False, reason="cancelled")
         else:
-            result = self.host.call(str(call.get("name", "")), call.get("args"))
+            result = self.host.call(
+                str(call.get("name", "")), call.get("args"), str(call.get("read") or "")
+            )
         with self.host.lock:  # the server keeps the state it is told last
             state = snapshot_web_state(self.host.found)
             self.emit({"result": {"id": call.get("id"), **result, "web_state": state}})

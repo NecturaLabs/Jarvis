@@ -1075,6 +1075,13 @@ impl<H: Host> Runtime<H> {
             let fits = validate(schemas, name, &mut args) || self.given.amounts_fit(name, &args);
             let allowed = !stopped && !refused && fits;
             let vetoed = state.vetoed(name);
+            if name == "read_file"
+                && state.made(name, &args)
+                && let Some(path) = args["path"].as_str()
+                && self.host.reads_anew(path)
+            {
+                state.forget_call(name, &args); // somebody else changed the file meanwhile
+            }
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)
                 && (state.new_call(name, &args) || kept.is_some());
@@ -1434,10 +1441,14 @@ impl<H: Host> Runtime<H> {
                     .duration_since(tool_started)
                     .as_secs_f64();
                 let text: String = raw_text.chars().take(20000).collect();
-                ui.emit(json!({"type":"result","id":uid,"name":name,"ok":ok,
+                let mut event = json!({"type":"result","id":uid,"name":name,"ok":ok,
                     "outcome":display_outcome(&receipt),"reason":receipt["reason"],
                     "exit_code":result["exit_code"],"text":redacted(&text),
-                    "seconds":(seconds * 10.).round() / 10.}));
+                    "seconds":(seconds * 10.).round() / 10.});
+                if kind == "read_file" && ok && result["whole"] == true && length <= room {
+                    event["read"] = json!({"path":result["path"],"revision":result["revision"]});
+                }
+                ui.emit(event);
             }
             let interrupted = self.abilities.progress && cancel.load(Ordering::Acquire);
             if !self.abilities.progress {

@@ -108,6 +108,7 @@ _LISTED: Final = {
 _CHECKED: Final = frozenset({"run_command", "write_file"})  # what the engine asks about
 # Where the name in a row of a search may end. With two of them nobody can tell which one it is.
 _NAME_ENDS: Final = re.compile(r"([:-])\d+\1 ")
+_AS_READ: Final = frozenset({"artifact_update", "artifact_delete"})  # only a file read whole
 _SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
 # What runs beside the workspace. Everything else the engine has is left out.
 HERE: Final = (
@@ -233,6 +234,7 @@ class EngineLines:
     )
     _unstarted: list[str] = field(default_factory=list[str])
     _running: dict[str, str] = field(default_factory=dict[str, str])  # begun, no end told yet
+    _whole: dict[str, str] = field(default_factory=dict[str, str])  # files read whole, as they were
     _answers: int = 0
     _checkpoint: dict[str, object] | None = None
     _origins: set[str] = field(default_factory=set[str])
@@ -432,7 +434,7 @@ class EngineLines:
             self.asked.add(name)
             sends = self._leaves(name, obj(message.get("args")))
             if sends is None or self.checks is None:
-                self.tools.start(key, message, self._heard, self.request, self._barred)
+                self._run(key, message)
                 continue
             self._questions += 1
             self._judged[str(self._questions)] = message
@@ -451,11 +453,18 @@ class EngineLines:
             return
         key = _key(message)
         if refused is None and not self.cancelled():
-            self.tools.start(key, message, self._heard, self.request, self._barred)
+            self._run(key, message)
             return
         told = refused or WITHDRAWN
         over = failed(told.text, started=False, reason=told.reason)
         self._tool_ended(key, str(message.get("call") or ""), over)
+
+    def _run(self, key: str, message: dict[str, Any]) -> None:
+        """Start a tool. An artifact changes only as the engine read it, which it is told here."""
+        name, path = str(message.get("name", "")), obj(message.get("args")).get("path")
+        read = self._whole.get(str(path)) if name in _AS_READ else None
+        call = {**message, "read": read}
+        self.tools.start(key, call, self._heard, self.request, self._barred)
 
     def _barred(self, name: str, acting: bool) -> tuple[str, str]:  # ruff: ignore[boolean-annotated-positional-parameter] - `HostTools.start` calls it
         """Return why a tool may not run now, and the reason in one word; "" when it may."""
@@ -617,6 +626,8 @@ class EngineLines:
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
             self._saw(read_by_engine(name, heard, args) if ok else heard)
+        if name == "read_file" and ok and (whole := obj(event.get("read"))):
+            self._whole[str(whole.get("path"))] = str(whole.get("revision"))
         code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
@@ -674,6 +685,7 @@ class EngineLines:
                 case [str(name), str(raw)]:
                     self._calls[key] = name, _arguments({"arguments": raw})
                     self._unstarted.append(key)
+        self._whole.update({path: str(seen) for path, seen in obj(work.get("read")).items()})
         if type(began := work.get("began")) is int:
             self.began = self.tools.setup["began"] = began
         known = obj(self._checkpoint.get("provenance"))
@@ -695,6 +707,7 @@ class EngineLines:
             "lookups": [self.lookups.done, self.lookups.thorough],
             "asked": dict.fromkeys(self.asked, True),
             "receipts": self.receipts.kept(),
+            "read": dict(self._whole),
             "open": {key: [name, json.dumps(args)] for key, (name, args) in waiting.items()},
         }
 

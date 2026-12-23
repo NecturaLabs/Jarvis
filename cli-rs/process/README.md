@@ -192,7 +192,8 @@ process cannot start with its arguments, plain text after the line says why and 
 - **Abilities** are off unless named ([`abilities.rs`](../engine/src/abilities.rs)).
   `person` is whom the instructions work for, as they say it: with "the owner", so do the engine's own reminders.
   With `steps`, every step is told whole, with passwords and keys masked: `call` (`id`, `name`, `args`), `result` (`id`, `name`, `ok`,
-  `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`), `thinking` (`text`), `context` (`used` and
+  `outcome`, `reason`, `exit_code`, `text` up to 20,000 characters, `seconds`, and `read` with the `path` and `revision`
+  of a file once `read_file` has shown all of it), `thinking` (`text`), `context` (`used` and
   `window` in tokens) and `compacted` (`of` `chat` or `work`, `before` and `after` in tokens, `failed`, `trimmed` when the
   oldest exchanges were left out but for excerpts). After a restart,
   the `result` of a call that was cut off comes without a second `call`.

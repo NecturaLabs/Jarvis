@@ -95,6 +95,19 @@ def _revision(path: Path) -> str:
     return workspaces.file_revision(info)
 
 
+def _engine_revision(info: os.stat_result) -> str:
+    """Name one state of a file as the engine does (`storage::info` in `cli-rs/local`)."""
+    kept = (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+    return hashlib.sha256(f"({', '.join(map(str, kept))})".encode()).hexdigest()
+
+
 def _content(path: Path, revision: str) -> bytes:
     fd, info = open_regular(path, "this workspace file", single=True)
     with os.fdopen(fd, "rb") as source:
@@ -462,6 +475,22 @@ class Edits:
         if _matches_page(original, start, start + len(find), pages):
             return False
         raise OperationRefusedError(TARGETED, category="incomplete")
+
+    def read_by_engine(self, raw: str, revision: str) -> None:
+        """Take the engine's word that it read all of a file, if the file is still the same.
+
+        Of one that changed since, only that is kept: it must be read again.
+        """
+        try:
+            path = self._writable(raw)
+            fd, info = open_regular(path, "this workspace file", single=True)
+            os.close(fd)
+        except OSError, OperationError:
+            return  # the call itself says what is wrong with it
+        if _engine_revision(info) == revision:
+            self.reads[path] = Read(workspaces.file_revision(info))
+        else:
+            self.reads.setdefault(path, Read(revision))
 
     def _current(self, path: Path) -> str:
         read = self.reads.get(path)

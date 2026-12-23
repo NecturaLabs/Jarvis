@@ -308,6 +308,31 @@ fn a_tool_here_works_in_the_folder() {
 }
 
 #[test]
+fn the_other_side_learns_which_file_was_read_whole() {
+    let mut other = Other::ready();
+    std::fs::write(other.project().join("notes.txt"), "one\ntwo\n").unwrap();
+    let abilities = json!({"channel":"web","outside":"web","steps":true});
+    other.start(
+        "r1",
+        "What does notes.txt say?",
+        json!({"tools":tools(&["read_file"], "here"),"abilities":abilities}),
+    );
+    for (args, whole) in [
+        (json!({"path":"notes.txt","from_line":2}), false),
+        (json!({"path":"notes.txt","lines":1}), false),
+        (json!({"path":"notes.txt","offset":4}), true), // on from there, so now all of it
+    ] {
+        other.calls("read_file", args);
+        let told = other.find(|line| line["event"]["type"] == "result")["event"].clone();
+        assert_eq!(told["ok"], true, "{told}");
+        assert_eq!(told["read"]["path"] == "notes.txt", whole, "{told}");
+        assert_eq!(told["read"]["revision"].is_string(), whole, "{told}");
+    }
+    other.reply("One and two.");
+    assert_eq!(other.next("finish")["outcome"], "completed");
+}
+
+#[test]
 fn a_tool_there_is_asked_for_and_its_result_is_data() {
     let mut other = Other::ready();
     other.start(
