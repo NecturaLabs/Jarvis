@@ -1,5 +1,6 @@
 """Cold sessions: transcripts and recordings compressed once quiet, restored when needed."""
 
+import errno
 import os
 import threading
 import time
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 
 from jarvis import transcript
+from jarvis.config import Config
 from jarvis.transcript import (
     COLD_SUFFIX,
     Transcript,
@@ -19,7 +21,7 @@ from jarvis.transcript import (
     session_of,
     sessions,
 )
-from jarvis_host.webchat import coldstore
+from jarvis_host.webchat import coldstore, listen, page_voice, speech
 from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions, restore_recording
 from jarvis_host.webchat.speech import (
     PENDING_AGE_S,
@@ -236,3 +238,48 @@ def test_the_sweeper_forgets_recordings_nobody_sent(
     assert len(list(folders["busy"].iterdir())) == 2
     assert (elsewhere / "mine.wav").exists()
     assert not list((tmp_path / "profiles" / "never-spoke").iterdir())
+
+
+def test_half_a_recording_that_a_kill_left_goes_as_one_nobody_sent_does(tmp_path: Path) -> None:
+    clip = Speech.keep_pending(tmp_path / "one", bytes(320), "Play some jazz.")
+    pending = speech_folder(tmp_path / "one") / "pending"
+    (pending / f"{clip}.wav").rename(pending / f".{clip}.wav.{'a' * 32}")
+    (pending / f"{clip}.txt").rename(pending / f".{clip}.txt.{'b' * 32}")
+    (pending / f"{clip}.kept").write_text("another's")
+    forget_unsent(tmp_path)
+    assert len(list(pending.iterdir())) == 3, "it may be written now"
+    old = time.time() - PENDING_AGE_S - 1
+    for path in pending.iterdir():
+        os.utime(path, (old, old))
+    forget_unsent(tmp_path)
+    assert [path.name for path in pending.iterdir()] == [f"{clip}.kept"]
+
+
+def test_a_recording_whose_words_cannot_be_kept_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write = speech.write_new
+
+    def fails(folder: int, name: str, data: bytes) -> None:
+        if name.endswith(".txt"):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        write(folder, name, data)
+
+    monkeypatch.setattr(speech, "write_new", fails)
+    with pytest.raises(OSError, match="No space"):
+        Speech.keep_pending(tmp_path, bytes(320), "Play some jazz.")
+    assert not list((speech_folder(tmp_path) / "pending").iterdir())
+
+
+def test_the_log_says_why_a_recording_was_not_kept_and_not_where(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "account-7").write_text("no folder")
+    with pytest.raises(OSError, match="account-7") as failed:
+        Speech.keep_pending(tmp_path / "account-7", bytes(320), "Play some jazz.")
+    page_voice.not_kept(failed.value)
+    listen.not_heard(Speech(Config()), failed.value)
+    assert len(caplog.messages) == 2
+    for said in caplog.messages:
+        assert os.strerror(errno.EEXIST) in said
+        assert "account-7" not in said
