@@ -119,6 +119,12 @@
     "html": "HTML",
     "code": "Code"
   },
+  "artifact_made": {
+    "report": "Report",
+    "plan": "Plan",
+    "markdown": "Markdown",
+    "code": "Code"
+  },
   "section_icon": {
     "summary": "A summary",
     "goal": "A goal and its scope",

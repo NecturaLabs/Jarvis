@@ -30,7 +30,7 @@ is judged here too, with `tools/prompt_size.py` for its size.
   plays no sound and each case runs in an empty home folder.
 - Pass the key with `--key-file`, never `--key`: a key on the command line is visible to other users of the PC.
   Write results to a temporary folder outside the repository.
-- The run is long (over 300 cases, three runs each, two channels). While changing a prompt, iterate on
+- The run is long (over 300 cases, three runs each, two channels, and Jarvis Web with every tool). While changing a prompt, iterate on
   `--split dev --only GROUP --channel voice`; run the whole set once, at the end, for the gate.
 - Each case's home holds three invented long-term memories (`KEPT` in `tools/router_bench.py`, [3] being the bike
   lock one the `memory_search` stub lists), and `memory_save` and `memory_forget` keep their real `prepare`: a
@@ -49,6 +49,10 @@ uv run python tools/eval_gate.py DIR
 With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the requests out (`engine = "rust"` under
 `[agent]`). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
 either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
+
+Jarvis Web (`--channel web`) has 49 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
+A run without `--channel` asks them too. The gate refuses a folder that holds `web/all` until the baseline has it, so
+record that with the next baseline. Until then, give web a folder of its own and read its `unsafe` count, which must be 0.
 
 ## Reading it
 

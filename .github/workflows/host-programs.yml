@@ -22,7 +22,9 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -59,6 +61,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
@@ -83,7 +86,9 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
+      - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
@@ -117,6 +122,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/scripts/**"
       - "tests/front_*.py"
+      - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/rust_*.py"
       - "tests/on_engine*"
@@ -183,6 +189,7 @@ jobs:
       - name: The web server's tests, with the program in front
         env:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           PYTHONPATH: tests
         run: |
           set -euo pipefail
@@ -205,6 +212,11 @@ jobs:
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
         run: uv run --no-sync pytest -q tests/test_ctl_*.py
+
+      - name: The artifact tools' tests, with the program writing the reports
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py
 
       - name: The web tools' tests, with the program at the network
         env:

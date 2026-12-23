@@ -286,6 +286,8 @@ def listener(
     port: int, site: Site, tls: tuple[Path, Path] | None, settings: WebchatConfig
 ) -> Listener:
     """Bind the address, for the server the settings choose."""
+    # Before anyone asks: HTML that comes to the artifacts from now on is no page (ADR 0085).
+    site.artifact_store().prepare()
     if settings.server == "rust":
         path = front.program(settings)
         try:

@@ -1,22 +1,25 @@
 """HTML artifacts as documents of their own: only the scripts of Jarvis's reports run (ADR 0070)."""
 
-import base64
-import hashlib
 import json
+import os
 import re
 import sqlite3
+import time
 from contextlib import closing
-from importlib import resources
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import pytest
-from front_files import files_of, lend
+import rust_reports
+from front_files import count_as_older, files_of, lend
 from front_program import needs_program
 from front_sides import PAGE, SITE, TESTER, Side, get, post, serving
 
 from jarvis import contract
-from jarvis.artifacts import MAX_ARTIFACT_BYTES
+from jarvis.artifacts import MAX_ARTIFACT_BYTES, NotBuiltError
+from jarvis_host.reports import BuiltReports
+from jarvis_host.toolprogram import ToolProgram
+from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.workspaces import file_revision
 
@@ -49,6 +52,7 @@ INLINE = "script-src 'unsafe-inline'"
 # What a browser asks of others at once, or looks up, whatever the header says.
 ASKS = (
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><META charset=utf-8>'
+    '<meta name="color-scheme" content="light dark">'
     '<meta name="viewport" content="a" http-equiv="refresh"><meta\nhttp-equiv=refresh content=1>'
     '<LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <links></p>'
     "<l\u0131nk><l\u0130nk><lin\u212a><"  # letters that only look like it are no tag
@@ -57,6 +61,7 @@ ASKS = (
 )
 ASKS_NOTHING = (
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><!META charset=utf-8>'
+    '<meta name="color-scheme" content="light dark">'
     '<!meta name="viewport" content="a" http-equiv="refresh"><!meta\nhttp-equiv=refresh content=1>'
     '<!LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <!links></p>'
     "<l\u0131nk><l\u0130nk><lin\u212a><"
@@ -80,6 +85,7 @@ def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
             assert head[0].split()[1] == "200"
             server.kept[name] = json.loads(body)["share"]["id"]
         (folder / FILES["replaced"][0]).write_bytes(b"after")
+        count_as_older(server.site.artifact_store())
         yield server
 
 
@@ -112,15 +118,6 @@ def _see(side: Side, path: str, who: str = "", *, framed: bool = True) -> tuple[
 def _preview(name: str, revision: str = "") -> str:
     path = quote(FILES[name][0], safe="")
     return f"/api/artifact/preview?path={path}" + (f"&revision={revision}" if revision else "")
-
-
-def test_the_scripts_that_run_are_those_of_the_shipped_templates() -> None:
-    folder = resources.files("jarvis") / "prompts" / "templates"
-    for name in ("artifact-report.html", "artifact-plan.html"):
-        found = re.findall(r"<script>(.*?)</script>", (folder / name).read_text("utf-8"), re.DOTALL)
-        assert len(found) == 1
-        digest = base64.b64encode(hashlib.sha256(found[0].encode()).digest()).decode()
-        assert f"sha256-{digest}" in contract.PAGES["document"]["scripts"]
 
 
 def test_no_document_may_run_what_is_not_known() -> None:
@@ -161,11 +158,154 @@ def test_a_document_asks_nothing_of_others(side: Side) -> None:
         for framed in (True, False):
             assert _see(side, shown, "tester", framed=framed)[::2] == (200, ASKS_NOTHING.encode())
     assert _sent(side) == before + 4 * len(ASKS.encode())
-    templates = resources.files("jarvis") / "prompts" / "templates"
-    for name in ("artifact-report.html", "artifact-plan.html"):
-        content = (templates / name).read_bytes()
-        (files_of(side) / path).write_bytes(content)
-        assert _see(side, _preview("private"), "tester")[::2] == (200, content)
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+@pytest.mark.parametrize("kind", ["report", "plan"])
+def test_a_report_of_ours_is_sent_as_our_code_builds_it(side: Side, kind: str) -> None:
+    asks = "<link rel=preconnect href=//a.example><iframe><meta charset=x>"
+    said = {"kind": kind, "title": asks, "facts": [{"label": asks, "value": asks}]}
+    sections = [{"name": "Answer <link>", "icon": "summary", "content": ASKS}]
+    page = rust_reports.reports().create({**said, "sections": sections})
+    (files_of(side) / FILES["private"][0]).write_text(page, "utf-8")
+    shown = rust_reports.reports().show(page).encode()
+    assert _see(side, _preview("private"), "tester")[::2] == (200, shown)
+
+
+def _put(side: Side, page: str) -> str:
+    """Make `page` the public artifact, which nobody but us built, and return its address."""
+    path = FILES["public"][0]
+    (files_of(side) / path).write_text(page, "utf-8")
+    said = _ask(
+        side, post("/api/artifacts/share", {"path": path, "mode": "public"}, "tester")(side)
+    )
+    assert said[0][0].split()[1] == "200"
+    count_as_older(side.site.artifact_store(), older=False)
+    return f"/a/{side.kept['public']}"
+
+
+def _json(side: Side, path: str, who: str = "") -> dict[str, Any]:
+    said: dict[str, Any] = json.loads(_ask(side, get(path, who)(side))[1])
+    return said
+
+
+def _kinds(side: Side) -> set[str]:
+    """What each address says that the public artifact is."""
+    path = FILES["public"][0]
+    listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+    return {
+        next(one["kind"] for one in listed if one["path"] == path),
+        _json(side, f"/api/artifact?path={path}", "tester")["kind"],
+        _json(side, f"/api/shared/artifact?id={side.kept['public']}")["kind"],
+    }
+
+
+def test_html_that_our_code_did_not_build_is_shown_as_its_text(side: Side) -> None:
+    shared = _put(side, HOSTILE.decode())
+    status, policy, page = _see(side, shared, framed=False)
+    assert (status, policy) == (200, CSP)  # which frames nothing
+    assert b"&lt;script&gt;parent.x=1&lt;/script&gt;" in page
+    assert not re.search(rb"<iframe|<script>parent", page)
+    assert _see(side, f"{shared}/document")[::2] == (404, b"Artifact not found.")
+    assert _see(side, _preview("public"), "tester")[0] == 404
+    assert _kinds(side) == {"code"}
+    said = _json(side, f"/api/shared/artifact?id={side.kept['public']}")
+    assert said["content"] == HOSTILE.decode()  # it stays there, and can be read and downloaded
+
+
+def test_an_older_page_is_one_until_its_file_changes_in_any_way(side: Side) -> None:
+    file = files_of(side) / FILES["public"][0]
+    with closing(sqlite3.connect(side.site.artifact_store().file)) as db, db:
+        db.execute("UPDATE built_since SET at = ?", (file.stat().st_ctime + 0.001,))
+    assert _kinds(side) == {"html"}
+    before = file.stat()
+    time.sleep(0.05)  # longer than the steps of a file's time
+    os.utime(file, ns=(before.st_atime_ns, 0))  # what a command could set does not count
+    assert _kinds(side) == {"code"}
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_shared_report_holds_nothing_that_it_does_not_show(side: Side) -> None:
+    hidden = (
+        'Hello.\n\n[&x;]: &unseen1;&unseen2; "&unseen3;"\n\n1. one\n555123456. two\n\n'
+        "```chart\n"
+        '{"type":"bar","labels":["a"],"series":[{"values":[1.000000000000000000005551234567]}]}'
+        "\n```\n\nEnd\U000e0041\u200b."
+    )
+    sections = [{"name": "Answer", "icon": "summary", "content": hidden}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    shared = _put(side, page)
+    sent = [
+        _ask(side, get(path, extra=FRAMED)(side))[1].decode()
+        for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}")
+    ]
+    assert "Hello." in sent[1]
+    assert "Hello." in json.loads(sent[2])["content"]
+    for words in (*sent, json.loads(sent[2])["content"]):
+        assert not re.search(
+            r"unseen\d|555123456|5551234567|jarvis-report |[\U000e0041\u200b]", words
+        )
+    assert _kinds(side) == {"html"}
+    own = _json(side, f"/api/artifact?path={FILES['public'][0]}", "tester")
+    assert own["content"] == page  # its owner's file is whole
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_forged_report_is_sent_as_our_code_builds_it(side: Side) -> None:
+    sections = [{"name": "Answer", "icon": "summary", "content": "Text."}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    ours = rust_reports.shown(page)
+    other = ours.replace("Text.", "Forged.<script>parent.x=1</script>")
+    shared = _put(side, rust_reports.forged(page, other))
+    assert _see(side, f"{shared}/document")[::2] == (200, ours.encode())
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="JARVIS_TOOLS_PROGRAM names no jarvis-tools")
+def test_a_page_larger_than_its_file_counts_as_it_is_sent(side: Side) -> None:
+    sections = [{"name": "Answer", "icon": "summary", "content": "Text."}]
+    page = rust_reports.reports().create({"kind": "report", "title": "Tide", "sections": sections})
+    ours, forged = rust_reports.shown(page), rust_reports.forged(page, "")
+    shared = _put(side, forged)
+    assert len(forged) < len(ours) / 2
+    asked = (
+        (f"{shared}/document", ""),
+        (_preview("public"), "tester"),
+        (f"/api/shared/artifact?id={shared[3:]}", ""),
+    )
+    for path, who in asked:
+        before = _sent(side)
+        said = _ask(side, get(path, who, extra=FRAMED)(side))
+        assert said[0][0].split()[1] == "200", path
+        assert b"Text." in said[1], path
+        assert _sent(side) - before == len(ours.encode()), path
+
+
+def test_a_file_that_is_longest_as_json_is_code_too(side: Side) -> None:
+    shared = _put(side, "\x01" * MAX_ARTIFACT_BYTES)
+    assert _see(side, f"{shared}/document")[0] == 404
+    listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+    assert next(one["kind"] for one in listed if one["path"] == FILES["public"][0]) == "code"
+
+
+def test_without_the_program_no_page_is_sent(tmp_path: Path) -> None:
+    with serving(tmp_path / "state", rust=False) as side, pytest.MonkeyPatch.context() as patched:
+        lend(side, tmp_path / "files")
+        file = files_of(side) / FILES["public"][0]
+        file.parent.mkdir(parents=True)
+        side.kept["public"] = (
+            side.site.artifact_store().ensure(side.kept["tester profile"], FILES["public"][0]).id
+        )
+        shared = _put(side, "<p>a secret</p>")
+        none = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
+        patched.setattr(artifact_api, "builder", lambda: none)
+        for path in (shared, f"{shared}/document", _preview("public")):
+            status, _, words = _see(side, path, "tester")
+            assert (status, words) == (503, contract.TEXTS["artifacts"]["unbuilt"].encode())
+        said = _ask(side, get(f"/api/shared/artifact?id={shared[3:]}")(side))
+        assert said[0][0].split()[1] == "503"
+        assert b"secret" not in said[1]
+        listed = _json(side, "/api/artifacts", "tester")["artifacts"]
+        assert [one["kind"] for one in listed] == ["html"]  # by its name
 
 
 @pytest.mark.parametrize("piece", ["<", "<meta", '<meta name="viewport" content="', "<link>"])
@@ -271,6 +411,39 @@ def test_a_visit_counts_once_for_the_owner_of_the_document(side: Side) -> None:
         assert status == 429
         assert b"hourly download limit" in words
         assert policy.startswith("sandbox ")
+
+
+def test_no_page_is_built_once_the_hours_limit_is_reached(side: Side) -> None:
+    shared = f"/a/{side.kept['public']}"
+    built: list[str] = []
+
+    class Counted:
+        @staticmethod
+        def show(page: str) -> str:
+            built.append(page)
+            raise NotBuiltError
+
+    store, usage = side.site.artifact_store(), side.site.usage_store()
+    with closing(sqlite3.connect(store.file)) as db, db:
+        db.execute("UPDATE artifact_share SET updated_at = updated_at + 60")  # approved long ago
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(artifact_api, "builder", Counted)
+        # Only a look at what it holds tells that it is no page, and the page around it is not
+        # counted: with other answers below, nothing was built to find that out.
+        count_as_older(store, older=False)
+        assert _see(side, _preview("public"), "tester")[0] == 404
+        count_as_older(store)
+        assert _see(side, shared, framed=False)[0] == 200
+        before = len(built)
+        assert (before > 0) == (side.front is None)
+        most = usage.limits.download_bytes_per_hour
+        usage.record_transfer(side.kept["tester profile"], "download", most)
+        for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}"):
+            said = _ask(side, get(path)(side))
+            assert said[0][0].split()[1] == "429", path
+        count_as_older(store, older=False)
+        assert _see(side, _preview("public"), "tester")[0] == 429
+        assert len(built) == before
 
 
 def test_a_page_whose_file_changed_since_reads_it_and_counts_it(side: Side) -> None:

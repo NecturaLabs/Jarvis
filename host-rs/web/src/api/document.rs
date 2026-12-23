@@ -15,7 +15,7 @@ use super::{
     Answer, Api, Asked, Halt, POLICY, Said,
     artifacts::text,
     files::{Access, UNAVAILABLE, UNREADABLE, no},
-    shared::{MOST_FIELDS, NOT_FOUND, PAGE, page, plainly},
+    shared::{MOST_FIELDS, NOT_FOUND, PAGE, page, plainly, sent},
 };
 use crate::{
     pages,
@@ -104,11 +104,12 @@ impl Api {
         let visitor = self.visitor(asked)?;
         let share = self.shared(artifact(&asked.wanted.path).unwrap_or_default())?;
         let content = match share.filter(|share| kind(&share.path) == "html") {
-            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share)?,
+            Some(share) if self.is_open(&share, &visitor)? => self.seen(asked, &share, false)?,
             _ => Err(no(NOT_FOUND)),
         };
         let said = match content {
-            Ok(words) => page(StatusCode::OK, closed(&words)),
+            Ok(("html", words)) => page(StatusCode::OK, closed(&words)),
+            Ok(_) => plainly(no(NOT_FOUND)),
             Err(refused) => plainly(refused),
         };
         Ok(sealed(asked, said, ""))
@@ -145,7 +146,14 @@ impl Api {
         let Ok(content) = content else {
             return Ok(Err(no((415, text("no_text")))));
         };
-        let bytes = i64::try_from(content.len()).unwrap_or(i64::MAX);
+        let bytes = sent(&content);
+        if let Some(refused) = self.meter(asked, &user.profile, Way::Down, bytes, false)? {
+            return Ok(Err(refused)); // before the page is built
+        }
+        let ("html", content) = self.as_shown(&root, path, content)? else {
+            return Ok(Err(no((404, text("none")))));
+        };
+        let bytes = bytes.max(sent(&content));
         let refused = self.meter(asked, &user.profile, Way::Down, bytes, true)?;
         Ok(refused.map_or(Ok(content), Err))
     }

@@ -34,14 +34,16 @@ use crate::{
     },
 };
 
-/// What a change to a file or an artifact may say.
-pub const FIELDS: [&str; 12] = [
+/// What a change to a file or an artifact may say. Of a `report` more than its shape is read.
+pub const FIELDS: [&str; 14] = [
     "path",
     "name",
     "content",
+    "report",
     "encoding",
     "revision",
     "version",
+    "complete",
     "overwrite",
     "recursive",
     "title",
@@ -101,11 +103,11 @@ fn incomplete() -> Said {
 /// What a change says of each kind of error: a file that changed, one in the way, a request that
 /// cannot be, a file that is too large, and any other.
 pub(super) struct Words {
-    stale: (u16, &'static str),
+    pub(super) stale: (u16, &'static str),
     exists: (u16, &'static str),
     value: (u16, &'static str),
     large: (u16, &'static str),
-    other: (u16, &'static str),
+    pub(super) other: (u16, &'static str),
 }
 
 const NEVER: (u16, &str) = (500, "");
@@ -145,7 +147,7 @@ pub(super) const CREATING: Words = Words {
     large: NEVER,
     other: (400, text("create_failed")),
 };
-const UPDATING: Words = Words {
+pub(super) const UPDATING: Words = Words {
     stale: (409, text("update_stale")),
     exists: (404, text("update_failed")),
     value: (400, text("create_invalid")),
@@ -509,6 +511,20 @@ impl Api {
         self.edited(asked, profile)?;
         let done = self.save_text(asked, profile, &SAVING, LARGEST_PREVIEW)?;
         Ok(changed(asked, done))
+    }
+
+    /// Why a change is refused whatever it brings, `None` when that is still to be seen. For content
+    /// that takes work to make: `create_file` and `update_file` look at it all again.
+    pub(super) fn refused_early(
+        &self,
+        asked: &Asked<'_>,
+        profile: &str,
+        creates: bool,
+    ) -> anyhow::Result<Option<Said>> {
+        match contract(&asked.body, creates) {
+            Ok(_) => self.meter(asked, profile, Way::Up, 1, false),
+            Err(said) => Ok(Some(said)),
+        }
     }
 
     pub(super) fn create_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {

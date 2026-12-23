@@ -1289,9 +1289,8 @@ class Handler(HttpHandler):
             elif line:
                 self._line(line)
             else:  # the first says which request this is
-                told = run.info()
-                names = ("chat", "title", "started_at", "request", "message")
-                self._event("run", **{name: told[name] for name in names})
+                about = run.info().items()
+                self._event("run", **{name: value for name, value in about if name != "seq"})
 
     def _finished(self, kind: str, /, **values: object) -> None:
         """Send one last event and end the stream."""
