@@ -17,7 +17,10 @@ use jarvis_pictures::{PC_PIXELS, prepare_within};
 use jarvis_program::log;
 use jarvis_services::Place;
 use jarvis_speech::Client;
-use jarvis_system::file::{read_written, written};
+use jarvis_system::{
+    file::{read_written, written},
+    scope::Stop,
+};
 use jarvis_tools_media::{FACTS, Piece, facts::say};
 use jarvis_tools_pc::{boundary::Boundary, failed::Kind};
 use jarvis_tools_web::{
@@ -27,7 +30,7 @@ use jarvis_tools_web::{
 use serde_json::{Map, Value, json};
 
 use super::links::{Links, data_url, kept, runtime, text, withheld};
-use crate::tool::{Answers, Asked, Done, Facts, Failed, Group, How};
+use crate::tool::{Answers, Asked, Done, Facts, Failed, Group, How, ended};
 
 const WATCHES: &str = "watch_video";
 /// The toolbox keeps nothing between two of these calls.
@@ -110,6 +113,7 @@ impl Videos {
         let shown = Arc::default();
         let back = Back {
             speech: self.speech.clone(),
+            stop: desk.stop.clone(),
             shown: Arc::clone(&shown),
         };
         let answer = desk.ask(WATCHES, args, Value::Null, WITHIN, SESSION, back);
@@ -140,6 +144,7 @@ impl Videos {
 /// Answers what one watch asks back.
 struct Back {
     speech: Arc<Client>,
+    stop: Stop,
     shown: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -156,7 +161,10 @@ impl Answers for Back {
     fn hear<'a>(&'a self, piece: Piece<'a>) -> Later<'a, Option<String>> {
         Box::pin(async move {
             let sound = samples(piece)?;
-            let heard = self.speech.hear_video(&sound, piece.limit).await;
+            let heard = tokio::select! {
+                heard = self.speech.hear_video(&sound, piece.limit) => heard,
+                () = ended(&self.stop) => return None,
+            };
             let missed = "A piece of a video's sound was not transcribed";
             heard
                 .inspect_err(|error| {
@@ -255,6 +263,7 @@ mod tests {
         let speech = Client::new(folder.join("speech.sock"), "tool", folder, &json!({}));
         Back {
             speech,
+            stop: Stop::default(),
             shown: Arc::default(),
         }
     }
@@ -304,6 +313,26 @@ mod tests {
         // The sandbox could have left anything there.
         assert_eq!(back.hear(piece(&sound, 5)).await, None);
         assert_eq!(back.hear(piece(&link, 3)).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_piece_of_sound_is_not_waited_for_once_the_request_ends() {
+        let folder = tempfile::tempdir().unwrap();
+        let sound = folder.path().join("sound.raw");
+        fs::write(&sound, [0; 8]).unwrap();
+        let _silent = UnixListener::bind(folder.path().join("speech.sock")).unwrap();
+        let back = back(folder.path());
+        let piece = Piece {
+            file: &sound,
+            first: 0,
+            end: 4,
+            limit: 60.0,
+        };
+        let (heard, ()) = tokio::join!(back.hear(piece), async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            back.stop.set();
+        });
+        assert_eq!(heard, None);
     }
 
     #[tokio::test]

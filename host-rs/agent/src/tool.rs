@@ -12,7 +12,10 @@ use std::{
     any::Any,
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, mpsc::Receiver},
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,10 +26,11 @@ use jarvis_program::{log, words::line};
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::{Call, Running, Toolbox, lookups};
-use jarvis_tools_media::Piece;
+use jarvis_tools_media::{Piece, facts::say as say_of_media};
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::{page, wire::Later};
 use serde_json::{Map, Value};
+use tokio::time::sleep;
 
 use crate::limits::Limits;
 
@@ -417,6 +421,18 @@ impl Answer {
     }
 }
 
+/// Why something gave nothing whose request ended.
+pub fn stopped() -> Failed {
+    Failed::new(How::Stopped, say_of_media("watch", "stopped", &[]))
+}
+
+/// Waits until the request is to end.
+pub async fn ended(stop: &Stop) {
+    while !stop.is_set() {
+        sleep(LOOK).await;
+    }
+}
+
 /// Looks at a call for a moment, and gives it back when it still goes on.
 fn look(running: Running, until: Instant) -> Result<Answer, Running> {
     match running.wait(LOOK) {
@@ -470,16 +486,40 @@ impl Desk {
         answers: impl Answers + 'static,
     ) -> Answer {
         let until = Instant::now() + within;
-        wait(self.begin(name, args, setting, session, answers), until)
+        let running = self.begin(name, args, setting, session, answers);
+        wait(running, until)
     }
 
-    /// The same for a call that may go on after its answer. Its `answers` hand that to `first`, and `over`
+    /// The same for a call that changes nothing. Nobody waits for it once the request ends.
+    pub fn look_up(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+    ) -> Result<Answer, Failed> {
+        let (_first, never) = channel();
+        self.look_up_first(
+            name,
+            args,
+            setting,
+            within,
+            session,
+            answers,
+            &never,
+            |_| {},
+        )
+    }
+
+    /// The same for one that may go on after its answer. Its `answers` hand that to `first`, and `over`
     /// is told how the call ended.
     #[expect(
         clippy::too_many_arguments,
-        reason = "those of `ask`, and what comes later"
+        reason = "those of `look_up`, and what comes later"
     )]
-    pub fn ask_first(
+    pub fn look_up_first(
         &self,
         name: &str,
         args: Value,
@@ -489,17 +529,17 @@ impl Desk {
         answers: impl Answers + 'static,
         first: &Receiver<Value>,
         over: impl FnOnce(Answer) + Send + 'static,
-    ) -> Answer {
+    ) -> Result<Answer, Failed> {
         let until = Instant::now() + within;
         let mut running = self.begin(name, args, setting, session, answers);
         loop {
             match look(running, until) {
                 Ok(ended) => {
                     let Ok(said) = first.try_recv() else {
-                        return ended;
+                        return Ok(ended);
                     };
                     over(ended);
-                    return Answer::Said(said);
+                    return Ok(Answer::Said(said));
                 }
                 Err(goes_on) => running = goes_on,
             }
@@ -512,7 +552,10 @@ impl Desk {
                         log::write_to(place);
                         over(wait(running, until));
                     });
-                return Answer::Said(said);
+                return Ok(Answer::Said(said));
+            }
+            if self.stop.is_set() {
+                return Err(stopped());
             }
         }
     }

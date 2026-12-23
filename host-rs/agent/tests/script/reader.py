@@ -2,6 +2,7 @@
 """Stands in for `jarvis-reader`: a browser whose every page has the same few elements.
 
 A page repeats what was typed into it, and one at `/deaf` ends the talk when something is clicked.
+One at `/still` never opens, and one at `/numb` never answers a click.
 """
 
 import json
@@ -10,6 +11,9 @@ import socket
 import threading
 from typing import IO, Any
 from urllib.parse import quote
+
+# What is never answered, and where.
+UNANSWERED = {("open", "still"), ("click", "numb")}
 
 
 def say_whole(lines: IO[bytes], words: dict[str, Any]) -> None:
@@ -53,9 +57,12 @@ def talk(asked: dict[str, Any], ours: socket.socket) -> None:
     say_whole(lines, {"address": "http://127.0.0.1:9/index.html" if path else ""})
     while True:
         said = hear_whole(lines)
+        place = said.get("url") or url or ""
+        if (said["do"], place.rpartition("/")[2]) in UNANSWERED:
+            continue
         match said["do"]:
             case "open":
-                url, typed = said["url"], ""
+                url, typed = place, ""
             case "link" | "href":
                 say_whole(lines, {"address": "https://next.example/r?token=" + "a1b2c3d4" * 6})
                 continue
@@ -67,7 +74,7 @@ def talk(asked: dict[str, Any], ours: socket.socket) -> None:
                 if said["password"] != (said["expect"][0] == "e3"):
                     return
                 typed = said["text"]
-            case "click" if url.endswith("/deaf"):
+            case "click" if place.endswith("/deaf"):
                 ours.shutdown(socket.SHUT_RDWR)
                 return
         say_whole(lines, {"view": url and view(url, typed)})

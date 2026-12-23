@@ -37,7 +37,7 @@ use super::{
     links::{Links, WEB, data_url, kept, page_chars, reason, runtime, text, withheld},
     shown,
 };
-use crate::tool::{Asked, Done, Facts, Failed, GATE, Group, How};
+use crate::tool::{Asked, Done, Facts, Failed, GATE, Group, How, ended, stopped};
 
 const OPENS: &str = "browser_open";
 const PREVIEWS: &str = "browser_preview";
@@ -48,6 +48,8 @@ const TOOLS: [&str; 4] = [OPENS, PREVIEWS, ACTS, SHOWS];
 const LONGER: Duration = Duration::from_secs(15);
 /// How long it may take to begin. No browser starts before it is told what to do.
 const BEGINS: Duration = Duration::from_secs(30);
+/// How long a click or typing may still take once the request ends: what it did is worth to know.
+const LAST: Duration = Duration::from_secs(5);
 /// How long after the browser closed by itself nothing of it is kept here.
 const LATER: Duration = Duration::from_secs(5);
 /// What the lines beside a page's text and its elements take at most.
@@ -210,7 +212,13 @@ impl Browsing {
             anyhow::Ok((Open { talk, lease }, said))
         };
         let tasks = asked.desk.toolbox.tasks();
-        let begun = tasks.block_on(async { timeout(BEGINS, begins).await });
+        let begun = tasks.block_on(async {
+            tokio::select! {
+                begun = timeout(BEGINS, begins) => Some(begun),
+                () = ended(&asked.desk.stop) => None,
+            }
+        });
+        let begun = begun.ok_or_else(|| Trouble::Told(stopped()))?;
         let away = || Trouble::Failed(say("away", &[]));
         let (open, said) = begun.map_err(|_| away())?.map_err(|_| away())?;
         let said = found(said)?;
@@ -227,6 +235,9 @@ impl Browsing {
         mut what: Value,
         acts: bool,
     ) -> Result<(Value, Vec<u8>), Trouble> {
+        if asked.desk.stop.is_set() {
+            return Err(Trouble::Told(stopped()));
+        }
         let left = asked.moment.until.saturating_duration_since(Instant::now());
         what["left"] = left.as_secs_f64().into();
         let open = match (&mut state.preview, &mut state.web) {
@@ -239,12 +250,22 @@ impl Browsing {
                 open.talk.say_whole(&what, &[]).await?;
                 open.talk.whole(|_| Value::Null).await
             };
-            timeout(left + LONGER, answer).await
+            let ends = async {
+                ended(&asked.desk.stop).await;
+                if acts {
+                    sleep(LAST).await;
+                }
+            };
+            tokio::select! {
+                answer = timeout(left + LONGER, answer) => Some(answer),
+                () = ends => None,
+            }
         });
-        if answer.is_err() {
+        if matches!(answer, Some(Err(_))) {
             self.shared.links.reader().leave(&open.lease);
         }
-        if let Ok(Ok((said, data))) = answer {
+        let is_stopped = answer.is_none();
+        if let Some(Ok(Ok((said, data)))) = answer {
             self.rests(asked, state);
             return Ok((found(said)?, data));
         }
@@ -257,6 +278,8 @@ impl Browsing {
         let why = say("slow", &[]);
         Err(if acts {
             Trouble::Uncertain(say("lost", &[("why", &why)]))
+        } else if is_stopped {
+            Trouble::Told(stopped())
         } else {
             Trouble::Failed(why)
         })
@@ -964,6 +987,8 @@ mod tests {
             let around = format!("x{text}y");
             assert_eq!(passwords.left_out(&around), "x[password]y", "{text}");
         }
+        // The longest that a call can hold, of letters with the most ways to write them.
+        passwords.typed(&"\u{1f511}".repeat(200));
         // Of two that begin alike the longer one is meant. A short one stands alone.
         assert_eq!(passwords.left_out("pä/ss"), "[password]");
         assert_eq!(

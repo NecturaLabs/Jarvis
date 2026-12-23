@@ -336,7 +336,7 @@ impl Links {
             Answer::Said(mut said) => links.take(&mut said),
             Answer::NotTaken | Answer::Unknown => links.unsaid(&news),
         };
-        let answer = desk.ask_first(
+        let answer = desk.look_up_first(
             name,
             args,
             setting,
@@ -346,10 +346,8 @@ impl Links {
             &answered,
             over,
         );
-        let Answer::Said(mut said) = answer else {
-            self.unsaid(&given);
-            return Err(Failed::new(How::Failed, down(name)));
-        };
+        let said = answer.and_then(|answer| answer.read(&down(name)));
+        let mut said = said.inspect_err(|_| self.unsaid(&given))?;
         self.take(&mut said);
         if said["ok"] == true {
             let seen = std::mem::take(&mut *lock(&seen));

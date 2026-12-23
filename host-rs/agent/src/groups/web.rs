@@ -76,7 +76,7 @@ impl Web {
         let args = json!(asked.args);
         let answer = asked
             .desk
-            .ask(WEATHER, args, setting, WEATHER_WITHIN, session, Nobody);
+            .look_up(WEATHER, args, setting, WEATHER_WITHIN, session, Nobody)?;
         let said = answer.read(&missing)?;
         let of = |name: &str| said[name].as_str().unwrap_or_default().to_owned();
         if said["ok"] != true {

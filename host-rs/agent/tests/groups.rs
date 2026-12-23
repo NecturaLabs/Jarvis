@@ -5,7 +5,7 @@ mod home;
 use std::{
     collections::BTreeSet,
     fs, io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     os::unix::process::CommandExt as _,
     path::Path,
     process::{Child, Command},
@@ -13,6 +13,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -27,6 +28,7 @@ use jarvis_gate::{Args, Request};
 use jarvis_operations::{Front, Operation};
 use jarvis_services::Mode;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
+use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
 
 struct Tools {
@@ -867,6 +869,70 @@ fn a_click_that_may_have_happened_is_told_as_that() {
     let none = call("browser_act", json!({"element": "e5"})).unwrap_err();
     assert_eq!(none.how, How::Failed);
     assert!(call("browser_open", json!({"url": "https://birds.example/"})).is_ok());
+}
+
+/// A network in which no name is ever found.
+struct Silent;
+
+impl Wire for Silent {
+    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn a_look_up_ends_with_its_request_and_a_click_is_told_as_not_known() {
+    let mut home = Tools::browser();
+    home.desk = Desk {
+        values: home.desk.values.clone(),
+        ..home.home.desk(Arc::new(Silent))
+    };
+    let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+    let numb = json!({"url": "https://birds.example/numb"});
+    home.call_of(&groups, "browser_open", numb, Request::default())
+        .unwrap();
+    let still = json!({"url": "https://birds.example/still"});
+    for (tool, args, how, most) in [
+        ("browser_act", json!({"element": "e5"}), How::Uncertain, 10),
+        ("browser_open", still.clone(), How::Stopped, 2),
+        ("web_read", still, How::Stopped, 2),
+        ("web_search", json!({"query": "tides"}), How::Stopped, 2),
+        ("weather", json!({"place": "Oslo"}), How::Stopped, 2),
+    ] {
+        home.desk.stop = Stop::default();
+        let user = home.desk.stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(500));
+            user.set();
+        });
+        let began = Instant::now();
+        let ended = home.call_of(&groups, tool, args, Request::default());
+        assert_eq!(ended.unwrap_err().how, how, "{tool}");
+        assert!(began.elapsed() < Duration::from_secs(most), "{tool}");
+    }
+    // What was to be done only then is not begun.
+    home.desk.stop = Stop::default();
+    let open = json!({"url": "https://birds.example/"});
+    let open = home.call_of(&groups, "browser_open", open, Request::default());
+    assert!(open.is_ok());
+    let (_, bound, _) = home.told(&groups, json!({"element": "e5"}));
+    home.desk.stop.set();
+    let group = groups.iter().find(|group| group.has("browser_act"));
+    let done = group.unwrap().run(&Asked {
+        tool: home
+            .tools
+            .iter()
+            .find(|one| one.name == "browser_act")
+            .unwrap(),
+        args: &bound.unwrap(),
+        moment: &moment(Request::default()),
+        desk: &home.desk,
+    });
+    assert_eq!(done.unwrap_err().how, How::Stopped);
 }
 
 /// The calls of one request, each of which may be of a message of its own.
