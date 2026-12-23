@@ -7,6 +7,7 @@ stand-ins, too, that keep what they were asked.
 import json
 import logging
 import os
+import signal
 import socket
 import threading
 from collections import Counter
@@ -18,17 +19,15 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from front_program import needs_program
 from front_sides import alike_lines
+from stand_in_web import LISTED, Heard, patches, use
 from test_webchat_front_calls import Pair, model_pair
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
 from jarvis import contract, logfiles
-from jarvis.config import Config, ToolsConfig
-from jarvis.web.page import Page, PageError, PageReader
+from jarvis.config import ToolsConfig
 from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.web.arctic import ArcticShift, Comment, Post, RedditBusyError
-from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
-from jarvis_host.webchat import filterswitch, front, gateway_research
+from jarvis_host.webchat import filterswitch, front_reader
 from jarvis_host.webchat.gateway import COMPLETIONS
 from jarvis_host.webchat.gateway_filter import LookupFilter
 from jarvis_host.webchat.gateway_research import ResearchGateway
@@ -36,9 +35,6 @@ from jarvis_host.webchat.gateway_research import ResearchGateway
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from jarvis_host.web.found import Found
-    from jarvis_host.web.ops import WebOps
-    from jarvis_host.webchat.server import Site
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 pytestmark = [
@@ -47,7 +43,6 @@ pytestmark = [
 ]
 SEARCH, READ = "/gateway/v1/web/search", "/gateway/v1/web/read"
 THREADS, THREAD = "/gateway/v1/reddit/search", "/gateway/v1/reddit/read"
-LISTED = "https://tides.example/today"
 SAID, FAILED = contract.TEXTS["look_up"], contract.TEXTS["web_failure"]
 KEY = "ghp_" + "x7K9mQ2vR4tY8wZ1" * 2 + "Ab3d"
 
@@ -59,7 +54,12 @@ class Web:
     left: list[str] = field(default_factory=list)
     judged: list[dict[str, Any]] = field(default_factory=list)
     says: Callable[[str], str | int] = lambda sent: "violence" if "bad" in sent else "allow"
-    waits: Callable[[], object] = lambda: None  # before a search answers
+    waits: Callable[[], object] = lambda: None  # before what left gets an answer
+
+    def leaves(self, what: str) -> None:
+        """Hear of what left."""
+        self.left.append(what)
+        self.waits()
 
     def judge(self, body: dict[str, Any]) -> tuple[int, bytes] | None:
         """Answer the question of the filters."""
@@ -81,7 +81,7 @@ class Two:
 
     pairs: tuple[Pair, Pair]
     webs: tuple[Web, Web]
-    asked: list[dict[str, object]]  # what the program had the Python server look up
+    reader: dict[str, Any]  # what the program was told to start its reader with
 
     def same(self, path: str, body: object, who: str = "tester", *, handed_on: bool = False) -> str:
         """Ask both, and return the one reply once all of it is the same, and all that left."""
@@ -97,68 +97,8 @@ class Two:
     def one(self, at: int, path: str, body: object, who: str = "tester") -> str:
         """Ask one of the two."""
         side = self.pairs[at].side
-        with _on(self.webs[at]):
-            return side.send(ask(path, body, who)(side)).decode()
-
-
-_now: list[Web] = []
-
-
-@contextmanager
-def _on(web: Web) -> Generator[None]:
-    _now[:] = [web]
-    yield
-
-
-def _find(_self: Searxng, query: str, **_more: object) -> Searched:
-    web = _now[0]
-    web.left.append(query)
-    web.waits()
-    if query == "down":
-        raise SearchUnavailableError("http://127.0.0.1:8888 is down", outside=True)
-    if query == "nothing":
-        return Searched([], [])
-    return Searched([Hit("Tides “today”", LISTED, "High \U0001f30a at noon")], ["Noon"])
-
-
-def _threads(_self: Searxng, query: str, *, limit: int, site: str) -> list[Hit]:
-    _now[0].left.append(f"{query} {limit} {site}")
-    return [Hit("Roasting", "https://www.reddit.com/r/Coffee/comments/abc123/beans/", "Beans")]
-
-
-def _posts(_self: ArcticShift, ids: list[str]) -> dict[str, Post]:
-    _now[0].left.append(f"posts {ids}")
-    if ids == ["busy1"]:
-        raise RedditBusyError(40)
-    return (
-        {"abc123": Post("abc123", "Coffee", "Roasting", 7, 1, "Light")} if "abc123" in ids else {}
-    )
-
-
-def _read(
-    _self: PageReader, url: str, *, refuse: Callable[[str], bool] | None = None, **_more: object
-) -> Page:
-    web = _now[0]
-    web.left.append(url)
-    match url.rpartition("/")[2]:
-        case "onward":
-            for onward in (f"{url}/more", "https://gulls.example/", "https://bad.example/"):
-                assert refuse is not None
-                if refuse(onward):
-                    raise PageError("no", status=403)
-                web.left.append(onward)
-        case "gone":
-            raise PageError("a private address of the owner's network", status=410)
-        case "screen":
-            text = "A required part couldn't load. Disable any ad blockers."
-            return Page(url, "Client Challenge", text)
-        case "long":
-            return Page(url, "Long", "“Herons” wade. \U0001f426 " * 4000)
-        case "broken":
-            return Page(url, "Broken", "One \ud83d two")
-        case "fails":
-            raise RuntimeError
-    return Page(url, "Tides", "High water is at noon.")
+        use(self.webs[at])
+        return side.send(ask(path, body, who)(side)).decode()
 
 
 @pytest.fixture(name="program")
@@ -170,32 +110,33 @@ def _program() -> Generator[ToolProgram]:
 
 @contextmanager
 def _serving(root: Path, program: ToolProgram, denied: frozenset[str]) -> Generator[Two]:
-    webs, asked = (Web(), Web()), list[dict[str, object]]()
+    webs, told = (Web(), Web()), dict[str, Any]()
 
     def research() -> ResearchGateway:
         tools = ToolsConfig(web="python")
         return ResearchGateway(tools=tools, denied=denied, filter=LookupFilter(program))
 
-    look_up = front.HOLDS["look_up"]
+    say = front_reader.told
 
-    def kept(site: Site, question: dict[str, object], held: socket.socket) -> None:
-        asked.append(question)
-        look_up(site, question, held)
+    def kept(research: ResearchGateway) -> dict[str, object]:
+        told.update(say(research))
+        return told
 
     with (
         pytest.MonkeyPatch.context() as patched,
-        model_pair(root / "python", rust=False, research=research()) as python,
-        model_pair(root / "rust", rust=True, research=research()) as rust,
+        Heard(lambda: webs[1]).listening() as command,
     ):
-        patched.setitem(front.HOLDS, "look_up", kept)
-        patched.setattr(Searxng, "find", _find)
-        patched.setattr(Searxng, "search", _threads)
-        patched.setattr(PageReader, "read", _read)
-        patched.setattr(ArcticShift, "posts", _posts)
-        patched.setattr(ArcticShift, "top_comments", lambda *_: [Comment(4, "Good beans")])
-        for pair, web in zip((python, rust), webs, strict=True):
-            pair.strata.judge = web.judge
-        yield Two((python, rust), webs, asked)
+        patched.setattr(front_reader, "COMMAND", command)
+        patched.setattr(front_reader, "told", kept)
+        for kind, name, stand_in in patches():
+            patched.setattr(kind, name, stand_in)
+        with (
+            model_pair(root / "python", rust=False, research=research()) as python,
+            model_pair(root / "rust", rust=True, research=research()) as rust,
+        ):
+            for pair, web in zip((python, rust), webs, strict=True):
+                pair.strata.judge = web.judge
+            yield Two((python, rust), webs, told)
 
 
 @pytest.fixture(name="two")
@@ -212,6 +153,7 @@ def test_each_look_up_gives_the_same(two: Two) -> None:
         (READ, {"url": f"{LISTED}?a=1"}, "High water is at noon."),
         (READ, {"url": "https://tides.example/long", "find": "herons"}, "wade"),
         (READ, {"url": "https://tides.example/gone"}, "HTTP 410"),
+        (READ, {"url": "https://tides.example/empty"}, FAILED["no_text"]),
         (READ, {"url": "https://tides.example/screen"}, '"reason": "challenge"'),
         (THREADS, {"query": "beans", "subreddit": "r/Coffee", "count": 2}, "post_id abc123"),
         (THREAD, {"post_id": "abc123"}, "Good beans"),
@@ -222,8 +164,6 @@ def test_each_look_up_gives_the_same(two: Two) -> None:
         said = two.same(path, body)
         assert said.startswith("HTTP/1.1 200 OK\r\n")
         assert words in said, body
-    assert len(two.asked) == 12
-    assert "private" not in str(two.asked)
 
 
 def test_what_is_no_look_up_is_refused_and_asks_nobody(two: Two) -> None:
@@ -248,7 +188,7 @@ def test_what_is_no_look_up_is_refused_and_asks_nobody(two: Two) -> None:
         assert SAID["invalid"] in said
     assert " 400 " in two.same(SEARCH, {"query": "x" * 17_000}, handed_on=True)
     assert " 401 " in two.same(SEARCH, {"query": "x"}, "nobody", handed_on=True)
-    assert not two.asked
+    assert not two.webs[1].left
     assert not two.webs[1].judged
 
 
@@ -358,7 +298,6 @@ def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(two: T
         (THREADS, f"what is {KEY}"),
     ):
         assert FAILED["lookup"] in two.same(path, {"query": query}), query
-    assert not two.asked
     assert not two.webs[1].left
     # The client has the conversation, and checked what it opens.
     assert '"ok": true' in two.same(READ, {"url": f"https://tides.example/report?sig={KEY}"})
@@ -387,7 +326,7 @@ def test_an_account_that_may_not_ask_hears_the_same(two: Two) -> None:
         usage, profile = pair.side.site.usage_store(), pair.side.kept["tester profile"]
         usage.pause(profile, paused=True, actor="test")
     assert " 403 " in two.same(SEARCH, {"query": "x"}, handed_on=True)
-    assert not two.asked
+    assert not two.webs[1].left
 
 
 def test_whoever_is_paused_while_it_is_judged_sends_nothing(two: Two) -> None:
@@ -403,7 +342,6 @@ def test_whoever_is_paused_while_it_is_judged_sends_nothing(two: Two) -> None:
     assert " 403 " in said
     assert contract.TEXTS["gateway"]["paused"] in said
     assert not web.left
-    assert not two.asked
 
 
 def _many(
@@ -469,41 +407,115 @@ def test_a_look_up_that_is_judged_has_a_place_too(two: Two, at: int) -> None:
     assert all('"ok": true' in one for one in said)
 
 
-def test_both_servers_share_the_eight_places(two: Two) -> None:
+def _children(pid: int) -> list[int]:
+    said = [one.read_text("ascii") for one in Path(f"/proc/{pid}/task").glob("*/children")]
+    return [int(child) for one in said for child in one.split()]
+
+
+def _server() -> int:
+    """Return the Rust program's process."""
+    names = {one: Path(f"/proc/{one}/comm").read_text("utf-8") for one in _children(os.getpid())}
+    (server,) = (pid for pid, name in names.items() if name.strip() == "jarvis-web")
+    return server
+
+
+def _reader() -> int:
+    (reader,) = _children(_server())
+    return reader
+
+
+def _under(pid: int) -> list[int]:
+    """Return the processes that `pid` started, and those that these did."""
+    return [one for child in _children(pid) for one in (child, *_under(child))]
+
+
+def _is_gone(pid: int) -> bool:
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="ascii").split()[2] == "Z"
+    except OSError:
+        return True
+
+
+def test_the_reader_gets_no_key_and_nothing_of_the_accounts(two: Two) -> None:
+    two.one(1, READ, {"url": LISTED})
+    reader = _reader()
+    at = Path(f"/proc/{reader}")
+    environment = dict(
+        one.split("=", 1) for one in (at / "environ").read_text("utf-8").split("\0") if one
+    )
+    assert environment == two.reader["environment"]
+    assert environment.keys() <= {"HOME", "LANG", "PATH", "TZ", "XDG_RUNTIME_DIR"}
+    assert (at / "cmdline").read_text("utf-8").split("\0")[:-1] == list(two.reader["command"])
+    # No open file is one of the server's: the accounts, the keys and the address it serves.
+    opened = {str(one.readlink()) for one in (at / "fd").iterdir()}
+    kinds = ("socket:", "pipe:", "anon_inode:", "/dev/null")
+    assert all(name.startswith(kinds) for name in opened), opened
     side = two.pairs[1].side
-    slots = side.site.research
-    held = [threading.Event() for _ in range(8)]
-    for _ in held:  # as look-ups that the Python server answers itself
-        assert slots.enter()
-    assert SAID["busy"] in two.one(1, SEARCH, {"query": "x"})
-    for _ in held:
-        slots.leave()
-    assert " 200 " in two.one(1, SEARCH, {"query": "x"})
+    listens = f":{side.port:04X} 00000000:0000 0A"
+    row = next(it for it in Path("/proc/net/tcp").read_text("ascii").splitlines() if listens in it)
+    assert f"socket:[{row.split()[9]}]" not in opened
+    said = json.dumps(two.reader)
+    assert "the owner's key" not in said
+    assert str(side.site.root) not in said
+
+
+def test_a_reader_that_dies_fails_its_look_up_and_the_next_starts_it_anew(two: Two) -> None:
+    web, seen = two.webs[1], set[int]()
+    failed = json.dumps({"ok": False, "text": FAILED["lookup"]})
+    for _ in range(5):
+        assert '"ok": true' in two.one(1, READ, {"url": LISTED})
+        reader = _reader()
+        seen.add(reader)
+        everything = [reader, *_under(reader)]
+        assert len(everything) > 2  # the sandbox for pages, too
+        web.waits = lambda reader=reader: os.kill(reader, signal.SIGKILL)
+        assert two.one(1, READ, {"url": LISTED}).endswith(failed)
+        web.waits = lambda: None
+        assert wait_until(lambda everything=everything: all(map(_is_gone, everything)))
+    assert len(seen) == 5
+    web.left.clear()
+    # Five times in a minute is too often: nothing is started, and nothing leaves.
+    assert two.one(1, READ, {"url": LISTED}).endswith(failed)
+    assert not web.left
+    assert not _children(_server())
+
+
+def test_the_reader_ends_with_the_program(two: Two) -> None:
+    two.one(1, READ, {"url": LISTED})
+    everything = [reader := _reader(), *_under(reader)]
+    os.kill(_server(), signal.SIGKILL)
+    assert wait_until(lambda: all(map(_is_gone, everything)), 10)
+
+
+def test_a_client_that_leaves_ends_its_look_up(two: Two) -> None:
+    # A page's site sent it on, and nobody says yet whether it may go there.
+    web, go = two.webs[1], threading.Event()
+    judged = web.says
+
+    def thinks(sent: str) -> str | int:
+        if "gulls" in sent:
+            go.wait(10)
+        return judged(sent)
+
+    web.says = thinks
+    side = two.pairs[1].side
+    use(web)
+    url = "https://tides.example/onward"
+    with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
+        client.sendall(ask(READ, {"url": url})(side).encode())
+        assert wait_until(lambda: len(web.judged) == 2)
+    for _ in range(8):  # its place is free again
+        assert '"ok": true' in two.one(1, READ, {"url": LISTED}, "owner")
+    go.set()
+    assert "https://gulls.example/" not in web.left
 
 
 def _asks_and_leaves(two: Two, body: dict[str, object], seen: Callable[[], bool]) -> None:
     side = two.pairs[1].side
-    _now[:] = [two.webs[1]]
+    use(two.webs[1])
     with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
         client.sendall(ask(SEARCH, body)(side).encode())
         assert wait_until(seen)
-
-
-def test_a_client_that_leaves_ends_its_look_up(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
-    ended, make = threading.Event(), gateway_research.web_ops
-    web = two.webs[1]
-
-    def made(config: Config, *, found: Found, stopped: Callable[[], bool]) -> WebOps:
-        def waits() -> None:
-            if wait_until(stopped):
-                ended.set()
-
-        web.waits = waits
-        return make(config, found=found, stopped=stopped)
-
-    monkeypatch.setattr(gateway_research, "web_ops", made)
-    _asks_and_leaves(two, {"query": "x"}, lambda: bool(web.left))
-    assert ended.wait(5)
 
 
 def test_a_client_that_leaves_while_it_is_judged_sends_nothing(two: Two) -> None:
@@ -523,36 +535,10 @@ def test_a_client_that_leaves_while_it_is_judged_sends_nothing(two: Two) -> None
     assert web.left == ["y"]
 
 
-def test_a_reader_that_fails_says_nothing_of_why(two: Two) -> None:
+def test_a_look_up_that_fails_says_nothing_of_why(two: Two) -> None:
     for _ in range(9):  # and keeps no place
         said = two.one(1, READ, {"url": "https://tides.example/fails"})
         assert said.endswith(json.dumps({"ok": False, "text": FAILED["lookup"]}))
-    assert "One \\ufffd two" in two.one(1, READ, {"url": "https://tides.example/broken"})
-
-
-def test_a_program_that_answers_oddly_opens_no_site(two: Two) -> None:
-    for answer in (b"{}", b'{"why": []}', b'{"why": [null]}', b'{"why": "no"}', b"[]"):
-        web, side = two.webs[1], two.pairs[1].side
-        web.left.clear()
-        _now[:] = [web]
-        ours, theirs = socket.socketpair()
-        question = {
-            "request": "0" * 8,
-            "profile": side.kept["tester profile"],
-            "name": "web_read",
-            "args": {"url": "https://tides.example/onward"},
-            "judged": True,
-        }
-        reads = threading.Thread(target=front.HOLDS["look_up"], args=(side.site, question, theirs))
-        reads.start()
-        with ours:
-            ours.settimeout(5)
-            assert json.loads(ours.recv(4096)) == {"reaches": ["https://gulls.example/"]}
-            ours.sendall(answer + b"\n")
-            assert not ours.recv(4096)
-        reads.join(5)
-        assert not reads.is_alive()
-        assert "https://gulls.example/" not in web.left, answer
 
 
 def test_no_word_of_it_is_logged_and_each_request_is(

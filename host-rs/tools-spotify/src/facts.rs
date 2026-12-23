@@ -33,6 +33,9 @@ pub struct Limits {
     pub silence_s: f64,
     pub token_s: f64,
     pub expiry_margin_s: f64,
+    /// How long a sign-in on this PC waits for the user, and how long for a request to its server.
+    pub sign_in_s: f64,
+    pub sign_in_idle_s: f64,
     pub retry_delay_s: f64,
     pub max_retry_after_s: f64,
     pub default_retry_after_s: f64,

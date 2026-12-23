@@ -17,10 +17,10 @@ from uuid import uuid4
 from jarvis.jsonutil import objs
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import toolprogram
+from jarvis_host.reader.lookups import listed
 from jarvis_host.webchat import filterswitch
 from jarvis_host.webchat.chaterrors import ChatBusyError, ChatDrainingError, ChatStoppedError
-from jarvis_host.webchat.web_state import snapshot_web_state
-from jarvis_host.webchat.webfilter import Judge, known, leaving
+from jarvis_host.webchat.webfilter import Judge, leaving
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
@@ -187,8 +187,3 @@ class LookupFilter:
         """Remember what an allowed search listed."""
         if addresses := listed(found):
             self.recent.lists(asker.computer, addresses)
-
-
-def listed(found: Found) -> frozenset[str]:
-    """Return the addresses and posts that searches listed."""
-    return known(snapshot_web_state(found))

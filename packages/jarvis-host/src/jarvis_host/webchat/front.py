@@ -39,7 +39,7 @@ from jarvis_host.personaprompt import web_personality
 from jarvis_host.webchat import (
     devices,
     filterswitch,
-    front_research,
+    front_reader,
     front_speech,
     maintenance,
     run_control,
@@ -289,7 +289,6 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "hear": front_speech.hear,
     "sample": front_speech.sample,
     "reply": front_speech.reply,
-    "look_up": front_research.look_up,
 }
 
 
@@ -433,6 +432,7 @@ def _accounts(site: Site) -> dict[str, object] | None:
         "research": {
             "denied": sorted(site.research.denied),
             "filters": str(filterswitch.file().absolute()),
+            "reader": front_reader.told(site.research),
         },
         "spotify": _spotify(site.spotify),
         "spotify_in_python": bool(site.spotify and site.spotify.tools.spotify != "rust"),
