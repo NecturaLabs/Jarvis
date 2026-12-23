@@ -770,7 +770,7 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     path = toolprogram.chosen(cfg.tools)
     names = " and ".join(filter(None, (", ".join(which[:-1]), which[-1])))
     what = _say("program_tools", names=names)
-    return _program_check(what, path, toolprogram.problem(path))
+    return _program_check(what, path, toolprogram.problem(path), needed="program_tools_fail")
 
 
 def gate_program_check(cfg: config.Config) -> _Checks:

@@ -113,15 +113,19 @@ def test_both_say_when_nothing_failed(
     del host_namespace
     stub_program("systemctl", script="echo infinity")
     run = engine_run_config(Path.home())
-    engine = keep_file(Path.home() / "jarvis-engine", b"")
-    protocol = contract.doctor()["programs"][engine.name]
-    engine.write_text(f"#!/bin/sh\necho {engine.name} 1.0 protocol {protocol}\n", encoding="utf-8")
-    engine.chmod(0o700)
+    names = ("jarvis-engine", "jarvis-web", "jarvis-tools")
+    engine, web, tools = (keep_file(Path.home() / name, b"") for name in names)
+    for program in (engine, web, tools):
+        protocol = contract.doctor()["programs"][program.name]
+        says = f"#!/bin/sh\necho {program.name} 1.0 protocol {protocol}\n"
+        program.write_text(says, encoding="utf-8")
+        program.chmod(0o700)
     keep_file(
         paths.config_file(),
         f'[strata]\nmode = "backend"\nrun_config = "{run}"\nlearn_experts = false\n'
         f"min_free_ram_mib = 0\nallow_low_ram = true\n"
-        f'[agent]\nengine = "python"\n[webchat]\nserver = "python"\nengine_program = "{engine}"\n',
+        f'[agent]\nengine = "python"\n[webchat]\nprogram = "{web}"\nengine_program = "{engine}"\n'
+        f'[tools]\nprogram = "{tools}"\n',
     )
     keep_file(paths.state_dir() / "strata-backend.env", "STRATA_API_KEY=a-key\n")
     keep_file(services.unit_dir() / services.STRATA_UNIT, b"")
@@ -212,7 +216,7 @@ def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout:
     ("name", "ask", "end"),
     [
         ("jarvis-ctl", lambda _: doctor.own_program_check(), "jarvisctl starts nothing"),
-        ("jarvis-tools", doctor.tools_program_check, "Python does this"),
+        ("jarvis-tools", doctor.tools_program_check, "none of these tools work"),
         ("jarvis-engine", doctor.engine_program_check, "Jarvis answers none of them"),
     ],
 )
@@ -237,7 +241,8 @@ def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(  # ruff
 
     done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
 
-    [line] = [one for one in said_of(done, "is damaged") if one.startswith("FAIL")]
+    failed = [one for one in said_of(done, "is damaged") if one.startswith("FAIL")]
+    [line] = [one for one in failed if end in one]
     assert f": {program} is damaged (its SHA-256 is another), so {end}  -> " in line
     assert line.endswith(f"  -> run bash {shlex.quote(f'{checkout}/install.sh')} --programs")
     monkeypatch.setattr(sys, "prefix", str(checkout / ".venv"))

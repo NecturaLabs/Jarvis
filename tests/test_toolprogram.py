@@ -17,7 +17,7 @@ import httpx
 import pytest
 from scripted_program import VERSION, scripts
 
-from jarvis import contract, logfiles, logline, paths
+from jarvis import config_migrate, contract, logfiles, logline, paths
 from jarvis.config import Config, OwnerConfig, ToolsConfig, WeatherConfig
 from jarvis.operations import (
     OperationError,
@@ -989,28 +989,27 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
 def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
     config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
+    always = "documents, sums and facts about Jarvis"
 
     assert doctor.tools_program_check(config) == (
-        [(True, "the Rust program for web tools", "")],
+        [(True, f"the Rust program for web tools, {always}", "")],
         [],
     )
     both = config.model_copy(update={"tools": config.tools.model_copy(update={"spotify": "rust"})})
     (((_, what, _),), _) = doctor.tools_program_check(both)
-    assert what == "the Rust program for web tools and Spotify"
-    every = both.model_copy(update={"tools": both.tools.model_copy(update={"media": "rust"})})
-    (((_, what, _),), _) = doctor.tools_program_check(every)
-    assert what == "the Rust program for web tools, Spotify and videos"
+    assert what == f"the Rust program for web tools, Spotify, {always}"
+    alone = Config(tools=PYTHON.model_copy(update={"program": str(script.path)}))
+    assert doctor.tools_program_check(alone)[0] == [(True, f"the Rust program for {always}", "")]
     script.path.write_text("not a program", encoding="utf-8")
     ((ok, what, fix),), _ = doctor.tools_program_check(config)
     assert not ok
-    assert "does not run, so Python does this" in what
+    assert "does not run, so none of these tools work" in what
     assert "cargo build" in fix
     script.path.unlink()
-    checks, (note,) = doctor.tools_program_check(config)
-    assert not checks
-    assert "there is no program at" in note
-    alone = Config(tools=PYTHON)
-    assert doctor.tools_program_check(alone) == ([], [])
+    ((ok, what, fix),), notes = doctor.tools_program_check(config)
+    assert (ok, notes) == (False, [])
+    assert "there is no program at" in what
+    assert "cargo build" in fix
 
 
 def test_the_doctor_fails_without_the_program_that_decides_about_calls(program: Make) -> None:
@@ -1079,7 +1078,8 @@ def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:
     named = [key for key, _ in contract.doctor()["tools_of"]]
 
     # `gate` judges the tools and is none; `program` is where the program lies.
-    assert set(named) == ToolsConfig.model_fields.keys() - {"gate", "program"}
+    switches = ToolsConfig.model_fields.keys() - {"gate", "program"}
+    assert set(named) == switches | set(config_migrate.RETIRED["tools"])
 
 
 def test_an_answer_at_the_last_moment_gives_the_program_its_time_again(

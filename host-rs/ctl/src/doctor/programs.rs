@@ -89,7 +89,7 @@ pub(super) fn all(known: &Known) -> Part {
             before => format!("{} and {last}", before.join(", ")),
         };
         let what = say("program_tools", &[("names", &names)]);
-        part.add(said(known, &what, &path, why.clone(), ""));
+        part.add(said(known, &what, &path, why.clone(), "program_tools_fail"));
     }
     if values["tools"]["gate"] == "rust" {
         let what = say("program_gate", &[]);

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis import __version__, contract, paths, profiles
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
-from jarvis_host import services, t3push, toolprogram
+from jarvis_host import services, t3push
 from jarvis_host.pc.rustfiles import boundary_setting
 from jarvis_host.pc.workspace import files_in_use
 
@@ -218,6 +218,8 @@ def about_ops(  # ruff: ignore[too-many-parameters] - as for `AboutOps`
     web: bool = False,
 ) -> AboutOps:
     """Return the two operations for a channel, answered by the program that `tools` names."""
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
     return AboutOps(
         config,
         channel,

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Final
 
 from jarvis import calc, contract
 from jarvis.operations import OperationError
-from jarvis_host import toolprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -44,5 +43,7 @@ def worked_out(program: ToolProgram) -> Callable[[str], str]:
 
 def calculator(tools: ToolsConfig, written: FormatConfig | None = None) -> list[Operation]:
     """Return `calculate`, writing answers as `written` says."""
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
     program = toolprogram.shared(toolprogram.chosen(tools))
     return calc.operations(written, work_out=worked_out(program))

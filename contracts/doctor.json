@@ -172,6 +172,7 @@
     "program_starts": "{what}: {why}, so Jarvis Web does not start",
     "program_needed": "{what}: {why}, so Jarvis answers none of them",
     "program_refuses": "{what}: {why}, so Jarvis makes no tool call",
+    "program_tools_fail": "{what}: {why}, so none of these tools work",
     "program_fix": "run jarvisctl update --apply. To build it yourself, run cargo build --release --locked --manifest-path {manifest} --target-dir {target}",
     "program_fix_place": "{fix} and put the new program at {path}",
     "program_missing": "there is no program at {path}",
