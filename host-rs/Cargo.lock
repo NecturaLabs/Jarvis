@@ -1139,6 +1139,7 @@ name = "jarvis-tools-memory"
 version = "0.1.0"
 dependencies = [
  "jarvis-memory",
+ "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-web",

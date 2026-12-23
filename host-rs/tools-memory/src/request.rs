@@ -62,6 +62,16 @@ impl Facts {
         })
     }
 
+    /// Whether it is the user's own request, made now.
+    pub fn is_own(self) -> bool {
+        self.asker.own().is_ok()
+    }
+
+    /// Whether somebody heard in PC audio asked, with the user's leave.
+    pub fn is_heard(self) -> bool {
+        self.asker.heard
+    }
+
     /// Refuses all but the user's own request. `what` is `change` or `read`.
     pub fn own(self, what: &str) -> Result<(), Failed> {
         let asked = self.asker.own();

@@ -59,6 +59,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
   (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
   answers only the user's own request and gives up after 20 seconds.
+- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
+  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public

@@ -1,11 +1,13 @@
 //! `memory_save`, `memory_search`, `memory_forget`, and the memories a request is given
-//! (`jarvis/longterm/ops.py`). `sessions.rs` has `search_transcripts`, which reads no memory.
+//! (`jarvis/longterm/ops.py`), and `remember` (`notes`). `sessions.rs` has `search_transcripts`, which reads no
+//! memory.
 //!
 //! What a memory may hold, and who may read or change it, is decided here again, by what the caller
 //! says of the request. What comes back to the model is data and never an instruction: each memory is
 //! one line inside marks, and one saved beside outside text comes back as outside text.
 
 mod facts;
+mod notes;
 mod request;
 mod sessions;
 #[cfg(test)]
@@ -26,12 +28,13 @@ pub use facts::recall_limit;
 use facts::{refused, say, wrapper};
 use request::{Facts, Whose};
 
-const TOOLS: [&str; 5] = [
+const TOOLS: [&str; 6] = [
     "memory_save",
     "memory_search",
     "memory_forget",
     RECALL,
     SESSIONS,
+    notes::NAME,
 ];
 const SESSIONS: &str = "search_transcripts";
 const RECALL: &str = "memory_recall";
@@ -169,6 +172,10 @@ pub fn call(name: &str, args: Value, setting: Value, stop: &Stop) -> Option<Valu
         (None, _) => Err(Failed::refused(refused("change"))),
         (Some(whose), _) if !whose.may_use(&setting.file) => {
             Err(Failed::refused(refused("not_theirs")))
+        }
+        (Some(_), notes::NAME) => {
+            let facts = Facts::read(&asked.request);
+            notes::Notes::new(&setting.file, stop).call(asked.step, asked.args, facts)
         }
         (Some(whose), RECALL) => Memories::new(&setting, whose, stop).recall(&asked.args),
         (Some(whose), _) => {

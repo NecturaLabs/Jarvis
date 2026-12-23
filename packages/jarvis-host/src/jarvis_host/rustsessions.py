@@ -11,15 +11,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Final, Literal, override
 
 from jarvis import paths
-from jarvis.operations import (
-    OperationError,
-    OperationRefusedError,
-    OperationStoppedError,
-    Result,
-    current_request,
-)
+from jarvis.operations import Result, current_request
 from jarvis.policy import Origin
 from jarvis.transcript import SEARCH_NAME, TranscriptSearch
+from jarvis_host.rustmemory import asker, raise_failed
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -55,21 +50,12 @@ class RustTranscriptSearch(TranscriptSearch):
     def _call(self, args: dict[str, Any], room: int) -> dict[str, Any] | None:
         """Return the program's answer, None or an empty one when it has none."""
         request = current_request()
-        known = (
-            {}
-            if request is None
-            else {
-                "owner_asked": request.owner_asked,
-                "heard": request.foreign,
-                "scheduled": request.scheduled,
-            }
-        )
         try:
             return self._program.call(
                 SEARCH_NAME,
                 {
                     "args": args,
-                    "request": known,
+                    "request": asker(request),
                     "whose": self.whose,
                     "current": self._current() or NO_SESSION,
                     "room": room,
@@ -87,17 +73,9 @@ class RustTranscriptSearch(TranscriptSearch):
         said = self._call(args, room)
         if not said:
             return super()._run(args, room)
-        if (failed := said.get("failed")) is None:
-            done = said["done"]
-            return Result(
-                done["text"], Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS
-            )
-        if failed["kind"] == "stopped":
-            msg = "the request ended before the search did"
-            raise OperationStoppedError(msg)
-        raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(
-            failed["text"]
-        )
+        raise_failed(said, "the request ended before the search did")
+        done = said["done"]
+        return Result(done["text"], Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS)
 
 
 def transcript_search(tools: ToolsConfig, *, web: bool = False) -> TranscriptSearch:

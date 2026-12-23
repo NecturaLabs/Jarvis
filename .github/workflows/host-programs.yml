@@ -29,6 +29,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -71,6 +72,7 @@ on:
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/notes.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
@@ -105,6 +107,7 @@ on:
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
+      - "tests/*notes*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -132,6 +135,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
@@ -174,6 +178,7 @@ on:
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/notes.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
@@ -203,6 +208,7 @@ on:
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
+      - "tests/*notes*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
       - "tests/session_search_cases.py"
@@ -409,6 +415,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_memory_plugin -m "not local" tests/test_longterm_ops.py
           uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py \
             tests/test_memory_ops_program.py
+
+      - name: The notes, with the program at work and beside Python
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_notes_plugin -m "not local" tests/test_notes.py
+          uv run --no-sync pytest -q tests/test_notes_program.py
 
       - name: The search of earlier sessions, with the program at work
         env:
