@@ -47,7 +47,11 @@ class VoiceDue(VoicePc):
             self._due_failed = False
         now = self._clock()
         for item in taken:
-            self._held = [(held, at) for held, at in self._held if not same_job(held.job, item.job)]
+            self._held = [
+                (held, at)
+                for held, at in self._held
+                if held.job in self._cut_off or not same_job(held.job, item.job)
+            ]
             self._held.append((item, now))
         if not self._held or self._dictating() is True or self._meeting():
             return []
@@ -119,8 +123,13 @@ class VoiceDue(VoicePc):
     def _wanted(self, job: Job) -> bool | None:
         """Note a job taken to run as started, unless it may not run (`JobStore.begin`).
 
-        None when the store cannot say either: it may have been cancelled.
+        None when the store cannot say either: it may have been cancelled. So for a request that
+        a pause cut off, which is only told of.
         """
+        if job in self._cut_off:
+            self._cut_off.remove(job)
+            self._note_run(job, "stopped")
+            return None
         try:
             return self._begin(job)
         except Exception:
@@ -164,7 +173,8 @@ class VoiceDue(VoicePc):
         conversation. One that came too late is not done but audited as missed, and that is said,
         so the owner knows, but not of a repeating reminder, as its next time comes. A job of which
         nobody knows whether it ran is said so, too. One that the end of the service cuts off stays
-        "started", so that the next service tells of it. How late is counted now, as jobs served
+        "started", so that the next service tells of it, and a request that a pause cuts off is told
+        of after the pause. How late is counted now, as jobs served
         before it took time since it was taken at `taken_at`.
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
@@ -200,6 +210,7 @@ class VoiceDue(VoicePc):
             self._audit.record("schedule_due", **fields)
         self._note_run(job, "started")  # kept first: a run Jarvis never finishes says so
         outcome: Outcome = "failed"
+        asked = job.action == "do"
         try:
             if job.action == "remind":
                 self.state = State.SPEAK
@@ -218,4 +229,8 @@ class VoiceDue(VoicePc):
             outcome = self._outcome or ("stopped" if self._cancelled() else "completed")
         finally:
             if outcome != "stopped" or not self._should_stop():
-                self._note_run(job, outcome)
+                if outcome == "stopped" and asked and self._paused():
+                    self._cut_off.append(job)  # it stays "started" until it is told of
+                    self._held.append((due, taken_at))
+                else:
+                    self._note_run(job, outcome)

@@ -5185,6 +5185,45 @@ def test_a_request_that_a_stop_cuts_off_is_told_of_by_the_next_service(
     assert jobs.run() == []
 
 
+@pytest.mark.parametrize("repeat", ["none", "every"])
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_request_that_a_pause_cuts_off_is_told_of_once_after_it(
+    tmp_path: Path, repeat: str, *, ends: bool
+) -> None:
+    jobs = _Jobs(tmp_path / "jobs.json")
+    every = {"every_minutes": 5} if repeat == "every" else {}
+    jobs.store().add(
+        {"text": "stretch", "in_minutes": 5, "action": "do", "repeat": repeat, **every}
+    )
+    jobs.now += 5 * 60
+    paused = threading.Event()
+
+    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
+        if len(jobs_asked) > 1:
+            return "Done."
+        paused.set()
+        hooks.finished("stopped")
+        return ""
+
+    agent = Agent(reply)
+    jobs_asked = agent.calls
+
+    def resume() -> None:
+        if repeat == "every":
+            jobs.now += 5 * 60  # it came again meanwhile
+        paused.clear()
+
+    told = ["This scheduled request may not have been done: stretch"]
+    again = ["Done."] if repeat == "every" else []
+    mic = [SILENCE] if ends else [SILENCE, resume, *[SILENCE] * 3]
+    said = jobs.run(*mic, agent=agent, paused=paused.is_set)
+
+    assert said == ([] if ends else told + again)
+    if ends:
+        assert jobs.run() == told
+    assert jobs.run() == []
+
+
 def test_a_reminder_held_as_the_service_ends_is_said_by_the_next(tmp_path: Path) -> None:
     jobs = _Jobs(tmp_path / "jobs.json")
     jobs.store().add({"text": "stretch", "in_minutes": 5})

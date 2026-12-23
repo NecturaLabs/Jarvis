@@ -217,15 +217,33 @@ def test_a_late_one_off_reminder_is_still_said_but_nothing_else_is() -> None:
 class _Clock:
     def __init__(self) -> None:
         super().__init__()
-        self.now = FRIDAY_10
+        self._now = FRIDAY_10
+        self._passed = 0.0
 
     def __call__(self) -> float:
-        return self.now
+        return self._now
+
+    @property
+    def now(self) -> float:
+        return self._now
+
+    @now.setter
+    def now(self, now: float) -> None:
+        """Let time pass until `now`, or set the clock back to it."""
+        self._passed += max(0.0, now - self._now)
+        self._now = now
+
+    def put(self, by: float) -> None:
+        """Set the clock on or back: no time passes."""
+        self._now += by
+
+    def steady(self) -> float:
+        return self._passed
 
 
 def _store(tmp_path: Path) -> tuple[JobStore, _Clock]:
     clock = _Clock()
-    return JobStore(tmp_path / "state" / "schedule.json", clock), clock
+    return _next_service(tmp_path, clock), clock
 
 
 def test_jobs_are_kept_in_a_private_file_and_numbered(tmp_path: Path) -> None:
@@ -339,7 +357,8 @@ def test_a_damaged_jobs_file_holds_no_jobs(tmp_path: Path) -> None:
 
     assert [job.text for job in store.jobs()] == ["tea"]
     path.write_text("not json", encoding="utf-8")
-    assert store.jobs() == []
+    (notice,) = store.jobs()  # only the reminder that says so
+    assert notice.text.startswith("The saved reminders and scheduled requests were damaged")
 
 
 def test_a_jobs_file_from_a_newer_jarvis_is_never_written_over(tmp_path: Path) -> None:
@@ -897,7 +916,9 @@ def test_a_damaged_jobs_file_is_kept_aside_before_it_is_replaced(tmp_path: Path)
 
     store.add({"text": "tea", "in_minutes": 5})
 
-    assert [job.text for job in store.jobs()] == ["tea"]
+    notice, tea = store.jobs()
+    assert notice.text.startswith("The saved reminders and scheduled requests were damaged")
+    assert tea.text == "tea"
     (aside,) = path.parent.glob("schedule.json.bad-*")  # one copy, named by when it was set aside
     assert aside.read_text(encoding="utf-8") == "not json"
     assert stat.S_IMODE(aside.stat().st_mode) == 0o600
@@ -1130,7 +1151,7 @@ def test_a_job_whose_note_is_gone_is_not_run(tmp_path: Path) -> None:
 
 def _next_service(tmp_path: Path, clock: _Clock) -> JobStore:
     """Return the store as the voice service has it after it was started again."""
-    return JobStore(tmp_path / "state" / "schedule.json", clock)
+    return JobStore(tmp_path / "state" / "schedule.json", clock, clock.steady)
 
 
 @pytest.mark.parametrize("repeat", ["none", "daily"])
@@ -1395,7 +1416,8 @@ def test_a_time_before_a_job_was_set_is_not_told_of_after_a_clock_that_was_behin
     store = _next_service(tmp_path, clock)
     assert store.take_due() == []
 
-    clock.now += 5 * 3600 + 60
+    clock.now += 60
+    clock.put(5 * 3600)
 
     assert store.take_due() == []
 
@@ -1436,6 +1458,8 @@ def test_a_time_that_passes_while_the_job_waits_to_be_told_of_comes_after_a_wron
     clock.now = FRIDAY_10 + 30 * 60 + 5  # dictation holds it
     _next_service(tmp_path, clock).add({"text": "tea", "in_minutes": 60})  # so the file is read
     assert after.take_due() == []
+    clock.now += POLL_S
+    assert not after.may_be_due()
 
     assert after.begin(began.job) is None
     clock.now += POLL_S
@@ -1469,6 +1493,7 @@ _NOT_A_JOB = {"id": 9, "action": "explode", "repeat": "none"}
         ("jobs", _NOT_A_JOB),
         ("jobs", "tea"),
         ("results", {"job": _NOT_A_JOB, "outcome": "due", "at": 1.0}),
+        ("results", None),
     ],
 )
 @pytest.mark.parametrize("by", ["a look", "a write"])
@@ -1479,7 +1504,10 @@ def test_a_damaged_entry_is_kept_in_a_copy_and_logged_once(
     store.add({"text": "tea", "in_minutes": 5})
     path = tmp_path / "state" / "schedule.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data[where].append(entry)
+    if entry is None:
+        data[where] = {"1": "done"}
+    else:
+        data[where].append(entry)
     path.write_text(json.dumps(data), encoding="utf-8")
     damaged = path.read_text(encoding="utf-8")
 
@@ -1499,6 +1527,19 @@ def test_a_damaged_entry_is_kept_in_a_copy_and_logged_once(
     assert store.jobs()[0].text == "tea"
 
 
+def test_a_jobs_file_without_results_is_not_damaged(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["results"]  # as an early version wrote it
+    path.write_text(json.dumps(data), encoding="utf-8")
+    clock.now += 5 * 60
+
+    assert [due.job.text for due in store.take_due()] == ["tea"]
+    assert list(path.parent.glob("*.bad-*")) == []
+
+
 def test_a_damaged_entry_keeps_no_reminder_from_coming_when_no_copy_can_be_made(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1514,37 +1555,183 @@ def test_a_damaged_entry_keeps_no_reminder_from_coming_when_no_copy_can_be_made(
     assert [due.job.text for due in store.take_due()] == ["tea"]
 
 
+_DAMAGED = "The saved reminders and scheduled requests were damaged, so none of them will come."
+
+
 @pytest.mark.parametrize("found_by", ["the service", "the chat"])
-def test_a_jobs_file_that_was_set_aside_is_told_of_once(tmp_path: Path, found_by: str) -> None:
-    said: list[str] = []
-    _, clock = _store(tmp_path)
+@pytest.mark.parametrize(
+    "damaged",
+    ["not json", *(f'{{"version": 1, "jobs": {jobs}}}' for jobs in ("null", "{}", '"tea"'))],
+)
+def test_a_damaged_jobs_file_is_told_of_as_a_reminder(
+    tmp_path: Path, found_by: str, damaged: str
+) -> None:
+    store, clock = _store(tmp_path)
     path = tmp_path / "state" / "schedule.json"
-    store = JobStore(path, clock, tell=said.append)
-    chat = JobStore(path, clock)
+    chat = _next_service(tmp_path, clock)
     chat.add({"text": "tea", "in_minutes": 5})
     assert store.take_due() == []
-    path.write_text("not json", encoding="utf-8")
-
+    path.write_text(damaged, encoding="utf-8")
     if found_by == "the chat":
-        assert chat.jobs() == []
         chat.add({"text": "milk", "in_minutes": 60})
-    for _ in range(3):
-        clock.now += POLL_S
-        assert store.take_due() == []
-    assert JobStore(path, clock, tell=said.append).take_due() == []
+    clock.now += POLL_S
 
-    (words,) = said
-    assert words.startswith("The saved reminders and scheduled requests were damaged, so none")
+    (due,) = store.take_due()
+
+    assert (due.job.action, due.job.repeat, due.late_s) == (
+        "remind",
+        "none",
+        pytest.approx(0, abs=2),
+    )
+    assert due.job.text.startswith(_DAMAGED)
+    (aside,) = path.parent.glob("schedule.json.bad-*")
+    assert aside.read_text(encoding="utf-8") == damaged
+    after = _next_service(tmp_path, clock)  # it stopped while dictation held it
+    assert [left.job for left in after.take_due()] == [due.job]
+    assert after.begin(due.job)
+    after.note(due.job, "completed")
+    clock.now += POLL_S
+    assert after.take_due() == _next_service(tmp_path, clock).take_due() == []
+
+
+def test_a_damaged_jobs_file_is_told_of_once_the_disk_has_room(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    (tmp_path / "state" / "schedule.json").write_text("not json", encoding="utf-8")
+    with monkeypatch.context() as full:
+        full.setattr(StateFile, "write", _disk_full)
+        for _ in range(3):
+            clock.now += POLL_S
+            with pytest.raises(OSError, match="full"):
+                store.take_due()
+    clock.now += POLL_S
+
+    (due,) = store.take_due()
+
+    assert due.job.text.startswith(_DAMAGED)
+
+
+def test_a_jobs_file_that_cannot_be_set_aside_is_not_written_over(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, _ = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    path.write_text('{"version": 1, "jobs": {"1": "tea"}}', encoding="utf-8")
+    monkeypatch.setattr(StateFile, "set_aside", lambda _self: None)
+
+    with pytest.raises(OperationError, match="could not be read"):
+        store.add({"text": "milk", "in_minutes": 5})
+
+    assert "tea" in path.read_text(encoding="utf-8")
+
+
+def test_a_damaged_entry_on_a_full_disk_pushes_out_no_older_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["jobs"].append(_NOT_A_JOB)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    older = path.with_name("schedule.json.bad-20261101T000000Z-000000000")
+    older.write_text("older", encoding="utf-8")
+    with monkeypatch.context() as full:
+        full.setattr(StateFile, "write", _disk_full)
+        for _ in range(6):
+            clock.now += POLL_S
+            with pytest.raises(OSError, match="full"):
+                store.take_due()
+    clock.now += POLL_S
+    assert store.take_due() == []
+
+    assert older.exists()
+    assert len(list(path.parent.glob("schedule.json.bad-*"))) == 2
+
+
+@pytest.mark.parametrize("behind", [9, 20, 3 * 60, 5 * 60, 23 * 60])
+@pytest.mark.parametrize("every", [5, 30, 60])
+@pytest.mark.parametrize("was_ahead", [False, True])
+def test_a_clock_that_was_behind_for_one_look_brings_no_time_back(
+    tmp_path: Path, behind: int, every: int, *, was_ahead: bool
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "repeat": "every", "every_minutes": every})
+    if was_ahead:
+        clock.now += YEAR
+        _look(store)
+        clock.now -= YEAR
+        assert store.take_due() == []
+    given = _days(store, clock, 26)
+    assert len(given) == 26 * 60 // every
+    clock.now += 60
+    clock.put(-behind * 60)
+    assert store.take_due() == []
+
+    clock.now += 1
+    clock.put(behind * 60)
+
+    assert store.take_due() == []
+    assert len(_days(store, clock, 2)) == 2 * 60 // every
+
+
+@pytest.mark.parametrize("why", ["disk full", "not private"])
+def test_a_corrected_time_that_could_not_be_taken_comes_at_the_next_look(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "at": "13:00", "repeat": "daily"})
+    clock.now += YEAR
+    _look(store)
+    clock.now -= YEAR
+    assert store.take_due() == []
+    clock.now = _at(2026, 11, 20, 13, 0)
+    path = tmp_path / "state" / "schedule.json"
+    with monkeypatch.context() as full:
+        if why == "disk full":
+            full.setattr(StateFile, "write", _disk_full)
+            with pytest.raises(OSError, match="full"):
+                store.take_due()
+        else:
+            path.chmod(0o644)
+            assert store.take_due() == []
+            clock.now += POLL_S
+            assert not store.may_be_due()
+            path.chmod(0o600)
+
+    clock.now += POLL_S
+
+    assert _look(store) == ["20 13:00"]
+
+
+def test_a_corrected_time_is_kept_when_another_job_could_not_be_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "at": "13:00", "repeat": "daily"})
+    clock.now += YEAR
+    _look(store)
+    clock.now -= YEAR
+    _next_service(tmp_path, clock).add({"text": "tea", "in_seconds": 1})
+    clock.now += POLL_S
+    with monkeypatch.context() as full:
+        full.setattr(StateFile, "write", _disk_full)
+        with pytest.raises(OSError, match="full"):
+            store.take_due()  # the first look with the clock right
+
+    clock.now = _at(2026, 11, 20, 13, 0) + 5
+
+    assert "20 13:00" in _look(store)
 
 
 def test_no_jobs_file_is_nothing_to_tell_of(tmp_path: Path) -> None:
-    said: list[str] = []
-    _, clock = _store(tmp_path)
-    store = JobStore(tmp_path / "state" / "schedule.json", clock, tell=said.append)
+    store, _ = _store(tmp_path)
 
     assert store.take_due() == []
     assert not (tmp_path / "state" / "schedule.json").exists()
-    assert said == []
 
 
 @pytest.mark.parametrize(
@@ -1619,7 +1806,8 @@ def test_a_clock_that_was_behind_loses_and_repeats_no_job(
     store = _next_service(tmp_path, clock)
     assert store.take_due() == []
 
-    clock.now += behind + 60
+    clock.now += 60
+    clock.put(behind)
 
     assert [(due.job.next, due.late_s) for due in store.take_due()] == (
         [] if done else [(expected, 60)]

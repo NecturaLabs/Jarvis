@@ -106,8 +106,8 @@ A job whose time came is done once, or Jarvis says that it may not have been.
   or for the end of the pause.
 - **Begun and never ended.** Jarvis says once, after the restart, that the reminder may have been missed or that the
   request may not have been done. It is not done again: nobody knows how far it came. A job that the end of the
-  service cuts off is told of in the same way. Until that is said, a repeating job is not given again. Before, only
-  `schedule_list` told of it.
+  service cuts off is told of in the same way, and a request that a pause cuts off as soon as the pause is over. Until
+  that is said, a repeating job is not given again. Before, only `schedule_list` told of it.
 - **The jobs file cannot say.** A held job is not done then, as it may have been cancelled. Jarvis says that it may
   not have been done.
 - **Told of is over.** A job that Jarvis said may not have been done is never done after that. It is noted as stopped,
@@ -116,15 +116,16 @@ A job whose time came is done once, or Jarvis says that it may not have been.
   restart before that forgets it.
 - **A reminder more than six hours late** is told of once, as one that may have been missed. A repeating one is not,
   as its next time comes.
-- **A damaged file.** It is set aside, and Jarvis says once that the reminders are lost, whichever process found it:
-  the new file says so (`lost`) until the voice service has told it. When only an entry is damaged, the others stay,
-  the file is copied before the entry goes, and the log names the copy.
+- **A damaged file.** It is set aside, and the new one starts with a reminder that is due at once and says that the
+  others are lost. So it is said once, whichever process found it, and what holds for a reminder holds for it. A file
+  whose `jobs` is no list is damaged as a whole. When only an entry is damaged, the others stay, the file is copied
+  before the entry goes, and the log names the copy.
 - **Which job, and which time of it.** A job is known by all that the file says of it. Its number alone does not do,
   since a jobs file that was damaged or removed counts from 1 again.
-- **A clock that was ahead.** It may have set the next time of a repeating job too far off. Once the clock is right,
-  the job comes at the first time after now, unless that time was done already. An `every` job is judged so only once
-  it came, as its first time may rightly be far off. The file keeps the later time until the job comes, because the
-  clock of the moment may be the wrong one: that of a PC whose own clock has stopped is behind until the network sets
-  it. Taking a job is always written, also when its next time stays the same, as it does after a clock that was ahead
-  by a day or less. A time found so that passed while the PC slept is told of like any other, up to a day later, if
-  the job came before.
+- **A clock that was wrong.** One that was ahead may have set the next time of a repeating job too far off. So the
+  store also looks for a time that came since its last look. How long ago that was, a clock says that nobody can set
+  and that goes on while the PC sleeps (`CLOCK_BOOTTIME`): the wall clock of then may have been wrong in either way. A
+  look that could not read or write the file does not count. A time that was done or told of does not come again. An
+  `every` job is judged so only once it came, as its first time may rightly be far off. The file keeps the later time
+  until the job comes, because the clock of the moment may be the wrong one. Taking a job is always written, also when
+  its next time stays the same, as it does after a clock that was ahead by a day or less.
