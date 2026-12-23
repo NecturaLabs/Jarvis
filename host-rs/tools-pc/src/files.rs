@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use jarvis_pictures::{PC_PIXELS, PICTURE, prepare_up_to};
 use jarvis_system::{
     file::{Refusal, is_swapped, open_folder, open_regular},
     scope::Stop,
@@ -50,12 +52,18 @@ const PICTURES: [&[u8]; 5] = [
     b"BM",
 ];
 
+/// A larger file is not looked at as a picture.
+const PICTURE_BYTES: usize = PICTURE.at("pc_file_bytes").whole();
+
 /// The file tools for one profile.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Files {
     pub boundary: Boundary,
     /// Characters that one result may hold, without its heading and closing line.
     pub room: i64,
+    /// Whether a picture that is read is shown to the model. Without it, reading one gives nothing.
+    #[serde(default)]
+    pub shows: bool,
     #[serde(skip, default = "limits")]
     pub limits: Limits,
 }
@@ -158,7 +166,7 @@ impl Files {
     }
 
     /// Reads a file's lines from one on, as many as fit. A line longer than a whole result comes in
-    /// pieces. A picture gives nothing: Python shows it to the model.
+    /// pieces. A picture is shown to the model, or gives nothing where that is up to the caller.
     pub fn read(&self, asked: &Read) -> Result<Option<Found>, Failed> {
         self.read_judged(&self.boundary.readable(&asked.path, false)?, asked)
     }
@@ -185,10 +193,22 @@ impl Files {
         let info = file.metadata().map_err(broken)?;
         let most = self.limits.read_bytes;
         let mut data = Vec::new();
-        file.take(most).read_to_end(&mut data).map_err(broken)?;
+        let read = |most: u64, data: &mut Vec<u8>| (&file).take(most).read_to_end(data);
+        read(most, &mut data).map_err(broken)?;
         // Every kind of picture has a zero byte early, and text that begins like one has none.
         if is_picture(path, &data) && has_zero(&data) {
-            return Ok(None);
+            if !self.shows {
+                return Ok(None);
+            }
+            let size = bytes(info.len());
+            if info.len() > PICTURE_BYTES as u64 {
+                let with = [("path", &*shown), ("size", &size)];
+                return Err(Failed::new(say("picture", "too_large", &with)));
+            }
+            let rest = PICTURE_BYTES.saturating_sub(data.len()) as u64;
+            read(rest, &mut data).map_err(broken)?;
+            let when = day(info.mtime());
+            return look(path, &shown, &data, &size, &when).map(Some);
         }
         let whole = data.len() as u64 >= info.len();
         let Some(content) = preview(&data, whole) else {
@@ -388,6 +408,29 @@ impl Files {
 /// A path as it is sent. One that is not text gives nothing: as text it could be another's.
 pub fn sent(path: &Path) -> String {
     path.to_str().unwrap_or_default().to_owned()
+}
+
+/// A picture as the model sees it. What it shows was made by anyone, as a file's text was.
+fn look(path: &Path, shown: &str, data: &[u8], size: &str, when: &str) -> Result<Found, Failed> {
+    let called = say("picture", "name", &[]);
+    let picture = prepare_up_to(data, PC_PIXELS).map_err(|wrong| {
+        let why = wrong.words_of(&called, PC_PIXELS);
+        Failed::new(say("picture", "unread", &[("path", shown), ("why", &why)]))
+    })?;
+    let [width, height] = [picture.width, picture.height].map(|side| side.to_string());
+    let with = [
+        ("name", &*path.file_name().map(text).unwrap_or_default()),
+        ("size", size),
+        ("width", &width),
+        ("height", &height),
+        ("when", when),
+    ];
+    let bytes = STANDARD.encode(&picture.bytes);
+    Ok(Found {
+        text: say("picture", "seen", &with),
+        look: Some((called, format!("data:{};base64,{bytes}", picture.mime))),
+        ..Found::default()
+    })
 }
 
 /// Whether a file is meant as a picture, by its name or by how it begins.

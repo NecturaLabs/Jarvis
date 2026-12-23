@@ -1,5 +1,6 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
+mod files;
 mod own;
 mod spotify;
 mod stats;
@@ -14,6 +15,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     vec![
         Box::new(own::Own),
         Box::new(stats::Stats),
+        Box::new(files::Files::new(values, place)),
         Box::new(spotify::Music::new(values, place, session)),
     ]
 }

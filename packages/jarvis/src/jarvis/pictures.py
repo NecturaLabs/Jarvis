@@ -32,8 +32,9 @@ _SAID: Final[dict[str, str]] = contract.TEXTS["picture"]
 MAX_SIDE: Final[int] = _LIMITS[
     "side"
 ]  # pixels on the longest side: a 1440p screenshot at its own size
-MAX_PIXELS = 40_000_000  # refused before decoding: a small file can claim a huge picture
-MAX_FILE_BYTES = 20 * 1024 * 1024
+# Refused before decoding: a small file can claim a huge picture.
+MAX_PIXELS: Final[int] = _LIMITS["pc_pixels"]
+MAX_FILE_BYTES: Final[int] = _LIMITS["pc_file_bytes"]
 # A picture still larger as PNG is a photo: sent as JPEG.
 MAX_PNG_BYTES: Final[int] = _LIMITS["png_bytes"]
 JPEG_QUALITY: Final[int] = _LIMITS["jpeg_quality"]

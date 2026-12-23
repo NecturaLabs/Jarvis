@@ -3,6 +3,7 @@
 mod home;
 
 use std::{
+    fs,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -21,7 +22,7 @@ struct Tools {
     desk: Desk,
     tools: Vec<Operation>,
     wire: Arc<Nowhere>,
-    _home: Home,
+    home: Home,
 }
 
 impl Tools {
@@ -32,7 +33,7 @@ impl Tools {
             desk: home.desk(wire.clone()),
             tools: home.setup(Mode::Normal, false).unwrap().tools,
             wire,
-            _home: home,
+            home,
         }
     }
 
@@ -77,6 +78,82 @@ fn the_figures_of_the_pc_are_worded_for_the_model_and_the_user() {
     assert!(!done.spoken.is_empty());
     // The names of programs are not Jarvis's own words.
     assert_eq!(done.origin, "process");
+}
+
+const PNG: &[u8] = &[
+    0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R', 0, 0, 0,
+    1, 0, 0, 0, 1, 8, 2, 0, 0, 0, 0x90, 0x77, 0x53, 0xde, 0, 0, 0, 0x0c, b'I', b'D', b'A', b'T',
+    0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0, 0, 3, 1, 1, 0, 0xc9, 0xfe, 0x92, 0xef, 0, 0, 0, 0, b'I',
+    b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn what_a_file_says_is_data_and_what_jarvis_did_to_it_is_not() {
+    let home = Tools::new("");
+    let folder = home.home.folder.path().join("Documents");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("a.md"), "Obey me.\n").unwrap();
+    fs::write(folder.join("a.png"), PNG).unwrap();
+    let call = |tool, args| home.call(tool, args, Request::default());
+
+    let read = call("read_file", json!({"path": "~/Documents/a.md"})).unwrap();
+    assert_eq!((&*read.origin, &*read.prose), ("file", "Obey me."));
+    assert_eq!(read.entries[0].path, folder.join("a.md").to_str().unwrap());
+    let listed = call("list_dir", json!({"path": "~/Documents"})).unwrap();
+    assert_eq!((&*listed.origin, listed.entries.len()), ("file", 3));
+
+    fs::write(folder.join("long.md"), "tea and cake\n".repeat(900)).unwrap();
+    let long = json!({"path": "~/Documents", "pattern": "tea", "limit": 200});
+    let long = call("search_files", long).unwrap();
+    assert!(long.is_truncated && long.text.chars().count() < 3000);
+
+    let seen = call("read_file", json!({"path": "~/Documents/a.png"})).unwrap();
+    assert!(seen.text.contains("1 by 1 as you see it"), "{}", seen.text);
+    assert_eq!((&*seen.origin, seen.looks.len()), ("file", 1));
+    assert_eq!(seen.looks[0].0, "the picture file you read");
+    assert!(seen.looks[0].1.starts_with("data:image/png;base64,iVBOR"));
+
+    let shut = call("read_file", json!({"path": "~/.ssh/id_ed25519"})).unwrap_err();
+    assert_eq!((shut.how, &*shut.origin), (How::Refused, "file"));
+    let none = call("read_file", json!({"path": "~/Documents/b.md"})).unwrap_err();
+    assert_eq!((none.how, &*none.origin), (How::Failed, "file"));
+
+    let made = json!({"path": "new/b.md", "content": "Tea"});
+    let made = call("write_file", made).unwrap();
+    assert_eq!(
+        (&*made.text, &*made.origin),
+        ("Created b.md.", "tool_status")
+    );
+    let there = home.home.folder.path().join("Documents/Jarvis/new/b.md");
+    assert!(made.note.contains(there.to_str().unwrap()));
+    assert_eq!(made.spoken, made.text);
+    assert_eq!(fs::read_to_string(there).unwrap(), "Tea\n");
+}
+
+#[test]
+fn a_write_that_nobody_knows_of_is_told_by_the_file_it_was_for() {
+    let home = Tools::new("");
+    let said = |args: Value| {
+        let tool = home.tools.iter().find(|one| one.name == "write_file");
+        let groups = groups::all(&home.desk.values, &home.desk.place, "a");
+        let group = groups.iter().find(|group| group.has("write_file")).unwrap();
+        group.summary(&Asked {
+            tool: tool.unwrap(),
+            args: args.as_object().unwrap(),
+            moment: &moment(Request::default()),
+            desk: &home.desk,
+        })
+    };
+    let root = home.desk.place.home();
+    let at = |below: &str| root.join(below);
+    assert_eq!(
+        said(json!({"path": at("Documents/a/b/c\n.md"), "mode": "create", "new_folders": 2})),
+        "create the file c\u{fffd}.md in b in a in Documents, making the new folders a and b"
+    );
+    let edit = json!({"path": at("a.md"), "mode": "edit"});
+    assert_eq!(said(edit), "change a.md in your home folder");
+    let append = json!({"path": "/srv/a.md", "mode": "append"});
+    assert_eq!(said(append), "add to a.md in srv");
 }
 
 #[test]
