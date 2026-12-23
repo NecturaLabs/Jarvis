@@ -13,7 +13,7 @@ from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import pytest
@@ -341,3 +341,20 @@ def test_only_a_model_server_on_this_computer_is_asked_about(
     jarvis = app.build(Config(), via="ask", model_off=StrataUnits.turned_off)
 
     assert (jarvis.model.server_off is None) is far
+
+
+@pytest.mark.parametrize("mode", ["coding", "normal"])
+def test_a_request_in_either_mode_can_say_that_the_model_is_off(
+    monkeypatch: pytest.MonkeyPatch, mode: Literal["coding", "normal"]
+) -> None:
+    client = _model([])
+    monkeypatch.setattr(app, "_agent_model", lambda cfg: (cfg, "key", client))
+    monkeypatch.setattr(app, "strata_model", lambda _cfg, _key: client)
+
+    jarvis = app.build(Config(), via="acp", mode=mode, model_off=lambda: True)
+
+    assert jarvis.modes is not None
+    served = jarvis.modes.setup(mode).model
+    assert isinstance(served, StrataModel)
+    assert served.server_off is not None
+    assert served.server_off()

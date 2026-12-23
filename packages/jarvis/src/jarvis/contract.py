@@ -120,6 +120,8 @@ ACP: Final[dict[str, Any]] = _read("acp")
 ERRORS: Final[dict[str, dict[str, int]]] = _read("errors")
 # What an answer is checked for, in words Jarvis uses, the same in Python and in Rust.
 REPLIES: Final[dict[str, Any]] = _read("replies")
+# What is said when the model server gives no answer, and which first words are made less likely.
+MODEL_SERVER: Final[dict[str, dict[str, Any]]] = _read("model_server")
 # What the web tools know and say, the same in Python and in Rust.
 WEB: Final[dict[str, Any]] = _read("web")
 # What the people in a call may have the terminal client do (ADR 0078).
