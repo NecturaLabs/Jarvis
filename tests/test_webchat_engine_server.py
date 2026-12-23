@@ -75,6 +75,9 @@ for step in plan:
             print(json.dumps({"request": run, "type": "alive"}), flush=True)
     elif "mark" in step:
         pathlib.Path(sys.argv[2]).with_name("mark").touch()
+    elif "until" in step:  # a file is there
+        while not pathlib.Path(sys.argv[2]).with_name(step["until"]).exists():
+            time.sleep(0.01)
     else:
         alone = {"following": 0} if step.get("type") == "tool_call" else {}
         print(json.dumps({"request": run, **alone, **step}), flush=True)
@@ -716,11 +719,13 @@ def test_what_waits_together_is_judged_together_and_alone_after_a_no(line: Line)
 
     def refuses(sent: list[str]) -> str:
         if "one" in sent[0]:
+            (line.root / "judged").touch()
             first.wait(2)  # the others come meanwhile
         return "refuse" if any("bad" in text for text in sent) else "allow"
 
     model = ListModel([], refuses=refuses)
     calls = [_asks(name, where=name) for name in ("one", "two", "bad", "four")]
+    calls.insert(1, {"until": "judged"})
     line.ask(*calls, *[{"wait": "tool_result"}] * 4, DONE, model=model)
     ran = _ran(line)
     assert {name for name, result in ran.items() if result["ok"]} == {"one", "two", "four"}

@@ -68,8 +68,8 @@ pub struct Shown {
     pub wake_folder: String,
     pub wake_suffix: String,
     pub said: HashMap<String, String>,
-    /// The tools there are whatever is set or installed, so that one can be switched by its name.
-    pub tools: Vec<String>,
+    /// So many letters of what a tool does fit beside its name.
+    pub tool_characters: usize,
 }
 
 /// What `archive` writes and says.

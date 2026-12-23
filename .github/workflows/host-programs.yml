@@ -639,7 +639,13 @@ jobs:
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
-          uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py >turns.txt 2>&1 &
+          {
+            uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py \
+              tests/test_webchat_turn_random.py
+            # Today's tests of requests, with the turn in Rust in the place of Python's.
+            PYTHONPATH=tests uv run --no-sync pytest -q -p turn_plugin tests/test_webchat_engine.py \
+              tests/test_webchat_engine_server.py tests/test_webchat_both.py
+          } >turns.txt 2>&1 &
           turns=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat_turn_program.py \

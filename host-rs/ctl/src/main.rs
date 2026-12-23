@@ -21,6 +21,7 @@ mod shown;
 mod spotify;
 mod status;
 mod switch;
+mod tools;
 mod wrap;
 
 use std::{
