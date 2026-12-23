@@ -36,6 +36,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
 - `jarvis-tools` can also list, change and close the open windows, take screenshots, find and open your programs,
