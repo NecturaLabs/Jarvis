@@ -39,7 +39,7 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
     `replaced` it: that one is running by then, and these words would be nowhere.
     """
     web_turn = kept.web_turn
-    partial = web_turn.partial.strip()
+    partial = (web_turn.changed or web_turn.partial).strip()
     if not partial and not web_turn.steps.acted() and not replaced:
         return False
     kept.chats.add(

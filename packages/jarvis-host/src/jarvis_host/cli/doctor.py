@@ -76,14 +76,6 @@ def _say(name: str, /, **about: object) -> str:
     return said[name].format(**about)
 
 
-def _printable(text: str) -> str:
-    """Return `text` without what a terminal would act on, or what begins a line of its own.
-
-    The state a server tells, the name of a file or what a program says may hold such characters.
-    """
-    return "".join(letter if letter.isprintable() else "\ufffd" for letter in text)
-
-
 def _workspace_check(cfg: config.Config) -> tuple[bool, str, str]:
     """The doctor's check of Jarvis's workspace: a folder of the owner's alone, or not made yet."""
     folder = workspace_path(cfg.files, Path.home())
@@ -607,7 +599,7 @@ def _remote_fix(cfg: config.Config) -> str:
 def print_checks(checks: Sequence[tuple[bool, str, str]]) -> int:
     """Print the checks and return their failure count."""
     for ok, what, fix in checks:
-        print(cliout.check(_printable(what), _printable(fix), ok=ok))
+        print(cliout.check(cliout.printable(what), cliout.printable(fix), ok=ok))
     return sum(not ok for ok, _, _ in checks)
 
 
@@ -623,11 +615,11 @@ class DoctorReport:
     def of(
         cls, checks: list[tuple[bool, str, str]], notes: list[str], verified: list[str]
     ) -> DoctorReport:
-        """Return the report as it may be shown (`_printable`)."""
+        """Return the report as it may be shown (`cliout.printable`)."""
         return cls(
-            [(ok, _printable(what), _printable(fix)) for ok, what, fix in checks],
-            [_printable(note) for note in notes],
-            [_printable(line) for line in verified],
+            [(ok, cliout.printable(what), cliout.printable(fix)) for ok, what, fix in checks],
+            [cliout.printable(note) for note in notes],
+            [cliout.printable(line) for line in verified],
         )
 
     @property

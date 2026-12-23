@@ -170,7 +170,6 @@ impl Place {
                 home,
             },
             setup: Object::new(),
-            videos: None,
             log_level: "INFO".to_owned(),
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
@@ -205,7 +204,9 @@ impl Place {
             goes_on: false,
             web_state: String::new(),
             sites: json!([]),
+            has_changed_a_site: false,
             is_owner: false,
+            videos: None,
         }
     }
 
@@ -1186,6 +1187,21 @@ async fn a_download_ends_when_it_is_withdrawn_or_the_request_is_stopped() {
         let log = fs::read_to_string(place.folder.path().join("p1/state/jarvis/audit.jsonl"));
         assert!(log.unwrap().contains("\"tool_blocked\""));
     }
+}
+
+#[tokio::test]
+async fn a_download_is_recorded_to_its_end_when_the_engine_is_lost() {
+    let args = json!({"url": TABLE, "path": "table.csv"});
+    let engine = format!("{}sleep 0.2", calls_with("q1", DOWNLOAD, 0, &args));
+    let mut place = Place::with(&engine, &with_downloads(), r#"{"content": ""}"#).await;
+    place.server.wire = Arc::new(Silent);
+    let (end, _) = place
+        .ends(owners(&place, &format!("Save {TABLE}")), None)
+        .await;
+    assert!(!matches!(end, How::Reply(_)), "{end:?}");
+    let log = fs::read_to_string(place.folder.path().join("p1/state/jarvis/audit.jsonl")).unwrap();
+    assert!(log.contains("\"tool_call\""), "{log}");
+    assert!(log.contains("\"tool_blocked\""), "{log}");
 }
 
 #[tokio::test]

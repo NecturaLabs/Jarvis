@@ -325,7 +325,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::words::tests::patterns;
 
     #[test]
     fn a_google_token_counts_only_when_every_part_of_it_is_right() {
@@ -338,7 +337,8 @@ mod tests {
             "sub": "1", "email": (["A", "Gmail.com"].join("@")), "email_verified": true, "name": " A \n B ",
             "picture": "https://pictures.test/a-/x_=-",
         });
-        let read = |claims: &Value| google.user(claims, "me", "n", 10, &patterns());
+        let read =
+            |claims: &Value| google.user(claims, "me", "n", 10, &Patterns::of_contract().unwrap());
         let user = read(&good).unwrap();
         assert_eq!(
             (user.email.as_str(), user.name.as_str()),
@@ -388,7 +388,13 @@ mod tests {
             "id": "4194304", "username": "u", "global_name": "", "email": "a@b.test",
             "verified": true, "discriminator": "0",
         });
-        let read = |user: &Value| discord_user(user, "https://pictures.test", &patterns());
+        let read = |user: &Value| {
+            discord_user(
+                user,
+                "https://pictures.test",
+                &Patterns::of_contract().unwrap(),
+            )
+        };
         let user = read(&good).unwrap();
         assert_eq!(
             (user.principal.as_str(), user.name.as_str()),

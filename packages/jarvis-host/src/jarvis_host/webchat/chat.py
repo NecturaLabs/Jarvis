@@ -26,6 +26,7 @@ from jarvis_host.webchat.chaterrors import (
     ChatStoppedError,
     end_told,
 )
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
 from jarvis_host.webchat.profilefiles import checked
@@ -48,6 +49,7 @@ from jarvis_host.webchat.titles import (
     never_answered,
     provisional_title,
 )
+from jarvis_host.webchat.turn_front import FrontTurn, can_ask
 from jarvis_host.webchat.turn_memory import as_read, holds_outside, stopped_turn
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
@@ -60,7 +62,6 @@ if TYPE_CHECKING:
 
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
-    from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.program_line import ProgramLine
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
@@ -1432,11 +1433,16 @@ class ChatService:
         def model_wait(ahead: int | None) -> None:
             send("model_wait", waiting=ahead is not None, ahead=ahead or 0)
 
+        answers, hosting = sandbox.reply, self.hosting
+        front = ticket.keeper if ticket is not None else None
+        real = isinstance(sandbox, EngineSandbox)
+        if front and can_ask(self.model) and real:  # ty: ignore[redundant-condition-strict] - a test's stand-in answers by itself
+            answers, hosting = FrontTurn(sandbox, front).reply, None  # it changes the sites, too
         workspaces = getattr(sandbox, "workspaces", None)
         with meter_written(workspaces, chats.file.parent.name, self.on_workspace_written):
             profile = chats.file.parent.name
-            web_turn.sites = self.hosting.inventory(profile, web_turn) if self.hosting else []
-            reply = sandbox.reply(
+            web_turn.sites = hosting.inventory(profile, web_turn) if hosting else []
+            reply = answers(
                 chats.file.parent,
                 self.model,
                 history,
@@ -1461,8 +1467,8 @@ class ChatService:
                 resume=resume.checkpoint if resume is not None else None,
                 window=self.model_status().context,
             )
-            if self.hosting and web_turn.site_change:
-                return self.hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
+            if hosting and (web_turn.site_change or web_turn.site_begun):
+                return hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
             return reply
 
 

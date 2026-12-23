@@ -48,6 +48,8 @@ pub fn filters() -> &'static [Filter] {
 #[derive(Debug, Deserialize)]
 pub struct Filter {
     pub name: String,
+    /// What it is about, in a few words.
+    pub about: String,
     refuses: String,
     allows: String,
     /// What the tool answers instead of a result. It gives no rule and no subject.
@@ -57,6 +59,14 @@ pub struct Filter {
     pub has_switch: bool,
     /// The second look says what becomes of whom, and people hurt are a refusal whatever verdict follows.
     hurts_people: bool,
+}
+
+impl Filter {
+    /// Whether it holds by what the owner `chose`. One without a switch always does.
+    pub fn is_on(&self, chosen: &Map<String, Value>) -> bool {
+        let chosen = chosen.get(&self.name);
+        !self.has_switch || chosen.map_or(self.on_at_first, |on| *on != false)
+    }
 }
 
 /// Something about to leave for the web.
@@ -95,13 +105,7 @@ enum Hurt {
 /// The names of the filters that are switched off by what the owner `chose`: a filter's name with whether
 /// it is on.
 pub fn off(chosen: &Map<String, Value>) -> Vec<String> {
-    let is_off = |filter: &&Filter| {
-        let is_on = chosen
-            .get(&filter.name)
-            .map_or(filter.on_at_first, |on| *on != false);
-        filter.has_switch && !is_on
-    };
-    let names = FILTERS.iter().filter(is_off);
+    let names = FILTERS.iter().filter(|filter| !filter.is_on(chosen));
     names.map(|filter| filter.name.clone()).collect()
 }
 

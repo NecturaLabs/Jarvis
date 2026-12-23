@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from jarvis import config, logfiles
+from jarvis import cliout, config, contract, logfiles
 from jarvis.logline import event, ms_since
 from jarvis_host import enginelink, services, stratalog
 from jarvis_host.app import strata_model, switched_off
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from jarvis.config_webchat import WebchatConfig
 
 LOG = logging.getLogger(__name__)
+_SAID: dict[str, str] = contract.jarvisctl()["webchat"]
 MAX_PORT = 65535
 MAX_SLOTS = 8
 MAX_COMMAND_S = 3600  # the longest one command may be allowed to run (the worker checks it too)
@@ -155,8 +156,8 @@ def main() -> None:
         )
         usage = UsageStore(args.state_dir / "usage.sqlite3")
         usage.reset_many(profiles, "all", actor="server command")
-        noun = "account" if len(profiles) == 1 else "accounts"
-        print(f"Usage reset for {len(profiles)} {noun}.")
+        said = _SAID["reset_one" if len(profiles) == 1 else "reset"]
+        print(said.format(count=len(profiles)))
         return
     if args.tier:
         _set_tier(parser, args.state_dir, store, args.tier)
@@ -173,8 +174,8 @@ def main() -> None:
         try:
             update(account, permitted=permitted, owner=args.owner)
         except ValueError:
-            parser.error("Use the primary Google email or numeric Discord ID.")
-        print("Tester approved." if permitted else "Tester access revoked.")
+            parser.error(_SAID["no_account"])
+        print(_SAID["approved" if permitted else "revoked"])
     else:
         _serve(parser, args, store)
 
@@ -184,9 +185,9 @@ def _profiles(parser: argparse.ArgumentParser, store: AuthStore, account: str) -
     try:
         profiles = store.profiles_of(account)
     except ValueError:
-        parser.error("Use the primary Google email or numeric Discord ID.")
+        parser.error(_SAID["no_account"])
     if not profiles:
-        parser.error("No approved account that has signed in matched. Try again after sign-in.")
+        parser.error(_SAID["nobody"])
     return profiles
 
 
@@ -201,7 +202,7 @@ def _set_tier(
     usage = UsageStore(state_dir / "usage.sqlite3", config.load().testers, store.is_owner)
     for profile in profiles:
         usage.set_tier(profile, tier, actor="server command")
-    print(f"Tier {tier} set.")
+    print(_SAID["tier"].format(tier=tier))
 
 
 def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -> None:
@@ -210,16 +211,20 @@ def print_usage(store: AuthStore, usage: UsageStore, now: float | None = None) -
     for person, profiles in store.accounts():
         for profile in profiles:
             used = usage.usage(profile)
-            windows = (("5 h", used.five), ("week", used.week))
+            windows = ((_SAID["five_hours"], used.five), (_SAID["week"], used.week))
             parts = [
                 f"{name} {window.used:,}" + (f"/{window.limit:,}" if window.limit else "")
                 for name, window in windows
             ]
-            label = person["label"] or person["id"]
-            print(f"{label} ({used.tier}{', paused' if used.paused else ''}): {', '.join(parts)}")
+            label = cliout.printable(str(person["label"] or person["id"]))
+            paused = _SAID["paused"] if used.paused else ""
+            said = _SAID["account"]
+            print(said.format(label=label, tier=used.tier, paused=paused, windows=", ".join(parts)))
     cached = usage.cache_share(clock - 86_400)
-    words = "no calls" if cached is None else f"{cached:.0%} of prompt tokens"
-    print(f"Strata cache hits in the last 24 h: {words}.")
+    share = _SAID["cache_none"]
+    if cached is not None:
+        share = _SAID["cache_share"].format(share=f"{cached:.0%}")
+    print(_SAID["cache"].format(share=share))
 
 
 def forget_worker_logs(profiles: Path, keep_days: int) -> None:

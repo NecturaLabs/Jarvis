@@ -40,7 +40,7 @@ use super::{
     heard::{self, Outside, WEB, known_as},
     kept::Kept,
     links::Links,
-    made::{self, Made},
+    made::{self, Made, SITES},
     resumed, texts,
     videos::Watched,
 };
@@ -76,7 +76,6 @@ const LONGEST_ARGUMENT: usize = 1000;
 /// All that is told of a command that worked and printed nothing.
 const SILENT: &str = "exit 0";
 /// The tool that makes a site ready, and what the user reads when nobody can say that it is done.
-const SITES: &str = "site_manage";
 const INCOMPLETE: &str = jarvis_contracts::TEXTS
     .at("site_check")
     .at("incomplete")
@@ -200,6 +199,8 @@ pub struct Reads {
     pub videos: Watched,
     links: Links,
     made: made::Calls,
+    /// A change of a site was begun before a restart: this request makes and tells of none.
+    has_changed_a_site: bool,
     /// What a restart needs to know beside the engine's own state.
     known: Known,
     /// How many calls and checks it asked for, and how many no engine goes beyond.
@@ -259,6 +260,7 @@ impl Reads {
             videos,
             links: Links::new(&asked.web_state),
             made,
+            has_changed_a_site: asked.has_changed_a_site,
             known: Known::of(&checkpoint, steers, began),
             outside,
             calls: 0,
@@ -857,7 +859,7 @@ impl Reads {
         let mut pages = pages.filter_map(Value::as_str);
         let has_pages = pages.any(|path| path.ends_with(".html"));
         let is_built = finish.proof.get("built") == Some(&true.into());
-        let is_staged = self.beside.asked.contains(SITES);
+        let is_staged = !self.has_changed_a_site && self.beside.asked.contains(SITES);
         let has_site = is_staged || has_pages || is_built;
         Ok(Finished {
             replied: Replied {
@@ -868,7 +870,10 @@ impl Reads {
                 stats,
                 site_change: None,
             },
-            site: has_site && is_completed && self.beside.tools.has(SITES),
+            site: has_site
+                && is_completed
+                && !self.has_changed_a_site
+                && self.beside.tools.has(SITES),
             is_staged,
         })
     }
@@ -933,6 +938,10 @@ impl Reads {
         let change = change.filter(|change| !change.is_empty());
         let is_short = |change: &&Object| dumps(&(*change).clone().into()).len() < LONGEST_CHANGE;
         replied.site_change = change.filter(is_short).cloned();
+        let is_lost = self.made.has_lost_a_change() && !self.has_changed_a_site;
+        if is_lost && replied.site_change.is_none() && !replied.text.contains(INCOMPLETE) {
+            replied.text.push_str(&incomplete());
+        }
         let outcomes = self.made.outcomes();
         if !outcomes.is_empty() {
             replied.stats.insert("outcomes".to_owned(), outcomes.into());
