@@ -219,7 +219,8 @@ pub fn reported(failed: &Failed, what: &str) -> Reported {
             Done::not(line(prefix(1), word("reason"), word("step")), "failed")
         }
         How::Failed | How::Refused | How::Nudged => {
-            let prefix = prefix(usize::from(failed.how != How::Refused));
+            // A nudge is a refusal, too. Only the same call may come again.
+            let prefix = prefix(usize::from(failed.how == How::Failed));
             // Words of others are passed on as they came.
             let text = if own {
                 line(prefix, &failed.why, "")

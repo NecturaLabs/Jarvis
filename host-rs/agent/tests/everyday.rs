@@ -17,7 +17,7 @@ use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
     setup::Setup,
-    tool::{Asked, Desk, Done, Facts, Failed, Given, Group, How, Moment, Once},
+    tool::{Asked, Desk, Done, Facts, Failed, Given, Group, How, Moment, Once, reported},
 };
 use jarvis_gate::Request;
 use jarvis_operations::{Channel, Front, Operation};
@@ -175,6 +175,12 @@ fn a_sum_of_numbers_that_nobody_gave_is_refused_once() {
     let how = |of: &str, now: &Moment| chat.call("calculate", sum(of), now).map_err(|no| no.how);
     assert!(how("12345 + 4711 * 8.125 / 100", &now).unwrap().is_ok);
     assert_eq!(how("98765 + 1", &now).unwrap_err(), How::Nudged);
+    let nudged = chat.call("calculate", sum("98763 + 1"), &now).unwrap_err();
+    let told = reported(&nudged, "").done.text;
+    assert!(
+        told.starts_with("Refused: the numbers in that sum"),
+        "{told}"
+    );
     // It was written before the model read of that.
     assert_eq!(how("(98765+1)", &now).unwrap_err(), How::Nudged);
     assert_eq!(how("98765 / 0", &now).unwrap_err(), How::Nudged);
