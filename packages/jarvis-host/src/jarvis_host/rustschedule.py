@@ -246,7 +246,11 @@ class RustScheduleOps(ScheduleOps):
 
     @override
     def cancel(self, args: dict[str, Any]) -> Result:
-        done = self._done("schedule_cancel", args)
+        try:
+            done = self._done("schedule_cancel", args)
+        except UncertainOutcomeError as exc:
+            # The summary of the call holds the job's own words.
+            raise UncertainOutcomeError(str(exc), origin=Origin.MODEL) from exc
         return super().cancel(args) if done is None else done
 
     @override

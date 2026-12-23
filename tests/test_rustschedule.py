@@ -85,8 +85,9 @@ def test_a_change_whose_answer_is_lost_is_not_made_by_python(path: Path, answer:
 
     with pytest.raises(UncertainOutcomeError, match="List the reminders"):
         ops.add({"text": "milk", "in_minutes": 5})
-    with pytest.raises(UncertainOutcomeError):
+    with pytest.raises(UncertainOutcomeError) as lost:
         ops.cancel({"id": "1"})
+    assert lost.value.origin is Origin.MODEL  # what is told of the call holds the job's words
 
     assert JobStore(path).jobs() == [kept]
     assert "tea" in ops.list_jobs({}).text  # what only reads is read again
@@ -301,7 +302,7 @@ def test_the_voice_waits_for_a_busy_file_once_and_then_leaves_it(path: Path) -> 
 
 
 def test_the_setting_chooses_the_side(path: Path) -> None:
-    rust, python = ToolsConfig(schedule="rust"), ToolsConfig()
+    rust, python = ToolsConfig(), ToolsConfig(schedule="python")
 
     def ops(tools: ToolsConfig) -> ScheduleOps:
         return schedule_ops(tools, path, twelve_hour=True, voice_running=lambda: True)
