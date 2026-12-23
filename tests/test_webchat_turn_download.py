@@ -173,6 +173,15 @@ def test_a_refused_download_is_told_over_the_reply(sites: Both) -> None:
     assert told.ended.startswith("**Verification**")
 
 
+def test_a_file_beside_a_site_is_refused_and_not_held_against_the_site(sites: Both) -> None:
+    told = sites.ask(
+        fetches("artifacts/notes/table.csv"), said("Look at the steps."), words=WORDS,
+        scope=allows("CHANGE", site="build"), turn=owner(),
+    )  # fmt: skip
+    assert contract.GATE["web"]["refused"]["artifact"] in told.asked[-1]
+    assert not told.ended.startswith("**Verification**")
+
+
 def test_a_shut_tool_downloads_nothing(sites: Both) -> None:
     settings = f'[boundaries.classes]\n{TOOL} = "deny"\n'
     told = sites.ask(
