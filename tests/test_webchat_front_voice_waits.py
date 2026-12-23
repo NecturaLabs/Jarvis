@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,7 @@ import pytest
 from front_program import needs_program
 from front_sides import get, post, serving
 from gateway_client import Computer
-from h2.events import ResponseReceived, StreamEnded, StreamReset
+from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset
 from h2.settings import SettingCodes
 from test_webchat_front_gateway import streams
 from test_webchat_front_voice import (
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
     from gateway_client import WebSocket
 
     from jarvis_host.audio.wake import WakeWord
+    from jarvis_host.webchat.server import Site
 
 pytestmark = needs_program
 STREAMS = 30
@@ -242,6 +244,18 @@ def _held(pid: int) -> int:
     return int(re.findall(r"^Pss:\s+(\d+) kB", words, re.MULTILINE)[0]) >> 10
 
 
+def _asks_to_speak(pair: Pair, port: int, size: int) -> list[tuple[str, str]]:
+    return [
+        (":method", "POST"),
+        (":scheme", "https"),
+        (":authority", f"127.0.0.1:{port}"),
+        (":path", VOICE),
+        ("authorization", f"Bearer {pair.side.kept['tester computer']}"),
+        ("content-type", "application/json"),
+        ("content-length", str(size)),
+    ]
+
+
 def test_replies_nobody_reads_hold_one_place_and_little_memory(
     tmp_path: Path, pair: Pair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -276,15 +290,7 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
             stream = connection.get_next_available_stream_id()
             connection.send_headers(
                 stream,
-                [
-                    (":method", "POST"),
-                    (":scheme", "https"),
-                    (":authority", f"127.0.0.1:{port}"),
-                    (":path", VOICE),
-                    ("authorization", f"Bearer {pair.side.kept['tester computer']}"),
-                    ("content-type", "application/json"),
-                    ("content-length", str(len(body))),
-                ],
+                _asks_to_speak(pair, port, len(body)),
             )
             connection.send_data(stream, body, end_stream=True)
             client.sendall(connection.data_to_send())
@@ -386,6 +392,43 @@ def test_nobody_waits_long_for_a_python_server_that_is_stopped(tmp_path: Path) -
         finally:
             python.send_signal(signal.SIGCONT)
             python.communicate("")
+
+
+def test_no_more_texts_are_taken_at_once_than_requests(
+    tmp_path: Path, pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection has 32 streams, and a text takes threads until its account has a place."""
+    monkeypatch.setattr(front, "MAX_CONNECTIONS", 3)
+    asked: list[int] = []
+    tells = front.ANSWERS["voice"]
+
+    def voice(site: Site, question: dict[str, object]) -> object:
+        asked.append(1)
+        slow()
+        return tells(site, question)
+
+    monkeypatch.setitem(front.ANSWERS, "voice", voice)
+    body = json.dumps({"text": "Hello."}).encode()
+    with streams(pair.side, tmp_path / "tls") as (connection, client, port):
+        for _ in range(12):
+            stream = connection.get_next_available_stream_id()
+            connection.send_headers(stream, _asks_to_speak(pair, port, len(body)))
+            connection.send_data(stream, body, end_stream=True)
+        client.sendall(connection.data_to_send())
+        statuses, told = Counter[bytes](), b""
+        client.settimeout(5)
+        with contextlib.suppress(TimeoutError):  # or the rest waits, which fails below
+            while told.count(b"The server is busy") < 9:
+                for event in connection.receive_data(client.recv(1 << 20)):
+                    if isinstance(event, ResponseReceived):
+                        statuses[dict(event.headers or ())[b":status"]] += 1
+                    elif isinstance(event, DataReceived):
+                        told += event.data
+        taken = len(asked)
+        slow.let_go.set()
+    assert statuses == {b"503": 9}
+    assert told.count(b"The server is busy. Try again shortly.") == 9
+    assert taken == 3
 
 
 def test_a_reply_arrives_whole_and_its_place_is_free_again(pair: Pair) -> None:

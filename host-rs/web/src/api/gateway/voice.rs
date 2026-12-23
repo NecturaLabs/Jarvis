@@ -160,6 +160,12 @@ impl Api {
         let Some(call) = &wanted.call else {
             return (Err(Halt::HandOn), String::new());
         };
+        // One client can ask for many at once, and each takes threads until the account's place is
+        // looked at.
+        let Ok(_permit) = self.under_way.try_acquire() else {
+            let said = Said::error(StatusCode::SERVICE_UNAVAILABLE, TEXTS.at("busy").words());
+            return (Ok(files::shown_to(call, said)), String::new());
+        };
         let account = match self.still_known(&call.bearer, request).await {
             Ok(Ok(account)) => account,
             Ok(Err((said, account))) => return (Ok(files::shown_to(call, said)), account),
