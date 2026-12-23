@@ -756,26 +756,9 @@ class Watcher:
     def operations(self) -> list[Operation]:
         """Return `watch_video`."""
         return [
-            Operation(
+            Operation.of(
                 "watch_video",
-                "Watch a video (a web address or a video file): its transcript, frames you see, "
-                "and facts. Slow. Up to an hour; start and end (seconds) pick a part.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "source": {"type": "string", "minLength": 1, "maxLength": 4000},
-                        "start": {"type": "integer", "minimum": 0, "maximum": 86_400},
-                        "end": {"type": "integer", "minimum": 1, "maximum": 86_400},
-                        "frames": {"type": "integer", "minimum": 1, "maximum": MAX_FRAMES},
-                    },
-                    "required": ["source"],
-                    "additionalProperties": False,
-                },
                 self.watch,
-                side_effect=False,
-                clamped=frozenset({"frames"}),
-                slow=True,
-                targets=("source",),
                 spoken_summary=lambda args: (
                     "watch " + (urlsplit(str(args.get("source", ""))).hostname or "that video")
                 ),

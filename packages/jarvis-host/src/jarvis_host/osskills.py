@@ -493,30 +493,8 @@ def os_skill_operation(
             return read(key, part, asked)
         return read_part(key, part, asked, Place(max_chars, root, owner))
 
-    return Operation(
+    return Operation.of(
         "os_skill",
-        "Read one part of a file of Omarchy's guides (listed in your instructions).",
-        {
-            "type": "object",
-            "properties": {
-                "file": {"type": "string", "enum": sorted(listed)},
-                "part": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": max_parts(max_chars),
-                    "description": "From 1",
-                },
-                "version": {
-                    "type": "string",
-                    "minLength": VERSION_CHARS,
-                    "maxLength": VERSION_CHARS,
-                    "description": "As the previous part said",
-                },
-            },
-            "required": ["file"],
-            "additionalProperties": False,
-        },
         run,
-        side_effect=False,
-        spoken_summary=lambda args: f"read Omarchy's {args.get('file', '')} guide",
+        {"files": sorted(listed), "parts": max_parts(max_chars)},
     )

@@ -2,11 +2,14 @@
 
 from typing import Any
 
+from jarvis import operationdata
 from jarvis.operations import Operation, Result
 from jarvis.sentences import MAX_SPOKEN_CHARS
 
 MAX_REPLY_CHARS = 4000
-MAX_REPEATS = 100  # how many times one reply may be said; its length is checked as well
+MAX_REPEATS = operationdata.limit(
+    "no_action", "repeat", "maximum"
+)  # how many times one reply may be said; its length is checked as well
 
 
 def no_action_operation(
@@ -50,22 +53,8 @@ def no_action_operation(
                 )
         return Result("Your reply was given to the owner. Nothing else was done.", spoken=reply)
 
-    repeat = "repeat playback" if allow_repeat else "repeat"
-    return Operation(
+    return Operation.of(
         "no_action",
-        "Call this when the request needs no tool "
-        "(a greeting, chat, or a request you can't do), "
-        "with your answer in `reply`, or to answer from what earlier tools returned. Never "
-        "use it when the owner asks you to play, pause, resume, skip, change volume, shuffle, "
-        f"{repeat}, queue or like something, or for the time, the weather or facts you would have "
-        "to look up.",
-        {
-            "type": "object",
-            "properties": properties,
-            "additionalProperties": False,
-        },
         answer,
-        side_effect=False,
-        spoken_summary=lambda _args: "do nothing",
-        contained=True,
+        {"aloud": allow_repeat, "characters": max_reply_chars},
     )

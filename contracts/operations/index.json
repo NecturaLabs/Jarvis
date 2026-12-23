@@ -1,0 +1,19 @@
+{
+  "groups": [
+    "core",
+    "music",
+    "sound",
+    "screen",
+    "apps",
+    "system",
+    "files",
+    "artifacts",
+    "everyday",
+    "web",
+    "browser",
+    "schedule",
+    "guides",
+    "jarvis",
+    "documents"
+  ]
+}

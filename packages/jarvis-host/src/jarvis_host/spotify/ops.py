@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import wording
+from jarvis import operationdata, wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
     Operation,
@@ -66,26 +66,6 @@ _NOT_PLAYING = say("player", "not_playing")
 NO_VOLUME_CONTROL: Final = say("volume", "not_here")
 _VOLUME_DISALLOWED = "VOLUME_CONTROL_DISALLOW"
 _NAMED_IN_REPLY = LIMITS["named"]
-_NO_ARGS: dict[str, Any] = {"type": "object", "properties": {}, "additionalProperties": False}
-MAX_SKIP = 10  # tracks one skip request may move by
-_SKIP_ARGS: dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "count": {"type": "integer", "minimum": 1, "maximum": MAX_SKIP},
-    },
-    "additionalProperties": False,
-}
-_QUERY = {
-    "type": "string",
-    "minLength": 1,
-    "maxLength": 120,
-    "description": "What to search for, as said: only the title when an artist is named",
-}
-_ARTIST = {
-    "type": "string",
-    "maxLength": 120,
-    "description": 'The artist, when the request names one ("the song X by Y": query X, artist Y)',
-}
 # Requests that mean one operation and need no model (matched in full, after `normalise`, which
 # strips politeness, punctuation and the assistant's name; it also strips a trailing "now", so
 # "what's playing right now" arrives as "whats playing right").
@@ -223,7 +203,9 @@ MIN_CONTAINED: Final[int] = LIMITS["contained"]
 _NAME_TIE = LIMITS["name_tie"]  # names this near the best one are as good a match as it
 _EXACT = LIMITS["name_exact"]  # a name said in full is never a tie
 _LEADING_ARTICLE = re.compile(r"^(?:the|my|our)\s+", re.IGNORECASE)
-MAX_SEEK_S = 6 * 3600  # the longest track or episode a position may point into
+MAX_SEEK_S = operationdata.limit(
+    "spotify_seek", "to_s", "maximum"
+)  # the longest track or episode a position may point into
 _MS = 1000
 _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
 _UP_NEXT = LIMITS["up_next"]  # queued songs named by now_playing(more=true)
@@ -1598,89 +1580,22 @@ class SpotifyOps:
         mode = args["mode"]
         return Result(say("player", "repeat", mode=mode), spoken=say("player", f"repeat_{mode}"))
 
-    def _library_tool(self) -> tuple[str, dict[str, Any]]:
-        """Return `spotify_library`'s description and schema: adding to a playlist only if on."""
-        if not self._settings.playlist_changes:
-            return (
-                "Remove the song playing now from the owner's Liked Songs (unlike).",
-                {
-                    "type": "object",
-                    "properties": {"change": {"type": "string", "enum": ["unlike"]}},
-                    "required": ["change"],
-                    "additionalProperties": False,
-                },
-            )
-        return (
-            (
-                "Remove the song playing now from the owner's Liked Songs (unlike), or add it "
-                "to one of their playlists by name (add_to_playlist)."
-            ),
-            {
-                "type": "object",
-                "properties": {
-                    "change": {"type": "string", "enum": ["unlike", "add_to_playlist"]},
-                    "playlist": {"type": "string", "maxLength": 120},
-                },
-                "required": ["change"],
-                "additionalProperties": False,
-            },
-        )
-
     def operations(self) -> list[Operation]:
         """Return every Spotify operation with its schema and default class."""
         return [
-            Operation(
+            Operation.of(
                 "spotify_play",
-                "Play a track, album, artist or playlist on Spotify (query says which), or "
-                "kind=liked for the owner's saved songs (shuffled; no query). kind=artist only "
-                'when the owner named a person or band. A genre, mood or activity ("some rock", '
-                '"something chill", "workout music") is kind=genre, which plays a playlist '
-                "for it: never kind=artist, even when an artist is named like it. Use "
-                'kind=playlist with mine=true when they said "my" playlist. For "the song X by '
-                'Y" set query=X and artist=Y.',
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": _QUERY,
-                        "kind": {
-                            "type": "string",
-                            "enum": ["track", "album", "artist", "playlist", "genre", "liked"],
-                        },
-                        "artist": _ARTIST,
-                        "mine": {
-                            "type": "boolean",
-                            "description": "The owner said it is their own playlist",
-                        },
-                    },
-                    "required": ["kind"],
-                    "additionalProperties": False,
-                },
                 self.play,
                 spoken_summary=_play_question,
                 prepare=self.prepare_play,
             ),
-            Operation(
+            Operation.of(
                 "spotify_pause",
-                "Pause playback.",
-                _NO_ARGS,
                 self.pause,
-                spoken_summary=lambda _a: "pause the music",
                 shortcuts=(_PAUSE,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_resume",
-                "Resume playback, or move it to another Spotify device by its name.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "device": {
-                            "type": "string",
-                            "maxLength": 60,
-                            "description": "The device to play on; leave out for where it is",
-                        }
-                    },
-                    "additionalProperties": False,
-                },
                 self.resume,
                 spoken_summary=lambda a: (
                     f"move the music to {spoken_name(a['device_name'])}"
@@ -1690,73 +1605,36 @@ class SpotifyOps:
                 prepare=self._prepare_resume,
                 shortcuts=(_RESUME,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_seek",
-                "Jump within what is playing: to a second (to_s; 0 restarts it), or forward or "
-                "back by seconds (by_s; negative goes back).",
-                {
-                    "type": "object",
-                    "properties": {
-                        "to_s": {"type": "integer", "minimum": 0, "maximum": MAX_SEEK_S},
-                        "by_s": {"type": "integer", "minimum": -3600, "maximum": 3600},
-                    },
-                    "additionalProperties": False,
-                },
                 self._seek,
-                clamped=frozenset({"by_s", "to_s"}),
                 spoken_summary=_seek_question,
                 prepare=self._prepare_seek,
             ),
-            Operation(
+            Operation.of(
                 "spotify_next",
-                "Skip to the next track, or count tracks ahead.",
-                _SKIP_ARGS,
                 self.next_track,
-                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"skip {a['count']} tracks" if a.get("count", 1) > 1 else "skip this track"
                 ),
                 shortcuts=(_NEXT,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_previous",
-                "Go back to the previous track, or count tracks back.",
-                _SKIP_ARGS,
                 self.previous_track,
-                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"go back {a['count']} tracks" if a.get("count", 1) > 1 else "go back a track"
                 ),
                 shortcuts=(_PREVIOUS,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_set_volume",
-                "Set Spotify's own volume (the music player's, not the PC's: pc_volume) to a "
-                "percentage. Use it whenever the owner names Spotify or the music.",
-                {
-                    "type": "object",
-                    "properties": {"percent": {"type": "integer", "minimum": 0, "maximum": 100}},
-                    "required": ["percent"],
-                    "additionalProperties": False,
-                },
                 self.set_volume,
-                clamped=frozenset({"percent"}),
-                spoken_summary=lambda a: f"set the volume to {a['percent']} percent",
                 shortcuts=(_SET_VOLUME,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_change_volume",
-                "Turn Spotify's own volume (the music player's, not the PC's: pc_volume) up "
-                "(positive) or down (negative) by a number of percentage points. Use it whenever "
-                "the owner names Spotify or the music.",
-                {
-                    "type": "object",
-                    "properties": {"delta": {"type": "integer", "minimum": -100, "maximum": 100}},
-                    "required": ["delta"],
-                    "additionalProperties": False,
-                },
                 self.change_volume,
-                clamped=frozenset({"delta"}),
                 spoken_summary=lambda a: (
                     f"change the volume from {a['current']} to {a['target']} percent"
                     if "target" in a
@@ -1765,63 +1643,25 @@ class SpotifyOps:
                 prepare=self.prepare_volume,
                 shortcuts=(_LOUDER, _QUIETER),
             ),
-            Operation(
+            Operation.of(
                 "spotify_shuffle",
-                "Turn shuffle on or off.",
-                {
-                    "type": "object",
-                    "properties": {"on": {"type": "boolean"}},
-                    "required": ["on"],
-                    "additionalProperties": False,
-                },
                 self.shuffle,
                 spoken_summary=lambda a: f"turn shuffle {'on' if a['on'] else 'off'}",
                 shortcuts=(_SHUFFLE_ON, _SHUFFLE_OFF),
             ),
-            Operation(
+            Operation.of(
                 "spotify_repeat",
-                "Set repeat: off, track (this song) or context (the album or playlist).",
-                {
-                    "type": "object",
-                    "properties": {"mode": {"type": "string", "enum": ["off", "track", "context"]}},
-                    "required": ["mode"],
-                    "additionalProperties": False,
-                },
                 self.repeat,
                 spoken_summary=lambda a: _REPEAT_QUESTIONS[a["mode"]],
             ),
-            Operation(
+            Operation.of(
                 "spotify_queue",
-                "Add songs to the play queue: one song by title, or several different songs "
-                "by an artist in one call (set count, and random_order if asked). "
-                "Never call it more than once for one request.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": _QUERY,
-                        "artist": _ARTIST,
-                        "count": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": self._settings.queue_max,
-                            "description": "How many different songs to queue (default 1)",
-                        },
-                        "random_order": {
-                            "type": "boolean",
-                            "description": "Queue them in random order",
-                        },
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
-                },
                 self.queue,
-                clamped=frozenset({"count"}),
+                {"most": self._settings.queue_max},
                 spoken_summary=_queue_question,
             ),
-            Operation(
+            Operation.of(
                 "spotify_like",
-                "Save the track that is playing now to the owner's library.",
-                _NO_ARGS,
                 self.like,
                 spoken_summary=lambda a: (
                     f"save {spoken_name(a.get('name', 'this track'))} to your library"
@@ -1829,35 +1669,20 @@ class SpotifyOps:
                 prepare=lambda _a: self._playing_song(),
                 shortcuts=(_LIKE,),
             ),
-            Operation(
+            Operation.of(
                 "spotify_library",
-                *self._library_tool(),
                 self._change_library,
+                {"playlists": self._settings.playlist_changes},
                 spoken_summary=_library_question,
                 prepare=self._prepare_library,
             ),
-            Operation(
+            Operation.of(
                 "spotify_playlists",
-                "List the owner's own playlists by name and size. Use it when they ask what "
-                "playlists they have, or when a playlist they named was not found, to pick the one "
-                "they meant.",
-                _NO_ARGS,
                 self.playlists,
-                side_effect=False,
-                spoken_summary=lambda _a: "list your playlists",
             ),
-            Operation(
+            Operation.of(
                 "spotify_now_playing",
-                "Say what is playing; with more, also the device, the volume, shuffle, what is "
-                "queued next and the other devices.",
-                {
-                    "type": "object",
-                    "properties": {"more": {"type": "boolean"}},
-                    "additionalProperties": False,
-                },
                 self.now_playing,
-                side_effect=False,
-                spoken_summary=lambda _a: "check what's playing",
                 shortcuts=(_NOW_PLAYING,),
             ),
         ]

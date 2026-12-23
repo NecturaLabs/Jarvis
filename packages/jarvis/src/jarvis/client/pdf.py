@@ -354,8 +354,6 @@ def operation(root: Path, access: documents.Workspace) -> Operation:
         root,
         access,
         "pdf",
-        "Remove selected fields locally from a text PDF without embedded images. "
-        "Create a new flattened PDF. No original links, metadata or selectable text.",
         convert=redact,
         report=contract.TEXTS["document"]["pdf"],
     )

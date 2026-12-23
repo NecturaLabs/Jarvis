@@ -33,8 +33,8 @@ PRIVATE_USAGE_CEILING = 192
 # removed once it is under the shared ceiling.
 MODULE_LINES = 1500
 MODULE_LINES_ABOVE: dict[str, int] = {
-    "jarvis-host/src/jarvis_host/spotify/ops.py": 1880,
-    "jarvis-host/src/jarvis_host/app.py": 1624,
+    "jarvis-host/src/jarvis_host/spotify/ops.py": 1697,
+    "jarvis-host/src/jarvis_host/app.py": 1518,
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
 

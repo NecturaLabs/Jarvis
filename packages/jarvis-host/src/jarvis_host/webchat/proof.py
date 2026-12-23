@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from jarvis import contract
+from jarvis import contract, operationdata
 from jarvis.artifacts import ARTIFACTS_DIR, MAX_ARTIFACT_BYTES, PAGE_REFUSED, artifact_kind
 from jarvis.files import write_atomic
 from jarvis.operations import (
@@ -34,7 +34,6 @@ from jarvis.posixutil import O_NOFOLLOW, O_NONBLOCK
 from jarvis.transcript import SESSION_ID
 from jarvis_host.notes import BOUND as NOTE_DROPS
 from jarvis_host.web.inspection import EXPECT, Observation
-from jarvis_host.web.outgoing import NO_DETAILS
 from jarvis_host.webchat.edits import (
     DOCUMENTS,
     MAX_COPIES,
@@ -184,101 +183,16 @@ def _signature(op: Operation, args: dict[str, Any]) -> str:
     return digest([op.name, fields])
 
 
-# Web sends the entire catalogue. Keep dispatch and validation identical
-# while describing workspace paths once and avoiding desktop or voice examples.
-_WEB_HELP = {
-    "browser_preview": "Inspect a local static build folder or page. This is an internal preview.",
-    "time_now": (
-        "Time or date for a specified place. Ask if missing. Never search. Call twice for both."
-    ),
-    "weather": ("Weather for the user's specified location. Ask if no place was given."),
-    "web_search": "Search with keywords. Set read to fetch top results. Credit snippets as such.",
-    "web_read": (
-        "Open by URL or result. After a challenge use another source. "
-        + NO_DETAILS.format(person="user")
-    ),
-    "reddit_search": (
-        "Find Reddit discussions. Restrict subreddit only when named. Read via reddit_read."
-    ),
-    "reddit_read": "Read post and top comments by result.",
-    "see_pictures": "Inspect images by ID or URL.",
-    "image_search": "Find image IDs for show_image.",
-    "show_image": "Show a found image to the user. Use see_pictures for your own view.",
-    "browser_open": (
-        "Read scripted pages by URL or current link ref. Returns text and refs. Part starts at 1."
-    ),
-    "browser_screenshot": "Inspect one screen. Private captures stay internal. Part 1 is the top.",
-    "set_owner_details": "Update only the signed-in user's profile details on request.",
-    "calculate": (
-        "Calculate from inputs or prior results. No commas. % means percent. Use mod for remainder."
-    ),
-    "read_skill": (
-        "Read one matching skill. Batch independent reads, then wait for the text before working."
-    ),
-    "set_persona": (
-        "Only when asked, change style or spoken language until reset. Omit unchanged "
-        "settings. Empty resets. Written language follows request."
-    ),
-    "remember": (
-        "Save lasting instructions about how to respond. Copy the user's instruction verbatim. "
-        "Remove by latest note number only on request or replacement. Facts go to "
-        "memory_save."
-    ),
-    "memory_save": (
-        "Save one lasting user-provided fact, even in passing. Never store secrets, passing"
-        " moods or duplicates. Correct via replaces. Use remember for preferences."
-    ),
-    "memory_search": (
-        "Search memory if supplied facts are insufficient or user asks. Omit query for newest."
-    ),
-    "memory_forget": "Permanently delete by number only on request. Correct with memory_save.",
-    "search_transcripts": (
-        "Only on explicit reference to past chats or voice sessions. Never mention them "
-        "unprompted. Use a returned tag for session."
-    ),
-    "todo_write": "Show all tasks for multi-step work. Empty clears.",
-    "think_harder": (
-        "Call alone to reconsider a complex or failed task. Higher effort is slower. Avoid "
-        "for simple requests."
-    ),
-    "no_action": (
-        "Answer directly or from results. Use tools first for actions, music, weather, time"
-        " and facts needing lookup."
-    ),
-    "create_document": (
-        "Create PDF text fields, DOCX table or XLSX Sheet1 (title then A/B pairs) in Files."
-    ),
-    "redact_docx": "Remove matches across simple Word text parts into a new Files copy.",
-    "redact_xlsx": "Remove matches across all sheets including hidden ones into a new Files copy.",
-    "redact_pdf": (
-        "Flatten a text PDF without images. New Files copy loses links, text layer and metadata."
-    ),
-}
-_WEB_ARGS = {
-    "remember": {"note": "Use the exact standing instruction from the user. Do not paraphrase."},
-    "set_persona": {
-        "language": "Speech only on request. es fr hi it ja pt-br zh. Empty for English."
-    },
-}
-_BRIEF_ARGS = {
-    "no_action",
-    "time_now",
-    "image_search",
-    "browser_screenshot",
-    "set_persona",
-    "think_harder",
-}
-
-
 def _web_help(op: Operation) -> Operation:
-    params = op.parameters
+    """Describe a tool as the contract words it for the web, whose catalogue is sent whole."""
+    params, web = op.parameters, operationdata.for_web(op.name)
     if "properties" in params:
         props = {}
         for key, spec in params["properties"].items():
             prop = dict(spec)
-            if hint := _WEB_ARGS.get(op.name, {}).get(key):
+            if hint := web.get("arguments", {}).get(key):
                 prop["description"] = hint
-            elif op.name in _BRIEF_ARGS:
+            elif web.get("brief"):
                 prop.pop("description", None)
             elif "description" in prop:
                 prop["description"] = (
@@ -289,7 +203,7 @@ def _web_help(op: Operation) -> Operation:
             props[key] = prop
         params = {**params, "properties": props}
     description = (
-        _WEB_HELP.get(op.name, op.description)
+        web.get("description", op.description)
         .replace("the owner", "the user")
         .replace("The owner", "The user")
     )

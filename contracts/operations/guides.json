@@ -1,0 +1,25 @@
+{
+  "summary": "Omarchy's own guides to this desktop and its settings.",
+  "operations": {
+    "os_skill": {
+      "description": "Read one part of a file of Omarchy's guides (listed in your instructions).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "file": {"type": "string", "enum": "{files}"},
+          "part": {"type": "integer", "minimum": 1, "maximum": "{parts}", "description": "From 1"},
+          "version": {
+            "type": "string",
+            "minLength": "{skills.limits.omarchy.version}",
+            "maxLength": "{skills.limits.omarchy.version}",
+            "description": "As the previous part said"
+          }
+        },
+        "required": ["file"],
+        "additionalProperties": false
+      },
+      "summary": "read Omarchy's {file} guide",
+      "side_effect": false
+    }
+  }
+}
