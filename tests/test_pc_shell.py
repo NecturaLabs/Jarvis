@@ -790,7 +790,7 @@ def test_a_scope_that_was_left_empty_is_gone_at_once(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(subprocess, "run", answer)
     monkeypatch.setattr(shell, "STOP_WAIT_S", 0.2)
 
-    assert shell._end_scope("jarvis-shell-x")  # the wait for the scope, without systemd
+    assert shell.end_scope("jarvis-shell-x")
 
 
 def test_a_failed_scope_counts_as_gone(monkeypatch: pytest.MonkeyPatch) -> None:

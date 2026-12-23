@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -29,6 +29,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
+from jarvis_host.pc import background
 from jarvis_host.pc.background import Background, Job, Process
 from jarvis_host.pc.coding_shell import (
     FENCE,
@@ -853,22 +854,40 @@ def test_a_stopped_background_command_that_was_not_seen_to_end_is_said_so(home: 
         _start_background(shell, home, lambda: bool(started))
 
 
-def test_a_stop_beside_another_end_answers_once_that_is_over(home: Path) -> None:
+def test_a_stop_beside_another_end_answers_once_that_is_over(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    others: list[threading.Thread] = []
+
+    class EndsMeanwhile(Job):
+        """It ends elsewhere just after the first look of a stop at whether it has ended."""
+
+        why = ""
+
+        @property
+        @override
+        def ended(self) -> str:
+            seen = self.why
+            if others and others[0].ident is None:
+                others[0].start()
+                while not self.why:
+                    time.sleep(0.01)
+            return seen
+
+        @ended.setter
+        @override
+        def ended(self, why: str) -> None:
+            self.why = why
+
+    monkeypatch.setattr(background, "Job", EndsMeanwhile)
+    monkeypatch.setattr(background, "WATCH_S", 60)  # its own watcher looks no more
     shell, _ = _background_shell(home, FakeScopes(listening=set(), takes_s=0.5))
     _start_background(shell, home)
     (job,) = shell.background.running()
-    ends = shell.background._ended  # the watching thread ends it just after `stop` looked at it
-    other = threading.Thread(target=ends, args=(job, "it ended"))
+    other = threading.Thread(target=shell.background.stop, args=(job.id,))
+    others.append(other)
 
-    def ended(one: Job, why: str) -> None:
-        other.start()
-        while not one.ended:
-            time.sleep(0.01)
-        ends(one, why)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(shell.background, "_ended", ended)
-        stopped = shell.background.stop(job.id)
+    stopped = shell.background.stop(job.id)
 
     assert stopped is job
     assert not job.left
