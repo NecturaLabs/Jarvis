@@ -314,16 +314,18 @@ impl Api {
         body: &[u8],
         request: &str,
     ) -> (Answer, String) {
-        let (Some(call), Some((name, look_up)), Some(_)) =
-            (&wanted.call, named(&wanted.path), &self.model)
-        else {
-            return (Err(Halt::HandOn), String::new());
+        let (Some(call), Some((name, look_up))) = (&wanted.call, named(&wanted.path)) else {
+            return (Err(Halt::misplaced()), String::new());
         };
         let caller = match self.admitted(&call.bearer, request).await {
-            Some(Ok((caller, _))) => caller,
-            Some(Err((said, account))) => return (Ok(said), account),
-            None => return (Err(Halt::HandOn), String::new()),
+            Ok(Ok((caller, _))) => caller,
+            Ok(Err((said, account))) => return (Ok(said), account),
+            Err(halt) => return (Err(halt), String::new()),
         };
+        if self.model.is_none() {
+            // A test stands in for the model, in Python.
+            return (Err(Halt::HandOn), caller.computer.profile);
+        }
         let asker = Asker {
             bearer: &call.bearer,
             request,
@@ -376,7 +378,7 @@ impl Api {
         // The judge can take minutes. For whoever was signed out meanwhile nothing leaves.
         match self.still_known(asker.bearer, asker.request).await? {
             Ok(same) if same == asker.account => {}
-            Ok(_) => return Err(Halt::HandOn),
+            Ok(_) => return Err(anyhow::anyhow!("another account").into()),
             Err((said, _)) => return Ok(said),
         }
         let question = reader::Question::LookUp {
@@ -421,7 +423,7 @@ impl Api {
     ) -> Result<Option<(Judge, HashSet<String>)>, Halt> {
         let (api, account) = (Arc::clone(self), asker.account.to_owned());
         let is_owner = spawn_blocking(move || api.access.is_owner(&account)).await;
-        if is_owner.map_err(|_| Halt::HandOn)?? && !for_callers {
+        if is_owner?? && !for_callers {
             return Ok(None);
         }
         let (words, listed) = self.look_ups.recent.of(asker.computer);

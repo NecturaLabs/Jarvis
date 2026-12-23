@@ -7,7 +7,7 @@ use std::{
     io,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use tokio::{net::TcpStream, runtime::Handle, time::timeout};
 
 use super::{
-    AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, Said, files,
+    Answer, Api, Asked, Halt, NOWHERE, SESSION_COOKIE, Said, files,
     places::Kind,
     sign_in::{MOST_FIELDS, is_code, only, redirect},
 };
@@ -223,16 +223,59 @@ fn unanswered(text: &str) -> Value {
     json!({"ok": false, "text": text, "origin": "tool_status"})
 }
 
-/// What the computer is told of `work`, also when it takes too long.
+/// What the people in a call may have done, and what they are told.
+static CALLERS: LazyLock<Value> = LazyLock::new(|| {
+    // The file is part of the program, and tests read it.
+    serde_json::from_str(jarvis_contracts::CALLERS).expect("the list of callers")
+});
+
+fn theirs(what: &str) -> &'static str {
+    CALLERS[what].as_str().unwrap_or_default()
+}
+
+/// Whether the people in a call may have `name` done with `args` (ADR 0078). The client keeps to the
+/// same list, and this holds where its check fails. One that does not say that callers ask acts for the
+/// user who signed it in.
+fn callers_may(name: &str, args: &Value) -> bool {
+    let (Some(rules), Some(args)) = (CALLERS["tools"][name].as_object(), args.as_object()) else {
+        return false;
+    };
+    args.iter().all(|(field, value)| match rules.get(field) {
+        Some(Value::Array(values)) => value.is_string() && values.contains(value),
+        rule => rule == Some(&Value::Bool(true)),
+    })
+}
+
+/// What callers are told. How the user's account, player and queue stand is not theirs to know: what
+/// `is_broken` between here and Spotify is one sentence, and so is all that a request to the queue did.
+fn for_them(name: &str, said: Value, is_broken: bool) -> Value {
+    if is_broken {
+        return unanswered(theirs("failed"));
+    }
+    match CALLERS["done"][name].as_str() {
+        Some(done) if said["ok"] == true => {
+            json!({"ok": true, "text": done, "origin": "tool_status"})
+        }
+        _ => said,
+    }
+}
+
+/// What the computer is told of `work`, also when it takes too long, and whether Spotify or the way to
+/// it failed.
 async fn in_time(
     work: impl Future<Output = anyhow::Result<Value>>,
     reads: bool,
-) -> anyhow::Result<Value> {
+) -> anyhow::Result<(Value, bool)> {
     match timeout(LONGEST_CALL, work).await {
-        Ok(said) => Ok(answer(&said?)),
+        Ok(said) => {
+            let said = said?;
+            let failed = &said["failed"]["kind"];
+            let is_broken = said["answer"].is_null() && *failed != "operation";
+            Ok((answer(&said), is_broken))
+        }
         Err(_) => {
             let name = if reads { "slow" } else { "uncertain" };
-            Ok(unanswered(&say("request", name, &[])))
+            Ok((unanswered(&say("request", name, &[])), true))
         }
     }
 }
@@ -333,13 +376,10 @@ impl Api {
             let said = error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured");
             return Ok(files::shown(asked, said));
         };
-        if asked
-            .body
-            .get("callers")
-            .is_some_and(|callers| callers != false)
-        {
-            return Err(Halt::HandOn); // the Python server knows what people in a call may do
-        }
+        // Anything but a plain false is a request of callers: what is unclear gets the short list.
+        let for_callers = asked.body.get("callers");
+        let for_callers = for_callers.is_some_and(|callers| callers != false);
+        let told = |said: &Value| Ok(files::shown(asked, Said::json(StatusCode::OK, said)));
         let refused = |words: &str| {
             let said = Said::error(StatusCode::BAD_REQUEST, words);
             Ok(files::shown(asked, said))
@@ -347,22 +387,33 @@ impl Api {
         let Some(name) = asked.words("op") else {
             return refused("Invalid request.");
         };
+        let args = asked.body.get("args").filter(|args| is_true(Some(args)));
+        let args = args.cloned().unwrap_or_else(|| json!({}));
+        if for_callers && !callers_may(name, &args) {
+            return told(&unanswered(theirs("refusal")));
+        }
         let file = self.spotify_file(profile);
         let Some(file) = file.ok().filter(|file| tokens::has_login(file)) else {
+            if for_callers {
+                return told(&unanswered(theirs("failed")));
+            }
             let said = error(StatusCode::PRECONDITION_REQUIRED, "unlinked");
             return Ok(files::shown(asked, said));
         };
         let Some(operation) = of_music(name, &music.setting) else {
             return refused(&say("account", "unknown", &[("name", &quoted(name))]));
         };
-        let args = asked.body.get("args").filter(|args| is_true(Some(args)));
-        let mut args = match operation.check(args.unwrap_or(&json!({}))) {
+        let mut args = match operation.check(&args) {
             Ok(args) => args,
             Err(words) => return refused(&words),
         };
         let Some(_place) = self.places.take(profile, Kind::Spotify) else {
-            let said = Said::json(StatusCode::OK, &unanswered(&words("busy")));
-            return Ok(files::shown(asked, said));
+            let busy = unanswered(&words("busy"));
+            return told(&if for_callers {
+                for_them(name, busy, true)
+            } else {
+                busy
+            });
         };
         let account = Account {
             api: self,
@@ -385,9 +436,12 @@ impl Api {
             music.step(&account, &session, login, step).await
         };
         let work = request::within(asked.request, in_time(work, !operation.side_effect));
-        // It may have done something, so nobody else may take it up.
-        let said = Handle::current().block_on(work).after_change()?;
-        Ok(files::shown(asked, Said::json(StatusCode::OK, &said)))
+        let (said, is_broken) = Handle::current().block_on(work)?;
+        told(&if for_callers {
+            for_them(name, said, is_broken)
+        } else {
+            said
+        })
     }
 
     /// The page at Spotify that asks for consent, and the cookie that binds the way back to it.
@@ -571,7 +625,7 @@ impl Api {
     /// Ends the login of whoever uses the page, and what they have running with it.
     pub(super) fn spotify_leave(&self, _: &Asked<'_>, user: &Identity) -> Answer {
         let Some(music) = self.music()? else {
-            return Err(Halt::HandOn);
+            return Ok(Said::error(StatusCode::NOT_FOUND, NOWHERE));
         };
         let profile = &user.profile;
         self.life.stop_profile(profile);
@@ -591,11 +645,53 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn callers_play_music_and_no_more() {
+        for (name, args) in [
+            ("spotify_pause", json!({})),
+            (
+                "spotify_play",
+                json!({"query": "a", "kind": "artist", "mine": true}),
+            ),
+            ("spotify_queue", json!({"query": "a", "count": 2})),
+        ] {
+            assert!(callers_may(name, &args), "{name}");
+        }
+        for (name, args) in [
+            ("spotify_play", json!({"kind": "liked"})),
+            ("spotify_play", json!({"kind": ["artist"]})),
+            ("spotify_play", json!({"kind": null})),
+            ("spotify_resume", json!({"device": "a"})),
+            ("spotify_now_playing", json!({"more": true})),
+            ("spotify_like", json!({})),
+            ("spotify_set_volume", json!({"percent": 90})),
+            ("nothing", json!({})),
+            ("spotify_pause", json!([])),
+            ("spotify_pause", Value::Null),
+        ] {
+            assert!(!callers_may(name, &args), "{name} {args}");
+        }
+    }
+
+    #[test]
+    fn callers_hear_nothing_of_the_account() {
+        let fault = json!({"ok": false, "text": "The account of someone is not Premium."});
+        let said = for_them("spotify_play", fault.clone(), true);
+        assert_eq!(said, unanswered(theirs("failed")));
+        assert!(!theirs("failed").is_empty());
+        let queued = json!({"ok": true, "text": "A song, from a list of someone's."});
+        let said = for_them("spotify_queue", queued.clone(), false);
+        assert_eq!(said["text"], CALLERS["done"]["spotify_queue"]);
+        assert_eq!(for_them("spotify_queue", fault.clone(), false), fault);
+        assert_eq!(for_them("spotify_play", queued.clone(), false), queued);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_call_ends_also_when_spotify_never_does() {
         for (reads, words) in [(true, "in time"), (false, "may not have run")] {
             let begun = tokio::time::Instant::now();
-            let said = in_time(pending(), reads).await.unwrap();
+            let (said, is_broken) = in_time(pending(), reads).await.unwrap();
+            assert!(is_broken);
             assert_eq!(begun.elapsed(), LONGEST_CALL);
             assert_eq!(said["ok"], false);
             assert!(said["text"].as_str().unwrap().contains(words), "{said}");

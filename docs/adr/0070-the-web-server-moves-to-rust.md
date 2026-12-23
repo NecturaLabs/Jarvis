@@ -507,6 +507,30 @@ behind it, over the same socket and with the same messages, for what only that o
 - `tests/test_webchat_serve.py` holds the two starts together: every value that the program knows of a site, and the
   answers, headers, cookies and files of two servers started with the same options.
 
+## Amendment (2026-12-23): no request goes back to Python unanswered
+
+The program used to give a request to the Python server when it could not read it with certainty, when a file of the
+account was missing, old or damaged, and for a site without accounts. It now answers all of these. The Python server
+answers questions (`link::Question`) and does the work of a request. It gets a whole request in three cases: Spotify while
+`spotify = "python"` is set under `[tools]`, and two in which a test stands in for the model or for who signs people in.
+
+- **A request that is not written as RFC 9112 has it is refused.** Python also took one with a folded header, a header
+  without a name, line ends of one byte, a whole address in its first line, or an end before its head was whole. No
+  browser and no client of this repository sends these, and what stands before the server could read them in another way.
+  A head takes 32 KiB at most. A method other than `GET`, `POST` and `OPTIONS` is 501.
+- **JSON is what the standard says.** `NaN`, half a letter and a mark at the start are refused, which Python's parser took, and
+  so is a `Content-Type` that is said twice.
+- **Nothing is answered from a store that cannot be read.** An account's chats then give 500, and any other store ends the
+  connection without an answer, as Python did it. A store that is missing or from an earlier version is made or completed
+  when it is first needed, and again when another file has come in its place. A link in its place is refused.
+- **A site without accounts is served by the program, too.** Everybody who reaches it is let in, so the program refuses to
+  start one that has a page elsewhere, a way to sign in, or a host other than this PC's own names. Requests are held to
+  the same host and origin as on every other site, which keeps other pages in the user's browser out.
+- **An answer that Python cannot give ends the connection.** Before, the request itself went there instead, for the same
+  process to fail at.
+- `tests/test_webchat_front.py` names each malformed request whose answer differs, and
+  `tests/test_webchat_serve.py` compares a site without accounts over the three ways to start it.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

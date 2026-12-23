@@ -121,7 +121,7 @@ def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
     asked = [("", ""), ("tester", ""), ("owner", ""), ("second", ""), ("discord", "")]
     asked += [("", "guest"), ("", "one"), ("owner", "guest"), ("tester", "one")]
     said = {
-        name: alike_on_both(sides, name, step, handed_on=False)
+        name: alike_on_both(sides, name, step)
         for who, viewer in asked
         for name, step in _views(who, viewer)
     }
@@ -155,10 +155,10 @@ def test_a_sign_in_for_a_shared_page_opens_nothing_else(sides: tuple[Side, Side]
         side.kept["taken"] = side.kept["guest viewer"]
     as_session = "__Host-jarvis-chat={taken}; __Host-jarvis-viewer={taken}"
     for path in ("/api/me", "/api/files", "/api/artifacts"):
-        said = alike_on_both(sides, path, get(path, cookies=as_session), handed_on=False)
+        said = alike_on_both(sides, path, get(path, cookies=as_session))
         assert '"subject": null' in said or " 401 " in said
     session = get("/a/{listed id}", cookies="__Host-jarvis-viewer={tester}")
-    assert " 403 " in alike_on_both(sides, "a session as a viewer", session, handed_on=False)
+    assert " 403 " in alike_on_both(sides, "a session as a viewer", session)
 
 
 ODD: list[tuple[str, Step]] = [
@@ -187,9 +187,9 @@ ODD: list[tuple[str, Step]] = [
 
 def test_odd_addresses_are_answered_alike(sides: tuple[Side, Side]) -> None:
     for name, step in ODD:
-        alike_on_both(sides, name, step, handed_on=False)
+        alike_on_both(sides, name, step)
     for path in ("/a/", "/a/x/y", "/a", "/artifact-auth/github/start"):
-        assert " 404 " in alike_on_both(sides, path, get(path), handed_on=True)
+        assert " 404 " in alike_on_both(sides, path, get(path))
 
 
 def _out(query: str = "?artifact={listed id}", *, origin: str = SITE, length: str = "0") -> Step:
@@ -217,18 +217,18 @@ def test_a_viewer_signs_out_alike(sides: tuple[Side, Side]) -> None:
     ):
         for side in sides:
             _signed_in(side)
-        assert " 200 " in alike_on_both(sides, "before", page, handed_on=False)
-        said = alike_on_both(sides, f"out {query}", _out(query), handed_on=False)
+        assert " 200 " in alike_on_both(sides, "before", page)
+        said = alike_on_both(sides, f"out {query}", _out(query))
         assert f"\r\nLocation: {to}\r\n" in said
-        assert " 403 " in alike_on_both(sides, "after", page, handed_on=False)
+        assert " 403 " in alike_on_both(sides, "after", page)
     for side in sides:
         _signed_in(side)
     for origin in ("https://elsewhere.example", "null"):
-        said = alike_on_both(sides, f"from {origin}", _out(origin=origin), handed_on=True)
+        said = alike_on_both(sides, f"from {origin}", _out(origin=origin))
         assert " 403 " in said
-    assert " 200 " in alike_on_both(sides, "still in", page, handed_on=False)
+    assert " 200 " in alike_on_both(sides, "still in", page)
     odd = _out(length="0\r\nTransfer-Encoding: chunked")
-    alike_on_both(sides, "with a body of pieces", odd, handed_on=True)
+    alike_on_both(sides, "with a body of pieces", odd)
 
 
 def test_what_visitors_read_counts_for_the_owner_of_the_file(sides: tuple[Side, Side]) -> None:
@@ -237,19 +237,19 @@ def test_what_visitors_read_counts_for_the_owner_of_the_file(sides: tuple[Side, 
         usage.record_transfer(profile, "download", usage.limits.download_bytes_per_hour - 40)
     for name, status in (("code", "200"), ("words", "429"), ("listed", "403")):
         for path in (f"/a/{{{name} id}}", f"/api/shared/artifact?id={{{name} id}}"):
-            said = alike_on_both(sides, path, get(path), handed_on=False)
+            said = alike_on_both(sides, path, get(path))
             assert said.split()[1] == status, said
             if name == "code":
                 break
     own = get("/api/usage", "owner")
-    alike_on_both(sides, "the owner of the site pays nothing", own, handed_on=False)
+    alike_on_both(sides, "the owner of the site pays nothing", own)
 
 
 def test_a_disk_that_is_not_there_is_said_alike(sides: tuple[Side, Side]) -> None:
     for side in sides:
         lend(side, files_of(side).parent).mounted = False
     for path in ("/a/{words id}", "/api/shared/artifact?id={words id}"):
-        assert " 503 " in alike_on_both(sides, path, get(path), handed_on=False)
+        assert " 503 " in alike_on_both(sides, path, get(path))
 
 
 def test_the_log_does_not_name_what_was_shared(

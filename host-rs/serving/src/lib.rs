@@ -178,10 +178,8 @@ pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
         certificate::own(&folder, told::site_host(options))
             .map_err(|why| Stop::failed("no_certificate", &folder, &why.to_string()))?;
     }
-    if options.has_accounts() {
-        jarvis_accounts::prepare(&options.state)
-            .map_err(|(file, why)| Stop::failed("no_tables", &file, &format!("{why:#}")))?;
-    }
+    jarvis_accounts::prepare(&options.state, options.has_accounts())
+        .map_err(|(file, why)| Stop::failed("no_tables", &file, &format!("{why:#}")))?;
     let protocols = match options.certificate {
         Certificate::None => String::new(),
         _ => said("protocols", &[]),

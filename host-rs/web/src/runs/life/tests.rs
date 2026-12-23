@@ -77,6 +77,7 @@ impl State {
             serde_json::from_value(json!({"email": "", "discord_id": ""})).unwrap();
         let stores = Stores {
             access: Arc::new(Access {
+                is_local: false,
                 db: db("access"),
                 patterns: patterns.try_into().unwrap(),
             }),

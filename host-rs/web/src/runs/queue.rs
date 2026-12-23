@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use super::files;
 use crate::{
     api::is_id,
+    shown::as_kept,
     store::{hex, random},
     words::{split, strip},
 };
@@ -623,8 +624,7 @@ fn save(file: &Path, Account { chats, taken }: &Account) -> std::io::Result<()> 
 /// What an account's file holds, as far as it can be read.
 fn read(file: &Path) -> Vec<Chat> {
     let words = std::fs::read_to_string(file).unwrap_or_default();
-    let kept = serde_json::from_str(&words).or_else(|_| serde_json::from_str(&whole(&words)));
-    let kept: Value = kept.unwrap_or_default();
+    let kept = as_kept(&words);
     let is_known = kept.get("version").and_then(Value::as_u64) == Some(VERSION);
     let found = kept.get("chats").and_then(Value::as_object);
     let mut chats: Vec<Chat> = Vec::new();
@@ -643,38 +643,6 @@ fn read(file: &Path) -> Vec<Chat> {
         }
     }
     chats
-}
-
-/// JSON with a mark in place of each half of a letter that has no other half. Python writes such
-/// halves, and one of them must not cost the messages beside it.
-fn whole(words: &str) -> String {
-    let half = |at: &str| {
-        let digits = at.strip_prefix("\\u")?.get(..4)?;
-        u16::from_str_radix(digits, 16).ok()
-    };
-    let mut whole = String::with_capacity(words.len());
-    let mut rest = words;
-    while let Some(at) = rest.find('\\') {
-        whole.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let is_first = half(rest).is_some_and(|half| (0xd800..0xdc00).contains(&half));
-        let next = rest.get(6..).and_then(half);
-        let is_pair = is_first && next.is_some_and(|half| (0xdc00..0xe000).contains(&half));
-        let is_half = half(rest).is_some_and(|half| (0xd800..0xe000).contains(&half));
-        let length = match half(rest) {
-            Some(_) if is_pair => 12,
-            Some(_) => 6,
-            None => rest.char_indices().nth(2).map_or(rest.len(), |(at, _)| at),
-        };
-        let (escape, after) = rest.split_at(length);
-        whole.push_str(if is_half && !is_pair {
-            "\\ufffd"
-        } else {
-            escape
-        });
-        rest = after;
-    }
-    whole + rest
 }
 
 #[cfg(test)]
@@ -801,7 +769,7 @@ mod tests {
         );
         assert_eq!(words(&queues, CHAT).len(), 1);
         for end in ["\\", "\\u", "\\ud83", "\\ud83d", "a\\\""] {
-            whole(end); // no end of it breaks anything
+            as_kept(end); // no end of it breaks anything
         }
     }
 

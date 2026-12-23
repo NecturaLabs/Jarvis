@@ -227,6 +227,7 @@ impl Does {
         let access = Access {
             db: Db::new(access_file.clone(), ACCESS_WAIT),
             patterns: Patterns::of_contract().map_err(&broken)?,
+            is_local: false,
         };
         // Made only once the account that is named is known.
         let usage = || {

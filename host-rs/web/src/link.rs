@@ -1,9 +1,9 @@
 //! The private socket to the Python server, a pair neither end has a name for.
 //!
 //! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
-//! sockets to serve. This program says it is ready, then sends a packet with one socket and an ID for
-//! each request the Python server is to answer, or a question with a number. The answer is that
-//! number, a space and JSON. Some questions come with a socket instead (`Link::hold`, `follow`, `talk`),
+//! sockets to serve. This program says it is ready, then sends questions with a number. The answer is
+//! that number, a space and JSON. A packet with one socket and an ID is a whole request, which only
+//! `api::Halt::HandOn` still gives away. Some questions come with a socket instead (`Link::hold`, `follow`, `talk`),
 //! and so does each that the Python server asks (`runs::asked`).
 //! When either end goes, the other reads the end of the socket.
 
@@ -51,7 +51,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 21;
+pub const PROTOCOL: u32 = 22;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -78,13 +78,15 @@ pub struct Hello {
     pub tls: Option<Certificate>,
     /// The least severe lines to log, as Python logs.
     pub log_level: String,
-    /// Without it the Python server answers everything about accounts.
+    /// Always told. `Door` takes it.
     pub accounts: Option<Accounts>,
 }
 
 /// Where the accounts are kept and how they sign in.
 #[derive(Deserialize)]
 pub struct Accounts {
+    /// Nobody signs in, and only this PC reaches the site (`--local`).
+    pub local: bool,
     /// The folder with one of its own for each account.
     pub profiles: PathBuf,
     pub access: PathBuf,

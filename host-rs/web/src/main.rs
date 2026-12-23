@@ -1,11 +1,11 @@
 //! `jarvis-web`: the front door of Jarvis Web.
 //!
 //! The Python server starts this program with a private socket as its standard input, and over it
-//! gives it the address to serve and what to know (`link`). A request this program does not answer
-//! itself goes back to the Python server on a socket of its own.
+//! gives it the address to serve and what to know (`link`). This program answers every request. What
+//! only the Python server knows or does it asks for (`link::Question`).
 //!
 //! `jarvis-web serve` is the other way round (`start`): this program reads what the site needs, and
-//! starts the Python server for what is left.
+//! starts the Python server for those questions.
 
 mod api;
 mod door;
@@ -116,11 +116,8 @@ pub async fn hold(
         _ => None,
     };
     let requests = door.requests_of_accounts();
-    let mut cut = None;
-    if let Some(life) = &requests {
-        // Before anyone may send: what waits longest goes on first.
-        cut = Some((Arc::clone(life), life.reserve().await));
-    }
+    // Before anyone may send: what waits longest goes on first.
+    let cut = requests.reserve().await;
     match listening {
         Some(listening) => {
             let mut out = std::io::stdout();
@@ -134,17 +131,12 @@ pub async fn hold(
         None => tokio::spawn(plain::accept(listener, connections, Arc::clone(&door))),
     };
     let udp = quic.map(|endpoint| tokio::spawn(tls::accept_quic(endpoint, Arc::clone(&door))));
-    if let Some((life, cut)) = cut {
-        tokio::spawn(life.resume(cut));
-    }
+    tokio::spawn(Arc::clone(&requests).resume(cut));
     let ends = async {
         stop.await;
         let began = Instant::now();
         // What the requests need of the Python server still comes meanwhile.
-        let cut = match &requests {
-            Some(life) => life.drain().await,
-            None => 0,
-        };
+        let cut = requests.drain().await;
         Event::new(Level::Info, "program.stopped", "The web server stopped")
             .count("cut_runs", cut as u64)
             .took(began.elapsed())
@@ -155,9 +147,7 @@ pub async fn hold(
     tokio::select! {
         () = ends => {}
         () = link.listen(|asked| {
-            if let Some(life) = &requests {
-                tokio::spawn(Arc::clone(life).tell(asked));
-            }
+            tokio::spawn(Arc::clone(&requests).tell(asked));
         }) => {}
     }
     tcp.abort();

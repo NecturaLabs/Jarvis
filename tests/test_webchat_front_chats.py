@@ -152,10 +152,8 @@ def _alike_on_both(
     name: str,
     step: Step,
     *,
-    handed_on: bool,
     names: list[dict[str, str]] | None = None,
 ) -> str:
-    before = len(sides[1].handed_on)
     replies: list[str] = []
     for side, given in zip(sides, names or ({}, {}), strict=True):
         sent = side.send(step(side))
@@ -174,17 +172,16 @@ def _alike_on_both(
     python, rust = replies
     assert rust == python, name
     assert python.startswith("HTTP/1.1 "), name
-    assert (len(sides[1].handed_on) > before) == handed_on, name
+    assert not sides[1].handed_on, name
     return python
 
 
 CHAT, IMAGE = "/api/chat?chat=", "/api/reply-image?id="
 RENAME, EFFORT = "/api/chats/rename", "/api/chats/effort"
 DELETE, MANY = "/api/chats/delete", "/api/chats/delete-many"
-HANDED_ON = "handed on: "
 STEPS: list[tuple[str, Step]] = [
     ("the list", get("/api/chats", "tester")),
-    (HANDED_ON + "no chats yet", get("/api/chats", "owner")),
+    ("no chats yet", get("/api/chats", "owner")),
     ("no chats", get("/api/chats", "owner")),
     ("the list of a stranger", get("/api/chats")),
     ("the list before the terms", get("/api/chats", "second")),
@@ -213,8 +210,8 @@ STEPS: list[tuple[str, Step]] = [
     ),
     ("a chat of another", get(CHAT + LONG, "second")),
     ("a chat that is being named", get(CHAT + BARE, "tester")),
-    (HANDED_ON + "a damaged chat", get(CHAT + DAMAGED, "tester")),
-    (HANDED_ON + "a chat without a transcript", get(CHAT + OLD, "tester")),
+    ("a damaged chat", get(CHAT + DAMAGED, "tester")),
+    ("a chat without a transcript", get(CHAT + OLD, "tester")),
     ("a chat that got one", get(CHAT + OLD, "tester")),
     *((f"picture {number}", get(f"{IMAGE}{number:032x}", "tester")) for number in (1, 2, 3, 4)),
     ("picture of another", get(f"{IMAGE}{1:032x}", "owner")),
@@ -279,7 +276,7 @@ STEPS: list[tuple[str, Step]] = [
 def test_every_step_with_chats_is_the_same_on_both(chats: tuple[Side, Side]) -> None:
     assert len(dict(STEPS)) == len(STEPS)
     for name, step in STEPS:
-        _alike_on_both(chats, name, step, handed_on=name.startswith(HANDED_ON))
+        _alike_on_both(chats, name, step)
     python, rust = (kept_files(side.site.root / "profiles") for side in chats)
     for kept in (python, rust):  # the transcript the server named has another name in each
         for name, words in kept.items():
@@ -355,7 +352,7 @@ class _Pair:
         return [self.alike(f"{name}: {path}", get(path, "tester")) for path in paths]
 
     def alike(self, name: str, step: Step) -> str:
-        return _alike_on_both(self.chats, name, step, handed_on=False, names=self.names)
+        return _alike_on_both(self.chats, name, step, names=self.names)
 
 
 def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_path: Path) -> None:
@@ -452,9 +449,7 @@ def test_neither_follows_a_link_in_a_profile(chats: tuple[Side, Side], part: str
         ("/api/chats", post(DELETE, {"chat": QUIET}, "tester")),
     ):
         is_refused = path == refused
-        deletes = DELETE in step(chats[1])  # the program says by itself that nothing was deleted
-        handed_on = is_refused and not deletes
-        told = _alike_on_both(chats, f"{part}: {path}", step, handed_on=handed_on)
+        told = _alike_on_both(chats, f"{part}: {path}", step)
         # Settings that cannot be read are set aside and begun anew, a link itself too.
         assert (" 500 " in told) == (is_refused and part == "chat.sqlite3"), told
     for theirs, before in behind:
@@ -465,10 +460,10 @@ def test_chats_are_closed_during_maintenance(chats: tuple[Side, Side]) -> None:
     for side in chats:
         maintenance.switch(side.site.root, closed=True)
     for path in ("/api/chats", CHAT + LONG, "/api/me?init=1", f"{IMAGE}{1:032x}"):
-        told = _alike_on_both(chats, path, get(path, "tester"), handed_on=False)
+        told = _alike_on_both(chats, path, get(path, "tester"))
         assert " 503 " in told
     kept = post(DELETE, {"chat": LONG}, "tester")
-    assert " 503 " in _alike_on_both(chats, "delete", kept, handed_on=False)
+    assert " 503 " in _alike_on_both(chats, "delete", kept)
 
 
 def test_a_long_queue_is_told_whole(chats: tuple[Side, Side], tmp_path: Path) -> None:

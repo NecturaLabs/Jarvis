@@ -22,7 +22,7 @@ use tokio::{
 };
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
+use super::{Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
     door::Call,
     link::{Held, Question},
@@ -121,16 +121,15 @@ pub(super) struct Words {
 const NEVER: (u16, &str) = (500, "");
 
 impl Words {
-    fn of(&self, wrong: &Wrong) -> Result<Said, Halt> {
-        Ok(match wrong {
-            Wrong::Unsure => return Err(Halt::HandOn),
+    fn of(&self, wrong: &Wrong) -> Said {
+        match wrong {
             Wrong::Stale => coded(self.stale, "stale_revision"),
             Wrong::Exists => no(self.exists),
             Wrong::Busy => no(BUSY),
             Wrong::Value => no(self.value),
             Wrong::TooLarge => no(self.large),
             Wrong::Io => no(self.other),
-        })
+        }
     }
 }
 
@@ -386,7 +385,6 @@ impl Api {
         };
         let mut read = match read {
             Ok(read) => read,
-            Err(Wrong::Unsure) => return Err(Halt::HandOn),
             Err(_) => return Ok(shown(asked, no(UNREADABLE))),
         };
         read.insert("versions".to_owned(), json!([1, 2]));
@@ -418,7 +416,6 @@ impl Api {
     ) -> Changed {
         let mut read = match workspace::preview(root, path, limit) {
             Ok(read) => read,
-            Err(Wrong::Unsure) => return Err(Halt::HandOn),
             Err(_) => return Ok(Err(no(UNREADABLE))),
         };
         let bytes = read["content"].as_str().map_or(0, str::len);
@@ -474,12 +471,12 @@ impl Api {
                     return Ok(Err(incomplete()));
                 }
                 Ok(_) => {}
-                Err(wrong) => return words.of(&wrong).map(Err),
+                Err(wrong) => return Ok(Err(words.of(&wrong))),
             }
         }
         match change(&root) {
             Ok(done) => Ok(Ok(done)),
-            Err(wrong) => words.of(&wrong).map(Err),
+            Err(wrong) => Ok(Err(words.of(&wrong))),
         }
     }
 
@@ -682,7 +679,7 @@ impl Api {
         };
         let found = match found {
             Ok(found) => found,
-            Err(wrong) => return Ok(shown(asked, DOWNLOADING.of(&wrong)?)),
+            Err(wrong) => return Ok(shown(asked, DOWNLOADING.of(&wrong))),
         };
         let mut place = None;
         if found.size > LARGE_BYTES || found.files > LARGE_FILES || found.names > LARGE_NAMES {
@@ -693,10 +690,10 @@ impl Api {
             }
             place = Some(held);
         }
-        // Each has a thread for as long as its reader takes. With too many of them slow, the Python
-        // server sends the next, in one of its own connections.
-        let thread = Arc::clone(&self.downloads).try_acquire_owned();
-        let thread = thread.map_err(|_| Halt::HandOn)?;
+        // Each has a thread for as long as its reader takes, and there are as many as connections.
+        let Ok(thread) = Arc::clone(&self.downloads).try_acquire_owned() else {
+            return Ok(busy());
+        };
         let asks = check == "1";
         if let Some(refused) = self.meter(asked, profile, Way::Down, found.size, !asks)? {
             return Ok(shown(asked, refused));
@@ -705,7 +702,7 @@ impl Api {
             let counted = json!({"files": found.files, "bytes": found.size});
             return Ok(Said::json(StatusCode::OK, &counted));
         }
-        Ok(sent(found, is_zip, (place, thread))).after_change()
+        Ok(sent(found, is_zip, (place, thread)))
     }
 }
 

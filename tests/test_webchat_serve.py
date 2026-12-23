@@ -7,6 +7,7 @@ Runs with the program built: `JARVIS_WEB_PROGRAM=<host-rs target>/release/jarvis
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import re
@@ -215,12 +216,11 @@ def _told_by_itself(options: list[str]) -> dict[str, Any]:
 def _alike(told: dict[str, Any]) -> dict[str, Any]:
     """Leave out what differs on purpose: whose authorities, and how a pattern is spelt."""
     accounts = told["accounts"]
-    if accounts is not None:
-        accounts["certificates"] = "authorities"
-        accounts["model"]["certificates"] = "authorities"
-        shown = accounts["shown"]
-        shown["receipt"] = re.sub(r"\\(?=[ ,'-])", "", shown["receipt"])
-        shown["private"].sort(key=lambda value: (-len(value), value))
+    accounts["certificates"] = "authorities"
+    accounts["model"]["certificates"] = "authorities"
+    shown = accounts["shown"]
+    shown["receipt"] = re.sub(r"\\(?=[ ,'-])", "", shown["receipt"])
+    shown["private"].sort(key=lambda value: (-len(value), value))
     return told
 
 
@@ -262,8 +262,14 @@ def test_a_level_that_says_nothing_leaves_that_of_the_settings(
 def test_a_site_without_accounts_is_told_so(site: Path, tmp_path: Path) -> None:
     options = [f"--state-dir={site}", f"--port={_free()}", "--local"]
     python = _told_by_python(tmp_path, "", options)
-    assert python["accounts"] is None
-    assert _told_by_itself(options) == python
+    accounts = python["accounts"]
+    assert isinstance(accounts, dict)
+    assert accounts["local"] is True
+    assert (accounts["google"], accounts["discord"], accounts["spotify"]) == (None, None, None)
+    port = options[1].partition("=")[2]
+    here = [f"127.0.0.1:{port}", f"http://127.0.0.1:{port}"]
+    assert all(host == here for host in python["hosts"])
+    assert _alike(_told_by_itself(options)) == _alike(python)
 
 
 needs_web = pytest.mark.skipif(not WEB, reason="needs the built program")
@@ -357,7 +363,7 @@ STEPS = {
     "settings": post("/api/preferences", {"theme": "dark"}, "tester"),
     "settings, a stranger": post("/api/preferences", {"theme": "dark"}),
     "a computer begins": post("/device/start", {"name": "PC", "system": "Linux", "version": "1"}),
-    "a request, a stranger": post("/api/chat", CHAT),
+    "a request, a stranger": post("/api/send", CHAT),
     "a socket, a stranger": get("/api/listen", extra=f"{UPGRADE}Connection: Upgrade\r\n"),
 }
 
@@ -504,45 +510,95 @@ def test_a_new_site_has_every_table_before_its_first_request(site: Path, tmp_pat
     assert set(_rights(site).values()) == {"600", "700"}
 
 
-LOCAL = STEPS | {"usage": get("/api/usage")}
+LOCAL_LOOKS = (
+    "/api/me?init=1",
+    "/api/me",
+    "/api/chats",
+    "/api/chat?chat=" + "0" * 32,
+    "/api/usage",
+    "/api/usage?status=1",
+    "/api/devices",
+    "/api/access",
+    "/api/accounts",
+    "/api/memories",
+    "/api/profile",
+    "/api/files",
+    "/api/artifacts",
+    "/api/sites",
+    "/api/wake",
+    "/api/nothing",
+    "/auth/google/start",
+    "/spotify/start",
+    "/gateway/v1/usage",
+)
+LOCAL_CHANGES = {
+    "/api/preferences": {
+        "subject": hashlib.sha256(b"web-ui:local").hexdigest()[:16],
+        "preferences": {"theme": "dark"},
+    },
+    "/api/chats/rename": {"chat": "0" * 32, "title": "x"},
+    "/api/chats/delete": {"chat": "0" * 32},
+    "/api/queue/remove": {"chat": "0" * 32, "id": "x"},
+    "/api/files/save": {"path": "a", "content": "b"},
+    "/api/files/create": {"path": "a", "content": "b"},
+    "/api/access/allow": {"provider": "google", "id": "a@example.org"},
+    "/api/accounts/reset-all": {"confirm": True, "window": "week"},
+    "/api/devices/code": {"code": "x"},
+    "/api/devices/revoke": {"id": "x"},
+    "/auth/link": {"provider": "google"},
+    "/auth/logout": {},
+}
+
+
+def _of_this_pc(on: Asked) -> dict[str, str]:
+    """All that a site without accounts says to its own page and to others, by what was asked."""
+    here, said = f"127.0.0.1:{on.port}", {}
+    for host in ("evil.example", "chat.example.test", f"localhost.evil.example:{on.port}"):
+        name = host.partition(":")[0]
+        for path in ("/", "/api/me", "/api/chats", "/api/usage"):
+            said[f"{path} at {name}"] = _asked(get(path), on, host)
+        change = post("/api/consent", {}, origin=f"http://{here}")
+        said[f"a change at {name}"] = _asked(change, on, host)
+    others = ("https://evil.example", "", "null", f"https://{here}", "http://localhost")
+    for which, origin in enumerate(others):
+        for path, body in LOCAL_CHANGES.items():
+            said[f"{path} from {which}"] = _asked(post(path, body, origin=origin), on, here)
+    assert not [name for name, answer in said.items() if "HTTP/1.1 2" in answer]
+    for when in ("before the terms", "after"):
+        for path in LOCAL_LOOKS:
+            said[f"{path} {when}"] = _asked(get(path), on, here)
+        for path, body in LOCAL_CHANGES.items():
+            said[f"{path} {when}"] = _asked(post(path, body, origin=f"http://{here}"), on, here)
+        terms = post("/api/consent", {"version": TERMS_VERSION}, origin=f"http://{here}")
+        said[f"the terms {when}"] = _asked(terms, on, here)
+    return {name: re.sub(r'"now": [\d.]+', "NOW", answer) for name, answer in said.items()}
 
 
 @needs_web
 def test_a_site_without_accounts_answers_this_pc_alone(site: Path, tmp_path: Path) -> None:
-    _set(APART, "https://127.0.0.1:1/v1")
-    second = tmp_path / "another"
-    second.mkdir(mode=0o700)
-    answers = []
-    for folder, start in ((site, _by_python), (second, _by_itself)):
+    answers, folders = [], [site, tmp_path / "with the program", tmp_path / "the program first"]
+    for folder in folders[1:]:
+        folder.mkdir(mode=0o700)
+    own = f"program = {json.dumps(WEB)}\n"
+    starts = (("", _by_python), (own, _by_python), ("", _by_itself))
+    for folder, (more, start) in zip(folders, starts, strict=True):
+        _set(APART + more, "https://127.0.0.1:1/v1")
         port = _free()
-        words = start(f"--state-dir={folder}", f"--port={port}", "--local")
-        with _running(words, "listening"):
-            on = Asked(port, {})
-            here = f"127.0.0.1:{port}"
-            answers.append(
-                {
-                    f"{name} at {host.partition(':')[0]}": _asked(LOCAL[name], on, host)
-                    for name in ("the page", "me, a stranger", "settings, a stranger", "usage")
-                    for host in (here, "evil.example", "chat.example.test")
-                }
-                | {
-                    f"settings from {origin}": _asked(
-                        post("/api/preferences", {"theme": "dark"}, origin=origin), on, here
-                    )
-                    for origin in ("https://evil.example", "")
-                }
-                | {
-                    "settings": _asked(
-                        post("/api/preferences", {"theme": "dark"}, origin=f"http://{here}"),
-                        on,
-                        here,
-                    )
-                }
-            )
-    assert answers[1] == answers[0]
-    assert "HTTP/1.1 200" in answers[1]["me, a stranger at 127.0.0.1"]
-    assert "HTTP/1.1 200" not in answers[1]["me, a stranger at evil.example"]
-    assert _rights(second) == _rights(site)
+        with _running(start(f"--state-dir={folder}", f"--port={port}", "--local"), "listening"):
+            answers.append(_of_this_pc(Asked(port, {})))
+    for name, python in answers[0].items():
+        assert (name, answers[1][name]) == (name, python)
+        assert (name, answers[2][name]) == (name, python)
+    assert '"local": true' in answers[2]["/api/me before the terms"]
+    assert '"owner": false' in answers[2]["/api/me after"]
+    assert '"theme": "dark"' in answers[2]["/api/preferences after"]
+    assert "HTTP/1.1 403" in answers[2]["/api/chats before the terms"]
+    assert "HTTP/1.1 200" in answers[2]["/api/chats after"]
+    assert "HTTP/1.1 400" in answers[2]["/auth/logout after"]
+    rights = [_rights(folder) for folder in folders]
+    assert rights[2] == rights[1]
+    assert rights[0].items() <= rights[1].items()  # the program makes them all at its start
+    assert "access.sqlite3" not in rights[1], "nobody signs in"
 
 
 @needs_web
@@ -625,6 +681,7 @@ def _refused_by_python(*options: str) -> tuple[int, str]:
 REFUSED = {
     "neither accounts nor --local": ["--google="],
     "both": ["--local"],
+    "a page for this PC alone": ["--google=", "--local", "--page=https://page.example.org"],
     "a port that is none": ["--port=0"],
     "a port too high": ["--port=65536"],
     "too many at once": ["--slots=9"],

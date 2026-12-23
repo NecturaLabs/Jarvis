@@ -175,10 +175,13 @@ impl Api {
             let words = words.replace("{most}", &LONGEST_TITLE.to_string());
             return Ok(Said::error(StatusCode::BAD_REQUEST, &words));
         };
-        Ok(if self.chats.of(&user.profile).rename(key, &title)? {
-            Said::json(StatusCode::OK, &json!({"chat": key, "title": title}))
-        } else {
-            Said::error(StatusCode::NOT_FOUND, TEXTS.at("missing").words())
+        Ok(match self.chats.of(&user.profile).rename(key, &title) {
+            Ok(true) => Said::json(StatusCode::OK, &json!({"chat": key, "title": title})),
+            Ok(false) => Said::error(StatusCode::NOT_FOUND, TEXTS.at("missing").words()),
+            Err(_) => Said::error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                TEXTS.at("not_renamed").words(),
+            ),
         })
     }
 

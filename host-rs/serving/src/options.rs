@@ -144,6 +144,9 @@ impl Options {
         if origin != loopback && (origin.starts_with("http:") || is_local) {
             return Err(wrong("http_origin", &[("origin", &loopback)]));
         }
+        if is_local && page.is_some() {
+            return Err(wrong("local_page", &[]));
+        }
         let certificate = match files {
             (Some(_), None) | (None, Some(_)) => return Err(wrong("both_tls", &[])),
             (Some(_), Some(_)) if asked.has("--https") => return Err(wrong("one_tls", &[])),
@@ -251,6 +254,7 @@ mod tests {
     #[test]
     fn numbers_and_certificates_are_checked() {
         for more in [
+            "--page https://page.test",
             "--port 0",
             "--port 65536",
             "--port 1e3",

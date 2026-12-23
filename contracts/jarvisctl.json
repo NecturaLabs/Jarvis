@@ -89,6 +89,7 @@
     "choose": "Choose --local, OAuth credentials, or an allowlist command.",
     "site_origin": "Use a canonical HTTPS site origin or an HTTP origin on 127.0.0.1.",
     "http_origin": "The HTTP origin must be {origin}.",
+    "local_page": "--page needs a site with accounts: --local is for this PC alone.",
     "both_tls": "--tls-cert and --tls-key must be given together.",
     "one_tls": "Use either --https or --tls-cert/--tls-key, not both.",
     "credentials": "The private {provider} credentials file could not be read.",

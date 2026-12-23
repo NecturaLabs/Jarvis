@@ -1,10 +1,8 @@
 """Let the Rust program `jarvis-web` hold Jarvis Web's address (ADR 0070).
 
-The program serves the page's files, the public status and what an account sees and changes of
-itself: signing in and out, its devices, settings, profile, memories, use, saved chats and files
-(for its computers, too), its pictures, Diagnostics and the owner's pages. Every other request comes
-back here on a socket of its own and is answered as if its client had connected to it. The two talk
-over a private pair of sockets: when either ends, the other reads its end.
+The program answers every request. What only Python knows or does it asks for here (`ANSWERS`,
+`HOLDS`), over a private pair of sockets: when either ends, the other reads its end. A whole request
+comes back, on a socket of its own, only for Spotify while `spotify = "python"` under `[tools]`.
 
 The listening sockets stay open here. While the program is started again, new connections wait in
 them, and when it cannot be started the Python server serves the same address.
@@ -327,38 +325,40 @@ def _profile(site: Site) -> dict[str, object]:
     }
 
 
-def prepare(site: Site) -> bool:
-    """Make the tables of the accounts, and return whether the program may answer for them.
+def prepare(site: Site) -> None:
+    """Make the tables of the accounts, where they are.
 
-    Not without accounts, as in the local preview, nor with a clock of a test's own.
+    One that is damaged fails the requests that need it, as without the program.
+
+    Raises:
+        ValueError: a clock or an owner of a test's own, which the program does not have.
     """
     store, computers, usage = site.auth_store, site.computers(), site.usage_store()
     artifacts = site.artifact_store()
     if (
-        store is None
-        or artifacts.clock is not time.time
+        artifacts.clock is not time.time
         or computers.clock is not devices.now
         or usage.clock is not time.time
-        or usage.owner != store.is_owner
+        or (store is not None and usage.owner != store.is_owner)
     ):
-        return False
-    for made in (store, computers, usage, artifacts, site.terms(), site.site_store()):
-        made.prepare()
-    return True
+        msg = "the program has its own clock and owners"
+        raise ValueError(msg)
+    others = (computers, usage, artifacts, site.terms(), site.site_store())
+    for made in others if store is None else (store, *others):
+        try:
+            made.prepare()
+        except sqlite3.Error, OSError:
+            LOG.exception("A file of Jarvis Web's accounts could not be made or read.")
 
 
-def _accounts(site: Site) -> dict[str, object] | None:
-    """Return where the accounts are kept and how they sign in, None for the Python server's."""
+def _accounts(site: Site) -> dict[str, object]:
+    """Return where the accounts are kept and how they sign in."""
     store, usage = site.auth_store, site.usage_store()
-    try:
-        if store is None or not prepare(site):
-            return None
-    except sqlite3.Error, OSError:  # it serves the rest, and the Python server says what is wrong
-        LOG.exception("Jarvis Web's front program leaves accounts to the Python server.")
-        return None
+    prepare(site)
     return {
+        "local": store is None,
         "profiles": str((site.root / "profiles").absolute()),
-        "access": str(store.file.absolute()),
+        "access": str((store.file if store else site.root / "access.sqlite3").absolute()),
         "consent": str(site.terms().file.absolute()),
         "devices": str(site.computers().file.absolute()),
         "usage": str(usage.file.absolute()),
@@ -549,7 +549,7 @@ class FrontServer(Relay):
         link.settimeout(START_S)
         chat, hello = self.site.chat, self._hello()
         # From before its first request on, so that no moment has two that may start one.
-        chat.keeper = ProgramLine(link) if hello["accounts"] else None
+        chat.keeper = ProgramLine(link)
         try:
             self._listeners[0].listen(BACKLOG)
             socket.send_fds(

@@ -364,12 +364,21 @@ class Made(NamedTuple):
     disks: Workspaces | None
 
 
+def _for_this_pc(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, origin: str, loopback: str
+) -> None:
+    """End with why a site without accounts, or without encryption, would be for others, too."""
+    if origin != loopback and (origin.startswith("http:") or args.local):
+        parser.error(_SAID["http_origin"].format(origin=loopback))
+    if args.local and args.page:
+        parser.error(_SAID["local_page"])
+
+
 def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: AuthStore) -> Made:
     scheme = "https" if args.https or args.tls_cert or args.tls_key else "http"
     loopback = f"{scheme}://127.0.0.1:{args.port}"
     origin = args.origin or loopback
-    if origin != loopback and (origin.startswith("http:") or args.local):
-        parser.error(_SAID["http_origin"].format(origin=loopback))
+    _for_this_pc(parser, args, origin, loopback)
     tls_pair = _tls_paths(parser, args, origin)
     try:
         discord = _load_auth(DiscordAuth, args.discord, origin, store)

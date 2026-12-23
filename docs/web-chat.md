@@ -21,6 +21,9 @@ For a single-user preview at http://127.0.0.1:8765:
 uv run jarvisctl webchat serve --local --state-dir /path/to/preview-state
 ~~~
 
+Nobody signs in there: whoever reaches the address is let in. It is therefore bound to this PC, answers only to
+`127.0.0.1` and `localhost`, and takes no `--origin` of another name and no `--page`.
+
 For direct HTTPS on loopback, add `--https` and use `https://127.0.0.1:8765`.
 The listener serves HTTP/3 on UDP and HTTPS with HTTP/2 or HTTP/1.1 on TCP on the same port.
 It writes a private development certificate in `tls/` under the state directory. Trust its
@@ -45,8 +48,9 @@ makes them. It keeps saved artifacts, who may
 see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
 it asks the speech service (`jarvisctl speech`) for that. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. The Python server still does the
-work of a request: history, the engine, titles and compacting. Every other request goes to the Python server,
-and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+work of a request: history, the engine, titles and compacting. The program answers every request itself, and refuses one that is not
+written as the standards of HTTP have it. Only connecting Spotify goes to the Python server, while `spotify = "python"` is set
+under `[tools]`. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
 ~~~sh

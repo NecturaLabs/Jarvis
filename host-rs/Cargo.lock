@@ -985,6 +985,7 @@ dependencies = [
  "jarvis-system",
  "regex-lite",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
 ]

@@ -322,6 +322,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
+  an account is missing or from an earlier version. A request that is not written as the standards have it is
+  refused. `--local` no longer takes `--page`.
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.

@@ -279,6 +279,7 @@ impl Known<'_> {
         });
         let (discord, google) = (&SIGN_IN["discord"], &SIGN_IN["google"]);
         Ok(json!({
+            "local": !options.has_accounts(),
             "profiles": file("profiles"),
             "access": file("access.sqlite3"),
             "consent": file("consent.sqlite3"),
@@ -375,7 +376,7 @@ impl Known<'_> {
             "largest_body": limit("picture", "bytes"),
             "tls": tls,
             "log_level": self.log_level(),
-            "accounts": if options.has_accounts() { self.accounts()? } else { Value::Null },
+            "accounts": self.accounts()?,
         }))
     }
 }

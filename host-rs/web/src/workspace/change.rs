@@ -340,10 +340,7 @@ pub fn delete(
                 folder.remove(name)?;
             }
             FileType::Directory if recursive => {
-                if is_too_deep(&folder, name.as_bytes(), DEEPEST)? {
-                    return Err(Wrong::Unsure);
-                }
-                remove_all(&folder, name.as_bytes(), DEEPEST, WAIT, Inside::hold)?;
+                remove_all(&folder, name.as_bytes(), WAIT, Inside::hold)?;
             }
             FileType::Directory => folder.remove_with(name, AtFlags::REMOVEDIR)?,
             _ => return Err(Wrong::Io),
@@ -352,33 +349,9 @@ pub fn delete(
     Ok(map(json!({"deleted": parts.join("/")})))
 }
 
-/// How deep a folder this program deletes may go. Each level takes a descriptor and some of the
-/// stack, and a worker can make any number of them.
-const DEEPEST: usize = 128;
-
-/// Whether a folder goes deeper than that. It is the Python server's to delete then, whole.
-fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
-    let Some(left) = left.checked_sub(1) else {
-        return Ok(true);
-    };
-    let Some(folder) = there(above.step(name))? else {
-        return Ok(false);
-    };
-    let mut below = Vec::new(); // gathered first: reading the names takes a second descriptor
-    for name in folder.names()? {
-        let name = name?;
-        let found = there(folder.info(&name))?;
-        if found.is_some_and(|found| kind(&found) == FileType::Directory) {
-            below.push(name);
-        }
-    }
-    for name in below {
-        if is_too_deep(&folder, &name, left)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
+/// How many folders in each other are open at once while they are deleted. Each takes a descriptor and
+/// some of the stack, and a worker can make any number of them.
+const OPEN_AT_ONCE: usize = 128;
 
 /// None for what another deleted or moved away meanwhile.
 fn there<T>(found: io::Result<T>) -> Done<Option<T>> {
@@ -394,32 +367,73 @@ fn there<T>(found: io::Result<T>) -> Done<Option<T>> {
 pub fn remove_all(
     above: &Inside,
     name: &[u8],
-    left: usize,
-    mut wait: Duration,
+    wait: Duration,
     hold: fn(&Inside, Duration) -> io::Result<Duration>,
 ) -> Done<Duration> {
-    let left = left.checked_sub(1).ok_or(Wrong::Io)?;
-    let Some(folder) = there(above.step(name))? else {
-        return Ok(wait);
+    let mut removal = Removal {
+        hold,
+        wait,
+        name: format!(".{}", hex(&random::<16>().map_err(|_| Wrong::Io)?)),
+        raised: 0,
     };
-    wait = hold(&folder, wait)?;
-    let Some(now) = there(above.info(name))? else {
-        return Ok(wait);
-    };
-    let held = folder.info(".")?;
-    if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino) {
-        return Err(Wrong::Io);
-    }
-    let names: Vec<Vec<u8>> = folder.names()?.collect::<Result<_, Errno>>()?;
-    for name in names {
-        match there(folder.info(&name))?.as_ref().map(kind) {
-            Some(FileType::Directory) => wait = remove_all(&folder, &name, left, wait, hold)?,
-            Some(_) => drop(there(folder.remove(&name))?),
-            None => {}
+    removal.folder(above, name, None, OPEN_AT_ONCE)?;
+    Ok(removal.wait)
+}
+
+struct Removal {
+    hold: fn(&Inside, Duration) -> io::Result<Duration>,
+    wait: Duration,
+    /// How the names begin of folders that were too deep where they were.
+    name: String,
+    /// How many of those there were.
+    raised: usize,
+}
+
+impl Removal {
+    /// Deletes the folder `name`. `top` is the one that is deleted with all of them. What is deeper than
+    /// may be open is moved right into it first, and is deleted from there.
+    fn folder(
+        &mut self,
+        above: &Inside,
+        name: &[u8],
+        top: Option<&Inside>,
+        left: usize,
+    ) -> Done<()> {
+        if let (0, Some(top)) = (left, top) {
+            let new = format!("{}-{}", self.name, self.raised);
+            self.raised += 1;
+            return there(above.give_as(name, top, &new)).map(drop);
         }
+        let Some(folder) = there(above.step(name))? else {
+            return Ok(());
+        };
+        self.wait = (self.hold)(&folder, self.wait)?;
+        let Some(now) = there(above.info(name))? else {
+            return Ok(());
+        };
+        let held = folder.info(".")?;
+        if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino) {
+            return Err(Wrong::Io);
+        }
+        loop {
+            let raised = self.raised;
+            let names: Vec<Vec<u8>> = folder.names()?.collect::<Result<_, Errno>>()?;
+            for name in names {
+                match there(folder.info(&name))?.as_ref().map(kind) {
+                    Some(FileType::Directory) => {
+                        self.folder(&folder, &name, Some(top.unwrap_or(&folder)), left - 1)?;
+                    }
+                    Some(_) => drop(there(folder.remove(&name))?),
+                    None => {}
+                }
+            }
+            if top.is_some() || self.raised == raised {
+                break; // else some were moved into this one
+            }
+        }
+        there(above.remove_with(name, AtFlags::REMOVEDIR))?;
+        Ok(())
     }
-    there(above.remove_with(name, AtFlags::REMOVEDIR))?;
-    Ok(wait)
 }
 
 #[cfg(test)]
@@ -538,23 +552,32 @@ mod tests {
             let left = wait.checked_sub(Duration::from_secs(2));
             left.ok_or_else(|| io::ErrorKind::TimedOut.into())
         };
-        let done = remove_all(&root, b"a", DEEPEST, Duration::from_secs(5), hold);
+        let done = remove_all(&root, b"a", Duration::from_secs(5), hold);
         assert_eq!(done.err(), Some(Wrong::Busy));
         assert!(path.join("a/b/c").exists());
         std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]
-    fn a_folder_that_goes_very_deep_is_left_whole() {
-        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
-        let folder = std::env::temp_dir().join(name);
-        for (depth, ended) in [(DEEPEST, None), (DEEPEST + 1, Some(Wrong::Unsure))] {
-            std::fs::create_dir_all(folder.join("deep").join("d/".repeat(depth - 1))).unwrap();
-            let root = Inside::root(&folder).unwrap();
-            let done = delete(&root, "deep", true, None);
-            assert_eq!(done.err(), ended);
-            assert_eq!(folder.join("deep").exists(), depth > DEEPEST);
+    fn a_folder_of_any_depth_is_deleted_with_few_of_them_open() {
+        let (path, root) = place();
+        for depth in [
+            OPEN_AT_ONCE - 1,
+            OPEN_AT_ONCE,
+            OPEN_AT_ONCE + 1,
+            3 * OPEN_AT_ONCE,
+        ] {
+            let mut deep = Inside::root(&path).unwrap();
+            for _ in 0..depth {
+                deep = deep.folder("deep").unwrap();
+                for beside in ["a", "z"] {
+                    deep.folder(beside).unwrap().folder("empty").unwrap();
+                }
+            }
+            std::fs::write(path.join("deep/file"), "").unwrap();
+            delete(&root, "deep", true, None).unwrap();
+            assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0, "{depth}");
         }
-        std::fs::remove_dir_all(folder).unwrap();
+        std::fs::remove_dir_all(path).unwrap();
     }
 }

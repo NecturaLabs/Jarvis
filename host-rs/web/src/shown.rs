@@ -60,6 +60,44 @@ struct SetUp {
     address: String,
 }
 
+/// What is kept as JSON, or null when it is damaged.
+pub fn as_kept(words: &str) -> Value {
+    let kept = serde_json::from_str(words).or_else(|_| serde_json::from_str(&whole(words)));
+    kept.unwrap_or_default()
+}
+
+/// JSON with a mark in place of each half of a letter that has no other half. Python writes such
+/// halves, and one of them must not cost the messages beside it.
+fn whole(words: &str) -> String {
+    let half = |at: &str| {
+        let digits = at.strip_prefix("\\u")?.get(..4)?;
+        u16::from_str_radix(digits, 16).ok()
+    };
+    let mut whole = String::with_capacity(words.len());
+    let mut rest = words;
+    while let Some(at) = rest.find('\\') {
+        whole.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let is_first = half(rest).is_some_and(|half| (0xd800..0xdc00).contains(&half));
+        let next = rest.get(6..).and_then(half);
+        let is_pair = is_first && next.is_some_and(|half| (0xdc00..0xe000).contains(&half));
+        let is_half = half(rest).is_some_and(|half| (0xd800..0xe000).contains(&half));
+        let length = match half(rest) {
+            Some(_) if is_pair => 12,
+            Some(_) => 6,
+            None => rest.char_indices().nth(2).map_or(rest.len(), |(at, _)| at),
+        };
+        let (escape, after) = rest.split_at(length);
+        whole.push_str(if is_half && !is_pair {
+            "\\ufffd"
+        } else {
+            escape
+        });
+        rest = after;
+    }
+    whole + rest
+}
+
 pub struct Shown {
     private: Vec<String>,
     home: Regex,
@@ -134,8 +172,7 @@ impl Shown {
         if kept.chars().count() > LONGEST_TRACE {
             return Ok(Vec::new());
         }
-        // What this program cannot read, Python may: then the request is handed on.
-        let kept: Value = serde_json::from_str(kept)?;
+        let kept = as_kept(kept);
         let mut rows = Vec::new();
         for entry in kept.as_array().into_iter().flatten().take(MOST_STEPS) {
             let (Some(status), Some(action)) = (entry["status"].as_str(), entry["action"].as_str())
@@ -246,7 +283,7 @@ impl Shown {
         if kept.chars().count() > LONGEST_TODOS {
             return Ok(Vec::new());
         }
-        let kept: Value = serde_json::from_str(kept)?;
+        let kept = as_kept(kept);
         let Some(items) = kept.as_array().filter(|items| items.len() <= MOST_TODOS) else {
             return Ok(Vec::new());
         };
