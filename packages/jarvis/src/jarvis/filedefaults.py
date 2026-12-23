@@ -1,5 +1,6 @@
 """File-access defaults: the folders Jarvis reads or never touches, and the deny-entry form."""
 
+import unicodedata
 from pathlib import PurePosixPath
 
 # Hidden folders under home that Jarvis may read by default: the desktop's own settings.
@@ -18,6 +19,14 @@ DESKTOP_SETTINGS = (
     ".config/fastfetch",
     ".config/jarvis",
 )
+
+
+def one_form(name: str) -> str:
+    """Return a name in the one form a rule and a file's name are compared in.
+
+    An accent is stored with its letter or apart from it, and both look the same.
+    """
+    return unicodedata.normalize("NFC", name)
 
 
 def deny_pattern(entry: str) -> str:

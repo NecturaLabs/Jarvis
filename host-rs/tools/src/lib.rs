@@ -74,6 +74,9 @@ enum Said {
         session: String,
         #[serde(default)]
         setting: Value,
+        /// Its request had ended before the call was made.
+        #[serde(default)]
+        stopped: bool,
     },
     /// Python's answer to a `redirect`.
     Redirect {
@@ -338,8 +341,13 @@ impl Program {
                 args,
                 session,
                 setting,
+                stopped,
             } => {
                 let session = lock(&self.sessions).entry(session).or_default().clone();
+                let stop = Stop::asked_by(self.python.clone());
+                if stopped {
+                    stop.set();
+                }
                 self.start(Call {
                     request,
                     id,
@@ -347,7 +355,7 @@ impl Program {
                     args,
                     setting,
                     session,
-                    stop: Stop::asked_by(self.python.clone()),
+                    stop,
                 });
             }
             Said::Redirect { id, go } => self.back(id, Back::Go(go)),
@@ -849,6 +857,22 @@ mod tests {
         assert!(lock(&goes.stops)[0].is_set());
     }
 
+    /// A `stop` that follows its call can come too late.
+    #[tokio::test]
+    async fn a_call_for_a_request_that_has_ended_is_stopped_from_the_start() {
+        let goes = Arc::new(Goes::default());
+        let (say, _lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let program = program(say, ours, goes.clone());
+        let mut call = shell_call();
+        call["stopped"] = json!(true);
+        program.take(serde_json::from_value(call).unwrap());
+        while lock(&goes.stops).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(lock(&goes.stops)[0].is_set());
+    }
+
     /// Else a command of the user's could go on after the program that ends it.
     #[tokio::test]
     async fn the_program_ends_once_no_command_is_left() {
@@ -922,6 +946,7 @@ mod tests {
             args,
             session: "s".into(),
             setting,
+            stopped: false,
         });
         lines.recv().await.unwrap().said["result"].take()
     }

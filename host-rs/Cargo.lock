@@ -967,6 +967,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1074,6 +1075,7 @@ dependencies = [
  "hyper-util",
  "idna",
  "jarvis-contracts",
+ "jarvis-system",
  "jiff",
  "rcgen",
  "rustls",

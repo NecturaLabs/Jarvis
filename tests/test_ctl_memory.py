@@ -5,6 +5,7 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 
-from jarvis import config, contract, paths
+from jarvis import config, config_migrate, contract, paths
 from jarvis.longterm.store import MemoryStore
 from jarvis.secretfile import write_private
 from jarvis_host.cli import start
@@ -261,6 +262,36 @@ def test_memories_are_corrected_as_in_python(
         assert len(done.events) == (done.code == 0)
         shutil.rmtree(state)
         kept.rename(state)
+
+
+@pytest.mark.parametrize("agent", [(), ("--agent",)])
+@pytest.mark.parametrize(
+    ("words", "is_told"),
+    [
+        (["forget", "1", "2", "--yes"], True),
+        (["correct", "1", "The dentist moved."], True),
+        (["forget", "1", "9", "--yes"], False),
+        (["correct", "1"], False),
+        ([], False),
+    ],
+)
+def test_settings_no_longer_read_are_named_when_a_change_needs_them(
+    same: Callable[..., Left],
+    monkeypatch: pytest.MonkeyPatch,
+    words: list[str],
+    is_told: bool,
+    agent: tuple[str, ...],
+) -> None:
+    settings = "schema_version = 1\n[model]\nmax_tokens = 5\n"
+    (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+    # As in a process of its own: it said none of it before, and no one but it collects the log.
+    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
+    monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
+
+    done = same(*words, *agent)
+
+    note = "config: model.max_tokens is no longer read; remove it"
+    assert (done.out + done.err).count(note) == is_told
 
 
 def _open_to_others(file: Path) -> None:

@@ -25,7 +25,7 @@ use crate::{
     forget::marked,
     journal::takes_colour,
     line::{Asked, LINE, filled},
-    status,
+    status::{self, Settings},
 };
 
 /// Does it, or leaves it to Python before anything is said. `state` is the folder of the profile
@@ -69,7 +69,11 @@ pub fn answer(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
         },
     };
     let changes = matches!(work, Work::Forget(..) | Work::Correct(..));
-    let audit = if changes { rules()? } else { Rules::default() };
+    let (audit, notes) = if changes {
+        rules()?
+    } else {
+        Default::default()
+    };
     let file = state.join("memory.sqlite");
     // The user's own folders may be reached by a link, as when they lie on another drive. Where they
     // are is looked up once, for the memories and the audit log.
@@ -79,6 +83,7 @@ pub fn answer(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
         state,
         file,
         audit,
+        notes,
         agent,
         fields: Map::new(),
         errors: Vec::new(),
@@ -131,14 +136,16 @@ fn numbers(words: &[&str]) -> Option<Option<Vec<i64>>> {
     Some(Some(ids))
 }
 
-/// How the audit log is kept. `None` when Python has something to say about the settings.
-fn rules() -> Option<Rules> {
-    let settings = status::settings()?;
-    let privacy = &settings["privacy"];
-    Some(Rules {
+/// How the audit log is kept, and what there is to say about the settings. `None` when Python has to
+/// say it.
+fn rules() -> Option<(Rules, Vec<String>)> {
+    let Settings { values, notes } = status::settings()?;
+    let privacy = values.get("privacy")?;
+    let rules = Rules {
         keep_days: privacy["keep_days"].as_u64()?.try_into().ok()?,
         digest: privacy["audit_text"] == "digest",
-    })
+    };
+    Some((rules, notes))
 }
 
 fn said(name: &str, about: &[(&str, &str)]) -> String {
@@ -180,6 +187,8 @@ struct Call {
     file: PathBuf,
     store: Store<'static>,
     audit: Rules,
+    /// What there is to say about the settings, until it is said.
+    notes: Vec<String>,
     /// Whether the answer is one line of JSON.
     agent: bool,
     /// What an agent is told.
@@ -440,6 +449,14 @@ impl Call {
 
     /// Notes a change in the audit log, by number only, and says when it could not.
     fn note_change(&mut self, event: &str, ids: &[i64]) -> bool {
+        // Only this needs the settings.
+        for note in std::mem::take(&mut self.notes) {
+            if self.agent {
+                self.errors.push(note);
+            } else {
+                let _ = writeln!(io::stderr(), "{note}");
+            }
+        }
         let log = AuditLog {
             state: &self.state,
             rules: self.audit,

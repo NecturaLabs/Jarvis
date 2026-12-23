@@ -19,6 +19,7 @@ use std::{
 };
 
 use http::Method;
+use jarvis_system::until::Until;
 use jarvis_tools_spotify::{
     api::{Api, Request},
     failed::{Done, Failed},
@@ -159,10 +160,13 @@ struct Seen {
 #[derive(Clone, Default)]
 struct Net {
     seen: Arc<Mutex<Seen>>,
-    /// How long an answer takes.
+    /// How long a connection and an answer take.
+    opens: Duration,
     lasts: Duration,
 }
 
+/// Long enough for every test.
+const MINUTE: Duration = Duration::from_secs(60);
 const SPOTIFY: [u8; 4] = [1, 1, 1, 1];
 const ACCOUNTS: [u8; 4] = [1, 1, 1, 2];
 
@@ -189,6 +193,7 @@ impl Wire for Net {
     ) -> Later<'a, io::Result<Opened>> {
         Box::pin(async move {
             assert!(secure.is_some(), "a token goes out encrypted alone");
+            tokio::time::sleep(self.opens).await;
             let accounts = address.ip() == IpAddr::from(ACCOUNTS);
             {
                 let mut seen = self.seen();
@@ -319,7 +324,7 @@ async fn a_request_goes_as_the_case_says() {
             .write(&json!({"access_token": "acc-0", "refresh_token": "ref-0", "expires_at": 1e11}));
         let client = Client::new(Arc::new(net.clone()), "/nonexistent");
         let tokens = tokens(&net, &folder, clock.clone(), &Refreshing::default());
-        let api = Api::new(tokens, client, clock.clone());
+        let api = Api::new(tokens, client, clock.clone()).until(Until::after(MINUTE));
         for step in list(&case["steps"]) {
             *clock.now.lock().unwrap() += step["after"].as_f64().unwrap_or_default();
             clock.slept.lock().unwrap().clear();
@@ -408,11 +413,61 @@ async fn a_finished_login_is_saved_as_the_case_says() {
         let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
 
         let done = tokens
-            .exchange("c", "http://127.0.0.1:1/callback", "v")
+            .exchange(
+                "c",
+                "http://127.0.0.1:1/callback",
+                "v",
+                Until::after(MINUTE),
+            )
             .await;
 
         check(&case, &done, &net, &folder);
     }
+}
+
+/// Whoever asked may have been told already that the outcome is not known.
+#[tokio::test]
+async fn no_command_is_sent_too_late_also_when_the_time_ends_while_it_connects() {
+    let opens = Duration::from_millis(60);
+    for (left, opens) in [(0, Duration::ZERO), (20, opens)] {
+        let net = Net {
+            opens,
+            ..Net::default()
+        };
+        net.seen().answers = vec![json!({"status": 200, "json": {}})];
+        let folder = Folder::new();
+        folder
+            .write(&json!({"access_token": "acc-0", "refresh_token": "ref-0", "expires_at": 1e11}));
+        let clock = Arc::new(Clock::default());
+        let client = Client::new(Arc::new(net.clone()), "/nonexistent");
+        let tokens = tokens(&net, &folder, clock.clone(), &Refreshing::default());
+        let api = Api::new(tokens, client, clock).until(Until::after(Duration::from_millis(left)));
+
+        let next = api
+            .request(Method::POST, Request::to("/me/player/next"))
+            .await;
+
+        assert!(next.is_err());
+        assert_eq!(net.seen().asks, 0);
+        assert!(api.get(Request::to("/me/player")).await.is_ok());
+        assert_eq!(net.seen().asks, 1, "what changes nothing is still read");
+    }
+}
+
+#[tokio::test]
+async fn a_finished_login_is_not_sent_too_late() {
+    let (net, folder) = (answering(&new_tokens()), Folder::new());
+    folder.write(&old_login());
+    let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
+    let late = Until::default();
+
+    let done = tokens
+        .exchange("c", "http://127.0.0.1:1/callback", "v", late)
+        .await;
+
+    assert!(done.is_err());
+    assert!(net.seen().forms.is_empty());
+    assert_eq!(folder.read(), old_login());
 }
 
 fn mode(path: &Path) -> u32 {
