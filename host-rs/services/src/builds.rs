@@ -24,7 +24,10 @@ use std::{
 };
 
 use jarvis_program::build::{self, HOST};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::{
+    fs::{CWD, RenameFlags, renameat_with},
+    io::Errno,
+};
 use ruzstd::decoding::StreamingDecoder;
 use sha2::{Digest as _, Sha256};
 use tar::{Archive, EntryType};
@@ -124,17 +127,23 @@ fn sums(folder: &Path, names: &[String]) -> io::Result<String> {
     names.iter().map(|name| sum(&folder.join(name))).collect()
 }
 
-/// Whether each program in `folder` still is what the sums beside it say. A build from before the
-/// sums has none, nor has what Cargo built in the checkout: both count as whole.
+/// Whether each program in `folder` still is what the sums beside it say.
 fn is_whole(folder: &Path, names: &[String]) -> bool {
-    let right = |name: &String| -> io::Result<bool> {
-        let program = fs::canonicalize(folder.join(name))?; // a link, for a build that is in use
+    names.iter().all(|name| is_intact(&folder.join(name)))
+}
+
+/// Whether a program is there and still is what the sums beside it say. A build from before the
+/// sums has none, nor has what Cargo built in the checkout: both count as whole.
+pub fn is_intact(program: &Path) -> bool {
+    let right = || -> io::Result<bool> {
+        let program = fs::canonicalize(program)?; // a link, for a build that is in use
         match fs::read_to_string(program.with_file_name(&UPDATES.programs.sums)) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(true),
-            said => Ok(said?.contains(&sum(&program)?)),
+            // A whole line. The last one may lack its end.
+            said => Ok(format!("{}\n", said?).contains(&sum(&program)?)),
         }
     };
-    names.iter().all(|name| right(name).unwrap_or(false))
+    right().unwrap_or(false)
 }
 
 /// Whether a program that `root` runs is no longer what was put there, or is not there.
@@ -724,26 +733,42 @@ fn keep(folder: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
 /// What was at `kept` is damaged, a part of a build, or runs no longer. It may still be in use, so
 /// both change places in one step and it is deleted afterwards.
 fn put(ready: &Path, kept: &Path, names: &[String]) -> io::Result<()> {
+    let beside = ready.join(&UPDATES.programs.sums);
     let sums = sums(ready, names)?;
-    fs::write(ready.join(&UPDATES.programs.sums), sums)?;
+    files::write(&shown(&beside), sums.as_bytes(), files::OPEN)?;
     for program in fs::read_dir(ready)? {
         File::open(program?.path())?.sync_all()?;
     }
     File::open(ready)?.sync_all()?;
-    let above = || File::open(kept.parent().unwrap_or(kept))?.sync_all();
+    let mut old = ready.to_owned();
     if kept.exists() {
-        if renameat_with(CWD, ready, CWD, kept, RenameFlags::EXCHANGE).is_ok() {
-            above()?;
-            let _ = fs::remove_dir_all(ready); // the new one is in place
-            return Ok(());
+        match renameat_with(CWD, ready, CWD, kept, RenameFlags::EXCHANGE) {
+            Ok(()) => {}
+            // This drive cannot do that.
+            Err(Errno::INVAL | Errno::NOSYS) => old = replace(ready, kept)?,
+            Err(why) => return Err(why.into()), // such as no room, which two renames need as well
         }
-        // This drive cannot do that.
-        let mut before = ready.as_os_str().to_owned();
-        before.push(".before");
-        fs::rename(kept, before)?;
+    } else {
+        fs::rename(ready, kept)?;
     }
-    fs::rename(ready, kept)?;
-    above()
+    File::open(kept.parent().unwrap_or(kept))?.sync_all()?;
+    let _ = fs::remove_dir_all(old); // the new one is in place
+    Ok(())
+}
+
+/// Renames a build to `kept` in two steps, and returns where the one before is now. When the second
+/// step fails, the one before goes back.
+fn replace(ready: &Path, kept: &Path) -> io::Result<PathBuf> {
+    let mut before = ready.as_os_str().to_owned();
+    before.push(".before");
+    let before = PathBuf::from(before);
+    let _ = fs::remove_dir_all(&before); // of an update that was killed here
+    fs::rename(kept, &before)?;
+    if let Err(why) = fs::rename(ready, kept) {
+        let _ = fs::rename(&before, kept);
+        return Err(why);
+    }
+    Ok(before)
 }
 
 /// Makes `path` a link to `to` in one step, whatever file or link was there.
@@ -792,5 +817,40 @@ mod tests {
         // Two renames, with nothing at `kept` in between, would have left `ready.before`.
         let left: Vec<_> = fs::read_dir(folder.path()).unwrap().collect();
         assert_eq!(left.len(), 1);
+    }
+
+    #[test]
+    fn a_drive_that_cannot_swap_never_is_without_a_build() {
+        let folder = tempfile::tempdir().unwrap();
+        let (ready, kept) = (folder.path().join("ready"), folder.path().join("kept"));
+        let before = folder.path().join("ready.before"); // of an update that was killed there
+        for (place, content) in [(&kept, "damaged"), (&before, "older")] {
+            fs::create_dir(place).unwrap();
+            fs::write(place.join("jarvis-ctl"), content).unwrap();
+        }
+        replace(&ready, &kept).unwrap_err(); // there is no such folder
+        assert_eq!(fs::read(kept.join("jarvis-ctl")).unwrap(), b"damaged");
+
+        fs::create_dir(&ready).unwrap();
+        fs::write(ready.join("jarvis-ctl"), "whole").unwrap();
+        for old in [&kept, &before] {
+            fs::create_dir_all(old).unwrap();
+            fs::write(old.join("jarvis-ctl"), "damaged").unwrap();
+        }
+        assert_eq!(replace(&ready, &kept).unwrap(), before);
+        assert_eq!(fs::read(kept.join("jarvis-ctl")).unwrap(), b"whole");
+        assert_eq!(fs::read(before.join("jarvis-ctl")).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn a_line_of_the_sums_counts_without_its_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let (names, program) = (["jarvis-ctl".to_owned()], folder.path().join("jarvis-ctl"));
+        fs::write(&program, "whole").unwrap();
+        let line = sum(&program).unwrap();
+        fs::write(folder.path().join(&UPDATES.programs.sums), line.trim_end()).unwrap();
+        assert!(is_whole(folder.path(), &names));
+        fs::write(&program, "wholf").unwrap();
+        assert!(!is_whole(folder.path(), &names));
     }
 }

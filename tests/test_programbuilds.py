@@ -1,9 +1,12 @@
 """Which build of the Rust programs an update takes and refuses, and the way back (ADR 0077)."""
 
+import ctypes
+import errno
 import os
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -445,6 +448,73 @@ def test_a_drive_that_cannot_swap_gets_the_new_build_too(
     assert not programbuilds.damaged(computer.root)
     assert computer.runs() == {computer.old}
     assert {one.name for one in computer.target.iterdir()} == {"programs", "release"}
+
+
+def test_a_drive_that_cannot_swap_keeps_a_build_when_the_new_one_finds_no_room(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)
+    program = computer.target / "release" / NAMES[1]
+    damage(program)
+    damaged = program.read_bytes()
+    kept, rename = computer.target / "programs" / computer.old, Path.rename
+
+    def renamed(self: Path, target: Path) -> Path:
+        if target == kept and self.name == "ready":
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", renamed)
+    with pytest.raises(BuildError, match="No space"):
+        computer.obtain("HEAD")
+
+    assert program.read_bytes() == damaged
+
+
+def test_a_swap_that_fails_for_want_of_room_is_not_tried_in_another_way(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object) -> int:
+        ctypes.set_errno(errno.ENOSPC)
+        return -1
+
+    program = computer.target / "release" / NAMES[1]
+    damage(program)
+    damaged = program.read_bytes()
+    monkeypatch.setattr(
+        programbuilds.ctypes, "CDLL", lambda *_, **__: SimpleNamespace(renameat2=full)
+    )
+
+    with pytest.raises(BuildError, match="No space"):
+        computer.obtain("HEAD")
+
+    assert program.read_bytes() == damaged
+
+
+def test_a_drive_that_cannot_swap_can_keep_the_way_back_again_and_again(
+    computer: Computer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(programbuilds, "_RENAME_EXCHANGE", 1 << 30)
+    builds = computer.target / "programs"
+    shutil.rmtree(computer.target / "release")
+    write_programs(computer.target / "release", computer.old)
+
+    for _ in range(2):
+        damage(builds / computer.old / NAMES[0])
+        assert programbuilds.save(computer.root) == computer.old
+        assert programbuilds.Build(NAMES, computer.old).is_in(builds / computer.old)
+        assert {one.name for one in builds.iterdir()} == {computer.old, "current"}
+
+
+def test_nobody_else_can_write_the_sums(computer: Computer) -> None:
+    before = os.umask(0)
+    try:
+        digest = computer.obtain(computer.second)
+    finally:
+        os.umask(before)
+
+    sums = computer.target / "programs" / str(digest) / programbuilds.SUMS
+    assert sums.stat().st_mode & 0o777 == 0o644
 
 
 def test_the_way_back_is_kept_whole_though_a_damaged_copy_is_there(computer: Computer) -> None:

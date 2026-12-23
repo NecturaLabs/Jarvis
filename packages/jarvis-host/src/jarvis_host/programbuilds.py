@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import hashlib
 import os
 import platform
@@ -519,27 +520,49 @@ def _put(ready: Path, kept: Path, names: tuple[str, ...]) -> None:
     `kept` is damaged, a part of a build, or runs no longer. It may still be in use, so both change
     places in one step and it is deleted afterwards.
     """
-    (ready / SUMS).write_text(sums(ready, names), encoding="utf-8")
+    beside, old = ready / SUMS, ready
+    beside.write_text(sums(ready, names), encoding="utf-8")
+    beside.chmod(0o644)  # whatever the umask, for nobody else may change it
     for path in (*ready.iterdir(), ready):
         _written(path)
-    if kept.exists() and _swapped(ready, kept):
-        _written(kept.parent)
-        shutil.rmtree(ready, ignore_errors=True)  # the new one is in place
-        return
-    ready.rename(kept)
+    if not kept.exists():
+        ready.rename(kept)
+    elif not _swapped(ready, kept):
+        old = _replaced(ready, kept)
     _written(kept.parent)
+    shutil.rmtree(old, ignore_errors=True)  # the new one is in place
 
 
 def _swapped(one: Path, other: Path) -> bool:
-    """Have two folders change names in one step.
+    """Have two folders change names in one step. False: this drive cannot do that.
 
-    A drive that cannot do that has `other` moved out of the way: False, and `one` may be renamed.
+    Raises:
+        OSError: a drive that can do that did not.
     """
     names = (_AT_FDCWD, os.fsencode(one), _AT_FDCWD, os.fsencode(other))
-    if not ctypes.CDLL(None).renameat2(*names, _RENAME_EXCHANGE):
+    if not ctypes.CDLL(None, use_errno=True).renameat2(*names, _RENAME_EXCHANGE):
         return True
-    other.rename(one.with_name(f"{one.name}.before"))
+    why = ctypes.get_errno()
+    if why not in {errno.EINVAL, errno.ENOSYS}:  # such as no room, which two renames need as well
+        raise OSError(why, os.strerror(why), str(other))
     return False
+
+
+def _replaced(ready: Path, kept: Path) -> Path:
+    """Rename a build to `kept` in two steps. Return where the one before is now.
+
+    Raises:
+        OSError: one of the steps failed. After the second, the one before is back.
+    """
+    before = ready.with_name(f"{ready.name}.before")
+    shutil.rmtree(before, ignore_errors=True)  # of an update that was killed here
+    kept.rename(before)
+    try:
+        ready.rename(kept)
+    except OSError:
+        before.rename(kept)
+        raise
+    return before
 
 
 def _written(path: Path) -> None:
