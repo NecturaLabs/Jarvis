@@ -11,12 +11,12 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from http import HTTPStatus
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from jarvis import config, contract
 from jarvis.transcript import SUFFIX, thaw_transcript
-from jarvis_host.webchat import maintenance
+from jarvis_host.webchat import maintenance, run_meta
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -25,9 +25,16 @@ from jarvis_host.webchat.chat import (
 )
 from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, ImageUploadError, image_id
 from jarvis_host.webchat.profilefiles import held
-from jarvis_host.webchat.queue import MAX_QUEUED, Queued, QueueFullError, QueueView, compact_text
+from jarvis_host.webchat.queue import (
+    MAX_QUEUED,
+    MAX_QUEUED_ALL,
+    Queued,
+    QueueFullError,
+    QueueView,
+    compact_text,
+)
 from jarvis_host.webchat.run_meta import MAX_INPUT
-from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN
+from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, RESTARTING, runs_folder
 from jarvis_host.webchat.speech import audio_format, clip_id
 from jarvis_host.webchat.store import MAX_CHATS, chat_id
 from jarvis_host.webchat.titles import provisional_title
@@ -55,14 +62,18 @@ ROUTES = frozenset(
 LOG = logging.getLogger(__name__)
 TEXTS: dict[str, str] = contract.TEXTS["chats"]
 FOLLOW_WAIT_S = 5.0  # how long a follow waits for the run a chat's queue is starting
-INVALID = "Invalid request."
-WORDS = f"Enter a message of up to {MAX_INPUT:,} characters."
-FULL = f"Up to {MAX_QUEUED} messages can wait in a chat, and 40 in all."
+_SAID: dict[str, str] = contract.TEXTS["message"]
+_WAITING: dict[str, str] = contract.TEXTS["queue"]
+INVALID = _SAID["invalid"]
+WORDS = _SAID["words"].format(most=f"{MAX_INPUT:,}")
+FULL = _WAITING["full"].format(chat=MAX_QUEUED, account=MAX_QUEUED_ALL)
 MAX_AT = 1000  # the largest index `/api/queue/add` takes; a larger one is a mistake
-GONE = "That message is no longer waiting."
-NOT_STARTED = "Jarvis could not start that message. It waits first in the queue: try again."
+GONE, NOT_STARTED = _WAITING["gone"], _WAITING["not_started"]
 
 type Answer = tuple[dict[str, object], HTTPStatus]
+
+# The Rust program alone answers for the requests it keeps. It could not, or this were not asked.
+_KEPT_ELSEWHERE: Answer = ({"error": RESTARTING}, HTTPStatus.SERVICE_UNAVAILABLE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +100,8 @@ def answer(
     service: ChatService, chats: Chats, path: str, body: dict[str, object], sender: Sender
 ) -> Answer:
     """Answer one of `ROUTES` for the profile `chats` belongs to."""
+    if service.keeper is not None:
+        return _KEPT_ELSEWHERE
     handlers: dict[str, Callable[[ChatService, Chats, dict[str, object], Sender], Answer]] = {
         "/api/stop": _stop,
         "/api/steer": _steer,
@@ -105,6 +118,8 @@ def unsaved_chats(service: ChatService, root: Path) -> dict[str, object]:
 
     A chat's title is its running request's, or its first words.
     """
+    if service.keeper is not None:
+        return service.keeper.chats(root.name)
     waiting: list[dict[str, object]] = []
     for chat, first, count in service.queues.waiting(root):
         run = service.run_of(root.name, chat)
@@ -138,32 +153,51 @@ def chat_list(service: ChatService, history: Chats) -> list[dict[str, object]]:
     return [*only_queued, *rows]
 
 
-def _thaw(root: Path, session: str) -> None:
+def end_session(service: ChatService, root: Path, session: str) -> None:
+    """Drop what a browser session queued and stop what it runs, once it is signed out."""
+    if service.keeper is None:
+        service.queues.drop_session(root, session)
+    service.stop_session(root.name, session)
+
+
+def end_profile(service: ChatService, root: Path) -> None:
+    """Drop all that a revoked account queued and stop what it runs."""
+    if service.keeper is not None:
+        service.keeper.stop_profile(root.name, clears=True)
+        return
+    service.queues.clear(root)
+    service.stop_profile(root.name)
+
+
+def running(service: ChatService, profile: str) -> dict[str, object] | None:
+    """Return the profile's running request as a page that opens is told of it."""
+    if service.keeper is not None:
+        return service.keeper.run(profile)
+    run = service.run_of(profile)
+    return run.info() if run is not None else None
+
+
+def thaw(root: Path, session: str) -> None:
+    """Restore a chat's transcript, ready for its next request."""
     with suppress(OSError), held(root, transcript_folder(root), make=False) as transcripts:
         thaw_transcript(transcripts / f"{session}{SUFFIX}")
 
 
-def going_on(service: ChatService, root: Path, chat: str, cold: str = "") -> dict[str, object]:
+def going_on(service: ChatService, root: Path, chat: str) -> dict[str, Any]:
     """Return what only the server knows of a chat: its run, what steers that, and its queue.
 
-    `cold` is the transcript to restore first, ready for the next request.
+    A message between the queue and its run is waited for until it runs.
     """
-    if cold:
-        _thaw(root, cold)
-    run, queue = _run_and_queue(service, root, chat)
+    if service.keeper is not None:
+        return service.keeper.chat(root.name, chat)
+    run, queue = service.run_of(root.name, chat), service.queues.view(root, chat)
+    if run is None and not queue["items"]:
+        run = await_run(service, root, chat)
     return {
         "running": run.info() if run is not None else None,
         "steers": run.steers() if run is not None else [],
         "queue": queue,
     }
-
-
-def _run_and_queue(service: ChatService, root: Path, chat: str) -> tuple[Run | None, QueueView]:
-    """Return the chat's run and queue. A message between the two is waited for until it runs."""
-    run, queue = service.run_of(root.name, chat), service.queues.view(root, chat)
-    if run is None and not queue["items"]:
-        run = await_run(service, root, chat)
-    return run, queue
 
 
 def chat_detail(
@@ -175,36 +209,30 @@ def chat_detail(
         found = history.get(key, with_images=True, identified=True, paged=paged)
     except ValueError, TypeError:
         return None
-    run, queue = _run_and_queue(service, history.file.parent, key)
-    if found is None and run is None and not queue["items"]:  # or it was saved since the first look
+    now = going_on(service, history.file.parent, key)
+    run = now["running"]
+    if found is None and run is None and not now["queue"]["items"]:
+        # or it was saved since the first look
         found = history.get(key, with_images=True, identified=True, paged=paged)
         if found is None:
             return None
+    detail: dict[str, object] = {"id": key}
     if found is None:  # a new chat's first request is not saved until it ends
-        shown: dict[str, object] = {"running": run.info()} if run is not None else {}
-        if run is not None and (waiting := run.steers()):
-            shown["steers"] = waiting
-        return {
-            "id": key,
-            "title": run.title if run else "",
-            "messages": [],
-            **shown,
-            "queue": queue,
-        }
-    title, messages = found
-    # Opening a quiet chat restores its transcript first, ready for the next request.
-    root = history.file.parent
-    _thaw(root, history.session(key))
-    detail: dict[str, object] = {"id": key, "title": title, "messages": messages}
-    if effort := history.effort(key):
-        detail["effort"] = effort
-    if (context := history.context(key)) is not None:
-        detail["context"] = context
+        detail |= {"title": run["title"] if run else "", "messages": []}
+    else:
+        detail["title"], detail["messages"] = found
+        thaw(history.file.parent, history.session(key))
+        if effort := history.effort(key):
+            detail["effort"] = effort
+        if (context := history.context(key)) is not None:
+            detail["context"] = context
+        if run is not None:
+            run = {name: value for name, value in run.items() if name not in {"chat", "title"}}
     if run is not None:
-        detail["running"] = run.info(chat=False)
-    if run is not None and (waiting := run.steers()):
-        detail["steers"] = waiting
-    detail["queue"] = queue
+        detail["running"] = run
+        if now["steers"]:
+            detail["steers"] = now["steers"]
+    detail["queue"] = now["queue"]
     return detail
 
 
@@ -250,6 +278,14 @@ def follow(
     after = body.get("after", 0)
     if type(after) is not int or after < 0:
         raise ValueError
+    run = followed(service, history, chat, request)
+    return run if isinstance(run, dict) else run.subscribe(after)
+
+
+def followed(
+    service: ChatService, history: Chats, chat: str, request: str
+) -> Run | dict[str, object]:
+    """Return the run a page follows in `chat`, or the event that says what became of it."""
     if (
         request
         and not service.run_of(history.file.parent.name, chat)
@@ -258,7 +294,7 @@ def follow(
         return saved
     run = await_run(service, history.file.parent, chat)
     if run and (not request or run.request == request):
-        return run.subscribe(after)
+        return run
     if request and (saved := history.committed(chat, request)):
         return saved
     return {"type": "error", "error": NO_RUN}
@@ -431,7 +467,10 @@ def _tell(service: ChatService, chats: Chats, chat: str) -> QueueView:
 def _stop(service: ChatService, chats: Chats, body: dict[str, object], _sender: Sender) -> Answer:
     if (named := _named(body)) is None:
         return {"error": INVALID}, HTTPStatus.BAD_REQUEST
-    return {"stopped": service.stop(chats.file.parent.name, *named)}, HTTPStatus.OK
+    stopped = service.stop(chats.file.parent.name, *named)
+    if not stopped and named[0]:  # it may come yet, even after a restart
+        run_meta.keep_stop(runs_folder(chats.file.parent), named[0])
+    return {"stopped": stopped}, HTTPStatus.OK
 
 
 def _steer(service: ChatService, chats: Chats, body: dict[str, object], sender: Sender) -> Answer:
@@ -660,13 +699,13 @@ def _parse_images(body: dict[str, object], *, vision: bool) -> tuple[str, ...] |
     if raw_images is None:
         return ()
     if not isinstance(raw_images, list) or len(raw_images) > MAX_IMAGES_PER_TURN:
-        return f"Attach up to {MAX_IMAGES_PER_TURN} valid images."
+        return _SAID["pictures"].format(most=MAX_IMAGES_PER_TURN)
     try:
         images = tuple(image_id(item) for item in raw_images)
     except ValueError, TypeError:
-        return "Invalid image attachment."
+        return _SAID["picture"]
     if images and not vision:
-        return "Image attachments are unavailable here."
+        return _SAID["no_pictures"]
     return images
 
 
@@ -679,7 +718,7 @@ def parse_reply(
         return images
     words = body.get("message")
     if not isinstance(words, str) or len(words) > MAX_INPUT or (not words.strip() and not images):
-        return f"Enter a message of up to {MAX_INPUT:,} characters."
+        return WORDS
     speak, effort = body.get("speak", False), body.get("effort", "")
     audio = audio_format(body.get("audio", "wav"))
     if (
@@ -688,13 +727,13 @@ def parse_reply(
         or effort not in {"", *config.EFFORTS}
         or audio is None
     ):
-        return "Invalid speech or effort option."
+        return _SAID["options"]
     try:
         key = body.get("chat")
         chat = None if key is None else chat_id(key)
         clip = "" if body.get("clip") is None else clip_id(body.get("clip"))
     except ValueError, TypeError:
-        return "Invalid chat or recording."
+        return _SAID["chat"]
     return chat, words.strip(), clip, images, speak, audio == "opus", str(effort)
 
 
@@ -706,13 +745,15 @@ def delete_chat(
         key = chat_id(body.get("chat"))
     except ValueError, TypeError:
         return {"error": TEXTS["invalid"]}, HTTPStatus.BAD_REQUEST
+    if service.keeper is not None:
+        return _KEPT_ELSEWHERE
     if service.holds(profile):
         return {"error": TEXTS["busy"]}, HTTPStatus.CONFLICT
     try:
         deleted = history.delete(key)
     except sqlite3.Error:
         LOG.exception("Could not update a chat database.")
-        return {"error": "Jarvis couldn't delete that chat."}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"error": TEXTS["kept"]}, HTTPStatus.INTERNAL_SERVER_ERROR
     dropped = service.queues.drop(history.file.parent, key)
     if not (deleted or dropped):
         return {"error": TEXTS["missing"]}, HTTPStatus.NOT_FOUND
@@ -730,13 +771,15 @@ def delete_chats(
         keys = []
     if not 0 < len(keys) <= MAX_CHATS:
         return {"error": TEXTS["choose"]}, HTTPStatus.BAD_REQUEST
+    if service.keeper is not None:
+        return _KEPT_ELSEWHERE
     if service.holds(profile):
         return {"error": TEXTS["busy"]}, HTTPStatus.CONFLICT
     try:
         deleted = history.delete_many(keys)
     except sqlite3.Error:
         LOG.exception("Could not update a chat database.")
-        return {"error": "Jarvis couldn't delete those chats."}, HTTPStatus.INTERNAL_SERVER_ERROR
+        return {"error": TEXTS["all_kept"]}, HTTPStatus.INTERNAL_SERVER_ERROR
     for key in keys:
         if service.queues.drop(history.file.parent, key) and key not in deleted:
             deleted = [*deleted, key]
@@ -749,7 +792,7 @@ def queue_refusal(site: Site, profile: str, key: str, owner: bool) -> str:  # ru
     if store is not None:
         user = store.session_by_key(key) if key else None
         if user is None or user.profile != profile or (owner and not user.owner):
-            return "Browser session changed. Send the message again from this session."
+            return contract.TEXTS["run"]["session_changed"]
     if maintenance.turns_away(site, profile):
         return maintenance.WORDS
     return site.usage_store().usage(profile).refusal(time.time()) or ""

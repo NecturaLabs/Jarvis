@@ -16,7 +16,9 @@ if TYPE_CHECKING:
 HTML: Final = "text/html; charset=utf-8"
 _DOCUMENT: Final = contract.PAGES["document"]
 RIGHTS: Final = " ".join(_DOCUMENT["rights"])
-_CLOSED: Final = re.compile(f"(?i)<(?={'|'.join(_DOCUMENT['closed'])})")
+_CLOSED: Final = re.compile(
+    f"(?a)<(?!{'|'.join(_DOCUMENT['open'])})(?=(?i:{'|'.join(_DOCUMENT['closed'])}))"
+)
 
 
 def is_framed(headers: Message) -> bool:

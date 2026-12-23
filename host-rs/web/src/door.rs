@@ -18,6 +18,7 @@ use crate::{
     files::Files,
     head::LARGEST_HEAD,
     link::{Hello, Link},
+    runs::Life,
     socket,
     told::{self, Told},
     words::strip,
@@ -143,6 +144,12 @@ impl Door {
         self.hello.largest_body.max(own.unwrap_or_default())
     }
 
+    /// The requests of accounts, when this program answers for accounts.
+    pub fn requests_of_accounts(&self) -> Option<Arc<Life>> {
+        let api = self.api.as_ref()?;
+        Some(Arc::clone(api.requests_of_accounts()))
+    }
+
     /// Counts a request as under way until the permit is dropped.
     pub async fn enter(&self) -> Option<SemaphorePermit<'_>> {
         self.requests.acquire().await.ok()
@@ -205,7 +212,10 @@ impl Door {
             };
         }
         let found = if wanted.path == STATUS {
-            let status = self.link.status().await;
+            let status = match &self.api {
+                Some(api) => api.public_status().await,
+                None => self.link.status().await,
+            };
             status.map(|status| ("application/json".to_owned(), status))
         } else {
             let file = self.files.read(&wanted.path).await.ok();

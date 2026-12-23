@@ -5,8 +5,6 @@ Searches and pages are stand-ins that keep what they were asked, so each test se
 
 import json
 import logging
-import socket
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -305,17 +303,14 @@ def test_no_word_of_it_is_logged(
 
 def test_the_words_come_with_the_question_of_the_program_too(served: Served, web: Web) -> None:
     computer = next(iter(served.site.computers().computers(served.profile))).id
-    here, there = socket.socketpair()
-    question = {
-        "profile": served.profile,
+    question: dict[str, object] = {
         "effort": None,
         "computer": computer,
         "words": "Which herons live here?",
     }
-    turn = threading.Thread(target=front.HOLDS["model_turn"], args=(served.site, question, there))
-    turn.start()
-    with here:
-        assert json.loads(here.recv(4096))["model"] == "owner-model"
-    turn.join(10)
+    said = front.ANSWERS["model"](served.site, question)
+    assert said == {"model": "owner-model", "effort": None, "bias": {}}
+    # A question of the judge itself brings none, and leaves these.
+    front.ANSWERS["model"](served.site, {"effort": None, "computer": None, "words": ""})
     assert _asks(served, SEARCH, query="herons")["ok"]
     assert web.judged[0]["user"] == "Which herons live here?"

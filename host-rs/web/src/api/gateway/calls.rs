@@ -36,6 +36,7 @@ use crate::{
     },
     door::Wanted,
     link::Question,
+    runs::{Asked, Ticket},
     store::{
         clock,
         devices::Holder,
@@ -422,6 +423,30 @@ impl Api {
         Ok(Ok((Caller { computer, request }, warned)))
     }
 
+    /// Waits in the line for a turn of the model, with what the Python server says of the model. The
+    /// error says whether a call of the account runs already.
+    async fn turn_of(&self, computer: &Holder, call: &Call) -> Result<(Value, Ticket), bool> {
+        let line = &self.life.line;
+        let profile = format!("{}:cli", computer.profile);
+        if line.holds(&profile) {
+            return Err(true);
+        }
+        let question = Question::Model {
+            effort: call.effort(),
+            computer: Some(&computer.id),
+            words: &call.words,
+        };
+        let told = self.link.ask(question).await;
+        let told = told.and_then(|told| serde_json::from_slice(&told).ok());
+        let asked = Asked {
+            profile,
+            ..Asked::default()
+        };
+        let ticket = line.admit(asked, false).await.map_err(|_| false)?;
+        ticket.seat(|_| ()).await.map_err(|_| false)?;
+        Ok((told.ok_or(false)?, ticket))
+    }
+
     /// Has the model answer a call, and counts what that cost.
     pub(super) async fn complete(
         self: &Arc<Self>,
@@ -437,14 +462,8 @@ impl Api {
             spent: None,
         };
         self.look_ups.recent.said(&caller.computer.id, &call.words);
-        let question = Question::ModelTurn {
-            profile: &caller.computer.profile,
-            effort: call.effort(),
-            computer: Some(&caller.computer.id),
-            words: &call.words,
-        };
         let turn = tokio::select! {
-            turn = self.link.turn(question) => turn,
+            turn = self.turn_of(&caller.computer, call) => turn,
             () = out.gone() => return told.write(caller), // nothing was sent on
         };
         let model = self.model.as_ref();
@@ -454,8 +473,8 @@ impl Api {
                 let effort = words("effort").or_else(|| call.effort.clone());
                 (words("model").unwrap_or_default(), effort, turn)
             }
-            (said, _) => {
-                let is_running = matches!(&said, Ok((said, _)) if said["why"] == json!("running"));
+            (refused, _) => {
+                let is_running = matches!(refused, Err(true));
                 told.outcome = Outcome::Refused;
                 // One that waited for nothing has only its refusal in the log.
                 if !is_running {
@@ -473,7 +492,7 @@ impl Api {
         let sent = call.to(&name, effort.as_deref());
         let ended = self.forward(model, caller, call, sent, extra, out).await;
         // The computer's next call may come as soon as it has all of this one.
-        turn.over().await;
+        drop(turn);
         match ended {
             Ended::Told(said, spent) => {
                 let is_answer = spent.is_some() && said.status.is_success();

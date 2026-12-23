@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Context as _;
 use http::StatusCode;
 use jarvis_contracts::{Json, LIMITS, TEXTS, WEB};
 use jarvis_outgoing::{Known, search_refusal};
@@ -31,6 +32,7 @@ use crate::{
         model::{Client, Question, Served},
     },
     link::{self, Talk},
+    runs,
     store::{hex, random},
     words::strip,
 };
@@ -241,22 +243,26 @@ struct Line {
 
 impl Line {
     async fn answer(&self, question: Value) -> anyhow::Result<Value> {
-        let model = self.api.model.as_ref().ok_or(Halt::HandOn);
-        let model = model.map_err(|_| anyhow::anyhow!("no model"))?;
+        let model = self.api.model.as_ref().context("no model")?;
         // Look-ups of an account come side by side.
         let place = format!("{}:filter:{}", self.account, hex(&random::<16>()?));
-        let (mut said, turn) = self
-            .api
-            .link
-            .turn(link::Question::ModelTurn {
-                profile: &place,
-                effort: None,
-                computer: None,
-                words: "",
-            })
-            .await?;
+        let asked = runs::Asked {
+            profile: place,
+            ..runs::Asked::default()
+        };
+        let ticket = self.api.life.line.admit(asked, false).await;
+        let ticket = ticket.map_err(|why| anyhow::anyhow!("{why:?}"))?;
+        let seated = ticket.seat(|_| ()).await;
+        seated.map_err(|why| anyhow::anyhow!("{why:?}"))?;
+        // Asked once it has the turn, which may have been a while: it is of the model as it is now.
+        let said = self.api.link.ask(link::Question::Model {
+            effort: None,
+            computer: None,
+            words: "",
+        });
+        let mut said: Value = serde_json::from_slice(&said.await.context("no model")?)?;
         let served = Served {
-            name: serde_json::from_value(said["model"].take())?, // there is none without a turn
+            name: serde_json::from_value(said["model"].take())?,
             temperature: None,
             thinking_temperature: None,
             logit_bias: serde_json::from_value(said["bias"].take())?,
@@ -269,7 +275,7 @@ impl Line {
         let client = Client::new(Arc::clone(model), served, Box::new(is_off));
         let question = Question::of_the_filter(question).pinned();
         let answer = client.ask(&question, &mut |_| ()).await;
-        turn.over().await;
+        drop(ticket);
         answer.map_err(|why| anyhow::anyhow!("{why:?}"))
     }
 }

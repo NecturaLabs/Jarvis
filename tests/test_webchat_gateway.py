@@ -353,6 +353,8 @@ def test_a_call_that_is_no_chat_completion_is_refused(served: Served) -> None:
 def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> None:
     gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
     stop = threading.Event()
+    with served.cli() as cli:
+        assert cli.get(MODELS).status_code == 200  # whoever answers is there to be asked
     with served.site.chat.claim(f"{served.profile}:cli", "first", stop), served.cli() as cli:
         busy = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
     assert busy.status_code == 409

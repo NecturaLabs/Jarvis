@@ -880,9 +880,8 @@ def test_a_call_left_in_line_is_never_sent(pairs: tuple[Pair, Pair]) -> None:
             time.sleep(0.1)
         assert wait_until(lambda: not chat.holds(key), timeout_s=5)
     assert not rust.strata.heard
-    chat.draining = True
+    chat.drain()
     said = _alike(rust.side.send(step(rust.side)))
-    chat.draining = False
     assert " 503 " in said.splitlines()[0]
     assert "The server is busy. Try again shortly." in said
 
