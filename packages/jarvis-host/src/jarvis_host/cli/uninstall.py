@@ -117,10 +117,14 @@ def _of_packages(venv: Path) -> set[str]:
     A list that cannot be read raises `OSError` or `ValueError`.
     """
     found: set[str] = set()
-    for listed in venv.glob("lib/python3*/site-packages/*.dist-info/RECORD"):
-        packages = listed.parent.parent.relative_to(venv)
-        with listed.open(encoding="utf-8", newline="") as rows:
-            found.update(os.path.normpath(packages / row[0]) for row in csv.reader(rows) if row)
+    for packages in venv.glob("lib/python3*/site-packages"):
+        place = packages.relative_to(venv)
+        for package in packages.iterdir():  # `glob` would pass over a folder it cannot read
+            listed = package / "RECORD"
+            if package.name.endswith(".dist-info") and os.path.lexists(listed):
+                with listed.open(encoding="utf-8", newline="") as rows:
+                    names = [row[0] for row in csv.reader(rows) if row]
+                found.update(os.path.normpath(place / name) for name in names)
     return found
 
 
@@ -137,7 +141,8 @@ def _why_it_stays(venv: Path) -> str:
         return "it is no longer the environment the installer made"
     try:
         packaged = _of_packages(venv)
-        for folder, _folders, files in venv.walk(on_error=_raise):
+        for folder, folders, files in venv.walk(on_error=_raise):
+            folders.sort()  # so that the same file is named each time
             for file in sorted(files):
                 name = str((folder / file).relative_to(venv))
                 if not _is_ours(name, packaged):
