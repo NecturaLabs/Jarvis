@@ -19,7 +19,7 @@ prompts and model responses. A trial never needs a real account.
    and `OUT` to the results folder. These examples use one development case.
    Use a new process for every trial. Both fixtures require Linux, Bubblewrap and
    the system CA bundle. A Web trial is answered by the built engine (`--engine`)
-   in its own sandbox, where the workspace is `/workspace`. It is offered the
+   and turn (the `eval-gate` skill has the commands), the engine in its own sandbox, where the workspace is `/workspace`. It is offered the
    tools for files, guides and arithmetic only. A case with `sources` needs the
    native client, as no fixture reaches the program that makes Web's look-ups.
 
