@@ -1,24 +1,40 @@
-//! What Jarvis does with the user's running programs: it lists them, and stops one.
+//! What Jarvis does with the user's running programs and with the PC as a whole: it lists the programs and
+//! stops one, says how busy the PC is, and looks at what the user has it watch.
 //!
 //! A process is chosen by its number and never by a name or a pattern. Python keeps which numbers a
 //! request was shown, and asks whose request it is.
 
+pub mod bounded;
+mod disks;
 mod facts;
 mod find;
 mod names;
 mod programs;
 mod protected;
+mod report;
+pub mod sensors;
+mod stats;
 mod stop;
 mod table;
+mod watch;
 mod windows;
 
-use std::path::PathBuf;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread::sleep,
+    time::Duration,
+};
 
+pub use disks::Space;
+pub use jarvis_disks as drives;
+use jarvis_disks::{Drive, Unknown};
+use jarvis_system::scope::Stop;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 /// What the caller knows of this PC. Each call says it, so none here can be old.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Place {
     /// Where Linux lists the processes: `/proc`.
     processes: PathBuf,
@@ -46,17 +62,64 @@ impl Place {
     }
 }
 
+/// What is not in a file. A test answers for the PC.
+pub trait Pc: Send + Sync {
+    /// Waits while something is measured.
+    fn pause(&self, time: Duration);
+    /// How large the file system is that a folder is on, and how much of it is used.
+    fn space(&self, folder: &Path) -> Option<Space>;
+    /// What the drives say of their health, in this time at most.
+    fn drives(&self, time: Duration) -> Result<Vec<Drive>, Unknown>;
+}
+
+/// The computer itself.
+pub struct Computer;
+
+impl Pc for Computer {
+    fn pause(&self, time: Duration) {
+        sleep(time);
+    }
+
+    fn space(&self, folder: &Path) -> Option<Space> {
+        let found = rustix::fs::statvfs(folder).ok()?;
+        Some(Space {
+            total: found.f_blocks * found.f_frsize,
+            used: found.f_blocks.saturating_sub(found.f_bfree) * found.f_frsize,
+        })
+    }
+
+    fn drives(&self, time: Duration) -> Result<Vec<Drive>, Unknown> {
+        drives::read(time)
+    }
+}
+
+const TOOLS: [&str; 6] = [
+    "find_processes",
+    "check_process",
+    "stop_process",
+    "pc_stats",
+    "watch_target",
+    "watch_look",
+];
+
 pub fn knows(name: &str) -> bool {
-    ["find_processes", "check_process", "stop_process"].contains(&name)
+    TOOLS.contains(&name)
 }
 
 /// Does one call, and nothing when Python must. It waits for the disk, Hyprland, half a second for a
-/// listing of every program, and some seconds for one that was told to stop.
-pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
-    let place: Place = read(setting)?;
+/// listing of every program, and some seconds for one that was told to stop. For the figures of `pc_stats` and
+/// for a look of a watch it waits only as long as `contracts/processes.json` says, whatever hangs.
+pub fn call(
+    name: &str,
+    args: Value,
+    setting: Value,
+    pc: &Arc<dyn Pc>,
+    stop: &Stop,
+) -> Option<Value> {
+    let place: Place = read(setting.clone())?;
     match name {
         "find_processes" if args.get("name").is_none() => {
-            answer(Ok::<_, ()>(programs::list(&read(args)?, &place)))
+            answer(Ok::<_, ()>(programs::list(&read(args)?, &place, &**pc)))
         }
         "find_processes" => answer(
             find::find(&read(args)?, &place)
@@ -64,6 +127,18 @@ pub fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
         ),
         "check_process" => answer(stop::check(&read(args)?, &place)),
         "stop_process" => answer(stop::stop(&read(args)?, &place)),
+        "pc_stats" => {
+            let (asked, setting) = (read(args)?, read(setting)?);
+            answer(Ok::<_, ()>(stats::stats(&asked, &place, &setting, pc)))
+        }
+        "watch_target" => answer(
+            watch::target(&read(args)?, &place)
+                .map_err(|why| json!({"kind": "operation", "text": why})),
+        ),
+        "watch_look" => {
+            let (asked, setting) = (read(args)?, read(setting)?);
+            answer(Ok::<_, ()>(watch::look(asked, &setting, &place, stop)))
+        }
         _ => None,
     }
 }

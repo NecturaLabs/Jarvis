@@ -340,7 +340,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
   `hostprogram.py` and `host-rs/program/`; and which download becomes one, `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
-- pictures: `pictures.py`, decoding picture bytes anyone may have made;
+- pictures: `pictures.py` and `host-rs/web/src/pictures.rs`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,

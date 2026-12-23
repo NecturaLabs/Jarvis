@@ -1,8 +1,7 @@
 """Process watches: a PID find_processes listed, read from a fake /proc, said once per change."""
 
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_pc_processes import NOW, OWNER, SELF, TICKS, FakeProc
@@ -16,6 +15,9 @@ from jarvis_host.pc.processes import ProcessOps
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES, STUCK_S, ScreenWatch
 from jarvis_host.pc.windows import WindowOps
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 GAME = 4242
 
@@ -309,19 +311,36 @@ def test_outside_text_refuses_a_process_watch_before_it_runs(rig: Rig) -> None:
             op.prepare(validate_args(op, {"of": "process", "pid": GAME}))
 
 
-def test_a_state_that_cannot_be_read_is_a_failed_check_not_an_exit(
-    rig: Rig, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_missed_read_breaks_an_unconfirmed_disk_wait(rig: Rig) -> None:
+    rig.listed_start(every_s=10)
+    rig.set_state("D")
+    assert rig.tick(20) == []
+    with rig.proc.unreadable(GAME):
+        assert rig.tick(20) == []
+    assert rig.tick(20) == []  # the wait is timed from here: "at every check"
+    assert rig.tick(20) == []
+    rig.tick(20)
+    assert "stuck for 40 seconds" in rig.watch.written_lines[0]
+
+
+def test_checks_that_fail_now_and_then_do_not_end_a_process_watch(rig: Rig) -> None:
     rig.listed_start()
-    real = Path.read_text
+    for _ in range(3):
+        with rig.proc.unreadable(GAME):
+            assert rig.tick() == []
+        assert rig.tick() == []
 
-    def unreadable(path: Path, *args: Any, **kwargs: Any) -> str:  # ruff: ignore[any-type] - read_text's own arguments
-        if path.parent.name == str(GAME):
-            raise PermissionError(13, "Permission denied")
-        return real(path, *args, **kwargs)
+    with rig.proc.unreadable(GAME):
+        told = [rig.tick() for _ in range(3)]
+    assert told[:2] == [[], []]
+    [line] = told[2]
+    assert line == "I can't check on somegame any more, so I've stopped."
+    assert rig.audit.events[-1]["reason"] == "failed"
 
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "read_text", unreadable)
+
+def test_a_state_that_cannot_be_read_is_a_failed_check_not_an_exit(rig: Rig) -> None:
+    rig.listed_start()
+    with rig.proc.unreadable(GAME):
         assert rig.tick() == []
 
     assert [e["event"] for e in rig.audit.events][-1] == "watch_check_failed"

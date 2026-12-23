@@ -18,7 +18,7 @@ pub mod picture;
 mod players;
 mod power;
 mod run;
-mod screenshot;
+pub mod screenshot;
 mod shell;
 pub mod steam;
 pub mod text;

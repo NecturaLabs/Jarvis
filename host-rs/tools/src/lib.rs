@@ -34,6 +34,7 @@ use jarvis_schedule::tools;
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
 use jarvis_tools_pc::{apart, commands::Commands};
+use jarvis_tools_processes::Pc;
 use jarvis_tools_spotify::{Memory, Spotify, Step, world::World};
 use jarvis_tools_web::{
     Web,
@@ -156,6 +157,7 @@ pub struct Place {
     pub networks: PathBuf,
     pub world: Arc<dyn World>,
     pub runner: Arc<dyn Runner>,
+    pub pc: Arc<dyn Pc>,
     /// This program, which starts itself for what [`helped`] does.
     pub program: PathBuf,
 }
@@ -256,6 +258,7 @@ async fn run(
         spotify: Spotify::new(wire.clone(), place.world),
         commands: Commands::new(place.runner.clone()),
         media: Media::new(wire, place.networks, place.runner, &place.program),
+        pc: place.pc,
         itself: place.program,
         python,
         say,
@@ -370,6 +373,7 @@ struct Program {
     spotify: Spotify,
     media: Media,
     commands: Commands,
+    pc: Arc<dyn Pc>,
     /// Its own file.
     itself: PathBuf,
     /// The socket, by which a call sees that Python has hung up.
@@ -583,7 +587,17 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_processes::knows(&call.name) {
-            let work = move || jarvis_tools_processes::call(&call.name, call.args, call.setting);
+            let pc = self.pc.clone();
+            let work = move || {
+                let Call {
+                    name,
+                    args,
+                    setting,
+                    stop,
+                    ..
+                } = call;
+                jarvis_tools_processes::call(&name, args, setting, &pc, &stop)
+            };
             // An empty one: it failed inside, and whether it stopped a process is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
@@ -647,10 +661,9 @@ impl Program {
                 };
                 let requests: Vec<_> = asked.requests.iter().map(Leaving::told).collect();
                 let filters = Filters::without(&asked.off);
-                let question = if asked.again {
-                    filters.second(&requests, &asked.user)
-                } else {
-                    filters.question(&requests, &asked.user)
+                let question = match &asked.again {
+                    Some(refused) => filters.second(&requests, &asked.user, refused),
+                    None => filters.question(&requests, &asked.user),
                 };
                 // More than can be judged at once: nothing may leave, and the caller says so.
                 return question.unwrap_or_else(|| json!({"too_long": !requests.is_empty()}));
@@ -724,9 +737,8 @@ struct Judged {
     requests: Vec<Leaving>,
     user: String,
     off: Vec<String>,
-    /// The first look refused them.
-    #[serde(default)]
-    again: bool,
+    /// The filter that refused them at the first look.
+    again: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1069,6 +1081,7 @@ mod tests {
             networks: "/nonexistent".into(),
             world: Arc::new(Computer::default()),
             runner: goes.clone(),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
         };
         let (mut python, theirs) = StdUnixStream::pair().unwrap();
@@ -1102,6 +1115,7 @@ mod tests {
             networks: "/nonexistent".into(),
             world: Arc::new(Computer::default()),
             runner: goes.clone(),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             program: "/nonexistent".into(),
         };
         let (python, theirs) = StdUnixStream::pair().unwrap();
@@ -1243,6 +1257,7 @@ mod tests {
                 "/nonexistent",
             ),
             commands: Commands::new(runner),
+            pc: Arc::new(jarvis_tools_processes::Computer),
             itself: "/nonexistent".into(),
             python: Arc::new(python.into()),
             say,
@@ -1327,7 +1342,7 @@ mod tests {
         let name = &question["tool"]["function"]["name"];
         assert_eq!(question["messages"][1]["role"], "user");
         let mut again = asked.clone();
-        again["again"] = json!(true);
+        again["again"] = json!("violence");
         let again = result_of("filter_question", again).await;
         assert!(again["max_tokens"].as_u64() > question["max_tokens"].as_u64());
         assert_eq!(again["messages"][1], question["messages"][1]);

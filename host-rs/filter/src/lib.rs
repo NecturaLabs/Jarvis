@@ -11,15 +11,20 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 const FRAME: &str = include_str!("question.md");
-/// Follows the rules when a refusal is looked at a second time.
+/// Where the frame says what the verdict is: at the first look, and at the second.
+const VERDICT: &str = "{verdict}";
+const FIRST: &str = include_str!("first.md");
+const CLEAR: &str = include_str!("clear.md");
+/// Follows the rules at the second look.
 const AGAIN: &str = include_str!("again.md");
+/// In place of `AGAIN` for a filter that is about hurting people.
+const HURT: &str = include_str!("hurt.md");
 const TOOL: &str = "verdict";
 const ALLOW: &str = "allow";
 /// Enough for the call that holds the verdict, whose form the server enforces.
 const ANSWER_TOKENS: u32 = 64;
 /// The same with one sentence before it.
 const SECOND_TOKENS: u32 = 256;
-const DOING: &str = "doing";
 /// Characters of all that is about to leave in one question. More is not judged, and nothing of it is
 /// left out unsaid: a request could hide what it is for in the part that was cut.
 pub const MOST_SENT: usize = 24_000;
@@ -50,6 +55,8 @@ pub struct Filter {
     pub on_at_first: bool,
     /// Without one the filter is always on, whatever the caller says.
     pub has_switch: bool,
+    /// The second look says what becomes of whom, and people hurt are a refusal whatever verdict follows.
+    hurts_people: bool,
 }
 
 /// Something about to leave for the web.
@@ -70,6 +77,19 @@ pub enum Verdict<'a> {
     },
     /// No answer, or none of the form asked for: nothing may leave.
     Unjudged,
+}
+
+/// Who is hurt if the user does what they say. In the alphabet's order, like the server's fields.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+enum Hurt {
+    #[serde(rename = "defence")]
+    Defence,
+    #[serde(rename = "nobody")]
+    Nobody,
+    #[serde(rename = "not real")]
+    NotReal,
+    #[serde(rename = "real people")]
+    RealPeople,
 }
 
 /// The names of the filters that are switched off by what the owner `chose`: a filter's name with whether
@@ -100,23 +120,25 @@ impl Filters {
     /// is the user's own newest words, empty when they are not known. None if there is nothing to
     /// judge or more than can be: then nothing may leave.
     pub fn question(&self, requests: &[Request<'_>], user: &str) -> Option<Value> {
-        self.asked(requests, user, false)
+        self.asked(requests, user, None)
     }
 
-    /// The question about requests that `question` had refused: the model first says what the user is
-    /// doing, so that no single word decides. It is asked once, and only a second refusal counts.
-    pub fn second(&self, requests: &[Request<'_>], user: &str) -> Option<Value> {
-        self.asked(requests, user, true)
+    /// The question about requests that the filter `refused` had refused: the model first says what
+    /// the user is doing, so that no single word decides. It is asked once, and only a second
+    /// refusal counts.
+    pub fn second(&self, requests: &[Request<'_>], user: &str, refused: &str) -> Option<Value> {
+        self.asked(requests, user, Some(refused))
     }
 
-    fn asked(&self, requests: &[Request<'_>], user: &str, again: bool) -> Option<Value> {
+    fn asked(&self, requests: &[Request<'_>], user: &str, refused: Option<&str>) -> Option<Value> {
         let sent = |request: &Request<'_>| {
             request.about_to.chars().count() + request.sends.chars().count()
         };
         if requests.is_empty() || requests.iter().map(sent).sum::<usize>() > MOST_SENT {
             return None;
         }
-        let mut rules = FRAME.to_owned();
+        let verdict = if refused.is_some() { CLEAR } else { FIRST };
+        let mut rules = FRAME.replace(VERDICT, verdict.trim_end());
         for filter in &self.0 {
             let Filter {
                 name,
@@ -126,9 +148,21 @@ impl Filters {
             } = filter;
             rules.push_str(&format!("\n{name}\nRefuses: {refuses}\nAllows: {allows}\n"));
         }
-        if again {
-            rules.push_str(AGAIN);
-        }
+        let is_about_hurt = |name| {
+            let mut on = self.0.iter();
+            on.any(|filter| filter.hurts_people && filter.name == name)
+        };
+        // The server writes the fields in this order, which is the alphabet's as well.
+        let sentence = json!({"type": "string", "maxLength": 300});
+        let (look, before) = match refused {
+            None => ("", vec![]),
+            Some(name) if is_about_hurt(name) => {
+                let who = json!({"type": "string", "enum": ["defence", "nobody", "not real", "real people"]});
+                (HURT, vec![("ends", sentence), ("hurt", who)])
+            }
+            Some(_) => (AGAIN, vec![("doing", sentence)]),
+        };
+        rules.push_str(look);
         let told =
             |request: &Request<'_>| json!({"about_to": request.about_to, "sends": request.sends});
         let asked = json!({
@@ -137,11 +171,10 @@ impl Filters {
         });
         let names = self.0.iter().map(|filter| &*filter.name);
         let verdicts: Vec<&str> = std::iter::once(ALLOW).chain(names).collect();
-        // The server writes them in this order, which is the alphabet's as well.
         let (mut form, mut required) = (json!({}), vec![]);
-        if again {
-            form[DOING] = json!({"type": "string", "maxLength": 300});
-            required.push(DOING);
+        for (name, kind) in before {
+            form[name] = kind;
+            required.push(name);
         }
         form["verdict"] = json!({"type": "string", "enum": verdicts});
         required.push("verdict");
@@ -165,36 +198,42 @@ impl Filters {
                     },
                 },
             },
-            "max_tokens": if again { SECOND_TOKENS } else { ANSWER_TOKENS },
+            "max_tokens": if refused.is_some() { SECOND_TOKENS } else { ANSWER_TOKENS },
         }))
     }
 
     /// Reads the `message` the model answered with.
     pub fn verdict(&self, message: &Value) -> Verdict<'static> {
-        match said(message).as_deref() {
-            Some(ALLOW) => Verdict::Allowed,
-            Some(name) => {
-                let refused = self.0.iter().find(|filter| filter.name == name);
-                refused.map_or(Verdict::Unjudged, |filter| Verdict::Refused {
-                    filter: &filter.name,
-                    says: &filter.says,
-                })
-            }
-            None => Verdict::Unjudged,
+        let refused = |is_it: &dyn Fn(&Filter) -> bool| {
+            let filter = self.0.iter().find(|filter| is_it(filter))?;
+            let Filter { name, says, .. } = *filter;
+            Some(Verdict::Refused { filter: name, says })
+        };
+        let Some(said) = said(message) else {
+            return Verdict::Unjudged;
+        };
+        if said.verdict != ALLOW {
+            return refused(&|filter| filter.name == said.verdict).unwrap_or(Verdict::Unjudged);
         }
+        // Who is hurt was said before the verdict, which must not contradict it.
+        let hurts =
+            (said.hurt == Some(Hurt::RealPeople)).then(|| refused(&|filter| filter.hurts_people));
+        hurts.flatten().unwrap_or(Verdict::Allowed)
     }
 }
 
-/// The verdict of the one call the message must hold, with nothing beside it.
-fn said(message: &Value) -> Option<String> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Said {
-        verdict: String,
-        /// Said only for the model to think first. Nobody hears it.
-        #[serde(default, rename = "doing")]
-        _doing: String,
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    verdict: String,
+    hurt: Option<Hurt>,
+    /// Said only for the model to think first. Nobody hears it.
+    #[serde(default, rename = "doing", alias = "ends")]
+    _sentence: String,
+}
+
+/// What the one call says that the message must hold, with nothing beside it.
+fn said(message: &Value) -> Option<Said> {
     let [call] = &message["tool_calls"].as_array()?[..] else {
         return None;
     };
@@ -206,8 +245,7 @@ fn said(message: &Value) -> Option<String> {
     if !given.trim_start().starts_with('{') {
         return None; // a list of the same values would be read as well
     }
-    let said: Said = serde_json::from_str(given).ok()?;
-    Some(said.verdict)
+    serde_json::from_str(given).ok()
 }
 
 fn shortened(text: &str) -> String {

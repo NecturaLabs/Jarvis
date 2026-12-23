@@ -14,6 +14,37 @@
     "game": 40
   },
   "sorts": ["memory", "cpu", "newest"],
+  "stats": {
+    "cpu_sample_s": 0.25,
+    "within_s": 3,
+    "top": 3,
+    "busy_percent": 1.0,
+    "hot_c": 90,
+    "nearly_full": 0.9,
+    "hardware": 80,
+    "in_words": [
+      [" °C", " degrees Celsius"],
+      [" °F", " degrees Fahrenheit"],
+      [" GB VRAM", " gigabytes of video memory"],
+      [" GB RAM", " gigabytes of memory"],
+      [" GB", " gigabytes"],
+      [" MB", " megabytes"],
+      [" TB", " terabytes"],
+      [" (?)", ""]
+    ]
+  },
+  "watch": {
+    "process_s": 2,
+    "windows_s": 5,
+    "picture_s": 15,
+    "stuck_s": 30,
+    "stuck_checks": 3,
+    "freeze_changes": 2,
+    "freeze_checks": 3,
+    "freeze_s": 60,
+    "freeze_cpu": 0.02,
+    "freeze_long_s": 180
+  },
   "filler": ["app", "application", "game", "process", "processes", "program", "the"],
   "protected": {
     "programs": [
@@ -137,6 +168,60 @@
       "protected": "never stopped ({why})",
       "more": "{count} more are not listed.",
       "note": "No PID is listed here. To stop a program, call find_processes with its name."
+    },
+    "stats": {
+      "processor": "Processor",
+      "threads": "({count} threads)",
+      "pc": "PC: {parts}.",
+      "ram": "{size} GB RAM",
+      "vram": "graphics card with {size} GB VRAM",
+      "cpu": "CPU: {parts}.",
+      "busy": "{percent}% busy",
+      "swamped": "more work waiting than its {count} threads can run at once",
+      "memory": "Memory: {used} of {total} GB used ({share}), {free} GB free.",
+      "graphics": "Graphics card: {parts}.",
+      "vram_used": "{used} of {total} GB VRAM used ({share})",
+      "swap": "Swap: {used} of {total} GB used ({share}).",
+      "most_memory": "Using the most memory: {programs}.",
+      "most_cpu": "Using the most CPU: {programs}.",
+      "gigabytes": "{size} GB",
+      "megabytes": "{size} MB",
+      "disk": "{disk}: {used} of {total} GB used ({share}), {free} GB free.",
+      "up": "Up {time}.",
+      "day": "{count} day",
+      "days": "{count} days",
+      "hour": "{count} hour",
+      "hours": "{count} hours",
+      "minute": "{count} minute",
+      "minutes": "{count} minutes",
+      "celsius": "{degrees} °C",
+      "celsius_said": "{degrees} degrees Celsius",
+      "fahrenheit": "{degrees} °F",
+      "fahrenheit_said": "{degrees} degrees Fahrenheit",
+      "worth": "Worth a look: {what}.",
+      "well": "Nothing is near its limit.",
+      "details": "Details, only if the owner asks:",
+      "cpu_hot": "the CPU is hot at {degrees}",
+      "cpu_swamped": "the CPU has more work than it can run at once",
+      "memory_full": "memory is nearly full at {percent} percent",
+      "card_hot": "the graphics card is hot at {degrees}",
+      "vram_full": "video memory is nearly full at {percent} percent",
+      "disk_full": "{disk} is nearly full at {percent} percent",
+      "home_disk": "the home disk",
+      "root_disk": "the root disk",
+      "other_disk": "another disk",
+      "disk_named": "disk {name}",
+      "cpu_said": "the CPU is at {percent} percent",
+      "memory_said": "memory is {used} of {total} gigabytes",
+      "card_said": "the graphics card is at {percent} percent",
+      "vram_said": "with {used} of {total} gigabytes of video memory used",
+      "disk_said": "{disk} is {percent} percent full"
+    },
+    "watch": {
+      "reader_off": "the picture reader is off",
+      "process_hangs": "Linux does not say how the process is",
+      "windows_hang": "the windows were not listed in time",
+      "picture_hangs": "no picture came in time"
     }
   }
 }
