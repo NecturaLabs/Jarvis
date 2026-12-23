@@ -1,14 +1,23 @@
 //! The checkout that an update moves forward, and where Git gets its new commits.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    os::unix::ffi::OsStringExt as _,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
 
 use toml_edit::DocumentMut;
 
 use crate::{
     contract::of_updates,
     place::Place,
-    steps::{Steps, Trouble, failed},
+    runner::MOST,
+    steps::{Steps, Trouble, failed, harmless},
 };
+
+const ALL_FILES: &str = "--untracked-files=all";
 
 /// The checked-out branch of the releases, and the remote it follows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,11 +96,117 @@ impl Checkout {
     ///
     /// Something in it was edited, or is not in Git.
     pub fn clean_head(&self, steps: &mut Steps<'_>) -> Result<String, Trouble> {
-        let status = ["status", "--porcelain", "--untracked-files=all"];
+        let status = ["status", "--porcelain", ALL_FILES];
         if !steps.read_git(&self.root, &status)?.is_empty() {
             return Err(failed("edited", &[]));
         }
         self.head(steps)
+    }
+
+    /// Deletes the locks of a Git that ended with the computer. One from after its start may be of a
+    /// Git that runs, and then Git says what to do.
+    ///
+    /// # Errors
+    ///
+    /// One cannot be deleted.
+    pub fn unlock(&self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
+        let started = fs::read_to_string("/proc/stat").unwrap_or_default();
+        let started = started.lines().find_map(|line| line.strip_prefix("btime "));
+        let Some(started) = started.and_then(|seconds| seconds.trim().parse().ok()) else {
+            return Ok(());
+        };
+        let started = SystemTime::UNIX_EPOCH + Duration::from_secs(started);
+        let branch = format!("refs/heads/{}.lock", self.branch);
+        for name in ["index.lock", "HEAD.lock", "ORIG_HEAD.lock", &branch] {
+            let path = steps.read_git(&self.root, &["rev-parse", "--git-path", name])?;
+            let path = self.root.join(path);
+            let written = fs::symlink_metadata(&path).and_then(|found| found.modified());
+            if written.is_ok_and(|written| written < started) {
+                fs::remove_file(&path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts back what Git left when it moved the checkout between `head`, where it still is, and
+    /// `other`, and was cut short: files of the other commit, the starts of some, and files that are
+    /// gone. What is anything else somebody changed, and that stays.
+    ///
+    /// # Errors
+    ///
+    /// Git cannot put them back.
+    pub fn put_back(&self, steps: &mut Steps<'_>, head: &str, other: &str) -> Result<(), Trouble> {
+        let mut names = |args: &[&str], from: usize| -> Result<BTreeSet<String>, Trouble> {
+            let ended = steps.git(&self.root, args)?;
+            if ended.code != 0 {
+                return Err(failed("git_unread", &[("what", args[0])]));
+            }
+            let names = ended.out.split('\0').filter_map(|name| name.get(from..));
+            let names = names.filter(|name| !name.is_empty());
+            Ok(names.map(str::to_owned).collect())
+        };
+        let status = ["status", "--porcelain", "-z", "--no-renames", ALL_FILES];
+        let changed = names(&status, 3)?;
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let moves = ["diff", "--name-only", "-z", "--no-renames", head, other];
+        let mut left = names(&moves, 0)?;
+        left.retain(|name| changed.contains(name));
+        let mut there = names(&["ls-tree", "-r", "-z", "--name-only", head], 0)?;
+        there.retain(|name| left.contains(name));
+        let mut mended = Vec::new();
+        for name in left {
+            if self.is_left(steps, &name, other)? {
+                mended.push(name);
+            }
+        }
+        let (old, new): (Vec<_>, Vec<_>) = mended.iter().partition(|name| there.contains(*name));
+        let source = format!("--source={head}");
+        let restore = ["restore", &source, "--staged", "--worktree"];
+        for (does, names) in [
+            (&restore[..], old),
+            (
+                &["rm", "--cached", "--quiet", "--ignore-unmatch"],
+                new.clone(),
+            ),
+        ] {
+            for some in names.chunks(200) {
+                let mut args = [&["--literal-pathspecs"], does, &["--"]].concat();
+                args.extend(some.iter().map(|name| name.as_str()));
+                steps.change(&self.root, &args, "not_reset")?;
+            }
+        }
+        for name in new {
+            let path = self.root.join(name);
+            match fs::remove_file(&path) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why.into()),
+                _ => {}
+            }
+            // Those above it that it was alone in. One that holds something stays.
+            let mut above = path.parent();
+            while let Some(folder) = above.filter(|folder| *folder != self.root) {
+                above = fs::remove_dir(folder).ok().and_then(|()| folder.parent());
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether Git may have left the file `name` as it is on its way to `other`.
+    fn is_left(&self, steps: &mut Steps<'_>, name: &str, other: &str) -> Result<bool, Trouble> {
+        let path = self.root.join(name);
+        let held = match fs::symlink_metadata(&path) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Ok(found) if found.is_symlink() => fs::read_link(&path)?.into_os_string().into_vec(),
+            Ok(found) if found.is_file() && found.len() <= MOST as u64 => fs::read(&path)?,
+            _ => return Ok(false),
+        };
+        let whole = format!("{other}:{name}");
+        let whole = steps.git(&self.root, &["cat-file", "--filters", &whole])?;
+        // A letter may be cut in the middle.
+        let held = String::from_utf8_lossy(&held);
+        let held = held.trim_end_matches(char::REPLACEMENT_CHARACTER);
+        Ok(whole.code == 0 && whole.out.starts_with(held))
     }
 
     pub fn head(&self, steps: &mut Steps<'_>) -> Result<String, Trouble> {
@@ -163,17 +278,16 @@ impl Checkout {
         if let (Some(old), Some(new)) = (old, new) {
             let name = if old == new { "same" } else { "newer" };
             let about = [("old", &*old), ("new", &new)];
-            steps
-                .talk
-                .say(&of_updates(&format!("{name}_version"), &about));
+            let line = of_updates(&format!("{name}_version"), &about);
+            steps.talk.say(&harmless(&line));
         }
         let commits = format!("{before}..{target}");
         for asked in [
-            &["log", "--oneline", &commits][..],
-            &["diff", "--stat", before, target],
+            &["log", "--no-color", "--oneline", &commits][..],
+            &["diff", "--no-color", "--stat", before, target],
         ] {
             let said = steps.read_git(&self.root, asked)?;
-            steps.talk.line(&said);
+            steps.talk.line(&harmless(&said));
         }
         Ok(())
     }
