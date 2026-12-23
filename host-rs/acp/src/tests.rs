@@ -456,6 +456,46 @@ fn a_prompt_typed_right_after_clear_runs_on_the_cleared_session() {
 }
 
 #[test]
+fn three_prompts_wait_for_a_stopped_request_and_the_next_is_refused_at_once() {
+    let go = Arc::<Latch>::default();
+    let mut app = App::new(until(&go));
+    let session = app.open();
+    app.prompt(&session, "work");
+    app.played.begun.wait(LONG);
+    app.stop(&session);
+    for _ in 0..3 {
+        app.prompt(&session, "next");
+    }
+    let more = app.prompt(&session, "one too many");
+    app.read();
+    assert_eq!(session.state().waiting, 3);
+    assert_eq!(app.code(more), -32003);
+    go.set();
+}
+
+#[test]
+fn a_clear_waits_for_the_one_before_it() {
+    let go = Arc::<Latch>::default();
+    let mut app = App::new(until(&go));
+    app.played.go.set();
+    let session = app.open();
+    let first = app.prompt(&session, "work");
+    app.played.begun.wait(LONG);
+    app.stop(&session);
+    let before = Arc::<Latch>::default();
+    session.state().clearing = Some(Arc::clone(&before));
+    let cleared = app.prompt(&session, "/clear");
+    app.read();
+    go.set();
+    assert_eq!(app.ended(first), "cancelled");
+    thread::sleep(SHORT);
+    assert_eq!(*lock(&app.played.forgotten), 0);
+    before.set();
+    assert_eq!(app.ended(cleared), "end_turn");
+    assert_eq!(*lock(&app.played.forgotten), 1);
+}
+
+#[test]
 fn a_request_ends_once_nobody_reads_its_reply() {
     let stopped = Arc::<Latch>::default();
     let ends = Arc::clone(&stopped);

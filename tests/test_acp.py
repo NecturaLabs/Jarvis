@@ -1022,6 +1022,8 @@ def test_the_push_queue_is_bounded_and_drops_the_oldest() -> None:
         gate.set()
         until(lambda: len(seen) > 1 and seen[-1] == f"line {acp.MAX_PUSHES + 19}", "the newest ran")
 
+        newest = [f"line {number}" for number in range(20, acp.MAX_PUSHES + 20)]
+        assert seen[-acp.MAX_PUSHES :] == newest
         assert len(seen) <= acp.MAX_PUSHES + 1
 
 

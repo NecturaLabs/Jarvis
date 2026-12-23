@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 TALKS = int(os.environ.get("JARVIS_ACP_TALKS", "8"))
 SEED = int(os.environ.get("JARVIS_ACP_SEED", "1"))
 STEPS = 40
+MANY = 1500  # events of one request
 MODELS = (
     acp.ModelChoice("normal", "example-model-a", "Everyday requests", "none"),
     acp.ModelChoice("coding", "example-model-b", "Programming work", "medium"),
@@ -52,7 +53,7 @@ WORDS = (
     "\u2028",
     "\x00\x1b[31m",
     "/path/to/file",
-    "x" * 450,
+    *("x" * length for length in (59, 60, 61, 199, 200, 201, 399, 400, 401)),
     "\xa0",
     "{words}",
 )
@@ -103,6 +104,9 @@ class Talker(KeptAgent):
             self.release.get(timeout=WAIT_S)
             return "Let go."
         chance = _chance(f"{words} {len(pictures)}")
+        if words == "steps":
+            for _ in range(MANY):
+                _called(hooks.recorded)(_event(chance))
         said = ""
         for _ in range(chance.randrange(7)):
             said = self._hook(hooks, chance, said)
@@ -400,6 +404,16 @@ def test_both_write_the_same_in_the_same_conversation(sides: tuple[Side, Side], 
     for mode, agent in python.agents.items():
         # The words with their pictures, in the bytes the model is given.
         assert rust.agents[mode].calls == agent.calls
+
+
+def test_both_show_the_same_of_each_step(sides: tuple[Side, Side]) -> None:
+    for side in sides:
+        side.tell('{"id": 1, "method": "session/new"}')
+    params = {"sessionId": "session-0~", "prompt": [text("steps")]}
+    line = json.dumps({"id": 2, "method": "session/prompt", "params": params})
+    python, rust = (side.tell(line, [2]) for side in sides)
+    assert rust == python
+    assert len(python) > MANY / 2
 
 
 def _waits(side: Side) -> list[list[str] | None]:
