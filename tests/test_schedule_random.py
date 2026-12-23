@@ -70,6 +70,7 @@ class Story:
     ahead: float = 0.0
     was_wrong: bool = False
     broken: bool = False  # whether the file cannot be written now
+    looked_at: float | None = None  # how far the clock was ahead at the service's last look
     unnoted: bool = False  # a job was told of, and the file does not say so yet
     held: list[Held] = field(default_factory=list[Held])
     looks: list[Look] = field(default_factory=list[Look])
@@ -81,7 +82,7 @@ class Story:
 
     def start(self) -> None:
         """Start the voice service again: what it held in memory is gone."""
-        self.held, self.new = [], True
+        self.held, self.new, self.looked_at = [], True, None
         self.store = JobStore(self.path, lambda: self.now + self.ahead, lambda: self.now)
 
     def look(self, *, private: bool = True) -> None:
@@ -99,11 +100,12 @@ class Story:
             self.path.chmod(0o600)
         self.unnoted = self.unnoted and not worked
         self.was_wrong = self.was_wrong or bool(self.ahead)
-        # A look at which the clock was just set does not count, unless the service is new.
-        stands = self.new or self.looks[-1].ahead == self.ahead
+        # A look at which the clock was just set does not count. A service's first cannot know it.
+        stands = self.looked_at in {None, self.ahead}
+        self.looked_at = self.ahead
         held = frozenset(one.due.job.id for one in self.held)
         self.looks.append(Look(self.now, self.ahead, worked, self.new and self.was_wrong, held))
-        self.new = self.new and not worked
+        self.new = self.new and not (worked and stands)
         for item in due:
             heard = self.heard[item.job.id]
             heard.given.append((self.now, item.job.next))
