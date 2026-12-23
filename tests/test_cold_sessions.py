@@ -258,14 +258,14 @@ def test_half_a_recording_that_a_kill_left_goes_as_one_nobody_sent_does(tmp_path
 def test_a_recording_whose_words_cannot_be_kept_is_not_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write = speech._write_new
+    write = speech.write_new
 
     def fails(folder: int, name: str, data: bytes) -> None:
         if name.endswith(".txt"):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         write(folder, name, data)
 
-    monkeypatch.setattr(speech, "_write_new", fails)
+    monkeypatch.setattr(speech, "write_new", fails)
     with pytest.raises(OSError, match="No space"):
         Speech.keep_pending(tmp_path, bytes(320), "Play some jazz.")
     assert not list((speech_folder(tmp_path) / "pending").iterdir())

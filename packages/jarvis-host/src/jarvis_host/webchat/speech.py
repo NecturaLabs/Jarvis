@@ -71,7 +71,7 @@ MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already sh
 # reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.
 STREAM_WAIT_S: float = contract.LIMITS["speech"]["streamed_s"]
 _CLIP = re.compile(r"[0-9a-f]{32}")
-# A recording or its words, also one that `_write_new` was stopped in the middle of.
+# A recording or its words, also one that `write_new` was stopped in the middle of.
 _PENDING_FILE = re.compile(r".+\.(?:wav|txt)(?:\.[0-9a-f]{32})?")
 WAV = "audio/wav"
 OPUS = "audio/ogg; codecs=opus"
@@ -367,9 +367,9 @@ class Speech:
         pending = _speech_dir(root, PENDING)
         try:
             _expire(pending)
-            _write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
+            write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
             try:
-                _write_new(pending, f"{clip}.txt", words.encode())
+                write_new(pending, f"{clip}.txt", words.encode())
             except OSError:  # nobody hears of the clip
                 os.unlink(f"{clip}.wav", dir_fd=pending)
                 raise
@@ -814,12 +814,12 @@ def _write_kept(root: Path, session: str, name: str, data: bytes) -> None:
     """Keep a spoken reply in its session's folder, written whole, through no link."""
     folder = _speech_dir(root, session)
     try:
-        _write_new(folder, name, data)
+        write_new(folder, name, data)
     finally:
         os.close(folder)
 
 
-def _write_new(folder: int, name: str, data: bytes) -> None:
+def write_new(folder: int, name: str, data: bytes) -> None:
     """Write `name` in `folder` whole (mode 0600), by a new temporary file and a rename."""
     temporary = f".{name}.{uuid4().hex}"
     fd = os.open(
