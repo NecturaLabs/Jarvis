@@ -161,16 +161,9 @@ def _stay_quiet(_args: dict[str, Any]) -> Result:
 
 def quiet_operation() -> Operation:
     """Return the choice to say nothing at all, for an owner who wants Jarvis to be quiet."""
-    return Operation(
+    return Operation.of(
         "stay_quiet",
-        "Call this alone when the owner wants you to stop talking, be quiet or say nothing more,"
-        " however they put it, or after an action whose result they notice at once went as"
-        " asked: the request ends in silence, with no reply. Not for stopping music or a"
-        " program.",
-        {"type": "object", "properties": {}, "additionalProperties": False},
         _stay_quiet,
-        side_effect=False,
-        spoken_summary=lambda _args: "stay quiet",
     )
 
 
@@ -183,29 +176,10 @@ def think_operation(limits: Limits) -> Operation | None:
     efforts = [level.effort for level in limits.raised]
     if not efforts:
         return None
-    return Operation(
-        "think_harder",  # the agent's THINK_HARDER
-        "Call this alone, without other tools in the same reply, when the request needs careful "
-        "thought to get right: several steps to plan, something to work out or compare, or a "
-        "try in this request that failed. You then work the request out again, thinking first. "
-        "Never for a simple, short or misheard request: read it as most likely meant. Thinking "
-        "makes the answer slower.",
-        {
-            "type": "object",
-            "properties": {
-                "effort": {
-                    "type": "string",
-                    "enum": efforts,
-                    "description": "How hard to think, least first; a higher effort is slower.",
-                }
-            },
-            "required": ["effort"],
-            "additionalProperties": False,
-        },
+    return Operation.of(
+        "think_harder",
         lambda args: Result("Thinking harder.", effort=str(args["effort"])),
-        side_effect=False,
-        spoken_summary=lambda args: f"think at {args.get('effort', 'a higher')} effort",
-        contained=True,
+        {"efforts": efforts},
     )
 
 
@@ -217,49 +191,25 @@ def switch_operation(config: Config, *, coding: bool, reloads: bool = True) -> O
     Where a switch loads no model (`reloads` off: the web chat, whose chats each keep a mode),
     coding mode is also left by context, once the conversation has moved off programming.
     """
-    to: mode_state.Mode = "normal" if coding else "coding"
-    if coding and not reloads:
-        about = (
-            "Call this alone when the request is no longer programming work and the conversation "
-            "has moved off it, or when the owner says the work is over, however they put it. "
-            "Jarvis leaves coding mode and you answer again there. Not for a quick side question "
-            "in the middle of the work, never while programming work is still asked for, and "
-            "never for a question about the modes."
-        )
-    elif coding:
-        back_to = "usual settings" if config.strata.mode == "remote" else "usual model"
-        about = (
-            "Call this alone when the owner says the programming work is over or asks for the "
-            f"{back_to} back, however they put it. Jarvis leaves coding mode and you answer "
-            "again there. Never while programming work is still asked for, or for a question "
-            "about the modes."
-        )
-    else:
-        title = services.model_title(mode_state.effective(config, "coding")) if reloads else ""
-        room = f"{title}, more room to think and write" if title else "more room to think and write"
-        about = (
-            "Call this alone, before any other tool, when the request is programming work: "
-            "writing, changing or fixing code, building a program, site, game or script, or "
-            "going on with a software project, however the owner puts it. Jarvis moves to "
-            f"coding mode ({room}) "
-            "and you work the request out again there. Never for anything else, a question "
-            "about the modes included."
-        )
-    if not reloads:
-        about += " This changes Jarvis's settings for this conversation; the model stays the same."
-    elif config.strata.mode == "remote":
-        about += " This changes Jarvis's settings. Strata continues serving the same model."
-    return Operation(
-        "switch_model",  # the agent's SWITCH_MODEL
-        about,
-        {
-            "type": "object",
-            "properties": {"mode": {"type": "string", "enum": [to]}},
-            "required": ["mode"],
-            "additionalProperties": False,
-        },
+    remote = config.strata.mode == "remote"
+    title = (
+        ""
+        if coding or not reloads
+        else services.model_title(mode_state.effective(config, "coding"))
+    )
+    return Operation.of(
+        "switch_model",
         lambda args: Result(f"Switching to {args['mode']} mode.", mode=str(args["mode"])),
-        spoken_summary=lambda args: f"switch to {args.get('mode', 'the other')} mode",
+        {
+            "to": "normal" if coding else "coding",
+            "starts": not coding,
+            "ends": coding and reloads,
+            "moves_off": coding and not reloads,
+            "usual": "usual settings" if remote else "usual model",
+            "title": f"{title}, " if title else "",
+            "chat": not reloads,
+            "remote": reloads and remote,
+        },
     )
 
 
@@ -288,14 +238,9 @@ class Forgetter:
 
     def operation(self) -> Operation:
         """Return `forget_conversation`."""
-        return Operation(
+        return Operation.of(
             "forget_conversation",
-            "Forget this conversation and start fresh, when the owner asks you to clear your "
-            "context or memory of the talk so far, in any words. Long-term settings stay.",
-            {"type": "object", "properties": {}, "additionalProperties": False},
             self._run,
-            side_effect=True,
-            spoken_summary=lambda _args: "forget our conversation",
         )
 
 

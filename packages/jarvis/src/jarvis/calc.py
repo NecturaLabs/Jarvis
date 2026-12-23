@@ -617,25 +617,10 @@ def operations(
         return args
 
     return [
-        Operation(
+        Operation.of(
             "calculate",
-            "Exact arithmetic, only for a sum the user requested or numbers a tool returned."
-            " Never use invented numbers. Write it as an expression, numbers without commas:"
-            " 48 * 31; 30 / 120 * 100 for a percentage; 15% * 80; 100 * (1 - 20%) for 20 percent"
-            " off. n% is a percentage; use mod for the remainder. Has // ** ! mod sqrt"
-            " round(x, places) log(x, base; 10 if none) ln sin cos tan min max pi e.",
-            {
-                "type": "object",
-                "properties": {
-                    "expression": {"type": "string", "minLength": 1, "maxLength": MAX_CHARS}
-                },
-                "required": ["expression"],
-                "additionalProperties": False,
-            },
             calculate,
-            side_effect=False,
             prepare=prepare,
             answer_of=lambda text: text.rpartition(" = ")[2],
-            spoken_summary=lambda args: f"work out {args.get('expression', 'that')}",
         )
     ]

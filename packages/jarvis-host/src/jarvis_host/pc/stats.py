@@ -398,42 +398,14 @@ class StatsOps:
     def operations(self) -> list[Operation]:
         """Return `pc_stats`."""
         return [
-            Operation(
+            Operation.of(
                 "pc_stats",
-                "Whole PC totals, specs, CPU load, RAM, graphics, VRAM, temperatures, "
-                f"{self.covers} and uptime. For per-program rankings use find_processes. "
-                "Report the verdict and the requested figure, not every figure. Use live data.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "programs": {
-                            "type": "boolean",
-                            "default": True,
-                            "description": "Include a brief program summary.",
-                        },
-                        "about": {
-                            "type": "string",
-                            "enum": list(self.about),
-                            "description": "The part the owner asked about, whose figure the "
-                            "spoken line then gives; left out, it gives the CPU and memory.",
-                        },
-                    },
-                    "additionalProperties": False,
-                },
                 self.stats,
-                side_effect=False,
-                first_note=STATS_NOTE,
-                spoken_summary=lambda _a: "check the PC",
+                {"covers": self.covers, "about": list(self.about)},
                 shortcuts=_STATS,
             )
         ]
 
-
-# What the tool says of itself the first time it works in a conversation (`first_note`).
-STATS_NOTE = (
-    "Answer the question asked, not the whole report, and call something a problem only when the "
-    "first line does."
-)
 
 # The disks by name in a verdict, which is also spoken: a voice would read "~" and "/" as signs.
 _DISK_WORDS: Final = {"~": _SAID["home_disk"], "/": _SAID["root_disk"]}

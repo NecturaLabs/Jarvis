@@ -68,12 +68,9 @@ _DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
 _WHEN: Final[dict[str, str]] = contract.SCHEDULE["when"]
 MAX_JOBS: Final[int] = _LIMITS["jobs"]
 MAX_TEXT: Final[int] = _LIMITS["text"]
-MAX_IN_MINUTES: Final[int] = _LIMITS["in_minutes"]  # a week ahead
-MAX_IN_SECONDS: Final[int] = _LIMITS["in_seconds"]  # past an hour, minutes say it
 # A one-off job due sooner than this is said in seconds.
 _IN_SECONDS_UNDER: Final[int] = _LIMITS["seconds_under"]
 MIN_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_min"]
-MAX_EVERY_MINUTES: Final[int] = _LIMITS["every_minutes_max"]
 LATE_S: Final = float(
     _LIMITS["late_s"]
 )  # later than this, a request or a repeating one is not done
@@ -1050,15 +1047,6 @@ def _words_of(jobs: Iterable[Job]) -> Origin:
     return Origin.MODEL if any(job.foreign or job.outside for job in jobs) else Origin.TOOL_STATUS
 
 
-_TEXT = {
-    "type": "string",
-    "minLength": 1,
-    "maxLength": MAX_TEXT,
-    "description": "remind: the words to say to the owner then; do: the owner's request, in "
-    "their own words",
-}
-
-
 def _serious_add(args: dict[str, Any]) -> str:
     """Say why adding this job is serious: a request to run later, asked for beside outside text.
 
@@ -1214,66 +1202,19 @@ class ScheduleOps:
     def operations(self) -> list[Operation]:
         """Return the schedule operations."""
         return [
-            Operation(
+            Operation.of(
                 "schedule_add",
-                "Set a reminder (remind: said then) or a request (do: done then). When:"
-                " in_seconds or in_minutes, or at HH:MM with day; repeat, every_minutes for every.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "text": _TEXT,
-                        "action": {"type": "string", "enum": list(ACTIONS)},
-                        "in_seconds": {"type": "integer", "minimum": 1, "maximum": MAX_IN_SECONDS},
-                        "in_minutes": {"type": "integer", "minimum": 1, "maximum": MAX_IN_MINUTES},
-                        "at": {
-                            "type": "string",
-                            "maxLength": 5,
-                            "description": "The time of day on a 24-hour clock as HH:MM, like "
-                            "07:30 or 18:05; no 12-hour times and no dates",
-                        },
-                        "day": {
-                            "type": "string",
-                            "maxLength": 9,
-                            "description": "today, tomorrow or a weekday name like friday; for a "
-                            "one-off job or a weekly repeat",
-                        },
-                        "repeat": {"type": "string", "enum": list(REPEATS)},
-                        "every_minutes": {
-                            "type": "integer",
-                            "minimum": MIN_EVERY_MINUTES,
-                            "maximum": MAX_EVERY_MINUTES,
-                        },
-                    },
-                    "required": ["text"],
-                    "additionalProperties": False,
-                },
                 self.add,
-                targets=("text",),  # the time is the owner's words put on a clock
-                clamped=frozenset({"every_minutes", "in_minutes", "in_seconds"}),
                 spoken_summary=self.add_summary,
                 serious=_serious_add,
-                contained=True,
             ),
-            Operation(
+            Operation.of(
                 "schedule_list",
-                "List reminders and scheduled requests by number, and how each last ran.",
-                {"type": "object", "properties": {}, "additionalProperties": False},
                 self.list_jobs,
-                side_effect=False,
-                contained=True,
             ),
-            Operation(
+            Operation.of(
                 "schedule_cancel",
-                "Cancel a reminder or request: its number, or all.",
-                {
-                    "type": "object",
-                    "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 6}},
-                    "required": ["id"],
-                    "additionalProperties": False,
-                },
                 self.cancel,
-                targets=(),  # a number the listing gave
                 spoken_summary=self.cancel_summary,
-                contained=True,
             ),
         ]

@@ -24,6 +24,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `session_search.json` | The search of earlier sessions (`search_transcripts`): how much it reads and shows, why it refuses, and the words of its answers. |
 | `messages.json` | What the server, the page and the terminal client send each other, by channel: for each message the fields it always has and the ones it may have, each with an example whose JSON kind is its type. An example of `null` may be a number. Every event of a run but `audio` and `ping` also has its number, `seq`. |
 | `engine.json` | What the engine's process and the program that runs it send each other, in the form of `messages.json`. `call` and `turn` may be null. [Its README](../cli-rs/process/README.md) says what each message means. |
+| `operations/` | What each operation of the host is, one file for each tool group: what the model is told of it, its arguments, how it is treated, and its words for Jarvis Web. `index.json` has the order of the groups. [How to write one](#operations) is below. |
 | `catalog.json` | The tools the terminal client offers the model, with their descriptions and arguments. |
 | `callers.json` | What the people in a call may have the terminal client do ([ADR 0078](../docs/adr/0078-callers-talk-to-the-terminal-client.md)): the `tools` of the catalog that are theirs with each argument they may use (`true`, or its only values), the arguments and values that are `withheld`, other `descriptions` for those tools, and every tool that is `refused`. A test fails when a tool, or an argument of theirs, is on neither side. The client and the server's Spotify route keep to it and refuse what is not listed. `refusal`, `failed` and `done` are what the model reads in place of an answer that would tell of the user's account, player or queue. `running` names the file in the runtime folder that the client holds locked while the mode runs, so that the voice service on the same PC can tell. |
 | `help.json` | The terminal client's commands, help text and settings names. |
@@ -67,6 +68,26 @@ How each side reads them:
   link. Jarvis's own guides are read through their links in `jarvis/prompts/`.
 - **The page:** `import { message } from "@contracts/limits.json"`. Types come from the file, too. A list whose
   values make a type is an object, because TypeScript keeps only the names of an object.
+
+## Operations
+
+A file of `operations/` holds the `summary` of its group, `parts` where a summary names only what is there, and
+its `operations` by name. One operation has:
+
+- `description` and `parameters`, the JSON schema, both as the model gets them;
+- `summary`, what the call does in a few words: `{path|that folder}` is its argument `path`, or "that folder" when it
+  has none. One that has to work something out stays in the code;
+- the fields of `Operation` (`packages/jarvis/src/jarvis/operations.py`) that are not their default, such as
+  `side_effect`, `targets`, `clamped` or `contained`. `prepares` says that it finds what a request names before it runs;
+- `web`, for Jarvis Web: another `description`, others for single `arguments`, and `brief` when the rest have none.
+
+A name in braces is filled in by the code that builds the operation. With dots it is a value of another contract:
+`{schedule.repeats}`. A text that is nothing but such a name becomes the value itself, a number or a list, and
+`{*names}` puts each item of a list into another. `"$when": "flag"` keeps an argument for when `flag` is given as true,
+`"!flag"` for when it is not. Within a list, `{"$when": "flag", "$say": "…"}` does the same for one item, and a
+`description` may be such a list, whose pieces are joined. A name that is missing or that nobody asked for is an error.
+
+`name@web` is the same tool with another definition for Jarvis Web.
 
 `tests/test_contract_copies.py` fails when code names a constant with the number of one of these limits and a word of
 its name, writes out a whole list of two or more options, or repeats a sentence. A constant that has the same number

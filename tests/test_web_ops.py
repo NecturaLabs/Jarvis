@@ -48,7 +48,6 @@ from jarvis_host.web.arctic import ArcticShift, RedditBusyError
 from jarvis_host.web.forecast import utc_offset
 from jarvis_host.web.openmeteo import CONDITIONS, GEOCODE, Day, Forecast, Hour, Now, OpenMeteo
 from jarvis_host.web.ops import (
-    MAX_RESULTS,
     NO_HOME,
     PAGE_KEPT_S,
     REMEMBERED,
@@ -351,7 +350,7 @@ def test_bad_arguments_are_refused_before_running(name: str, args: dict[str, Any
     assert net.seen == []
 
 
-@pytest.mark.parametrize(("count", "used"), [(0, 1), (9, MAX_RESULTS)])
+@pytest.mark.parametrize(("count", "used"), [(0, 1), (9, 8)])
 def test_a_result_count_out_of_range_runs_at_its_end(count: int, used: int) -> None:
     op = _op(_ops(Net()), "web_search")
 

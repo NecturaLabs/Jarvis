@@ -26,6 +26,13 @@ def objs(value: object) -> list[dict[str, Any]]:
     ]
 
 
+def strings(value: object) -> list[str]:
+    """Return the texts in `value`, or nothing when it is not a list."""
+    if not isinstance(value, list):
+        return []
+    return [text for text in cast("list[object]", value) if isinstance(text, str)]
+
+
 def unbroken(text: str) -> str:
     """Return `text` with each lone surrogate replaced by U+FFFD, so it can be written as UTF-8.
 

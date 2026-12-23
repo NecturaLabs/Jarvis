@@ -48,32 +48,12 @@ if TYPE_CHECKING:
 
 # Every operation's name, known to `boundaries.classes` even where the browser is not offered.
 NAMES = frozenset({"browser_open", "browser_preview", "browser_act", "browser_screenshot"})
-# Said to the model, and no check: signing in to a site under test is what some requests are about.
-FORMS = (
-    "Enter the {person}'s details, sign-ins or payment data only if the conversation calls for "
-    "it, as in testing a site. Leave other forms alone."
-)
-MAX_PATH = 1000
-MAX_URL = 2000
-MAX_TEXT = 200  # what may be typed: about a search, like `web_search`'s query
 ELEMENT_SHARE = 3  # at most a third of a result lists elements; the rest is the page's text
 HIDDEN = "[password]"  # stands wherever one that was typed would show
 _SHORT = 4  # characters: a shorter password is hidden only where it stands alone
 _MOST_BOUND = 8  # calls bound and not run yet, the newest
 _SAID_NAME = 60  # characters of an element's name in a question
 _SAID_ADDRESS = 80  # characters of where a link goes, in a question
-_REF = {
-    "type": "string",
-    "minLength": 2,
-    "maxLength": 12,
-    "description": "An element's ref from the open page, like e12",
-}
-_PART = {
-    "type": "integer",
-    "minimum": 1,
-    "maximum": MAX_PARTS,
-    "description": "Which part of the page, counted from 1 at the top",
-}
 
 
 def _written(password: str) -> str:
@@ -717,71 +697,20 @@ class BrowserOps:
 
     def operations(self) -> list[Operation]:
         """Return the browser operations; `browser_screenshot` only where pictures are shown."""
-        open_desc = (
-            "Open a page in a real browser when web_read can't read it (built by scripts): a url, "
-            "or a link ref the open page shows. Read-only; "
-            "returns text and element refs; part reads on."
-            if self._act_preview_only
-            else "Open a page in a real browser when web_read can't read it (built by scripts) or "
-            "to use it: a url, or a link ref the open page shows. Returns text and element "
-            "refs; part reads on."
-        )
-        act_desc = (
-            "Click an element or type into a text box, only on the open browser_preview page (then "
-            "Enter unless submit is false)."
-            if self._act_preview_only
-            else "Click an element of the open page, or with text type into a text box (then Enter "
-            "unless submit is false). A password only in a preview, or one the owner wrote here."
-        )
         offer_act = not self._act_preview_only or self._start_preview is not None
         ops = [
-            Operation(
+            Operation.of(
                 "browser_open",
-                open_desc,
-                {
-                    "type": "object",
-                    "properties": {
-                        "url": {
-                            "type": "string",
-                            "maxLength": MAX_URL,
-                            "description": "The address to open; give this or link, not both",
-                        },
-                        "link": {
-                            **_REF,
-                            "description": "The ref of a link on the open page, to follow it "
-                            "instead of a url",
-                        },
-                        "part": _PART,
-                    },
-                    "additionalProperties": False,
-                },
                 self.open,
+                {"web": self._act_preview_only},
                 # An address stays as read; reading on (`part` alone) follows the open page
                 kept=lambda args: bool(args.get("url")),
-                side_effect=False,
-                spoken_summary=lambda _a: "open that page",
-                slow=True,
             ),
             *(
                 [
-                    Operation(
+                    Operation.of(
                         "browser_preview",
-                        "Open what you built (an HTML page, or its folder for index.html) in a "
-                        "browser that reaches only that folder, to check it works; then use "
-                        "browser_act and its link refs on it (a ?query or #hash after a path goes "
-                        "to the page). Never open your own files as file:// in browser_open.",
-                        {
-                            "type": "object",
-                            "properties": {
-                                "path": {"type": "string", "minLength": 1, "maxLength": MAX_PATH},
-                                "part": _PART,
-                            },
-                            "required": ["path"],
-                            "additionalProperties": False,
-                        },
                         self.preview,
-                        side_effect=False,
-                        spoken_summary=lambda a: f"preview {a.get('path', 'that page')}",
                     )
                 ]
                 if self._start_preview is not None
@@ -789,32 +718,17 @@ class BrowserOps:
             ),
             *(
                 [
-                    Operation(
+                    Operation.of(
                         "browser_act",
-                        act_desc
-                        + (
-                            " Or action key (key), wheel (dx, dy), resize (width, "
-                            "height), reload or observe. Set expect to test one result."
-                            if self._act_preview_only
-                            else f" {FORMS.format(person='owner')}"
-                        ),
-                        {
-                            "type": "object",
-                            "properties": {
-                                **(inspection.properties() if self._act_preview_only else {}),
-                                "element": _REF,
-                                "text": {"type": "string", "maxLength": MAX_TEXT},
-                                "submit": {"type": "boolean"},
-                            },
-                            "required": [] if self._act_preview_only else ["element"],
-                            "additionalProperties": False,
-                        },
                         self.act,
-                        targets=("text",),  # an element is one the page itself shows
+                        {
+                            "web": self._act_preview_only,
+                            "keys": inspection.KEYS,
+                            "expect": inspection.EXPECT,
+                        },
                         unsteered=lambda _args: self._in_preview(),
                         spoken_summary=act_summary,
                         prepare=self.bind,
-                        slow=True,
                     )
                 ]
                 if offer_act
@@ -823,22 +737,12 @@ class BrowserOps:
         ]
         if self._shown is not None:
             ops.append(
-                Operation(
+                Operation.of(
                     "browser_screenshot",
-                    "Show the owner a picture of the open page: part 1 is the top, each next "
-                    "part a screen lower. You see it too when you can read pictures.",
-                    {
-                        "type": "object",
-                        "properties": {"part": _PART},
-                        "required": ["part"],
-                        "additionalProperties": False,
-                    },
                     self.screenshot,
                     prepare=(lambda args: {**args, "private_preview": self._preview is not None})
                     if self._act_preview_only
                     else None,
-                    side_effect=False,
-                    spoken_summary=lambda _a: "show you the page",
                 )
             )
         return ops

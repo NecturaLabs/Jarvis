@@ -564,8 +564,6 @@ def operations(root: Path, access: documents.Workspace) -> list[Operation]:
             root,
             access,
             "xlsx",
-            "Remove selected fields locally from all simple XLSX sheets, including hidden"
-            " sheets. Write a verified copy.",
             convert=excel,
             report=contract.TEXTS["document"]["excel"],
         ),
@@ -573,8 +571,6 @@ def operations(root: Path, access: documents.Workspace) -> list[Operation]:
             root,
             access,
             "docx",
-            "Remove selected fields locally from a simple DOCX including tables, headers,"
-            " footers and notes. Write a verified copy.",
             convert=word,
             report=contract.TEXTS["document"]["word"],
         ),

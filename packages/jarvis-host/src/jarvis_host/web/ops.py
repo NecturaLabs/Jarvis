@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from jarvis import contract, logfiles, wording
+from jarvis import contract, logfiles, operationdata, wording
 from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
@@ -59,7 +59,6 @@ from jarvis_host.web.forecast import (
 )
 from jarvis_host.web.found import (
     REMEMBERED,
-    SOURCE_NOTE,
     Ahead,
     ChallengeError,
     Found,
@@ -71,7 +70,6 @@ from jarvis_host.web.found import (
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
 from jarvis_host.web.outgoing import (
-    NO_DETAILS,
     Addresses,
     after_outside,
     check_place,
@@ -81,7 +79,7 @@ from jarvis_host.web.outgoing import (
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, Searched, SearchUnavailableError, Searxng
-from jarvis_host.web.seeing import MAX_LISTED_PICTURES, MAX_SEEN_PICTURES, Seeing, page_pictures
+from jarvis_host.web.seeing import MAX_LISTED_PICTURES, Seeing, page_pictures
 from jarvis_host.web.zones import Zone, clocks, find_country
 from jarvis_host.web.zonetimes import zone_times_note
 
@@ -97,9 +95,6 @@ log = logging.getLogger(__name__)
 
 PAGES_KEPT = 8  # pages read in a conversation kept for a follow-up
 PAGE_KEPT_S = 1800.0  # and for at most this long, so a changing page is read again
-MAX_PLACE = 80
-MAX_QUERY = 200
-MAX_SUBREDDIT_WORDS = 100  # a guessed subreddit may be a phrase: its words widen the search
 MAX_URL = 2000
 MAX_POST_BODY = 600
 MAX_COMMENT = 300
@@ -133,27 +128,8 @@ _WEATHER_TOMORROW = Shortcut(
     r"|weather tomorrow)",
     lambda _g: {"when": "tomorrow"},
 )
-_PLACE = {
-    "type": "string",
-    "maxLength": MAX_PLACE,
-    "description": "A city, state or place the owner named; leave out for the owner's home",
-}
-_PLACE_ARG = frozenset({"place"})  # the time and weather send the model's words only in it
-MAX_RESULTS = 8
-_COUNT = {
-    "type": "integer",
-    "minimum": 1,
-    "maximum": MAX_RESULTS,
-    "description": "How many results",
-}
 
 
-# What each search says of itself the first time it works in a conversation (`first_note`).
-SEARCH_NOTE = (
-    "When the snippets answer, stop there; otherwise web_read the page most likely to. Answer from "
-    "what you read and say where it came from."
-)
-REDDIT_NOTE = "Answer from the thread you read, and say it is what people on Reddit think."
 # What a long page's read says when only its parts that best match the search are given.
 PASSAGES_NOTE = (
     "Only the parts of the page that best match the search are given; […] marks what was left out. "
@@ -165,9 +141,10 @@ FOUND_NOTE = (
 )
 AHEAD_WAIT_S = 20.0  # a read waits this long at most for the same page being read ahead
 READ_WAIT_S = 2.5  # a search that reads its first results waits this long at most for them
-MAX_READ = 3  # the most results a search reads with it
+MAX_READ = operationdata.limit(
+    "web_search", "read", "maximum"
+)  # the most results a search reads with it
 MIN_READ_ROOM = 400  # the fewest characters of each page a search that reads gives
-_RESULT = {"type": "integer", "minimum": 1}
 
 
 def _stays(_args: dict[str, Any]) -> bool:
@@ -1232,200 +1209,50 @@ class WebOps:
     def operations(self) -> list[Operation]:
         """Return the time, weather, web and Reddit operations."""
         return [
-            Operation(
+            Operation.of(
                 "time_now",
-                "The current time or date, here or in a city, state or country (each of its time"
-                " zones); never search the web for it."
-                " Ask for the time or the date; call it twice only when the owner wants both.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "what": {"type": "string", "enum": ["time", "date"], "default": "time"},
-                        "place": {
-                            **_PLACE,
-                            "description": "A city, state or country; leave out for here",
-                        },
-                    },
-                    "additionalProperties": False,
-                },
                 self.time,
-                side_effect=False,
-                concurrent=True,
-                spoken_summary=lambda _a: "tell you the time",
                 shortcuts=(_TIME, _DATE),
             ),
-            Operation(
+            Operation.of(
                 "weather",
-                "The weather now, today, tomorrow or this week, or at an hour of today or "
-                "tomorrow, at home or in a named place.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "when": {
-                            "type": "string",
-                            "enum": ["now", "today", "tomorrow", "week"],
-                            "default": "now",
-                        },
-                        "hour": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 23,
-                            "description": "An hour of the day, 0 to 23 on the place's clock, for "
-                            "the weather then; leave `when` out for the next such hour",
-                        },
-                        "place": _PLACE,
-                        "details": {
-                            "type": "boolean",
-                            "description": "Also the wind, the amount of rain and every chance of "
-                            "rain; only when the owner asked about them",
-                        },
-                    },
-                    "additionalProperties": False,
-                },
                 self.weather,
-                side_effect=False,
-                concurrent=True,
-                spoken_summary=lambda _a: "check the weather",
                 shortcuts=(_WEATHER_NOW, _WEATHER_TODAY, _WEATHER_TOMORROW),
             ),
-            Operation(
+            Operation.of(
                 "web_search",
-                "Search the web for current facts, news or anything you don't know, with key "
-                "words, not a sentence (add the year for what changes). Returns titles, "
-                "addresses and snippets; web_read one when they aren't enough.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                        "count": _COUNT,
-                        "read": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": MAX_READ,
-                            "description": "Also read this many of the first results now and give "
-                            "their best parts, when the snippets alone may not answer",
-                        },
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
-                },
                 self.web_search,
+                {
+                    "spoken": self._spoken,
+                    "deepens": self._deepens,
+                    "check_sources": self.check_sources,
+                },
                 kept=_stays,
-                side_effect=False,
-                first_note=SOURCE_NOTE if self.check_sources else SEARCH_NOTE,
-                concurrent=True,
-                slow=True,
-                narrated=self._spoken,
-                deepens=self._deepens,
-                clamped=frozenset({"count", "read"}),
                 spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
-                contained=True,
-                sends_out=True,
             ),
-            Operation(
+            Operation.of(
                 "web_read",
-                "Read the main text of a web page: a web_search result by its number, or its "
-                f"address. {NO_DETAILS.format(person='owner')}",
-                {
-                    "type": "object",
-                    "properties": {
-                        "result": _RESULT,
-                        "url": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": MAX_URL,
-                        },
-                        # What it is for, the note on a page cut to its parts says
-                        "find": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                    },
-                    "additionalProperties": False,
-                },
                 self.web_read,
+                {"spoken": self._spoken},
                 kept=_stays,
-                side_effect=False,
-                concurrent=True,
-                slow=True,
-                narrated=self._spoken,
                 spoken_summary=self._read_summary,
-                contained=True,
             ),
-            Operation(
+            Operation.of(
                 "reddit_search",
-                "Find Reddit threads about something (what people say, recommendations, "
-                "experiences), optionally in one subreddit. Read the best with reddit_read (on a "
-                "tie, the one with more comments).",
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                        "subreddit": {
-                            "type": "string",
-                            "maxLength": MAX_SUBREDDIT_WORDS,
-                            "description": "Only this subreddit, when the owner named one",
-                        },
-                        "count": _COUNT,
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
-                },
                 self.reddit_search,
+                {"spoken": self._spoken, "deepens": self._deepens},
                 kept=_stays,
-                side_effect=False,
-                first_note=REDDIT_NOTE,
-                concurrent=True,
-                slow=True,
-                narrated=self._spoken,
-                deepens=self._deepens,
-                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
-                contained=True,
-                sends_out=True,
             ),
-            Operation(
+            Operation.of(
                 "reddit_read",
-                "Read a thread from a reddit_search, by its result number: the post and its top "
-                "comments.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "result": _RESULT,
-                        "post_id": {"type": "string", "minLength": 1, "maxLength": 12},
-                    },
-                    "additionalProperties": False,
-                },
                 self.reddit_read,
+                {"spoken": self._spoken},
                 kept=_stays,
-                side_effect=False,
-                concurrent=True,
-                slow=True,
-                narrated=self._spoken,
-                spoken_summary=lambda _a: "read that Reddit thread",
-                contained=True,
             ),
-            Operation(
+            Operation.of(
                 "see_pictures",
-                "See web pictures yourself: image_ids image_search or web_read listed, or a "
-                "picture's or page's address (then its pictures).",
-                {
-                    "type": "object",
-                    "properties": {
-                        "image_ids": {
-                            "type": "array",
-                            "items": {"type": "string", "minLength": 1, "maxLength": 12},
-                            "minItems": 1,
-                            "maxItems": MAX_SEEN_PICTURES,
-                        },
-                        "result": _RESULT,
-                        "url": {"type": "string", "minLength": 1, "maxLength": MAX_URL},
-                    },
-                    "additionalProperties": False,
-                },
                 self.see_pictures,
-                side_effect=False,
-                concurrent=True,
-                slow=True,
-                spoken_summary=lambda _a: "look at the pictures",
-                contained=True,
             ),
             *(self._picture_operations() if self._shown is not None else []),
         ]
@@ -1433,43 +1260,15 @@ class WebOps:
     def _picture_operations(self) -> list[Operation]:
         """Return `image_search` and `show_image`, for a channel that can show pictures."""
         return [
-            Operation(
+            Operation.of(
                 "image_search",
-                "Search for pictures of something to show the owner. Returns titles and an "
-                "image_id for each; show one with show_image.",
-                {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "minLength": 1, "maxLength": MAX_QUERY},
-                        "count": _COUNT,
-                    },
-                    "required": ["query"],
-                    "additionalProperties": False,
-                },
                 self.image_search,
-                side_effect=False,
-                concurrent=True,
-                slow=True,
-                clamped=frozenset({"count"}),
                 spoken_summary=lambda a: (
                     f"search for pictures of {_brief(str(a.get('query', '')))}"
                 ),
-                contained=True,
-                sends_out=True,
             ),
-            Operation(
+            Operation.of(
                 "show_image",
-                "Show the owner a picture that image_search or web_read returned, by its image_id. "
-                "You can't see it yourself.",
-                {
-                    "type": "object",
-                    "properties": {"image_id": {"type": "string", "minLength": 1, "maxLength": 12}},
-                    "required": ["image_id"],
-                    "additionalProperties": False,
-                },
                 self.show_image,
-                side_effect=False,
-                spoken_summary=lambda _a: "show you a picture",
-                contained=True,
             ),
         ]

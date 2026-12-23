@@ -1,4 +1,4 @@
-//! Where the programs of a scope listen for connections.
+//! Where the programs of a scope listen for connections, and whose program is at the end of one.
 
 use std::{
     collections::{BTreeSet, HashSet},
@@ -7,10 +7,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use rustix::process::getuid;
+
 use crate::scope::ask;
 
-/// The state of a socket that listens, in the tables below.
+/// The system's tables of its TCP sockets.
+const TABLES: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
+/// The states of a socket that listens and of one that is connected, in these tables.
 const LISTENS: &str = "0A";
+const CONNECTED: &str = "01";
 
 /// The control group of a scope, while it is there.
 pub fn group(unit: &str) -> Option<PathBuf> {
@@ -24,11 +29,40 @@ pub fn group(unit: &str) -> Option<PathBuf> {
 pub fn listeners(group: &Path) -> BTreeSet<SocketAddr> {
     let programs = fs::read_to_string(group.join("cgroup.procs")).unwrap_or_default();
     let sockets: HashSet<String> = programs.lines().flat_map(sockets).collect();
-    ["/proc/net/tcp", "/proc/net/tcp6"]
-        .iter()
-        .filter_map(|table| fs::read_to_string(table).ok())
+    tables()
         .flat_map(|table| listed(&table, &sockets))
         .collect()
+}
+
+/// Whether a program of this user has the other end of a connection on this computer: the end at
+/// `theirs`, connected to `ours`. One that is gone, or that cannot be looked up, is not the user's.
+pub fn is_own(theirs: SocketAddr, ours: SocketAddr) -> bool {
+    let me = getuid().as_raw();
+    tables().any(|table| owner(&table, theirs, ours) == Some(me))
+}
+
+fn tables() -> impl Iterator<Item = String> {
+    TABLES
+        .iter()
+        .filter_map(|table| fs::read_to_string(table).ok())
+}
+
+/// The number of the user whose socket at `from` is connected to `to`, by one of the tables.
+fn owner(table: &str, from: SocketAddr, to: SocketAddr) -> Option<u32> {
+    let rows = table.lines().skip(1);
+    let mut owners = rows.filter_map(|row| {
+        let row: Vec<&str> = row.split_whitespace().collect();
+        let ends = (end(row.get(1)?)?, end(row.get(2)?)?);
+        let is_it = *row.get(3)? == CONNECTED && ends == (from, to);
+        is_it.then(|| row.get(7)?.parse().ok())?
+    });
+    owners.next()
+}
+
+/// One end of a connection. A program may reach an IPv4 address by a socket for IPv6.
+fn end(written: &str) -> Option<SocketAddr> {
+    let end = place(written)?;
+    Some(SocketAddr::new(end.ip().to_canonical(), end.port()))
 }
 
 /// The sockets that a program holds open, by number.
@@ -54,13 +88,16 @@ fn listed(table: &str, sockets: &HashSet<String>) -> Vec<SocketAddr> {
         if *state != LISTENS || !sockets.contains(*socket) {
             return None;
         }
-        let (address, port) = address.split_once(':')?;
-        Some(SocketAddr::new(
-            read(address)?,
-            u16::from_str_radix(port, 16).ok()?,
-        ))
+        place(address)
     })
     .collect()
+}
+
+/// An address and its port as the tables write them.
+fn place(written: &str) -> Option<SocketAddr> {
+    let (address, port) = written.split_once(':')?;
+    let port = u16::from_str_radix(port, 16).ok()?;
+    Some(SocketAddr::new(read(address)?, port))
 }
 
 /// An address as the tables write it: words of 32 bits, each in the computer's own order of bytes.
@@ -84,7 +121,7 @@ fn read(address: &str) -> Option<IpAddr> {
 mod tests {
     #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     use super::*;
 
@@ -97,8 +134,8 @@ mod tests {
         assert!(held.len() >= 3);
         let all: HashSet<String> = held.into_iter().collect();
         let mut found = Vec::new();
-        for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
-            found.extend(listed(&fs::read_to_string(table).unwrap(), &all));
+        for table in tables() {
+            found.extend(listed(&table, &all));
         }
         for listener in [four, wide, other] {
             assert!(found.contains(&listener.local_addr().unwrap()));
@@ -108,6 +145,37 @@ mod tests {
             &HashSet::new(),
         );
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn a_connection_of_the_user_is_their_own_until_it_ends() {
+        // One that listens for both kinds is reached at the IPv4 address by a socket for IPv6 too.
+        for address in ["127.0.0.1", "::ffff:127.0.0.1"] {
+            let here = TcpListener::bind("127.0.0.1:0").unwrap();
+            let ours = here.local_addr().unwrap();
+            let other = TcpStream::connect((address, ours.port())).unwrap();
+            let (_end, theirs) = here.accept().unwrap();
+
+            assert!(is_own(theirs, ours), "{address}");
+            assert!(!is_own(theirs, SocketAddr::new(ours.ip(), 1)));
+            drop(other);
+            assert!(!is_own(theirs, ours), "{address}");
+        }
+    }
+
+    #[test]
+    fn a_connection_belongs_to_the_user_in_its_own_row() {
+        let table = "  sl  local_address rem_address st tx_queue:rx_queue tr:when retrnsmt uid\n\
+            0: 0100007F:223D 0100007F:C642 01 0:0 0:0 0 1000 0 1\n\
+            1: 0100007F:C642 0100007F:223D 01 0:0 0:0 0 1001 0 2\n\
+            2: 0100007F:C643 0100007F:223D 06 0:0 0:0 0 0 0 0\n\
+            3: 0100007F:C644 0100007F:223E 01 0:0 0:0 0 1000 0 3\n";
+        let at = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let owner = |port| owner(table, at(port), at(0x223D));
+
+        assert_eq!(owner(0xC642), Some(1001));
+        // Ended, connected elsewhere, and not there.
+        assert_eq!([0xC643, 0xC644, 0xC645].map(owner), [None; 3]);
     }
 
     #[test]
