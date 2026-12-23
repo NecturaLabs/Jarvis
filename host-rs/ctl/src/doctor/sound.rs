@@ -15,6 +15,7 @@ use jarvis_settings::{
     folders::{expanded, pure},
     is_this_computer,
 };
+use jarvis_system::{ran::Ran, service};
 use rustix::net::sockopt::socket_peercred;
 use serde_json::{Value, json};
 
@@ -22,11 +23,10 @@ use crate::{
     doctor::{
         Known,
         models::{self, KOKORO, voice_files},
-        ran::Ran,
         words::{Check, KNOWS, Part, say},
     },
     line::LINE,
-    status::{self, first_line},
+    status::first_line,
 };
 
 const VOXTYPE: Duration = Duration::from_secs(10);
@@ -392,7 +392,7 @@ pub fn speech_process(known: &Known, no_service: bool) -> Part {
 
 /// Whether the process says hello in the words of this version. That loads no voice and no model.
 fn says_hello(known: &Known) -> Option<bool> {
-    let mut process: UnixStream = status::runtime_socket("speech.sock").ok()?;
+    let mut process: UnixStream = service::connect(&service::socket("speech.sock")).ok()?;
     let peer = socket_peercred(&process).ok()?;
     if peer.uid != rustix::process::getuid() {
         return Some(false);

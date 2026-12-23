@@ -42,6 +42,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `skills.json` | What Python and Rust share about the guides the model reads: their limits, which of Jarvis's own are for the web only, what is said of Omarchy's, and the words of the prompt's list, of each part and of why a file is left out. |
 | `processes.json` | What Python and Rust share about running programs: the limits, the words of a spoken name that name no program, what is never stopped and why (`programs` by name, `beginnings` by how a name begins, `units` by systemd unit, `rules` for what a process is), and the words of the lists and of a stop that is not made. `stats` and `watch` hold the limits of `pc_stats` and of a look of a watch, with how long each part is waited for. |
 | `pages.json` | The pages that others see of a shared artifact, line by line. Each server fills in the names in braces once, with text it has already made safe. `document` is what an HTML artifact may do in its frame, with the hashes of the scripts that may run and the tags that are left out. |
+| `acp.json` | What Jarvis is to a coding app (`jarvisctl acp`), the same in Python and in Rust: the limits and waits, the types of pictures, and the words it says by itself: refusals, errors, and the lines for each call and for a long answer. |
 | `files.json` | What Python and Rust share about the user's files: the names that stay shut, the limits, and the words of each answer and refusal. |
 | `gate.json` | What decides whether a tool call may run: the lists of tools a rule is about, how long a value must be to be compared and how much outside text a request keeps, and the reason and the words of each refusal. |
 | `serious.json` | Which shell commands are serious, by the names of programs and their options, and why, in words. |
@@ -57,7 +58,7 @@ How each side reads them:
 
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
-  Of `host-rs/`, `web` reads `web.json`, `limits.json` and `texts.json` among others, `tools-web` `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
+  Of `host-rs/`, `acp` reads `acp.json`, `errors.json` and `doctor.json`, `web` `web.json`, `limits.json` and `texts.json` among others, `tools-web` `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools` through `cli-rs/documents` `document.json`, `tools-processes` `processes.json`, `tools-memory` `memory_tools.json`, `languages.json` and `session_search.json`, `tools-guides` `skills.json` and `guides/`, `gate` `gate.json`, `schedule` `schedule.json`, `settings` `settings.json`, `voices.json` and `languages.json`,
   `ctl` `jarvisctl.json`, `kept.json`, `doctor.json` and `models.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json` and `updates.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.

@@ -1446,6 +1446,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a
+  message of its own as a forgery.
 - A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.
 - A watch on a program that cannot be checked any more names the program instead of the screen.

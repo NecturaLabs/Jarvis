@@ -3,6 +3,7 @@
 pub mod address;
 pub mod build;
 pub mod pyjson;
+pub mod raw;
 pub mod request;
 pub mod words;
 

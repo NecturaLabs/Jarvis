@@ -1,7 +1,7 @@
 //! Runs a program for what it says, within a limit.
 
 use std::{
-    io::{self, Read},
+    io::{self, Read, Write as _},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -24,9 +24,19 @@ impl Ran {
     /// Runs `command` to its end, without input. One that takes longer than `most` is stopped, which
     /// is an error of the kind `TimedOut`.
     pub fn of(command: &mut Command, most: Duration) -> io::Result<Self> {
-        command.stdin(Stdio::null());
+        Self::told(command, b"", most)
+    }
+
+    /// The same with `input` to read.
+    pub fn told(command: &mut Command, input: &[u8], most: Duration) -> io::Result<Self> {
+        let (reads, input) = (!input.is_empty(), input.to_owned());
+        command.stdin(if reads { Stdio::piped() } else { Stdio::null() });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn()?;
+        if let Some(mut into) = child.stdin.take() {
+            // One that ends without reading it all is judged by how it ended.
+            thread::spawn(move || into.write_all(&input));
+        }
         let out = child.stdout.take().map(read);
         let err = child.stderr.take().map(read);
         let ended = ended(&mut child, most)?;
@@ -98,6 +108,14 @@ mod tests {
         assert_eq!((ran.code, &*ran.err), (Some(3), &b"wrong\n"[..]));
         assert!(ran.text().ends_with("\n50000"));
 
+        // More than a pipe holds, to one that reads it and to one that does not.
+        let input = vec![b'x'; 1 << 20];
+        for (does, says) in [("wc -c", "1048576"), ("echo no", "no")] {
+            let mut command = Command::new("/bin/sh");
+            let ran = Ran::told(command.args(["-c", does]), &input, Duration::from_secs(20));
+            assert_eq!(ran.unwrap().text(), says);
+        }
+
         let began = Instant::now();
         let slow = shell("exec sleep 30", 100).err().map(|why| why.kind());
         assert_eq!(slow, Some(io::ErrorKind::TimedOut));
@@ -112,6 +130,14 @@ mod tests {
 
     #[test]
     fn what_it_leaves_running_is_not_waited_for() {
+        // More than a pipe holds, to one that reads it and to one that does not.
+        let input = vec![b'x'; 1 << 20];
+        for (does, says) in [("wc -c", "1048576"), ("echo no", "no")] {
+            let mut command = Command::new("/bin/sh");
+            let ran = Ran::told(command.args(["-c", does]), &input, Duration::from_secs(20));
+            assert_eq!(ran.unwrap().text(), says);
+        }
+
         let began = Instant::now();
         assert!(shell("sleep 30 & exit 0", 20_000).unwrap().succeeded());
         assert!(began.elapsed() < Duration::from_secs(10));

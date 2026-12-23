@@ -1958,6 +1958,7 @@ def test_a_prompt_waiting_for_a_clear_does_not_run_on_a_session_reopened_meanwhi
     with Client(agent, store=tmp_path / "acp") as client:
         session = client.start()
         first = client.prompt(session, text("close notes"))
+        until(lambda: bool(agent.calls), "the request began")
         client.notify("session/cancel", {"sessionId": session})
         clear = client.prompt(session, text("/clear"))
         waiting = client.prompt(session, text("a request meant for the old session"))

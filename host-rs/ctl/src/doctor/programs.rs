@@ -13,11 +13,10 @@ use std::{
 use jarvis_program::build::{HOST, digest};
 use jarvis_services::setup::quoted;
 use jarvis_settings::folders::expanded;
-use jarvis_system::file;
+use jarvis_system::{file, ran::Ran};
 
 use crate::doctor::{
     Known,
-    ran::Ran,
     sound::text,
     words::{Check, KNOWS, Part, say},
 };

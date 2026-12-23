@@ -5,12 +5,12 @@
 //! words, so it comes back as outside text.
 
 mod kept;
-mod line;
 mod matching;
 mod words;
 
 use std::{collections::HashMap, path::PathBuf, time::Duration};
 
+use jarvis_program::raw::Raw;
 use jarvis_settings::{folders::Folders, words::quoted};
 use jarvis_system::{names::folded, scope::Stop, until::Until};
 use jarvis_tools_web::text::{cut, cut_inert, inert_chars, one_line};
@@ -19,7 +19,6 @@ use serde_json::{Map, Value};
 
 use crate::{Done, Failed, Kind, Told, request::Asker, told, words as given};
 use kept::{Kept, is_session, tag};
-use line::Raw;
 use words::{LIMITS, plain, refused, say};
 
 /// Whose words a request is when they are the user's own, and when others were heard.

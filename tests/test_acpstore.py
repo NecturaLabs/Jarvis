@@ -40,10 +40,12 @@ STORE_TEMPS = (
     ".forgotten.k3j_x9a2.tmp",
     ".jarvis-0123456789ab.json.k3j_x9a2.tmp",
     ".jarvis-0123456789ab.chat.memory.json.8dkf0q1z.tmp",
+    ".jarvis-0123456789ab.json.0123456789abcdef.tmp",  # from the program in Rust
 )
 OTHER_TEMPS = (  # not what `write_atomic` makes for a session's file
     ".notes.txt.k3j_x9a2.tmp",
     ".jarvis-0123456789ab.json.tmp",
+    ".jarvis-0123456789ab.json.0123456789ab.tmp",
     ".jarvis-0123456789ab.json.k3j_x9a2",
     ".jarvis-not-a-session.json.k3j_x9a2.tmp",
 )
