@@ -4,22 +4,16 @@ from __future__ import annotations
 
 import shutil
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import paths
+from jarvis import contract, paths
+from jarvis.secretfile import private_folder
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 # User-CLI-only files that belong in `~/.local/state/jarvis/` rather than `jarvis-host/`.
-USER_STATE_FILES = frozenset(
-    {
-        "tester-auth.json",
-        "trusted-folders.json",
-        "tui-history",
-        "sessions",
-    }
-)
+USER_STATE_FILES: Final[frozenset[str]] = frozenset(contract.SERVICES["moves"]["clients"])
 
 
 def activate() -> None:
@@ -72,7 +66,7 @@ def _copy_entry(src: Path, dst: Path, *, dry_run: bool) -> bool:
         return False
     if dry_run:
         return True
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    private_folder(dst.parent)
     if src.is_dir() and not src.is_symlink():
         shutil.copytree(src, dst, symlinks=True)
     elif src.is_file() and not src.is_symlink():

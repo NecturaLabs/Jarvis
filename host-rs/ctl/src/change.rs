@@ -40,6 +40,8 @@ use serde_json::{Map, Value, json};
 use crate::{
     agent, control,
     door::Answer,
+    forget::marked,
+    journal::is_coloured,
     line::{Asked, LINE, filled},
     memory::kept_by,
     overview, plugins, private,
@@ -89,7 +91,8 @@ pub struct Call {
     /// What an agent is told at the end.
     lines: Vec<String>,
     errors: Vec<String>,
-    fields: Values,
+    /// What else an agent is told when all went well.
+    pub fields: Values,
     /// Whether something could not be written to the user.
     unheard: bool,
 }
@@ -115,6 +118,19 @@ impl Talk for Call {
             let _ = writeln!(io::stderr(), "{text}");
         }
     }
+
+    fn check(&mut self, what: &str, failed: Option<&str>) {
+        let line = match failed {
+            None => format!("{} {what}", self.marked("ok", "32")),
+            Some(why) => format!("{} {what}  -> {why}", self.marked("FAIL", "1;31")),
+        };
+        self.line(&line);
+    }
+
+    fn note(&mut self, line: &str) {
+        let line = format!("{} {line}", self.marked("note", "36"));
+        self.line(&line);
+    }
 }
 
 impl Call {
@@ -133,6 +149,11 @@ impl Call {
             fields: Map::new(),
             unheard: false,
         })
+    }
+
+    /// The word that a line begins with, in colour on a terminal.
+    fn marked(&self, word: &str, colour: &str) -> String {
+        marked(word, colour, !self.agent && is_coloured())
     }
 
     /// The answer that `work` gives, which returns the exit code.
@@ -154,7 +175,7 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "pc-audio" | "wake" => {
+                "pc-audio" | "wake" | "start" | "stop" | "restart" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {
@@ -250,12 +271,16 @@ impl Call {
     /// Restarts the voice service if it runs, and never starts the model.
     fn restart(&mut self) -> bool {
         let place = self.place.clone();
+        self.apart(|call| restart_running_voice(&place, call, true))
+    }
+
+    /// Does work that starts programs. What they print must not stand beside the one line for an agent.
+    pub fn apart<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
         if !self.agent {
-            return restart_running_voice(&place, self, true);
+            return work(self);
         }
-        // What `systemctl` prints must not stand beside the one line for an agent.
         let kept = Kept::begin();
-        let restarted = restart_running_voice(&place, self, true);
+        let done = work(self);
         let [out, err] = kept.map(Kept::end).unwrap_or_default();
         let lines = |said: &str| -> Vec<String> {
             let lines = said.split(agent::BREAKS).map(str::to_owned);
@@ -263,7 +288,7 @@ impl Call {
         };
         self.lines.extend(lines(&out));
         self.errors.extend(lines(&err));
-        restarted
+        done
     }
 }
 

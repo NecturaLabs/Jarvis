@@ -79,10 +79,12 @@ is_whole() {
 
 # 0: the program is started. 1: Python is. 2: neither, for the program is damaged.
 runs() {
+  mends=
   for word in "$@"; do
     case ${word} in
       # What mends a broken install must not need the program that may be broken.
-      update | restart) return 1 ;;
+      update) return 1 ;;
+      restart) mends=1 ;;
       *) ;;
     esac
   done
@@ -94,7 +96,7 @@ runs() {
     is_whole
     case $? in
       0) return 0 ;;
-      1) return 2 ;;
+      1) return $((mends ? 1 : 2)) ;;
       *) ;;
     esac
   fi
