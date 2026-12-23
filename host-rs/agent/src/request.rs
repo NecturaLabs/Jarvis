@@ -8,8 +8,8 @@ use std::{
 };
 
 use jarvis_gate::{Args, Request};
-use jarvis_logs::{Labels, LogFiles};
-use jarvis_operations::{Front, groups};
+use jarvis_logs::Labels;
+use jarvis_operations::{Front, Voice, groups};
 use jarvis_program::{log, words::fill};
 use jarvis_records::{
     bytes, new_session,
@@ -38,7 +38,7 @@ use crate::{
     setup::{Setup, section},
     start::{Asked, Before},
     talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
-    tool::{Desk, GATE, Group, Nobody},
+    tool::{Desk, GATE, Group, Nobody, audited},
     turn::{Turn, saw},
 };
 
@@ -67,7 +67,7 @@ pub trait Modes: Sync {
 }
 
 /// The tools of a conversation, by the settings of a mode.
-pub type Groups = fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>;
+pub type Groups<'a> = dyn Fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>> + Sync + 'a;
 /// Who answers the questions of a request in a mode, by the request's name in the logs.
 pub type Models<'a> = dyn Fn(&Setup, &str) -> Result<Box<dyn Model>, String> + Sync + 'a;
 
@@ -81,10 +81,60 @@ pub struct Jarvis<'a> {
     /// What the audit log calls this program's part.
     pub part: String,
     pub toolbox: Arc<Toolbox>,
-    pub groups: Groups,
+    pub groups: &'a Groups<'a>,
     pub models: &'a Models<'a>,
     pub modes: &'a dyn Modes,
-    pub files: Option<&'a LogFiles>,
+    /// What a running voice service has.
+    pub voice: Voice,
+    /// Where the lines of a request go in Jarvis's own log.
+    pub logs: Option<&'a (dyn Fn(Labels) -> log::Place + Sync)>,
+}
+
+/// What the user asks, and how it came.
+#[derive(Clone, Debug, Default)]
+pub struct Wish {
+    pub words: String,
+    /// What the logs call the request. Empty for a new name.
+    pub name: String,
+    /// The recording of a microphone, by its name, and what a check of its echo found.
+    pub recording: String,
+    pub echo: String,
+    /// What PC audio did around it. None where nobody listens to that.
+    pub beside: Option<Beside>,
+}
+
+/// What PC audio did around words that a microphone heard.
+#[derive(Clone, Copy, Debug)]
+pub struct Beside {
+    /// It played so shortly before that the words may be its own, so nothing serious is done for them.
+    pub overlap: bool,
+    /// The seconds since it last said the wake word.
+    pub wake_gap_s: Option<f64>,
+}
+
+impl Wish {
+    pub fn of(words: &str) -> Self {
+        Self {
+            words: words.into(),
+            ..Self::default()
+        }
+    }
+
+    /// The line of the audit log that begins the request.
+    fn told(&self) -> Value {
+        let mut line = json!({"text": self.words, "origin": OWN});
+        if !self.recording.is_empty() {
+            line["input_recording"] = (*self.recording).into();
+        }
+        if let Some(beside) = self.beside {
+            line["pc_overlap"] = beside.overlap.into();
+            line["pc_wake_gap_s"] = beside.wake_gap_s.into();
+        }
+        if self.beside.is_some() || !self.echo.is_empty() {
+            line["pc_echo"] = (*self.echo).into();
+        }
+        line
+    }
 }
 
 /// The reply, and how the request ended: `completed`, `failed` or `stopped`.
@@ -169,6 +219,7 @@ impl Jarvis<'_> {
             self.settings,
             self.place,
             self.version,
+            &self.voice,
         )
     }
 
@@ -210,6 +261,11 @@ impl Jarvis<'_> {
         talk.conversation.clear();
         self.reset(talk);
         audit.record("memory_cleared", json!({}));
+    }
+
+    /// Lets go of a conversation that nobody goes on with here: what its tools run ends.
+    pub fn closes(&self, talk: &mut Talk) {
+        self.reset(talk);
     }
 
     fn reset(&self, talk: &mut Talk) {
@@ -297,7 +353,10 @@ impl Jarvis<'_> {
     }
 
     fn audit<'a>(&self, request: String, hears: Option<&'a (dyn Fn(&Value) + Sync)>) -> Audit<'a> {
-        let tags = json!({"via": self.front.name(), "session": self.part});
+        let mut tags = json!({"via": self.front.name()});
+        if !self.part.is_empty() {
+            tags["session"] = (*self.part).into();
+        }
         Audit {
             state: Path::new(&self.place.state).into(),
             rules: rules(&self.settings["privacy"]),
@@ -308,27 +367,37 @@ impl Jarvis<'_> {
     }
 
     fn log(&self, request: &str, session: &str) -> Option<log::Place> {
-        self.files.map(|files| {
-            files.place(Labels {
+        let source = match self.front {
+            Front::Voice => "mic",
+            _ => "typed",
+        };
+        self.logs.map(|place| {
+            place(Labels {
                 request: request.into(),
                 session: session.into(),
                 channel: self.front.name().into(),
-                source: "typed".into(),
+                source: source.into(),
                 ..Labels::default()
             })
         })
     }
 
-    /// Answers the words that the user typed.
+    /// Answers what the user asks.
     pub fn answer(
         &self,
         talk: &mut Talk,
-        words: &str,
+        wish: &Wish,
         hears: &dyn Hears,
         stop: &Stop,
     ) -> Result<Reply, String> {
+        let words = &*wish.words;
         let recorded = |event: &Value| hears.recorded(event);
-        let audit = self.audit(random::<4>(), hears.records().then_some(&recorded));
+        let name = if wish.name.is_empty() {
+            random::<4>()
+        } else {
+            wish.name.clone()
+        };
+        let audit = self.audit(name, hears.records().then_some(&recorded));
         log::write_to(self.log(&audit.request, ""));
         let mark = Mark {
             place: self.place,
@@ -342,14 +411,23 @@ impl Jarvis<'_> {
         let mut before: Option<(Turn, Session)> = None;
         loop {
             let setup = self.follow(talk)?;
-            audit.record("request", json!({"text": words, "origin": OWN}));
+            audit.record("request", wish.told());
             let (before_it, keeps) = match before.take() {
                 Some((turn, keeps)) => (Some(turn), keeps),
                 None => (None, self.opened(talk, words, &audit, &setup)),
             };
             keeps.is_in(setup.mode);
             log::write_to(self.log(&audit.request, &talk.conversation.session));
-            let asked = Words { words, when };
+            hears.session(if self.keeps_transcripts() {
+                &talk.conversation.session
+            } else {
+                ""
+            });
+            let asked = Words {
+                words,
+                when,
+                overlap: wish.beside.is_some_and(|it| it.overlap),
+            };
             let tools = self.tools(talk, &setup);
             let round = Round {
                 jarvis: self,
@@ -401,6 +479,7 @@ impl Jarvis<'_> {
 struct Words<'a> {
     words: &'a str,
     when: f64,
+    overlap: bool,
 }
 
 /// The mark that a request is being answered, which no change of the mode cuts.
@@ -523,8 +602,11 @@ impl Round<'_> {
             }
             talk.folded(chat, &seen);
         }
-        let text = self.ending(ended, &mut turn, talk, &seen);
-        self.close(talk, asked, &text, &mut turn);
+        let mut text = self.ending(ended, &mut turn, talk, &seen);
+        if !turn.is_said && !text.trim().is_empty() && !self.stop.is_set() {
+            self.hears.say(text.trim());
+        }
+        let name = self.close(talk, asked, &text, &mut turn);
         if turn.has_answered {
             let fits = Fits {
                 model: &*model,
@@ -535,6 +617,15 @@ impl Round<'_> {
             if let Some(line) = fits.fit(talk) {
                 self.hears.condensed(&line);
             }
+        }
+        // Of a reply that was cut off only what was heard stays, without the work behind the rest.
+        if let Some(heard) = self.hears.heard() {
+            turn.is_stopped = true;
+            self.audit
+                .record("reply_cut", json!({"heard": audited(&heard)}));
+            self.keeps.keep(|it| it.heard(&heard));
+            talk.was_heard(&name, as_said(&heard, true));
+            text = heard;
         }
         let outcome = endings::outcome(&turn);
         Ok(Came::Over(Reply { text, outcome }, turn.into()))
@@ -562,6 +653,7 @@ impl Round<'_> {
         let request = Request {
             words: vec![asked.words.into()],
             keeps: kept_of_outside(),
+            overlap: asked.overlap,
             ..Request::default()
         };
         let mut turn = Turn::new(request, limits, remembered(&messages, rules));
@@ -622,7 +714,7 @@ impl Round<'_> {
             pictures: Vec::new(),
             instructions,
             language: &language,
-            is_heard: false,
+            is_heard: self.setup.front == Front::Voice,
             seconds: turn.left(),
             thinking: turn.thinking.as_ref(),
         };
@@ -630,8 +722,8 @@ impl Round<'_> {
     }
 
     /// Remembers a request that ended, and keeps its reply. One that the model never answered is not
-    /// remembered.
-    fn close(&self, talk: &mut Talk, asked: &Words<'_>, text: &str, turn: &mut Turn) {
+    /// remembered. Returns the name of what is.
+    fn close(&self, talk: &mut Talk, asked: &Words<'_>, text: &str, turn: &mut Turn) -> String {
         let took = turn.started.elapsed();
         talk.introduced = std::mem::take(&mut turn.introduced);
         turn.work = if self.setup.limits.keeps_work {
@@ -639,8 +731,9 @@ impl Round<'_> {
         } else {
             Vec::new()
         };
+        let mut name = String::new();
         if turn.has_answered || !turn.has_failed {
-            talk.remember(
+            name = talk.remember(
                 asked.words.into(),
                 as_said(text, turn.is_stopped),
                 turn,
@@ -662,6 +755,7 @@ impl Round<'_> {
         self.audit.record("reply", line);
         self.keeps
             .keep(|it| it.reply_of(text, took, turn.is_stopped));
+        name
     }
 
     /// The words that a request ends with (`_ended` and `_lost` of `engineagent.py`).
@@ -706,10 +800,16 @@ impl Round<'_> {
             } else {
                 clean.trim()
             };
-            return match &ended.again {
-                Some(args) => repeated(args, reply),
-                None => reply.into(),
+            turn.is_said = true;
+            let Some(args) = &ended.again else {
+                return reply.into();
             };
+            let every = repeated(args, reply);
+            let rest = every.strip_prefix(reply).unwrap_or_default().trim();
+            if !rest.is_empty() {
+                self.hears.say(rest);
+            }
+            return every;
         }
         if self.stop.is_set()
             || (!ended.is_late && [text("outcome"), text("code")].contains(&"stopped"))

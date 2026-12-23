@@ -15,12 +15,12 @@ use jarvis_agent::{
     expire::expire,
     groups,
     modes::Shared,
-    request::{Jarvis, Reply, new_part},
+    request::{Jarvis, Reply, Wish, new_part},
     run::{Hears, Progress},
     server::Servers,
 };
 use jarvis_logs::{Labels, LogFiles};
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_program::log;
 use jarvis_services::{Place, signals::heard, switching};
 use jarvis_settings::words::strip;
@@ -177,21 +177,22 @@ fn worked_out(
         version,
         part: new_part(),
         toolbox: Arc::new(toolbox),
-        groups: groups::all,
+        groups: &groups::all,
         models: &|setup, request| servers.asks(setup, request),
         modes: &Shared {
             place,
             values: &settings,
             busy: switch::busy,
         },
-        files: Some(&files),
+        voice: Voice::default(),
+        logs: Some(&|labels| files.place(labels)),
     };
     let mut talk = jarvis.talk()?;
     let hears = Terminal {
         shows: io::stderr().is_terminal(),
         pace: Mutex::default(),
     };
-    jarvis.answer(&mut talk, words, &hears, stop)
+    jarvis.answer(&mut talk, &Wish::of(words), &hears, stop)
 }
 
 /// Says how a request goes beside its reply.

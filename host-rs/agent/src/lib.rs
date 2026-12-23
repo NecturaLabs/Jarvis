@@ -25,3 +25,4 @@ pub mod start;
 pub mod talk;
 pub mod tool;
 pub mod turn;
+pub mod voice;

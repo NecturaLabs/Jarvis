@@ -235,6 +235,11 @@ impl Transcript {
         self.write(line)
     }
 
+    /// Notes what was heard of a reply that was cut off.
+    pub fn heard(&self, text: &str) -> anyhow::Result<()> {
+        self.write(json!({"type": "system", "subtype": "reply_cut", "content": cut(text)}))
+    }
+
     /// Keeps a picture, and says where. One that cannot be kept is named all the same.
     fn picture(&self, picture: &Picture) -> Value {
         let ending = match picture.mime.as_str() {

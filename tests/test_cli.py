@@ -1865,6 +1865,7 @@ def _cmd_run(
     )
     jarvis = SimpleNamespace(
         agent=agent,
+        answers=agent,
         model=model,
         ops=ops,
         hint=lambda: "",

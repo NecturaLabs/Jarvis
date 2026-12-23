@@ -1,0 +1,707 @@
+//! The requests of the voice service (`jarvis_host/voiceagent.py`), which has the microphone, the speaker
+//! and nothing of how a request is worked out. Both talk over a private socket, one JSON object per line
+//! (`contracts/voice_agent.json`).
+//!
+//! The service alone says whose words they are, by how it heard them. It may end a request at any time,
+//! and before each step it is asked whether to go on: it waits with that answer while words said over the
+//! reply are still made out. A line that makes no sense, or a second request at once, ends this program:
+//! the service then says that the request got lost and starts another program for the next one.
+
+use std::{
+    collections::HashMap,
+    io::{self, BufRead as _, BufReader, Read as _, Write as _},
+    os::{fd::OwnedFd, unix::net::UnixStream},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, Sender, channel},
+    },
+    thread,
+};
+
+use anyhow::{Context as _, bail, ensure};
+use jarvis_logs::Labels;
+use jarvis_operations::{Front, Voice};
+use jarvis_program::log;
+use jarvis_services::Place;
+use jarvis_system::scope::Stop;
+use jarvis_toolbox::Toolbox;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::{
+    endings,
+    groups::{self, service},
+    modes::Shared,
+    request::{Beside, Jarvis, Reply, Wish},
+    run::Hears,
+    server::Servers,
+    tool::Group,
+};
+
+/// The longest line the service may send.
+const LONGEST_LINE: u64 = 16 << 20;
+
+/// What the service has, as it says at first.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct About {
+    /// The Python it runs in, and the version of the Jarvis that is installed there.
+    pub python: PathBuf,
+    pub version: String,
+    pub voice: Voice,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Said {
+    Ask {
+        /// What the logs of both call it.
+        request: String,
+        words: String,
+        /// Whose words they are.
+        origin: String,
+        #[serde(default)]
+        recording: String,
+        #[serde(default)]
+        echo: String,
+        /// Whether PC audio played just before. Null where nobody listens to it.
+        #[serde(default)]
+        overlap: Option<bool>,
+        #[serde(default)]
+        wake_gap_s: Option<f64>,
+    },
+    Stop {
+        request: String,
+    },
+    /// Of a `question`, by its number.
+    Answer {
+        question: u64,
+        said: Value,
+    },
+}
+
+struct Job {
+    wish: Wish,
+    stop: Stop,
+}
+
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The questions that have no answer yet, by number, and how many there were.
+#[derive(Default)]
+struct Open {
+    waiting: HashMap<u64, Sender<Value>>,
+    count: u64,
+}
+
+/// The way to the service.
+struct Link {
+    write: Mutex<UnixStream>,
+    /// None once the service is gone.
+    open: Mutex<Option<Open>>,
+    running: Mutex<Option<(String, Stop)>>,
+}
+
+impl Link {
+    fn tell(&self, line: &Value) -> io::Result<()> {
+        lock(&self.write).write_all(format!("{line}\n").as_bytes())
+    }
+
+    /// Asks the service. Null when it is gone.
+    fn ask(&self, mut question: Value) -> Value {
+        let (says, answer) = channel();
+        {
+            let mut open = lock(&self.open);
+            let Some(open) = &mut *open else {
+                return Value::Null;
+            };
+            open.count += 1;
+            question["type"] = "question".into();
+            question["question"] = open.count.into();
+            open.waiting.insert(open.count, says);
+        }
+        if self.tell(&question).is_err() {
+            return Value::Null;
+        }
+        answer.recv().unwrap_or_default()
+    }
+
+    /// Ends what waits for the service, as it is gone.
+    fn is_over(&self) {
+        *lock(&self.open) = None;
+        if let Some((_, stop)) = &*lock(&self.running) {
+            stop.set();
+        }
+    }
+}
+
+/// The voice service, as one request hears it.
+struct Service<'a> {
+    link: &'a Link,
+    request: &'a str,
+    stop: &'a Stop,
+}
+
+impl Service<'_> {
+    fn tell(&self, kind: &str, mut about: Value) {
+        about["type"] = kind.into();
+        about["request"] = self.request.into();
+        // One that is gone closed the socket, which ends the request.
+        let _ = self.link.tell(&about);
+    }
+
+    fn ask(&self, what: &str, mut about: Value) -> Value {
+        about["request"] = self.request.into();
+        about["what"] = what.into();
+        self.link.ask(about)
+    }
+}
+
+impl Hears for Service<'_> {
+    fn waking(&self) {
+        self.tell("cue", json!({"name": "waking"}));
+    }
+
+    fn still_waiting(&self) {
+        self.tell("cue", json!({"name": "still_waiting"}));
+    }
+
+    fn shows(&self) -> bool {
+        true
+    }
+
+    fn says(&self, line: &str) {
+        self.say(line);
+    }
+
+    fn say(&self, sentence: &str) {
+        self.tell("say", json!({"text": sentence}));
+    }
+
+    fn hush(&self) {
+        self.tell("hush", json!({}));
+    }
+
+    fn quiet(&self) {
+        self.tell("quiet", json!({}));
+    }
+
+    fn answering(&self) {
+        self.tell("answering", json!({}));
+    }
+
+    fn narrate(&self, line: &str) -> bool {
+        self.ask("narrate", json!({"line": line})) == true
+    }
+
+    fn slow(&self, tool: &str) {
+        self.tell("slow", json!({"tool": tool}));
+    }
+
+    fn before_a_step(&self) {
+        if self.ask("goes_on", json!({})) != true {
+            self.stop.set();
+        }
+    }
+
+    fn session(&self, name: &str) {
+        self.tell("session", json!({"name": name}));
+    }
+
+    fn heard(&self) -> Option<String> {
+        self.ask("heard", json!({})).as_str().map(str::to_owned)
+    }
+
+    fn records(&self) -> bool {
+        true
+    }
+
+    fn recorded(&self, event: &Value) {
+        self.tell("row", json!({"event": event}));
+    }
+}
+
+/// Works out requests until the service closes the socket.
+///
+/// # Errors
+///
+/// The service said something that makes no sense, or a request ended in a fault.
+pub fn serve(socket: UnixStream, about: &About, toolbox: &Arc<Toolbox>) -> anyhow::Result<()> {
+    let service = Arc::new(OwnedFd::from(socket.try_clone()?));
+    let link = Arc::new(Link {
+        write: Mutex::new(socket.try_clone()?),
+        open: Mutex::new(Some(Open::default())),
+        running: Mutex::default(),
+    });
+    let (gives, jobs) = channel();
+    thread::scope(|scope| {
+        let works = thread::Builder::new().name("jarvis-agent".into());
+        let (link, socket) = (&link, &socket);
+        let works = works.spawn_scoped(scope, move || {
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                work(&jobs, link, about, toolbox);
+            }));
+            // Nobody would answer the next one.
+            let _ = socket.shutdown(std::net::Shutdown::Read);
+            done
+        })?;
+        let read = listen(socket, link, &service, &gives);
+        link.is_over();
+        drop(gives);
+        let worked = works.join().is_ok_and(|done| done.is_ok());
+        read?;
+        ensure!(worked, "a request ended in a fault");
+        Ok(())
+    })
+}
+
+fn listen(
+    socket: &UnixStream,
+    link: &Link,
+    service: &Arc<OwnedFd>,
+    gives: &Sender<Job>,
+) -> anyhow::Result<()> {
+    let mut read = BufReader::new(socket);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let size = (&mut read).take(LONGEST_LINE).read_until(b'\n', &mut line);
+        if size.context("the socket cannot be read")? == 0 {
+            return Ok(());
+        }
+        // It may hold what the user said, so nothing of it is repeated.
+        let said = serde_json::from_slice(&line);
+        match said.map_err(|_| anyhow::anyhow!("a line of the service cannot be read"))? {
+            Said::Ask {
+                request,
+                words,
+                origin,
+                recording,
+                echo,
+                overlap,
+                wake_gap_s,
+            } => {
+                ensure!(origin == "owner_speech", "nobody else may ask yet");
+                let stop = Stop::asked_by(service.clone());
+                let before = lock(&link.running).replace((request.clone(), stop.clone()));
+                ensure!(before.is_none(), "a second request came during one");
+                let wish = Wish {
+                    words,
+                    name: request,
+                    recording,
+                    echo,
+                    beside: overlap.map(|overlap| Beside {
+                        overlap,
+                        wake_gap_s,
+                    }),
+                };
+                if gives.send(Job { wish, stop }).is_err() {
+                    bail!("nobody works any more");
+                }
+            }
+            Said::Stop { request } => {
+                if let Some((name, stop)) = &*lock(&link.running)
+                    && *name == request
+                {
+                    stop.set();
+                }
+            }
+            Said::Answer { question, said } => {
+                let waits = lock(&link.open)
+                    .as_mut()
+                    .and_then(|open| open.waiting.remove(&question));
+                if let Some(waits) = waits {
+                    let _ = waits.send(said);
+                }
+            }
+        }
+    }
+}
+
+/// Where the lines of a request go: to the service, which writes the files, with whose they are.
+fn labelled(labels: &Labels) -> log::Place {
+    let mut own = Map::new();
+    for (name, value) in [
+        ("request", &labels.request),
+        ("session", &labels.session),
+        ("channel", &labels.channel),
+        ("source", &labels.source),
+    ] {
+        if !value.is_empty() {
+            own.insert(name.into(), (**value).into());
+        }
+    }
+    Arc::new(move |line| {
+        let Ok(mut line) = serde_json::from_str::<Map<String, Value>>(line) else {
+            return;
+        };
+        line.extend(own.clone());
+        let line = Value::Object(line).to_string() + "\n";
+        // In one piece: other threads write there, too.
+        let _ = io::stderr().write(line.as_bytes());
+    })
+}
+
+/// Answers one request after the other. What cannot be made ready is tried again with the next one.
+fn work(jobs: &Receiver<Job>, link: &Arc<Link>, about: &About, toolbox: &Arc<Toolbox>) {
+    let mut next = jobs.recv().ok();
+    while next.is_some() {
+        let Err(why) = answers(&mut next, jobs, link, about, toolbox) else {
+            return;
+        };
+        if let Some(job) = &next {
+            lost(job, link, &why);
+        }
+        next = jobs.recv().ok();
+    }
+}
+
+/// Tells of a request that could not even begin.
+fn lost(job: &Job, link: &Link, why: &str) {
+    log::Event::new(
+        log::Level::Error,
+        "agent.request.unready",
+        "A request could not begin",
+    )
+    .request(&job.wish.name)
+    .error(log::as_code(why))
+    .write();
+    let text = endings::said("lost").to_owned();
+    let service = Service {
+        link,
+        request: &job.wish.name,
+        stop: &job.stop,
+    };
+    service.say(&text);
+    let outcome = "failed";
+    done(&service, &Reply { text, outcome });
+}
+
+fn done(service: &Service<'_>, reply: &Reply) {
+    // Before the line: the next request may come as soon as it is read.
+    *lock(&service.link.running) = None;
+    let about = json!({"reply": reply.text, "outcome": reply.outcome});
+    service.tell("done", about);
+}
+
+/// Answers the `next` request and those after it, all with one conversation. An error says why the one
+/// that is left there could not begin.
+fn answers(
+    next: &mut Option<Job>,
+    jobs: &Receiver<Job>,
+    link: &Arc<Link>,
+    about: &About,
+    toolbox: &Arc<Toolbox>,
+) -> Result<(), String> {
+    let place = Place::chosen(&about.python).ok_or("the folders of Jarvis cannot be found")?;
+    let mut settings = place.settings().map_err(|refused| refused.0)?.values;
+    let servers = Servers::of(&mut settings, &place)?;
+    let own = |values: &Map<String, Value>, place: &Place, session: &str| {
+        let link = link.clone();
+        let asks = move |request: &str, mut about: Value| {
+            about["request"] = request.into();
+            link.ask(about)
+        };
+        // Before the others, of which one says that no voice service runs.
+        let mut all: Vec<Box<dyn Group>> = vec![Box::new(service::Service(Box::new(asks)))];
+        all.extend(groups::all(values, place, session));
+        all
+    };
+    let jarvis = Jarvis {
+        front: Front::Voice,
+        place: &place,
+        settings: &settings,
+        version: &about.version,
+        part: String::new(),
+        toolbox: toolbox.clone(),
+        groups: &own,
+        models: &|setup, request| servers.asks(setup, request),
+        modes: &Shared {
+            place: &place,
+            values: &settings,
+            busy: || false,
+        },
+        voice: about.voice.clone(),
+        logs: Some(&|labels| labelled(&labels)),
+    };
+    let mut talk = jarvis.talk()?;
+    while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
+        let service = Service {
+            link,
+            request: &job.wish.name,
+            stop: &job.stop,
+        };
+        match jarvis.answer(&mut talk, &job.wish, &service, &job.stop) {
+            Ok(reply) => done(&service, &reply),
+            Err(why) => lost(&job, link, &why),
+        }
+        log::write_to(None);
+    }
+    jarvis.closes(&mut talk);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::LazyLock, time::Duration};
+
+    use super::*;
+
+    static CONTRACT: LazyLock<Value> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../contracts/voice_agent.json")).unwrap()
+    });
+
+    fn names(of: &Value) -> Vec<&str> {
+        let mut names: Vec<&str> = of.as_object().unwrap().keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// The service and this program, with a line between them.
+    struct Ends {
+        service: BufReader<UnixStream>,
+        ours: UnixStream,
+        link: Link,
+    }
+
+    impl Ends {
+        fn new() -> Self {
+            let (service, ours) = UnixStream::pair().unwrap();
+            let waits = Some(Duration::from_secs(10));
+            service.set_read_timeout(waits).unwrap();
+            let link = Link {
+                write: Mutex::new(ours.try_clone().unwrap()),
+                open: Mutex::new(Some(Open::default())),
+                running: Mutex::default(),
+            };
+            let service = BufReader::new(service);
+            Self {
+                service,
+                ours,
+                link,
+            }
+        }
+
+        /// What comes of all that the service says before it hangs up.
+        fn hears(&mut self, lines: &[&str]) -> (anyhow::Result<()>, Vec<Job>) {
+            let mut socket = self.service.get_ref();
+            for line in lines {
+                writeln!(socket, "{line}").unwrap();
+            }
+            socket.shutdown(std::net::Shutdown::Write).unwrap();
+            let (gives, jobs) = channel();
+            let user = Arc::new(OwnedFd::from(self.ours.try_clone().unwrap()));
+            let read = listen(&self.ours, &self.link, &user, &gives);
+            drop(gives);
+            (read, jobs.iter().collect())
+        }
+    }
+
+    fn line(ends: &mut Ends) -> Value {
+        let mut line = String::new();
+        ends.service.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+
+    const ASK: &str = r#"{"type": "ask", "request": "r", "words": "Hi", "origin": "owner_speech"}"#;
+
+    #[test]
+    fn the_service_is_read_by_the_contract() {
+        let about: About = serde_json::from_value(CONTRACT["hello"].clone()).unwrap();
+        assert!(about.voice.speaks && about.voice.recalls_s == 180);
+        assert_eq!(names(&CONTRACT["to_agent"]), ["answer", "ask", "stop"]);
+        for (kind, fields) in CONTRACT["to_agent"].as_object().unwrap() {
+            let mut least = fields["required"].clone();
+            least["type"] = kind.as_str().into();
+            serde_json::from_value::<Said>(least.clone()).unwrap();
+            let mut all = least.as_object().unwrap().clone();
+            all.extend(fields["optional"].as_object().unwrap().clone());
+            serde_json::from_value::<Said>(all.clone().into()).unwrap();
+            for field in names(&fields["required"]) {
+                let mut lacks = least.clone();
+                lacks.as_object_mut().unwrap().remove(field);
+                let read = serde_json::from_value::<Said>(lacks);
+                assert!(read.is_err(), "{kind} without {field}");
+            }
+            all.insert("more".into(), 1.into());
+            assert!(serde_json::from_value::<Said>(all.into()).is_err());
+        }
+    }
+
+    #[test]
+    fn the_service_is_told_by_the_contract() {
+        let mut ends = Ends::new();
+        let stop = Stop::default();
+        {
+            let service = Service {
+                link: &ends.link,
+                request: "r",
+                stop: &stop,
+            };
+            service.say("It is noon.");
+            service.answering();
+            service.hush();
+            service.quiet();
+            service.slow("web_read");
+            service.session("s1");
+            service.waking();
+            service.still_waiting();
+            service.recorded(&json!({"event": "request"}));
+            let (text, outcome) = ("It is noon.".into(), "completed");
+            done(&service, &Reply { text, outcome });
+        }
+        let mut told = Vec::new();
+        for _ in 0..10 {
+            let said = line(&mut ends);
+            let kind = said["type"].as_str().unwrap().to_owned();
+            let mut wanted = names(&CONTRACT["from_agent"][&kind]);
+            wanted.extend(["request", "type"]);
+            wanted.sort_unstable();
+            assert_eq!(names(&said), wanted, "{kind}");
+            told.push(kind);
+        }
+        told.sort_unstable();
+        told.dedup();
+        assert_eq!(told, names(&CONTRACT["from_agent"]));
+    }
+
+    type Asks = fn(&Service<'_>) -> Value;
+
+    #[test]
+    fn a_question_waits_for_its_answer() {
+        let asks: [(&str, Asks); 3] = [
+            ("goes_on", |it| {
+                it.before_a_step();
+                it.stop.is_set().into()
+            }),
+            ("narrate", |it| it.narrate("Let me look.").into()),
+            ("heard", |it| it.heard().into()),
+        ];
+        for (what, ask) in asks {
+            let form = &CONTRACT["questions"][what];
+            for answer in form["answers"].as_array().unwrap() {
+                let mut ends = Ends::new();
+                let stop = Stop::default();
+                let came = thread::scope(|scope| {
+                    let asked = {
+                        let (link, stop) = (&ends.link, &stop);
+                        scope.spawn(move || {
+                            ask(&Service {
+                                link,
+                                request: "r",
+                                stop,
+                            })
+                        })
+                    };
+                    let mut question = String::new();
+                    ends.service.read_line(&mut question).unwrap();
+                    let question: Value = serde_json::from_str(&question).unwrap();
+                    assert_eq!(question["what"], what);
+                    let mut wanted = names(&form["asks"]);
+                    wanted.extend(["question", "request", "type", "what"]);
+                    wanted.sort_unstable();
+                    assert_eq!(names(&question), wanted);
+                    assert!(!asked.is_finished());
+                    // One that nobody waits for changes nothing.
+                    for number in [json!(99), question["question"].clone()] {
+                        assert!(!asked.is_finished());
+                        let said = json!({"type": "answer", "question": number, "said": answer});
+                        writeln!(ends.service.get_ref(), "{said}").unwrap();
+                    }
+                    let sends = ends.service.get_ref();
+                    sends.shutdown(std::net::Shutdown::Write).unwrap();
+                    let user = Arc::new(OwnedFd::from(ends.ours.try_clone().unwrap()));
+                    listen(&ends.ours, &ends.link, &user, &channel().0).unwrap();
+                    asked.join().unwrap()
+                });
+                let wanted = if what == "goes_on" {
+                    json!(answer != true)
+                } else {
+                    answer.clone()
+                };
+                assert_eq!(came, wanted, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_owner_asks_and_one_request_at_a_time() {
+        let (read, jobs) = Ends::new().hears(&[ASK]);
+        read.unwrap();
+        assert_eq!((jobs.len(), &*jobs[0].wish.words), (1, "Hi"));
+        assert!(jobs[0].wish.beside.is_none());
+        let over = ASK.replace("}", r#", "overlap": true, "wake_gap_s": 2.5}"#);
+        let (_, jobs) = Ends::new().hears(&[&over]);
+        let beside = jobs[0].wish.beside.unwrap();
+        assert!(beside.overlap && beside.wake_gap_s == Some(2.5));
+        let other = ASK.replace("owner_speech", "pc_audio");
+        for (lines, gave) in [
+            (&[ASK, ASK] as &[&str], 1),
+            (&[&other], 0),
+            (&["{}"], 0),
+            (&["not JSON"], 0),
+            (&[r#"{"type": "ask", "request": "r", "words": "Hi"}"#], 0),
+            (&[r#"{"type": "steer", "request": "r", "words": "Hi"}"#], 0),
+        ] {
+            let (read, jobs) = Ends::new().hears(lines);
+            assert!(read.is_err(), "{lines:?}");
+            assert_eq!(jobs.len(), gave, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_the_request_it_names() {
+        let stop = |name: &str| format!(r#"{{"type": "stop", "request": "{name}"}}"#);
+        for (name, ends) in [("r", true), ("another", false)] {
+            // The line stays open: the end of it stops every request.
+            let mut both = Ends::new();
+            let socket = both.ours.try_clone().unwrap();
+            let user = Arc::new(OwnedFd::from(socket.try_clone().unwrap()));
+            let (gives, jobs) = channel();
+            thread::scope(|scope| {
+                let link = &both.link;
+                let listens = scope.spawn(move || listen(&socket, link, &user, &gives));
+                let sends = both.service.get_mut();
+                writeln!(sends, "{ASK}\n{}", stop(name)).unwrap();
+                let job = jobs.recv().unwrap();
+                let since = std::time::Instant::now();
+                while !job.stop.is_set() && since.elapsed() < Duration::from_millis(200) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(job.stop.is_set(), ends);
+                sends.shutdown(std::net::Shutdown::Both).unwrap();
+                listens.join().unwrap().unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn a_service_that_is_gone_ends_its_request() {
+        let both = Ends::new();
+        let stop = Stop::default();
+        *lock(&both.link.running) = Some(("r".into(), stop.clone()));
+        thread::scope(|scope| {
+            let asked = {
+                let (link, stop) = (&both.link, &stop);
+                scope.spawn(move || {
+                    let request = "r";
+                    let service = Service {
+                        link,
+                        request,
+                        stop,
+                    };
+                    service.narrate("Let me look.")
+                })
+            };
+            thread::sleep(Duration::from_millis(20));
+            both.link.is_over();
+            assert!(!asked.join().unwrap());
+        });
+        assert!(stop.is_set());
+        // Nothing waits for one that is gone.
+        assert_eq!(both.link.ask(json!({"what": "goes_on"})), Value::Null);
+    }
+}

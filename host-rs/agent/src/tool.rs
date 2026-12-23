@@ -74,6 +74,8 @@ pub struct Done {
     pub has_acted: bool,
     /// Nobody knows whether it did something.
     pub is_uncertain: bool,
+    /// The user hears what it made, such as a verse of a song.
+    pub has_sounded: bool,
     /// The request is to end without a word.
     pub is_quiet: bool,
     /// The conversation is to be forgotten once the request has ended.
@@ -105,6 +107,7 @@ impl Default for Done {
             looks: Vec::new(),
             has_acted: false,
             is_uncertain: false,
+            has_sounded: false,
             is_quiet: false,
             forgets: false,
             is_truncated: false,

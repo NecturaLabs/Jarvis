@@ -15,10 +15,13 @@
 //! answer; `cancel` says that nobody waits for it. A line that cannot be read is answered with a
 //! `tool_result` that has an `error`, and ends nothing. At the end of its input the program ends, once
 //! every login being refreshed is saved and every sandbox is gone. No signal but a kill ends it earlier.
+//!
+//! A `hello` with an `agent` makes this program the one that works out the requests of the voice service.
+//! What follows is `jarvis_agent::voice`'s.
 
 use std::{
     collections::HashMap,
-    io,
+    io::{self, Read as _, Write as _},
     os::fd::{AsFd as _, OwnedFd},
     os::unix::net::UnixStream as StdUnixStream,
     path::{Path, PathBuf},
@@ -32,6 +35,7 @@ mod ended;
 
 use anyhow::Context as _;
 use ended::Told;
+use jarvis_agent::voice;
 use jarvis_program::log::{Event, Level};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::{Call, Canceller, Toolbox, lookups, switching};
@@ -53,11 +57,12 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 /// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
 /// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
 /// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
+const LONGEST_HELLO: usize = 64 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
 const LONGEST_NAME: usize = NAMES.at("characters").whole();
@@ -67,12 +72,6 @@ const NAMES: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("names_heard")
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Said {
-    Hello {
-        versions: Vec<u32>,
-        certificates: PathBuf,
-        /// The least severe lines to log, as Python logs.
-        log_level: String,
-    },
     ToolCall {
         request: String,
         id: String,
@@ -163,16 +162,67 @@ pub fn serve(
     place: Place,
     connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
 ) -> anyhow::Result<()> {
-    let socket = StdUnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    let mut socket = StdUnixStream::from(io::stdin().as_fd().try_clone_to_owned()?);
     socket
-        .set_nonblocking(true)
+        .set_nonblocking(false)
         .and_then(|()| socket.peer_addr())
         .context("Jarvis starts this program, with a socket to it")?;
     // The calls have threads of their own.
-    tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(run(socket, place, connect))
+        .build()?;
+    let _taken = runtime.block_on(async { stay() })?;
+    let hello = greeted(&mut socket)?;
+    let wire = connect(&hello.certificates)?;
+    greets(&mut socket)?;
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &hello.log_level);
+    let toolbox = Toolbox::new(place, wire)?;
+    let Some(about) = hello.agent else {
+        socket.set_nonblocking(true)?;
+        return runtime.block_on(run(socket, toolbox));
+    };
+    let toolbox = Arc::new(toolbox);
+    let ended = voice::serve(socket, &about, &toolbox);
+    runtime.block_on(toolbox.finish());
+    ended
+}
+
+/// What Python says first.
+#[derive(Deserialize)]
+struct Hello {
+    versions: Vec<u32>,
+    certificates: PathBuf,
+    /// The least severe lines to log, as Python logs.
+    log_level: String,
+    /// It has the voice, and wants its requests worked out.
+    agent: Option<voice::About>,
+}
+
+/// Reads the first line and nothing past it, which is for whoever serves the rest.
+fn greeted(socket: &mut StdUnixStream) -> anyhow::Result<Hello> {
+    let mut line = Vec::new();
+    let mut byte = [0];
+    while line.len() < LONGEST_HELLO && socket.read(&mut byte)? == 1 && byte != *b"\n" {
+        line.extend(byte);
+    }
+    let said: Value = serde_json::from_slice(&line).unwrap_or_default();
+    anyhow::ensure!(said["type"] == "hello", "no hello");
+    let hello: Hello = serde_json::from_value(said).map_err(|_| anyhow::anyhow!("no hello"))?;
+    anyhow::ensure!(
+        hello.versions.contains(&PROTOCOL),
+        "Jarvis speaks another protocol, so build this program again"
+    );
+    Ok(hello)
+}
+
+/// Says that this program is ready.
+fn greets(socket: &mut StdUnixStream) -> io::Result<()> {
+    let hello = json!({
+        "type": "hello",
+        "version": PROTOCOL,
+        "program": env!("CARGO_PKG_VERSION"),
+    });
+    socket.write_all(format!("{hello}\n").as_bytes())
 }
 
 /// Takes the signals that ask a process to end. A service manager sends them to Python too, whose
@@ -185,28 +235,10 @@ fn stay() -> io::Result<[Signal; 3]> {
     ])
 }
 
-async fn run(
-    socket: StdUnixStream,
-    place: Place,
-    connect: impl FnOnce(&Path) -> anyhow::Result<Arc<dyn Wire>>,
-) -> anyhow::Result<()> {
-    let _taken = stay()?;
+async fn run(socket: StdUnixStream, toolbox: Toolbox) -> anyhow::Result<()> {
     let python = Arc::new(OwnedFd::from(socket.try_clone()?));
     let (read, mut write) = UnixStream::from_std(socket)?.into_split();
     let mut read = BufReader::new(read);
-    let Some(Ok(Said::Hello {
-        versions,
-        certificates,
-        log_level,
-    })) = next(&mut read).await?
-    else {
-        anyhow::bail!("no hello");
-    };
-    anyhow::ensure!(
-        versions.contains(&PROTOCOL),
-        "Jarvis speaks another protocol, so build this program again"
-    );
-    let wire = connect(&certificates)?;
     let (say, mut lines) = mpsc::unbounded_channel::<Line>();
     tokio::spawn(async move {
         while let Some(Line { said, written }) = lines.recv().await {
@@ -220,15 +252,8 @@ async fn run(
             }
         }
     });
-    let hello = json!({
-        "type": "hello",
-        "version": PROTOCOL,
-        "program": env!("CARGO_PKG_VERSION"),
-    });
-    say.send(hello.into())?;
-    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
     let program = Arc::new(Program {
-        toolbox: Toolbox::new(place, wire)?,
+        toolbox,
         link: Arc::new(Link {
             python,
             say,
@@ -377,7 +402,6 @@ fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Program {
     fn take(self: &Arc<Self>, said: Said) {
         match said {
-            Said::Hello { .. } => {}
             Said::ToolCall {
                 request,
                 id,
@@ -760,15 +784,18 @@ mod tests {
             program: "/nonexistent".into(),
             log: None,
         };
-        let (mut python, theirs) = StdUnixStream::pair().unwrap();
-        theirs.set_nonblocking(true).unwrap();
+        let (mut python, mut theirs) = StdUnixStream::pair().unwrap();
         let hello = json!({
             "type": "hello", "versions": [PROTOCOL], "certificates": "/nonexistent", "log_level": "ERROR",
         });
         let call = shell_call();
         std::io::Write::write_all(&mut python, format!("{hello}\n{call}\n").as_bytes()).unwrap();
 
-        let mut serving = tokio::spawn(run(theirs, place, |_| Ok(Arc::new(Fails))));
+        greeted(&mut theirs).unwrap();
+        greets(&mut theirs).unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        let toolbox = Toolbox::new(place, Arc::new(Fails)).unwrap();
+        let mut serving = tokio::spawn(run(theirs, toolbox));
         while lock(&goes.held).is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
@@ -795,10 +822,17 @@ mod tests {
             program: "/nonexistent".into(),
             log: None,
         };
-        let (python, theirs) = StdUnixStream::pair().unwrap();
+        let (mut python, mut theirs) = StdUnixStream::pair().unwrap();
+        let hello = json!({
+            "type": "hello", "versions": [PROTOCOL], "certificates": "/nonexistent", "log_level": "ERROR",
+        });
+        std::io::Write::write_all(&mut python, format!("{hello}\n").as_bytes()).unwrap();
+        greeted(&mut theirs).unwrap();
+        greets(&mut theirs).unwrap();
         theirs.set_nonblocking(true).unwrap();
         python.set_nonblocking(true).unwrap();
-        let serving = tokio::spawn(run(theirs, place, |_| Ok(Arc::new(Fails))));
+        let toolbox = Toolbox::new(place, Arc::new(Fails)).unwrap();
+        let serving = tokio::spawn(run(theirs, toolbox));
         let (read, mut write) = UnixStream::from_std(python).unwrap().into_split();
         let mut lines = BufReader::new(read).lines();
         let mut told = async || -> Value {
@@ -809,10 +843,6 @@ mod tests {
             write.write_all(line).await.unwrap();
             write.write_all(b"\n").await.unwrap();
         };
-        let hello = json!({
-            "type": "hello", "versions": [PROTOCOL], "certificates": "/nonexistent", "log_level": "ERROR",
-        });
-        say(hello.to_string().as_bytes()).await;
         assert_eq!(told().await["type"], "hello");
         say(shell_call().to_string().as_bytes()).await;
         while lock(&goes.stops).is_empty() {

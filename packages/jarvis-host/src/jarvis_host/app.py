@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass, replace
 from functools import partial
 from importlib.resources import files
@@ -128,6 +129,7 @@ if TYPE_CHECKING:
     from jarvis_host.rustmemory import MemoryOps
     from jarvis_host.rustsessions import SessionSearch
     from jarvis_host.spotify.ops import SpotifyOps
+    from jarvis_host.voiceagent import VoiceAgent
     from jarvis_host.voices import VoiceControl
     from jarvis_host.web.ops import WebOps
 
@@ -466,6 +468,12 @@ class Jarvis:
     pictures: bool = False
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
     todos: TodoList | None = None  # the chat's todo list, which its window shows
+    voice: VoiceAgent | None = None  # what has a program answer what is spoken
+
+    @property
+    def answers(self) -> Agent | VoiceAgent:
+        """What answers requests: `agent`, unless a program does."""
+        return self.voice or self.agent
 
 
 def voice_busy() -> bool:
@@ -1212,6 +1220,16 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     return voice_note(gender) + persona.note()
 
 
+def _voice_agent(
+    config: Config, audit: AuditLog, tools: Registry, voice: Mapping[str, object]
+) -> VoiceAgent:
+    """Return what has `jarvis-tools` answer the requests that the voice service hears."""
+    from jarvis_host import toolprogram, voiceagent  # ruff: ignore[import-outside-top-level] - starting programs, kept out of a Jarvis that starts none
+
+    about = {"python": sys.executable, "version": __version__, "voice": voice}
+    return voiceagent.VoiceAgent(toolprogram.chosen(config.tools), audit, tools, about)
+
+
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
     config: Config,
     *,
@@ -1390,8 +1408,11 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = conversation_mode or "normal"
     normal = setup("normal") if agent_modes is None else agent_modes.setup(start)
-    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
-    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
+    by_program = via == VOICE_VIA and config.agent.program == "rust"
+    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`). With a
+    # program for the whole of a request, this agent only looks at pictures for the watches.
+    plain = web_turn or by_program
+    made = Agent if plain else partial(enginechoice.agent_for, config.agent)
     agent = made(
         model,
         normal.registry,
@@ -1424,6 +1445,13 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     transcripts.attach(lambda: agent.memory.session)
     if watch is not None:
         watch.attach(agent)
+    there = {
+        "authority": audio_authority is not None,
+        "recalls_s": 0 if listening is None else int(listening.hearing.recall_s),
+        "records": recording is not None,
+        "speaks": voice_control is not None,
+        "watches": watch is not None,
+    }
     return Jarvis(
         agent,
         model,
@@ -1435,4 +1463,5 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         normal.pictures,
         watch,
         todos,
+        _voice_agent(config, audit, normal.registry, there) if by_program else None,
     )

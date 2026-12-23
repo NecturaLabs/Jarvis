@@ -13,14 +13,14 @@ use std::{
 use home::{Home, Nowhere};
 use jarvis_agent::{
     groups,
-    request::{Jarvis, Mark, Modes, Reply},
+    request::{Jarvis, Mark, Modes, Reply, Wish},
     run::Hears,
     talk::Talk,
     tool::{Asked, Done, Failed, Group},
 };
 use jarvis_gate::{Args, OwnerOnly};
 use jarvis_model::fault::Kind;
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_services::{Mode, Place, mode};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -137,13 +137,16 @@ fn ask_with(
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
-        groups,
+        groups: &groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(now)),
-        files: None,
+        voice: Voice::default(),
+        logs: None,
     };
     let mut talk = jarvis.talk().unwrap();
-    let reply = jarvis.answer(&mut talk, words, &Quiet, stop).unwrap();
+    let reply = jarvis
+        .answer(&mut talk, &Wish::of(words), &Quiet, stop)
+        .unwrap();
     // The mark is gone with the request.
     assert!(mode::nobody_answering(&home.place).unwrap().is_some());
     let state = Path::new(&home.place.state);
@@ -549,10 +552,11 @@ fn the_web_forgets_a_conversation_that_is_over() {
         version: "1",
         part: "part".into(),
         toolbox: toolbox.clone(),
-        groups: groups::all,
+        groups: &groups::all,
         models: &move |_, _| Ok(Box::new(model.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
-        files: None,
+        voice: Voice::default(),
+        logs: None,
     };
     let of_the_web = || {
         let mut names = toolbox.remembers();
@@ -560,7 +564,8 @@ fn the_web_forgets_a_conversation_that_is_over() {
         names
     };
     let [mut other, mut talk] = [(); 2].map(|()| jarvis.talk().unwrap());
-    let answer = |talk: &mut Talk| jarvis.answer(talk, "Mild?", &Quiet, &Stop::default());
+    let answer =
+        |talk: &mut Talk| jarvis.answer(talk, &Wish::of("Mild?"), &Quiet, &Stop::default());
     answer(&mut other).unwrap();
     let others = of_the_web();
     assert_eq!(others.len(), 1);
@@ -586,15 +591,18 @@ fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
-        groups,
+        groups: &groups,
         models: &move |_, _| Ok(Box::new(model.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
-        files: None,
+        voice: Voice::default(),
+        logs: None,
     };
     let mut talk = jarvis.talk().unwrap();
     for words in requests {
         let stop = Stop::default();
-        jarvis.answer(&mut talk, words, &Quiet, &stop).unwrap();
+        jarvis
+            .answer(&mut talk, &Wish::of(words), &Quiet, &stop)
+            .unwrap();
     }
     lines(Path::new(&home.place.state)).unwrap()
 }

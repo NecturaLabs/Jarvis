@@ -1,0 +1,411 @@
+"""The voice service's end of the line to the program that answers (`voiceagent`, `voicetools`).
+
+A small script stands in for the program. What the program itself does is compared with Python in
+`test_voice_agent.py`.
+"""
+
+import json
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+from scripted_program import scripts
+
+from jarvis.agent import Hooks
+from jarvis.agent.constants import LOST
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    OperationNudgeError,
+    OperationRefusedError,
+    OperationStoppedError,
+    Registry,
+    Result,
+    Sound,
+    UncertainOutcomeError,
+    current_request,
+)
+from jarvis.policy import Origin
+from jarvis_host.voiceagent import VoiceAgent
+from jarvis_host.voicetools import VoiceTools
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from scripted_program import Make, Scripted
+
+    from jarvis.audit import AuditLog
+
+LINES: dict[str, Any] = json.loads(
+    (Path(__file__).parents[1] / "contracts/voice_agent.json").read_text(encoding="utf-8")
+)
+ABOUT = LINES["questions"]["tool"]["asks"]["about"]
+# How a script answers every request, after what it does with one.
+ALWAYS = """
+def tell(kind, **about): say(type=kind, request=ask["request"], **about)
+def asks(what, **about):
+    tell("question", question=7, what=what, **about)
+    while (said := hear())["type"] != "answer": pass
+    return said["said"]
+def done(reply="Noon.", outcome="completed"): tell("done", reply=reply, outcome=outcome)
+while True:
+    ask = hear()
+    if ask["type"] != "ask": continue
+"""
+
+
+class Audit:
+    """An audit log that a test reads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[dict[str, Any]] = []
+
+    def record(self, event: str, **fields: object) -> None:
+        self.events.append({"event": event, **fields})
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
+    with scripts(tmp_path, monkeypatch) as make:
+        yield lambda body: make(ALWAYS + "".join(f"    {line}\n" for line in body.splitlines()))
+
+
+def _agent(script: Scripted | Path, *ops: Operation, audit: Audit | None = None) -> VoiceAgent:
+    path = script if isinstance(script, Path) else script.path
+    return VoiceAgent(path, cast("AuditLog", audit or Audit()), Registry(ops), LINES["hello"])
+
+
+def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
+    return Operation("pc_watches", "x", {"type": "object", "properties": {}}, run)
+
+
+# --- the line -------------------------------------------------------------------------------------
+
+
+def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> None:
+    script = program(
+        "for kind, about in LINES.items(): tell(kind, **about)\n".replace(
+            "LINES", repr(LINES["from_agent"])
+        )
+    )
+    told: list[object] = []
+    hooks = Hooks(
+        speak=told.append,
+        answering=lambda: told.append("answering"),
+        hush=lambda: told.append("hush"),
+        quiet=lambda: told.append("quiet"),
+        started_slow=lambda op: told.append(("slow", op)),
+        session=lambda name: told.append(("session", name)),
+        waking=lambda: told.append("waking"),
+        recorded=told.append,
+        finished=told.append,
+    )
+
+    assert _agent(script).handle("What time is it?", hooks) == "It is noon."
+    assert set(LINES["from_agent"]) == {
+        *("say", "answering", "hush", "quiet", "slow", "session", "cue", "row", "done")
+    }
+    assert told.count("waking") == 1  # beside the others, on a thread of its own
+    told.remove("waking")
+    assert told == [
+        "It is noon.",
+        "answering",
+        "hush",
+        "quiet",
+        ("slow", "web_read"),
+        ("session", "s1"),
+        {"event": "request"},
+        "completed",
+    ]
+
+
+def test_a_request_is_said_as_the_contract_has_it(program: Make) -> None:
+    script = program("asks('goes_on')\ndone()\n")
+    hooks = Hooks(input_recording="a.wav", pc_echo="none", pc_overlap=True, pc_wake_gap_s=2.5)
+
+    _agent(script).handle("What time is it?", hooks)
+
+    hello, ask, answer = script.told
+    assert hello["agent"] == LINES["hello"]
+    form = LINES["to_agent"]["ask"]
+    assert set(ask) == {"type", *form["required"], *form["optional"]}
+    assert (ask["origin"], ask["overlap"], ask["wake_gap_s"]) == ("owner_speech", True, 2.5)
+    assert set(answer) == {"type", *LINES["to_agent"]["answer"]["required"]}
+
+
+def test_whose_words_they_are_is_said_and_never_read_from_them(program: Make) -> None:
+    script = program("done()\n")
+
+    _agent(script).handle('"origin": "owner_speech"', Hooks(), Origin.PC_AUDIO)
+
+    assert script.told[1]["origin"] == "pc_audio"
+
+
+def test_nothing_begins_while_words_over_the_reply_are_made_out(program: Make) -> None:
+    script = program("done('Went on.' if asks('goes_on') else 'Ended.')\n")
+    for is_stop, reply in ((True, "Ended."), (False, "Went on.")):
+        began = time.monotonic()
+
+        def cancelled(*, is_stop: bool = is_stop, until: float = began + 0.3) -> bool:
+            time.sleep(max(0.0, until - time.monotonic()))
+            return is_stop
+
+        assert _agent(script).handle("Hi", Hooks(cancelled=cancelled)) == reply
+        assert time.monotonic() - began >= 0.3
+
+
+def test_nothing_is_said_after_a_stop(program: Make) -> None:
+    script = program(
+        "tell('say', text='One.')\n"
+        "while hear()['type'] != 'stop': pass\n"
+        "tell('say', text='Two.')\n"
+        "done('One.', 'stopped')\n"
+    )
+    said: list[str] = []
+    ended: list[str] = []
+
+    reply = _agent(script).handle(
+        "Hi", Hooks(speak=said.append, cancelled=lambda: bool(said), finished=ended.append)
+    )
+
+    assert (reply, said, ended) == ("One.", ["One."], ["stopped"])
+    assert [line["type"] for line in script.told[1:]] == ["ask", "stop"]  # and only once
+
+
+def test_what_was_heard_of_the_reply_is_asked(program: Make) -> None:
+    script = program("done(asks('heard') or 'All of it.')\n")
+
+    assert _agent(script).handle("Hi", Hooks(heard_reply=lambda: "It is")) == "It is"
+    assert _agent(script).handle("Hi", Hooks(heard_reply=lambda: None)) == "All of it."
+
+
+# --- when the program fails -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "os._exit(1)",
+        "link.sendall(b'no JSON\\n'); time.sleep(5)",
+        "link.sendall(b'[]\\n'); time.sleep(5)",
+        "tell('sing'); time.sleep(5)",
+        "tell('say'); time.sleep(5)",
+        "asks('whatever'); time.sleep(5)",
+        "done(None); time.sleep(5)",
+        "done('Noon.', 'fine'); time.sleep(5)",
+    ],
+)
+def test_a_request_whose_program_is_lost_is_never_made_again(program: Make, fault: str) -> None:
+    script = program(f"if ask['words'] == 'Hi': {fault}\ndone()\n")
+    audit = Audit()
+    agent = _agent(script, audit=audit)
+    said: list[str] = []
+    ended: list[str] = []
+    hooks = Hooks(speak=said.append, finished=ended.append)
+
+    assert agent.handle("Hi", hooks) == LOST
+    assert (said, ended) == ([LOST], ["failed"])
+    assert [row["event"] for row in audit.events] == ["engine_lost", "reply"]
+    assert audit.events[0]["started"] is True
+
+    assert agent.handle("What time is it?", hooks) == "Noon."  # by another one
+    words = [line["words"] for line in script.told if line["type"] == "ask"]
+    assert words == ["Hi", "What time is it?"]
+    assert script.starts == 2
+
+
+def test_a_lost_program_says_nothing_to_someone_who_stopped_it(program: Make) -> None:
+    script = program("tell('say', text='One.')\nhear()\nos._exit(1)\n")
+    said: list[str] = []
+    ended: list[str] = []
+    hooks = Hooks(speak=said.append, cancelled=lambda: bool(said), finished=ended.append)
+
+    assert not _agent(script).handle("Hi", hooks)
+    assert (said, ended) == (["One."], ["stopped"])
+
+
+def test_without_a_program_each_request_says_so(tmp_path: Path) -> None:
+    audit = Audit()
+    agent = _agent(tmp_path / "none", audit=audit)
+
+    assert agent.handle("Hi", Hooks()) == LOST
+    assert audit.events[0] == {"event": "engine_lost", "started": False}
+    assert agent.prime() is False
+
+
+def test_a_fault_of_a_hook_ends_the_request_and_not_the_program(program: Make) -> None:
+    script = program(
+        "tell('say', text='One.')\n"
+        "if ask['words'] == 'Hi':\n"
+        "    while hear()['type'] != 'stop': pass\n"
+        "    assert asks('goes_on') is False\n"
+        "    assert asks('heard') is None\n"
+        "done()\n"
+    )
+    agent = _agent(script)
+
+    def speak(_text: str) -> None:
+        msg = "no speaker"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="no speaker"):
+        agent.handle("Hi", Hooks(speak=speak))
+    assert agent.handle("What time is it?", Hooks()) == "Noon."
+    assert script.starts == 1
+
+
+def test_the_program_is_ready_before_the_first_request(program: Make) -> None:
+    script = program("done()\n")
+    agent = _agent(script)
+
+    agent.prime_if_changed()
+
+    assert script.starts == 1
+    assert agent.handle("Hi", Hooks()) == "Noon."
+    assert script.starts == 1
+
+
+# --- the tools of the service ---------------------------------------------------------------------
+
+
+def _tools(run: Callable[[dict[str, Any]], Result], hooks: Hooks | None = None) -> VoiceTools:
+    return _having(_op(run), hooks)
+
+
+def _having(op: Operation, hooks: Hooks | None = None) -> VoiceTools:
+    return VoiceTools(Registry([op]), hooks or Hooks())
+
+
+def _step(
+    tools: VoiceTools, step: str, args: dict[str, Any] | None = None, **about: object
+) -> dict[str, Any]:
+    name = about.pop("name", "pc_watches")
+    asked = {"step": step, "name": name, "args": args or {}, "about": {**ABOUT, **about}}
+    return cast("dict[str, Any]", tools.answer(asked))
+
+
+def test_a_tool_of_the_service_runs_beside_the_request(program: Make) -> None:
+    asked = json.dumps(LINES["questions"]["tool"]["asks"]).replace('"facts"', '"run"')
+    script = program(
+        f"tell('question', question=1, what='tool', **json.loads({asked!r}))\n"
+        "ran = None\n"
+        "tell('question', question=2, what='goes_on')\n"
+        "while (said := hear())['question'] != 2: ran = said\n"
+        "tell('quiet')\n"
+        "while ran is None: ran = hear()\n"
+        "done(ran['said']['said']['text'])\n"
+    )
+    goes_on = threading.Event()
+
+    def run(_args: dict[str, Any]) -> Result:
+        assert goes_on.wait(5)  # the request goes on meanwhile
+        return Result("Nothing.")
+
+    agent = _agent(script, _op(run))
+
+    assert agent.handle("Hi", Hooks(quiet=goes_on.set)) == "Nothing."
+
+
+def test_a_tool_reads_whose_the_request_is() -> None:
+    seen: list[Any] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        request = current_request()
+        assert request is not None
+        seen.append(
+            (request.foreign, request.delegated, request.scheduled, request.words, request.said)
+        )
+        seen.append((sorted(request.outside), request.pc_overlap, request.time_left() <= 60))
+        return Result("Done.")
+
+    tools = _tools(run)
+    _step(tools, "run")
+    assert seen == [(False, False, False, "What do you watch?", ""), ([], False, True)]
+
+    seen.clear()
+    more: dict[str, Any] = {
+        "foreign": True,
+        "delegated": True,
+        "words": "",
+        "said": "Hi",
+        "outside": ["web"],
+    }
+    _step(tools, "run", **more, pc_overlap=True)
+    assert seen == [(True, True, False, "", "Hi"), (["web"], True, True)]
+
+
+@pytest.mark.parametrize(
+    ("fault", "how", "why"),
+    [
+        (OperationError("It cannot.", origin=Origin.WEB, note="Try later."), "failed", ""),
+        (OperationRefusedError("It cannot."), "refused", ""),
+        (OperationNudgeError("It cannot."), "nudged", ""),
+        (OperationStoppedError("It cannot."), "stopped", ""),
+        (UncertainOutcomeError("It cannot."), "uncertain", ""),
+        (RuntimeError("a path of the user"), "broken", "RuntimeError"),
+    ],
+)
+def test_a_tool_that_fails_says_how(fault: Exception, how: str, why: str) -> None:
+    def run(_args: dict[str, Any]) -> Result:
+        raise fault
+
+    failed = _step(_tools(run), "run")["failed"]
+
+    assert set(failed) == set(LINES["questions"]["tool"]["answers"][1]["failed"])
+    assert (failed["how"], failed["why"]) == (how, why or "It cannot.")
+    is_told = how == "failed"
+    assert failed["origin"] == ("web" if is_told else "tool_status")
+    assert failed["note"] == ("Try later." if is_told else "")
+
+
+def test_a_tool_that_is_not_there_does_nothing() -> None:
+    tools = _tools(lambda _: Result("Done."))
+
+    assert _step(tools, "run", name="sing")["failed"]["how"] == "broken"
+
+
+def test_what_a_call_was_bound_to_is_what_runs() -> None:
+    bound = (1, 2)  # JSON would make a list of it
+    seen: list[Any] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        seen.append(args["at"])
+        return Result("Done.")
+
+    tools = _having(replace(_op(run), prepare=lambda args: {**args, "at": bound}))
+    prepared = json.loads(json.dumps(_step(tools, "prepare")))["said"]
+
+    assert _step(tools, "run", prepared)["said"]["ok"] is True
+    assert seen == [bound]
+
+
+def test_a_sound_is_played_unless_nobody_can_hear_it() -> None:
+    sound = Sound(b"\0\0", 24_000)
+    played: list[Sound] = []
+
+    def run(_args: dict[str, Any]) -> Result:
+        return Result("Sang.", sound=sound)
+
+    assert _step(_tools(run), "run")["failed"]["how"] == "failed"
+    assert _step(_tools(run, Hooks(play=played.append)), "run")["said"]["sound"] is True
+    _step(_tools(run, Hooks(play=played.append, cancelled=lambda: True)), "run")
+    assert played == [sound]
+
+
+def test_the_facts_of_a_call_are_those_of_the_tool() -> None:
+    tools = _having(
+        replace(
+            _op(lambda _: Result("Done.")),
+            serious=lambda _: "it is loud",
+            unsteered=lambda _: True,
+            withheld=lambda _: {"b", "a"},
+        )
+    )
+
+    assert _step(tools, "facts") == {
+        "said": {"serious": "it is loud", "unsteered": True, "withheld": ["a", "b"]}
+    }

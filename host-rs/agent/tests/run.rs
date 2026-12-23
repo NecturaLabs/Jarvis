@@ -5,7 +5,10 @@ mod script;
 
 use std::{
     fs,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -32,6 +35,9 @@ use serde_json::{Map, Value, json};
 #[derive(Default)]
 struct Front {
     said: Mutex<Vec<String>>,
+    /// The user ends the request when it asks for the so-manieth time whether to go on.
+    ends_at: Option<(usize, Stop)>,
+    steps: AtomicUsize,
 }
 
 impl Front {
@@ -51,6 +57,15 @@ impl Hears for Front {
 
     fn draft(&self, reply: &str) {
         self.note(format!("draft {reply}"));
+    }
+
+    fn before_a_step(&self) {
+        let step = self.steps.fetch_add(1, Ordering::Relaxed) + 1;
+        if let Some((at, stop)) = &self.ends_at
+            && *at == step
+        {
+            stop.set();
+        }
     }
 }
 
@@ -112,6 +127,8 @@ struct Ask {
     /// What the user stops it with.
     stop: Stop,
     seconds: Option<f64>,
+    /// The step before which the user ends it.
+    ends_at: Option<usize>,
 }
 
 impl Default for Ask {
@@ -125,6 +142,7 @@ impl Default for Ask {
             is_loaded: Some(true),
             stop: Stop::default(),
             seconds: None,
+            ends_at: None,
         }
     }
 }
@@ -156,7 +174,10 @@ impl Ask {
             asked: Mutex::default(),
             is_loaded: self.is_loaded,
         };
-        let front = Front::default();
+        let front = Front {
+            ends_at: self.ends_at.map(|at| (at, desk.stop.clone())),
+            ..Front::default()
+        };
         let groups: Vec<Box<dyn Group>> = vec![Box::new(group)];
         let rules = Rules::of(&values, &home.place).unwrap();
         let works = Works {
@@ -299,6 +320,35 @@ fn a_call_runs_and_the_model_reads_what_it_brought() {
     assert_eq!(after.turn.actions, ["weather -> ok"]);
     assert_eq!(after.turn.looked, ["weather now"]);
     assert!(after.turn.request.outside.contains("web"));
+}
+
+#[test]
+fn nothing_begins_once_the_user_ended_it() {
+    // To ask the model, to go on from its answer, to decide its call, to do it, and the same again.
+    for (at, asks, acts) in [
+        (1, 0, 0),
+        (2, 1, 0),
+        (3, 1, 0),
+        (4, 1, 0),
+        (5, 1, 1),
+        (6, 2, 1),
+    ] {
+        let mut answers = vec![calls(&[("spotify_pause", json!({}))]), replies("Done.")];
+        answers.truncate(asks);
+        let ran = Arc::new(AtomicUsize::new(0));
+        let counts = ran.clone();
+        let ask = Ask {
+            ends_at: Some(at),
+            ..Ask::default()
+        };
+        let after = ask.run(answers, move |asked| {
+            counts.fetch_add(1, Ordering::Relaxed);
+            paused(asked)
+        });
+        assert_eq!(after.asked.len(), asks, "ended at {at}");
+        assert_eq!(ran.load(Ordering::Relaxed), acts, "ended at {at}");
+        assert_eq!(after.finish()["outcome"], "stopped", "ended at {at}");
+    }
 }
 
 #[test]

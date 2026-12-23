@@ -31,6 +31,9 @@ const MOST_IDLE: u64 = 12;
 /// What the model gets at least to answer in, and once something was done.
 const LEAST_S: f64 = 1.0;
 const LEAST_AFTER_S: f64 = 15.0;
+/// For how many parts of a longer piece a request gets the time they took, and how much for one.
+const MOST_PARTS: u64 = 16;
+const LONGEST_PART: Duration = Duration::from_secs(60);
 /// In place of a limit on look-ups.
 const ANY: u64 = 1_000_000;
 
@@ -352,6 +355,11 @@ impl Calls<'_> {
                 (asked, group)
             });
         turn.limit += done.waited;
+        if done.has_sounded && turn.parts < MOST_PARTS {
+            // The request goes on to the next part, while this one is heard.
+            turn.parts += 1;
+            turn.limit += turn.asked.elapsed().min(LONGEST_PART);
+        }
         if name == SWITCHES && done.is_ok && !done.mode.is_empty() {
             match (self.switch)(&done.mode) {
                 Ok(()) => {
@@ -521,6 +529,9 @@ impl Calls<'_> {
         });
         if !done.category.is_empty() && !done.is_ok {
             result["reason"] = (*done.category).into();
+        }
+        if done.has_sounded {
+            result["sound"] = true.into();
         }
         if !done.effort.is_empty() {
             result["effort"] = (*done.effort).into();

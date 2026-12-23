@@ -1,0 +1,108 @@
+"""Has the agent of the voice service answer requests, and prints all that its hooks were told.
+
+`voice_sides` starts it in a home of its own, once for each program that can answer. The file it is
+given holds the requests as JSON.
+"""
+
+import json
+import sys
+import threading
+import time
+from contextlib import nullcontext
+from pathlib import Path
+from typing import Any
+
+from jarvis import config, paths
+from jarvis.agent import Hooks
+from jarvis.policy import Origin
+from jarvis_host.app import build
+from jarvis_host.cli.units import StrataUnits
+
+
+class Voice:
+    """The hooks of one request: they keep what they are told, and may stop it at a point."""
+
+    def __init__(self, asked: dict[str, Any]) -> None:
+        """`asked` may say `stops_at`, a thing told whose number ends the request, and `heard`.
+
+        With `makes_out`, seconds and whether they were a stop, words are said there that have to be
+        made out first.
+        """
+        super().__init__()
+        self.asked = asked
+        self.told: list[list[object]] = []
+        self.stopped = threading.Event()
+        self.until = 0.0  # when the words that are made out are known
+
+    def note(self, what: str, *about: object) -> None:
+        """Keep something, and end the request when it was to end there."""
+        self.told.append([what, *about])
+        name, count = self.asked.get("stops_at", ["", 0])
+        if name == what and sum(row[0] == what for row in self.told) >= count:
+            seconds, is_stop = self.asked.get("makes_out", [0, True])
+            self.until = time.monotonic() + seconds
+            if is_stop:
+                self.stopped.set()
+
+    def cancelled(self) -> bool:
+        """Whether the request is to end, once that is known."""
+        time.sleep(max(0.0, self.until - time.monotonic()))
+        return self.stopped.is_set()
+
+    def heard(self) -> str | None:
+        """What of the reply was heard."""
+        self.note("heard?")
+        return self.asked.get("heard")
+
+    def narrate(self, line: str) -> bool:
+        """Say the model's own line."""
+        self.note("narrate", line)
+        return bool(self.asked.get("narrates"))
+
+    def recorded(self, row: dict[str, object]) -> None:
+        """Keep the name of a line of the audit log: the log itself is compared by its file."""
+        self.note("row", row.get("event"), row.get("op"), row.get("via"))
+
+    def hooks(self) -> Hooks:
+        """Those of a voice."""
+        return Hooks(
+            recorded=self.recorded,
+            waking=lambda: self.note("waking"),
+            still_waiting=lambda: self.note("still_waiting"),
+            cancelled=self.cancelled,
+            speak=lambda text: self.note("say", text),
+            play=lambda _sound: self.note("play"),
+            hushed=self.stopped.is_set,
+            making_sound=nullcontext,
+            hush=lambda: self.note("hush"),
+            quiet=lambda: self.note("quiet"),
+            input_recording=self.asked.get("recording", ""),
+            finished=lambda outcome: self.note("finished", outcome),
+            heard_reply=self.heard,
+            answering=lambda: self.note("answering"),
+            started_slow=lambda op: self.note("slow", op),
+            narrate=self.narrate,
+            pc_echo=self.asked.get("echo", ""),
+            pc_overlap=self.asked.get("overlap"),
+            pc_wake_gap_s=self.asked.get("wake_gap_s"),
+            session=lambda name: self.note("session", bool(name)),
+        )
+
+
+def main() -> None:
+    """Answer the requests of the file that is named, one after the other."""
+    paths.select_app(paths.HOST_APP)
+    asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    jarvis = build(config.load(), via="voice", units=StrataUnits())
+    came: list[dict[str, object]] = []
+    for asked in asks:
+        voice = Voice(asked)
+        began = time.monotonic()
+        reply = jarvis.answers.handle(asked["words"], voice.hooks(), Origin.OWNER_SPEECH)
+        took = time.monotonic() - began
+        came.append({"reply": reply, "told": voice.told, "took": took})
+    print(json.dumps(came))
+
+
+if __name__ == "__main__":
+    main()

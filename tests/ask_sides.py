@@ -28,6 +28,7 @@ HANGS_UP = b""  # the server ends the connection without a word
 type Answer = dict[str, Any] | bytes | Callable[[Model], object]
 KEY = "a-key-of-a-test"
 WAIT_S = 30.0
+PAUSE_S = 0.4  # between the parts of an answer that is written slowly
 # Python writes warnings of its log to the terminal too; the program writes them to the files alone.
 LOGGED = re.compile(r"^(WARNING|ERROR) \S+: .*\n", re.MULTILINE)
 # What differs from one run to the next, and says nothing of how a request was answered.
@@ -116,6 +117,9 @@ class _Answers(BaseHTTPRequestHandler):
         if isinstance(answer, bytes):
             self._give(500, answer)
             return
+        if "slowly" in answer:
+            self._write_slowly(answer["slowly"])
+            return
         why = "tool_calls" if answer.get("tool_calls") else "stop"
         usage = {"prompt_tokens": 1200, "completion_tokens": 20}
         if not body.get("stream"):
@@ -130,6 +134,20 @@ class _Answers(BaseHTTPRequestHandler):
         ]
         lines = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         self._give(200, f"{lines}data: [DONE]\n\n".encode(), "text/event-stream")
+
+    def _write_slowly(self, parts: list[str]) -> None:
+        """Send an answer as a model writes it, until nobody reads on."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.close_connection = True
+        with suppress(OSError):
+            for part in parts:
+                event = {"choices": [{"delta": {"role": "assistant", "content": part}}]}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                time.sleep(PAUSE_S)
+            ends = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+            self.wfile.write(f"data: {json.dumps(ends)}\n\ndata: [DONE]\n\n".encode())
 
     @override
     def log_message(self, format: str, *args: object) -> None:

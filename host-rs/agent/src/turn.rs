@@ -92,6 +92,11 @@ pub struct Turn {
     pub counted: Vec<(u64, u64)>,
     pub has_answered: bool,
     pub has_written: bool,
+    /// When the model was asked last, and how many parts of a longer piece were heard since the first.
+    pub asked: Instant,
+    pub parts: u64,
+    /// The front has heard all of the reply.
+    pub is_said: bool,
     pub is_stopped: bool,
     pub has_failed: bool,
     pub thought: String,
@@ -155,6 +160,9 @@ impl Turn {
             counted: Vec::new(),
             has_answered: false,
             has_written: false,
+            asked: Instant::now(),
+            parts: 0,
+            is_said: false,
             is_stopped: false,
             has_failed: false,
             thought: String::new(),

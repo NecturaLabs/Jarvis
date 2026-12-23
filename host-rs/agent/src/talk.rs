@@ -118,8 +118,14 @@ impl Talk {
     }
 
     /// Keeps a request that ended, and the reply to it. What the model wrote while words from outside were
-    /// in the conversation may repeat them, and is marked as that for good.
-    pub(crate) fn remember(&mut self, request: String, reply: String, turn: &Turn, when: f64) {
+    /// in the conversation may repeat them, and is marked as that for good. Returns its name.
+    pub(crate) fn remember(
+        &mut self,
+        request: String,
+        reply: String,
+        turn: &Turn,
+        when: f64,
+    ) -> String {
         let conversation = &self.conversation;
         let mut outside = turn.outside.clone();
         if turn.has_written && ["", LISTING].contains(&&*outside) {
@@ -130,6 +136,7 @@ impl Talk {
             }
         }
         let is_own = outside.is_empty();
+        let name = Exchange::new_name();
         let actions = turn.earlier.iter().chain(&turn.actions).cloned();
         self.conversation.turns.push(Exchange {
             request,
@@ -145,10 +152,20 @@ impl Talk {
             },
             outside,
             when,
-            name: Exchange::new_name(),
+            name: name.clone(),
             ..Exchange::default()
         });
         self.last = Some(now());
+        name
+    }
+
+    /// Keeps of a reply that was cut off only what was heard, unless a summary has it already.
+    pub(crate) fn was_heard(&mut self, name: &str, reply: String) {
+        let mut turns = self.conversation.turns.iter_mut();
+        if let Some(turn) = turns.find(|turn| turn.name == name && !name.is_empty()) {
+            turn.reply = reply;
+            turn.work.clear();
+        }
     }
 }
 

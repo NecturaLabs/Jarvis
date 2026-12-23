@@ -14,6 +14,7 @@ mod memory;
 mod own;
 mod schedule;
 mod screen;
+pub(crate) mod service;
 mod shell;
 mod shown;
 mod sound;

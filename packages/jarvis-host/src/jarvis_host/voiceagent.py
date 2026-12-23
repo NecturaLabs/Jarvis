@@ -1,0 +1,318 @@
+"""What the voice service hears is worked out by a program (`[agent] program = "rust"`).
+
+The program is `jarvis-tools`, whose agent asks the model, runs the tools and keeps the conversation
+(`host-rs/agent/src/voice.rs`). This process keeps the microphone, the speaker and the timers around
+a request. Both talk over a private socket, one JSON object per line (`contracts/voice_agent.json`).
+
+Whose words a request holds is said here, by how they were heard, and never read from the words. The
+program asks before each step whether to go on. The answer waits while words said over the reply are
+still made out, so that nothing begins that the owner is about to stop.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import json
+import logging
+import queue
+import socket
+import threading
+import weakref
+from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
+
+from jarvis import logfiles
+from jarvis.agent.constants import LOST
+from jarvis.jsonutil import obj
+from jarvis.policy import Origin
+from jarvis_host import hostprogram, toolprogram
+from jarvis_host.voicetools import VoiceTools
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection, Mapping
+    from pathlib import Path
+
+    from jarvis.agent import Hooks
+    from jarvis.agent.hooks import Outcome
+    from jarvis.audit import AuditLog
+    from jarvis.operations import Registry
+
+log = logging.getLogger(__name__)
+
+LOOK_S: Final = 0.02  # how often a stop is looked for
+OUTCOMES: Final = frozenset({"completed", "stopped", "failed"})
+
+
+class _LostError(Exception):
+    """The program ended, or said something that makes no sense."""
+
+
+class _Line:
+    """The program while it runs, with what it says in order."""
+
+    def __init__(self, path: Path, about: Mapping[str, object]) -> None:
+        """Start the program at `path`. An `OSError` says why it cannot be used."""
+        super().__init__()
+        process, self._link, reader = toolprogram.begin(path, agent=about)
+        self._process = process
+        self._link.settimeout(None)
+        self.said: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        self.gone = threading.Event()
+        threading.Thread(
+            target=self._listen, args=(reader,), name="jarvis-voice-agent", daemon=True
+        ).start()
+
+    def _listen(self, reader: BinaryIO) -> None:
+        with contextlib.suppress(OSError, ValueError), reader:
+            for line in reader:
+                if not isinstance(said := json.loads(line), dict):
+                    break  # it makes no sense, as one that is no JSON
+                self.said.put(said)
+        self.gone.set()
+        self.said.put(None)
+
+    def send(self, kind: str, **fields: object) -> None:
+        """Say something to the program. One that is gone is told by what it says last."""
+        line = json.dumps({"type": kind, **fields}, ensure_ascii=False).encode() + b"\n"
+        with contextlib.suppress(OSError):
+            self._link.sendall(line)
+
+    def end(self) -> None:
+        """Hang up and wait until the program has ended."""
+        hostprogram.hang_up(self._link)
+        hostprogram.end(self._process, hostprogram.LAST_S)
+
+    def cut(self) -> None:
+        """Hang up without waiting: nobody goes on with it."""
+        with contextlib.suppress(OSError):
+            self._link.shutdown(socket.SHUT_RDWR)
+        threading.Thread(target=self.end, name="jarvis-voice-agent-end", daemon=True).start()
+
+
+class _Request:
+    """One request at the program, with the hooks of whoever made it."""
+
+    def __init__(self, line: _Line, name: str, hooks: Hooks, tools: Registry) -> None:
+        super().__init__()
+        self._tools = VoiceTools(tools, hooks)
+        self._line, self._name, self._hooks = line, name, hooks
+        self._stopped = False
+        self._cue: threading.Thread | None = None
+
+    def run(self, **asked: object) -> tuple[str, Outcome]:
+        """Have it worked out, and return the reply and how it ended.
+
+        Raises:
+            _LostError: the program ended, or said something that makes no sense.
+        """
+        self._line.send("ask", request=self._name, **asked)
+        try:
+            return self._until_done(self._hears)
+        except _LostError:
+            raise
+        except BaseException:
+            # The request ends there too, so that the conversation goes on with the next one.
+            self._stop()
+            with contextlib.suppress(_LostError):
+                self._until_done(self._hears_nothing)
+            raise
+        finally:
+            self._settle()
+
+    def _until_done(self, hears: Callable[[dict[str, Any]], None]) -> tuple[str, Outcome]:
+        while True:
+            try:
+                said = self._line.said.get(timeout=LOOK_S)
+            except queue.Empty:
+                self._look()
+                continue
+            if said is None:
+                self._line.said.put(None)  # for whoever asks next
+                raise _LostError
+            self._look()
+            if said.get("request") != self._name:
+                continue
+            if said.get("type") == "done":
+                reply, outcome = said.get("reply"), said.get("outcome")
+                if not isinstance(reply, str) or outcome not in OUTCOMES:
+                    raise _LostError
+                return reply, cast("Outcome", outcome)
+            try:
+                hears(said)
+            except KeyError as exc:
+                raise _LostError from exc
+
+    def _look(self) -> None:
+        if not self._stopped and self._hooks.cancelled():  # waits while words are made out
+            self._stop()
+
+    def _stop(self) -> None:
+        self._stopped = True
+        self._line.send("stop", request=self._name)
+
+    def _settle(self) -> None:
+        """Wait for a line about a model that loads: nothing else is said over it."""
+        if self._cue is not None:
+            self._cue.join()
+            self._cue = None
+
+    def _hears(self, said: dict[str, Any]) -> None:
+        hooks, kind = self._hooks, said["type"]
+        if kind in {"say", "cue"}:
+            self._says(said)
+        elif kind == "question":
+            self._answer(said)
+        elif kind == "row":
+            if hooks.recorded is not None:
+                hooks.recorded(obj(said["event"]))
+        elif kind == "session":
+            logfiles.label(session=str(said["name"]))
+            hooks.session(str(said["name"]))
+        elif kind == "slow":
+            hooks.started_slow(str(said["tool"]))
+        else:
+            {"answering": hooks.answering, "hush": hooks.hush, "quiet": hooks.quiet}[kind]()
+
+    def _says(self, said: dict[str, Any]) -> None:
+        if said["type"] == "cue":
+            self._settle()
+            cues = {"waking": self._hooks.waking, "still_waiting": self._hooks.still_waiting}
+            says = cues[said["name"]]
+            self._cue = threading.Thread(target=says, name="jarvis-cue", daemon=True)
+            self._cue.start()
+        elif not self._stopped and self._hooks.speak is not None:
+            # Nothing that was written before a stop is said after it.
+            self._settle()
+            self._hooks.speak(str(said["text"]))
+
+    def _use_tool(self, asked: dict[str, Any]) -> None:
+        """Do a step of a call on a thread of its own: the request goes on meanwhile."""
+
+        def use() -> None:
+            said = self._tools.answer(asked)
+            self._line.send("answer", question=asked["question"], said=said)
+
+        context = contextvars.copy_context()
+        threading.Thread(target=context.run, args=(use,), name="jarvis-tool", daemon=True).start()
+
+    def _answer(self, asked: dict[str, Any]) -> None:
+        if asked["what"] == "tool":
+            self._use_tool(asked)
+            return
+        match asked["what"]:
+            case "goes_on":
+                said: object = not self._stopped
+            case "narrate":
+                said = self._hooks.narrate(str(asked["line"]))
+            case "heard":
+                self._settle()
+                said = self._hooks.heard_reply()
+            case _:
+                raise _LostError
+        self._line.send("answer", question=asked["question"], said=said)
+
+    def _hears_nothing(self, said: dict[str, Any]) -> None:
+        if said["type"] == "question":
+            answer = False if said["what"] == "goes_on" else None
+            self._line.send("answer", question=said["question"], said=answer)
+
+
+class VoiceAgent:
+    """Stands where `jarvis.agent.Agent` does for the voice service."""
+
+    def __init__(
+        self, path: Path, audit: AuditLog, tools: Registry, about: Mapping[str, object]
+    ) -> None:
+        """Have the program at `path` answer. `about` is what it must know of this service.
+
+        Of `tools` it asks for those that only this service can do.
+        """
+        super().__init__()
+        self._tools = tools
+        self._path, self._audit, self._about = path, audit, dict(about)
+        self._answering = threading.Lock()
+        self._line: _Line | None = None
+        weakref.finalize(self, _closes, lines := list[_Line]())
+        self._lines = lines
+
+    def _running(self) -> _Line:
+        """Return the program that runs, a new one after one that ended, or raise an `OSError`."""
+        if self._line is None or self._line.gone.is_set():
+            self._line = _Line(self._path, self._about)
+            self._lines[:] = [self._line]
+        return self._line
+
+    def handle(
+        self,
+        text: str,
+        hooks: Hooks,
+        origin: Origin = Origin.OWNER_SPEECH,
+        *,
+        steered_by: Collection[str] = (),
+        scheduled: bool = False,
+    ) -> str:
+        """Answer one request and return the reply (`Agent.handle`).
+
+        A request whose program is lost is not made again: its tools may have done something.
+        """
+        del steered_by, scheduled
+        with logfiles.request_labels(channel="voice", source="mic") as labels, self._answering:
+            asked = {
+                "words": text,
+                "origin": origin.value,
+                "recording": hooks.input_recording,
+                "echo": hooks.pc_echo,
+                "overlap": hooks.pc_overlap,
+                "wake_gap_s": hooks.pc_wake_gap_s,
+            }
+            try:
+                line = self._running()
+            except OSError as exc:
+                log.error("the program that answers cannot be used: %s", exc)  # ruff: ignore[logging-error-instead-of-exception] - the reason says it all
+                return self._lost(hooks, started=False)
+            try:
+                reply, outcome = _Request(line, labels["request"], hooks, self._tools).run(**asked)
+            except _LostError:
+                line.cut()
+                self._line = None
+                log.error("the program that answers was lost during a request")  # ruff: ignore[logging-error-instead-of-exception] - nothing more is known
+                return self._lost(hooks, started=True)
+            hooks.finished(outcome)
+            return reply
+
+    def _lost(self, hooks: Hooks, *, started: bool) -> str:
+        """Say that nobody knows what became of a request."""
+        self._audit.record("engine_lost", started=started)
+        if hooks.cancelled():
+            hooks.finished("stopped")
+            return ""
+        if hooks.speak is not None:
+            hooks.speak(LOST)
+        hooks.finished("failed")
+        self._audit.record("reply", text=LOST, seconds=0.0)
+        return LOST
+
+    def prime(self) -> bool:
+        """Have the program ready for the next request."""
+        return self.prime_if_changed()
+
+    def prime_if_changed(self) -> bool:
+        """The same at a wake word."""
+        if self._answering.acquire(blocking=False):
+            try:
+                self._running()
+            except OSError:
+                return False
+            finally:
+                self._answering.release()
+        return False
+
+    @staticmethod
+    def prime_conversation() -> bool | None:
+        """Read nothing ahead yet."""
+        return None
+
+
+def _closes(lines: list[_Line]) -> None:
+    for line in lines:
+        line.end()

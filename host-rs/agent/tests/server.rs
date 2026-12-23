@@ -12,13 +12,13 @@ use std::{
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
-    request::{Jarvis, Mark, Modes, Reply},
+    request::{Jarvis, Mark, Modes, Reply, Wish},
     run::Hears,
     server::Servers,
     tool::Group,
 };
 use jarvis_model::stand::{Does, KEY, Stand};
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_services::{Mode, Place, Strata, keys};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -105,13 +105,16 @@ fn ask(home: &Home, stop: &Stop) -> Reply {
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(place, Arc::new(Nowhere::default())).unwrap()),
-        groups: no_tools,
+        groups: &no_tools,
         models: &|setup, request| servers.asks(setup, request),
         modes: &Stays,
-        files: None,
+        voice: Voice::default(),
+        logs: None,
     };
     let mut talk = jarvis.talk().unwrap();
-    jarvis.answer(&mut talk, "Hello.", &Quiet, stop).unwrap()
+    jarvis
+        .answer(&mut talk, &Wish::of("Hello."), &Quiet, stop)
+        .unwrap()
 }
 
 #[test]
