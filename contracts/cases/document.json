@@ -1,0 +1,1766 @@
+{
+ "found": [
+  {
+   "field": "phone",
+   "text": "Call 212 555‑0147 now",
+   "left": "Call [] now"
+  },
+  {
+   "field": "phone",
+   "text": "2125550147 and 1234 212 555 0147",
+   "left": "[] and 1234 []"
+  },
+  {
+   "field": "phone",
+   "text": "+49 (30) 555 0151; 020 7946 0953; 01 23 45 67 89",
+   "left": "[]; []; []"
+  },
+  {
+   "field": "phone",
+   "text": "+1234567890123",
+   "left": "[]"
+  },
+  {
+   "field": "phone",
+   "text": "212 555 01478 or 0.5, 03-04-1990 12:30, 2026-01-02",
+   "left": "212 555 01478 or 0.5, 03-04-1990 12:30, 2026-01-02"
+  },
+  {
+   "field": "phone",
+   "text": "(212)555-0148 x 12, ext",
+   "left": "[], ext"
+  },
+  {
+   "field": "phone",
+   "text": "٢١٢ ٥٥٥ ٠١٤٧",
+   "left": "[]"
+  },
+  {
+   "field": "email",
+   "text": "(o'brien+x@sub.example.org), or a.b@example.org.",
+   "left": "([]), or []."
+  },
+  {
+   "field": "email",
+   "text": "请联系a.b@example.org\u8c22\u8c22",
+   "left": "请联系[]谢谢"
+  },
+  {
+   "field": "email",
+   "text": "ד.כהן@דוגמה.קום",
+   "left": "[]"
+  },
+  {
+   "field": "email",
+   "text": "m​ira@exa­mple.org x",
+   "left": "[] x"
+  },
+  {
+   "field": "email",
+   "text": "mira at example.org @home",
+   "left": "mira at example.org @home"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "DOB: 12 Mar 1986, visit 3 Apr 2026",
+   "left": "DOB: [], visit 3 Apr 2026"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "Date of birth (dd/mm/yyyy): 12/03/1986",
+   "left": "Date of birth (dd/mm/yyyy): []"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "DOB (12th March, 1986)",
+   "left": "DOB ([])"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "D.O.B. March 12, 1986; born on 1986-03-12T00:00:00Z",
+   "left": "D.O.B. []; born on []"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "DOB 1986年3月12日 וגם dob 12 במרץ 1986",
+   "left": "DOB [] וגם dob []"
+  },
+  {
+   "field": "date_of_birth",
+   "text": "Born in Haifa on 3 Apr 2026",
+   "left": "Born in Haifa on 3 Apr 2026"
+  },
+  {
+   "field": "record_number",
+   "text": "File MRN-12345 and MRN: AB 72614.",
+   "left": "File [] and MRN: []."
+  },
+  {
+   "field": "record_number",
+   "text": "Record no. 72615, medical record ID #A/72613, room 5",
+   "left": "Record no. [], medical record ID #[], room 5"
+  }
+ ],
+ "documents": [
+  {
+   "name": "docx plain",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email",
+    "phone"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "555-0147"
+   ],
+   "kept": [
+    "Write ",
+    "today"
+   ]
+  },
+  {
+   "name": "docx split-runs",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kes</w:t></w:r><w:r><w:t xml:space=\"preserve\">trel@exam</w:t></w:r><w:r><w:t xml:space=\"preserve\">ple.org now</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ],
+   "kept": [
+    "now"
+   ]
+  },
+  {
+   "name": "docx lang-he",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">שלום, כתבו אל mira.kestrel@example.org בבקשה</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx lang-phone-he",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">שלום, כתבו אל 2125550147 בבקשה</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "docx lang-ar",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">يرجى الكتابة إلى mira.kestrel@example.org اليوم</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx lang-phone-ar",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">يرجى الكتابة إلى 2125550147 اليوم</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "docx lang-zh",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">请联系mira.kestrel@example.org\u8c22\u8c22</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ],
+   "kept": [
+    "谢谢"
+   ]
+  },
+  {
+   "name": "docx lang-phone-zh",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">请联系2125550147谢谢</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "docx lang-th",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">ติดต่อmira.kestrel@example.org\u0e04\u0e23\u0e31\u0e1a</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ],
+   "kept": [
+    "ครับ"
+   ]
+  },
+  {
+   "name": "docx lang-phone-th",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">ติดต่อ2125550147ครับ</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "docx lang-ru",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Пишите на mira.kestrel@example.org сегодня</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "mira.kestrel@example.org",
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx lang-phone-ru",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Пишите на 2125550147 сегодня</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "docx arabic-digits",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">اتصل ٢١٢ ٥٥٥ ٠١٤٧</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0147",
+    "٠١٤٧"
+   ]
+  },
+  {
+   "name": "docx unicode-mail",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write müller.özil@bücher.example or ד.כהן@דוגמה.קום now</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "müller",
+    "özil",
+    "כהן",
+    "bücher"
+   ]
+  },
+  {
+   "name": "docx fullwidth",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">２１２－５５５－０１４７</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "０１４７"
+   ]
+  },
+  {
+   "name": "docx nbsp-phone",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Call 212 555 0147</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0147"
+   ]
+  },
+  {
+   "name": "docx nbhyphen-char",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Call 212‑555‑0147</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0147"
+   ]
+  },
+  {
+   "name": "docx endash-phone",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Call 212–555–0147</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0147"
+   ]
+  },
+  {
+   "name": "docx nbhyphen-element",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>Call 212</w:t><w:noBreakHyphen/><w:t>555</w:t><w:noBreakHyphen/><w:t>0147</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0147"
+   ]
+  },
+  {
+   "name": "docx tab-label",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>DOB:</w:t><w:tab/><w:t>12 Mar 1986</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ]
+  },
+  {
+   "name": "docx tab-label-nocolon",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>DOB</w:t><w:tab/><w:t>12 Mar 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">DOB: 13 Mar 1987</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "1987"
+   ],
+   "kept": [
+    "DOB"
+   ]
+  },
+  {
+   "name": "docx br-label",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>Date of birth</w:t><w:br/><w:t>12 Mar 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">DOB: 13 Mar 1987</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "1987"
+   ]
+  },
+  {
+   "name": "docx mail-br",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>Mail</w:t><w:br/><w:t>mira.kestrel@example.org</w:t><w:br/><w:t>Office</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    "Mail",
+    "Office"
+   ]
+  },
+  {
+   "name": "docx mail-softhyphen",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>mira.kes</w:t><w:softHyphen/><w:t>trel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kes",
+    "trel@"
+   ]
+  },
+  {
+   "name": "docx table-labels",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">DOB</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">MRN</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">AB-72612</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Name</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Mira</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth",
+    "record_number"
+   ],
+   "gone": [
+    "1986",
+    "72612"
+   ],
+   "kept": [
+    "Mira"
+   ]
+  },
+  {
+   "name": "docx table-header",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Name</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Date of birth</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">MRN</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Mira</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">AB-72612</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Ola</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">03/04/1990</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">CD-88811</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">DOB: 1/2/1999, MRN: ZX-1</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth",
+    "record_number"
+   ],
+   "gone": [
+    "1986",
+    "72612",
+    "1990",
+    "88811",
+    "1999"
+   ],
+   "kept": [
+    "Ola"
+   ]
+  },
+  {
+   "name": "docx table-merged",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr><w:p><w:r><w:t xml:space=\"preserve\">Patient</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Date of birth:</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\"></w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\">DOB: 1/2/1999</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "1999"
+   ],
+   "kept": [
+    "Patient",
+    "Date of birth:"
+   ]
+  },
+  {
+   "name": "docx table-vmerge",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t xml:space=\"preserve\">DOB</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t xml:space=\"preserve\"></w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">13 Apr 1987</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "1987"
+   ]
+  },
+  {
+   "name": "docx label-prev-paragraph",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Date of birth:</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">DOB: 1/2/1999</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "1999"
+   ],
+   "kept": [
+    "Date of birth:"
+   ]
+  },
+  {
+   "name": "docx nested-table",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:tc><w:tbl><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">DOB</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">12 Mar 1986</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t xml:space=\"preserve\"></w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "DOB"
+   ]
+  },
+  {
+   "name": "docx header-footer",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/header\" Target=\"header1.xml\"/><Relationship Id=\"r1\" Type=\"{r}/footer\" Target=\"footer1.xml\"/></Relationships>",
+    "word/header1.xml": "<w:hdr xmlns:w=\"{w}\"><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:hdr>",
+    "word/footer1.xml": "<w:ftr xmlns:w=\"{w}\"><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:ftr>"
+   },
+   "fields": [
+    "email",
+    "phone"
+   ],
+   "gone": [
+    "kestrel",
+    "0147"
+   ]
+  },
+  {
+   "name": "docx notes",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/footnotes\" Target=\"footnotes.xml\"/><Relationship Id=\"r1\" Type=\"{r}/endnotes\" Target=\"endnotes.xml\"/></Relationships>",
+    "word/footnotes.xml": "<w:footnotes xmlns:w=\"{w}\"><w:footnote w:id=\"1\"><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:footnote></w:footnotes>",
+    "word/endnotes.xml": "<w:endnotes xmlns:w=\"{w}\"><w:endnote w:id=\"1\"><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:endnote></w:endnotes>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx comment-author",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/comments\" Target=\"comments.xml\"/></Relationships>",
+    "word/comments.xml": "<w:comments xmlns:w=\"{w}\"><w:comment w:id=\"0\" w:author=\"mira.kestrel@example.org\" w:initials=\"MK\" w:date=\"2026-01-01T00:00:00Z\"><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:comment></w:comments>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel",
+    "MK"
+   ]
+  },
+  {
+   "name": "docx docvar",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/settings\" Target=\"settings.xml\"/></Relationships>",
+    "word/settings.xml": "<w:settings xmlns:w=\"{w}\"><w:docVars><w:docVar w:name=\"Contact\" w:val=\"mira.kestrel@example.org\"/></w:docVars></w:settings>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx sdt",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:sdt><w:sdtPr><w:alias w:val=\"mira.kestrel@example.org\"/><w:tag w:val=\"mail:mira.kestrel@example.org\"/><w:dropDownList><w:listItem w:displayText=\"mira.kestrel@example.org\" w:value=\"mira.kestrel@example.org\"/></w:dropDownList></w:sdtPr><w:sdtContent><w:r><w:t>mira.kestrel@example.org</w:t></w:r></w:sdtContent></w:sdt></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx bookmark",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:bookmarkStart w:id=\"1\" w:name=\"m_mira.kestrel@example.org\"/><w:r><w:t>mira.kestrel@example.org</w:t></w:r><w:bookmarkEnd w:id=\"1\"/></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx link-tooltip",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:hyperlink w:anchor=\"a\" w:tooltip=\"mailto:mira.kestrel@example.org\"><w:r><w:t>mira.kestrel@example.org</w:t></w:r></w:hyperlink></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx smarttag",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:smartTag w:uri=\"urn:x\" w:element=\"PersonName\"><w:smartTagPr><w:attr w:name=\"mail\" w:val=\"mira.kestrel@example.org\"/></w:smartTagPr><w:r><w:t>mira.kestrel@example.org</w:t></w:r></w:smartTag></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx field-default",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:ffData><w:name w:val=\"t\"/><w:textInput><w:default w:val=\"mira.kestrel@example.org\"/></w:textInput></w:ffData></w:r><w:r><w:t>mira.kestrel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx math",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><w:p><m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:r><m:t>mira.kestrel@example.org</m:t></m:r></m:oMath></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx rpr-change-author",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:rPr><w:rPrChange w:id=\"1\" w:author=\"mira.kestrel@example.org\" w:date=\"2026-01-01T00:00:00Z\"><w:rPr/></w:rPrChange></w:rPr><w:t>mira.kestrel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx tracked-del",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:del w:id=\"1\" w:author=\"x\"><w:r><w:delText>mira.kestrel@example.org</w:delText></w:r></w:del></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx tracked-cell",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:tbl><w:tr><w:trPr><w:del w:id=\"1\" w:author=\"a\"/></w:trPr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx field-code",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:fldChar w:fldCharType=\"begin\"/></w:r><w:r><w:instrText>HYPERLINK \"mailto:mira.kestrel@example.org\"</w:instrText></w:r><w:r><w:fldChar w:fldCharType=\"end\"/></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx vanish",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>mira.kestrel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx xml-comment",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><!-- mira.kestrel@example.org --><?x mira.kestrel@example.org?></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx cdata",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>Hi <![CDATA[mira.kestrel@example.org]]> there</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx entities",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>Hi mira&#46;kestrel&#64;example.org there</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx t-tail",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t>mira.kestrel@example.org</w:t></w:r>mira.kestrel@example.org</w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx loose-text",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:rPr>mira.kestrel@example.org</w:rPr><w:t>mira.kestrel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx t-outside-p",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><w:r><w:t>mira.kestrel@example.org</w:t></w:r></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx t-in-foreign-ns",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p><w:p><x:t xmlns:x=\"urn:x\">mira.kestrel@example.org</x:t></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx docprops",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "docProps/core.xml": "<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" x=\"mira.kestrel@example.org\"><dc:creator>mira.kestrel@example.org</dc:creator></cp:coreProperties>",
+    "docProps/custom.xml": "<Properties xmlns=\"urn:mira.kestrel@example.org\"><p>mira.kestrel@example.org</p></Properties>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx content-type-attr",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/styles\" Target=\"styles.xml\"/></Relationships>",
+    "word/styles.xml": "<w:styles xmlns:w=\"{w}\"><w:style w:styleId=\"a\"><w:name w:val=\"mira.kestrel@example.org\"/></w:style></w:styles>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx mc-alternate",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><mc:AlternateContent xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\"><mc:Fallback><w:t>mira.kestrel@example.org</w:t></mc:Fallback></mc:AlternateContent></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx one-missing",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email",
+    "date_of_birth"
+   ],
+   "refused": true
+  },
+  {
+   "name": "docx phones",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">+44 20 7946 0958</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">+972-50-555-0147</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">(212)555-0148 x 12</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">212.555.0149 ext. 9</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">1-800-555-0150</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">+49 (30) 555 0151</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">050-555-0152</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">02079460953</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "0958",
+    "0147",
+    "0148",
+    "0149",
+    "0150",
+    "0151",
+    "0152",
+    "0953"
+   ]
+  },
+  {
+   "name": "docx dates",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">DOB: 1986-03-12</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Date of birth 12/3/86</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Birth date: March 12, 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">dob 12. March 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">DOB: 12 March, 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Date of birth: 12th March 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">D.O.B. 14.05.1981</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Born 15.05.1982</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986",
+    "/86",
+    "1981",
+    "1982"
+   ],
+   "kept": [
+    "Born "
+   ]
+  },
+  {
+   "name": "docx records",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Record number: 72612</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">MRN AB72612</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Medical record ID #A/72613</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">MRN: AB 72614</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Record no. 72615</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "record_number"
+   ],
+   "gone": [
+    "72612",
+    "72613",
+    "72614",
+    "72615"
+   ]
+  },
+  {
+   "name": "docx overlap",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">MRN: 2125550147 and mail 2125550148@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "phone",
+    "email",
+    "record_number"
+   ],
+   "gone": [
+    "0147",
+    "0148"
+   ]
+  },
+  {
+   "name": "docx marker-single",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">mira.kestrel@example.org</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx doctype",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">Write mira.kestrel@example.org or call (212) 555-0147 today.</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/styles\" Target=\"styles.xml\"/></Relationships>",
+    "word/styles.xml": "<!DOCTYPE a [<!ENTITY e \"x\">]><w:styles xmlns:w=\"{w}\"/>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx plain",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    "Mira"
+   ]
+  },
+  {
+   "name": "xlsx shared",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>1</v></c><c r=\"B2\" t=\"s\"><v>2</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"3\" uniqueCount=\"3\"><si><t xml:space=\"preserve\">Mail</t></si><si><t xml:space=\"preserve\">mira.kestrel@example.org</t></si><si><t xml:space=\"preserve\">Keep</t></si></sst>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    "Keep"
+   ]
+  },
+  {
+   "name": "xlsx shared-rich",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>1</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"2\" uniqueCount=\"2\"><si><r><t>mira.kes</t></r><r><t>trel@example.org</t></r><rPh sb=\"0\" eb=\"1\"><t>mira.kestrel@example.org</t></rPh></si><si><t xml:space=\"preserve\">ok</t></si></sst>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx shared-unused",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"2\" uniqueCount=\"2\"><si><t xml:space=\"preserve\">mira.kestrel@example.org</t></si><si><t xml:space=\"preserve\">DOB: 12 Mar 1986</t></si></sst>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel",
+    "1986"
+   ]
+  },
+  {
+   "name": "xlsx columns",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c><c r=\"C1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">MRN</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\"><v>31483</v></c><c r=\"C2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">AB-72612</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Ola</t></is></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1990-04-03</t></is></c><c r=\"C3\"><v>77</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth",
+    "record_number"
+   ],
+   "gone": [
+    "31483",
+    "72612",
+    "1990"
+   ],
+   "kept": [
+    "Ola"
+   ]
+  },
+  {
+   "name": "xlsx row-labels-inline",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12 Mar 1986</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">City</t></is></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Haifa</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "Haifa",
+    "City"
+   ]
+  },
+  {
+   "name": "xlsx row-labels-shared",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>2</v></c><c r=\"B2\" t=\"s\"><v>3</v></c></row><row r=\"3\"><c r=\"A3\" t=\"s\"><v>4</v></c><c r=\"B3\" t=\"s\"><v>5</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"6\" uniqueCount=\"6\"><si><t xml:space=\"preserve\">Name</t></si><si><t xml:space=\"preserve\">Mira</t></si><si><t xml:space=\"preserve\">DOB</t></si><si><t xml:space=\"preserve\">12 Mar 1986</t></si><si><t xml:space=\"preserve\">City</t></si><si><t xml:space=\"preserve\">Haifa</t></si></sst>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "Haifa",
+    "City"
+   ]
+  },
+  {
+   "name": "xlsx row-labels-serial",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row><row r=\"2\"><c r=\"A2\" t=\"s\"><v>2</v></c><c r=\"B2\" s=\"4\"><v>31483</v></c></row><row r=\"3\"><c r=\"A3\" t=\"s\"><v>3</v></c><c r=\"B3\" t=\"s\"><v>4</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"5\" uniqueCount=\"5\"><si><t xml:space=\"preserve\">Name</t></si><si><t xml:space=\"preserve\">Mira</t></si><si><t xml:space=\"preserve\">DOB</t></si><si><t xml:space=\"preserve\">City</t></si><si><t xml:space=\"preserve\">Haifa</t></si></sst>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "31483"
+   ],
+   "kept": [
+    "Haifa",
+    "City"
+   ]
+  },
+  {
+   "name": "xlsx created-form",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Visit</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12 Mar 1986</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">MRN</t></is></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">AB-72612</t></is></c></row><row r=\"4\"><c r=\"A4\" t=\"inlineStr\"><is><t xml:space=\"preserve\">City</t></is></c><c r=\"B4\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Haifa</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth",
+    "record_number"
+   ],
+   "gone": [
+    "1986",
+    "72612"
+   ],
+   "kept": [
+    "Haifa",
+    "City"
+   ]
+  },
+  {
+   "name": "xlsx label-gap",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Form</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c><c r=\"C2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12 Mar 1986</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">City</t></is></c><c r=\"C3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Haifa</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "City"
+   ]
+  },
+  {
+   "name": "xlsx label-in-cell",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB: 12 Mar 1986</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ]
+  },
+  {
+   "name": "xlsx header-not-first",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Report</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Date of birth</t></is></c></row><row r=\"4\"><c r=\"A4\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B4\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12 Mar 1986</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "Mira"
+   ]
+  },
+  {
+   "name": "xlsx merged-header",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Date of birth</t></is></c></row><row r=\"2\"><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12</t></is></c><c r=\"C2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12 Mar 1986</t></is></c></row></sheetData><mergeCells count=\"1\"><mergeCell ref=\"B1:C1\"/></mergeCells></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1986"
+   ],
+   "kept": [
+    "Date of birth"
+   ]
+  },
+  {
+   "name": "xlsx phone-number-cell",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Phone</t></is></c></row><row r=\"2\"><c r=\"A2\"><v>2125550147</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ]
+  },
+  {
+   "name": "xlsx phone-sci",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Phone</t></is></c></row><row r=\"2\"><c r=\"A2\"><v>2.125550147E9</v></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">(212) 555-0147</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2.125550147E9",
+    "0147"
+   ]
+  },
+  {
+   "name": "xlsx formula-cache",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\" t=\"str\"><f>A1</f><v>mira.kestrel@example.org</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    "<f>A1</f>"
+   ]
+  },
+  {
+   "name": "xlsx formula-literal",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\" t=\"str\"><f>&quot;mira.kestrel@example.org&quot;</f><v>x</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx formula-external",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\"><f>[1]Sheet1!A1</f><v>1</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx autofilter",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><autoFilter ref=\"A1:B2\"><filterColumn colId=\"1\"><filters><filter val=\"mira.kestrel@example.org\"/></filters></filterColumn></autoFilter></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx autofilter-custom",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><autoFilter ref=\"A1:B2\"><filterColumn colId=\"1\"><customFilters><customFilter operator=\"equal\" val=\"mira.kestrel@example.org\"/></customFilters></filterColumn></autoFilter></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx validation-list",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><dataValidations count=\"1\"><dataValidation type=\"list\" sqref=\"B2\" prompt=\"mira.kestrel@example.org\" error=\"(212) 555-0147\"><formula1>\"mira.kestrel@example.org,other\"</formula1></dataValidation></dataValidations></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    ",other"
+   ]
+  },
+  {
+   "name": "xlsx condformat",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><conditionalFormatting sqref=\"B2\"><cfRule type=\"containsText\" priority=\"1\" text=\"mira.kestrel@example.org\"><formula>NOT(ISERROR(SEARCH(\"mira.kestrel@example.org\",B2)))</formula></cfRule></conditionalFormatting></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx hyperlink",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><hyperlinks><hyperlink ref=\"B2\" location=\"Sheet1!A1\" display=\"mira.kestrel@example.org\" tooltip=\"mira.kestrel@example.org\"/></hyperlinks></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx header-footer",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><headerFooter><oddHeader>&amp;Lmira.kestrel@example.org</oddHeader><evenFooter>(212) 555-0147</evenFooter></headerFooter></worksheet>"
+   },
+   "fields": [
+    "email",
+    "phone"
+   ],
+   "gone": [
+    "kestrel",
+    "0147"
+   ],
+   "kept": [
+    "&amp;L"
+   ]
+  },
+  {
+   "name": "xlsx defined-name",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets><definedNames><definedName name=\"Contact\" comment=\"mira.kestrel@example.org\">\"mira.kestrel@example.org\"</definedName></definedNames></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx sheet-name",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"mira.kestrel@example.org\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx filesharing",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets><fileSharing userName=\"mira.kestrel@example.org\"/></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx scenario",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><scenarios><scenario name=\"s\" user=\"mira.kestrel@example.org\" comment=\"mira.kestrel@example.org\"><inputCells r=\"B2\" val=\"mira.kestrel@example.org\"/></scenario></scenarios></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx protected-range",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><protectedRanges><protectedRange name=\"mira.kestrel@example.org\" sqref=\"B2\"/></protectedRanges></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx extlst",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><extLst><ext uri=\"x\"><x14:v xmlns:x14=\"urn:x14\">mira.kestrel@example.org</x14:v></ext></extLst></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx ext-validation",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData><extLst><ext uri=\"x\"><x14:dataValidation xmlns:x14=\"urn:x14\" xmlns:xm=\"urn:xm\"><x14:formula1><xm:f>\"mira.kestrel@example.org\"</xm:f></x14:formula1></x14:dataValidation></ext></extLst></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx comments",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>",
+    "xl/comments1.xml": "<comments xmlns=\"{x}\"><authors><author>Kestrel, M</author></authors><commentList><comment ref=\"A1\" authorId=\"0\"><text><r><t>see mira.kes</t></r><r><t>trel@example.org</t></r></text></comment></commentList></comments>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel",
+    "Kestrel, M"
+   ]
+  },
+  {
+   "name": "xlsx calcchain",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mira</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>",
+    "xl/calcChain.xml": "<calcChain xmlns=\"{x}\"/>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx cell-ext",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\" t=\"n\"><v>1</v><extLst><ext>mira.kestrel@example.org</ext></extLst></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx wrong-type",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\"><v>1</v><is><t>mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx array-formula-attr",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"B1\"><f t=\"array\" ref=\"mira.kestrel@example.org\">A1</f><v>1</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "xlsx rtl",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">תאריך</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">דוא״ל: mira.kestrel@example.org תודה</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ],
+   "kept": [
+    "תודה"
+   ]
+  },
+  {
+   "name": "xlsx duplicate-cell",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx no-ref",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c t=\"inlineStr\"><is><t>x</t></is></c><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "refused": true
+  },
+  {
+   "name": "xlsx dates-text",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Birth date</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Visit</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">12.3.86</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">2026-01-02</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "12.3.86"
+   ],
+   "kept": [
+    "2026-01-02"
+   ]
+  },
+  {
+   "name": "xlsx bidi-order",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">mira.kestrel@example.org</t></is></c></row><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mail</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "kestrel"
+   ]
+  },
+  {
+   "name": "docx edit-redact",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">The secret is Bluebird, ok</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Bluebird"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "docx edit-redact-in-docvar",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:r><w:t xml:space=\"preserve\">The secret is Bluebird</w:t></w:r></w:p></w:body></w:document>",
+    "word/_rels/document.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r0\" Type=\"{r}/settings\" Target=\"settings.xml\"/></Relationships>",
+    "word/settings.xml": "<w:settings xmlns:w=\"{w}\"><w:docVars><w:docVar w:name=\"n\" w:val=\"Bluebird\"/></w:docVars></w:settings>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Bluebird"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "docx edit-redact-in-sdt",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\" xmlns:r=\"{r}\" ><w:body><w:p><w:sdt><w:sdtPr><w:alias w:val=\"Bluebird\"/></w:sdtPr><w:sdtContent><w:r><w:t>Bluebird</w:t></w:r></w:sdtContent></w:sdt></w:p></w:body></w:document>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Bluebird"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "xlsx edit-redact",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Name</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Bluebird</t></is></c></row><row r=\"2\"><c r=\"A2\"><v>5</v></c><c r=\"B2\"><f>A2*2</f><v>10</v></c></row></sheetData></worksheet>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Sheet1!B1"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "xlsx edit-redact-shared",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rs\" Type=\"{r}/sharedStrings\" Target=\"sharedStrings.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c></row></sheetData></worksheet>",
+    "xl/sharedStrings.xml": "<sst xmlns=\"{x}\" count=\"2\" uniqueCount=\"2\"><si><t xml:space=\"preserve\">x</t></si><si><t xml:space=\"preserve\">Bluebird</t></si></sst>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Sheet1!B1"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "xlsx edit-redact-filter",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\" xmlns:r=\"{r}\" ><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">H</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Bluebird</t></is></c></row></sheetData><autoFilter ref=\"A1:A2\"><filterColumn colId=\"0\"><filters><filter val=\"Bluebird\"/></filters></filterColumn></autoFilter><hyperlinks><hyperlink ref=\"A2\" display=\"Bluebird\" location=\"Sheet1!A1\"/></hyperlinks></worksheet>"
+   },
+   "changes": [
+    {
+     "action": "redact",
+     "target": "Sheet1!A2"
+    }
+   ],
+   "gone": [
+    "Bluebird"
+   ]
+  },
+  {
+   "name": "docx what a label told is gone where nothing names it",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\"><w:body><w:p><w:r><w:t xml:space=\"preserve\">MRN: AB-72612</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">File AB-72612 was moved</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Born 12 Mar 1986</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">since 12 Mar 1986, room 72612</w:t></w:r></w:p></w:body></w:document>"
+   },
+   "fields": [
+    "record_number",
+    "date_of_birth"
+   ],
+   "gone": [
+    "AB-72612",
+    "1986"
+   ],
+   "kept": [
+    "File ",
+    "was moved",
+    "room 72612"
+   ]
+  },
+  {
+   "name": "docx other dates and numbers stay",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\"><w:body><w:p><w:r><w:t xml:space=\"preserve\">DOB: 1/2/1999</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">Visit 03 Mar 2026, room 212, 4 pills, 2026-01-02 09:30</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">DOB</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">1/2/1999</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t xml:space=\"preserve\">Visit 3/4/2026</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t xml:space=\"preserve\">x</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1999"
+   ],
+   "kept": [
+    "Visit 03 Mar 2026, room 212, 4 pills, 2026-01-02 09:30",
+    "Visit 3/4/2026"
+   ]
+  },
+  {
+   "name": "docx formatting that only looks like a number stays",
+   "parts": {
+    "word/document.xml": "<w:document xmlns:w=\"{w}\"><w:body><w:p><w:r><w:t xml:space=\"preserve\">a@b.example</w:t></w:r></w:p><w:p><w:pPr><w:pStyle w:val=\"2125550147\"/></w:pPr></w:p></w:body></w:document>",
+    "word/styles.xml": "<w:styles xmlns:w=\"{w}\"><w:style w:styleId=\"2125550147\" w:rsid=\"0012345678\"/></w:styles>"
+   },
+   "fields": [
+    "email"
+   ],
+   "gone": [
+    "a@b"
+   ],
+   "kept": [
+    "2125550147",
+    "0012345678"
+   ]
+  },
+  {
+   "name": "xlsx an amount is no phone number",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"S\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\"><sheetData><row r=\"1\"><c r=\"A1\"><v>3.1415926535</v></c></row><row r=\"2\"><c r=\"A2\"><v>0.1234567891</v></c></row><row r=\"3\"><c r=\"A3\"><v>2125550147</v></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "phone"
+   ],
+   "gone": [
+    "2125550147"
+   ],
+   "kept": [
+    "3.1415926535",
+    "0.1234567891"
+   ]
+  },
+  {
+   "name": "xlsx a label with an empty value leaves the labels below it",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"S\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">City</t></is></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Haifa</t></is></c></row><row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Mother's DOB</t></is></c><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1/2/1950</t></is></c></row></sheetData></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1950"
+   ],
+   "kept": [
+    "City",
+    "Haifa",
+    "DOB"
+   ]
+  },
+  {
+   "name": "xlsx a label over several rows",
+   "parts": {
+    "xl/workbook.xml": "<workbook xmlns=\"{x}\" xmlns:r=\"{r}\"><sheets><sheet name=\"S\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>",
+    "xl/_rels/workbook.xml.rels": "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"r1\" Type=\"{r}/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>",
+    "xl/worksheets/sheet1.xml": "<worksheet xmlns=\"{x}\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">DOB</t></is></c><c r=\"B1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">1/2/1950</t></is></c></row><row r=\"2\"><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">3/4/1951</t></is></c></row></sheetData><mergeCells count=\"1\"><mergeCell ref=\"A1:A2\"/></mergeCells></worksheet>"
+   },
+   "fields": [
+    "date_of_birth"
+   ],
+   "gone": [
+    "1950",
+    "1951"
+   ],
+   "kept": [
+    "DOB"
+   ]
+  }
+ ]
+}

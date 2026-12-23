@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, paths
+from jarvis.client.sought import VALUES
 from jarvis.grounding import taken_from
 from jarvis.operations import Operation, Result, current_request
 
@@ -92,44 +92,6 @@ class Workspace:
 
 
 type Conversion = tuple[bytes, int, dict[str, int]]
-
-PATTERNS = {
-    "phone": re.compile(
-        r"(?<!\d)(?:(?:\+?1[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}|"
-        r"\+\d(?:[ .()-]?\d){7,14})(?:\s*(?:ext\.?|x)\s*\d+)?(?!\d)",
-        re.IGNORECASE,
-    ),
-    "email": re.compile(r"[\w.+%-]+@[\w.-]+\.\w+"),
-    "date_of_birth": re.compile(
-        r"(?:\d{1,4}[-/. ](?:\d{1,2}|[a-z]{3,9})[-/. ]\d{2,4}|[a-z]{3,9} \d{1,2},? \d{4})\b",
-        re.IGNORECASE,
-    ),
-    "record_number": re.compile(r"(?=[\w-]*\d)[\w-]+", re.IGNORECASE),
-}
-LABELS = {
-    "date_of_birth": re.compile(r"\b(?:date of birth|birth date|dob)\b[: #]*", re.IGNORECASE),
-    "record_number": re.compile(
-        r"\b(?:(?:medical )?record (?:number|id)|mrn)\b[: #]*", re.IGNORECASE
-    ),
-}
-
-
-def matches(text: str, field: str, *, labeled: bool = False) -> list[tuple[int, int]]:
-    """Match free text contacts, with a label required for ambiguous dates and IDs."""
-    pattern = PATTERNS[field]
-    if field not in LABELS or labeled:
-        return [m.span() for m in pattern.finditer(text)]
-    return [
-        (
-            label.start()
-            if field == "record_number" and value.group().startswith("-")
-            else value.start(),
-            value.end(),
-        )
-        for label in LABELS[field].finditer(text)
-        if (value := pattern.match(text, label.end()))
-    ]
-
 
 PATH = {"type": "string", "minLength": 1, "maxLength": 512}
 
@@ -243,7 +205,7 @@ def operation(  # ruff: ignore[too-many-parameters] - one converter and report p
 
     def redact(data: bytes, _ext: str, args: dict[str, Any]) -> tuple[bytes, str]:
         fields = set(args["fields"])
-        if not fields or not fields <= PATTERNS.keys():
+        if not fields or not fields <= VALUES.keys():
             raise ValueError("Unsupported field.")
         result, units, counts = convert(data, fields)
         changes = ", ".join(f"{k} {counts[k]}" for k in sorted(fields))
@@ -262,9 +224,9 @@ def operation(  # ruff: ignore[too-many-parameters] - one converter and report p
             "output": PATH,
             "fields": {
                 "type": "array",
-                "items": {"type": "string", "enum": list(PATTERNS)},
+                "items": {"type": "string", "enum": list(VALUES)},
                 "minItems": 1,
-                "maxItems": len(PATTERNS),
+                "maxItems": len(VALUES),
             },
         },
         convert=redact,

@@ -8,6 +8,12 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::atomic::AtomicBool,
 };
+#[cfg(unix)]
+use std::{
+    fs::TryLockError,
+    thread,
+    time::{Duration, Instant},
+};
 
 pub(super) fn relative(path: &str) -> Result<&Path> {
     require(
@@ -227,12 +233,13 @@ impl<'a> Copy<'a> {
     pub(super) fn publish(&self, data: &[u8], cancel: &AtomicBool) -> Result<()> {
         active(cancel)?;
         require(!data.is_empty() && data.len() <= MAX_BYTES)?;
-        #[cfg(unix)]
-        self.parent.chain[0].try_lock()?;
         self.check()?;
         active(cancel)?;
         let parent = Parent::open(&self.root, self.dest, true)?;
         require(parent.ids.starts_with(&self.parent.ids))?;
+        #[cfg(unix)]
+        alone(parent.dir(), cancel)?;
+        self.check()?;
         platform::stage(&parent, self.dest, |file, links| {
             file.write_all(data)?;
             file.sync_all()?;
@@ -245,6 +252,19 @@ impl<'a> Copy<'a> {
             Ok(written.id)
         })
     }
+}
+
+/// Hold the folder while a file is added to it, as each program of Jarvis does. Another holds it only
+/// for a moment, so wait for it. One without locks is worked in as it is.
+#[cfg(unix)]
+fn alone(folder: &File, cancel: &AtomicBool) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Err(TryLockError::WouldBlock) = folder.try_lock() {
+        active(cancel)?;
+        require(Instant::now() < until)?;
+        thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]

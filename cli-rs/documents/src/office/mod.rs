@@ -6,7 +6,7 @@ mod xml;
 
 use crate::{
     Action, Change, Create, MARKER, MAX_BYTES, Result,
-    matches::{self, Counts, Field},
+    matches::{Counts, Field, RULES, Sought},
     require,
 };
 use jarvis_contracts::TEXTS;
@@ -18,7 +18,7 @@ use std::{
     ops::Range,
     sync::LazyLock,
 };
-use xml::{Node, Ns, REL, W, X, escape};
+use xml::{Node, REL, W, X, escape};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 type Parts = BTreeMap<String, Node>;
@@ -55,10 +55,11 @@ fn load(data: &[u8], ext: &str) -> Result<Parts> {
         }
         let path = std::str::from_utf8(part.name_raw())?.to_owned();
         require(!parts.contains_key(&path) && (COMMON.is_match(&path) || pattern.is_match(&path)))?;
-        let mut xml = String::new();
-        part.take(size + 1).read_to_string(&mut xml)?;
-        require(xml.len() as u64 == size)?;
-        remaining -= xml.len();
+        let mut bytes = Vec::new();
+        part.take(size + 1).read_to_end(&mut bytes)?;
+        require(bytes.len() as u64 == size)?;
+        remaining -= bytes.len();
+        let xml = decoded(bytes)?;
         let mut node = Node::parse(&xml, &mut budget)?;
         if path.starts_with("docProps/") {
             node.clear();
@@ -85,6 +86,17 @@ fn load(data: &[u8], ext: &str) -> Result<Parts> {
     Ok(parts)
 }
 
+/// A part may be written in UTF-16, which its first bytes tell.
+fn decoded(bytes: Vec<u8>) -> Result<String> {
+    Ok(match encoding_rs::Encoding::for_bom(&bytes) {
+        Some((encoding, mark)) if encoding != encoding_rs::UTF_8 => encoding
+            .decode_without_bom_handling_and_without_replacement(&bytes[mark..])
+            .ok_or("encoding")?
+            .into_owned(),
+        _ => String::from_utf8(bytes)?,
+    })
+}
+
 fn pack(parts: &Parts) -> Result<Vec<u8>> {
     let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
     let mut remaining = MAX_BYTES;
@@ -103,16 +115,16 @@ fn pack(parts: &Parts) -> Result<Vec<u8>> {
     Ok(result)
 }
 
-fn verify(parts: Parts, ext: &str, counts: Option<&Counts>) -> Result<Vec<u8>> {
+fn verify(parts: Parts, ext: &str, sought: Option<&Sought>) -> Result<Vec<u8>> {
     let result = pack(&parts)?;
     let names: Vec<_> = parts.into_keys().collect();
     let mut saved = load(&result, ext)?;
     require(saved.keys().eq(names.iter()))?;
-    if let Some(counts) = counts {
-        require(counts.values().all(|n| *n > 0))?;
-        let mut check = counts.keys().map(|f| (*f, 0)).collect::<Counts>();
-        process(&mut saved, ext, &mut check)?;
-        require(check.values().all(|n| *n == 0))?;
+    if let Some(sought) = sought {
+        require(sought.counts.values().all(|n| *n > 0))?;
+        let mut check = sought.again();
+        process(&mut saved, ext, &mut check, false)?;
+        require(check.counts.values().all(|n| *n == 0) && !conceal(&mut saved, ext, &check)?)?;
     }
     Ok(result)
 }
@@ -176,11 +188,13 @@ pub(super) fn edit(data: &[u8], ext: &str, changes: &[Change]) -> Result<Vec<u8>
     verify(parts, ext, None)
 }
 
-fn process(parts: &mut Parts, ext: &str, counts: &mut Counts) -> Result<usize> {
+/// Take the fields out of what a reader sees. `labels` also reads the tables, which can only be done
+/// before anything is taken out of them.
+fn process(parts: &mut Parts, ext: &str, sought: &mut Sought, labels: bool) -> Result<usize> {
     if ext == "docx" {
-        word::redact(parts, counts)
+        word::redact(parts, sought, labels)
     } else {
-        excel::redact(parts, counts)
+        excel::redact(parts, sought, labels)
     }
 }
 
@@ -190,8 +204,12 @@ pub(super) fn redact(
     counts: &mut Counts,
 ) -> Result<(Vec<u8>, usize, &'static str)> {
     let mut parts = load(data, ext)?;
-    let units = process(&mut parts, ext, counts)?;
-    let out = verify(parts, ext, Some(counts))?;
+    let mut sought = Sought::new(std::mem::take(counts));
+    let units = process(&mut parts, ext, &mut sought, true)?;
+    process(&mut parts, ext, &mut sought, false)?; // what a label told, where nothing names it
+    conceal(&mut parts, ext, &sought)?;
+    let out = verify(parts, ext, Some(&sought))?;
+    *counts = sought.counts;
     let kind = if ext == "docx" {
         const { TEXTS.at("document").at("word").words() }
     } else {
@@ -200,13 +218,128 @@ pub(super) fn redact(
     Ok((out, units, kind))
 }
 
+/// What is taken out of the places a reader does not see at once.
+trait Hidden {
+    /// Where it is in `text`; `written` tells that people write there.
+    fn hidden(&self, text: &str, written: bool) -> Vec<Range<usize>>;
+    /// Whether a formula may go on with it outside of quotes.
+    fn part_of_formula(&self) -> bool;
+}
+
+impl Hidden for Sought {
+    fn hidden(&self, text: &str, written: bool) -> Vec<Range<usize>> {
+        self.unseen(text, written)
+    }
+    fn part_of_formula(&self) -> bool {
+        false
+    }
+}
+
+/// A phrase, only where people write.
+struct Phrase<'a>(&'a str);
+
+impl Hidden for Phrase<'_> {
+    fn hidden(&self, text: &str, written: bool) -> Vec<Range<usize>> {
+        let found = text.match_indices(self.0).filter(|_| written);
+        found.map(|(i, one)| i..i + one.len()).collect()
+    }
+    fn part_of_formula(&self) -> bool {
+        true // `SUM` is no phrase there
+    }
+}
+
+/// Mask it in every attribute and in the text that belongs to no paragraph or cell. A sheet's name
+/// cannot hold the mask, and formulas go by it, so such a file is refused.
+fn conceal(parts: &mut Parts, ext: &str, what: &dyn Hidden) -> Result<bool> {
+    let mut any = false;
+    for (path, root) in parts {
+        if path.ends_with(".rels") || path == "[Content_Types].xml" {
+            root.each(&mut |node| {
+                let mut values = node.values().map(|(_, value)| value.as_str());
+                require(values.all(|value| what.hidden(value, false).is_empty()))
+            })?;
+            continue;
+        }
+        let story = ext == "docx" && word::story(path);
+        root.each(&mut |node| {
+            require(
+                node.namespaces()
+                    .all(|name| what.hidden(name, false).is_empty()),
+            )?;
+            let written = RULES["written"][ext][node.name()].as_array();
+            let sheet = node.is(xml::Ns::Excel, "sheet");
+            for (key, value) in node.values() {
+                let key = key.rsplit(':').next().unwrap_or(key);
+                let written = written.is_some_and(|names| names.iter().any(|n| n == key));
+                let spans = what.hidden(value, written);
+                if !spans.is_empty() {
+                    require(!sheet)?;
+                    *value = masked(value, &spans);
+                    any = true;
+                }
+            }
+            let shown = story && node.is(xml::Ns::Word, "t") || node.is(xml::Ns::Excel, "v");
+            if !shown && !node.text.is_empty() {
+                let mut spans = what.hidden(&node.text, true);
+                if matches!(
+                    node.name(),
+                    "f" | "formula" | "formula1" | "formula2" | "definedName"
+                ) {
+                    let all = spans.len();
+                    spans.retain(|span| node.text[..span.start].matches('"').count() % 2 == 1);
+                    require(spans.len() == all || what.part_of_formula())?;
+                }
+                if !spans.is_empty() {
+                    node.text = masked(&node.text, &spans);
+                    any = true;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(any)
+}
+
+fn masked(text: &str, spans: &[Range<usize>]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for span in spans {
+        out.push_str(&text[from..span.start]);
+        out.push_str(MARKER);
+        from = span.end;
+    }
+    out + &text[from..]
+}
+
+/// A run's text, or what stands between two of them: a tab, a line break or a hyphen has an element
+/// of its own.
+struct Piece<'a> {
+    node: &'a mut Node,
+    stands: Option<&'static str>,
+}
+
+impl Piece<'_> {
+    fn text(&self) -> &str {
+        self.stands.unwrap_or(&self.node.text)
+    }
+}
+
+fn runs(nodes: Vec<&mut Node>) -> Vec<Piece<'_>> {
+    nodes
+        .into_iter()
+        .map(|node| Piece { node, stands: None })
+        .collect()
+}
+
 // Split the edit over the original text runs. Insert the replacement only
 // into the first intersecting run, preserving styles on both sides.
-fn rewrite(nodes: Vec<&mut Node>, spans: &[Range<usize>], value: &str) {
+fn rewrite(pieces: Vec<Piece<'_>>, spans: &[Range<usize>], value: &str) {
     let mut offset = 0;
     let mut at = 0;
-    for node in nodes {
-        let end = offset + node.text.len();
+    let mut due = false; // the span began in a piece that has no text of its own
+    for Piece { node, stands } in pieces {
+        let text = stands.unwrap_or(&node.text);
+        let end = offset + text.len();
         let mut next = String::new();
         let mut cursor = 0;
         while let Some(range) = spans.get(at) {
@@ -214,30 +347,34 @@ fn rewrite(nodes: Vec<&mut Node>, spans: &[Range<usize>], value: &str) {
                 break;
             }
             if range.start >= offset {
-                next.push_str(&node.text[cursor..range.start - offset]);
-                next.push_str(value);
+                next.push_str(&text[cursor..range.start - offset]);
+                due = true;
             }
-            cursor = (range.end - offset).min(node.text.len());
+            if due && stands.is_none() {
+                next.push_str(value);
+                due = false;
+            }
+            cursor = (range.end - offset).min(text.len());
             if range.end > end {
                 break;
             }
             at += 1;
         }
-        if cursor != 0 {
-            next.push_str(&node.text[cursor..]);
+        if cursor != 0 && stands.is_none() {
+            next.push_str(&text[cursor..]);
             node.set_text(next);
         }
         offset = end;
     }
 }
 
-fn mask(nodes: Vec<&mut Node>, counts: &mut Counts, header: Option<Field>) -> Result<bool> {
-    let text = nodes.iter().map(|n| n.text.as_str()).collect::<String>();
+fn mask(pieces: Vec<Piece<'_>>, sought: &mut Sought, label: Option<Field>) -> Result<bool> {
+    let text = pieces.iter().map(Piece::text).collect::<String>();
     require(text.chars().count() <= MAX_SPAN)?;
-    let spans = matches::spans(&text, counts, header);
+    let spans = sought.spans(&text, label);
     let whole = spans.len() == 1
         && text[..spans[0].start].trim().is_empty()
         && text[spans[0].end..].trim().is_empty();
-    rewrite(nodes, &spans, if whole { "" } else { MARKER });
+    rewrite(pieces, &spans, if whole { "" } else { MARKER });
     Ok(!spans.is_empty())
 }

@@ -2,7 +2,7 @@
 //! namespace. No source objects or raw streams enter the output PDF.
 use crate::{
     MAX_BYTES, Result, active,
-    matches::{self, Counts},
+    matches::{self, Counts, Field, Sought},
     require,
 };
 use jarvis_contracts::TEXTS;
@@ -148,6 +148,21 @@ struct Page {
     masks: Vec<Rect>,
 }
 
+impl Rect {
+    fn height(self) -> f64 {
+        self.bottom - self.top
+    }
+
+    fn join(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Line {
     text: String,
@@ -156,7 +171,12 @@ struct Line {
 
 impl Line {
     fn add(&mut self, text: &str, rect: Rect) -> Result<()> {
-        if !self.text.is_empty() {
+        // Letters set wide apart come one by one.
+        let one = |word: &str| word.chars().count() == 1;
+        let spread = self.words.last().is_some_and(|(span, last)| {
+            one(text) && one(&self.text[span.clone()]) && rect.left - last.right < last.height()
+        });
+        if !self.text.is_empty() && !spread {
             self.text.push(' ');
         }
         let begin = self.text.len();
@@ -167,53 +187,112 @@ impl Line {
     }
 
     fn cover(&self, span: Range<usize>) -> Result<Rect> {
-        let mut boxes = self
-            .words
+        self.words
             .iter()
             .filter(|(word, _)| word.start < span.end && word.end > span.start)
-            .map(|(_, r)| *r);
-        let mut result = boxes.next().ok_or("empty mask")?;
-        for r in boxes {
-            result.left = result.left.min(r.left);
-            result.top = result.top.min(r.top);
-            result.right = result.right.max(r.right);
-            result.bottom = result.bottom.max(r.bottom);
-        }
-        Ok(result)
+            .map(|(_, r)| *r)
+            .reduce(Rect::join)
+            .ok_or_else(|| "empty mask".into())
+    }
+
+    fn rect(&self) -> Option<Rect> {
+        self.words.iter().map(|(_, r)| *r).reduce(Rect::join)
     }
 }
 
-fn mark(page: &mut Page, lines: &[Line], counts: &mut Counts) -> Result<()> {
+/// The field that a label on the page tells each line of: the next one in its row, or, where that
+/// holds no such value, the ones below it.
+fn labels(lines: &[Line]) -> Result<Vec<Option<Field>>> {
+    let mut found = vec![None; lines.len()];
+    let own: Vec<_> = lines.iter().map(|l| matches::label(&l.text)).collect();
+    let rects: Vec<_> = lines.iter().map(Line::rect).collect();
+    let count = own.iter().flatten().count();
+    require(count.saturating_mul(lines.len()) <= 10_000_000)?;
+    for (i, field) in own.iter().enumerate() {
+        let (Some(field), Some(r)) = (*field, rects[i]) else {
+            continue;
+        };
+        let others = || {
+            let line = |j: usize| rects[j].filter(|_| own[j].is_none()).map(|rect| (j, rect));
+            (0..lines.len()).filter_map(line)
+        };
+        let valued = |j: usize| !field.beside_label(&lines[j].text).1.is_empty();
+        let row = || others().filter(|(_, o)| (o.top - r.top).abs() <= 4. && o.left >= r.right);
+        let next = row().min_by(|(_, a), (_, b)| a.left.total_cmp(&b.left));
+        for (j, _) in row().filter(|(_, o)| o.left <= r.right + 200.).chain(next) {
+            found[j].get_or_insert(field);
+        }
+        let given = next.is_some_and(|(j, _)| valued(j));
+        let mut below: Vec<_> = (0..lines.len())
+            .filter_map(|j| rects[j].map(|rect| (j, rect)))
+            .filter(|(j, o)| *j != i && o.top >= r.bottom - 1.)
+            .filter(|(_, o)| {
+                let middle = |r: Rect| (r.left + r.right) / 2.;
+                (o.left - r.left).abs() <= 8.
+                    || (o.right - r.right).abs() <= 8.
+                    || (middle(*o) - middle(r)).abs() <= 8.
+            })
+            .collect();
+        below.sort_by(|(_, a), (_, b)| a.top.total_cmp(&b.top));
+        let mut bottom = r.bottom;
+        for (n, (j, o)) in below.into_iter().enumerate() {
+            let near = o.top <= r.bottom + 24. && (o.left - r.left).abs() <= 8.;
+            if own[j].is_some() || o.top > bottom + 48. {
+                break;
+            }
+            if near || (!given && (n == 0 || field.beside_label(&lines[j].text).0)) {
+                found[j].get_or_insert(field);
+            }
+            bottom = o.bottom;
+        }
+    }
+    Ok(found)
+}
+
+fn mark(page: &mut Page, lines: &[Line], sought: &mut Sought, labeled: bool) -> Result<()> {
     require(lines.iter().any(|l| !l.words.is_empty()))?;
-    for (&key, count) in counts {
-        let anchors = lines
-            .iter()
-            .filter(|l| matches::label(&l.text) == Some(key))
-            .filter_map(|l| l.words.first().map(|(_, rect)| *rect))
-            .collect::<Vec<_>>();
-        require(anchors.len().saturating_mul(lines.len()) <= 10_000_000)?;
-        for l in lines {
-            let Some((_, first)) = l.words.first() else {
-                continue;
-            };
-            let (x, y) = (first.left, first.top);
-            let labeled = anchors.iter().any(|r| {
-                ((x - r.left).abs() <= 8. && (r.bottom..=r.bottom + 24.).contains(&y))
-                    || ((y - r.top).abs() <= 4. && (r.right..=r.right + 200.).contains(&x))
-            });
-            for span in key.find(&l.text, labeled) {
-                page.masks.push(l.cover(span)?);
-                require(page.masks.len() <= 32768)?;
-                *count += 1;
+    let labels = if labeled {
+        labels(lines)?
+    } else {
+        vec![None; lines.len()]
+    };
+    let mut spans = vec![];
+    for (line, label) in lines.iter().zip(&labels) {
+        let found = sought.spans(&line.text, *label);
+        for span in &found {
+            let rect = line.cover(span.clone())?;
+            if !page.masks.contains(&rect) {
+                page.masks.push(rect);
+            }
+        }
+        require(page.masks.len() <= 32768)?;
+        spans.push(found);
+    }
+    for (i, pair) in lines.windows(2).enumerate().filter(|_| labeled) {
+        let (Some(a), Some(b)) = (pair[0].rect(), pair[1].rect()) else {
+            continue;
+        };
+        let follows = b.top > a.top
+            && b.top - a.bottom < 1.5 * a.height()
+            && b.left < a.right
+            && a.left < b.right;
+        if !follows {
+            continue;
+        }
+        let label = labels[i].filter(|f| *f == Field::DateOfBirth);
+        for [first, second] in sought.across([&pair[0].text, &pair[1].text], &spans[i + 1], label) {
+            for (line, span) in pair.iter().zip([first, second]) {
+                if !span.is_empty() {
+                    page.masks.push(line.cover(span)?);
+                }
             }
         }
     }
-    Ok(())
+    require(page.masks.len() <= 32768)
 }
 
 fn plan(tsv: &[u8], counts: &mut Counts) -> Result<Vec<Page>> {
-    let mut pages: Vec<Page> = vec![];
-    let mut lines: Vec<Line> = vec![];
+    let mut pages: Vec<(Page, Vec<Line>)> = vec![];
     let mut area = 0.;
     for row in std::str::from_utf8(tsv)?.lines() {
         let cols = row.splitn(12, '\t').collect::<Vec<_>>();
@@ -226,57 +305,66 @@ fn plan(tsv: &[u8], counts: &mut Counts) -> Result<Vec<Page>> {
         let w = cols[8].parse::<f64>()?;
         let h = cols[9].parse::<f64>()?;
         require([x, y, w, h].iter().all(|n| n.is_finite()))?;
-        match cols[0] {
-            "1" => {
-                if let Some(page) = pages.last_mut() {
-                    mark(page, &lines, counts)?;
-                }
-                lines.clear();
-                area += w * h;
-                require(
-                    w > 0.
-                        && w <= MAX_POINTS
-                        && h > 0.
-                        && h <= MAX_POINTS
-                        && area <= MAX_AREA
-                        && pages.len() < MAX_PAGES,
-                )?;
-                pages.push(Page {
+        if cols[0] == "1" {
+            area += w * h;
+            require(
+                w > 0.
+                    && w <= MAX_POINTS
+                    && h > 0.
+                    && h <= MAX_POINTS
+                    && area <= MAX_AREA
+                    && pages.len() < MAX_PAGES,
+            )?;
+            pages.push((
+                Page {
                     width: w,
                     height: h,
                     masks: vec![],
-                });
-            }
-            "4" => {
-                require(!pages.is_empty() && lines.len() < 65536)?;
-                lines.push(Line::default());
-            }
-            _ => {
-                let p = pages.last().ok_or("missing page")?;
-                require(
-                    !cols[11].is_empty()
-                        && x >= 0.
-                        && y >= 0.
-                        && w > 0.
-                        && h > 0.
-                        && x + w <= p.width + 1.
-                        && y + h <= p.height + 1.,
-                )?;
-                lines.last_mut().ok_or("missing line")?.add(
-                    cols[11],
-                    Rect {
-                        left: x,
-                        top: y,
-                        right: x + w,
-                        bottom: y + h,
-                    },
-                )?;
-            }
+                },
+                vec![],
+            ));
+            continue;
+        }
+        let (page, lines) = pages.last_mut().ok_or("missing page")?;
+        if cols[0] == "4" {
+            require(lines.len() < 65536)?;
+            lines.push(Line::default());
+            continue;
+        }
+        require(
+            !cols[11].is_empty()
+                && x >= 0.
+                && y >= 0.
+                && w > 0.
+                && h > 0.
+                && x + w <= page.width + 1.
+                && y + h <= page.height + 1.,
+        )?;
+        lines.last_mut().ok_or("missing line")?.add(
+            cols[11],
+            Rect {
+                left: x,
+                top: y,
+                right: x + w,
+                bottom: y + h,
+            },
+        )?;
+    }
+    require(!pages.is_empty())?;
+    let mut sought = Sought::new(std::mem::take(counts));
+    for labeled in [true, false] {
+        // The second time finds what a label told where nothing names it.
+        let before = sought.counts.clone();
+        for (page, lines) in &mut pages {
+            mark(page, lines, &mut sought, labeled)?;
+        }
+        if !labeled {
+            sought.counts = before;
         }
     }
-    mark(pages.last_mut().ok_or("empty document")?, &lines, counts)?;
+    *counts = sought.counts;
     require(!counts.is_empty() && counts.values().all(|n| *n > 0))?;
-    Ok(pages)
+    Ok(pages.into_iter().map(|(page, _)| page).collect())
 }
 
 fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
@@ -431,6 +519,76 @@ mod tests {
             bottom: 130.
         }));
         assert!(!pages[0].masks.iter().any(|r| r.top == 49. || r.top == 160.));
+    }
+
+    /// The words that are covered, in the order they stand.
+    fn covered(rows: &[(usize, usize, &str)], field: matches::Field) -> Vec<String> {
+        let tsv = layout(rows);
+        let pages = plan(tsv.as_bytes(), &mut Counts::from([(field, 0)])).unwrap();
+        let words = tsv
+            .lines()
+            .filter(|row| row.starts_with('5'))
+            .filter(|row| {
+                let cols: Vec<&str> = row.split('\t').collect();
+                let [x, y, w]: [f64; 3] = [6, 7, 8].map(|i| cols[i].parse().unwrap());
+                let within =
+                    |r: &Rect| r.left <= x && x + w <= r.right && r.top <= y && y < r.bottom;
+                pages[0].masks.iter().any(within)
+            });
+        words
+            .map(|row| row.rsplit('\t').next().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn values_over_two_lines_spread_out_or_far_from_their_label_are_covered() {
+        let phone = [
+            (10, 10, "Call (212) 555-"),
+            (10, 22, "0147 or +44 20"),
+            (10, 34, "7946 0958 today"),
+        ];
+        assert_eq!(
+            covered(&phone, Phone),
+            ["(212)", "555-", "0147", "+44", "20", "7946", "0958"]
+        );
+        let mail = [
+            (10, 10, "x@example.org or second-name@"),
+            (10, 22, "example.com today."),
+            (10, 34, "a b"),
+        ];
+        assert_eq!(
+            covered(&mail, Email),
+            ["x@example.org", "second-name@", "example.com"]
+        );
+        let spread = [(10, 10, "s e c @ e x a m p l e . o r g now")];
+        assert_eq!(covered(&spread, Email).concat(), "sec@example.org");
+        let table = [
+            (10, 10, "MRN"),
+            (100, 10, "Visit"),
+            (10, 30, "AB-1001"),
+            (100, 30, "Room 12"),
+            (10, 60, "AB-1002"),
+            (100, 60, "Room 13"),
+            (10, 90, "AB-1003 sent"),
+            (100, 90, "File AB-1001 closed"),
+        ];
+        assert_eq!(
+            covered(&table, RecordNumber),
+            ["AB-1001", "AB-1002", "AB-1001"]
+        );
+        let far = [
+            (10, 10, "Date of birth"),
+            (240, 10, "1/2/1950"),
+            (10, 60, "3/4/2026"),
+        ];
+        assert_eq!(covered(&far, DateOfBirth), ["1/2/1950"]);
+        let broken = [
+            (10, 10, "Born on 12 Mar"),
+            (10, 22, "1986 in Haifa"),
+            (10, 70, "MRN:"),
+            (10, 82, "AB-7"),
+        ];
+        assert_eq!(covered(&broken, DateOfBirth), ["12", "Mar", "1986"]);
     }
 
     #[test]

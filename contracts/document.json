@@ -1,0 +1,44 @@
+{
+  "unseen": "\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe00-\ufe0f\ufeff",
+  "dashes": "\u2010-\u2015\u2212\ufe58\ufe63",
+  "values": {
+    "phone": "(?:(?:\\+?1[ .-]?)?\\(?\\d{3}\\)?[ .-]{0,2}\\d{3}[ .-]?\\d{4}|(?:\\+|00)\\d(?:[ .()/-]{0,3}\\d){7,14}|0\\d{1,3}[ -]?\\d{3,4}[ -]?\\d{4}|0\\d(?:[ .-]\\d{2}){4})(?: *(?:ext\\.?|x) *\\d+)?",
+    "email": "[\\w.%+&'-]+@[\\w.-]+\\.\\w+",
+    "date_of_birth": "(?:\\d{4}\u5e74\\d{1,2}\u6708\\d{1,2}\u65e5|(?:\\d{1,4}(?:st|nd|rd|th)?[-/., ]{1,2}(?:of )?(?:\\d{1,2}|[^\\W\\d_]{3,12})[-/., ]{1,2}\\d{2,4}|[^\\W\\d_]{3,12}\\.? \\d{1,2}(?:st|nd|rd|th)?,? \\d{4}|\\d{1,2}[^\\W\\d_]{3,9}\\d{2,4}|\\d{8})(?:T[\\d:.]+Z?)?\\b)",
+    "record_number": "(?:[A-Za-z]{1,4} )?[\\w./-]*\\d[\\w-]*(?:[/.][\\w-]+)*"
+  },
+  "labels": {
+    "date_of_birth": "\\b(?:date of birth|birth[ -]?date|birthday|born(?: on)?|dob|d\\.o\\.b)\\b(?: ?\\([a-z/ .-]{1,20}\\))?[ .:#=()-]*(?:is |was )?",
+    "record_number": "\\b(?:(?:medical |patient |health )?record (?:number|no|num|id)|mrn(?: (?:number|no|id))?)\\b[ .:#=(]*(?:is |was )?"
+  },
+  "before_label": "(?:[^\\W\\d_]+(?:['\u2019]s)? ){0,2}",
+  "written": {
+    "docx": {
+      "docVar": ["name", "val"],
+      "alias": ["val"],
+      "tag": ["val"],
+      "listItem": ["displayText", "value"],
+      "default": ["val"],
+      "name": ["val"],
+      "statusText": ["val"],
+      "helpText": ["val"],
+      "attr": ["name", "val"],
+      "bookmarkStart": ["name"],
+      "hyperlink": ["tooltip", "anchor"],
+      "docPart": ["val"],
+      "caption": ["name"]
+    },
+    "xlsx": {
+      "filter": ["val"],
+      "customFilter": ["val"],
+      "hyperlink": ["display", "tooltip", "location"],
+      "dataValidation": ["promptTitle", "prompt", "errorTitle", "error"],
+      "cfRule": ["text"],
+      "definedName": ["comment", "description", "help", "statusBar", "customMenu"],
+      "scenario": ["name", "user", "comment"],
+      "inputCells": ["val"],
+      "fileSharing": ["userName"],
+      "protectedRange": ["name"]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 //! Plain AcroForm text widgets and exact, unique Tj edits. Serialize a fresh
 //! object graph so prior revisions and superseded appearances cannot survive.
-use crate::{Action, Change, Create, MAX_BYTES, Result, require};
+use crate::{Action, Change, Create, MARKER, MAX_BYTES, Result, require};
 use encoding_rs::WINDOWS_1252;
 use lopdf::{
     Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat,
@@ -198,9 +198,81 @@ fn add(doc: &mut Document, c: &Change) -> Result<ObjectId> {
     Ok(id)
 }
 
+/// How wide a letter of Helvetica is, from the space to `~`, in thousandths of its size.
+const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+fn width(text: &str) -> f64 {
+    let one = |c: char| (c as usize).checked_sub(32).and_then(|i| WIDTHS.get(i));
+    let sum: u32 = text
+        .chars()
+        .map(|c| u32::from(*one(c).unwrap_or(&667)))
+        .sum();
+    f64::from(sum) * 11. / 1000.
+}
+
+/// Break text into lines that fit. A word that is too long for one goes over its edge.
+fn wrapped(text: &str, room: f64) -> Vec<String> {
+    let mut lines = vec![];
+    for part in text.replace("\r\n", "\n").split(['\r', '\n']) {
+        let mut line = String::new();
+        for word in part.split(' ') {
+            if !line.is_empty() && width(&line) + width(" ") + width(word) > room {
+                lines.push(std::mem::take(&mut line));
+            } else if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// What a field shows, by what kind of field it is.
+fn appearance(field: &Dictionary, value: &str, [wide, high]: [f64; 2]) -> Result<Vec<Operation>> {
+    let number = |key: &[u8]| field.get(key).and_then(Object::as_i64).unwrap_or(0);
+    let (flags, longest) = (number(b"Ff"), number(b"MaxLen"));
+    let letters = value.chars().count();
+    require(longest <= 0 || letters as i64 <= longest)?;
+    let middle = ((high - 11.) / 2.).max(0.) as i32;
+    if flags & 1 << 12 != 0 {
+        let mut all = vec![];
+        for (i, line) in wrapped(value, wide - 4.).iter().enumerate() {
+            all.extend(label(line, 2, high as i32 - 12 - 13 * i as i32, 11)?);
+        }
+        return Ok(all);
+    }
+    if flags & 1 << 13 != 0 {
+        return label(&"*".repeat(letters), 2, middle, 11);
+    }
+    if flags & 1 << 24 != 0 && longest > 0 {
+        let cell = wide / longest as f64;
+        let mut all = vec![];
+        for (i, c) in value.chars().enumerate() {
+            let c = c.to_string();
+            let x = cell * i as f64 + (cell - width(&c)) / 2.;
+            all.extend(label(&c, x.max(0.) as i32, middle, 11)?);
+        }
+        return Ok(all);
+    }
+    label(
+        &value.replace("\r\n", " ").replace(['\r', '\n', '\t'], " "),
+        2,
+        middle,
+        11,
+    )
+}
+
 fn set(doc: &mut Document, id: ObjectId, value: &str) -> Result<()> {
-    let [l, b, r, t] = rectangle(doc.get_dictionary(id)?.get_deref(b"Rect", doc)?)?;
-    let operations = label(value, 2, ((t - b - 11.) / 2.).max(0.) as i32, 11)?;
+    let field = doc.get_dictionary(id)?;
+    let [l, b, r, t] = rectangle(field.get_deref(b"Rect", doc)?)?;
+    let operations = appearance(field, value, [r - l, t - b])?;
     let ap = doc.try_add_object(Stream::new(
         dictionary! {
             "Type"=>"XObject","Subtype"=>"Form","FormType"=>1,
@@ -260,6 +332,133 @@ fn edit_text(doc: &mut Document, target: &str, value: &str, optional: bool) -> R
         }
     }
     require(optional || seen)
+}
+
+/// Take a phrase out of what a string of the file says, and out of all that is in `object`.
+fn scrub(object: &mut Object, target: &str) -> bool {
+    let within = |dict: &mut Dictionary| {
+        dict.iter_mut()
+            .fold(false, |any, (_, value)| scrub(value, target) | any)
+    };
+    match object {
+        Object::String(bytes, _) => {
+            let said = decode_text_string(&Object::string_literal(bytes.clone()));
+            let bare = WINDOWS_1252
+                .decode_without_bom_handling(bytes)
+                .0
+                .into_owned();
+            let Some(said) = [said.unwrap_or_default(), bare]
+                .into_iter()
+                .find(|s| s.contains(target))
+            else {
+                return false;
+            };
+            *object = text_string(&said.replace(target, MARKER));
+            true
+        }
+        Object::Array(all) => all
+            .iter_mut()
+            .fold(false, |any, one| scrub(one, target) | any),
+        Object::Dictionary(dict) => within(dict),
+        Object::Stream(stream) => within(&mut stream.dict),
+        _ => false,
+    }
+}
+
+fn without_space(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Whether what these operations draw may still show the phrase, and take it out of what they say
+/// beside that, such as the text for a screen reader.
+fn draws(content: &mut Content<Vec<Operation>>, target: &str, changed: &mut bool) -> bool {
+    let mut shown = String::new();
+    for op in &mut content.operations {
+        let text = matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"");
+        for operand in &mut op.operands {
+            if !text {
+                *changed |= scrub(operand, target);
+                continue;
+            }
+            let parts = match operand {
+                Object::Array(parts) => parts.as_slice(),
+                one => std::slice::from_ref(one),
+            };
+            for bytes in parts.iter().filter_map(|part| part.as_str().ok()) {
+                shown.push_str(&WINDOWS_1252.decode_without_bom_handling(bytes).0);
+            }
+        }
+    }
+    without_space(&shown).contains(&without_space(target))
+}
+
+/// After a phrase was taken out of the page: also out of outlines, notes, field values and what the
+/// file says for a screen reader. Fail where it may still be shown or held.
+fn hide(doc: &mut Document, target: &str) -> Result<()> {
+    let mut budget = MAX_BYTES;
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    let contents: Vec<_> = pages
+        .iter()
+        .flat_map(|page| doc.get_page_contents(*page))
+        .collect();
+    for page in pages {
+        let mut all = vec![];
+        for id in doc.get_page_contents(page) {
+            let stream = doc.get_object(id)?.as_stream()?;
+            let bytes = stream.decompressed_content_with_limit(budget)?;
+            budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
+            all.extend(bytes);
+            all.push(b'\n');
+        }
+        let mut content = Content::decode_strict(&all)?;
+        let mut changed = false;
+        require(!draws(&mut content, target, &mut changed))?;
+        if changed {
+            let stream = doc.try_add_object(Stream::new(dictionary! {}, content.encode()?))?;
+            doc.get_dictionary_mut(page)?.set("Contents", stream);
+        }
+    }
+    for (id, object) in &mut doc.objects {
+        scrub(object, target);
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        if contents.contains(id) {
+            continue; // looked at above; one that was replaced goes with the unused objects
+        }
+        let named = |key: &[u8], name: &[u8]| {
+            let is = stream.dict.get(key).and_then(Object::as_name);
+            is.is_ok_and(|n| n == name)
+        };
+        require(!named(b"Type", b"EmbeddedFile"))?;
+        if named(b"Subtype", b"Image") {
+            continue;
+        }
+        let bytes = stream.decompressed_content_with_limit(budget)?;
+        budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
+        if named(b"Subtype", b"Form") || stream.dict.has(b"PatternType") {
+            let mut content = Content::decode_strict(&bytes)?;
+            let mut changed = false;
+            require(!draws(&mut content, target, &mut changed))?;
+            if changed {
+                stream.set_plain_content(content.encode()?);
+            }
+        } else {
+            require(
+                !bytes
+                    .windows(target.len())
+                    .any(|part| part == target.as_bytes()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Text in the fonts' own codes is only seen by reading the pages as a viewer does.
+fn unread(doc: &Document, target: &str) -> Result<()> {
+    let pages: Vec<_> = doc.get_pages().into_keys().collect();
+    let text = without_space(&doc.extract_text(&pages)?);
+    require(!text.contains(&without_space(target)))
 }
 
 fn form_dict(doc: &Document, dict: &Dictionary, key: &[u8]) -> Result<Dictionary> {
@@ -330,9 +529,23 @@ fn rewrite(mut doc: Document, changes: &[Change]) -> Result<Vec<u8>> {
         form.set("Fields", array(&ids));
         doc.catalog_mut()?.set("AcroForm", form);
     }
-    doc.catalog_mut()?.remove(b"Metadata");
+    // What programs keep of the file beside what it shows: descriptions, their own data, small pictures.
+    for object in doc.objects.values_mut() {
+        let dict = match object {
+            Object::Dictionary(dict) => dict,
+            Object::Stream(stream) => &mut stream.dict,
+            _ => continue,
+        };
+        for key in ["Metadata", "PieceInfo", "Thumb"] {
+            dict.remove(key.as_bytes());
+        }
+    }
     // Keep only the catalog as a root, including when rewriting an incremental PDF.
     doc.trailer = dictionary! {"Root"=>doc.trailer.get(b"Root")?.as_reference()?};
+    doc.prune_objects();
+    for change in changes.iter().filter(|c| c.action == Action::Redact) {
+        hide(&mut doc, &change.target)?;
+    }
     doc.prune_objects();
     let mut out = Vec::new();
     doc.save_to(&mut out)?;
@@ -350,7 +563,8 @@ fn rewrite(mut doc: Document, changes: &[Change]) -> Result<Vec<u8>> {
                         && !widget.has(b"DV"),
                 )?;
             }
-            _ => {}
+            Action::Redact => unread(&saved, &change.target)?,
+            Action::Replace => {}
         }
     }
     Ok(out)

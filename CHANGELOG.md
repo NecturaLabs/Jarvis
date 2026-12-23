@@ -267,6 +267,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
+  two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
+  number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and
+  refuse what they cannot check. In a workbook, the labels of a form stay.
+- `edit_document` with `redact` takes the phrase out of the whole file, and refuses a PDF that still shows it elsewhere.
+- In the terminal client, a changed PDF field shows its value as its kind asks for: over several lines, as stars for a
+  password, or one letter to a box.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
   others they keep the length.
 - What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session

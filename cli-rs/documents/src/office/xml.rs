@@ -104,6 +104,29 @@ impl Node {
     pub fn is(&self, ns: Ns, name: &str) -> bool {
         self.ns == ns && self.name() == name
     }
+    /// The attributes, without the names of namespaces.
+    pub fn values(&mut self) -> impl Iterator<Item = (&str, &mut String)> {
+        let bound = |key: &str| key == "xmlns" || key.starts_with("xmlns:");
+        self.attrs
+            .iter_mut()
+            .filter(move |(key, _)| !bound(key))
+            .map(|(key, value)| (key.as_str(), value))
+    }
+    /// What its namespaces are called, which any text can be.
+    pub fn namespaces(&self) -> impl Iterator<Item = &str> {
+        let bound = |key: &str| key == "xmlns" || key.starts_with("xmlns:");
+        self.attrs
+            .iter()
+            .filter(move |(k, _)| bound(k))
+            .map(|(_, v)| v.as_str())
+    }
+    /// Do something with this node and every one below it.
+    pub fn each(&mut self, act: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<()> {
+        act(self)?;
+        self.children
+            .iter_mut()
+            .try_for_each(|child| child.each(act))
+    }
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()

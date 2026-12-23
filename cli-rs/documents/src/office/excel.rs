@@ -1,7 +1,8 @@
 use super::{
-    Action, Change, Counts, Create, MAX_BYTES, MAX_SPAN, Node, Ns::Excel, Parts, Result, X, escape,
-    mask, matches, require,
+    Action, Change, Create, MAX_BYTES, MAX_SPAN, Node, Parts, Phrase, Result, Sought, X, conceal,
+    escape, mask, require, runs, xml::Ns::Excel,
 };
+use crate::matches::{self, Told};
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
@@ -14,6 +15,9 @@ const SHARED: &str = "xl/sharedStrings.xml";
 const SHEETS: &str = "xl/worksheets/";
 static NUMERIC: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^-?(?:0|[1-9][0-9]{0,13})(?:\.[0-9]+)?$").unwrap());
+
+static CODES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"&(?:[A-Za-z]|[0-9]{1,3}|"[^"]*")"#).unwrap());
 
 pub(super) fn create(c: &Create) -> Result<String> {
     let mut xml = format!(
@@ -187,88 +191,126 @@ fn inline(cell: &mut Node, value: &str) {
     }
 }
 
-// The two-column forms we create put a title in A1 and a label beside
-// each value. Treating those labels as column headers erases later labels
-// and leaves the actual values in B intact.
-fn form_layout(sheet: &Node, strings: &[String]) -> Result<bool> {
-    if !sheet.all(Excel, "mergeCells").is_empty() {
-        return Ok(false);
+/// The cells that are merged into one, by the first of them: its rows and columns.
+fn merges(sheet: &Node) -> Result<HashMap<(u32, u32), (u32, u32)>> {
+    let mut found = HashMap::new();
+    for merge in sheet.all(Excel, "mergeCell") {
+        let (from, to) = merge
+            .attr("ref")
+            .and_then(|r| r.split_once(':'))
+            .ok_or("merge")?;
+        let ((left, top), (right, bottom)) = (address(from)?, address(to)?);
+        found.insert((top, number(left)), (bottom, number(right) + 1));
     }
-    let rows = sheet.all(Excel, "row");
-    let Some((title, body)) = rows.split_first() else {
-        return Ok(false);
-    };
-    let cells = title.all(Excel, "c");
-    if cells.len() != 1
-        || cells[0].attr("r") != Some("A1")
-        || cells[0].attr("t") != Some("inlineStr")
-        || matches::label(&value(cells[0], strings)?).is_some()
-    {
-        return Ok(false);
-    }
-    let mut has_labeled_pair = false;
-    for row in body {
-        let cells = row.all(Excel, "c");
-        if !(1..=2).contains(&cells.len())
-            || cell_address(cells[0])?.0 != "A"
-            || cells[0].attr("t") != Some("inlineStr")
-            || (cells.len() == 2 && cell_address(cells[1])?.0 != "B")
-        {
-            return Ok(false);
-        }
-        if cells.len() == 2
-            && let Some(label) = matches::label(&value(cells[0], strings)?)
-        {
-            let adjacent = value(cells[1], strings)?;
-            if !adjacent.is_empty()
-                && label.find(&adjacent, true).is_empty()
-                && !NUMERIC.is_match(&adjacent)
-            {
-                return Ok(false);
-            }
-            has_labeled_pair = true;
-        }
-    }
-    Ok(has_labeled_pair)
+    Ok(found)
 }
 
-fn redact_sheet(sheet: &mut Node, strings: &[String], counts: &mut Counts) -> Result<()> {
-    let form = form_layout(sheet, strings)?;
-    let mut row_label = None;
-    let mut headers = HashMap::new();
-    for cell in sheet.many(Excel, "c") {
-        let col = cell_address(cell)?.0.to_owned();
-        let v = value(cell, strings)?;
-        let header = if form {
-            if col == "A" {
-                row_label = matches::label(&v);
-                None
-            } else {
-                row_label.take()
-            }
+fn number(column: &str) -> u32 {
+    column
+        .bytes()
+        .fold(0, |n, b| n * 26 + u32::from(b - b'A') + 1)
+}
+
+/// What the labels of a sheet tell of its cells, in the order they come.
+fn labels(sheet: &Node, strings: &[String]) -> Result<Vec<Option<Told>>> {
+    let merges = merges(sheet)?;
+    let mut cells = vec![];
+    let mut merged = vec![];
+    for cell in sheet.all(Excel, "c") {
+        let (column, row) = cell_address(cell)?;
+        let column = number(column);
+        let text = if formula(cell).is_some() {
+            "=".into()
         } else {
-            headers.get(&col).copied()
+            value(cell, strings)?
+        };
+        let (bottom, end) = merges
+            .get(&(row, column))
+            .copied()
+            .unwrap_or((row, column + 1));
+        if bottom > row && matches::label(&text).is_some() {
+            // It stands beside each of its rows.
+            merged.extend((row + 1..=bottom.min(row + 1000)).map(|row| matches::Cell {
+                row,
+                columns: column..end,
+                text: text.clone(),
+            }));
         }
-        .filter(|k| counts.contains_key(k));
+        cells.push(matches::Cell {
+            row,
+            columns: column..end,
+            text,
+        });
+    }
+    let own = cells.len();
+    cells.append(&mut merged);
+    let mut told = matches::told(&cells, true)?;
+    told.truncate(own);
+    Ok(told)
+}
+
+fn redact_sheet(
+    sheet: &mut Node,
+    strings: &[String],
+    sought: &mut Sought,
+    labeled: bool,
+) -> Result<()> {
+    let mut told = if labeled {
+        labels(sheet, strings)?
+    } else {
+        vec![]
+    }
+    .into_iter();
+    for cell in sheet.many(Excel, "c") {
+        let numeric = matches!(cell.attr("t"), None | Some("n" | "b" | "e"));
+        let mut v = value(cell, strings)?;
+        // A long number may be written with an exponent.
+        if numeric
+            && v.contains(['E', 'e'])
+            && let Ok(n) = v.parse::<f64>()
+            && n.fract() == 0.
+            && n.abs() < 1e15
+        {
+            v = format!("{n:.0}");
+        }
+        let told = told.next().flatten().filter(|t| {
+            let (Told::Beside(field) | Told::Below(field)) = t;
+            sought.counts.contains_key(field)
+        });
         if let Some(f) = formula(cell) {
-            require(header.is_none() && counts.keys().all(|k| k.find(&f.text, false).is_empty()))?;
-            if cell.attr("t") == Some("str") || counts.keys().any(|k| !k.find(&v, false).is_empty())
-            {
+            require(
+                !matches!(told, Some(Told::Below(_))) && sought.unseen(&f.text, true).is_empty(),
+            )?;
+            if cell.attr("t") == Some("str") || !sought.unseen(&v, true).is_empty() {
                 cell.children.retain(|c| !c.is(Excel, "v"));
             }
-        } else if !form && let Some(label) = matches::label(&v) {
-            headers.insert(col, label);
-        } else if !v.is_empty() {
-            if let Some(field) = header {
+            continue;
+        }
+        if v.is_empty() {
+            continue;
+        }
+        let label = match told {
+            Some(Told::Below(field)) => {
+                sought.cleared(field, &v);
                 clear(cell);
-                *counts.get_mut(&field).ok_or("field")? += 1;
-            } else {
-                let mut copy = cell.child("t");
-                copy.text = v;
-                if mask(vec![&mut copy], counts, None)? {
-                    inline(cell, &copy.text);
-                }
+                continue;
             }
+            Some(Told::Beside(field)) if numeric || field.beside_label(&v).0 => {
+                sought.cleared(field, &v);
+                clear(cell);
+                continue;
+            }
+            Some(Told::Beside(field)) => Some(field),
+            None => None,
+        };
+        // The digits behind a point are no phone number.
+        if numeric && !v.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let mut copy = cell.child("t");
+        copy.text = v;
+        if mask(runs(vec![&mut copy]), sought, label)? {
+            inline(cell, &copy.text);
         }
     }
     for tag in [
@@ -280,22 +322,34 @@ fn redact_sheet(sheet: &mut Node, strings: &[String], counts: &mut Counts) -> Re
         "firstFooter",
     ] {
         for node in sheet.many(Excel, tag) {
-            mask(vec![node], counts, None)?;
+            // The codes for its place and font are no part of the words after them.
+            let mut text = String::new();
+            let mut from = 0;
+            let ends = CODES.find_iter(&node.text).map(|m| (m.start(), m.end()));
+            for (start, end) in ends.chain([(node.text.len(), node.text.len())]) {
+                let mut words = node.child("t");
+                words.text = node.text[from..start].to_owned();
+                mask(runs(vec![&mut words]), sought, None)?;
+                text.push_str(&words.text);
+                text.push_str(&node.text[start..end]);
+                from = end;
+            }
+            node.text = text;
         }
     }
     Ok(())
 }
 
-pub(super) fn redact(parts: &mut Parts, counts: &mut Counts) -> Result<usize> {
+pub(super) fn redact(parts: &mut Parts, sought: &mut Sought, labels: bool) -> Result<usize> {
     let strings = shared(parts)?;
     let mut units = 0;
     for (path, root) in &mut *parts {
         if path.starts_with(SHEETS) {
-            redact_sheet(root, &strings, counts)?;
+            redact_sheet(root, &strings, sought, labels)?;
             units += 1;
         } else if path.starts_with("xl/comments") {
             for c in root.many(Excel, "comment") {
-                mask(c.many(Excel, "t"), counts, None)?;
+                mask(runs(c.many(Excel, "t")), sought, None)?;
             }
             for author in root.many(Excel, "author") {
                 author.text = "Reviewer".into();
@@ -412,11 +466,40 @@ fn apply(sheet: &mut Node, addr: &str, change: &Change) -> Result<()> {
     Ok(())
 }
 
+/// Take what a cell said out of filters, lists of choices and the like, unless another cell says it.
+fn hide(parts: &mut Parts, strings: &[String], old: &str) -> Result<()> {
+    if old.chars().count() < 3 || NUMERIC.is_match(old) {
+        return Ok(());
+    }
+    for (_, sheet) in parts.iter().filter(|(p, _)| p.starts_with(SHEETS)) {
+        for cell in sheet.all(Excel, "c") {
+            if value(cell, strings)?.contains(old) {
+                return Ok(());
+            }
+        }
+    }
+    prune(parts)?;
+    conceal(parts, "xlsx", &Phrase(old)).map(drop)
+}
+
 pub(super) fn edit(parts: &mut Parts, changes: &[Change]) -> Result<()> {
     for change in changes {
         let (sheet, addr) = change.target.rsplit_once('!').ok_or("address")?;
         let path = select(parts, sheet)?;
-        apply(parts.get_mut(&path).ok_or("sheet")?, addr, change)?;
+        let strings = shared(parts)?;
+        let sheet = parts.get_mut(&path).ok_or("sheet")?;
+        let cell = sheet
+            .all(Excel, "c")
+            .into_iter()
+            .find(|n| n.attr("r") == Some(addr));
+        let old = cell
+            .map(|cell| value(cell, &strings))
+            .transpose()?
+            .unwrap_or_default();
+        apply(sheet, addr, change)?;
+        if change.action == Action::Redact {
+            hide(parts, &strings, &old)?;
+        }
     }
     prune(parts)?;
     for (name, sheet) in parts {

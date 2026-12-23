@@ -594,11 +594,14 @@ text field by name, a two-column Word row by label, or an Excel cell by
 `Sheet1!B2`. Clear keeps the field empty. Remove deletes the widget, row or
 cell. Adding a PDF control takes a position in points from the bottom left.
 For simple PDF text or Word paragraphs, supply one exact phrase to replace.
-Use redact for a visible `[REDACTED]` marker.
+Use redact for a visible `[REDACTED]` marker. The phrase is then taken out of
+the rest of the file too, such as notes, outlines and lists of choices. A PDF
+that shows it a second time, or holds another file, is refused.
 
 `redact_docx`, `redact_xlsx` and `redact_pdf` find common phone numbers, emails,
-labelled dates of birth and record numbers. Word and Excel leave whole
-values blank. The PDF tool needs Linux with Poppler, bubblewrap and prlimit.
+and dates of birth and record numbers that stand beside or below their label.
+Such a labelled value is then taken out wherever else it stands. Word and Excel
+leave whole values blank. The PDF tool needs Linux with Poppler, bubblewrap and prlimit.
 It rebuilds up to ten text pages without embedded images as marked page
 images. Selectable text, links, forms and source metadata are lost.
 
