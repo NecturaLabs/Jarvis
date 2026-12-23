@@ -172,7 +172,7 @@ def _reason(exc: Exception) -> str:
         return f"Reddit archive is busy. Try again in {cause.seconds} seconds."
     if isinstance(cause, RedditUnavailableError):
         return _FAILURE["reddit"]
-    if str(exc) == "the Reddit archive does not have that thread yet":
+    if str(exc) == contract.WEB["said"]["answers"]["no_thread"]:
         return _FAILURE["reddit_thread"]
     if isinstance(cause, SearchUnavailableError):
         return _FAILURE["search"]

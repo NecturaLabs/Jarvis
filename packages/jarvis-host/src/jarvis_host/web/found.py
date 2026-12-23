@@ -54,16 +54,10 @@ def _challenge(page: Page | View) -> bool:
     """Require both an interstitial title and its verification instructions."""
     title = " ".join(page.title.casefold().split()).rstrip(".…")
     text = " ".join(page.text.casefold().split())
-    if title == "client challenge":
-        return "couldn't load" in text and "disable any ad blockers" in text
-    if title in {"just a moment", "security verification", "verify you are human"}:
-        return (
-            "verifying you are human" in text or "enable javascript and cookies to continue" in text
-        )
-    return (
-        title == "attention required! | cloudflare"
-        and "you have been blocked" in text
-        and "cloudflare ray id" in text
+    return any(
+        title in screen["titles"]
+        and all(any(words in text for words in either) for either in screen["says"])
+        for screen in contract.WEB["verification_screens"]
     )
 
 

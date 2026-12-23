@@ -123,17 +123,14 @@ fn is_challenge(page: &Page) -> bool {
     let line = |text: &str| one_line(&folded(text));
     let title = line(&page.title);
     let title = title.trim_end_matches(['.', '…']);
-    let has = |words: &str| line(&page.text).contains(words);
-    match title {
-        "client challenge" => has("couldn't load") && has("disable any ad blockers"),
-        "just a moment" | "security verification" | "verify you are human" => {
-            has("verifying you are human") || has("enable javascript and cookies to continue")
-        }
-        "attention required! | cloudflare" => {
-            has("you have been blocked") && has("cloudflare ray id")
-        }
-        _ => false,
-    }
+    let mut screens = FACTS.verification_screens.iter();
+    screens
+        .find(|screen| screen.titles.iter().any(|one| one == title))
+        .is_some_and(|screen| {
+            let text = line(&page.text);
+            let said = |either: &Vec<String>| either.iter().any(|words| text.contains(&**words));
+            screen.says.iter().all(said)
+        })
 }
 
 /// Asked before a read follows a redirect: whether the site refused earlier, and whether the read may

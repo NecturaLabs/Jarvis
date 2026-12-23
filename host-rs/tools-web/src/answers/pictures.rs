@@ -218,7 +218,7 @@ impl Work {
                 ..Failure::own(say("answers", "none_seen", &[("why", &why.join("; "))]))
             });
         }
-        let mut text = "Pictures, in the order they follow:".to_owned();
+        let mut text = plain("answers", "pictures").to_owned();
         for (number, (picture, look)) in (1..).zip(pictures.iter().zip(seen)) {
             let blank = if picture.title.is_empty() { "" } else { " " };
             let said = match look {

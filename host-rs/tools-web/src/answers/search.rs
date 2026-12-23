@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use jarvis_contracts::Json;
 use jarvis_program::{pyjson::quoted, request};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -16,6 +17,16 @@ use crate::{
     search::{self, Hit},
     text::{cut_inert, start, strip},
 };
+
+/// The most results a search reads with it.
+const MOST_READ: i32 = Json::new(include_str!("../../../../contracts/operations/web.json"))
+    .at("operations")
+    .at("web_search")
+    .at("parameters")
+    .at("properties")
+    .at("read")
+    .at("maximum")
+    .code();
 
 #[derive(Deserialize)]
 pub(super) struct Searches {
@@ -53,8 +64,9 @@ impl Work {
     pub(super) async fn web_search(&self, asked: Searches) -> Result<Said, Failure> {
         let Searches { query, count, read } = asked;
         let set = &self.set;
-        let most = i64::try_from(FACTS.answers.most_read).unwrap_or(0);
-        let reading = read.unwrap_or(set.read_first).clamp(0, most);
+        let reading = read
+            .unwrap_or(set.read_first)
+            .clamp(0, i64::from(MOST_READ));
         let reading = usize::try_from(reading).unwrap_or(0);
         self.may_send(&query).await?;
         let count = count.unwrap_or(set.results);

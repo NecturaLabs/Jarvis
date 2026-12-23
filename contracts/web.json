@@ -43,7 +43,6 @@
     "page_kept_s": 1800.0,
     "ahead_wait_s": 20.0,
     "read_wait_s": 2.5,
-    "most_read": 3,
     "least_room": 400,
     "offered": 3,
     "snippet": 200,
@@ -59,6 +58,11 @@
     "page_bytes": 2000000,
     "zone_times": 6
   },
+  "verification_screens": [
+    {"titles": ["client challenge"], "says": [["couldn't load"], ["disable any ad blockers"]]},
+    {"titles": ["just a moment", "security verification", "verify you are human"], "says": [["verifying you are human", "enable javascript and cookies to continue"]]},
+    {"titles": ["attention required! | cloudflare"], "says": [["you have been blocked"], ["cloudflare ray id"]]}
+  ],
   "outgoing": {
     "phone_digits": {"least": 9, "most": 16},
     "local_names": ["local", "lan", "internal", "home.arpa"],
@@ -355,6 +359,7 @@
       "no_page_pictures": "that page shows no pictures Jarvis can see",
       "ids_or_address": "give image_ids, or one address (url or result), not both.",
       "unknown_picture": "an image_id is not one listed in this conversation; use the ids as listed",
+      "pictures": "Pictures, in the order they follow:",
       "none_seen": "no picture could be seen: {why}",
       "too_big": "that picture is too big to show",
       "only_chat": "pictures can only be shown in the chat window",

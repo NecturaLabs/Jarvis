@@ -21,6 +21,7 @@ pub struct Facts {
     pub forecast: Forecast,
     pub countries: Countries,
     pub regions: Regions,
+    pub verification_screens: Vec<Screen>,
     said: HashMap<String, HashMap<String, String>>,
 }
 
@@ -124,6 +125,14 @@ pub struct Region {
     pub zone: String,
 }
 
+/// What a site shows in the place of a page until it is sure of its visitor.
+#[derive(Deserialize)]
+pub struct Screen {
+    pub titles: Vec<String>,
+    /// Its words: one of each of these.
+    pub says: Vec<Vec<String>>,
+}
+
 /// How much of what was found is told and remembered.
 #[derive(Deserialize)]
 pub struct Answers {
@@ -134,7 +143,6 @@ pub struct Answers {
     /// How long a read waits for the same page that is being read ahead, and a search for its first.
     pub ahead_wait_s: f64,
     pub read_wait_s: f64,
-    pub most_read: usize,
     /// The fewest characters of each page that a search gives which reads some.
     pub least_room: usize,
     /// Results that are offered in the place of a page that cannot be read.
