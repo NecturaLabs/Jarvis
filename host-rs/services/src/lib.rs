@@ -4,20 +4,41 @@
 //! The lines of each unit and the words of each refusal are in `contracts/services.json`, for both.
 //! The cases in `contracts/cases/services.json` hold both to the same bytes.
 
+mod apply;
+pub mod builds;
+mod checkout;
 mod contract;
 mod engine;
+mod environment;
 pub mod files;
+pub mod keys;
 pub mod lifecycle;
 pub mod loading;
 pub mod memory;
 pub mod mode;
+mod newer;
 mod place;
 mod profile;
 mod python;
+mod ran;
+pub mod record;
 mod runconfig;
+pub mod runner;
+pub mod saving;
+pub mod setup;
+mod signals;
+mod statefile;
+pub mod steps;
 mod strata;
+pub mod strataupdate;
 pub mod systemd;
+pub mod terminal;
+mod timer;
+pub mod uninstall;
 pub mod units;
+pub mod update;
+pub mod ways;
+pub mod workspace;
 
 use std::fmt;
 
@@ -39,3 +60,26 @@ impl fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// Why a unit or the profile was not written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotWritten {
+    /// It would not be right.
+    Refused(Refused),
+    /// The file cannot be written.
+    File(Refused),
+}
+
+impl From<Refused> for NotWritten {
+    fn from(why: Refused) -> Self {
+        Self::Refused(why)
+    }
+}
+
+impl From<NotWritten> for Refused {
+    fn from(why: NotWritten) -> Self {
+        match why {
+            NotWritten::Refused(why) | NotWritten::File(why) => why,
+        }
+    }
+}

@@ -57,6 +57,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
   (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
   answers only the user's own request and gives up after 20 seconds.
+- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
+  `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -273,6 +275,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
+  `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
+  numbers, and a sum that cannot be worked out says why in the same words.
+- Sums are read in more of the ways people and programs write them: `202 - 1e-05`, `10 !`, `1_000%`. One with a comma
+  for its thousands, as in `1,234 * 2`, says so and is written again.
 - When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
   is due meanwhile is said or done once they are free.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
@@ -1391,6 +1398,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
+- A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
+  an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.
 - Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
   second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
   change. A folder that is deleted whole takes nothing with it that was moved out of it meanwhile, and is deleted to
@@ -1431,6 +1441,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A model server or a voice service that ran before an update and does not come back is tried again. When it still
   does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
   model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- A model server that you stop while `jarvisctl update --apply` runs stays off. One that failed is started again.
+- `jarvisctl update --apply` names the model server or the voice service that it could not bring back also when another
+  Jarvis command holds it up.
 - An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
   does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
   updates on, the job you have is renewed by the first update after this one.
@@ -1471,9 +1484,29 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
+- `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
+  without a newer version. Such a program was taken for whole as long as it could still start.
+- `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,
+  so other old versions stayed.
+- `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a
+  linked folder. They took it for somebody else's.
+- `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
+  written and meant another folder wherever Jarvis ran.
+- `jarvisctl update --apply` said that Strata was not updated when it was, and only its old versions could not be
+  removed. It now says both.
+- An update that is undone gives the model server's profile back with the rights it had, for you alone.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
+- A service of your own that has the name of one of Jarvis's, such as `jarvis.service`, stays as it is. `jarvisctl setup`
+  and `jarvisctl update --auto` name its file and change nothing until you move it away, and `jarvisctl uninstall`
+  without an install record leaves it alone.
+- `jarvisctl setup`, stopped while it asks for the key of another computer's model server, leaves a terminal that shows
+  what you type. After a signal such as a closed session, or Ctrl+Z, the terminal hid it for good.
+- `jarvisctl setup` and `restart` give up after two minutes, and say so, when another Jarvis command changes the mode and
+  does not finish. They waited without an end.
+- `jarvisctl setup` refuses a Strata run config with values only Python reads (`NaN`, half a letter, very deep lists),
+  and says what is wrong in a sentence when its own files cannot be written. It stopped with a Python traceback.
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.

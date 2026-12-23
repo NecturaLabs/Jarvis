@@ -67,6 +67,8 @@ MEMORY: Final[dict[str, Any]] = _read("memory")
 MEMORY_TOOLS: Final[dict[str, Any]] = _read("memory_tools")
 # What a search of earlier sessions reads at most and says, the same in Python and in Rust.
 SESSION_SEARCH: Final[dict[str, Any]] = _read("session_search")
+# How large a sum may be, and why one is not worked out.
+CALCULATOR: Final[dict[str, dict[str, Any]]] = _read("calculator")
 # How the audit log is written, by Python and by the terminal client.
 AUDIT: Final[dict[str, Any]] = _read("audit")
 # The numbers that name what went wrong, for programs that read them.
@@ -101,5 +103,7 @@ SERVICES: Final[dict[str, Any]] = _read("services")
 SHELL: Final[dict[str, Any]] = _read("shell")
 # The sandbox of `run_command` and what is said of it, the same in Python and in Rust.
 CODING: Final[dict[str, Any]] = _read("coding")
+# What an update brings and says, the same in Python and in Rust.
+UPDATES: Final[dict[str, Any]] = _read("updates")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

@@ -126,7 +126,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/coding.rs`, `sandbox.rs`, `limits.rs` | A command in a project folder, what its sandbox shows, and what every command may use |
 | `tools-pc/src/background.rs` | Commands that go on in the background, and how each ends |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
-| `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
+| `tools-pc/src/workspace.rs`, `found.rs` | Why the workspace cannot be written in, and what a result holds |
 | `schedule/src/tools.rs` | Setting, listing and cancelling reminders and scheduled requests, and what the voice service asks of them |
 | `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once, and begins once (ADR 0011) |
 | `schedule/src/memory.rs` | What the voice service knows of the jobs besides the file. Python keeps it and sends it with each call, so either side can go on from the other, and a program that is started again beside the voice service takes no job for one that was left |
@@ -136,12 +136,14 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `reports/src/page.rs`, `style.css`, `script.js`, `icons.rs` | The page around the sections. The servers allow the script by its hash. |
 | `reports/src/markdown.rs`, `code.rs`, `chart.rs`, `html.rs` | A section's Markdown, code in colour, charts, and text that cannot become markup |
 | `reports/examples/page.rs` | Writes the page of a JSON file, for looking at a change of the design |
+| `cli-rs/local/src/calc.rs`, `fraction.rs` | The calculator, one for the terminal client, the engine and `calculate` here |
 | `system/src/scope.rs` | A program in a systemd scope: when it may start, its time, its output and its end |
 | `system/src/listen.rs` | Where the programs of a scope listen |
 | `system/src/until.rs` | Until when a call may still change something |
 | `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
 | `system/src/alone.rs` | One change in a folder at a time, by a lock that the programs in Python take too |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
+| `system/src/workspace.rs` | Whether Jarvis's folder among the user's files is safe to write in |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. A line that the program cannot read is answered under its call's number
@@ -202,7 +204,11 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 A library for `jarvisctl`, which does not use it yet: Python's `services.py` still writes these files. Both write from
 `contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
-of `systemctl`.
+of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
+leave behind. Those in `builds.json` do so for the programs an update brings, those in `strata-updates.json` for
+Strata's updates, and those in `own-updates.json` for an update of Jarvis itself: Git runs for real there, on a made-up
+checkout. These also hold the daily timer, Strata's step of an update and the lines of `jarvisctl doctor` about
+updates. `stopped-updates.json` has the updates that a signal ends. The words of all of them are in `contracts/updates.json`.
 
 | File | Holds |
 |---|---|
@@ -212,10 +218,26 @@ of `systemctl`.
 | `services/src/engine.rs` | What is installed of Strata: paths moved to the version in use, the picture reader |
 | `services/src/strata.rs`, `place.rs` | `[strata]` in both modes, and where Jarvis's files are |
 | `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
+| `services/src/setup.rs` | `setup` in its three roles: all of Jarvis here, only the model server, or a client of one |
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
 | `services/src/files.rs` | Files written whole, and private ones |
+| `services/src/saving.rs` | Saves settings under the lock Python takes, too |
+| `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
+| `services/src/workspace.rs` | Makes Jarvis's folder among the user's files, or says why it cannot be used |
+| `services/src/uninstall.rs` | What an uninstall stops, removes and keeps |
+| `services/src/environment.rs` | Whether everything in the Python environment came with Jarvis, and its removal |
+| `services/src/record.rs` | The record of what an install made, for `uninstall` |
+| `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
+| `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
+| `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |
+| `services/src/newer.rs`, `timer.rs` | A newer Strata, installed only while its server runs, and the timer of the daily update |
+| `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
+| `services/src/ran.rs` | Which services ran before an update, and which it still has to bring back |
+| `services/src/steps.rs`, `ways.rs`, `runner.rs` | The steps of an update, one program each, and how a program is run and ended |
+| `services/src/signals.rs` | Which signals stay ignored, as after `nohup` |
+| `services/src/statefile.rs` | A private file with a version |
 | `services/src/python.rs` | Numbers and errors as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
 
@@ -248,11 +270,13 @@ uv run pytest -p rust_memory_plugin tests/test_longterm_ops.py
 uv run pytest tests/test_memory_program.py tests/test_memory_tools_program.py
 uv run pytest -p rust_sessions_plugin tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
 uv run pytest tests/test_session_search_program.py
+uv run pytest -p rust_calc_plugin tests/test_calc.py
+uv run pytest tests/test_rustcalc.py
 uv run python tools/engine_tests.py
 ~~~
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the media tools, the file tools, the shell command, the memory tools and the search of earlier sessions with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+the media tools, the file tools, the shell command, the memory tools, the search of earlier sessions and the calculator with `jarvis-tools` doing the work. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
 request. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,

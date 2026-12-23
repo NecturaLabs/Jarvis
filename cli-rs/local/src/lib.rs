@@ -11,6 +11,7 @@ mod encoding;
 mod files;
 mod find;
 mod folders;
+mod fraction;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
@@ -24,7 +25,7 @@ mod storage;
 mod trust;
 
 pub use args::TOOLS;
-pub use calc::Sources as Numbers;
+pub use calc::{Sources as Numbers, work_out};
 pub use folders::Folders;
 pub use jarvis_secrets::{credential_input, is_secret_field};
 pub use notes::{note_block, outside_note};

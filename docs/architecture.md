@@ -184,7 +184,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py`, `rustschedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | `about_jarvis`: how Jarvis is set up. | Take a path from the model; change config. |
-| `calc.py` | `calculate`: exact arithmetic. | Run the text; compute without a bound. |
+| `calc.py`, `rustcalc.py` | `calculate`: exact arithmetic. | Run the text; compute unbounded. |
 | `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
 | `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |

@@ -73,6 +73,8 @@ on:
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
+      - "contracts/cases/setup.json"
+      - "contracts/cases/uninstall.json"
       - "contracts/cases/systemctl.sh"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -387,6 +389,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_sessions_plugin -m "not local" \
             tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
           uv run --no-sync pytest -q tests/test_session_search_program.py
+
+      - name: The calculator's tests, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_calc_plugin tests/test_calc.py
+          uv run --no-sync pytest -q tests/test_rustcalc.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

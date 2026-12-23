@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeMap,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use serde_json::Value;
@@ -19,6 +19,11 @@ pub struct List(&'static str);
 pub const HOST: List = List("contracts/programs.json");
 
 impl List {
+    /// The file, seen from the checkout.
+    pub fn name(&self) -> &'static str {
+        self.0
+    }
+
     /// The names under `key` in this file of `checkout`.
     fn names(&self, checkout: &Path, key: &str) -> io::Result<Vec<String>> {
         let said: Value = serde_json::from_slice(&fs::read(checkout.join(self.0))?)?;
@@ -27,6 +32,11 @@ impl List {
             names.collect()
         });
         names.ok_or_else(|| io::Error::other(format!("{} has no names at {key}", self.0)))
+    }
+
+    /// The names become paths, and an update reads the list before it is the checkout's.
+    fn leads_out(&self) -> io::Error {
+        io::Error::other(format!("{} leads out of the checkout", self.0))
     }
 }
 
@@ -41,7 +51,15 @@ impl Sources {
     fn find(checkout: &Path, list: &List) -> io::Result<Self> {
         let left_out = list.names(checkout, "left_out")?;
         let mut found = Self::default();
-        for source in list.names(checkout, "sources")? {
+        let sources = list.names(checkout, "sources")?;
+        let below = |part| matches!(part, Component::Normal(_) | Component::CurDir);
+        if !sources
+            .iter()
+            .all(|name| Path::new(name).components().all(below))
+        {
+            return Err(list.leads_out());
+        }
+        for source in sources {
             found.add(checkout.join(&source), source, &left_out)?;
         }
         Ok(found)
@@ -75,6 +93,16 @@ impl Sources {
         let bytes = digest.finalize();
         Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
     }
+}
+
+/// The names of the programs that `checkout` builds.
+pub fn programs(checkout: &Path, list: &List) -> io::Result<Vec<String>> {
+    let names = list.names(checkout, "programs")?;
+    let plain = |name: &String| Path::new(name).file_name() == Some(name.as_ref());
+    if !names.iter().all(plain) {
+        return Err(list.leads_out());
+    }
+    Ok(names)
 }
 
 /// The digest of the sources that `list` names, seen from `checkout`.
@@ -117,5 +145,30 @@ mod tests {
         let found = digest(&checkout, &HOST);
         fs::remove_dir_all(&checkout).unwrap();
         assert_eq!(found.unwrap(), case["digest"].as_str().unwrap());
+    }
+
+    #[test]
+    fn a_list_that_leads_out_of_the_checkout_is_not_read() {
+        let checkout = tempfile::tempdir().unwrap();
+        fs::create_dir(checkout.path().join("contracts")).unwrap();
+        fs::create_dir(checkout.path().join("web")).unwrap();
+        let read = |program: &str, source: &str| {
+            let list = serde_json::json!({"programs": ["jarvis-web", program],
+                "sources": ["web", source], "left_out": []});
+            fs::write(checkout.path().join(HOST.0), list.to_string()).unwrap();
+            let named = programs(checkout.path(), &HOST);
+            (named.is_ok(), digest(checkout.path(), &HOST).is_ok())
+        };
+        assert_eq!(
+            read("jarvis-tools", "contracts/programs.json"),
+            (true, true)
+        );
+        for outside in ["../jarvis-web", "/bin/sh", ".."] {
+            assert_eq!(read(outside, "web"), (false, true), "{outside}");
+            assert_eq!(read("jarvis-tools", outside), (true, false), "{outside}");
+        }
+        for program in ["", ".", "web/", "a/b"] {
+            assert_eq!(read(program, "web"), (false, true), "{program}");
+        }
     }
 }

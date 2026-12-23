@@ -4,6 +4,7 @@ use std::{
     fs::{self, Permissions},
     os::unix::fs::{PermissionsExt as _, symlink},
     path::Path,
+    time::Duration,
 };
 
 use jarvis_services::Place;
@@ -50,7 +51,8 @@ pub fn lay_out(home: &str, case: &Value, runs: &Value) {
     for (link, target) in case["links"].as_object().into_iter().flatten() {
         let link = Path::new(home).join(link);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
-        symlink(target.as_str().unwrap(), link).unwrap();
+        let target = target.as_str().unwrap().replace("{home}", home);
+        symlink(target, link).unwrap();
     }
 }
 
@@ -70,5 +72,7 @@ pub fn place(home: &str, sandbox: bool, case: &Value) -> Place {
     let mut place = Place::new(&folders, sandbox, Path::new(&python)).unwrap();
     place.search = format!("{home}/bin").into();
     place.processors = PROCESSORS;
+    place.mode_wait = Duration::from_millis(50);
+    place.save_wait = Duration::from_millis(50);
     place
 }

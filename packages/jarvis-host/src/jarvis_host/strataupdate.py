@@ -15,9 +15,9 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.audit import last_event
 from jarvis.secretfile import write_private_json
 from jarvis.statefile import StateFile
@@ -28,17 +28,22 @@ if TYPE_CHECKING:
 
     from jarvis.config import Config
 
-CHECK_S = 30  # reads the feed only
-UPDATE_S = 1800  # downloads the packages and test-starts the model
-REMOVE_S = 120
+_FACTS: Final[dict[str, Any]] = contract.UPDATES["strata"]
+CHECK_S: Final[float] = _FACTS["check_s"]  # reads the feed only
+UPDATE_S: Final[float] = _FACTS["update_s"]  # downloads the packages and test-starts the model
+REMOVE_S: Final[float] = _FACTS["remove_s"]
 UNPROVEN_VERSION = 1  # strata-unproven.json: {"version", "engines"}
 # A test start that loaded the model and answered: Strata's own proof that the new engine works.
 # Without it (no model fitted in memory, say) Strata keeps the previous engine to fall back to.
 _PROVEN = "full"
-_MODELS = frozenset(
-    {".bin", ".ckpt", ".ggml", ".gguf", ".onnx", ".pt", ".pth", ".safetensors", ".tflite"}
-)
+_MODELS: Final = frozenset(f".{ending}" for ending in _FACTS["models"])
 _SILENT = {"PIPEWIRE_REMOTE": "/nonexistent", "PULSE_SERVER": "unix:/nonexistent"}
+
+
+def _said(name: str, **about: object) -> str:
+    """Return the sentence `name` of the contract about these things."""
+    words: str = contract.UPDATES["said"][name]
+    return words.format(**about)
 
 
 class StrataUpdateError(Exception):
@@ -95,7 +100,7 @@ class Versions:
         """Each part as `engine 0.1.66 → 0.1.69` when behind, else `engine 0.1.69`."""
 
         def part(name: str, have: str, offered: str) -> str:
-            have = have or "not installed"
+            have = have or _said("not_installed")
             return f"{name} {have} → {offered}" if offered else f"{name} {have}"
 
         return ", ".join(
@@ -139,13 +144,13 @@ def _answer(code: int, out: str, err: str, what: str) -> dict[str, object]:
     except ValueError:
         loaded = None
     if not isinstance(loaded, dict):
-        last = (err.strip().splitlines() or [f"exit {code}"])[-1]
-        msg = f"strata {what} gave no answer ({last})"
+        last = (err.strip().splitlines() or [_said("exit", code=code)])[-1]
+        msg = _said("strata_silent", what=what, why=last)
         raise StrataUpdateError(msg)
     data = cast("dict[str, object]", loaded)
     if code or data.get("ok") is False:
-        reason = data.get("error") or data.get("message") or f"exit {code}"
-        msg = f"strata {what} failed: {reason}"
+        why = data.get("error") or data.get("message") or _said("exit", code=code)
+        msg = _said("strata_failed", what=what, why=why)
         raise StrataUpdateError(msg)
     return data
 
@@ -179,8 +184,8 @@ def check(cfg: Config, launch: Launch) -> Versions:
 
 
 _WAITED: Final = {  # by the audited result of the last update
-    "waiting": "; the last update waited for free memory, so close a game first",
-    "server off": "; the last update waited because the model server was off, so start it first",
+    "waiting": "strata_waited",
+    "server off": "strata_server_off",
 }
 
 
@@ -194,17 +199,13 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     try:
         versions = check(cfg, launch)
     except (StrataUpdateError, OSError) as exc:
-        return [f"note Strata update check failed: {exc}"]
+        return [_said("strata_unread", why=exc)]
     if versions.behind:
         last = last_event(paths.audit_file(), "strata-update") or {}
-        why = _WAITED.get(str(last.get("result")), "")
-        return [
-            (
-                f"warning: Strata is out of date ({versions.describe()}){why}; "
-                "jarvisctl update --apply updates it and removes the old versions"
-            )
-        ]
-    return [f"note Strata: up to date ({versions.describe()})"]
+        waited = _WAITED.get(str(last.get("result")))
+        why = _said(waited) if waited else ""
+        return [_said("strata_behind", versions=versions.describe(), waited=why)]
+    return [_said("strata_current", versions=versions.describe())]
 
 
 def _test_data(profile: Path) -> dict[str, object] | None:
@@ -294,11 +295,11 @@ def parse_update(data: dict[str, object]) -> Result:
             continue
         after = _text(_section(result, "installed_after").get("version"))
         if result.get("component") == "engine":
-            engine = after or "a new version"
+            engine = after or _said("new_version")
             if _section(result, "test_start").get("mode") != _PROVEN:
                 unproven.add(_text(_section(result, "installed_after").get("folder")))
         elif result.get("component") == "control":
-            control = after or _text(result.get("installed_after")) or "a new version"
+            control = after or _text(result.get("installed_after")) or _said("new_version")
     return Result(engine, control, frozenset(unproven - {""}))
 
 
@@ -384,10 +385,16 @@ def _old_controls(cfg: Config) -> list[Path]:
         folder
         for folder in sorted(root.iterdir(), key=lambda p: services.version_key(p.name))
         if folder.is_dir()
+        and not folder.is_symlink()  # somebody's own, which `rmtree` refuses
         and folder.name != active
         and folder.name[:1].isdigit()
         and not _in_use(folder)
     ]
+
+
+def _keeps(folder: Path, why: str) -> None:
+    what = f"{folder.parent.name} {folder.name}"
+    print(f"jarvis: {_said('kept', what=what, why=why)}", file=sys.stderr)
 
 
 def _needed(cfg: Config, folder: Path) -> bool:
@@ -397,11 +404,7 @@ def _needed(cfg: Config, folder: Path) -> bool:
     """
     stranded = services.stranded_files(cfg, folder)
     if stranded:
-        print(
-            f"jarvis: kept {folder.parent.name} {folder.name}: a Strata run config still names "
-            f"{stranded[0]}",
-            file=sys.stderr,
-        )
+        _keeps(folder, _said("still_named", path=stranded[0]))
     return bool(stranded)
 
 
@@ -417,7 +420,8 @@ def _model_in(folder: Path, current: Path | None) -> Path | None:
     """
     if not folder.is_dir():
         return None
-    for at, _folders, files in folder.walk(on_error=_raise):
+    for at, folders, files in folder.walk(on_error=_raise):
+        folders.sort()
         for name in sorted(files):
             place = (at / name).relative_to(folder)
             if place.suffix.lower() in _MODELS and not (current and (current / place).is_file()):
@@ -430,12 +434,12 @@ def _holds_model(folder: Path, current: Path | None = None) -> bool:
     try:
         model = _model_in(folder, current)
     except OSError as exc:
-        why = f"it cannot be read: {exc.strerror or exc}"
+        why = _said("not_read", why=exc.strerror or exc)
     else:
         if model is None:
             return False
-        why = f"it holds a model, {model}"
-    print(f"jarvis: kept {folder.parent.name} {folder.name}: {why}", file=sys.stderr)
+        why = _said("holds_model", path=model)
+    _keeps(folder, why)
     return True
 
 

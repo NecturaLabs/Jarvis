@@ -1,6 +1,7 @@
 //! The cases in `contracts/cases/lifecycle.json`, recorded from Python's `cli/lifecycle.py`: every
 //! call of `systemctl`, every line, the exit code and the files that are there afterwards.
 
+mod held;
 mod laid_out;
 
 use std::{
@@ -13,7 +14,7 @@ use std::{
 
 use jarvis_services::{
     Place, Strata,
-    lifecycle::{Lifecycle, Talk, Waiting},
+    lifecycle::{Lifecycle, Talk, Waiting, restart_running_voice},
     mode, units, write_strata_profile,
 };
 use rustix::{
@@ -34,16 +35,12 @@ struct Said {
 }
 
 impl Talk for Said {
-    fn say(&mut self, line: &str) {
-        self.say_of("jarvis", line);
+    fn line(&mut self, line: &str) {
+        self.out.push_str(&format!("{line}\n"));
     }
 
     fn warn(&mut self, line: &str) {
         self.err.push_str(&format!("jarvis: {line}\n"));
-    }
-
-    fn say_of(&mut self, who: &str, line: &str) {
-        self.out.push_str(&format!("{who}: {line}\n"));
     }
 }
 
@@ -118,6 +115,7 @@ fn answer(home: &str, case: &Value, runs: &Value) -> Value {
         audited.borrow_mut().push(Value::Object(line));
     };
     let mut lifecycle = Lifecycle::new(&place, &mut said, &audit);
+    let _held = held::by_others(home, case);
     let code = match case["command"].as_str().unwrap() {
         "start" => lifecycle.start(),
         "stop" => lifecycle.stop(),
@@ -216,4 +214,34 @@ fn a_start_on_a_terminal_waits_for_the_model() {
     let (said, asked) = waited(|_| false, false, true);
     let stopped = "jarvis: inactive, model server: active\n";
     assert_eq!((said.out.as_str(), asked), (stopped, 0));
+}
+
+#[test]
+fn a_changed_setting_restarts_a_running_voice_and_leaves_the_model_as_it_is() {
+    let cases = include_str!("../../../contracts/cases/voice-restarts.json");
+    let cases: Value = serde_json::from_str(cases).unwrap();
+    let cases = cases["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    for case in cases {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_str().unwrap();
+        laid_out::write(home, "bin/", &"".into());
+        for (unit, state) in case["units"].as_object().unwrap() {
+            let state = format!("{}\n", state.as_str().unwrap());
+            laid_out::write(home, &format!("units/{unit}"), &state.into());
+        }
+        if case["fails"] == true {
+            laid_out::write(home, "units/restart.fails", &"".into());
+        }
+        fs::copy(STAND_IN, format!("{home}/bin/systemctl")).unwrap();
+        let place = laid_out::place(home, false, &Value::Null);
+        let mut said = Said::default();
+        let restarted = restart_running_voice(&place, &mut said, case["at_once"] != true);
+        let calls = fs::read_to_string(format!("{home}/calls")).unwrap();
+        let calls: Vec<_> = calls.lines().map(|call| &call["--user ".len()..]).collect();
+        assert_eq!(serde_json::json!(calls), case["calls"], "{}", case["about"]);
+        assert_eq!(restarted, case["restarted"] == true, "{}", case["about"]);
+        let told = said.err.contains("still runs on the old settings");
+        assert_eq!(told, !restarted, "{}", case["about"]);
+    }
 }

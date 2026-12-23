@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import subprocess
 import threading
 from dataclasses import replace
+from operator import itemgetter
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -25,12 +28,13 @@ from jarvis_host import acp, app, services
 from jarvis_host.app import SetupError, no_action_operation
 from jarvis_host.cli import frontends, main
 from jarvis_host.cli import run as cli_run
-from jarvis_host.cli.units import KeptUnit, StrataUnits
+from jarvis_host.cli.units import KeptUnit, StrataUnits, restart_if_running
 from jarvis_host.strataguard import Keeper, UnitState
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+ROOT = Path(__file__).resolve().parent.parent
 VOICE, MODEL, SPEECH = services.JARVIS_UNIT, services.STRATA_UNIT, services.SPEECH_UNIT
 TRIED = "378055126592"  # when systemd last checked the unit's conditions
 
@@ -105,6 +109,29 @@ def test_a_changed_setting_restarts_as_before_while_the_model_runs(
     assert main(change) == 0
 
     assert _restarts(systemd) == [("restart", VOICE)]
+
+
+CASES = json.loads(
+    (ROOT / "contracts" / "cases" / "voice-restarts.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize("case", CASES["cases"], ids=itemgetter("about"))
+def test_a_restart_for_a_setting_asks_systemd_what_the_shared_cases_say(
+    monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]
+) -> None:
+    calls: list[str] = []
+
+    def run(args: list[str], **_how: object) -> subprocess.CompletedProcess[str]:
+        calls.append(" ".join(args[2:]))
+        failed = "restart" in args and case.get("fails", False)
+        out = case["units"].get(args[-1], "") if "is-active" in args else ""
+        return subprocess.CompletedProcess(args, int(failed), out, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert restart_if_running(no_block=case.get("at_once", False)) is case["restarted"]
+    assert calls == case["calls"]
 
 
 def test_a_changed_setting_starts_nothing_while_the_voice_service_is_off(systemd: _Systemd) -> None:

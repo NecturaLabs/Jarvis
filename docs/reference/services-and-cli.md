@@ -153,11 +153,11 @@ The output omits prompts, answers and tool arguments.
 
 **Owns.** Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
-**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), or change anything before the new version's Rust programs are ready.
+**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), write over a unit that Jarvis did not write, or change anything before the new version's Rust programs are ready.
 
 ### `programbuilds.py`
 
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
@@ -189,7 +189,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `modes.py`
 
-**Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), and `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits), and `Switcher`, which under a lock, and only while no request is in flight in any process, writes the model server's profile and unit for the mode, restarts the server when they changed, loads the model (a load time is kept only after the server reports the model loaded), goes back when the server does not return (restarting on the old files, loading the old model again when it was in memory, and keeping its note until the server answers), audits `mode_switched` and goes back to normal after `coding.back_after_s` unused.
+**Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), and `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits), `locked` (the mode's lock for a command that writes the model server's files; it is given up after `mode_lock_s` of `contracts/services.json`), and `Switcher`, which under a lock, and only while no request is in flight in any process, writes the model server's profile and unit for the mode, restarts the server when they changed, loads the model (a load time is kept only after the server reports the model loaded), goes back when the server does not return (restarting on the old files, loading the old model again when it was in memory, and keeping its note until the server answers), audits `mode_switched` and goes back to normal after `coding.back_after_s` unused.
 
 **Must not.** Run `systemctl` itself (the CLI hands it the unit), run two model servers, or decide what counts as programming work: the model does, with `switch_model`.
 
@@ -345,6 +345,12 @@ style and memory notes can change without shifting that boundary.
 **Owns.** `calculate`: works out an arithmetic expression exactly (fractions built from the digits as written, a few functions and constants; a sin, cos or tan within a few ulps of a whole number is that number, and `tan` at a right angle is undefined) from Python's syntax tree, with every step bounded. A sum whose numbers no one gave the model is refused once, with a note that shows no number and says to call again if the owner said them in words or showed them in a picture (#89): `prepare` reads the operands with the calculator's own parser (`operands`: `max(123,456)` is 123 and 456, `0xFF` is 255, `1e3` is 1000), and an operand with 3 or more significant digits once trailing zeros are dropped (365, 1024, 12345; not 100, 250, 3600 or 0.5) must be in a source (`numbersource.py`), else the sum is refused once per request and expression, however it is spelled. The same sum made again in a later message of the model runs, so numbers said in words still work; written twice in one message it is refused twice, and the agent does not count either as a repeat (`OperationNudgeError`; any other refused call keeps the one retry the repeat guard gives it). A request remembers 64 refusals and forgets none: a new sum after that runs unchecked, so a retry always can. A number is read as the calculator reads it (`.125`, `0.125` and `0,125` are the decimal alone, not also 125; `0xFF` is 255), a run of digits too long to keep is skipped, and a literal too long for Python to write out is keyed by its text. A `calculate` result is a source by its answer only (`Operation.answer_of`), never by the expression it repeats.
 
 **Must not.** Run the text, read a name it does not list, or work out a sum without a bound.
+
+### `rustcalc.py`
+
+**Owns.** `calculator`: `calculate` as `[tools] calculate` chooses. With `rust`, `jarvis-tools` works each sum out with the calculator of the terminal client and of the engine (`cli-rs/local/src/calc.rs`). The operation, the check of the numbers and the marks between thousands stay in `calc.py`, and so does the sum itself when no answer comes. `contracts/cases/sums.json` holds both calculators to the same answers.
+
+**Must not.** Work a sum out again that the program refused.
 
 ### `sysinfo.py`
 
