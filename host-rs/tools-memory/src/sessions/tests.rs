@@ -28,7 +28,8 @@ fn own() -> Value {
 
 fn asked(state: &Path, asked: &Value) -> Value {
     let asked = Asked::deserialize(asked).unwrap();
-    crate::answered(answer(&asked, &folders(state), &Stop::default()))
+    let until = Until::after(Duration::from_secs(LIMITS.seconds));
+    crate::answered(answer(&asked, &folders(state), &Stop::default(), until))
 }
 
 /// Puts what a case names into a state folder: a text, bytes, a folder or a link.
@@ -157,9 +158,38 @@ fn a_search_ends_when_nobody_waits_for_it() {
         call["args"] = args;
         let (asked, stop) = (Asked::deserialize(call).unwrap(), Stop::default());
         stop.set();
-        let failed = answer(&asked, &folders(state.path()), &stop).unwrap_err();
+        let until = Until::after(Duration::from_secs(60));
+        let failed = answer(&asked, &folders(state.path()), &stop, until).unwrap_err();
         assert_eq!(failed.kind, Kind::Stopped);
     }
+}
+
+#[test]
+fn a_search_ends_when_its_time_is_over() {
+    let state = one_session();
+    for args in [json!({"query": "heron"}), json!({"session": "0a1b2c"})] {
+        let mut call = own();
+        call["args"] = args;
+        let (asked, stop) = (Asked::deserialize(call).unwrap(), Stop::default());
+        let failed = answer(&asked, &folders(state.path()), &stop, Until::default()).unwrap_err();
+        assert_eq!(failed, Failed::new(say("too_slow", &[])));
+    }
+}
+
+/// With the time growing as the square of the lines, this would be over before it is done.
+#[test]
+fn lines_of_a_channel_without_a_request_take_no_longer_than_others() {
+    let state = one_session();
+    let request = json!({"type": "user", "message": 1, "channel": "voice"});
+    let other = json!({"type": "system", "channel": "chat"});
+    let lines = format!("{request}\n").repeat(100_000) + &format!("{other}\n").repeat(100_000);
+    let folder = state.path().join("jarvis-host/transcripts");
+    fs::write(folder.join("20260103-030405-0d1e2f.jsonl"), lines).unwrap();
+    let mut call = own();
+    call["args"] = json!({"session": "0d1e2f"});
+    let said = asked(state.path(), &call);
+    let text = said["done"]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with("Session [0d1e2f]"), "{said}");
 }
 
 #[test]

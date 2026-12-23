@@ -21,6 +21,8 @@ use super::words::LIMITS;
 const PLAIN: &str = "jsonl";
 /// Of a session that was quiet for long.
 const COLD: &str = "jsonl.zst";
+/// Bytes of text that a block of a compressed file has at most.
+const LARGEST_BLOCK: u64 = 128 * 1024;
 /// Letters of a session's tag: the last ones of its name.
 const TAG: usize = 6;
 
@@ -106,16 +108,26 @@ impl Kept {
         })
     }
 
-    /// The end of a transcript, at most `most` bytes of it. Nothing when it cannot be read.
-    pub fn end(&self, session: &Session, most: u64) -> End {
+    /// The end of a transcript, at most `most` bytes of it. Nothing when it cannot be read, or once
+    /// `is_over` says that no more is to be done.
+    pub fn end(&self, session: &Session, most: u64, is_over: &dyn Fn() -> bool) -> End {
         let name = format!("{}.{}", session.name, session.ending);
         let folder = self.folder.as_ref();
         let file = folder.and_then(|folder| open_regular_in(folder, OsStr::new(&name), false).ok());
         file.and_then(|file| {
             if session.ending == COLD {
-                let whole = thawed(&packed(file)?)?;
-                let start = whole.len().saturating_sub(usize::try_from(most).ok()?);
-                Some(End::new(whole, start))
+                let packed = packed(file)?;
+                let (whole, unpacked) = thawed(&packed, is_over);
+                let mut end = whole.map_or_else(End::default, |whole| {
+                    let most = usize::try_from(most).unwrap_or(usize::MAX);
+                    let start = whole.len().saturating_sub(most);
+                    End::new(whole, start)
+                });
+                if end.bytes.is_empty() {
+                    end.took = unpacked;
+                }
+                end.took = end.took.max(packed.len() as u64);
+                Some(end)
             } else {
                 plain(&file, most).ok()
             }
@@ -128,9 +140,9 @@ impl Kept {
 #[derive(Default)]
 pub struct End {
     bytes: Vec<u8>,
-    /// Where the part begins that was asked for, and where the first whole line in it does.
-    start: usize,
+    /// Where the first whole line begins in the part that was asked for.
     lines: usize,
+    took: u64,
 }
 
 impl End {
@@ -143,16 +155,13 @@ impl End {
         } else {
             start
         };
-        Self {
-            bytes,
-            start,
-            lines,
-        }
+        let took = (bytes.len() - start) as u64;
+        Self { bytes, lines, took }
     }
 
-    /// How much of what may be read this took.
+    /// How much of what may be read this took. A compressed one that came to nothing took it, too.
     pub fn size(&self) -> u64 {
-        (self.bytes.len() - self.start) as u64
+        self.took
     }
 
     pub fn lines(&self) -> impl DoubleEndedIterator<Item = &[u8]> {
@@ -181,15 +190,29 @@ fn packed(file: File) -> Option<Vec<u8>> {
     Some(packed)
 }
 
-/// The text of a compressed transcript, `None` when it cannot be read or is longer than one of ours. As
-/// in Python, one that is cut off has the text up to there.
-fn thawed(packed: &[u8]) -> Option<Vec<u8>> {
-    let mut rest = packed;
+/// The text of a compressed transcript, and about how many bytes were unpacked for it. `None` when it
+/// cannot be read or is longer than one of ours. As in Python, one that is cut off has the text up to
+/// there.
+fn thawed(packed: &[u8], is_over: &dyn Fn() -> bool) -> (Option<Vec<u8>>, u64) {
     let mut decoder = FrameDecoder::new();
+    let whole = unpacked(&mut decoder, packed, is_over);
+    // What the decoder still held back when it failed is known only by its blocks.
+    (whole, decoder.blocks_decoded() as u64 * LARGEST_BLOCK)
+}
+
+fn unpacked(
+    decoder: &mut FrameDecoder,
+    packed: &[u8],
+    is_over: &dyn Fn() -> bool,
+) -> Option<Vec<u8>> {
+    let mut rest = packed;
     decoder.init(&mut rest).ok()?;
     let mut whole = Vec::new();
     let mut is_cut = false;
     while !decoder.is_finished() {
+        if is_over() {
+            return None;
+        }
         match cut_off(rest) {
             Some(last) => {
                 is_cut = true;
@@ -263,5 +286,13 @@ mod tests {
         assert_eq!(read(5), (9, vec!["three".into()]));
         assert_eq!(read(11), (3, vec![]));
         assert_eq!(read(14), (0, vec![]));
+    }
+
+    #[test]
+    fn nothing_more_is_unpacked_once_it_is_over() {
+        // A frame of one block, which holds "a" three times.
+        let packed = b"\x28\xb5\x2f\xfd\x00\x38\x1b\x00\x00a";
+        assert_eq!(thawed(packed, &|| false).0.unwrap(), b"aaa");
+        assert_eq!(thawed(packed, &|| true), (None, 0));
     }
 }

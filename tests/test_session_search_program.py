@@ -17,7 +17,7 @@ from jarvis import contract, logfiles, logread, paths
 from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, OperationRefusedError, handling, request_scope
 from jarvis.transcript import TranscriptSearch
-from jarvis_host import toolprogram
+from jarvis_host import rustsessions, toolprogram
 from jarvis_host.rustsessions import RustTranscriptSearch, transcript_search
 from jarvis_host.toolprogram import ToolProgram
 
@@ -214,6 +214,10 @@ def test_a_program_that_hangs_leaves_the_search_to_python(
     with request_scope(foreign=False):
         said = _finder(Counted, program, "owner").operation().run({"query": "storks"})
     assert "storks" in said.text
+
+
+def test_the_program_gives_a_search_up_before_it_is_taken_to_hang() -> None:
+    assert contract.SESSION_SEARCH["limits"]["seconds"] < rustsessions.WITHIN_S
 
 
 def test_the_setting_chooses_who_searches() -> None:

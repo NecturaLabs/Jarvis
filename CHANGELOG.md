@@ -54,8 +54,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
 - With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
-  (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link, and
-  answers only the user's own request.
+  (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
+  answers only the user's own request and gives up after 20 seconds.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It

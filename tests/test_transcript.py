@@ -372,6 +372,18 @@ def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
     assert len(hit.kind) <= transcript.MAX_KIND_CHARS
 
 
+def test_lines_of_a_channel_without_a_request_take_no_longer_than_others(tmp_path: Path) -> None:
+    lines = ['{"type":"user","message":1,"channel":"voice"}\n', '{"type":"x","channel":"chat"}\n']
+    (tmp_path / f"{SESSION}.jsonl").write_text("".join(line * 30_000 for line in lines))
+    began = time.process_time()
+
+    said = transcript.session_exchanges(tmp_path, SESSION[-6:])
+
+    assert said is not None
+    assert "older exchanges left out" in said
+    assert time.process_time() - began < 10  # as the square of the lines it is more
+
+
 def test_a_picture_kept_again_is_fresh_for_the_expiry(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
     shot = Picture("shot.png", "image/png", b"\x89PNG", 1, 1)

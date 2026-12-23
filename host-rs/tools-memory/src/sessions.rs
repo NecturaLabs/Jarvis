@@ -9,10 +9,10 @@ mod line;
 mod matching;
 mod words;
 
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 use jarvis_settings::{folders::Folders, words::quoted};
-use jarvis_system::{names::folded, scope::Stop};
+use jarvis_system::{names::folded, scope::Stop, until::Until};
 use jarvis_tools_web::text::{cut, cut_inert, inert_chars, one_line};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -87,12 +87,15 @@ impl Whose {
 pub fn call(asked: Value, stop: &Stop) -> Option<Done> {
     let asked: Asked = serde_json::from_value(asked).ok()?;
     Some(match Folders::of_user() {
-        Some(folders) => answer(&asked, &folders, stop),
+        Some(folders) => {
+            let until = Until::after(Duration::from_secs(LIMITS.seconds));
+            answer(&asked, &folders, stop, until)
+        }
         None => Err(Failed::new(say("unread", &[]))),
     })
 }
 
-fn answer(asked: &Asked, folders: &Folders, stop: &Stop) -> Done {
+fn answer(asked: &Asked, folders: &Folders, stop: &Stop, until: Until) -> Done {
     let not_said = || Failed::refused(refused("search"));
     let asker = Asker::read(&asked.request).ok_or_else(not_said)?;
     let own = asker.own();
@@ -107,6 +110,7 @@ fn answer(asked: &Asked, folders: &Folders, stop: &Stop) -> Done {
         current,
         room: asked.room,
         stop,
+        until,
     };
     let query = one_line(given(&asked.args, "query"));
     match given(&asked.args, "session") {
@@ -121,6 +125,8 @@ struct Search<'a> {
     current: &'a str,
     room: i64,
     stop: &'a Stop,
+    /// A caller that waits longer takes this program to hang, and ends every other call with it.
+    until: Until,
 }
 
 /// One place that has the words: when, in which session, what it is, and the words around.
@@ -147,7 +153,15 @@ impl Search<'_> {
                 text: String::new(),
             });
         }
+        if self.until.is_over() {
+            return Err(Failed::new(say("too_slow", &[])));
+        }
         Ok(())
+    }
+
+    fn end(&self, kept: &Kept, session: &kept::Session, most: u64) -> Result<kept::End, Failed> {
+        let end = kept.end(session, most, &|| self.go_on().is_err());
+        self.go_on().map(|()| end)
     }
 
     /// How a place is marked, when there is more than one.
@@ -194,7 +208,7 @@ impl Search<'_> {
             if left == 0 {
                 break;
             }
-            let end = kept.end(session, left);
+            let end = self.end(kept, session, left)?;
             left = left.saturating_sub(end.size());
             for line in end.lines().rev() {
                 self.go_on()?;
@@ -247,7 +261,7 @@ impl Search<'_> {
             return told(Told::done(say("no_session", &[("tag", short)])));
         };
         let about = [("tag", short), ("where", &*self.mark(place))];
-        let end = kept.end(&kept.sessions[at], LIMITS.bytes);
+        let end = self.end(&kept, &kept.sessions[at], LIMITS.bytes)?;
         if end.lines().next().is_none() {
             return outside(say("session_unread", &about));
         }
@@ -307,6 +321,7 @@ impl Search<'_> {
     /// may overlap.
     fn exchanges(&self, end: &kept::End) -> Result<Vec<Exchange>, Failed> {
         let mut found: Vec<Exchange> = Vec::new();
+        let mut newest: HashMap<String, usize> = HashMap::new(); // by channel
         for line in end.lines() {
             self.go_on()?;
             let line = String::from_utf8_lossy(line);
@@ -316,8 +331,7 @@ impl Search<'_> {
             let channel = record.channel.map(Raw::text).unwrap_or_default();
             let texts = record.texts().into_iter().map(|(_, text)| text);
             let texts: Vec<String> = texts.collect();
-            let of_channel = |exchange: &&mut Exchange| exchange.channel == channel;
-            let current = found.iter_mut().rev().find(of_channel);
+            let current = newest.get(&channel).map(|at| &mut found[*at]);
             let is_request =
                 is(record.kind, "user") && record.tool_result.is_none() && record.message.is_some();
             match current {
@@ -330,19 +344,21 @@ impl Search<'_> {
                     current.added.push(say("joined", &about));
                     current.said.extend(texts);
                 }
-                _ if is_request => found.push(Exchange {
-                    when: cut(record.when(), LIMITS.when),
-                    channel,
-                    label: match record.source() {
-                        Some(who) => say("begun", &[("who", &who)]),
-                        None => say("asked", &[]),
-                    },
-                    request: texts.join(" "),
-                    added: Vec::new(),
-                    reply: String::new(),
-                    heard: None,
-                    said: texts,
-                }),
+                _ if is_request => {
+                    newest.insert(channel, found.len());
+                    found.push(Exchange {
+                        when: cut(record.when(), LIMITS.when),
+                        label: match record.source() {
+                            Some(who) => say("begun", &[("who", &who)]),
+                            None => say("asked", &[]),
+                        },
+                        request: texts.join(" "),
+                        added: Vec::new(),
+                        reply: String::new(),
+                        heard: None,
+                        said: texts,
+                    });
+                }
                 None => {}
                 Some(current) if record.is_system("reply") => {
                     current.reply = record.content.map(Raw::text).unwrap_or_default();
@@ -400,7 +416,6 @@ fn whole(count: usize, query: &str) -> String {
 /// One request of a session and what was answered.
 struct Exchange {
     when: String,
-    channel: String,
     /// Who began it.
     label: String,
     request: String,

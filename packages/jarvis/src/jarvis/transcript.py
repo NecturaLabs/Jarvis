@@ -69,6 +69,7 @@ COLD_LEVEL = 19
 _LIMITS: Final[dict[str, int]] = contract.SESSION_SEARCH["limits"]  # of a search and its answer
 _SAID: Final[dict[str, str]] = contract.SESSION_SEARCH["said"]
 MAX_THAWED = _LIMITS["thawed_bytes"]  # a compressed transcript that grows past this is not ours
+THAW_BYTES = 1024 * 1024  # unpacked at a time
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
@@ -539,7 +540,7 @@ class Hit:
 
 
 def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
-    """Return a transcript's lines, split at newlines only, and how many bytes were read.
+    """Return a transcript's lines, split at newlines only, and how much of `budget` that took.
 
     At most `budget` bytes: its end (`tail`, where the newest records are) or its start, the
     line cut by the budget left out. Only a regular file, never through a link; none when it
@@ -569,10 +570,13 @@ def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
 
 
 def _read_cold(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
-    """Read a compressed transcript as `_read` reads one: in memory, the file left compressed."""
-    data = _thawed(path)
+    """Read a compressed transcript as `_read` reads one: in memory, the file left compressed.
+
+    One that comes to nothing took of the budget what was read and unpacked of it.
+    """
+    data, took = _thawed(path)
     if data is None:
-        return [], 0
+        return [], took
     size = min(len(data), budget)
     part = data[len(data) - size :] if tail else data[:size]
     lines = part.split(b"\n")
@@ -581,7 +585,7 @@ def _read_cold(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
             lines = lines[1:]
         elif not tail:
             lines = lines[:-1]
-    return [line.decode("utf-8", "replace") for line in lines if line], len(part)
+    return [line.decode("utf-8", "replace") for line in lines if line], max(len(part), took)
 
 
 def _regular_bytes(path: Path) -> bytes | None:
@@ -602,15 +606,27 @@ def _regular_bytes(path: Path) -> bytes | None:
         os.close(fd)
 
 
-def _thawed(path: Path) -> bytes | None:
-    """Return a compressed transcript's text, None when it cannot be read or is not ours."""
+def _thawed(path: Path) -> tuple[bytes | None, int]:
+    """Return a compressed transcript's text, None when it cannot be read or is not ours.
+
+    With it comes the size of the file or, when there is no text, of what was unpacked if that is
+    more.
+    """
     if (packed := _regular_bytes(path)) is None:
-        return None
+        return None, 0
+    decoder, rest = zstd.ZstdDecompressor(), packed
+    parts, size = list[bytes](), 0
     try:
-        data = zstd.ZstdDecompressor().decompress(packed, max_length=MAX_THAWED + 1)
+        while size <= MAX_THAWED and not decoder.eof:
+            parts.append(decoder.decompress(rest, max_length=THAW_BYTES))
+            rest, size = b"", size + len(parts[-1])
+            if decoder.needs_input:  # the file was cut off
+                break
     except zstd.ZstdError:
-        return None
-    return data if len(data) <= MAX_THAWED else None
+        return None, max(size, len(packed))
+    if size > MAX_THAWED:
+        return None, size
+    return b"".join(parts), len(packed)
 
 
 def session_of(path: Path) -> str:
@@ -711,7 +727,7 @@ def _restore_locked(path: Path) -> bool:
     cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
     if path.exists() or not cold.is_file() or cold.is_symlink():
         return False
-    data = _thawed(cold)
+    data, _ = _thawed(cold)
     if data is None:
         raise OSError("Could not restore compressed transcript")
     write_atomic_bytes(path, data, _PRIVATE)
@@ -850,7 +866,6 @@ class Exchange:
     """One request of a session and what the owner was given for it, as kept."""
 
     when: str
-    channel: str
     label: str  # who began it: the owner (and what they pasted), a scheduled job or a note
     request: str
     added: list[str] = field(default_factory=list[str])  # words that joined it while it ran
@@ -904,11 +919,6 @@ def _began_by(record: Mapping[str, Any]) -> str:
     return _SAID["begun"].format(who=source) if source else _SAID["asked"]
 
 
-def _ongoing(found: list[Exchange], channel: str) -> Exchange | None:
-    """Return the newest exchange begun on `channel` (voice and chat share a session)."""
-    return next((e for e in reversed(found) if e.channel == channel), None)
-
-
 def _exchanges(lines: Sequence[str]) -> list[Exchange]:
     """Return a session's exchanges in order: each request with its reply and the texts between.
 
@@ -916,6 +926,7 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
     channel, so a voice request and a chat one that overlap keep their own replies.
     """
     found: list[Exchange] = []
+    ongoing: dict[str, Exchange] = {}  # the newest one of each channel
     for line in lines:
         try:
             record = obj(json.loads(line))
@@ -924,7 +935,7 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
         kind, subtype = record.get("type"), record.get("subtype")
         channel = str(record.get("channel", ""))
         texts = [text for _, text in _texts(record)]
-        current = _ongoing(found, channel)
+        current = ongoing.get(channel)
         if kind == "user" and "toolUseResult" not in record and "message" in record:
             if record.get("steering") and current is not None:
                 source = _source(record)
@@ -933,7 +944,9 @@ def _exchanges(lines: Sequence[str]) -> list[Exchange]:
                 current.said.extend(texts)
                 continue
             when = str(record.get("timestamp", ""))[:MAX_WHEN_CHARS]
-            found.append(Exchange(when, channel, _began_by(record), " ".join(texts), said=texts))
+            begun = Exchange(when, _began_by(record), " ".join(texts), said=texts)
+            found.append(begun)
+            ongoing[channel] = begun
         elif current is None:
             continue
         elif kind == "system" and subtype == "reply":

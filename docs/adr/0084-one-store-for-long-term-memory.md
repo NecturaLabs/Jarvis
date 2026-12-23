@@ -96,8 +96,11 @@ private words for the same requests, so it needs no setting of its own.
   owner's state is there, as that program is not the account's.
 - **What the caller has to say:** that the user asked, that it was not heard, that it was not scheduled, whose sessions, and
   which one is in progress or that there is none. One that is missing or not understood is a refusal.
-- **What is read:** at most 64 MiB of one folder, the newest first, and no folder or file that is a link. What was found
-  comes back as outside text. The log gets no word of it.
+- **What is read:** at most 64 MiB of one folder, the newest first, and no folder or file that is a link. A compressed
+  transcript that comes to nothing takes what was unpacked of it from these. What was found comes back as outside text.
+  The log gets no word of it.
+- **How long it takes:** at most about 20 seconds, then the search says that it took too long. After 30 Python takes the
+  program to hang and starts another, which would end the other calls in it.
 - **Lines of others.** A program in an account's sandbox can write any line into its transcripts, so the reader checks a
   line as Python's does, without calling itself for what is nested. Nothing new is linked for compressed transcripts:
   `ruzstd` was in `jarvis-web` already.

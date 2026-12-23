@@ -29,6 +29,8 @@ pub struct Limits {
     pub files: usize,
     /// Bytes it reads there.
     pub bytes: u64,
+    /// How long it may take, less than Python waits for this program.
+    pub seconds: u64,
     /// Bytes of a compressed transcript, and of its text. One with more is not ours.
     pub thawed_bytes: u64,
     /// Letters shown before and after what was found.

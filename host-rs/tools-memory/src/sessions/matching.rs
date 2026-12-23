@@ -11,20 +11,47 @@ fn is_same(wanted: char, letter: char) -> bool {
     wanted == letter || wanted.to_uppercase().eq(letter.to_uppercase())
 }
 
-/// How many letters stand before the first place with this word in it, in any case.
+/// How many letters stand before the first place with this word in it, in any case. It looks at each
+/// letter of the text about once, however much of the word fits in however many places.
 pub fn find(text: &[char], word: &str) -> Option<usize> {
     let word: Vec<char> = word.chars().collect();
-    let is_here = |here: &[char]| {
-        word.iter()
-            .zip(here)
-            .all(|(one, other)| is_same(*one, *other))
+    if word.is_empty() {
+        return Some(0);
+    }
+    // How much of the word still fits when `fit` letters of it did and the next one is another.
+    let step = |shorter: &[usize], mut fit: usize, letter: char| {
+        while fit > 0 && !is_same(word[fit], letter) {
+            fit = shorter[fit - 1];
+        }
+        fit + usize::from(is_same(word[fit], letter))
     };
-    text.windows(word.len().max(1)).position(is_here)
+    // For each start of the word, the longest shorter one that it ends with.
+    let mut shorter = vec![0; word.len()];
+    for at in 1..word.len() {
+        shorter[at] = step(&shorter, shorter[at - 1], word[at]);
+    }
+    let mut fit = 0;
+    let end = text.iter().position(|letter| {
+        fit = step(&shorter, fit, *letter);
+        fit == word.len()
+    })?;
+    Some(end + 1 - word.len())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use super::*;
+
+    #[test]
+    fn a_word_that_nearly_fits_everywhere_is_found_in_time() {
+        let mut text = vec!['a'; 5_000_000];
+        text.push('b');
+        let began = Instant::now();
+        assert_eq!(find(&text, &("A".repeat(199) + "B")), Some(5_000_000 - 199));
+        assert!(began.elapsed() < Duration::from_secs(15));
+    }
 
     /// Each as `re.search(re.escape(word), text, re.IGNORECASE)` finds it.
     #[test]
@@ -42,6 +69,8 @@ mod tests {
             ("e\u{301}", "é", None),
             ("", "a", None),
             ("he", "her", None),
+            ("ababAbac", "abac", Some(4)),
+            ("aabaabaaab", "AABAAA", Some(3)),
         ] {
             let text: Vec<char> = text.chars().collect();
             assert_eq!(find(&text, word), at, "{word}");
