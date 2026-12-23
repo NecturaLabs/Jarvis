@@ -1177,6 +1177,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-model"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "jarvis-contracts",
+ "jarvis-program",
+ "jarvis-tools-web",
+ "rustls",
+ "rustls-webpki",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "jarvis-operations"
 version = "0.1.0"
 dependencies = [
@@ -1207,6 +1228,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-pictures"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "jarvis-contracts",
+ "regex-lite",
+]
+
+[[package]]
 name = "jarvis-program"
 version = "0.1.0"
 dependencies = [
@@ -1216,6 +1246,26 @@ dependencies = [
  "tempfile",
  "tokio",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-records"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64",
+ "jarvis-contracts",
+ "jarvis-gate",
+ "jarvis-program",
+ "jarvis-secrets",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "jiff",
+ "rustix",
+ "ruzstd",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1547,15 +1597,17 @@ dependencies = [
  "hyper",
  "hyper-util",
  "idna",
- "image",
  "jarvis-contracts",
  "jarvis-filter",
  "jarvis-gate",
  "jarvis-local",
  "jarvis-memory",
+ "jarvis-model",
  "jarvis-operations",
  "jarvis-outgoing",
+ "jarvis-pictures",
  "jarvis-program",
+ "jarvis-records",
  "jarvis-reports",
  "jarvis-secrets",
  "jarvis-settings",
@@ -1573,7 +1625,6 @@ dependencies = [
  "rusqlite",
  "rustix",
  "rustls",
- "rustls-webpki",
  "ruzstd",
  "serde",
  "serde_json",
