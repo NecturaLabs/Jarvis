@@ -3,8 +3,8 @@
 //! `group <front: ask|acp> <mode: normal|coding>` reads a line of JSON for each call:
 //! `{"tool", "args", "request": {…}, "message", "beside", "has_acted", "heard", "is_contained"}`, all but
 //! the first two left out where they are the usual ones. `request` is that of `contracts/cases/gate.json`.
-//! The answer is a line, too: what the gate must know, the bound arguments, and the result or why there is
-//! none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
+//! The answer is a line, too: what the gate must know, the bound arguments, the summary, and the result
+//! or why there is none. Settings and files are those of the environment (`HOME`, `XDG_…`), so give it a home of its own.
 
 use std::{
     io::{self, BufRead as _},
@@ -109,6 +109,7 @@ fn call(asked: &Value, setup: &Setup, groups: &[Box<dyn Group>], desk: &Desk) ->
     };
     json!({
         "facts": facts.unwrap_or_else(|failed| failed.why.into()),
+        "summary": group.summary(&asked(bound.as_ref().unwrap_or(&args))),
         "bound": bound.ok(),
         "done": told(done),
     })

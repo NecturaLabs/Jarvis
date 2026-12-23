@@ -22,6 +22,9 @@ pub struct Found {
     pub report: String,
     pub truncated: bool,
     pub entries: Vec<Entry>,
+    /// What a picture is called for the model, and the picture as a data URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look: Option<(String, String)>,
 }
 
 /// A file named in a result, by the exact path that was used.
