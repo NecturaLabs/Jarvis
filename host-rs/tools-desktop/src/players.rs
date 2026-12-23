@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     control::{Trouble, run},
     facts::say,
-    failed::Failed,
+    failed::{Failed, Kind},
     going::Going,
     open::may_begin,
     run::Environment,
@@ -53,6 +53,8 @@ pub struct Said {
     /// The text names a player, by its own word.
     outside: bool,
     acted: bool,
+    /// Every player was told that should be.
+    ok: bool,
 }
 
 pub struct Players<'a> {
@@ -106,24 +108,30 @@ impl Players<'_> {
                 text: say("media", named, &[("state", state)]),
                 outside: false,
                 acted: false,
+                ok: true,
             });
         }
         may_begin(self.going, "media")?;
-        for name in &bound {
-            self.tell(name, asked.action)?;
+        for (at, name) in bound.iter().enumerate() {
+            let (told, left) = bound.split_at(at);
+            if at > 0 && self.going.is_stopped() {
+                let ended = say("media", "ended", &[]);
+                return Ok(in_part(asked.action, told, &ended, left));
+            }
+            match self.tell(name, asked.action) {
+                Ok(()) => {}
+                Err(failed) if at == 0 || failed.kind == Kind::Uncertain => return Err(failed),
+                Err(failed) => {
+                    return Ok(in_part(asked.action, told, &failed.text, &left[1..]));
+                }
+            }
         }
-        let mut names: Vec<_> = bound.iter().map(|name| plain(name)).collect();
-        let mut had = std::collections::BTreeSet::new();
-        names.retain(|name| had.insert(name.clone()));
         // It was sent and taken. What the player then did is not looked at.
         Ok(Said {
-            text: say(
-                "media",
-                asked.action.name(),
-                &[("names", &names.join(" and "))],
-            ),
+            text: told(asked.action, &bound),
             outside: true,
             acted: true,
+            ok: true,
         })
     }
 
@@ -159,6 +167,7 @@ impl Players<'_> {
             text,
             outside: true,
             acted: false,
+            ok: true,
         })
     }
 
@@ -198,6 +207,39 @@ impl Action {
             Self::Previous => "previous",
         }
     }
+}
+
+/// That the players were told, which says nothing of what they then did.
+fn told(action: Action, players: &[String]) -> String {
+    say("media", action.name(), &[("names", &names(players))])
+}
+
+/// Which players were told before something ended it, and which were not.
+fn in_part(action: Action, before: &[String], why: &str, left: &[String]) -> Said {
+    let left = if left.is_empty() {
+        String::new()
+    } else {
+        say("media", "left", &[("names", &names(left))])
+    };
+    let with = [
+        ("done", &*told(action, before)),
+        ("why", why),
+        ("left", &left),
+    ];
+    Said {
+        text: say("media", "in_part", &with),
+        outside: true,
+        acted: true,
+        ok: false,
+    }
+}
+
+/// How the players are said together, each name once.
+fn names(players: &[String]) -> String {
+    let mut names: Vec<_> = players.iter().map(|name| plain(name)).collect();
+    let mut had = std::collections::BTreeSet::new();
+    names.retain(|name| had.insert(name.clone()));
+    names.join(" and ")
 }
 
 /// The word before the first dot: "firefox" of `firefox.instance_1_7`.
