@@ -29,6 +29,7 @@ from jarvis import contract
 from jarvis.config import ClockConfig, Config, OwnerConfig, ResearchConfig
 from jarvis.operations import (
     OperationError,
+    OperationRefusedError,
     OperationStoppedError,
     Result,
     inert,
@@ -527,6 +528,19 @@ def test_a_filter_that_fails_lets_nothing_through(net: Net) -> None:
     with pytest.raises(RuntimeError):  # Python asks again, and is told no more
         _run(ops, "web_read", url=PAGE)
     assert not any("away.example" in address for address in net.web.sent)
+
+
+def test_a_filter_that_does_not_answer_for_each_address_lets_nothing_through(net: Net) -> None:
+    away = httpx.Response(302, headers={"location": "https://away.example/"})
+    _small_web(net, page=lambda: away)
+    found = Found()
+    found.leaves = lambda _addresses: []
+    ops = rust_ops(net, _config(), found=found)
+
+    with pytest.raises(OperationRefusedError):
+        _run(ops, "web_read", url=PAGE)
+    assert net.web.sent == [PAGE]
+    assert ops.left == 0
 
 
 @pytest.mark.parametrize("about", ["page", "see", "show"])

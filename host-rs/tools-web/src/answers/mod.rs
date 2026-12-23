@@ -534,9 +534,92 @@ fn brief(text: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::{
+        io,
+        net::{IpAddr, SocketAddr},
+    };
+
     use serde_json::json;
 
     use super::*;
+    use crate::wire::{Opened, Secure, Wire};
+
+    /// Has no answer to anything, and counts what goes out.
+    #[derive(Default)]
+    struct Silent(Mutex<usize>);
+
+    impl Wire for Silent {
+        fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+            *lock(&self.0) += 1;
+            Box::pin(async { Err(io::ErrorKind::Other.into()) })
+        }
+
+        fn open<'a>(
+            &'a self,
+            _: SocketAddr,
+            _: Option<Secure<'a>>,
+        ) -> Later<'a, io::Result<Opened>> {
+            *lock(&self.0) += 1;
+            Box::pin(async { Err(io::ErrorKind::Other.into()) })
+        }
+    }
+
+    impl World for Silent {
+        fn page(&self, _: Source) -> Later<'_, Result<Page, Unread>> {
+            Box::pin(async { Err(crate::reading::no_text()) })
+        }
+
+        fn browse<'a>(&'a self, _: &'a str) -> Later<'a, Result<Page, Unread>> {
+            Box::pin(async { Err(crate::reading::no_text()) })
+        }
+
+        fn reaches<'a>(&'a self, _: &'a [String]) -> Later<'a, Vec<String>> {
+            Box::pin(async { Vec::new() })
+        }
+
+        fn memories<'a>(&'a self, _: &'a str) -> Later<'a, Option<Vec<String>>> {
+            Box::pin(async { None })
+        }
+
+        fn see(&self, _: Seen) -> Later<'_, Result<(u64, u64), String>> {
+            Box::pin(async { Err(String::new()) })
+        }
+
+        fn show<'a>(&'a self, _: &'a str, _: Source) -> Later<'a, Result<Shown, NotShown>> {
+            Box::pin(async { Err(NotShown::Unfit(String::new())) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_search_goes_out_only_once_the_memories_are_known() {
+        for (outside, sends) in [(true, false), (false, true)] {
+            let wire = Arc::new(Silent::default());
+            let web = Web::new(wire.clone(), "/nonexistent");
+            let setting = Setting {
+                service: "http://127.0.0.1:1".into(),
+                results: 1,
+                outside,
+                ..Setting::default()
+            };
+            let args = json!({"query": "kettle"});
+            for name in ["web_search", "image_search", "reddit_search"] {
+                let answered = Arc::new(Conversation::default())
+                    .call(
+                        &web,
+                        name,
+                        &args,
+                        setting.clone(),
+                        Arc::new(Silent::default()),
+                    )
+                    .await;
+                let failed = answered.unwrap().said.unwrap_err();
+                assert_eq!(failed.cause, Cause::Search);
+            }
+            assert_eq!(*lock(&wire.0) > 0, sends);
+        }
+    }
 
     #[test]
     fn a_setting_that_does_not_say_all_is_none() {
