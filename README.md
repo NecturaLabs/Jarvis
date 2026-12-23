@@ -1,0 +1,2 @@
+Jarvis's Rust programs for x64 Linux, for `jarvisctl update --apply`. Not a release of Jarvis.
+Built from https://github.com/NecturaLabs/Jarvis/tree/a638794078a431a96231fcbbcaa7575008482f28 (host-rs, cli-rs and contracts).
