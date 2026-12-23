@@ -23,11 +23,13 @@ jarvis-model = { path = "../model" }
 jarvis-operations = { path = "../operations" }
 jarvis-program = { path = "../program" }
 jarvis-records = { path = "../records" }
+jarvis-schedule = { path = "../schedule" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
+jarvis-tools-about = { path = "../tools-about" }
 jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-media = { path = "../tools-media" }
 jarvis-tools-memory = { path = "../tools-memory" }

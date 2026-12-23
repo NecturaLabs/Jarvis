@@ -7,6 +7,7 @@ mod documents;
 mod files;
 mod listed;
 mod own;
+mod schedule;
 mod shell;
 mod spawned;
 mod spotify;
@@ -25,6 +26,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     vec![
         Box::new(own::Own),
         Box::new(calc::Calculator),
+        Box::new(schedule::Schedule::new(place)),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),

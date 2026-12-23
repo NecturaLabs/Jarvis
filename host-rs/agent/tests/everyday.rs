@@ -4,6 +4,9 @@
 mod home;
 
 use std::{
+    fs::{self, Permissions},
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -21,7 +24,7 @@ use serde_json::{Value, json};
 
 /// A conversation in a home of its own.
 struct Chat {
-    home: Home,
+    _home: Home,
     desk: Desk,
     tools: Vec<Operation>,
     groups: Vec<Box<dyn Group>>,
@@ -40,7 +43,7 @@ impl Chat {
         Self {
             groups: groups::all(&desk.values, &desk.place, "a"),
             tools: setup.tools,
-            home,
+            _home: home,
             desk,
             wire,
         }
@@ -203,4 +206,106 @@ fn the_time_is_that_of_this_pc_or_of_a_place() {
     let unknown = time(json!({"place": "Tideswell"}), &users()).unwrap_err();
     assert_eq!(unknown.how, How::Failed);
     assert!(chat.wire.0.load(Ordering::Relaxed) > 0);
+}
+
+/// A request that text of this kind came into.
+fn read(origin: &str) -> Moment {
+    moment(Request {
+        outside: [origin.to_owned()].into_iter().collect(),
+        ..Request::default()
+    })
+}
+
+#[test]
+fn a_reminder_is_set_listed_and_cancelled() {
+    let chat = Chat::new("[clock]\ntwelve_hour = false\n");
+    let call = |tool, args| chat.call(tool, args, &users());
+    let none = call("schedule_list", json!({})).unwrap();
+    assert_eq!(none.spoken, "You have no reminders or scheduled requests.");
+    let tea = json!({"action": "remind", "text": "Tea", "at": "07:30", "repeat": "daily"});
+    let set = call("schedule_add", tea.clone()).unwrap();
+    assert_eq!(set.text, "Added reminder 1: \"Tea\", every day at 7:30.");
+    assert!(set.spoken.starts_with("I'll remind you every day at 7:30."));
+    let listed = call("schedule_list", json!({})).unwrap();
+    assert!(listed.text.starts_with("1. reminder \"Tea\""));
+    assert_eq!((&*listed.origin, &*listed.spoken), ("tool_status", ""));
+    let about = |tool, args| chat.asked(tool, &args, &users(), |group, asked| group.summary(asked));
+    assert_eq!(
+        about("schedule_add", tea),
+        "set a reminder every day at 7:30 saying \"Tea\""
+    );
+    assert_eq!(
+        about("schedule_cancel", json!({"id": "1"})),
+        "cancel the reminder \"Tea\""
+    );
+    let gone = call("schedule_cancel", json!({"id": "1"})).unwrap();
+    assert_eq!(gone.text, "Cancelled the reminder \"Tea\".");
+    let unknown = call("schedule_cancel", json!({"id": "1"})).unwrap();
+    assert!(!unknown.is_ok && unknown.text.starts_with("Failed: there is no job 1."));
+    let wrong = call("schedule_add", json!({"action": "remind", "text": "Tea"})).unwrap_err();
+    assert_eq!(wrong.how, How::Failed);
+    assert!(
+        wrong.why.ends_with("Call it again with that corrected."),
+        "{}",
+        wrong.why
+    );
+}
+
+#[test]
+fn a_request_for_later_is_serious_beside_the_words_of_others() {
+    let chat = Chat::new("");
+    let asks = |action: &str| json!({"action": action, "text": "Read it", "in_minutes": 5});
+    let heard = moment(Request {
+        foreign: true,
+        delegated: true,
+        ..Request::default()
+    });
+    assert!(
+        chat.facts("schedule_add", asks("do"), &users())
+            .serious
+            .is_empty()
+    );
+    for beside in [&heard, &read("web"), &read("file")] {
+        assert!(
+            !chat
+                .facts("schedule_add", asks("do"), beside)
+                .serious
+                .is_empty()
+        );
+        assert!(
+            chat.facts("schedule_add", asks("remind"), beside)
+                .serious
+                .is_empty()
+        );
+    }
+    // Even one that the gate let through is not set.
+    let refused = chat.call("schedule_add", asks("do"), &heard).unwrap_err();
+    assert!(
+        refused.why.contains("only when the owner asks"),
+        "{}",
+        refused.why
+    );
+    // The words of a job that was set beside a page may be those of the page.
+    chat.call("schedule_add", asks("remind"), &read("web"))
+        .unwrap();
+    let listed = chat.call("schedule_list", json!({}), &users()).unwrap();
+    assert_eq!(listed.origin, "model");
+    let gone = chat
+        .call("schedule_cancel", json!({"id": "1"}), &users())
+        .unwrap();
+    assert_eq!(gone.origin, "model");
+}
+
+#[test]
+fn a_file_of_reminders_that_was_damaged_is_told_of_once_it_is_known() {
+    let chat = Chat::new("");
+    let file = Path::new(&chat.desk.place.state).join("schedule.json");
+    fs::write(&file, "{").unwrap();
+    fs::set_permissions(&file, Permissions::from_mode(0o600)).unwrap();
+    chat.call("schedule_list", json!({}), &users()).unwrap();
+    let tea = json!({"action": "remind", "text": "Tea", "in_minutes": 5});
+    chat.call("schedule_add", tea, &users()).unwrap();
+    let kept: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let first = kept["jobs"][0]["text"].as_str().unwrap();
+    assert!(first.contains("were damaged"), "{kept}");
 }
