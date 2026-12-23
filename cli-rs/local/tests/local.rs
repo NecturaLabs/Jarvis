@@ -1846,6 +1846,35 @@ fn a_file_that_was_read_can_be_replaced_in_one_call() {
     );
 }
 
+/// A disk image has another device number each time it is mounted, and a disk may after a restart.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_goes_on_where_its_disk_has_another_number() {
+    let f = Fixture::new();
+    let mut local = f.local("yolo", false);
+    let args = json!({"command": "echo one > one.txt"});
+    assert_eq!(call(&mut local, "run_command", args)["ok"], true);
+    local.finish_turn(false).unwrap();
+    drop(local);
+    let kept: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
+    let opened = |record: &Value| {
+        fs::write(f.task(), record.to_string()).unwrap();
+        Local::new(f.root.clone(), f.state.clone(), SESSION, "yolo", false).map(|_| ())
+    };
+    let other = json!("0".repeat(64));
+    let mut moved = kept.clone();
+    moved["project"] = other.clone();
+    assert_eq!(opened(&moved), Ok(()));
+    let mut older = kept.clone();
+    older.as_object_mut().unwrap().remove("folder");
+    assert_eq!(opened(&older), Ok(()));
+    older["project"] = other.clone();
+    moved["folder"] = other;
+    for foreign in [&older, &moved] {
+        assert!(opened(foreign).unwrap_err().contains("different project"));
+    }
+}
+
 #[test]
 fn a_new_projects_guide_holds_the_lint_setup() {
     let f = Fixture::new();
