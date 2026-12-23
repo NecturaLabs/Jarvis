@@ -1495,6 +1495,7 @@ dependencies = [
  "jarvis-tools-web",
  "jiff",
  "percent-encoding",
+ "pulldown-cmark",
  "quinn",
  "regex-lite",
  "rusqlite",

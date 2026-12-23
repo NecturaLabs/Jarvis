@@ -78,10 +78,28 @@ impl Db {
         self.with(TransactionBehavior::Immediate, work)
     }
 
+    /// The same for work that may be refused, or end in an error of another kind. Neither leaves
+    /// anything of it in the file.
+    pub fn change_unless<T, R>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> anyhow::Result<Result<T, R>>,
+    ) -> anyhow::Result<Result<T, R>> {
+        self.begin(TransactionBehavior::Immediate, work, Result::is_ok)
+    }
+
     fn with<T>(
         &self,
         how: TransactionBehavior,
         work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> anyhow::Result<T> {
+        self.begin(how, |db| Ok(work(db)?), |_| true)
+    }
+
+    fn begin<T>(
+        &self,
+        how: TransactionBehavior,
+        work: impl FnOnce(&Transaction<'_>) -> anyhow::Result<T>,
+        is_kept: impl FnOnce(&T) -> bool,
     ) -> anyhow::Result<T> {
         let info = if self.unlinked {
             let info = std::fs::symlink_metadata(&self.file)?;
@@ -94,7 +112,11 @@ impl Db {
         let mut db = self.open(now)?;
         let transaction = db.transaction_with_behavior(how)?;
         let done = work(&transaction)?;
-        transaction.commit()?;
+        if is_kept(&done) {
+            transaction.commit()?;
+        } else {
+            transaction.rollback()?;
+        }
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         idle.retain(|(file, _)| *file == now);
         if idle.len() < IDLE_CONNECTIONS {

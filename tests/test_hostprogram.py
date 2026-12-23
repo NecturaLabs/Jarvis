@@ -172,6 +172,31 @@ def test_a_program_outside_a_checkout_is_judged_by_the_protocol_alone(tmp_path: 
     assert "another version" in hostprogram.problem(path, NAME, 2)
 
 
+def test_a_damaged_program_is_not_even_asked_what_it_is(checkout: Path, tmp_path: Path) -> None:
+    now, ran = hostprogram.digest(checkout), tmp_path / "ran"
+    build = checkout / "host-rs/target/programs" / now
+    program = _program(build / NAME, now)
+    _write(program, program.read_text(encoding="utf-8") + f': >"{ran}"\n')
+    program.chmod(0o755)
+    sums = build / hostprogram.SUMS
+    sums.write_text(hostprogram.sum_of(program), encoding="ascii")
+    link = checkout / "host-rs/target/release" / NAME
+    link.parent.mkdir()
+    link.symlink_to(program)
+    assert not hostprogram.problem(link, NAME, 1)
+    assert NAME not in hostprogram.outdated(checkout)
+    ran.unlink()
+
+    with program.open("ab") as opened:
+        opened.write(b"#")
+
+    assert "is damaged" in hostprogram.problem(link, NAME, 1)
+    assert NAME in hostprogram.outdated(checkout)
+    assert not ran.exists()
+    sums.unlink()  # one from before the sums counts as whole
+    assert not hostprogram.problem(link, NAME, 1)
+
+
 def test_a_link_hides_no_checkout_on_either_side(checkout: Path, tmp_path: Path) -> None:
     link = tmp_path / "bin" / NAME
     link.parent.mkdir()

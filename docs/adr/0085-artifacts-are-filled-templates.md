@@ -42,6 +42,8 @@ keeps the long writing.
 - **The servers send a page that they build anew.** They read what the file was made from, and send what our code
   writes of it, without the comment. So nothing in the file has to be trusted, a forged one included, and nothing
   leaves that the page does not show. The file itself, which its owner can download, holds everything.
+  A site that holds such a page gets it the same way when it is made in Rust; one that was edited by hand keeps the
+  edits and loses the comment.
 - **HTML that our code did not build is code.** It can come to `artifacts/` by a command, a download or as code,
   so the rule is where an artifact is listed, opened and shared. Such a file stays there, can be shared, and is
   shown as its text. The file tool refuses to write one, so that the model is told what to do instead.

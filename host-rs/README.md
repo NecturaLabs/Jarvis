@@ -44,6 +44,7 @@ Holds Jarvis Web's address in front of the Python server
 | `socket.rs` | WebSocket frames: messages in, texts out |
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
 | `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
+| `api/releases.rs`, `release/` | Making a site and its releases: reading a page as Python's `html.parser` does, taking its files from the workspace, and putting what it needs into it |
 | `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over `link::Talk` |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
@@ -180,15 +181,23 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
 [`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
-that name, starts it, and starts Python where it cannot run. `update` and `restart` always go to Python there, so
+that name, starts it, and starts Python where there is none. `update` and `restart` always go to Python there, so
 that a broken program never keeps an install from being mended.
-It starts the program only when that says its version within two seconds, and only in the `.venv` of a checkout: the
-checkout, the program and every folder between them belong to the user, and no one else, a group included, may write there.
+It starts the program only in the `.venv` of a checkout: the checkout, the program and every folder between them belong to
+the user, and no one else, a group included, may write there.
+
+The program must also be the one that was put there, by the `SHA256SUMS` beside it. Where it is not, the script starts
+nothing, says to run `install.sh --programs` and ends with 127, for which systemd does not start a service again. A program
+that was found whole is noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again
+once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
+two seconds instead, and Python takes over when it does not. So does one on a PC whose `sha256sum` cannot run.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
   journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload` and `doctor`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
+  --programs` asks it of a whole build that is kept beside a damaged one.
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
   why the file is refused and which keys are wrong. The long-running Python programs compare that with their own reading when they start
   ([ADR 0081](../docs/adr/0081-one-definition-of-the-settings.md), `settingscheck.py`).

@@ -797,7 +797,13 @@ def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> 
     fix = _say("program_fix", manifest=manifest, target=target)
     if not checkouts:
         fix = _say("program_fix_place", fix=fix, path=path)
+    is_damaged = path.is_file() and not hostprogram.is_whole(path)
+    if is_damaged and checkouts:
+        installer = shlex.quote(str(checkouts[0] / "install.sh"))
+        fix = _say("program_damaged_fix", installer=installer)
     said = "program_needed" if needed else "program_wrong"
+    if is_damaged and path.name == CTL:
+        said = "program_stopped"
     return [(False, _say(said, what=what, why=why), fix)], []
 
 

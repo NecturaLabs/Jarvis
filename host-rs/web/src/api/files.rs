@@ -60,8 +60,8 @@ const LARGE_FILES: usize = 1000;
 const LARGE_BYTES: i64 = 50 * 1024 * 1024;
 /// The names of its files are held in memory until it is sent.
 const LARGE_NAMES: usize = 1024 * 1024;
-/// How long a folder to send waits until others are listed.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long a folder to send waits until others are listed, and a site to build until others are built.
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What the page is told, from `contracts/texts.json`.
 const fn text(name: &str) -> &'static str {
