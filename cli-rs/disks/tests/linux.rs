@@ -183,7 +183,7 @@ fn an_nvme_drive_tells_its_figures_and_where_it_is_used() {
         celsius: Some(323.0 - 273.15),
         hours: Some(1300),
         written: Some(512_000_000_000_000),
-        lacks_figures: false,
+        missing: None,
         at_limit: 0,
         age: Duration::from_hours(2),
     };
@@ -360,7 +360,10 @@ fn a_drive_whose_figures_hang_is_told_of_without_them() {
         .into_iter()
         .map(|drive| drive.health.unwrap())
         .collect();
-    let lacks: Vec<_> = healths.iter().map(|health| health.lacks_figures).collect();
+    let lacks: Vec<_> = healths
+        .iter()
+        .map(|health| health.missing.is_some())
+        .collect();
     assert_eq!(lacks, [true, false, true]); // the last one's failed
     assert_eq!(healths[0].critical, [Critical::Unreliable]);
     assert_eq!(healths[1].life_used, Some(3));

@@ -408,8 +408,8 @@ mod alone {
 mod alone {
     use super::{Path, Result};
 
-    pub fn announce(_: &Path) -> Result<()> {
-        Ok(())
+    pub fn announce(_: &Path) -> Result<Option<std::fs::File>> {
+        Ok(None)
     }
     pub fn session() -> std::path::PathBuf {
         Default::default()

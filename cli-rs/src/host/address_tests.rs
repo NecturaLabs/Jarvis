@@ -487,7 +487,12 @@ fn a_file_and_a_command_give_the_addresses_they_show() {
     let file = calls("read_file", &json!({"path":"links.txt"}));
     let search = calls("search_files", &json!({"query":"site"}));
     let print = calls("run_command", &json!({"command":"cat links.txt"}));
-    let fails = calls("run_command", &json!({"command":"cat links.txt; exit 3"}));
+    let fails = if cfg!(windows) {
+        "cat links.txt & exit 3"
+    } else {
+        "cat links.txt; exit 3"
+    };
+    let fails = calls("run_command", &json!({"command":fails}));
     for (way, first) in [
         ("file", file),
         ("search", search),

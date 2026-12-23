@@ -326,9 +326,12 @@ pub fn quiet_panics(name: &'static str) {
 
 /// `file` from its crate's folder on, as in `engine/src/agent.rs`. A crate of another workspace is
 /// compiled under its whole path, which names the home folder of whoever built it.
-fn source(file: &str) -> &str {
+fn source(file: &str) -> String {
+    let file = file.replace('\\', "/"); // as Windows writes it
     let crate_at = file.rfind("/src/").and_then(|at| file[..at].rfind('/'));
-    crate_at.map_or(file, |at| &file[at + 1..])
+    crate_at
+        .map_or(file.as_str(), |at| &file[at + 1..])
+        .to_owned()
 }
 
 fn comma(line: &str) -> &'static str {
@@ -489,6 +492,7 @@ mod tests {
                 "tokio-1.2.3/src/a.rs",
             ),
             ("log/src/lib.rs", "log/src/lib.rs"),
+            (r"C:\me\jarvis\cli-rs\log\src\lib.rs", "log/src/lib.rs"),
             ("src/lib.rs", "src/lib.rs"),
         ] {
             assert_eq!(source(built), named);
