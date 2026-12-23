@@ -4,6 +4,7 @@
 use std::{collections::HashSet, sync::LazyLock};
 
 use jarvis_contracts::{CHOICES, TEXTS};
+use jarvis_tools_web::service::json as read_json;
 use regex_lite::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -114,14 +115,14 @@ pub fn read(line: &[u8], request: &str, is_stopping: bool) -> Result<Option<Line
         #[serde(default)]
         request: String,
     }
-    let head: Head = serde_json::from_slice(line).map_err(|_| NotTheEngine)?;
+    let head: Head = read_json(line).ok_or(NotTheEngine)?;
     if head.r#type == "hello" {
         return Ok(None);
     }
     if head.request != request {
         return Err(NotTheEngine); // An `error` names none.
     }
-    let line: Line = serde_json::from_slice(line).map_err(|_| NotTheEngine)?;
+    let line: Line = read_json(line).ok_or(NotTheEngine)?;
     let is_key = |id: &str| (1..=LONGEST_KEY).contains(&id.chars().count());
     let is_good = match &line {
         Line::ModelCall { id, .. }
@@ -416,6 +417,15 @@ mod tests {
             panic!("it is one");
         };
         assert_eq!(call.call, "");
+    }
+
+    #[test]
+    fn half_a_character_makes_no_line_unreadable() {
+        let line = br#"{"type": "tool_call", "request": "r1", "id": "Noon \ud83d.", "name": "x", "args": {}, "following": 0}"#;
+        let Ok(Some(Line::ToolCall(call))) = read(line, "r1", false) else {
+            panic!("it is one");
+        };
+        assert_eq!(call.id, "Noon \u{fffd}.");
     }
 
     #[test]

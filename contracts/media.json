@@ -63,6 +63,7 @@
       "not_through": "the video could not be read through",
       "too_slow": "reading the video took too long",
       "ended": "the video could not be watched.",
+      "many": "one reply watches at most {most} videos; answer from those.",
       "stopped": "the command was stopped with the request; everything it started was ended",
       "unheard": "(this part could not be transcribed)",
       "unheard_on": "(nothing from here on could be transcribed)",

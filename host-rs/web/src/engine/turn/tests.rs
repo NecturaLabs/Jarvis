@@ -28,6 +28,7 @@ const DONE: &str = r#"say '"type": "finish", "outcome": "completed", "reply": "A
 
 struct Scripts {
     engine: String,
+    tools: String,
     is_usable: bool,
     may_run: bool,
 }
@@ -56,13 +57,14 @@ impl Programs for Scripts {
         })
     }
 
-    fn tools(&self, _asked: &TurnAsked) -> Starts {
-        Box::new(|| {
-            Box::pin(async {
-                let nowhere = fs::File::options().write(true).open("/dev/null")?;
-                sandbox::start(&shell(TOOLS), None, nowhere.into()).await
-            })
-        })
+    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts {
+        let told = asked.profile.join("told");
+        let script = format!("TOLD='{}'\n{}", told.display(), self.tools);
+        Box::new(move || Box::pin(async move { sandbox::start(&shell(&script), None, said).await }))
+    }
+
+    fn modules(&self) -> Option<PathBuf> {
+        None
     }
 }
 
@@ -113,6 +115,7 @@ fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
         TurnEvent::ModelWait(_) => "model_wait",
         TurnEvent::Checkpoint(..) => "checkpoint",
         TurnEvent::Spent(_) => "spent",
+        TurnEvent::Picture(_) => "picture",
     };
     events.iter().map(kind).collect()
 }
@@ -124,6 +127,10 @@ impl Place {
 
     /// The model says only `delta`.
     async fn says(engine: &str, delta: &str) -> Self {
+        Self::with(engine, TOOLS, delta).await
+    }
+
+    async fn with(engine: &str, tools: &str, delta: &str) -> Self {
         let delta: Value = serde_json::from_str(delta).unwrap();
         let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
         for name in ["p1/config/jarvis", "p1/state/jarvis", "files"] {
@@ -140,6 +147,7 @@ impl Place {
         let server = Server {
             programs: Arc::new(Scripts {
                 engine: engine.to_owned(),
+                tools: tools.to_owned(),
                 is_usable: true,
                 may_run: true,
             }),
@@ -157,6 +165,7 @@ impl Place {
                 home,
             },
             setup: Object::new(),
+            videos: None,
             log_level: "INFO".to_owned(),
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
@@ -193,7 +202,7 @@ impl Place {
     }
 
     /// The end of a request and what was told of it. With `stops_at` it is stopped at that event.
-    async fn ends(&self, asked: TurnAsked, stops_at: Option<&str>) -> (TurnEnd, Vec<TurnEvent>) {
+    async fn ends(&self, asked: TurnAsked, stops_at: Option<&str>) -> (How, Vec<TurnEvent>) {
         self.ends_in(Line::default(), asked, stops_at).await
     }
 
@@ -202,7 +211,7 @@ impl Place {
         line: Line,
         asked: TurnAsked,
         stops_at: Option<&str>,
-    ) -> (TurnEnd, Vec<TurnEvent>) {
+    ) -> (How, Vec<TurnEvent>) {
         let (events, mut told) = mpsc::channel(4);
         let mut seen = Vec::new();
         let follows = async {
@@ -222,7 +231,7 @@ impl Place {
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
-        (end, seen)
+        (end.how, seen)
     }
 
     /// What the engine was told, from its first line.
@@ -235,8 +244,8 @@ impl Place {
     }
 }
 
-fn failed(why: Why) -> TurnEnd {
-    TurnEnd::Failed { why, memory: None }
+fn failed(why: Why) -> How {
+    How::Failed { why, memory: None }
 }
 
 #[tokio::test]
@@ -250,7 +259,7 @@ async fn a_request_ends_with_the_engines_reply() {
     ))
     .await;
     let (end, told) = place.ends(place.asked(), None).await;
-    let TurnEnd::Reply(reply) = end else {
+    let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
     assert_eq!(reply.text, "At noon.");
@@ -287,6 +296,8 @@ async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
         take
         say '"type": "approve", "id": "a1", "call": "c", "hash": "h", "action": {{"kind": "edit"}}'
         take
+        say '"type": "approve", "id": "a2", "call": "c", "hash": "h", "action": {{"kind": "remote", "op": "x"}}'
+        take
         {DONE}"#
     ))
     .await;
@@ -300,10 +311,12 @@ async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
     assert_eq!(heard[2]["text"], reads::UNCHECKED);
     assert_eq!(heard[3]["result"]["ok"], false);
     assert_eq!(heard[3]["result"]["started"], false);
-    assert_eq!(
-        (&heard[4]["hash"], &heard[4]["answer"]),
-        (&json!("h"), &json!("deny"))
-    );
+    for answer in &heard[4..6] {
+        assert_eq!(
+            (&answer["hash"], &answer["answer"]),
+            (&json!("h"), &json!("deny"))
+        );
+    }
 }
 
 #[tokio::test]
@@ -316,7 +329,7 @@ async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
     .await;
     let (end, _) = place.ends(place.asked(), Some("checkpoint")).await;
     // It was stopped before the engine had its request, or while it worked on it.
-    assert!(matches!(end, TurnEnd::Stopped { .. }), "{end:?}");
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
 
     let place = Place::new(
         r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
@@ -325,7 +338,7 @@ async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
     )
     .await;
     let (end, _) = place.ends(place.asked(), Some("context")).await;
-    let TurnEnd::Stopped {
+    let How::Stopped {
         memory: Some(memory),
     } = end
     else {
@@ -347,7 +360,7 @@ async fn an_engine_that_does_not_hear_a_stop_is_ended() {
     .await;
     let began = Instant::now();
     let (end, _) = place.ends(place.asked(), Some("context")).await;
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end, How::Stopped { memory: None });
     assert!(began.elapsed() < LAST_WORDS * 4);
 }
 
@@ -430,14 +443,14 @@ async fn a_request_that_nobody_follows_ends() {
         place.stop.subscribe(),
     );
     let end = timeout(PATIENCE, works).await.unwrap();
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end.how, How::Stopped { memory: None });
 }
 
 #[tokio::test]
 async fn nothing_starts_for_what_cannot_be_answered() {
     let mut place = Place::new(DONE).await;
     let told = |text: &str| {
-        TurnEnd::Reply(Box::new(Replied {
+        How::Reply(Box::new(Replied {
             text: text.to_owned(),
             ..Replied::default()
         }))
@@ -457,6 +470,7 @@ async fn nothing_starts_for_what_cannot_be_answered() {
     assert_eq!(place.ends(unseen, None).await.0, told(UNREAD_PICTURES));
     place.server.programs = Arc::new(Scripts {
         engine: DONE.to_owned(),
+        tools: TOOLS.to_owned(),
         is_usable: false,
         may_run: true,
     });
@@ -515,7 +529,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
         ..Line::default()
     };
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end, How::Stopped { memory: None });
     let [_, TurnEvent::Steered(taken), TurnEvent::ModelWait(ahead)] = &told[..] else {
         panic!("{told:?}");
     };
@@ -552,6 +566,7 @@ async fn a_command_runs_only_where_what_is_shut_is_kept_from_it() {
     for may_run in [true, false] {
         let scripts = Scripts {
             engine: asks(1, &format!("take\n{DONE}")),
+            tools: TOOLS.to_owned(),
             is_usable: true,
             may_run,
         };
@@ -572,7 +587,7 @@ async fn more_questions_than_an_engine_asks_end_the_request() {
         ..Line::default()
     };
     let (end, _) = place.ends_in(line, place.asked(), None).await;
-    let TurnEnd::Failed { why, .. } = end else {
+    let How::Failed { why, .. } = end else {
         panic!("{end:?}");
     };
     assert_eq!(why, Why::Workspace);
@@ -590,7 +605,7 @@ async fn a_call_that_began_and_never_ended_is_kept_as_uncertain() {
     assert!(
         matches!(
             end,
-            TurnEnd::Failed {
+            How::Failed {
                 why: Why::Model,
                 ..
             }
@@ -635,7 +650,7 @@ async fn a_reply_counts_though_the_engine_reads_no_more() {
     ))
     .await;
     let (end, _) = place.ends(place.asked(), None).await;
-    assert!(matches!(end, TurnEnd::Reply(_)), "{end:?}");
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
 }
 
 #[tokio::test]
@@ -658,8 +673,11 @@ async fn a_command_that_waits_for_its_yes_at_a_stop_takes_no_place() {
         ..Line::default()
     };
     let (end, _) = place.ends_in(line, place.asked(), Some("model_wait")).await;
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
-    assert!(place.heard().iter().all(|line| line["type"] != "checked"));
+    assert_eq!(end, How::Stopped { memory: None });
+    // A no may still reach the engine while it has its last words.
+    let heard = place.heard();
+    let mut answers = heard.iter().filter(|line| line["type"] == "checked");
+    assert!(answers.all(|line| line["ok"] == false && line["reason"] == "cancelled"));
     let counted = place.folder.path().join("p1/state/jarvis/actions.json");
     assert!(!counted.exists());
 }
@@ -677,11 +695,202 @@ async fn a_call_ends_once_however_often_that_is_told() {
     );
     let place = Place::says(&engine, &format!(r#"{{"tool_calls": [{call}]}}"#)).await;
     let (end, _) = place.ends(place.asked(), None).await;
-    let TurnEnd::Reply(reply) = end else {
+    let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
     assert_eq!(reply.stats["outcomes"], json!({"ok": 1}));
     let kept = "p1/state/jarvis/transcripts/20261222-101500-aaaaaa.jsonl";
     let kept = fs::read_to_string(place.folder.path().join(kept)).unwrap();
     assert_eq!(kept.matches("tool_use_id").count(), 1);
+}
+
+/// Tools with a search and one that changes something. Each gives back at once what it was asked.
+const SEARCHES: &str = r#"
+tool() { printf '{"schema": {"type": "function", "function": {"name": "%s"}}, "effect": %s, "origin": "web"}' "$1" "$2"; }
+while read -r line; do
+    printf '%s\n' "$line" >> "$TOLD"
+    case "$line" in
+        *'"describe"'*)
+            printf '{"ready": {"prompt": "You are Jarvis.", "tools": [%s, %s, %s]}}\n' "$(tool web_search false)" "$(tool memory_save true)" "$(tool site_manage true)" ;;
+        *'"finish"'*)
+            printf '{"finished": {"reply": "It is there."}}\n' ;;
+        *'"call"'*)
+            id=$(printf '%s' "$line" | grep -o '"id":"[^"]*"')
+            printf '{"result": {%s, "ok": true, "text": "High at noon.", "origin": "web"}}\n' "$id" ;;
+    esac
+done"#;
+
+fn calls(id: &str, name: &str, following: usize) -> String {
+    let call = json!({
+        "id": id, "call": "c1", "name": name, "args": {"query": "tides"}, "approved": [],
+        "outside": [], "reviewed": false, "automatic": false, "following": following,
+    });
+    let call = call.to_string();
+    format!(
+        "say '\"type\": \"tool_call\", {}'\n",
+        &call[1..call.len() - 1]
+    )
+}
+
+impl Place {
+    /// The names of the calls that the tools were given.
+    fn given(&self) -> Vec<String> {
+        let told = fs::read_to_string(self.folder.path().join("p1/told")).unwrap_or_default();
+        let told = told
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let ids = told.filter_map(|line| line["call"]["id"].as_str().map(str::to_owned));
+        ids.collect()
+    }
+
+    /// What the engine was told of its calls: their names, and why one did not run.
+    fn results(&self) -> Vec<(String, String)> {
+        let heard = self.heard();
+        let results = heard.iter().filter(|line| line["type"] == "tool_result");
+        let word = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let told = results.map(|line| (word(&line["id"]), word(&line["result"]["reason"])));
+        told.collect()
+    }
+}
+
+fn never_free() -> Line {
+    Line {
+        is_busy: true,
+        ..Line::default()
+    }
+}
+
+#[tokio::test]
+async fn a_tool_begins_once_it_was_judged_and_never_after_a_stop() {
+    let engine = format!("{}while :; do take; done", calls("q1", "web_search", 0));
+    let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+    let ends = place.ends_in(never_free(), place.asked(), Some("model_wait"));
+    let (end, _) = ends.await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), [""; 0]);
+    assert_eq!(place.results(), []);
+}
+
+#[tokio::test]
+async fn a_call_that_is_withdrawn_while_it_is_judged_holds_up_no_other() {
+    let engine = [
+        calls("q1", "web_search", 1),
+        calls("q2", "memory_save", 0),
+        r#"say '"type": "cancel", "id": "q1"'"#.to_owned(),
+        format!("\ntake; take\n{DONE}"),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let (end, _) = place.ends_in(never_free(), place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    assert_eq!(place.given(), ["q2"]);
+    let mut results = place.results();
+    results.sort();
+    let told = [("q1", "cancelled"), ("q2", "")].map(|(id, why)| (id.to_owned(), why.to_owned()));
+    assert_eq!(results, told);
+}
+
+#[tokio::test]
+async fn calls_that_no_engine_makes_end_the_request() {
+    let twice = [calls("q1", "web_search", 0), calls("q1", "web_search", 0)].concat();
+    let waiting = [calls("q1", "web_search", 1), calls("q1", "web_search", 0)].concat();
+    let many: String = (0..9)
+        .map(|n| calls(&format!("q{n}"), "web_search", 0))
+        .collect();
+    for engine in [twice, waiting, many] {
+        let engine = format!("{engine}while :; do take; done");
+        let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+        let (end, _) = place.ends_in(never_free(), place.asked(), None).await;
+        assert_eq!(end, failed(Why::Workspace));
+        assert_eq!(place.given(), [""; 0]);
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_changes_something_runs_as_often_as_it_has_places() {
+    let engine = [
+        calls("q1", "memory_save", 0),
+        "take\n".to_owned(),
+        calls("q2", "memory_save", 0),
+        format!("take\n{DONE}"),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let settings = place.folder.path().join("p1/config/jarvis/config.toml");
+    fs::write(settings, "[boundaries]\nmax_actions = 1\n").unwrap();
+    let (end, _) = place.ends(place.asked(), None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    assert_eq!(place.given(), ["q1"]);
+    let told = [("q1", ""), ("q2", "action_limit")];
+    let told = told.map(|(id, why)| (id.to_owned(), why.to_owned()));
+    assert_eq!(place.results(), told);
+}
+
+#[tokio::test]
+async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
+    for (seen, is_good) in [
+        (json!({}), true),
+        (json!({"uncertain": true}), false),
+        (json!({"failed": [{"op": "write_file"}]}), false),
+        (json!({"open_tasks": ["Test it"]}), false),
+    ] {
+        let mut proof = json!({"changed": ["a.md"], "built": true});
+        let seen = seen.as_object().cloned().unwrap();
+        proof.as_object_mut().unwrap().extend(seen);
+        let proof = format!(r#"At noon.", "proof": {proof}"#);
+        let engine = DONE.replace("At noon.\"", &proof);
+        let place = Place::with(&engine, SEARCHES, r#"{"content": ""}"#).await;
+        let (end, _) = place.ends(place.asked(), None).await;
+        let How::Reply(reply) = end else {
+            panic!("{end:?}");
+        };
+        assert!(reply.text.ends_with("It is there."), "{}", reply.text);
+        let told = fs::read_to_string(place.folder.path().join("p1/told")).unwrap();
+        let mut told = told
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap());
+        let finish = told.find(|line| line.get("finish").is_some());
+        let finish = finish.unwrap();
+        assert_eq!(finish["complete"], is_good, "{proof}");
+        assert_eq!(finish["site"], true);
+    }
+}
+
+#[tokio::test]
+async fn what_waits_for_others_never_begins_after_a_stop() {
+    // The engine withdraws the one that is judged, so that the other could begin.
+    let engine = [
+        calls("q1", "web_search", 1),
+        calls("q2", "memory_save", 0),
+        r#"while take; do case "$line" in *'"stop"'*) say '"type": "cancel", "id": "q1"';; esac; done"#.to_owned(),
+    ];
+    let place = Place::with(&engine.concat(), SEARCHES, r#"{"content": ""}"#).await;
+    let ends = place.ends_in(never_free(), place.asked(), Some("model_wait"));
+    let (end, _) = ends.await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), [""; 0]);
+    let mut results = place.results();
+    results.sort();
+    let told = ["q1", "q2"].map(|id| (id.to_owned(), "cancelled".to_owned()));
+    assert_eq!(results, told);
+
+    // The first may be the last look-up, and brings nothing once it is stopped.
+    let engine = [
+        calls("q1", "web_search", 0),
+        calls("q2", "web_search", 0),
+        r#"say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
+    ];
+    let slow = SEARCHES.replace(
+        "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
+        "\"text\": \"\", \"origin\": \"own\"}}\\n' \"$(read -r line; echo \"$id\")\"",
+    );
+    assert_ne!(slow, SEARCHES);
+    let mut place = Place::with(&engine.concat(), &slow, r#"{"content": ""}"#).await;
+    place.server.limits.chat = json!({"max_lookups": 1}).as_object().cloned().unwrap();
+    let asked = TurnAsked {
+        is_owner: true,
+        ..place.asked()
+    };
+    let (end, _) = place.ends(asked, Some("steered")).await;
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
+    assert_eq!(place.given(), ["q1"]);
+    assert_eq!(place.results(), [("q1".to_owned(), String::new())]);
 }

@@ -7,7 +7,8 @@ use serde_json::{Map, Value, json};
 use tokio::task::{Id, JoinSet};
 
 use super::{
-    super::network::Network, actions::Actions, allowed::Allowed, kept::Kept, reads::UNCHECKED,
+    super::network::Network, actions::Actions, allowed::Allowed, beside::enough, kept::Kept,
+    lookups::Lookups, reads::UNCHECKED,
 };
 
 type Object = Map<String, Value>;
@@ -22,8 +23,9 @@ pub struct Refused;
 
 /// Who decides, for one request.
 pub struct Decides {
-    pub allowed: Allowed,
+    pub allowed: Arc<Allowed>,
     pub actions: Arc<Actions>,
+    pub lookups: Arc<Lookups>,
     pub network: Network,
     /// Why no command may run, if so.
     pub no_command: Option<&'static str>,
@@ -51,9 +53,15 @@ impl Decides {
         if let Some(why) = self.no_command.filter(|_| name == RUN) {
             return no(why, "blocked");
         }
+        if let Some(why) = enough(&self.lookups, kept, name).await {
+            return no(why, "blocked"); // The model need not read the user's words for this.
+        }
         let allowed = self.allowed.answer(name, args).await;
         if allowed["ok"] != true {
             return allowed;
+        }
+        if let Some(why) = enough(&self.lookups, kept, name).await {
+            return no(why, "blocked"); // Others looked up meanwhile.
         }
         if let Some(why) = kept.takes(&self.actions, name).await {
             return no(&why, "action_limit");
