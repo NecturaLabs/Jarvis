@@ -1,15 +1,16 @@
 //! Writes the host's files: whole or not at all, and private where nobody else may read them.
 
 use std::{
-    fs::{self, Permissions},
-    io::{self, Write as _},
+    fs::{self, File, Permissions},
+    io::{self, Read as _, Write as _},
     os::unix::fs::{MetadataExt as _, PermissionsExt as _},
     path::Path,
 };
 
 use rustix::{
     fs::{CWD, Mode, OFlags, fchmod, fstat, openat},
-    process::geteuid,
+    io::Errno,
+    process::{geteuid, getuid},
 };
 
 /// The rights of a file that only its owner may read.
@@ -62,6 +63,42 @@ pub fn private_folder(folder: &Path) -> io::Result<()> {
         fs::set_permissions(folder, Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// Writes a file that only the user can read, in folders that only the user can enter.
+pub fn write_private(path: &str, text: &str) -> io::Result<()> {
+    if let Some(folder) = Path::new(path).parent() {
+        jarvis_system::folder::make(folder)?;
+    }
+    write(path, text.as_bytes(), PRIVATE)
+}
+
+/// Reads a file that only the user can read. `None` when there is none.
+///
+/// What is checked is what is read: the file is opened once. A link, somebody else's file and one
+/// that others can read are errors.
+pub fn read_private(path: &str) -> io::Result<Option<String>> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let mut file: File = match openat(CWD, path, flags, Mode::empty()) {
+        Ok(file) => file.into(),
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let found = file.metadata()?;
+    let own = found.is_file() && found.uid() == getuid().as_raw();
+    if !own || found.mode() & 0o077 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(Some(text))
+}
+
+/// Opens the file of a lock that Python takes, too, and makes it if there is none.
+pub fn lock_file(path: &str) -> io::Result<File> {
+    let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file = openat(CWD, path, flags, Mode::from_raw_mode(PRIVATE))?;
+    Ok(file.into())
 }
 
 /// Makes sure that there is a file at `path` which only the user can read, for a program that
@@ -150,6 +187,24 @@ mod tests {
         private_file(&at("old")).unwrap();
         assert_eq!(rights(at("old")), PRIVATE);
         assert_eq!(fs::read_to_string(at("old")).unwrap(), "kept");
+    }
+
+    #[test]
+    fn only_a_private_file_of_the_users_own_is_read() {
+        let home = tempfile::tempdir().unwrap();
+        let at = |name: &str| home.path().join(name).to_str().unwrap().to_owned();
+        assert_eq!(read_private(&at("none")).unwrap(), None);
+
+        write_private(&at("a/key"), "secret").unwrap();
+        assert_eq!(rights(at("a")), 0o700);
+        assert_eq!(rights(at("a/key")), PRIVATE);
+        assert_eq!(read_private(&at("a/key")).unwrap().unwrap(), "secret");
+
+        symlink(at("a/key"), at("link")).unwrap();
+        fs::set_permissions(at("a/key"), Permissions::from_mode(0o640)).unwrap();
+        for name in ["link", "a", "a/key"] {
+            assert!(read_private(&at(name)).is_err(), "{name}");
+        }
     }
 
     #[test]

@@ -128,7 +128,8 @@ branch is refused as before: `jarvisctl update` says which branch is configured 
 
 ## Amendment (2026-12-22): uninstall deletes no settings, data or models
 
-The owner decided that no command of Jarvis may delete their settings, data or models. The options
+The owner decided that `uninstall` never deletes their settings, data or models. `jarvisctl forget` stays the
+command that deletes what Jarvis keeps about its user, when they ask for it. The options
 `--remove-config`, `--remove-data` and `--remove-models` are gone, with the code behind them. `jarvisctl
 uninstall` removes the units, the environment and the command link, and its last lines say where the
 settings, the data and the models are, for a person to delete by hand. Somebody who still gives one of the

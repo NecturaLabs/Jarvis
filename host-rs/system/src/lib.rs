@@ -7,3 +7,4 @@ pub mod names;
 pub mod scope;
 pub mod target;
 pub mod until;
+pub mod workspace;

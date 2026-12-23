@@ -1,19 +1,22 @@
 """`jarvisctl setup` and `jarvisctl spotify-login`: the config, the Strata profile and the units."""
 
 import contextlib
+import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import termios
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, TextIO
 
 from pydantic import ValidationError
 
 from jarvis import addresses, config, paths
-from jarvis.model import NOT_PRIVATE, tls_context
+from jarvis.model import tls_context
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import MAX_KEY_INPUT, ensure_api_key, read_private, remote_key_input
 from jarvis_host import installed, modes, services, update
@@ -21,11 +24,12 @@ from jarvis_host.choices import TRAIT_SEPARATOR
 from jarvis_host.cli.common import load_config, pinned_bytes
 from jarvis_host.cli.units import SYSTEMCTL_S, systemctl, unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, said
 from jarvis_host.spotify.auth import SpotifyAuthError, login, redirect_uri, scopes
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable, Generator
 
 
 def _traits_of(text: str) -> tuple[str, ...]:
@@ -59,6 +63,24 @@ KEY_INPUT_LIMIT = 4096
 _TTY = Path("/dev/tty")
 
 
+def _whole(path: Path) -> Path:
+    """Return a path given to the command as it is from every folder; an empty one unsets it.
+
+    Raises:
+        ConfigError: it starts with `~name`, and there is no such user.
+    """
+    if path == Path():
+        return path
+    try:
+        parts = path.expanduser().absolute().parts
+    except RuntimeError as exc:
+        raise config.ConfigError(said("setup_no_user", path=path)) from exc
+    # What `..` leaves depends on the links before it, so those are followed; no others are.
+    ups = [at for at, part in enumerate(parts, 1) if part == ".."]
+    at = ups[-1] if ups else 0
+    return Path(*parts[:at]).resolve().joinpath(*parts[at:]) if at else Path(*parts)
+
+
 def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
     if args.remote is not None:
         return "remote"
@@ -70,11 +92,9 @@ def _setup_mode(args: argparse.Namespace, current: config.StrataConfig) -> str:
 def _setup_role(args: argparse.Namespace, current: config.Config) -> dict[str, object]:
     mode = _setup_mode(args, current.strata)
     if mode != "backend" and (args.listen is not None or args.ssh_target is not None):
-        msg = "--listen and --ssh-target require backend mode"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("setup_backend_only"))
     if mode != "remote" and (args.tls_ca is not None or args.allow_plain_http):
-        msg = "--tls-ca and --allow-plain-http require remote mode"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("setup_remote_only"))
     updates: dict[str, object] = {"mode": mode}
     if mode != "remote":
         updates |= {
@@ -101,7 +121,7 @@ def _remote_setup_settings(
         if args.remote != current.url:
             updates |= {"tls_ca": Path(), "allow_plain_http": False}
     if args.tls_ca is not None:
-        updates["tls_ca"] = args.tls_ca.expanduser().absolute()
+        updates["tls_ca"] = _whole(args.tls_ca)
     if args.allow_plain_http:
         updates["allow_plain_http"] = True
     return updates
@@ -115,23 +135,27 @@ def cmd_setup(args: argparse.Namespace) -> int:
     try:
         role = _setup_role(args, current)
         persona = setup_persona(args, current.persona)
+        strata_updates: dict[str, object] = {
+            key: _whole(path)
+            for key, path in {
+                "home": args.strata_home,
+                "components_parent": args.strata_components_parent,
+                "run_config": args.run_config,
+                "coding_run_config": args.coding_run_config,
+            }.items()
+            if path is not None
+        }
+        data_dir = current.data_dir if args.data_dir is None else _whole(args.data_dir)
     except config.ConfigError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
         return 2
+    if data_dir == Path():
+        data_dir = paths.default_data_dir()
     spotify = current.spotify.model_copy(
         update={"client_id": args.spotify_client_id} if args.spotify_client_id is not None else {}
     )
-    strata_updates = {
-        key: value
-        for key, value in {
-            "home": args.strata_home,
-            "components_parent": args.strata_components_parent,
-            "run_config": args.run_config,
-            "coding_run_config": args.coding_run_config,
-            "vram_reserve_mib": args.strata_vram_reserve_mib,
-        }.items()
-        if value is not None
-    }
+    if args.strata_vram_reserve_mib is not None:
+        strata_updates["vram_reserve_mib"] = args.strata_vram_reserve_mib
     audio = current.audio.model_copy(update={"source": args.mic} if args.mic is not None else {})
     updated = current.model_copy(
         update={
@@ -145,17 +169,23 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "update": current.update.model_copy(update={"branch": args.update_branch})
             if args.update_branch is not None
             else current.update,
-            **({"data_dir": args.data_dir} if args.data_dir is not None else {}),
+            "data_dir": data_dir,
         }
     )
     try:
         updated = config.Config.model_validate(updated.model_dump())
     except ValueError as exc:
-        print(f"jarvis: setup value refused: {exc}", file=sys.stderr)
+        print(f"jarvis: {said('setup_refused', why=exc)}", file=sys.stderr)
         return 2
-    if updated.strata.mode != "local":
-        return _setup_split(args, updated, current)
-    return _setup_local(args, updated, current)
+    setups = {"local": _setup_local, "backend": _setup_backend, "remote": _setup_remote}
+    try:
+        return setups[updated.strata.mode](args, updated, current)
+    except config.ConfigError as exc:
+        print(f"jarvis: {exc}", file=sys.stderr)
+        return 2
+    except OSError, ValueError:  # a link, say, or a file that others can read
+        print(f"jarvis: {said('setup_files')}", file=sys.stderr)
+        return 2
 
 
 def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None:
@@ -175,29 +205,19 @@ def _check_setup_files(args: argparse.Namespace, updated: config.Config) -> None
 
 def _setup_local(args: argparse.Namespace, updated: config.Config, current: config.Config) -> int:
     if updated.strata.run_config != Path():
-        try:  # a run config that cannot be served is refused before anything is saved
-            _check_setup_files(args, updated)
-        except config.ConfigError as exc:
-            print(f"jarvis: {exc}", file=sys.stderr)
-            return 2
-    config.save(updated, base=current)
+        # A run config that cannot be served is refused before anything is saved.
+        _check_setup_files(args, updated)
     ensure_api_key(strata_key_file())
+    config.save(updated, base=current)
     _setup_workspace(updated)
     if updated.strata.run_config == Path():
         _record_setup(updated, args)
         print(f"config: {paths.config_file()}")
-        print(
-            "next: run `strata launch` for the model, then "
-            "`jarvisctl setup --run-config <the strata-<model>.json it writes>`"
-        )
+        print(said("setup_next"))
         return 2 if args.enable else 0
-    try:
-        with modes.locked():  # not in the middle of a switch of modes, which writes them too
-            served, profile = write_mode_profiles(updated)
-            units = services.write_units(served, strata_key_file(), pinned_bytes(updated.audio))
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
+    with modes.locked():  # not in the middle of a switch of modes, which writes them too
+        served, profile = write_mode_profiles(updated)
+        units = services.write_units(served, strata_key_file(), pinned_bytes(updated.audio))
     speech, failed = speech_unit(updated)
     _record_setup(updated, args, STRATA_UNIT, JARVIS_UNIT, *speech)
     print(f"config: {paths.config_file()}\nstrata profile: {profile}")
@@ -226,7 +246,7 @@ def _seed_other_mode(cfg: config.Config, mode: modes.Mode) -> None:
     try:
         services.seed_expert_profile(modes.effective(cfg, mode))
     except config.ConfigError as exc:
-        print(f"jarvis: {mode} mode's expert profile was not started: {exc}", file=sys.stderr)
+        print(f"jarvis: {said('setup_other_mode', mode=mode, why=exc)}", file=sys.stderr)
 
 
 def _setup_workspace(cfg: config.Config) -> None:
@@ -234,10 +254,8 @@ def _setup_workspace(cfg: config.Config) -> None:
     folder = workspace_path(cfg.files, Path.home())
     problem = workspace_problem(folder, create=True)
     if problem:
-        print(
-            f"jarvis: files.workspace {folder} {problem}; fix that or point it elsewhere",
-            file=sys.stderr,
-        )
+        unusable = said("workspace_unusable", folder=folder, why=problem)
+        print(f"jarvis: {unusable}", file=sys.stderr)
     else:
         print(f"workspace: {folder}")
 
@@ -245,24 +263,19 @@ def _setup_workspace(cfg: config.Config) -> None:
 def _record_setup(cfg: config.Config, args: argparse.Namespace, *units: str) -> None:
     """Add what this setup made to the install record, which `jarvisctl uninstall` removes.
 
-    That is the units it wrote, the update timer when automatic updates are on, a model folder
-    that was not there (made now), and from the installer its environment and `jarvisctl` link.
+    That is the units it wrote, the update timer when automatic updates are on, and from the
+    installer its environment and `jarvisctl` link. A model folder that is not there is made, and
+    not recorded: nothing removes it.
     """
-    folders: tuple[Path, ...] = ()
     if not cfg.data_dir.exists():
         cfg.data_dir.mkdir(parents=True, exist_ok=True)
-        folders = (cfg.data_dir,)
     if cfg.update.auto and (services.unit_dir() / update.TIMER).is_file():
         units = (*units, update.TIMER, update.JOB)
     venv, link = _installer_files() if args.from_installer else (None, None)
     try:
-        installed.record(units=units, venv=venv, link=link, folders=folders)
+        installed.record(units=units, venv=venv, link=link)
     except OSError as exc:
-        print(
-            f"jarvis: the install record could not be written ({exc}); "
-            "`jarvisctl uninstall` will go by the names Jarvis installs under",
-            file=sys.stderr,
-        )
+        print(f"jarvis: {said('record_unwritten', why=exc)}", file=sys.stderr)
 
 
 def _installer_files() -> tuple[Path | None, Path | None]:
@@ -272,16 +285,17 @@ def _installer_files() -> tuple[Path | None, Path | None]:
     """
     venv = Path(sys.prefix)
     if venv.name != ".venv" or not (venv / "pyvenv.cfg").is_file():
-        print(f"jarvis: {venv} is not a checkout's .venv; the installer's files are not recorded")
+        print(f"jarvis: {said('no_installer_files', venv=venv)}")
         return None, None
     link, target = installed.link_file(), venv / "bin" / "jarvisctl"
     if not link.is_symlink() and not link.exists():
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to(target)
-    if link.is_symlink() and link.readlink() == target:
+    real_place = installed.real_place
+    if link.is_symlink() and real_place(link.parent / link.readlink()) == real_place(target):
         print(f"command: {link}")
         return venv, link
-    print(f"jarvis: {link} is not Jarvis's link, so it stays; run {target} instead")
+    print(f"jarvis: {said('not_our_link', link=link, command=target)}")
     return venv, None
 
 
@@ -303,8 +317,8 @@ def speech_unit(cfg: config.Config) -> tuple[dict[str, Path], int]:
         try:
             installed.drop_units(SPEECH_UNIT)
         except OSError as exc:
-            print(f"jarvis: the install record could not be written: {exc}", file=sys.stderr)
-        print("the speech process is gone; `jarvisctl restart` has Jarvis load the voices itself")
+            print(f"jarvis: {said('record_not_updated', why=exc)}", file=sys.stderr)
+        print(said("speech_gone"))
     return {}, 0
 
 
@@ -313,10 +327,10 @@ def _told_systemd(what: str, *args: str) -> int:
     try:
         code = systemctl(*args)
     except OSError as exc:
-        print(f"jarvis: could not reach the systemd user manager: {exc}", file=sys.stderr)
+        print(f"jarvis: {said('no_systemctl', why=exc)}", file=sys.stderr)
         code = 1
     if code:
-        print(f"jarvis: could not {what} {SPEECH_UNIT}; run setup again", file=sys.stderr)
+        print(f"jarvis: {said('setup_unit', what=what, unit=SPEECH_UNIT)}", file=sys.stderr)
     return min(code, 1)
 
 
@@ -334,44 +348,99 @@ def _setup_units(*units: str, enable: bool) -> int:
                 capture_output=args[0] == "reset-failed",
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            print(f"jarvis: could not reach the systemd user manager: {exc}", file=sys.stderr)
+            print(f"jarvis: {said('no_systemctl', why=exc)}", file=sys.stderr)
             return 1
         if done.returncode and args[0] != "reset-failed":
-            print(
-                f"jarvis: systemd could not {args[0]} user units; check jarvisctl logs",
-                file=sys.stderr,
-            )
+            print(f"jarvis: {said('setup_units', what=args[0])}", file=sys.stderr)
             return 1
     return 0
 
 
 def _setup_spotify(updated: config.Config, *, failed: int) -> None:
     if not failed and updated.spotify.client_id and read_private(spotify_token_file()) is None:
-        print("next: jarvisctl spotify-login")
+        print(said("spotify_next"))
+
+
+# What ends or stops a program that asks for a key. Ctrl+C raises, so it needs no handler.
+_LEAVE = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP)
+
+
+@contextlib.contextmanager
+def _unseen(terminal: TextIO, ask: Callable[[], None]) -> Generator[None]:
+    """Hide what is typed at `terminal`, `ask`, and show typing again whatever happens.
+
+    A signal that ends or stops the program does so once typing is shown again; a program that was
+    stopped hides it and asks anew when it goes on.
+    """
+    shown = termios.tcgetattr(terminal)
+    hidden = list(shown)
+    hidden[3] &= ~termios.ECHO
+
+    def begin() -> None:
+        termios.tcsetattr(terminal, termios.TCSAFLUSH, hidden)
+        ask()
+
+    def end() -> None:
+        with contextlib.suppress(termios.error):
+            termios.tcsetattr(terminal, termios.TCSAFLUSH, shown)
+
+    def leave(number: int, _frame: object) -> None:
+        end()
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+        signal.signal(number, leave)  # it was stopped, and goes on
+        begin()
+
+    # A signal that is ignored, as `nohup` has it, stays so.
+    leaves = [number for number in _LEAVE if signal.getsignal(number) == signal.SIG_DFL]
+    for number in leaves:
+        signal.signal(number, leave)
+    try:
+        begin()
+        yield
+    finally:
+        end()
+        for number in leaves:
+            signal.signal(number, signal.SIG_DFL)
+
+
+@contextlib.contextmanager
+def _signalled() -> Generator[int]:
+    """Yield a file that can be read once a signal came, also one from before it was looked at.
+
+    Python runs a handler between its own steps. A signal in the moment before a read begins would
+    wait for a line that may never be typed.
+    """
+    news, tell = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    before = signal.set_wakeup_fd(tell, warn_on_full_buffer=False)
+    try:
+        yield news
+    finally:
+        signal.set_wakeup_fd(before)
+        os.close(news)
+        os.close(tell)
 
 
 def _typed_key() -> str:
-    """Read one line from the terminal with echo off, and put echo back whatever happens.
+    """Read one line from the terminal, which does not show what is typed meanwhile.
 
     Raises:
         ConfigError: the terminal does not take its echo switched off.
     """
     with _TTY.open(encoding="utf-8") as terminal, _TTY.open("w", encoding="utf-8") as prompt:
-        original: list[Any] | None = None
         try:
-            original = termios.tcgetattr(terminal)
-            hidden = list(original)
-            hidden[3] &= ~termios.ECHO
-            termios.tcsetattr(terminal, termios.TCSAFLUSH, hidden)
-            print("Strata API key: ", file=prompt, end="", flush=True)
-            return terminal.readline(KEY_INPUT_LIMIT + 2)
+            with (
+                _signalled() as news,
+                _unseen(
+                    terminal, lambda: print(said("key_prompt"), file=prompt, end="", flush=True)
+                ),
+            ):
+                while terminal not in select.select([terminal, news], [], [])[0]:
+                    os.read(news, 64)
+                return terminal.readline(KEY_INPUT_LIMIT + 2)
         except termios.error as exc:
-            msg = "could not read the key at the terminal; supply it on stdin instead"
-            raise config.ConfigError(msg) from exc
+            raise config.ConfigError(said("key_no_echo")) from exc
         finally:
-            if original is not None:
-                with contextlib.suppress(termios.error):
-                    termios.tcsetattr(terminal, termios.TCSAFLUSH, original)
             print(file=prompt, flush=True)
 
 
@@ -379,60 +448,34 @@ def _read_remote_key() -> str:
     entered = _typed_key() if sys.stdin.isatty() else sys.stdin.read(MAX_KEY_INPUT + 1)
     key = remote_key_input(entered)
     if key is None:
-        msg = "supply the Strata API key on stdin or enter it at the terminal prompt"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("key_missing"))
     return key
 
 
-PLAIN_BACKEND = (
-    "warning: the backend listens beyond this machine over plain HTTP, so its key and the "
-    "conversations cross the network unencrypted. Keep strata.listen on 127.0.0.1 and use an SSH "
-    "tunnel, or put an HTTPS proxy in front of it."
-)
+PLAIN_BACKEND = said("backend_in_clear")
 
 
 def _client_command(cfg: config.Config, target: str | None) -> str:
     ssh_destination = r"(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9][a-zA-Z0-9_.-]*"
     if target is not None and not re.fullmatch(ssh_destination, target):
-        msg = "--ssh-target must be an OpenSSH host or user@host"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("ssh_target"))
     destination = shlex.quote(target) if target else "<ssh-target>"
     bind = cfg.strata.listen
     host = f"[{bind}]" if ":" in bind else bind
     key_command = shlex.quote(f"cat -- {shlex.quote(str(services.key_file(cfg)))}")
-    return (
-        f"ssh -fNT -o ExitOnForwardFailure=yes -L 127.0.0.1:18080:{host}:{cfg.strata.port}"
-        f" -- {destination} && ssh -T -- {destination} {key_command} | "
-        "jarvisctl setup --remote http://127.0.0.1:18080 --enable"
-    )
-
-
-def _setup_split(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
-    try:
-        if cfg.strata.mode == "backend":
-            return _setup_backend(args, cfg, current)
-        return _setup_remote(args, cfg, current)
-    except config.ConfigError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
-    except OSError, ValueError:
-        print(
-            "jarvis: setup could not read or write its config, TLS CA, key or unit", file=sys.stderr
-        )
-        return 2
+    port = cfg.strata.port
+    return said("client_command", host=host, port=port, target=destination, show_key=key_command)
 
 
 def _setup_remote(args: argparse.Namespace, cfg: config.Config, current: config.Config) -> int:
     if cfg.strata.tls_ca != Path():
         tls_context(cfg.strata.tls_ca)
     if not addresses.private_endpoint(cfg.strata.host()):
-        msg = f"strata.url's {NOT_PRIVATE}"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("far_not_private"))
     # An explicit endpoint always needs a key. A routine setup reuses private state.
     key = _read_remote_key() if args.remote is not None else services.read_key(cfg)
     if not key:
-        msg = "no remote key file; run jarvisctl setup --remote <url>"
-        raise config.ConfigError(msg)
+        raise config.ConfigError(said("key_file_missing"))
     with modes.locked():
         unit = services.write_voice_unit()
         if args.remote is not None:
@@ -456,8 +499,7 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
     key_file = services.key_file(cfg)
     with modes.locked():
         if (services.unit_dir() / JARVIS_UNIT).exists():
-            msg = "backend setup needs an account without an installed Jarvis voice unit"
-            raise config.ConfigError(msg)
+            raise config.ConfigError(said("backend_has_voice"))
         services.strata_profile(cfg)
         services.strata_unit(cfg, key_file)  # validate both before writing anything
         ensure_api_key(key_file)
@@ -468,10 +510,8 @@ def _setup_backend(args: argparse.Namespace, cfg: config.Config, current: config
     print(f"config: {paths.config_file()}\nstrata profile: {profile}\nbackend unit: {unit}")
     if cfg.strata.serves_beyond_loopback():
         print(PLAIN_BACKEND)
-    target_note = (
-        " (replace <ssh-target> with the backend's SSH destination)" if not args.ssh_target else ""
-    )
-    print(f"On the Jarvis client{target_note}:\n{command}")
+    where = "on_the_client" if args.ssh_target else "on_the_client_replace"
+    print(f"{said(where)}\n{command}")
     active = args.enable and unit_state(STRATA_UNIT) == "active"
     code = _setup_units(STRATA_UNIT, enable=args.enable)
     return systemctl("restart", STRATA_UNIT) if code == 0 and active else code

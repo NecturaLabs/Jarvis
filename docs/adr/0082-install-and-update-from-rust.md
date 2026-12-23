@@ -1,0 +1,52 @@
+# ADR: Install, update and remove Jarvis from Rust, and never start what was stopped
+
+**Status:** proposed
+**Date:** 2026-12-23
+**Amends:** [ADR 0019](0019-install-and-update.md), [ADR 0032](0032-jarvis-keeps-strata-current.md)
+
+## Context and problem statement
+
+`jarvisctl` moves to Rust ([ADR 0081](0081-one-definition-of-the-settings.md) began with the settings). What it does
+to a computer is the part where a mistake costs most: it writes systemd units, restarts a model of tens of
+gigabytes, moves a checkout forward and deletes an environment. Python did this in one process that replaces its own
+code while it runs.
+
+Two faults showed on the way. An update loaded a model that was off, because the voice unit wants the model server.
+And an uninstall deleted files that a user had put into the Python environment.
+
+## Considered options
+
+1. One library, `host-rs/services`, held to Python by recorded cases until Python's side goes.
+2. A new design of the commands, without a comparison.
+3. Python keeps these commands, and only the others move.
+
+## Decision outcome
+
+Chosen option: 1. With option 2 nobody could say what had changed on a user's computer. With option 3 Python stays
+installed for the commands that are needed least often and matter most when they are.
+
+- **What was stopped stays stopped.** An update, one that is undone and one of Strata start only what ran before, the model
+  above all. With the server off the voice service starts with `--job-mode=ignore-requirements`, and a newer Strata
+  waits, because its test loads the model. A changed setting restarts the voice
+  service by the same rule. `jarvisctl start` and `restart` do start the model: that is what they are asked for.
+- **What ran comes back, or is named.** What runs is noted before a step stops anything, and what a step started is waited
+  for. What does not answer is tried once more at the end, whatever ended the update. If it still does not, the
+  update says which service it is and ends with 1. A service that somebody stopped between the steps stays off.
+- **The words, units and limits are shared** in `contracts/services.json` and `contracts/updates.json`. The cases in
+  `contracts/cases/` hold both languages to the same calls, words, exit codes and files. Those of an update run Git for
+  real on a made-up checkout.
+- **An update runs from the build in use**, which stays until the new version has proved itself. The new version checks
+  itself: its own program is asked for its health, never the old one.
+- **A stop puts things back.** Ctrl+C, a closed terminal and a stop of the timer's job end the program that runs, and
+  the update goes back and ends with 130, which is no failure of the job. What puts things back is not ended by a
+  second Ctrl+C. A signal that was ignored at the start, as with `nohup`, stays so.
+- **A program is told to end before it is killed.** Git takes its locks away then. Killed, it leaves them, and the checkout
+  could not go back.
+- **An uninstall deletes only what came with Jarvis.** It never deletes settings, data or models.
+
+## Consequences
+
+- **Good:** the comparison found faults in Python, too, which are fixed there as well.
+- **Bad:** two copies until Python's is removed. A Strata whose server is always off stays old.
+- An edit of the checkout during an update still keeps it from going back, as before, and the voice service then stays
+  off until the user has looked at it.

@@ -80,6 +80,12 @@ def _days(value: str) -> int:
     return int(value)
 
 
+def _path(text: str) -> Path:
+    """Return a path; `.` is the folder the command runs in, as `Path` alone reads an empty one."""
+    path = Path(text)
+    return Path.cwd() if text and path == Path() else path
+
+
 def _span(text: str) -> timedelta:
     from jarvis import logread  # ruff: ignore[import-outside-top-level] - loads pydantic, which `--help` never needs
 
@@ -96,7 +102,7 @@ TYPES: Final[dict[str, Callable[[str], object]]] = {
     "days": _days,
     "int": int,
     "lower": str.lower,
-    "path": Path,
+    "path": _path,
     "span": _span,
     "speed": _speech_speed,
     "wake_names": _wake_names,

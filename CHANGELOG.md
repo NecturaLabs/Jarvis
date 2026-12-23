@@ -1418,9 +1418,26 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
+- `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
+  without a newer version. Such a program was taken for whole as long as it could still start.
+- `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,
+  so other old versions stayed.
+- `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a
+  linked folder. They took it for somebody else's.
+- `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
+  written and meant another folder wherever Jarvis ran.
+- `jarvisctl update --apply` said that Strata was not updated when it was, and only its old versions could not be
+  removed. It now says both.
+- An update that is undone gives the model server's profile back with the rights it had, for you alone.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
+- `jarvisctl setup`, stopped while it asks for the key of another computer's model server, leaves a terminal that shows
+  what you type. After a signal such as a closed session, or Ctrl+Z, the terminal hid it for good.
+- `jarvisctl setup` and `restart` give up after two minutes, and say so, when another Jarvis command changes the mode and
+  does not finish. They waited without an end.
+- `jarvisctl setup` refuses a Strata run config with values only Python reads (`NaN`, half a letter, very deep lists),
+  and says what is wrong in a sentence when its own files cannot be written. It stopped with a Python traceback.
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.
