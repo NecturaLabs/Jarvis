@@ -7,14 +7,15 @@ arguments may be and how it is treated; the code that does the work stays beside
 
 import copy
 import functools
+import operator
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Collection, Iterable, Mapping
 
 _PLACE = re.compile(r"\{(\*?[a-z_][\w.]*)\}")
 _ARGUMENT = re.compile(r"\{([a-z_]+)(?:\|([^{}]*))?\}")
@@ -22,50 +23,25 @@ _WHEN, _SAY = "$when", "$say"
 _LEFT_OUT: Final = object()
 # Fields whose text may be written in pieces, some of them said only under a condition.
 _TEXTS: Final = frozenset({"description", "first_note"})
-_SETS: Final = frozenset({"hashed", "verbatim", "clamped"})
+_SETS: Final[dict[str, Callable[[list[str]], Collection[str]]]] = {
+    "hashed": frozenset,
+    "verbatim": frozenset,
+    "clamped": frozenset,
+    "targets": tuple,
+}
 # What a definition says besides the fields of an `Operation`.
 _NOT_FIELDS: Final = frozenset({"summary", "web", "prepares"})
 
 
-def _holds(when: str | list[str], given: Mapping[str, Any]) -> bool:
-    flags = [when] if isinstance(when, str) else when
-    return all(not given[flag[1:]] if flag.startswith("!") else bool(given[flag]) for flag in flags)
+type _Fill = Callable[[Mapping[str, Any]], Any]
 
 
-def _text(text: str, given: Mapping[str, Any]) -> Any:  # ruff: ignore[any-type] - a place alone gives its own value
-    if (alone := _PLACE.fullmatch(text)) is not None:
-        return given[alone[1]]
-    return _PLACE.sub(lambda place: str(given[place[1]]), text)
+@dataclass(frozen=True, slots=True)
+class _Open:
+    """A part of a definition that still needs names: `fill` makes it, given them."""
 
-
-def _list(items: list[Any], given: Mapping[str, Any]) -> list[Any]:
-    made: list[Any] = []
-    for item in items:
-        if isinstance(item, str) and item.startswith("{*") and item.endswith("}"):
-            made.extend(given[item[2:-1]])
-        elif (value := _filled(item, given)) is not _LEFT_OUT:
-            made.append(value)
-    return made
-
-
-def _filled(value: Any, given: Mapping[str, Any]) -> Any:  # ruff: ignore[any-type] - any JSON
-    if isinstance(value, str):
-        return _text(value, given)
-    if isinstance(value, list):
-        return _list(value, given)
-    if not isinstance(value, dict):
-        return value
-    if _WHEN in value and not _holds(value[_WHEN], given):
-        return _LEFT_OUT
-    if _SAY in value:
-        return _filled(value[_SAY], given)
-    made: dict[str, Any] = {}
-    for key, inner in value.items():
-        if key == _WHEN:
-            continue
-        if (said := _filled(inner, given)) is not _LEFT_OUT:
-            made[key] = "".join(said) if key in _TEXTS and isinstance(said, list) else said
-    return made
+    fill: _Fill
+    needs: frozenset[str]
 
 
 def _elsewhere(path: str) -> Any:  # ruff: ignore[any-type] - any JSON
@@ -77,39 +53,99 @@ def _elsewhere(path: str) -> Any:  # ruff: ignore[any-type] - any JSON
     return value
 
 
-def _open_places(value: object) -> set[str]:
-    """Return the names a definition still needs: its places and the flags of its conditions."""
-    if isinstance(value, str):
-        return {name.removeprefix("*") for name in _PLACE.findall(value)}
-    if isinstance(value, list):
-        return set().union(*map(_open_places, value))
-    if not isinstance(value, dict):
-        return set()
-    found = set().union(*(_open_places(inner) for key, inner in value.items() if key != _WHEN))
-    when = value.get(_WHEN, [])
-    return found | {flag.removeprefix("!") for flag in ([when] if isinstance(when, str) else when)}
+def _read_text(text: str) -> Any:  # ruff: ignore[any-type] - a place alone gives its own value
+    if "{" not in text:
+        return text
+    if (alone := _PLACE.fullmatch(text)) is not None:
+        name = alone[1]
+        if "." not in name:
+            return _Open(operator.itemgetter(name), frozenset({name}))
+        found = _elsewhere(name)
+        return list(found) if isinstance(found, dict) else copy.copy(found)
+    text = _PLACE.sub(
+        lambda place: str(_elsewhere(place[1])) if "." in place[1] else place[0], text
+    )
+    if not (names := frozenset(_PLACE.findall(text))):
+        return text
+    return _Open(lambda given: _PLACE.sub(lambda place: str(given[place[1]]), text), names)
 
 
-def _resolved(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON
-    """Return `value` with what it takes from other contracts written in."""
-    if isinstance(value, str):
-        if (alone := _PLACE.fullmatch(value)) is not None and "." in alone[1]:
-            found = _elsewhere(alone[1])
-            return list(found) if isinstance(found, dict) else copy.copy(found)
-        return _PLACE.sub(
-            lambda place: str(_elsewhere(place[1])) if "." in place[1] else place[0], value
-        )
-    if isinstance(value, list):
+def _needs(parts: Iterable[Any]) -> frozenset[str]:
+    return frozenset().union(*(part.needs for part in parts if isinstance(part, _Open)))
+
+
+def _made(part: Any, given: Mapping[str, Any]) -> Any:  # ruff: ignore[any-type] - any JSON
+    return part.fill(given) if isinstance(part, _Open) else part
+
+
+def _read_list(items: list[Any]) -> Any:  # ruff: ignore[any-type] - a list, or one still open
+    parts: list[tuple[bool, Any]] = []  # whether the part is a list to put into this one
+    for item in items:
+        if isinstance(item, str) and item.startswith("{*") and item.endswith("}"):
+            parts.append((True, _read_text("{" + item[2:])))
+        else:
+            parts.append((False, _read(item)))
+
+    def fill(given: Mapping[str, Any]) -> list[Any]:
         made: list[Any] = []
-        for item in value:
-            if isinstance(item, str) and item.startswith("{*") and "." in item:
-                made.extend(_elsewhere(item[2:-1]))
-            else:
-                made.append(_resolved(item))
+        for spread, part in parts:
+            value = _made(part, given)
+            if spread:
+                made.extend(value)
+            elif value is not _LEFT_OUT:
+                made.append(value)
         return made
-    if isinstance(value, dict):
-        return {key: _resolved(inner) for key, inner in value.items()}
-    return value
+
+    needs = _needs(part for _, part in parts)
+    return _Open(fill, needs) if needs else fill({})
+
+
+def _read_object(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an object, or one still open
+    if _SAY in raw:
+        inner = _read(raw[_SAY])
+    else:
+        inner = _read_fields({key: value for key, value in raw.items() if key != _WHEN})
+    if _WHEN not in raw:
+        return inner
+    flags = [raw[_WHEN]] if isinstance(raw[_WHEN], str) else raw[_WHEN]
+    wanted = [(flag.removeprefix("!"), not flag.startswith("!")) for flag in flags]
+
+    def fill(given: Mapping[str, Any]) -> Any:  # ruff: ignore[any-type] - any JSON
+        holds = all(bool(given[name]) is wants for name, wants in wanted)
+        return _made(inner, given) if holds else _LEFT_OUT
+
+    return _Open(fill, _needs([inner]) | {name for name, _ in wanted})
+
+
+def _joined(value: Any) -> Any:  # ruff: ignore[any-type] - a text, or one still open
+    if isinstance(value, _Open):
+        return _Open(lambda given: _joined(value.fill(given)), value.needs)
+    return "".join(value) if isinstance(value, list) else value
+
+
+def _read_fields(raw: dict[str, Any]) -> Any:  # ruff: ignore[any-type] - an object, or one still open
+    known: dict[str, Any] = {}
+    for key, value in raw.items():
+        part = _read(value)
+        known[key] = _joined(part) if key in _TEXTS else part
+    needs = _needs(known.values())
+    if not needs:
+        return known
+
+    def fill(given: Mapping[str, Any]) -> dict[str, Any]:
+        made = {key: _made(part, given) for key, part in known.items()}
+        return {key: value for key, value in made.items() if value is not _LEFT_OUT}
+
+    return _Open(fill, needs)
+
+
+def _read(value: Any) -> Any:  # ruff: ignore[any-type] - any JSON, or a part still open
+    """Return `value` with what other contracts hold in its places, ready for the open ones."""
+    if isinstance(value, str):
+        return _read_text(value)
+    if isinstance(value, list):
+        return _read_list(value)
+    return _read_object(value) if isinstance(value, dict) else value
 
 
 def _said(args: Mapping[str, Any], pattern: str) -> str:
@@ -120,11 +156,17 @@ def _said(args: Mapping[str, Any], pattern: str) -> str:
 class Definition:
     """One operation as its file has it: `needs` are the names it must be given."""
 
-    fields: dict[str, Any]
-    web: dict[str, Any]
+    raw: dict[str, Any]
+    read: Any  # its fields, or what makes them
     needs: frozenset[str]
+    web: dict[str, Any]
     summary: Callable[[Mapping[str, Any]], str] | None = None
-    made: dict[str, Any] = field(default_factory=dict[str, Any])
+
+    @property
+    def fields(self) -> dict[str, Any]:
+        """Its fields, each filled in as far as other contracts can: an open one is as written."""
+        known = {key: _read(value) for key, value in self.raw.items() if key not in _NOT_FIELDS}
+        return {key: self.raw[key] if isinstance(v, _Open) else v for key, v in known.items()}
 
     def filled(self, given: Mapping[str, Any]) -> dict[str, Any]:
         """Return the fields of `Operation` with `given` in their places.
@@ -135,30 +177,12 @@ class Definition:
         if given.keys() != self.needs:
             msg = f"it needs {sorted(self.needs)}, and was given {sorted(given)}"
             raise ValueError(msg)
-        return self._kept(given) if self.needs else dict(self.made)
-
-    def _kept(self, given: Mapping[str, Any]) -> dict[str, Any]:
-        made = _filled(self.fields, given)
-        for name, value in made.items():
-            if name in _SETS:
-                made[name] = frozenset(value)
-            elif name == "targets":
-                made[name] = tuple(value)
+        made = dict(_made(self.read, given))
+        for name in made.keys() & _SETS.keys():
+            made[name] = _SETS[name](made[name])
         if self.summary is not None:
             made["spoken_summary"] = self.summary
         return made
-
-
-def _defined(raw: dict[str, Any]) -> Definition:
-    fields = {key: value for key, value in raw.items() if key not in _NOT_FIELDS}
-    fields = _resolved(fields)
-    pattern = raw.get("summary")
-    summary = None if pattern is None else functools.partial(_said, pattern=pattern)
-    needs = frozenset(_open_places(fields))
-    said = Definition(fields, _resolved(raw.get("web", {})), needs, summary)
-    if not needs:
-        said.made.update(said._kept({}))  # ruff: ignore[private-member-access] - its own module
-    return said
 
 
 INDEX: Final[dict[str, Any]] = contract.operations("index")
@@ -182,12 +206,16 @@ def definition(name: str) -> Definition:
     if name not in _RAW:
         msg = f"contracts/operations/ defines no operation {name!r}"
         raise ValueError(msg)
-    return _defined(_RAW[name])
+    raw = _RAW[name]
+    read = _read_fields({key: value for key, value in raw.items() if key not in _NOT_FIELDS})
+    pattern = raw.get("summary")
+    summary = None if pattern is None else functools.partial(_said, pattern=pattern)
+    return Definition(raw, read, _needs([read]), _read(raw.get("web", {})), summary)
 
 
 def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type] - a number or a list
     """Return a rule of an argument (`maxLength`, `enum`), for the code that keeps to it too."""
-    return definition(name).fields["parameters"]["properties"][argument][rule]
+    return _read(_RAW[name]["parameters"]["properties"][argument][rule])
 
 
 def for_web(name: str) -> dict[str, Any]:
