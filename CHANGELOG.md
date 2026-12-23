@@ -80,7 +80,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   in a chat is still made in Python. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
-  holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
+  listens to the page and to the client, reads replies aloud and gives the samples of voices, while the speech models
+  stay in Python. A recording is not kept when its page has left before its words came, and an account may have three
+  replies or samples spoken at once. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
   model server off, a look-up that must be checked first is refused at once. It answers for an account's
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify

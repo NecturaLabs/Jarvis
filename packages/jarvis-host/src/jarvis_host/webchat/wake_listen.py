@@ -79,7 +79,7 @@ def serve(
 ) -> tuple[HTTPStatus, str] | None:
     """Handle one VAD-gated wake-listen WebSocket; return `(status, error)` if refused early."""
     if not (token := accept_token(headers)):
-        return HTTPStatus.BAD_REQUEST, "Wake-listen audio is sent here over a WebSocket."
+        return HTTPStatus.BAD_REQUEST, contract.TEXTS["voice"]["wake_socket"]
     try:
         with (
             listener.speech.wake_session(listener.root) as ear,

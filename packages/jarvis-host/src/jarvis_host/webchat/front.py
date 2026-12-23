@@ -286,6 +286,9 @@ HOLDS: Final[dict[str, Callable[[Site, dict[str, object], socket.socket], None]]
     "wake_ear": front_speech.wake_ear,
     "vad_model": front_speech.vad_model,
     "speak": front_speech.speak,
+    "hear": front_speech.hear,
+    "sample": front_speech.sample,
+    "reply": front_speech.reply,
     "look_up": front_research.look_up,
 }
 

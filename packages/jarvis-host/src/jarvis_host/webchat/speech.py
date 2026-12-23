@@ -16,6 +16,7 @@ Each kind runs one at a time: the PC runs the owner's own Jarvis and games besid
 
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import logging
@@ -68,8 +69,10 @@ VAD_SETTINGS: dict[str, float] = contract.LIMITS["speech_burst"]
 MAX_CACHED_VOICES = 8  # style wrappers per engine; ONNX sessions are already shared process-wide
 # How long playing a reply waits for the same chat's reply still being spoken as it streamed: a
 # reply of `MAX_SPOKEN_CHARS` takes well under this on the CPU; past it, the reply is spoken anew.
-STREAM_WAIT_S = 180.0
+STREAM_WAIT_S: float = contract.LIMITS["speech"]["streamed_s"]
 _CLIP = re.compile(r"[0-9a-f]{32}")
+# A recording or its words, also one that `write_new` was stopped in the middle of.
+_PENDING_FILE = re.compile(r".+\.(?:wav|txt)(?:\.[0-9a-f]{32})?")
 WAV = "audio/wav"
 OPUS = "audio/ogg; codecs=opus"
 STOP_POLL_S = 0.25  # how often who waits for the voice looks whether it still has to
@@ -117,6 +120,11 @@ class _Here:
 
 
 HERE: Worker = _Here()
+
+
+def reason(why: Exception) -> str:
+    """Return what the log says of a failure: an `OSError`'s own words also name the file."""
+    return (why.strerror if isinstance(why, OSError) else None) or str(why)
 
 
 def audio_format(value: object) -> str | None:
@@ -291,10 +299,10 @@ class Speech:
             speaker = self._live.get((str(root), session))
         return speaker if speaker is not None and speaker.text == text else None
 
-    def _await_streams(self, root: Path, session: str) -> None:
+    def _await_streams(self, root: Path, session: str, stopped: Callable[[], bool]) -> None:
         key = (str(root), session)
         with self._streams_done:
-            self._streams_done.wait_for(lambda: key not in self._streams, timeout=STREAM_WAIT_S)
+            _wait(self._streams_done, lambda: key not in self._streams, stopped)
 
     @contextlib.contextmanager
     def _claim(self, active: set[str], profile: str) -> Generator[None]:
@@ -308,7 +316,7 @@ class Speech:
             with self._guard:
                 active.discard(profile)
 
-    def hear(self, root: Path, data: bytes) -> tuple[str, str]:
+    def hear(self, root: Path, data: bytes, worker: Worker = HERE) -> tuple[str, str]:
         """Transcribe a recording and keep it until its request is sent; return words and clip.
 
         A recording that is not a short 16 kHz mono WAV raises `read_wav`'s ValueError, one that
@@ -322,9 +330,11 @@ class Speech:
         with self._claim(self._hearing_profiles, root.name):
             try:
                 with speech_timed("hear"):
-                    words = self._models().hear(pcm)
+                    words = worker.do(lambda: self._models().hear(pcm))
             except HearingError as exc:
                 raise SpeechError from exc
+            if worker.is_over():  # nobody would hear of the clip
+                raise SpeechError
             return words, self.keep_pending(root, pcm, words)
 
     @contextlib.contextmanager
@@ -348,13 +358,21 @@ class Speech:
 
     @staticmethod
     def keep_pending(root: Path, pcm: bytes, words: str) -> str:
-        """Keep a recording and its words until its request is sent; return its clip."""
+        """Keep a recording and its words until its request is sent; return its clip.
+
+        Raises:
+            OSError: it could not be kept, and nothing of it was.
+        """
         clip = uuid4().hex
         pending = _speech_dir(root, PENDING)
         try:
             _expire(pending)
-            _write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
-            _write_new(pending, f"{clip}.txt", words.encode())
+            write_new(pending, f"{clip}.wav", wav_bytes(pcm, RATE))
+            try:
+                write_new(pending, f"{clip}.txt", words.encode())
+            except OSError:  # nobody hears of the clip
+                os.unlink(f"{clip}.wav", dir_fd=pending)
+                raise
             _trim_pending(pending)
         finally:
             os.close(pending)
@@ -377,7 +395,7 @@ class Speech:
         digest = hashlib.sha256(f"{setting}\0{fallback}\0{text}".encode()).hexdigest()[:16]
         return setting, fallback, f"reply-{digest}.wav"
 
-    def say(self, root: Path, session: str, text: str) -> bytes:
+    def say(self, root: Path, session: str, text: str, worker: Worker = HERE) -> bytes:
         """Return a saved reply spoken in the profile's voice, keeping it in the chat's folder.
 
         A reply is spoken once per voice: playing it again sends the kept recording, named by
@@ -390,14 +408,14 @@ class Speech:
         if keep:
             with contextlib.suppress(OSError):
                 return _read_kept(root, session, name)
-            self._await_streams(root, session)
+            self._await_streams(root, session, worker.is_over)
             with contextlib.suppress(OSError):
                 return _read_kept(root, session, name)
         with self._claim(self._speaking_profiles, root.name):
             if keep:
                 with contextlib.suppress(OSError):
                     return _read_kept(root, session, name)
-            data = self._in_turn(setting, text, fallback, HERE.is_over)
+            data = worker.do(lambda: self._in_turn(setting, text, fallback, worker.is_over))
             if keep:
                 self._store_kept(root, session, name, data)
             return data
@@ -412,7 +430,7 @@ class Speech:
             return None
 
     def reply_audio(
-        self, root: Path, session: str, text: str, *, opus: bool
+        self, root: Path, session: str, text: str, *, opus: bool, worker: Worker = HERE
     ) -> Iterator[dict[str, object]]:
         """Yield a saved reply's speech as the page's `audio` events, Ogg Opus with `opus`.
 
@@ -423,10 +441,12 @@ class Speech:
         if (kept := self.kept_reply(root, session, text)) is not None:
             yield audio_event(0, kept, opus=opus, whole=True)
             return
-        for seq, piece in enumerate(self.say_pieces(root, session, text)):
+        for seq, piece in enumerate(self.say_pieces(root, session, text, worker)):
             yield audio_event(seq, piece, opus=opus)
 
-    def say_pieces(self, root: Path, session: str, text: str) -> Iterator[bytes]:
+    def say_pieces(
+        self, root: Path, session: str, text: str, worker: Worker = HERE
+    ) -> Iterator[bytes]:
         """Yield a saved reply spoken in the profile's voice, piece by piece, as soon as each is.
 
         A kept recording is one piece. A reply still being spoken as it streamed gives the
@@ -444,14 +464,16 @@ class Speech:
                 return
             if (live := self._live_speaker(root, session, text)) is not None:
                 given = 0
-                for piece in live.pieces():
+                for piece in live.pieces(worker.is_over):
                     given += 1
                     yield piece
                 if given:
                     return
-        yield from self._speak_anew(root, session, text, name if keep else "")
+        yield from self._speak_anew(root, session, text, name if keep else "", worker)
 
-    def _speak_anew(self, root: Path, session: str, text: str, name: str) -> Iterator[bytes]:
+    def _speak_anew(
+        self, root: Path, session: str, text: str, name: str, worker: Worker
+    ) -> Iterator[bytes]:
         """Speak `text` sentence by sentence, yielding each, and keep it as `name` when given."""
         with self._claim(self._speaking_profiles, root.name):
             if name:
@@ -469,7 +491,8 @@ class Speech:
                 if not piece:
                     continue
                 room -= len(piece)
-                wav, pcm, rate = self.say_piece(root, piece)
+                say = functools.partial(self.say_piece, root, piece, stopped=worker.is_over)
+                wav, pcm, rate = worker.do(say)
                 if pcm is not None and rate > 0:
                     parts.append(pcm)
                 rates.add(rate if pcm is not None else 0)
@@ -491,7 +514,7 @@ class Speech:
             SpeechError: the voice could not be loaded or said nothing.
         """
         setting, fallback = _profile_voices(root, self.cfg)
-        with self._speaking:
+        with self._voice(stopped or HERE.is_over):
             try:
                 if self.speaker is None:
                     pcm, rate = self._synthesize_pcm(setting, text, fallback, stopped)
@@ -545,7 +568,7 @@ class Speech:
         installed = [c for c in candidates if (folder / c.partition(":")[0]).is_dir()]
         return self._models().keep(installed)
 
-    def preview_voice(self, setting: str) -> bytes:
+    def preview_voice(self, setting: str, worker: Worker = HERE) -> bytes:
         """Synthesize a short WAV preview for an owner-configured custom voice, cached in memory.
 
         Raises:
@@ -561,18 +584,21 @@ class Speech:
         ):
             msg = "voice could not be previewed"
             raise SpeechError(msg)
+        return worker.do(lambda: self._sample(chosen.setting, worker.is_over))
+
+    def _sample(self, setting: str, stopped: Callable[[], bool]) -> bytes:
         sample = "Good morning. All systems are operational and ready for your command."
-        with self._speaking:
-            if (cached := self._previews.get(chosen.setting)) is not None:
+        with self._voice(stopped):
+            if (cached := self._previews.get(setting)) is not None:
                 return cached
             try:
-                wav = self._synthesize(chosen.setting, sample)
+                wav = self._synthesize(setting, sample, stopped=stopped)
             except (OSError, ValueError, RuntimeError) as exc:
                 msg = "voice preview failed"
                 raise SpeechError(msg) from exc
             if len(self._previews) >= MAX_CACHED_VOICES:
                 self._previews.clear()
-            self._previews[chosen.setting] = wav
+            self._previews[setting] = wav
             return wav
 
     @contextlib.contextmanager
@@ -593,16 +619,27 @@ class Speech:
         Raises:
             SpeechError: the voice could not be loaded or said nothing, or it was stopped.
         """
+        with self._voice(stopped):
+            try:
+                return self._synthesize(setting, text, fallback=fallback, stopped=stopped)
+            except StoppedError as exc:
+                raise SpeechError from exc
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.warning("a web reply could not be spoken: %s", exc)
+                raise SpeechError from exc
+
+    @contextlib.contextmanager
+    def _voice(self, stopped: Callable[[], bool]) -> Generator[None]:
+        """Have the voice to oneself, which one speaker at a time does.
+
+        Raises:
+            SpeechError: it was `stopped` before the voice was free.
+        """
         while not self._speaking.acquire(timeout=STOP_POLL_S):
             if stopped():
                 raise SpeechError
         try:
-            return self._synthesize(setting, text, fallback=fallback, stopped=stopped)
-        except StoppedError as exc:
-            raise SpeechError from exc
-        except (OSError, ValueError, RuntimeError) as exc:
-            log.warning("a web reply could not be spoken: %s", exc)
-            raise SpeechError from exc
+            yield
         finally:
             self._speaking.release()
 
@@ -651,7 +688,7 @@ class Speech:
         unavailable.
         """
         if self.cfg.audio.speech_server:
-            return HTTPStatus.SERVICE_UNAVAILABLE, "Speech is unavailable."
+            return HTTPStatus.SERVICE_UNAVAILABLE, contract.TEXTS["voice"]["no_samples"]
         return HTTPStatus.UNPROCESSABLE_ENTITY, "Jarvis couldn't make out that recording."
 
 
@@ -668,6 +705,15 @@ def _opened[T](opening: AbstractContextManager[T]) -> Generator[T]:
         except HearingError as exc:
             raise SpeechError from exc
         yield given
+
+
+def _wait(
+    news: threading.Condition, is_there: Callable[[], bool], stopped: Callable[[], bool]
+) -> None:
+    """Wait with `news` held until it `is_there`, it is `stopped`, or `STREAM_WAIT_S` are over."""
+    ends = time.monotonic() + STREAM_WAIT_S
+    while not is_there() and not stopped() and (left := ends - time.monotonic()) > 0:
+        news.wait(min(left, STOP_POLL_S))
 
 
 def _voice_files(cfg: config.Config) -> bool:
@@ -768,12 +814,12 @@ def _write_kept(root: Path, session: str, name: str, data: bytes) -> None:
     """Keep a spoken reply in its session's folder, written whole, through no link."""
     folder = _speech_dir(root, session)
     try:
-        _write_new(folder, name, data)
+        write_new(folder, name, data)
     finally:
         os.close(folder)
 
 
-def _write_new(folder: int, name: str, data: bytes) -> None:
+def write_new(folder: int, name: str, data: bytes) -> None:
     """Write `name` in `folder` whole (mode 0600), by a new temporary file and a rename."""
     temporary = f".{name}.{uuid4().hex}"
     fd = os.open(
@@ -828,7 +874,7 @@ def _expire(pending: int) -> None:
     os.lseek(pending, 0, os.SEEK_SET)
     with os.scandir(pending) as entries:
         for entry in entries:
-            if not entry.name.endswith((".wav", ".txt")):
+            if not _PENDING_FILE.fullmatch(entry.name):
                 continue
             with contextlib.suppress(OSError):
                 if entry.is_file(follow_symlinks=False) and (
@@ -1007,14 +1053,15 @@ class StreamSpeaker:
             self._open = False
             self._speech.stream_ended(self._root, self._session, self)
 
-    def pieces(self) -> Iterator[bytes]:
+    def pieces(self, stopped: Callable[[], bool] = HERE.is_over) -> Iterator[bytes]:
         """Yield the final answer's spoken pieces in order, each as soon as it is spoken."""
         given = 0
         while True:
             with self._produced:
-                self._produced.wait_for(
+                _wait(
+                    self._produced,
                     lambda given=given: self._done or len(self._spoken()) > given,
-                    timeout=STREAM_WAIT_S,
+                    stopped,
                 )
                 ready = self._spoken()[given:]
                 over = self._done or not ready
