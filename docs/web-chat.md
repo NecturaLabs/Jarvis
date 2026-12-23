@@ -66,7 +66,7 @@ meanwhile wait. After five crashes in a minute, or without a usable program, the
 serves the address alone. The log names each of these. To have it serve alone always, set `server = "python"` under
 `[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) and restart the server.
 
-With `start = "rust"` there, `jarvis-web` starts first and the Python server behind it. When one of the two ends, so does the
+`jarvis-web` starts first and the Python server behind it (`start = "python"` turns that around). When one of the two ends, so does the
 other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
 start, and says what to do.
 
@@ -351,7 +351,11 @@ Once a site expires, its link returns 404 while keeping your workspace files and
 intact. Tell Jarvis to serve the site again or choose **Put online** in **Sites** to bring
 it back.
 
-Ask for changes by title or folder. Visitors keep the last release while Jarvis works.
+Ask for changes in your own words, in any language: the title, address or folder of a site, or just "take it offline" for
+the site whose link the chat last gave you. If the chat has given you none, words without a name mean your only
+site, but never open it to everyone. "Make it public" also needs the site's name once the chat has changed files or run
+commands after it gave you the link. If Jarvis cannot tell which site you mean, it changes nothing, says so and asks. You can answer
+with the title alone. Visitors keep the last release while Jarvis works.
 A completed, verified build replaces it at the same address and keeps its audience.
 Ask for a draft if you want to decide when to update the link. To host a folder yourself,
 choose **Sites → New site** and select the output folder containing `index.html`.
@@ -418,7 +422,8 @@ for partial results and refusals.
 
 A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
-requests a quote only for public sharing.
+requests a quote for public sharing, and of what the request calls the site it wants changed. For a request that is
+not about a site it needs neither.
 
 A verification screen can arrive with a successful HTTP status. If Jarvis
 recognizes one, it marks the page unreadable for that conversation and can
@@ -495,7 +500,9 @@ In a preview, `browser_act` accepts a fresh element reference, a key, horizontal
 wheel deltas, a viewport size, reload or an observation. A check compares the requested
 condition with page geometry, focus or dialog state. Page errors and failed resources appear
 with the observation. A passing command proves only its exit status. A page load cannot
-establish that a control works or that a backend accepted a transaction. A screenshot alone
+establish that a control works or that a backend accepted a transaction. The reply then says that the behavior was not
+verified, unless the page has nothing to try: no script, control, form or link to another of its pages. It also says that
+the output alone does not prove a build from current sources, if the page lies in a project or beside its sources. A screenshot alone
 does not establish that the model inspected the picture. After a repair, Jarvis can rebuild and repeat checks in the same request.
 The reply should identify any checks still missing or failing.
 

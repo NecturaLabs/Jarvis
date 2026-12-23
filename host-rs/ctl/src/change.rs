@@ -66,8 +66,8 @@ pub type Values = Map<String, Value>;
 
 /// Does it, or leaves it to Python before anything is said.
 pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
-    let values = &settings.values;
-    let call = Call::of(asked, agent, settings, place)?;
+    let Settings { values, notes } = settings;
+    let call = Call::new(asked, agent, notes, place)?;
     match asked.command {
         "speed" => speed(call, asked.value("value")?),
         "voice" => voice(call, asked.value("name")?, &values["audio"]),
@@ -134,17 +134,14 @@ impl Talk for Call {
 }
 
 impl Call {
-    pub fn of(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Self> {
+    /// `notes` are what is said of the settings.
+    pub fn new(asked: &Asked, agent: bool, notes: &[String], place: &Place) -> Option<Self> {
         Some(Self {
             command: LINE.command_name(asked.command)?,
             place: place.clone(),
             agent,
             // People read them before the answer.
-            errors: if agent {
-                settings.notes.clone()
-            } else {
-                Vec::new()
-            },
+            errors: if agent { notes.to_vec() } else { Vec::new() },
             lines: Vec::new(),
             fields: Map::new(),
             unheard: false,
@@ -175,7 +172,8 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "pc-audio" | "wake" | "start" | "stop" | "restart" | "setup" | "update" => {
+                "model" | "pc-audio" | "wake" | "start" | "stop" | "restart" | "setup"
+                | "update" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {
@@ -228,7 +226,7 @@ impl Call {
     }
 
     /// Writes down that a setting changed. Returns whether it could.
-    fn audit(&mut self, values: &Values, event: &Value) -> bool {
+    pub fn audit(&mut self, values: &Values, event: &Value) -> bool {
         let noted = self.log(values).record(event);
         if let Err(why) = &noted {
             self.not_noted(&why.to_string());
@@ -274,7 +272,7 @@ impl Call {
     }
 
     /// Restarts the voice service if it runs, and never starts the model.
-    fn restart(&mut self) -> bool {
+    pub fn restart(&mut self) -> bool {
         let place = self.place.clone();
         self.apart(|call| restart_running_voice(&place, call, true))
     }

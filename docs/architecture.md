@@ -127,7 +127,7 @@ See [Web tools](reference/web-tools.md).
 | `web/ops.py`, `web/rustanswers.py`, `web/online.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
 | `web/guard.py` | `public_client`: public addresses, ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
-| `reader/`: `apart.py`, `browsing.py`, `lookups.py`, `pages.py`, `sites.py` | Pages, apart (0087). | |
+| `reader/`: `apart.py`, `browsing.py`, `lookups.py`, `pages.py`, `questions.py`, `sites.py` | Pages, apart (0087). | |
 | `web/proxy.py` | `EgressProxy`: the browser's way out, public hosts only. | Reach this PC or the home network. |
 | `web/browser.py` | `Browser`: one agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
@@ -157,7 +157,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
 | `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
-| `modes.py`, `agentmodes.py`, `choices.py` | Desktop coding mode (ADR 0017). | Run `systemctl`; run two models. |
+| `modes.py`, `agentmodes.py`, `rustswitching.py`, `choices.py` | Coding mode (ADR 0017). | Run two models. |
 | `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
 | `control.py`, `mutes.py`, `unixsocket.py` | The control socket, same-user only; input mutes. | Take a command outside its list. |
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |
@@ -236,7 +236,7 @@ See [PC operations](reference/pc-tools.md).
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py`, `behind.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `site_relay.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
-| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`, `jarvisctl profile`. | Switch for PC audio. |
+| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes, text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
 | `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |

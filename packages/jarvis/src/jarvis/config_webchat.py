@@ -36,6 +36,6 @@ class WebchatConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     server: Literal["python", "rust"] = "rust"
-    start: Literal["python", "rust"] = "python"
+    start: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""

@@ -11,7 +11,7 @@ from test_pc_windows import FakeDesktop
 from jarvis import offers
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
-from jarvis.config import Config
+from jarvis.config import Config, ToolsConfig
 from jarvis.memory import tokens
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
@@ -51,7 +51,7 @@ HOOKS = Hooks()
 
 def _full_config() -> Config:
     """Return a config whose registry offers every operation there is."""
-    config = Config()
+    config = Config(tools=ToolsConfig(gate="python"))  # Rust's gate refuses without its program
     return config.model_copy(
         update={
             "audio": config.audio.model_copy(update={"listen_to_pc": True}),

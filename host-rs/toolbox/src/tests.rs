@@ -178,6 +178,16 @@ impl jarvis_tools_spotify::Caller for Nobody {
     }
 }
 
+impl switching::Caller for Nobody {
+    fn own<'a>(&'a self, _: &'a str) -> Later<'a, Option<bool>> {
+        Box::pin(async { None })
+    }
+
+    fn audit(&self, _: &str, _: Value) {}
+
+    fn started(&self, _: &str) {}
+}
+
 impl lookups::Caller for Nobody {
     fn look_up<'a>(&'a self, _: &'a str, _: Value) -> Later<'a, Value> {
         Box::pin(async { Value::Null })

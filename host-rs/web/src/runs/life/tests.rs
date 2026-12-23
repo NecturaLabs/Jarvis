@@ -477,13 +477,39 @@ async fn a_cut_request_goes_on_before_a_new_message() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_comes_back_at_once_waits_for_the_cut_request() {
+    let state = State::new();
+    let mut first = state.serve();
+    first.start(message("one", "1", CHAT)).await;
+    let worker = first.work().await;
+    first.python.abort();
+    drop(worker);
+    first.is_free("one").await;
+    let mut second = state.serve();
+    let cut = second.life.reserve().await;
+    let life = Arc::clone(&second.life);
+    let comes = tokio::spawn(async move { life.expected("one", CHAT).await });
+    assert!(second.life.expected("one", "another").await.is_none());
+    sleep(AGAIN / 2).await;
+    assert!(!comes.is_finished());
+    tokio::spawn(Arc::clone(&second.life).resume(cut));
+    let mut worker = second.work().await;
+    let file = std::fs::read(worker.asked["file"].as_str().unwrap()).unwrap();
+    worker.answers(serde_json::from_slice(&file).unwrap()).await;
+    let run = comes.await.unwrap();
+    assert_eq!(run.expect("it goes on").request, "1");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn no_page_hears_that_a_cut_request_was_stopped() {
     let state = State::new();
     let mut first = state.serve();
     let one = first.start(message("one", "1", CHAT)).await;
     let mut worker = first.work().await;
     let two = first.start(message("two", "2", CHAT)).await; // it waits in the line
+    assert!(!first.life.is_stopping());
     assert_eq!(first.life.line.drain().len(), 2); // before their runs are set aside
+    assert!(first.life.is_stopping(), "a page is told to ask again");
     assert_eq!(worker.hear().await["cut"], true);
     worker.ends("stopped").await;
     for (profile, run) in [("one", one), ("two", two)] {

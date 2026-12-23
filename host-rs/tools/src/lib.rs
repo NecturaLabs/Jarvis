@@ -6,7 +6,9 @@
 //! `redirect`, before a redirect is followed, as Python knows the sites that refused, and `sounds`, how
 //! names sound, as Python has the phonemizer. `save` asks whether a new login may still be saved, right
 //! before it is. `hear` asks what is said in a piece of sound and `show`
-//! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
+//! hands over a picture for the model; both name a file. `own` is what a switch of Jarvis's mode asks of
+//! the process that has it: whether it is busy, and to hold its own mark again; it also tells what goes
+//! into the audit log, which is not answered. `keep` tells it what later calls are held to,
 //! in case this program ends before the call does, and `started` that a long one has begun. `look_up`
 //! is what a look-up asks, with a number of its own as many are asked at once. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
@@ -32,7 +34,7 @@ use anyhow::Context as _;
 use ended::Told;
 use jarvis_program::log::{Event, Level};
 use jarvis_system::scope::Stop;
-use jarvis_toolbox::{Call, Canceller, Toolbox, lookups};
+use jarvis_toolbox::{Call, Canceller, Toolbox, lookups, switching};
 pub use jarvis_toolbox::{Place, helped};
 use jarvis_tools_media::Piece;
 use jarvis_tools_spotify::Memory;
@@ -51,7 +53,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 /// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
 /// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
 /// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
@@ -108,6 +110,11 @@ enum Said {
         id: String,
         ok: bool,
     },
+    /// Python's answer to an `own`.
+    Own {
+        id: String,
+        go: bool,
+    },
     /// Python's answer to one question of a `look_up`.
     LookUp {
         id: String,
@@ -133,6 +140,7 @@ enum Back {
     Save(bool),
     Heard(Option<String>),
     Shown(bool),
+    Own(bool),
 }
 
 impl Back {
@@ -144,6 +152,7 @@ impl Back {
             Self::Save(_) => "save",
             Self::Heard(_) => "hear",
             Self::Shown(_) => "show",
+            Self::Own(_) => "own",
         }
     }
 }
@@ -223,11 +232,11 @@ async fn run(
         link: Arc::new(Link {
             python,
             say,
+            running: Mutex::default(),
             asked: Mutex::default(),
             looks: Mutex::default(),
             looked: AtomicU64::default(),
         }),
-        running: Mutex::default(),
         answering: Mutex::default(),
     });
     let ended = loop {
@@ -238,7 +247,10 @@ async fn run(
             Err(error) => break Err(error),
         }
     };
-    lock(&program.running).clear(); // nobody is left to answer
+    lock(&program.link.running).clear(); // nobody is left to answer
+    // After that, as in `ask`. A switch waits in a thread, and the end would wait for it.
+    lock(&program.link.asked).clear();
+    lock(&program.link.looks).clear();
     program.toolbox.finish().await;
     let mut answering = std::mem::take(&mut *lock(&program.answering));
     while answering.join_next().await.is_some() {} // each has its line in the log
@@ -329,7 +341,6 @@ impl From<Value> for Line {
 struct Program {
     toolbox: Toolbox,
     link: Arc<Link>,
-    running: Mutex<HashMap<String, (Canceller, Stop)>>,
     /// Waits for the end of each call.
     answering: Mutex<JoinSet<()>>,
 }
@@ -339,6 +350,7 @@ struct Link {
     /// The socket, by which a call sees that Python has hung up.
     python: Arc<OwnedFd>,
     say: mpsc::UnboundedSender<Line>,
+    running: Mutex<HashMap<String, (Canceller, Stop)>>,
     /// What the calls asked Python back, by call and type.
     asked: Mutex<HashMap<(String, &'static str), oneshot::Sender<Back>>>,
     /// The same of look-ups, by call and number, and how many there were.
@@ -393,21 +405,23 @@ impl Program {
             Said::Save { id, go } => self.back(id, Back::Save(go)),
             Said::Hear { id, words } => self.back(id, Back::Heard(words)),
             Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
+            Said::Own { id, go } => self.back(id, Back::Own(go)),
             Said::LookUp { id, ask, said } => {
                 if let Some(waiting) = lock(&self.link.looks).remove(&(id, ask)) {
                     let _ = waiting.send(said);
                 }
             }
             Said::Stop { id } => {
-                if let Some((_, stop)) = lock(&self.running).get(&id) {
+                if let Some((_, stop)) = lock(&self.link.running).get(&id) {
                     stop.set();
                 }
             }
             Said::Cancel { id } => {
-                self.link.goes_unanswered(&id);
-                if let Some((call, _)) = lock(&self.running).remove(&id) {
+                if let Some((call, _)) = lock(&self.link.running).remove(&id) {
                     call.cancel();
                 }
+                // After that: a question looks whether its call runs once it is in there.
+                self.link.goes_unanswered(&id);
             }
             Said::Forget { session } => self.toolbox.forget(&session),
         }
@@ -429,7 +443,7 @@ impl Program {
         })
         .write();
         let Some(id) = id else { return };
-        if lock(&self.running).contains_key(&id) {
+        if lock(&self.link.running).contains_key(&id) {
             // It answers what the call asked, which goes on without that answer.
             self.link.goes_unanswered(&id);
             return;
@@ -453,8 +467,11 @@ impl Program {
             request: request.clone(),
             id: id.clone(),
         };
+        // Held until the call is in it: the call begins in another thread and may ask at once.
+        let mut running = lock(&self.link.running);
         let call = self.toolbox.begin(call, &stop, Arc::new(asks));
-        lock(&self.running).insert(id.clone(), (call.canceller(), stop));
+        running.insert(id.clone(), (call.canceller(), stop));
+        drop(running);
         let program = self.clone();
         let mut answering = lock(&self.answering);
         while answering.try_join_next().is_some() {} // those that are over
@@ -464,7 +481,7 @@ impl Program {
             let result = call.await;
             told.ended(&result);
             let result = result.unwrap_or_else(|_| json!({}));
-            if lock(&program.running).remove(&id).is_some() {
+            if lock(&program.link.running).remove(&id).is_some() {
                 let said = json!({
                     "type": "tool_result",
                     "request": request,
@@ -485,9 +502,16 @@ struct Asks {
 }
 
 impl Asks {
+    /// `None` when Python has no answer, also as it gave the call up or is gone. What cannot be ended,
+    /// as it runs in a thread of its own, goes on then and would wait for ever.
     async fn ask(&self, kind: &'static str, mut asked: Value) -> Option<Back> {
         let (answer, waiting) = oneshot::channel();
-        lock(&self.link.asked).insert((self.id.clone(), kind), answer);
+        let question = (self.id.clone(), kind);
+        lock(&self.link.asked).insert(question.clone(), answer);
+        if !lock(&self.link.running).contains_key(&self.id) {
+            lock(&self.link.asked).remove(&question);
+            return None;
+        }
         asked["type"] = kind.into();
         self.tell(asked)?;
         waiting.await.ok()
@@ -520,6 +544,9 @@ impl lookups::Caller for Asks {
             let number = self.link.next_look();
             lock(&self.link.looks).insert((self.id.clone(), number), answer);
             let _asked = Asked(self, number);
+            if !lock(&self.link.running).contains_key(&self.id) {
+                return Value::Null; // given up, as in `ask`
+            }
             asked["about"] = about.into();
             asked["ask"] = number.into();
             lookups::Caller::tell(self, asked);
@@ -596,6 +623,25 @@ impl jarvis_tools_spotify::Caller for Asks {
 
     fn may_save(&self) -> Later<'_, bool> {
         Box::pin(async { matches!(self.ask("save", json!({})).await, Some(Back::Save(true))) })
+    }
+}
+
+impl switching::Caller for Asks {
+    fn own<'a>(&'a self, what: &'a str) -> Later<'a, Option<bool>> {
+        Box::pin(async move {
+            match self.ask("own", json!({"what": what})).await {
+                Some(Back::Own(yes)) => Some(yes),
+                _ => None,
+            }
+        })
+    }
+
+    fn audit(&self, event: &str, about: Value) {
+        self.tell(json!({"type": "own", "what": "audit", "event": event, "about": about}));
+    }
+
+    fn started(&self, line: &str) {
+        self.tell(json!({"type": "started", "text": line, "note": ""}));
     }
 }
 
@@ -679,7 +725,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!lock(&goes.stops)[0].is_set());
-        drop(python);
+        // For every copy: a child that another test starts holds one until it is its own program.
+        python.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(lock(&goes.stops)[0].is_set());
         lock(&goes.held).clear(); // nothing of it is left
     }
@@ -845,7 +892,11 @@ mod tests {
         let (_python, ours) = StdUnixStream::pair().unwrap();
         let goes = Arc::new(Goes::default());
         let program = program(say, ours, goes.clone());
-        program.take(serde_json::from_value(shell_call()).unwrap());
+        for id in ["1", "2"] {
+            let mut call = shell_call();
+            call["id"] = id.into();
+            program.take(serde_json::from_value(call).unwrap());
+        }
         let asked = |id: &'static str| {
             let program = program.clone();
             tokio::spawn(async move {
@@ -865,11 +916,47 @@ mod tests {
         let one = tokio::time::timeout(Duration::from_secs(5), one).await;
         assert!(!one.unwrap().unwrap());
         assert!(!other.is_finished());
-        assert!(lock(&program.running).contains_key("1"));
+        assert!(lock(&program.link.running).contains_key("1"));
         assert!(lines.try_recv().is_err());
+        while lock(&goes.held).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        lock(&goes.held).clear(); // nothing of it is left
+    }
+
+    #[tokio::test]
+    async fn a_call_that_is_given_up_waits_for_no_answer() {
+        let (say, mut lines) = mpsc::unbounded_channel();
+        let (_python, ours) = StdUnixStream::pair().unwrap();
+        let goes = Arc::new(Goes::default());
+        let program = program(say, ours, goes.clone());
+        program.take(serde_json::from_value(shell_call()).unwrap());
         while lock(&goes.held).is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+        let ask = || async {
+            let asks = Asks {
+                link: program.link.clone(),
+                request: String::new(),
+                id: "1".into(),
+            };
+            let asked = asks.ask("own", json!({}));
+            tokio::time::timeout(Duration::from_secs(5), asked).await
+        };
+        let gives_up = async {
+            assert_eq!(lines.recv().await.unwrap().said["type"], "own");
+            program.take(Said::Cancel { id: "1".into() });
+        };
+        // Given up while it waits, and before it asks.
+        let (asked, ()) = tokio::join!(ask(), gives_up);
+        assert!(asked.unwrap().is_none());
+        assert!(ask().await.unwrap().is_none());
+        assert!(lock(&program.link.asked).is_empty());
+        let (link, request, id) = (program.link.clone(), String::new(), "1".into());
+        let asks = Asks { link, request, id };
+        let looks = lookups::Caller::look_up(&asks, "page", json!({}));
+        let looked = tokio::time::timeout(Duration::from_secs(5), looks).await;
+        assert_eq!(looked.unwrap(), Value::Null);
         lock(&goes.held).clear(); // nothing of it is left
     }
 
@@ -938,11 +1025,11 @@ mod tests {
             link: Arc::new(Link {
                 python: Arc::new(python.into()),
                 say,
+                running: Mutex::default(),
                 asked: Mutex::default(),
                 looks: Mutex::default(),
                 looked: AtomicU64::default(),
             }),
-            running: Mutex::default(),
             answering: Mutex::default(),
         })
     }

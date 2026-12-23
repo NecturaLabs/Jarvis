@@ -26,7 +26,7 @@ Holds Jarvis Web's address in front of the Python server
 | `plain.rs` | HTTP/1.1, and passing a connection on byte for byte |
 | `tls.rs` | TLS, HTTP/2 and HTTP/3 |
 | `quic.rs` | `quinn` as the `h3` crate wants it |
-| `streams.rs` | One HTTP/2 or HTTP/3 request passed on as HTTP/1.1 |
+| `streams.rs` | One HTTP/2 or HTTP/3 request, read as the same request over HTTP/1.1 |
 | `head.rs` | Request and reply heads |
 | `api/mod.rs` | Who may ask what about accounts, and the shape of an answer |
 | `api/sign_in.rs`, `oauth.rs` | Signing in and out, and what Google or Discord says of a person |
@@ -48,7 +48,7 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over a talk with `speech/` |
 | `speech/mod.rs`, `places.rs`, `sound.rs`, `kept.rs` | What an account has the speech models do, one thing of a kind at once; its recordings and spoken replies; WAV and Opus |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
-| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
+| `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. `jarvis-reader` does the look-up over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
@@ -105,6 +105,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-spotify/src/consent.rs` | The page at Spotify that asks the user, with `state` and PKCE, for every sign-in |
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `toolbox/src/switching.rs` | `switch_model` and `switch_profile`: whose request it is, and what Python is asked meanwhile |
 | `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
@@ -265,7 +266,8 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/webchat.rs` | `webchat`: who may enter Jarvis Web, tiers, use, maintenance and the web filters, by the rules in `accounts`; `serve` is Python's |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
-| `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
+| `ctl/src/performance.rs` | What the model server says of its last request |
+| `ctl/src/switch.rs` | `model` and `profile`, which show and switch |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -302,6 +304,9 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
+| `services/src/server.rs` | What the model server says of its model, and the asking to load or unload it |
+| `services/src/switching.rs` | The switch of modes, for `jarvisctl model` and the model's `switch_model`: whole, or put back |
+| `services/src/profiles.rs` | The choice between live and the sandbox, with its folders, audit and note |
 | `services/src/files.rs` | Files written whole, and private ones |
 | `services/src/saving.rs` | Saves settings under the lock Python takes, too |
 | `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |
@@ -347,8 +352,8 @@ answers.
 
 ## `agent`: a whole request of the user of this PC
 
-What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. No program uses it yet:
-so far it writes what the model reads before a request.
+What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. `jarvis-ctl`
+answers `-p` with it (`ctl/src/ask.rs`).
 
 | File | What it does |
 |---|---|
@@ -366,6 +371,12 @@ so far it writes what the model reads before a request.
 | `agent/src/model.rs`, `server.rs` | What a request needs of the model, and the model server of the settings, with a client for each mode |
 | `agent/src/expire.rs` | Deletes what was kept longer than `[privacy] keep_days` |
 | `agent/src/audit.rs`, `endings.rs` | What the audit log and the log keep of a request, and what the user hears of one without an answer |
+
+## `reader`: the client of `jarvis-reader`
+
+Starts the Python process that makes text of pages and drives a browser, asks it, and lets it end after a minute without
+a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `reader/src/talk.rs`
+hands a talk over to it. What is said in one has the format of `speech/src/talk.rs`.
 
 ## `logs`: the log files
 
@@ -390,7 +401,7 @@ A library for whoever speaks or listens through `jarvisctl speech`
 | `speech/src/lib.rs` | The connections, and the requests: how names sound, words of a recording, a text read aloud |
 | `speech/src/request.rs` | One request until its last answer, how it is stopped, and why it failed |
 | `speech/src/listen.rs` | A dictation and the wait for the wake word, which go on when the service comes back |
-| `speech/src/talk.rs` | Messages of JSON and raw sound over a socket |
+| `speech/src/talk.rs` | Messages of JSON and raw bytes over a socket, also those of `reader` |
 
 ## `model`, `records`, `pictures`: what every request needs
 

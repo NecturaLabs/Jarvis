@@ -41,7 +41,7 @@ MAX_NOTES: Final[int] = _FACTS["kept"]  # notes kept; the oldest goes when a new
 # How long a change waits for the other process (the voice, the chat) to finish.
 LOCK_WAIT_S: float = _FACTS["wait_s"]
 log = logging.getLogger(__name__)
-SERIOUS = "outside text came into this request or the conversation it remembers"
+SERIOUS: Final[str] = contract.MEMORY_TOOLS["serious"]
 BOUND = "drops"  # the argument `prepare` adds: the text of each note the call takes away
 
 type _Entries = list[tuple[str, bool]]  # each note, and whether PC audio left it

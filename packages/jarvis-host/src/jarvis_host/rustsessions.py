@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final, Literal, override
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.operations import Result, current_request
 from jarvis.policy import Origin
 from jarvis.transcript import SEARCH_NAME, TranscriptSearch
@@ -71,7 +71,7 @@ class RustTranscriptSearch(TranscriptSearch):
     @override
     def _run(self, args: dict[str, Any], room: int) -> Result:
         said = self._call(args, room) or {}
-        done = done_with(said, "the request ended before the search did", ("text", "outside"))
+        done = done_with(said, contract.SESSION_SEARCH["said"]["ended"], ("text", "outside"))
         if not done:
             return super()._run(args, room)
         return Result(done["text"], Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS)

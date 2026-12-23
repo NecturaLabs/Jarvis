@@ -364,6 +364,9 @@ fn a_unit_is_off_only_when_somebody_left_it_so() -> anyhow::Result<()> {
     for other in ["active", "activating", "failed"] {
         assert!(!is_off(&format!("LoadState=loaded ActiveState={other}"))?);
     }
+    // Somebody stopped it, and it took so long that systemd ended it.
+    let forced = "LoadState=loaded ActiveState=failed Result=timeout";
+    assert!(is_off(forced)?);
     assert!(!is_off("LoadState=not-found ActiveState=inactive")?);
     assert!(!is_off("")?);
     pc.systemctl("printf 'LoadState=loaded\\nActiveState=inactive\\n'; exit 1")?;

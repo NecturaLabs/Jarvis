@@ -15,7 +15,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any, Final, override
 
-from jarvis import logfiles
+from jarvis import contract, logfiles
 from jarvis.jsonutil import answered
 from jarvis.longterm.ops import (
     EMPTY,
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
+ENDED: Final[dict[str, str]] = contract.MEMORY_TOOLS["ended"]
 _TOLD: Final = ("text", "outside", "ok", "note")  # of an answer for the model
 
 
@@ -183,8 +184,7 @@ class RustMemoryOps(MemoryOps):
         )
         if said is None:
             return None
-        ended = "the request ended first, so long-term memory was not changed"
-        return done_with(said, ended, () if step == "prepare" else _TOLD)
+        return done_with(said, ENDED["memory"], () if step == "prepare" else _TOLD)
 
     @override
     def _prepare_save(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -200,8 +200,7 @@ class RustMemoryOps(MemoryOps):
         if done is None:
             return super()._save(args)
         if not done:
-            left = self._left() if args.get("replaces") else ""
-            return uncertain(f"it may or may not have been kept{left}")
+            return uncertain("kept", left=self._left() if args.get("replaces") else "")
         return _told(done)
 
     @override
@@ -210,7 +209,7 @@ class RustMemoryOps(MemoryOps):
         if done is None:
             return super()._forget(args)
         if not done:
-            return uncertain(f"memory [{args['id']}] may or may not be forgotten{self._left()}")
+            return uncertain("forgotten", id=args["id"], left=self._left())
         return _told(done)
 
     @override

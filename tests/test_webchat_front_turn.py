@@ -12,6 +12,7 @@ import threading
 import time
 from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Any, Self, override
 
 import httpx
@@ -292,6 +293,67 @@ def test_a_site_is_online_once_its_request_is_done(tmp_path: Path) -> None:
         return [public["site"]["revision"], stopped["text"]]
 
     _in_both(tmp_path, makes)
+
+
+def _asks_of_a_site(
+    serves: _Serves, words: str, action: str, key: str, reply: str, *, label: str = "CHANGE"
+) -> dict[str, Any]:
+    """Have the model change a site after words that only point at one; return the last event."""
+    scope = {"public_request": words} if action == "public" else {}
+    meant = {"site_meant": "unnamed", "site_words": "it"}
+    serves.model.scope = allows(label, site=action, **meant, **scope)
+    serves.model.answers = [
+        called("site_manage", "l", action="list"),
+        called("site_manage", "s", action=action, id=key),
+        said(reply),
+        called("site_completion", complete=True) | {"content": None},
+    ]
+    done = serves.asks(words, chat=serves.chat)
+    serves.model.answers.clear()
+    return done
+
+
+def test_a_chat_goes_on_with_the_site_it_made(tmp_path: Path) -> None:
+    """The words need not name it again, and mean no other of the account's sites."""
+
+    def goes_on(serves: _Serves) -> object:
+        first = _online(serves)
+        assert first["text"].startswith("Your site is ready.")  # one page with nothing left to try
+        site = first["site"]["url"].split("/")[2]
+        assert wait_until(lambda: not serves.model.answers)
+        (serves.workspace / "boats").mkdir()
+        (serves.workspace / "boats" / "index.html").write_text(PAGE)
+        other = serves.posts("/api/sites/create", {"path": "boats", "title": "Boats"})["site"]["id"]
+        asks = partial(_asks_of_a_site, serves)
+        asked = asks("Make it public.", "public", other, "Which one?")
+        assert asked["text"] == "Sites made no change.\n\nWhich one?"
+        before = len(serves.model.asked)
+        public = asks("Make it public.", "public", site, "Done.")
+        # A look at the sites is no work that would end the request it asked about.
+        assert any(b"answers_question" in said for said in serves.model.asked[before:])
+        assert (public["site"]["visibility"], public["site"]["revision"]) == ("public", 2)
+        stopped = asks("Take it offline.", "stop", site, "Done.", label="COMMAND")
+        assert stopped["text"].endswith(SAID["stopped"])
+        gone = asks("Make it public.", "public", site, "Which one?")
+        assert "site" not in gone
+        return [public["site"]["revision"], stopped["text"], gone["text"]]
+
+    _in_both(tmp_path, goes_on)
+
+
+def test_a_chat_that_made_something_since_opens_no_older_site(tmp_path: Path) -> None:
+    def goes_on(serves: _Serves) -> object:
+        site = _online(serves)["site"]["url"].split("/")[2]
+        assert wait_until(lambda: not serves.model.answers)
+        serves.model.scope = allows("CHANGE")
+        serves.model.answers = [called("write_file", path="notes.md", content="T"), said("Saved.")]
+        serves.asks("Save a note.", chat=serves.chat)
+        assert (serves.workspace / "notes.md").is_file()
+        asked = _asks_of_a_site(serves, "Make it public.", "public", site, "Which one?")
+        assert "site" not in asked
+        return asked["text"]
+
+    _in_both(tmp_path, goes_on)
 
 
 def test_a_site_waits_for_words_that_nobody_read(server: _Serves) -> None:

@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from jarvis import (
     __version__,
@@ -110,6 +110,7 @@ from jarvis_host.rustnotes import notes_store
 from jarvis_host.rustpersona import owner_details, persona_store
 from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.rustsessions import transcript_search
+from jarvis_host.rustswitching import switcher_for
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -232,13 +233,13 @@ class Forgetter:
     def _run(self, _args: dict[str, Any]) -> Result:
         request = current_request()
         if request is None or not request.may_act_for_owner or request.scheduled:
-            msg = "Only the owner's own request can clear the conversation."
+            msg = contract.MEMORY_TOOLS["conversation"]["refused"]
             raise OperationError(msg)
         if self._agent is None:
             msg = "There is no conversation to clear here."
             raise OperationError(msg)
         self._agent.forget_after_request()
-        return Result("The conversation is forgotten once this reply ends. Say so in a few words.")
+        return Result(contract.MEMORY_TOOLS["conversation"]["forgotten"])
 
     def operation(self) -> Operation:
         """Return `forget_conversation`."""
@@ -401,7 +402,8 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
     return text
 
 
-PAGE_HEADROOM = 200  # a read page's title line, within the channel's tool_text_chars
+# A read page's title line, within the channel's tool_text_chars.
+PAGE_HEADROOM: Final[int] = contract.WEB["answers"]["headroom"]
 MAX_HINT_NAME_CHARS = 100
 MAX_HINT_CHARS = 800
 MIN_ECHO_WORDS = 4
@@ -845,7 +847,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             reported_model=reported_model,
             web=web_turn,
         ).operations(),
-        profileops.operation(),
+        profileops.operation(config.tools),
         *rustmedia.operations(
             config.tools, config.audio, online.admit, files_boundary(config).readable
         ),
@@ -1376,7 +1378,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     switcher = (
         None
         if units is None
-        else mode_state.Switcher(
+        else switcher_for(
             config,
             units,
             lambda cfg: strata_model(cfg, key),

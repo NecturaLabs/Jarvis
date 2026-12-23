@@ -1,0 +1,13 @@
+[
+  {"text": ["https://birds.example/herons"], "address": true, "hidden": false},
+  {"text": ["https://birds.example/herons"], "hidden": false},
+  {"text": ["birds"], "address": true, "hidden": false},
+  {"text": ["https://a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0"], "address": true, "hidden": true, "kept": "[an address with a secret in it]"},
+  {"text": ["See https://a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0", " today"], "hidden": true, "kept": "See [an address with a secret in it] today"},
+  {"text": ["(www.a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0", ") and\nhttps://birds.example/"], "hidden": true, "kept": "([an address with a secret in it] and\nhttps://birds.example/"},
+  {"text": ["https://user:", "pass@a.example/"], "address": true, "hidden": true, "kept": "[an address with a secret in it]"},
+  {"text": ["the card 4111 1111", " 1111 1111 of the test"], "hidden": true},
+  {"text": ["ａ8f5f167f44f4964", "ｅ6c998dee827110c"], "hidden": true},
+  {"text": ["Herons stand in shallow water, 12 of them."], "hidden": false},
+  {"text": [""], "hidden": false}
+]

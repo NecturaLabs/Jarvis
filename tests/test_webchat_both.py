@@ -876,8 +876,7 @@ def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folde
     build = fingerprint(collect(web.files(), "site"))
     made = {"action": "build", "path": "site", "build": build, "visibility": "private"}
     assert told.turn.site_change == {**made, "title": "Tides"}, _results(model)
-    assert told.reply.startswith("**Verification** An output manifest alone cannot verify")
-    assert told.reply.endswith("\n\nThe page is built.")
+    assert told.reply == "The page is built."  # a look at one plain page leaves nothing open
 
 
 def test_a_picture_reaches_the_model_and_the_workspace(web: Program) -> None:

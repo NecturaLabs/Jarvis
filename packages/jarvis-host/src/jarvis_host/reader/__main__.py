@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis import logfiles
 from jarvis.config import ResearchConfig, ToolsConfig
 from jarvis.operations import OperationStoppedError
+from jarvis_host.reader import questions
 from jarvis_host.reader.browsing import Browsing
 from jarvis_host.reader.lookups import LookUps
 from jarvis_host.reader.pages import Pages
@@ -70,7 +71,11 @@ def look_up(ups: LookUps, question: dict[str, Any], held: socket.socket) -> None
 
 # What the program asks for, by its name. The tools of a web request will have theirs here.
 ANSWERS: Final[dict[str, Callable[[LookUps, dict[str, Any], socket.socket], None]]] = {
-    "look_up": look_up
+    "look_up": look_up,
+    "page": questions.page,
+    "fetch": questions.fetch,
+    "browse": questions.browse,
+    "browser": questions.browser,
 }
 
 

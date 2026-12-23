@@ -103,7 +103,9 @@ MAX_POST_BODY: Final[int] = LIMITS["post"]
 MAX_COMMENT: Final[int] = LIMITS["comment"]
 _WEATHER = contract.WEB["said"]["weather"]
 NO_HOME: str = _WEATHER["no_home"]
-MAX_SAID = 60  # characters of a search or an address a question repeats
+# Characters of a search that a question repeats.
+MAX_SAID: Final[int] = LIMITS["repeated"]
+_DOES: Final[dict[str, str]] = contract.WEB["said"]["does"]
 # A web address as the owner writes one; what a sentence puts after it is cut separately.
 _ADDRESS = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _TRAILING = ".,;:!?)]}"
@@ -172,12 +174,17 @@ def _brief(text: str, limit: int = MAX_SAID) -> str:
     return words[:limit].rsplit(" ", 1)[0]
 
 
+def _searches(name: str) -> Callable[[dict[str, Any]], str]:
+    """Return what says in a few words which search a call of the tool `name` makes."""
+    return lambda args: _DOES[name].format(query=_brief(str(args.get("query", ""))))
+
+
 def _host(url: str) -> str:
     """Return the site of an address as a question names it: its host, or "that page"."""
     try:
-        return urlsplit(url).hostname or "that page"
+        return urlsplit(url).hostname or _DOES["unknown_site"]
     except ValueError:
-        return "that page"
+        return _DOES["unknown_site"]
 
 
 def _unavailable(exc: Exception) -> str:
@@ -1186,9 +1193,10 @@ class WebOps:
     def _read_summary(self, args: dict[str, Any]) -> str:
         """Return the words for a page read, naming its site."""
         try:
-            return f"read {_host(self._named(args, 'url', self._found.listed, 'web_search'))}"
+            site = _host(self._named(args, "url", self._found.listed, "web_search"))
         except OperationError:
-            return "read a page"
+            return _DOES["unnamed"]
+        return _DOES["web_read"].format(site=site)
 
     def _remember(self, seen: deque[str], item: str) -> None:
         with self._found.lock:
@@ -1228,7 +1236,7 @@ class WebOps:
                     "check_sources": self.check_sources,
                 },
                 kept=_stays,
-                spoken_summary=lambda a: f"search the web for {_brief(str(a.get('query', '')))}",
+                spoken_summary=_searches("web_search"),
             ),
             Operation.of(
                 "web_read",
@@ -1242,7 +1250,7 @@ class WebOps:
                 self.reddit_search,
                 {"spoken": self._spoken, "deepens": self._deepens},
                 kept=_stays,
-                spoken_summary=lambda a: f"search Reddit for {_brief(str(a.get('query', '')))}",
+                spoken_summary=_searches("reddit_search"),
             ),
             Operation.of(
                 "reddit_read",
@@ -1263,9 +1271,7 @@ class WebOps:
             Operation.of(
                 "image_search",
                 self.image_search,
-                spoken_summary=lambda a: (
-                    f"search for pictures of {_brief(str(a.get('query', '')))}"
-                ),
+                spoken_summary=_searches("image_search"),
             ),
             Operation.of(
                 "show_image",

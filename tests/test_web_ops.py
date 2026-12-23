@@ -2454,7 +2454,8 @@ def _wired(
     monkeypatch.setattr(online, "Searxng", search)
     monkeypatch.setattr(online, "PageReader", pages)
     monkeypatch.setattr(online, "ArcticShift", reddit)
-    config = Config(tools=ToolsConfig(web="python"))  # whose clients these stand for
+    # Python's web tools, whose clients these stand for, and its gate: Rust's needs its program.
+    config = Config(tools=ToolsConfig(web="python", gate="python"))
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off
     )

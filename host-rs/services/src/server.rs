@@ -1,23 +1,23 @@
-//! What the model server says of itself. Asking never loads the model.
+//! The model server as Jarvis asks it: for its state, to load its model and to free it. Nothing here has
+//! it generate a token, and only [`Server::load`] loads the model.
 
 use std::{
     io,
     net::SocketAddr,
     path::Path,
-    pin::Pin,
+    pin::{Pin, pin},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, ready},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use http::{Request, header};
 use http_body_util::{BodyExt as _, Full, Limited};
 use hyper::{body::Bytes, client::conn::http1};
 use hyper_util::rt::TokioIo;
-use jarvis_services::{Place, Strata, read_run_config};
 use serde_json::{Map, Value};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
@@ -26,13 +26,17 @@ use tokio::{
     time::timeout,
 };
 
-use crate::{performance, private};
+use crate::{Place, Strata, files, read_run_config};
 
 /// How long it has to list its model, and to tell its measurements.
 const LISTED: Duration = Duration::from_secs(5);
 const MEASURED: Duration = Duration::from_secs(2);
 /// How long it has to free the model.
 const FREED: Duration = Duration::from_secs(30);
+/// How long it has to load the model, which waits for a graphics card three times 15 minutes at most.
+const LOADED: Duration = Duration::from_secs(3 * 900 + 120);
+/// How often it is looked whether anybody still waits.
+const LOOK: Duration = Duration::from_millis(50);
 /// More than any answer.
 const LONGEST: usize = 8 << 20;
 
@@ -60,6 +64,8 @@ enum Came {
     Nothing,
     /// The begin of an answer, or it could not be asked at all.
     Broken,
+    /// It has the request and had not answered when nobody waited any more.
+    Late,
 }
 
 impl Server {
@@ -124,36 +130,58 @@ impl Server {
         }
     }
 
+    /// The model's state once more, for one who only needs to know whether it answers with one.
+    pub fn now(&self) -> Option<String> {
+        self.state().flatten()
+    }
+
     /// Its measurements, and none when it tells none. `None` for Python to ask.
     pub fn measured(&self) -> Option<Value> {
         match self.get("/metrics", MEASURED)? {
-            Said::Answer(measured) => performance::is_plain(&measured).then_some(measured),
+            Said::Answer(measured) => Some(measured),
             Said::Nothing => Some(Value::Null),
         }
     }
 
     /// Asks it to free the model, once, and whether it did. An answer that breaks off is none.
     pub fn unload(&self) -> bool {
-        let path = format!("{}/unload", self.base);
-        let request = Request::post(path)
+        matches!(self.post("unload", FREED, &|| false), Came::Answer(_))
+    }
+
+    /// Asks it to load the model, once, waits until it has, and returns whether it took that on. The
+    /// load goes on there when `enough` says that nobody waits any more.
+    pub fn load(&self, enough: &dyn Fn() -> bool) -> bool {
+        matches!(
+            self.post("load", LOADED, enough),
+            Came::Answer(_) | Came::Late
+        )
+    }
+
+    fn post(&self, what: &str, wait: Duration, enough: &dyn Fn() -> bool) -> Came {
+        let request = Request::post(format!("{}/{what}", self.base))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Bytes::from_static(b"{}").into());
-        let sent = request.ok().map(|request| self.send(request, FREED));
-        matches!(sent, Some(Came::Answer(_)))
+        request.map_or(Came::Broken, |request| self.send(request, wait, enough))
     }
 
     /// What it answers. `None` for Python, when something came that is no plain answer in time.
     fn get(&self, path: &str, wait: Duration) -> Option<Said> {
         let request = Request::get(path).body(Full::default()).ok()?;
-        match self.send(request, wait) {
+        match self.send(request, wait, &|| false) {
             Came::Answer(body) => Some(Said::Answer(serde_json::from_slice(&body).ok()?)),
-            Came::Nothing => Some(Said::Nothing),
+            Came::Nothing | Came::Late => Some(Said::Nothing),
             Came::Broken => None,
         }
     }
 
-    /// Sends a request with the key. The wait is for all of the answer.
-    fn send(&self, mut request: Request<Full<Bytes>>, wait: Duration) -> Came {
+    /// Sends a request with the key. The wait is for all of the answer, and ends with `enough` once it
+    /// is sent.
+    fn send(
+        &self,
+        mut request: Request<Full<Bytes>>,
+        wait: Duration,
+        enough: &dyn Fn() -> bool,
+    ) -> Came {
         // Python's client sends no request without a key. The server would refuse it.
         if self.key.is_empty() {
             return Came::Nothing;
@@ -169,9 +197,15 @@ impl Server {
             request.headers_mut().insert(name, value);
         }
         let spoke = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(AtomicBool::new(false));
         let answer = async {
             let stream = TcpStream::connect(self.address).await.ok()?;
-            let stream = Heard(stream, spoke.clone());
+            let stream = Heard {
+                stream,
+                spoke: spoke.clone(),
+                wrote: false,
+                sent: sent.clone(),
+            };
             let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await.ok()?;
             tokio::spawn(connection);
             let answer = sender.send_request(request).await.ok()?;
@@ -185,16 +219,38 @@ impl Server {
         let Ok(runtime) = runtime else {
             return Came::Broken;
         };
-        match runtime.block_on(async { timeout(wait, answer).await }) {
-            Ok(Some(came)) => came,
-            Ok(None) | Err(_) if spoke.load(Ordering::Relaxed) => Came::Broken,
-            Ok(None) | Err(_) => Came::Nothing,
+        let began = Instant::now();
+        let until = began + wait;
+        let came = runtime.block_on(async {
+            let mut answer = pin!(answer);
+            loop {
+                let left = until.saturating_duration_since(Instant::now());
+                // What is not sent is not asked for, however little time there is.
+                let may_end = sent.load(Ordering::Relaxed) || began.elapsed() > LISTED;
+                if left.is_zero() || (may_end && enough()) {
+                    return None;
+                }
+                if let Ok(came) = timeout(left.min(LOOK), &mut answer).await {
+                    return Some(came);
+                }
+            }
+        });
+        match came {
+            Some(Some(came)) => came,
+            _ if spoke.load(Ordering::Relaxed) => Came::Broken,
+            None if sent.load(Ordering::Relaxed) => Came::Late,
+            _ => Came::Nothing,
         }
     }
 }
 
-/// A connection that notes whether anything came.
-struct Heard(TcpStream, Arc<AtomicBool>);
+/// A connection that notes whether anything came, and whether what it had to say went out.
+struct Heard {
+    stream: TcpStream,
+    spoke: Arc<AtomicBool>,
+    wrote: bool,
+    sent: Arc<AtomicBool>,
+}
 
 impl AsyncRead for Heard {
     fn poll_read(
@@ -203,9 +259,9 @@ impl AsyncRead for Heard {
         into: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let before = into.filled().len();
-        let read = ready!(Pin::new(&mut self.0).poll_read(context, into));
+        let read = ready!(Pin::new(&mut self.stream).poll_read(context, into));
         if into.filled().len() > before {
-            self.1.store(true, Ordering::Relaxed);
+            self.spoke.store(true, Ordering::Relaxed);
         }
         Poll::Ready(read)
     }
@@ -217,15 +273,21 @@ impl AsyncWrite for Heard {
         context: &mut Context<'_>,
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.0).poll_write(context, bytes)
+        let wrote = ready!(Pin::new(&mut self.stream).poll_write(context, bytes));
+        self.wrote |= wrote.is_ok();
+        Poll::Ready(wrote)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_flush(context)
+        let flushed = ready!(Pin::new(&mut self.stream).poll_flush(context));
+        if self.wrote && flushed.is_ok() {
+            self.sent.store(true, Ordering::Relaxed);
+        }
+        Poll::Ready(flushed)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0).poll_shutdown(context)
+        Pin::new(&mut self.stream).poll_shutdown(context)
     }
 }
 
@@ -233,7 +295,7 @@ impl AsyncWrite for Heard {
 /// others can read, or that holds more than plain text, and for a key that no request can carry:
 /// Python says so.
 fn key(path: &Path) -> Option<String> {
-    let Some(text) = private::text(path, private::SHORT)? else {
+    let Some(text) = files::read_private(path.to_str()?).ok()? else {
         return Some(String::new());
     };
     if !text
@@ -263,8 +325,8 @@ mod tests {
 
     use super::*;
 
-    /// What comes of asking a server that says this and then waits.
-    fn asked(says: &'static [u8]) -> Option<Said> {
+    /// A server that says this once it is asked, and then waits.
+    fn server(says: &'static [u8]) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         thread::spawn(move || {
@@ -274,13 +336,16 @@ mod tests {
             // Until the other side has given up.
             let _ = asks.read(&mut [0; 1024]);
         });
-        let server = Server {
+        Server {
             address,
             base: String::new(),
             key: "a-key".into(),
             missing: false,
-        };
-        server.get("/", Duration::from_millis(200))
+        }
+    }
+
+    fn asked(says: &'static [u8]) -> Option<Said> {
+        server(says).get("/", Duration::from_millis(200))
     }
 
     #[test]
@@ -292,5 +357,25 @@ mod tests {
         ] {
             assert!(asked(begun).is_none());
         }
+    }
+
+    #[test]
+    fn a_load_goes_on_when_nobody_waits_for_it_any_more() {
+        let took = |says| server(says).load(&|| false);
+        assert!(took(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"));
+        assert!(!took(
+            b"HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\n\r\n{}"
+        ));
+
+        let began = Instant::now();
+        assert!(server(b"").load(&|| began.elapsed() > Duration::from_millis(200)));
+        assert!(began.elapsed() < Duration::from_secs(20));
+        // It is asked for also when nobody waited from the start.
+        assert!(server(b"").load(&|| true));
+        // One that is not there takes nothing on.
+        let mut gone = server(b"");
+        gone.address = SocketAddr::from(([127, 0, 0, 1], 1));
+        assert!(!gone.load(&|| false));
+        assert!(!gone.load(&|| true));
     }
 }

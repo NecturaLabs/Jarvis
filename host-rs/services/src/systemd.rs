@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Read as _},
+    os::unix::process::CommandExt as _,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
@@ -32,6 +33,16 @@ pub struct Systemd<'a> {
     pub place: &'a Place,
 }
 
+/// Why a unit does not run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Down {
+    /// Somebody stopped it, or never started it. One that did not end in time when it was stopped, and
+    /// was killed, was stopped too: systemd calls it failed.
+    TurnedOff,
+    /// It failed, or a condition of its own kept it from its last start.
+    ByItself,
+}
+
 pub(crate) fn has_speech(place: &Place) -> bool {
     Path::new(&format!("{}/{SPEECH}", place.unit_folder())).is_file()
 }
@@ -55,6 +66,9 @@ impl Systemd<'_> {
         let mut command = Command::new("systemctl");
         command.arg("--user").args(args);
         command.env("PATH", &self.place.search);
+        // Ctrl+C reaches every program of the terminal's group. Whether what was asked of systemd is
+        // done must not hang on that.
+        command.process_group(0);
         command
     }
 
@@ -117,18 +131,32 @@ impl Systemd<'_> {
         matches!(&*self.state(unit), "active" | "activating" | "reloading")
     }
 
+    /// Why the unit does not run. `None` while it runs or is being stopped, and when systemd does not
+    /// say.
+    pub fn down(&self, unit: &str) -> Option<Down> {
+        let shown = "--property=LoadState,ActiveState,Result,ConditionResult,\
+                     ConditionTimestampMonotonic";
+        let said = printed(&mut self.command(&["show", shown, unit]), ASK);
+        let (_, said) = said.filter(|(status, _)| status.success())?;
+        let is = |what: &str| said.lines().any(|line| line == what);
+        // systemd forgets a stopped unit that nothing needs, and then shows a check at the time 0.
+        let refused = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
+        let (inactive, failed) = (is("ActiveState=inactive"), is("ActiveState=failed"));
+        if !is("LoadState=loaded") || !(inactive || failed) {
+            return None;
+        }
+        let stopped = (inactive && !refused) || (failed && is("Result=timeout"));
+        Some(if stopped {
+            Down::TurnedOff
+        } else {
+            Down::ByItself
+        })
+    }
+
     /// Whether a unit was stopped, or never started, by whoever decides about it. One that is not
     /// there, that its own check kept from starting, or that systemd does not tell of, was not.
     pub fn turned_off(&self, unit: &str) -> bool {
-        let asked = "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic";
-        let said = printed(&mut self.command(&["show", asked, unit]), ASK);
-        let Some((_, said)) = said.filter(|(status, _)| status.success()) else {
-            return false;
-        };
-        let is = |line: &str| said.lines().any(|said| said == line);
-        // A unit that nobody started, or that systemd forgot since, says no as well, at time 0.
-        let was_kept = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
-        is("LoadState=loaded") && is("ActiveState=inactive") && !was_kept
+        self.down(unit) == Some(Down::TurnedOff)
     }
 
     /// Clears the failed state of those units that are in it. Such a unit refuses to start once it

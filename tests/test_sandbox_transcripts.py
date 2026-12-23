@@ -16,7 +16,7 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis import paths, profiles
 from jarvis.agent import Hooks
-from jarvis.config import AgentConfig, Config, PrivacyConfig
+from jarvis.config import AgentConfig, Config, PrivacyConfig, ToolsConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import request_scope
 from jarvis.policy import Origin
@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
+GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 LIVE_SESSION = "20261130-090000-aaaaaa"
 BOX_SESSION = "20261201-100000-bbbbbb"
 LIVE_WORDS = "my door code is 4417 in live"
@@ -76,7 +77,7 @@ def _run(
     """Build the real app for this environment and run one request with `script` as the model."""
     if not strata_key_file().exists():
         ensure_api_key(strata_key_file())
-    jarvis = build(Config(agent=PYTHON), via=via)
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
     model = ScriptedModel(script)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)

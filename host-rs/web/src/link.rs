@@ -9,7 +9,7 @@
 
 use std::{
     collections::HashMap,
-    io::{self, IoSlice, IoSliceMut, Read as _},
+    io::{self, IoSliceMut, Read as _},
     mem::MaybeUninit,
     net::Shutdown,
     os::fd::{AsFd, OwnedFd},
@@ -26,10 +26,8 @@ use std::{
 use anyhow::Context as _;
 use bytes::Bytes;
 use jarvis_model::server;
-use rustix::net::{
-    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
-    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
-};
+pub use jarvis_reader::{Talk, send};
+use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
@@ -39,8 +37,6 @@ use tokio::{
     sync::{oneshot, watch},
     time::timeout,
 };
-
-pub use jarvis_speech::Talk;
 
 use crate::{
     api::{Checked, Settled, gateway::research, sites, spotify},
@@ -479,22 +475,6 @@ impl Link {
             })
             .await
     }
-}
-
-/// Sends one packet, with a socket beside it.
-pub async fn send(to: &UnixStream, words: &[u8], socket: Option<&StdUnixStream>) -> io::Result<()> {
-    to.async_io(Interest::WRITABLE, || {
-        let mut room = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
-        let mut beside = SendAncillaryBuffer::new(&mut room);
-        let sockets = socket.map(|socket| [socket.as_fd()]);
-        if let Some(sockets) = &sockets {
-            beside.push(SendAncillaryMessage::ScmRights(sockets));
-        }
-        let flags = SendFlags::DONTWAIT | SendFlags::NOSIGNAL;
-        sendmsg(to, &[IoSlice::new(words)], &mut beside, flags)?;
-        Ok(())
-    })
-    .await
 }
 
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {

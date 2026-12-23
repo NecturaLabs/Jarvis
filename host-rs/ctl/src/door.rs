@@ -30,7 +30,7 @@ use crate::{
     line::{Asked, LINE, is_agent},
     logs, memory, migrate, overview, setup, shown, spotify,
     status::{self, Settings},
-    tools, update, webchat,
+    switch, tools, update, webchat,
 };
 
 /// Python in its environment.
@@ -40,6 +40,7 @@ const REFUSED: u8 = 2;
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
+    jarvis_program::log::plain();
     if let Some(answer) = tried(|| answer(environment, words)) {
         return answer.given();
     }
@@ -139,6 +140,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "memory"
             | "unload"
             | "doctor"
+            | "profile"
             | "spotify-login"
             | "webchat"
             | "start"
@@ -238,19 +240,25 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             };
             Some(noted(settings.notes, answer, agent))
         }
+        "model" => {
+            let settings = status::settings(place)?;
+            let answer = switch::model(asked, agent, &settings, place)?;
+            Some(noted(settings.notes, answer, agent))
+        }
+        "profile" => switch::profile(asked, agent, place),
         // The sandbox's settings say nothing of the server that both profiles share.
         "start" | "stop" | "restart" => {
             let settings = match place.sandbox {
                 true => Settings::none(),
                 false => status::settings(place)?,
             };
-            let call = Call::of(asked, agent, &settings, place)?;
+            let call = Call::new(asked, agent, &settings.notes, place)?;
             let answer = lifecycle::answer(call, asked, &settings.values)?;
             Some(noted(settings.notes, answer, agent))
         }
         "setup" | "uninstall" | "update" => {
             let settings = status::settings(place)?;
-            let call = Call::of(asked, agent, &settings, place)?;
+            let call = Call::new(asked, agent, &settings.notes, place)?;
             let answer = match asked.command {
                 "setup" => setup::answer(call, asked)?,
                 "update" => update::answer(call, asked),
@@ -259,7 +267,7 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             Some(noted(settings.notes, answer, agent))
         }
         "migrate-paths" => {
-            let call = Call::of(asked, agent, &Settings::none(), place)?;
+            let call = Call::new(asked, agent, &[], place)?;
             migrate::answer(call, asked)
         }
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),

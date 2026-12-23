@@ -95,6 +95,17 @@ reach the program's address check. That sandbox holds the program read-only and 
 - The terminal client keeps its own guides. They are built into it and chosen by name, with no folder, owner or
   plugin, so there is nothing for the two to share but the security guide's text.
 
+## Amendment (2026-12-23): the switches of mode and profile
+
+`jarvis-tools` can also make the model's switches, `switch_model` and `switch_profile` (`[tools] switching`, off by
+default).
+
+- The program decides again whose request it is, with the rules of the gate, before it changes anything.
+- Only Python knows whether the voice service is in the middle of a request, and it holds the request's own mark. So
+  the program asks it during the call, and Python answers from what it holds. The audit log stays with Python.
+- A switch the program had begun is never made a second time. When the program ends during one, Python puts the
+  files on the saved mode and says which mode that is.
+
 ## Amendment (2026-12-23): what Jarvis says of itself
 
 `jarvis-tools` can also answer `about_jarvis` and `read_jarvis_file` (`[tools] about`).

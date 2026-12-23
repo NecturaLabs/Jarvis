@@ -690,5 +690,5 @@ def _page_summary(args: dict[str, Any]) -> str:
         host, port = parts.hostname, parts.port
     except ValueError:
         host, port = None, None
-    site = f"{host} port {port}" if host and port else host
-    return f"open {site or 'a page'} in your browser"
+    site = _PAGE["port"].format(host=host, port=port) if host and port else host
+    return _PAGE["does"].format(site=site or _PAGE["unknown_site"])

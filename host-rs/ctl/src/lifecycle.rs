@@ -14,10 +14,11 @@ use jarvis_services::{
     Strata,
     lifecycle::{Audit, Lifecycle, Talk as _, Waiting},
     mode,
+    server::Server,
 };
 use serde_json::{Map, Value};
 
-use crate::{change::Call, door::Answer, line::Asked, shown::said, strata::Server};
+use crate::{change::Call, door::Answer, line::Asked, shown::said};
 
 /// The settings, as far as a command reads them.
 type Values = Map<String, Value>;

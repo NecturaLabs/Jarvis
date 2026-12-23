@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import tomlkit
 
-from jarvis import paths
+from jarvis import contract, paths
 from jarvis.audit import AuditLog
 from jarvis.files import write_atomic
 from jarvis.secretfile import private_folder, read_private, write_private
@@ -87,7 +87,7 @@ def refuse_links() -> None:
     """
     for folder in (paths.sandbox_config_dir(), paths.sandbox_state_dir()):
         if (link := linked(folder)) is not None:
-            msg = f"{link} is a link, and the sandbox's folders may hold none. Remove it first"
+            msg = contract.SERVICES["said"]["profile_link"].format(link=link)
             raise SandboxLinkError(msg)
 
 
@@ -149,23 +149,10 @@ def stale_reply() -> str:
 # without which it cannot run (where the models are, the model server, the microphone, the wake
 # words, speech-to-text, the voice). None of the owner's own: persona, places, accounts, folders,
 # plugins, PC audio and recordings stay out (ADR 0043, amended).
-MACHINE_KEYS = ("schema_version", "data_dir")
-MACHINE_TABLES = ("strata", "model")
-MACHINE_AUDIO = (
-    "source",
-    "wake_words",
-    "wake_thresholds",
-    "wake_engine",
-    "azure_python",
-    "speech_server",
-    "speech_server_model",
-    "clean_speech",
-    "transcribe_engine",
-    "transcribe_model",
-    "voice",
-    "speech_speed",
-    "kokoro_phoneme_map",
-)
+_MACHINE: dict[str, list[str]] = contract.SERVICES["sandbox"]
+MACHINE_KEYS = tuple(_MACHINE["keys"])
+MACHINE_TABLES = tuple(_MACHINE["tables"])
+MACHINE_AUDIO = tuple(_MACHINE["audio"])
 
 
 def machine_settings(live: dict[str, object]) -> dict[str, object]:

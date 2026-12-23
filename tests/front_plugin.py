@@ -51,11 +51,7 @@ ABOUT_REQUESTS = (
     "test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten",
     "test_image_upload_reencodes_attaches_and_enforces_limits",
     # The page's voice.
-    "test_webchat_listen.py",
     "test_nothing_is_served_until_the_current_terms_are_accepted",
-    "test_speech_routes_take_only_recordings_and_saved_replies",
-    "test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it",
-    "test_speech_uses_request_after_the_oldest_turn_is_evicted",
     "test_voice_demos",
     "test_webchat_hardening.py",
 )
@@ -179,8 +175,15 @@ _CLOCK = "it moves the clock of the Python server"
 _LIMIT = "it lowers a limit of the Python server"
 _LINE = "it watches the line of the Python server"
 _SITES = "it changes how the Python server releases a site"
+# `test_webchat_front_voice.py` and `test_webchat_front_voice_waits.py` have a stand-in for it.
+_SPEECH = "the program asks the speech service, and this one hears and speaks in Python"
 # What these change in the Python server, the program does not have.
 OF_PYTHON = {
+    "test_server_daemon_threads_and_speech_busy_returns_429": _SPEECH,
+    "test_speech_routes_take_only_recordings_and_saved_replies": _SPEECH,
+    "test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it": _SPEECH,
+    "test_speech_uses_request_after_the_oldest_turn_is_evicted": _SPEECH,
+    "test_gateway_voice_uses_the_signed_in_profile": _SPEECH,
     "test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days": _CLOCK,
     "test_a_cookie_a_browser_may_soon_drop_is_given_again": _CLOCK,
     "test_a_host_from_before_saves_nothing_of_a_report": "it makes an older Python server",

@@ -43,6 +43,10 @@ on:
       - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
+      - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
+      - "packages/jarvis-host/src/jarvis_host/modes.py"
+      - "packages/jarvis-host/src/jarvis_host/profileops.py"
+      - "packages/jarvis/src/jarvis/profiles.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis/src/jarvis/log*.py"
       - "packages/jarvis-host/src/jarvis_host/childlog.py"
@@ -118,9 +122,14 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
+      - "tests/switching_setups.py"
+      - "tests/rust_switching_plugin.py"
+      - "tests/test_switching_program.py"
+      - "tests/test_sandbox*.py"
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -189,6 +198,10 @@ on:
       - "packages/jarvis-host/src/jarvis_host/plugin*.py"
       - "packages/jarvis-host/src/jarvis_host/*about.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
+      - "packages/jarvis-host/src/jarvis_host/rustswitching.py"
+      - "packages/jarvis-host/src/jarvis_host/modes.py"
+      - "packages/jarvis-host/src/jarvis_host/profileops.py"
+      - "packages/jarvis/src/jarvis/profiles.py"
       - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis/src/jarvis/log*.py"
       - "packages/jarvis-host/src/jarvis_host/childlog.py"
@@ -259,9 +272,14 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
+      - "tests/switching_setups.py"
+      - "tests/rust_switching_plugin.py"
+      - "tests/test_switching_program.py"
+      - "tests/test_sandbox*.py"
       - "tests/rust_*.py"
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
+      - "tests/test_reader_questions.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
@@ -317,7 +335,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       UV_PYTHON_PREFERENCE: managed
       PIPEWIRE_REMOTE: /nonexistent
@@ -564,6 +582,16 @@ jobs:
             tests/test_skills.py tests/test_osskills.py tests/test_plugins.py
           uv run --no-sync pytest -q tests/test_guides_program.py
 
+      - name: The switches of mode and profile, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_switching_plugin -m "not local" \
+            tests/test_sandbox.py tests/test_sandbox_steering.py tests/test_sandbox_boundaries.py
+          uv run --no-sync pytest -q tests/test_switching_program.py
+
       - name: What Jarvis says of itself, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -653,7 +681,7 @@ jobs:
       options: --privileged # sandboxes inside the container
     permissions:
       contents: read
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -668,7 +696,11 @@ jobs:
         run: |
           set -euo pipefail
           echo "Server = $PACKAGES/\$repo/os/\$arch" >/etc/pacman.d/mirrorlist
-          pacman -Syyuu --noconfirm --needed bubblewrap git python rustup uv
+          # The archive is slow at times. What came before stays, so each try goes on from there.
+          for try in 1 2 3 4 5; do
+            pacman -Syyuu --noconfirm --needed --disable-download-timeout bubblewrap git python rustup uv && break
+            [ "$try" -lt 5 ] && sleep 15
+          done
           sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           useradd --create-home me
 
@@ -705,7 +737,7 @@ jobs:
             tests/test_webchat_turn_program.py tests/test_web_turn.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
-          uv run --no-sync pytest -q tests/test_reader.py
+          uv run --no-sync pytest -q tests/test_reader.py tests/test_reader_questions.py
           PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
             tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }

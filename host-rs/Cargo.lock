@@ -1020,15 +1020,23 @@ dependencies = [
  "jarvis-gate",
  "jarvis-local",
  "jarvis-logs",
+ "jarvis-memory",
  "jarvis-model",
  "jarvis-operations",
+ "jarvis-outgoing",
+ "jarvis-pictures",
  "jarvis-program",
+ "jarvis-reader",
  "jarvis-records",
+ "jarvis-schedule",
  "jarvis-secrets",
  "jarvis-services",
  "jarvis-settings",
+ "jarvis-speech",
  "jarvis-system",
  "jarvis-toolbox",
+ "jarvis-tools-about",
+ "jarvis-tools-desktop",
  "jarvis-tools-guides",
  "jarvis-tools-media",
  "jarvis-tools-memory",
@@ -1336,6 +1344,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-reader"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "jarvis-logs",
+ "jarvis-program",
+ "jarvis-speech",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "jarvis-records"
 version = "0.1.0"
 dependencies = [
@@ -1396,6 +1418,10 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
@@ -1491,11 +1517,14 @@ dependencies = [
  "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",
+ "jarvis-grounding",
  "jarvis-local",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-schedule",
+ "jarvis-services",
+ "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-about",
  "jarvis-tools-artifacts",
@@ -1754,6 +1783,7 @@ dependencies = [
  "jarvis-outgoing",
  "jarvis-pictures",
  "jarvis-program",
+ "jarvis-reader",
  "jarvis-records",
  "jarvis-reports",
  "jarvis-secrets",

@@ -17,7 +17,8 @@ class ToolsConfig(BaseModel):
     it talks, their details) and the search of earlier sessions,
     `commands` shell commands, `processes` running programs, `artifacts` what Jarvis saves under
     `artifacts/`, `calculate` sums, `schedule` reminders and scheduled requests, `guides` the
-    guides the model reads, `about` what Jarvis says of itself and its own settings files, and
+    guides the model reads, `about` what Jarvis says of itself and its own settings files,
+    `switching` the changes of mode and profile the model makes, and
     `documents` making and changing PDF, Word and Excel files in
     Jarvis Web. With `gate` on `compare` Python decides whether a call may run and the program is
     asked too; on `rust` the program decides, and a call it gives no answer about is refused.
@@ -27,7 +28,7 @@ class ToolsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web: Literal["python", "rust"] = "rust"
-    web_answers: Literal["python", "rust"] = "python"
+    web_answers: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     media: Literal["python", "rust"] = "rust"
     pc: Literal["python", "rust"] = "rust"
@@ -39,8 +40,9 @@ class ToolsConfig(BaseModel):
     documents: Literal["python", "rust"] = "rust"
     calculate: Literal["python", "rust"] = "rust"
     schedule: Literal["python", "rust"] = "rust"
-    gate: Literal["python", "compare", "rust"] = "python"
+    gate: Literal["python", "compare", "rust"] = "rust"
     guides: Literal["python", "rust"] = "rust"
+    switching: Literal["python", "rust"] = "rust"
     about: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
@@ -63,5 +65,6 @@ class ToolsConfig(BaseModel):
             schedule="python",
             gate="python",
             guides="python",
+            switching="python",
             about="python",
         )

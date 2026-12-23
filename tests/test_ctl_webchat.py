@@ -504,6 +504,10 @@ def test_an_agent_is_told_to_ask_for_a_terminal(
     ],
 )
 def test_a_line_that_is_not_right_is_pythons(environment: Path, words: list[str]) -> None:
+    from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
+
+    # The one that is right, `serve`, is Python's by this setting.
+    keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
     assert ask_program(environment, *words).returncode == 7
 
 

@@ -845,7 +845,7 @@ def test_web_scope_retries_a_cutoff_and_runs_the_authorized_command(
     )
     answer(model, [], "Build the project.")
     assert (root / "built").read_text() == "once\n"
-    assert [d["max_tokens"] for d in decisions] == [160, 160]
+    assert [d["max_tokens"] for d in decisions] == [224, 224]
     assert decisions[0]["messages"] == decisions[1]["messages"]
 
 
@@ -2251,7 +2251,7 @@ def test_workspace_vote_does_not_request_a_copy_of_a_long_nonpublic_brief(
     assert "public" in field["description"].lower()
     assert "omit public_request" in vote["messages"][0]["content"].lower()
     assert json.loads(vote["messages"][-1]["content"]) == {"request": words}
-    assert vote["max_tokens"] == 160
+    assert vote["max_tokens"] == 224
 
 
 @pytest.mark.parametrize("mode", ["create", "edit"])

@@ -329,6 +329,12 @@ impl Line {
         self.lock().holds(profile)
     }
 
+    /// Whether a request in this chat has its place here, though it may not have begun again yet.
+    pub fn is_for(&self, profile: &str, chat: &str) -> bool {
+        let state = self.lock();
+        (state.of(profile)).any(|seat| seat.is_run && seat.is_named("", chat))
+    }
+
     /// Keeps the account's requests away while its files are changed.
     pub fn edit(self: &Arc<Self>, profile: &str) -> Result<Editing, Refused> {
         self.change(|state| {

@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.store import Message
     from jarvis_host.webchat.web_state import WebTurn
 
+# What a request may change files with.
+_CHANGES = frozenset({*contract.CHOICES["web_writers"], "run_command"})
 MAX_TURN_MEMORY = 256 * 1024  # bytes of one kept turn, as JSON
 MAX_SENT_MEMORY = 384 * 1024  # bytes of kept turns one request carries, newest first
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
@@ -107,6 +109,22 @@ def as_read(history: list[Message]) -> list[Message]:
         else line
         for line in history
     ]
+
+
+def latest_site(history: Sequence[Message]) -> tuple[str, bool]:
+    """Return the address of the site that the latest reply with one delivered, else "".
+
+    And whether a reply after it changed something, or was stopped before one could tell.
+    """
+    went_on = False
+    for line in reversed(history):
+        if site := line.get("site"):
+            return str(site.get("url", "")), went_on
+        kept = line.get("memory")
+        done = str(kept.get("actions", "")) if isinstance(kept, dict) else ""
+        names = (name.partition(" ")[0] for name in done.split(", "))
+        went_on |= bool(line.get("stopped")) or not _CHANGES.isdisjoint(names)
+    return "", went_on
 
 
 def holds_outside(history: Sequence[Message], summary: dict[str, Any] | None) -> bool:

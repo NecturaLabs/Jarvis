@@ -8,9 +8,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
-  reads the settings, makes the files of accounts, trusts the certificate authorities of your system, deletes recordings
-  that nobody sent and compresses quiet chats. It is off by default.
+- Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
+  accounts, trusts the certificate authorities of your system, deletes recordings that nobody sent and compresses
+  quiet chats. `start = "python"` under `[webchat]` goes back.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -46,7 +46,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
-  words as Python. It is off by default; `web_answers = "rust"` under `[tools]` turns it on.
+  words as Python. `web_answers = "python"` under `[tools]` turns it off.
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
@@ -75,6 +75,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   rights: how much of their life is used, spare blocks, errors and temperature. What a drive or the system does not tell
   is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
+- `jarvis-tools` can also switch the model and the profile when Jarvis does it for you, by the same rules and under the
+  same locks. `switching = "python"` under `[tools]` turns it off.
 - `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
   setting whose name Jarvis does not know, such as a misspelt one, is left out.
 - `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
@@ -325,6 +327,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused. `--local` no longer takes `--page`.
+- The audit log keeps the words of a note (`remember`) only as their length and SHA-256, as it does for long-term
+  memories. The request that asked for the note is still in it as you said it.
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
@@ -405,10 +409,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
   `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
   has a second name on disk (a hard link) is neither read nor changed.
-- `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
-  Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). With `gate = "rust"` that version decides by itself, by the
-  same rules: a call that it gives no answer about is refused, and Jarvis says that it could not decide.
+- The check that decides whether a tool call may run is in Rust, by the same rules
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). A call that it gives no answer about is refused, and Jarvis
+  says that it could not decide. `gate = "python"` under `[tools]` has Python decide, and `gate = "compare"` also logs
+  each call on which the two differ, without a word of it.
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
@@ -427,6 +431,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
+- Switching the model while the model server is off no longer starts it. `jarvisctl model coding` then changes what the
+  server loads when you start it next, and says so. A server that you stop during a switch stays stopped, also when it
+  takes long to stop.
+- A switch of the model counts as soon as the restarted server answers, not after the whole load. If the command or the
+  service ends while the model loads, the mode and the server stay on the same model. The voice service mends within a
+  minute what a switch killed before that left behind. Ctrl+C while the model loads ends only the waiting.
+- `jarvisctl model` and `jarvisctl profile` are answered by the Rust program, also when they switch, with the same words,
+  exit codes and `--agent` line.
 - `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
   the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
   Only a browser that runs as the same user of the PC can bring the login back.
@@ -1506,11 +1518,23 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
+  that your isolated workspace was unavailable. A page that comes back in the first moment after a restart now waits
+  for the request that goes on, and one that comes back while the server is still stopping is told to ask again.
+- A text that the speech service refuses is always told with its reason. When more of it was still on its way, it was said
+  that the service had ended.
 - `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file
   with the key of the model server, and ends with 2.
 - One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
 - After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
   action did not finish cleanly.
+- In Jarvis Web, "make it public" or "take it offline", in any words and language, changes the site whose link the chat
+  last gave you. You had to name the site each time. If it is unclear which site you mean, nothing changes and Jarvis
+  asks; the title is enough as an answer. A folder that is just called `site` no longer counts as that site's name when you
+  say "my recipe site". "Make it public" also needs the name once the chat has worked on something else.
+- A reply of Jarvis Web about a plain page that it looked at no longer opens with "Rendered behavior remains unverified"
+  and a doubt about its sources. Both stay where they are true: for a page with scripts, controls or further pages, and
+  for one that was built from other files.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.

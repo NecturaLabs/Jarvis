@@ -50,7 +50,7 @@ With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the r
 `[agent]`; Jarvis Web always runs on it). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
 either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
 
-Jarvis Web (`--channel web`) has 54 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
+Jarvis Web (`--channel web`) has 57 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
 Each request runs through the code of `jarvis-web` and its Rust engine, the engine in its real sandbox, with the prompt
 and the tools a user of Jarvis Web gets, and always on today's date. It lists, reads, writes and searches files and runs
 commands for real, in a workspace that only holds the case's artifacts and from which no command reaches a host; stubs

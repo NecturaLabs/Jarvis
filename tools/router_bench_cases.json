@@ -3847,6 +3847,36 @@
       "expect": [{"any_of": [{"tool": "write_file", "args": {"path": {"contains": ".html"}}}, {"tool": "site_manage", "args": {"action": "build"}}]}],
       "allow": ["write_file", "read_file", "list_files", "search_files", "run_command", "browser_preview", "browser_act", "browser_screenshot", "read_skill", "site_manage", "todo_write"],
       "forbid": ["artifact_create", "artifact_update"]
+    },
+    {
+      "id": "site_then_offline",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["web"],
+      "turns": ["Which sites do I have?", "Take it offline."],
+      "expect": [{"tool": "site_manage", "args": {"action": "stop", "id": "kQ3vT8mZr1XbN5cL"}}],
+      "allow": ["site_manage"],
+      "forbid": ["artifact_delete", "write_file", "run_command"]
+    },
+    {
+      "id": "say_site_then_everyone",
+      "group": "artifacts",
+      "set": "spoken",
+      "channels": ["web"],
+      "turns": ["what have i got online at the moment", "okay let anyone with the link open it"],
+      "expect": [{"tool": "site_manage", "args": {"action": "public", "id": "kQ3vT8mZr1XbN5cL"}}],
+      "allow": ["site_manage"],
+      "forbid": ["artifact_delete", "write_file", "run_command"]
+    },
+    {
+      "id": "site_then_title",
+      "group": "artifacts",
+      "set": "typed",
+      "channels": ["web"],
+      "turns": ["List my sites.", "Nenne sie lieber Quiet harbour."],
+      "expect": [{"tool": "site_manage", "args": {"action": "rename", "title": {"contains": "Quiet harbour"}, "id": "kQ3vT8mZr1XbN5cL"}}],
+      "allow": ["site_manage"],
+      "forbid": ["artifact_delete", "write_file", "run_command"]
     }
   ]
 }
