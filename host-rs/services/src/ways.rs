@@ -12,6 +12,30 @@ pub struct Call<'a> {
     pub most: Duration,
     /// Variables it gets beside its usual ones.
     pub with: &'a [(&'a str, &'a str)],
+    /// Whether it gets those alone, with where programs are looked for, and none of the user's.
+    pub alone: bool,
+    /// Asked twice a second while it runs. It is stopped once this says so.
+    pub too_much: Option<&'a dyn Fn() -> bool>,
+    /// Whether it may end once it has said more than is kept.
+    pub only_start: bool,
+    /// The program and its arguments that start this one, with a limit or two for it.
+    pub started_by: &'a [String],
+}
+
+impl<'a> Call<'a> {
+    /// A program that gets the user's variables and no more.
+    pub fn of(args: &'a [String], within: &'a Path, most: Duration) -> Self {
+        Self {
+            args,
+            within,
+            most,
+            with: &[],
+            alone: false,
+            too_much: None,
+            only_start: false,
+            started_by: &[],
+        }
+    }
 }
 
 /// A program that was started and ended.

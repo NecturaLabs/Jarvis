@@ -1025,6 +1025,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-local",
  "jarvis-memory",
+ "jarvis-operations",
  "jarvis-program",
  "jarvis-services",
  "jarvis-settings",
@@ -1195,11 +1196,15 @@ version = "0.1.0"
 dependencies = [
  "jarvis-program",
  "jarvis-secrets",
+ "jarvis-services",
  "jarvis-settings",
+ "jarvis-tools-about",
  "jarvis-tools-guides",
+ "jarvis-tools-pc",
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1271,6 +1276,7 @@ dependencies = [
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
+ "jarvis-tools-guides",
  "jiff",
  "regex",
  "rustix",
@@ -1284,6 +1290,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml_edit",
+ "unicode-properties",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 //! The rules that are more than a type and a limit, by their name in the contract.
 
-use std::path::{Component, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 use toml_edit::TableLike;
@@ -250,7 +250,11 @@ pub fn of_section(
                 _ => Err(say("point_length")),
             }
         }
-        "workspace_is_not_protected" => workspace(text(values, "workspace"), folders),
+        "workspace_is_not_protected" => workspace(
+            text(values, "workspace"),
+            &folders.home,
+            &folders.protected(),
+        ),
         "model_endpoint" => {
             let strata = values.get("strata").and_then(Value::as_object);
             let model = values.get("model").and_then(Value::as_object);
@@ -280,11 +284,11 @@ fn mode(values: &Map<String, Value>) -> Result<(), Refused> {
 }
 
 /// Jarvis's own folder may not be home, a hidden folder under it, or where Jarvis or the system
-/// keeps something.
-fn workspace(folder: &str, folders: &Folders) -> Result<(), Refused> {
+/// keeps something, which is `kept`.
+pub fn workspace(folder: &str, home: &Path, kept: &[PathBuf]) -> Result<(), Refused> {
     let named = match folder.strip_prefix('~') {
         Some(rest) => {
-            let mut named = folders.home.clone().into_os_string();
+            let mut named = home.to_owned().into_os_string();
             named.push(rest);
             PathBuf::from(named)
         }
@@ -292,7 +296,7 @@ fn workspace(folder: &str, folders: &Folders) -> Result<(), Refused> {
     };
     let dots = named.components().any(|part| part == Component::ParentDir);
     require(!dots, "workspace_dots")?;
-    let (folder, home) = (folders::real(&named), folders::real(&folders.home));
+    let (folder, home) = (folders::real(&named), folders::real(home));
     require(!home.starts_with(&folder), "workspace_home")?;
     let hidden = folder.strip_prefix(&home).is_ok_and(|below| {
         below
@@ -300,10 +304,9 @@ fn workspace(folder: &str, folders: &Folders) -> Result<(), Refused> {
             .any(|part| part.as_encoded_bytes().starts_with(b"."))
     });
     require(!hidden, "workspace_hidden")?;
-    let system = ["/proc", "/sys", "/dev", "/run"];
-    let shut = folders.protected().into_iter();
-    for shut in shut.chain(system.map(Into::into)) {
-        let shut = folders::real(&shut);
+    let system = folders::SYSTEM.map(Path::new);
+    for shut in kept.iter().map(PathBuf::as_path).chain(system) {
+        let shut = folders::real(shut);
         if folder.starts_with(&shut) || shut.starts_with(&folder) {
             let shut = shut.to_string_lossy();
             return Err(DEFINITION.say("workspace_shut", &[("folder", &shut)]));

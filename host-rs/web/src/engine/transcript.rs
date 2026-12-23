@@ -36,7 +36,7 @@ type Object = Map<String, Value>;
 
 /// Letters of one text. A longer one is cut and says so.
 const LONGEST: usize = 1_000_000;
-const CUT: &str = TEXTS.at("transcript").at("cut").words();
+pub const CUT: &str = TEXTS.at("transcript").at("cut").words();
 /// In place of a call's arguments that cannot be read: nobody can tell a password among them.
 const UNREAD: &str = TEXTS.at("transcript").at("unread").words();
 /// In place of what was heard in PC audio, which is a stranger's speech.
@@ -410,7 +410,14 @@ pub fn is_flat(value: &Value, depth: usize) -> bool {
     depth > 0 && inner.into_iter().all(|inner| is_flat(inner, depth - 1))
 }
 
-fn cut(text: &str) -> String {
+/// Shortens a text that is longer than one is kept, so that it is still seen to be cut.
+pub fn shorten(text: &mut String) {
+    if let Some((end, _)) = text.char_indices().nth(LONGEST + 1) {
+        text.truncate(end);
+    }
+}
+
+pub fn cut(text: &str) -> String {
     text.char_indices().nth(LONGEST).map_or_else(
         || text.to_owned(),
         |(end, _)| format!("{} {CUT}", &text[..end]),
@@ -786,5 +793,15 @@ pub mod tests {
         });
         assert_eq!(lines.collect::<Result<Vec<_>, _>>()?.len(), 80);
         Ok(())
+    }
+
+    #[test]
+    fn a_text_that_is_far_too_long_is_shortened_and_still_seen_to_be_cut() {
+        let mut text = "é".repeat(LONGEST + 9);
+        shorten(&mut text);
+        assert_eq!(text.chars().count(), LONGEST + 1);
+        assert!(cut(&text).ends_with(CUT));
+        shorten(&mut text);
+        assert_eq!(text.chars().count(), LONGEST + 1);
     }
 }

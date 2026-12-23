@@ -70,7 +70,9 @@ class BesideGate:
         said = self._program.call(NAME, asked, session=NAME, within=WITHIN_S, only_reads=True)
         if not said:
             event(LOG, "gate.compare.failed", "No answer to compare", tool=tool)
-        elif said.get("text") != text or said.get("runs") is not (not text):
+            return
+        theirs: str = said["refusal"]["text"] if said["refusal"] else ""
+        if theirs != text or said["runs"] is not (not text):
             event(
                 LOG,
                 "gate.differed",
@@ -78,14 +80,14 @@ class BesideGate:
                 level=logging.WARNING,
                 tool=tool,
                 python=reason_of(text),
-                rust=reason_of(str(said.get("text", ""))),
+                rust=reason_of(theirs),
             )
 
 
 def beside(tools: ToolsConfig) -> BesideGate | None:
     """Return what compares, when `[tools] gate` says so."""
     if tools.gate != "compare":
-        return None
+        return None  # Python decides alone, or Rust does (`rustgate`)
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
     return _of(toolprogram.shared(toolprogram.chosen(tools), use=NAME))

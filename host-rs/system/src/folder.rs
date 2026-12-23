@@ -88,8 +88,8 @@ pub(crate) fn chance() -> io::Result<u64> {
 }
 
 /// Removes a folder and all in it, also what a program made to be in the way: folders that nobody may
-/// look into, or thousands in one another.
-fn remove(folder: &Path) {
+/// look into, or thousands in one another. A link stays.
+pub fn remove(folder: &Path) {
     if remove_within(folder, SOON) {
         return;
     }

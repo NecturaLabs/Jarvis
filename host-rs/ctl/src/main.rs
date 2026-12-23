@@ -15,12 +15,14 @@ mod logs;
 mod memory;
 mod overview;
 mod performance;
+mod plugins;
 mod private;
 mod profile;
 mod shown;
 mod spotify;
 mod status;
 mod strata;
+mod tools;
 mod wrap;
 
 use std::{

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import (
     __version__,
+    contract,
     efforts,
     offers,
     operationdata,
@@ -125,6 +126,7 @@ if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
     from jarvis.longterm.ops import MemoryOps
     from jarvis.model import ModelStatus
+    from jarvis.operations import Decides
     from jarvis_host.notes import NotesStore
     from jarvis_host.owner import OwnerDetails
     from jarvis_host.pc.watch import ScreenWatch
@@ -575,7 +577,7 @@ def files_boundary(config: Config, home: Path | None = None) -> Boundary:
     files = files_in_use(config.files)  # the sandbox's: none of the owner's files (ADR 0043)
     problem = workspace_problem(workspace_path(files, base), create=True)
     if problem:
-        log.warning("files.workspace is not used until it is fixed; jarvisctl doctor says why")
+        log.warning(contract.jarvisctl()["shown"]["said"]["workspace_unused"])
     return Boundary.of(files, base, protected=protected, workspace=not problem)
 
 
@@ -741,6 +743,15 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     """
     section = config.chat if channel == "chat" else config.agent
     return Limits.of(section, config.strata.context)
+
+
+def _decides(tools: ToolsConfig) -> Decides | None:
+    """Return the gate in Rust, when `[tools] gate` says that it decides (ADR 0086)."""
+    if tools.gate != "rust":
+        return None
+    from jarvis_host import rustgate  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    return rustgate.decides(tools)
 
 
 def _offer(  # ruff: ignore[too-many-parameters] - what the flags are made from
@@ -949,6 +960,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
         beside=besidegate.beside(config.tools),
+        decides=_decides(config.tools),
     )
 
 

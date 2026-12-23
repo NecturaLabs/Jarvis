@@ -18,8 +18,10 @@ use crate::{
     facts::{FILES, refused},
     failed::Failed,
     names::{Pattern, folded, one_form, text},
-    path::{plain, real},
+    path::{parts, plain, real},
 };
+
+pub use crate::facts::Opened;
 
 /// Where a sandbox finds the results that were too long for the model, below the scratch folder.
 const RESULTS: &str = "/tmp/tool-results/";
@@ -95,12 +97,114 @@ fn start(path: &Path, names: usize) -> Option<String> {
     (path.iter().count() >= names).then(|| text(start.as_os_str()))
 }
 
+impl Opened {
+    /// The same for the second profile, which opens none of the user's files whatever its settings
+    /// say (ADR 0043). What they shut stays shut.
+    pub fn in_sandbox(self) -> Self {
+        Self {
+            deny: self.deny,
+            ..FILES.sandbox.clone()
+        }
+    }
+
+    /// Jarvis's own folder, no link in it followed.
+    pub fn workspace(&self, home: &Path) -> PathBuf {
+        below(home, &self.workspace)
+    }
+}
+
+/// A path that may begin with `~`. It ends in no `/`, or a link at its end would be taken for what it
+/// leads to.
+fn below(home: &Path, path: &str) -> PathBuf {
+    let path = match path.strip_prefix('~') {
+        Some(rest) => home.join(rest.trim_start_matches('/')),
+        None => path.into(),
+    };
+    path.components().collect()
+}
+
+/// An entry of `deny` in the one form of a name, a path under home or an absolute one: `~/notes`,
+/// `./notes` and `notes/` are all the path `notes` under home.
+fn entry(written: &str) -> String {
+    let entry = written.trim_matches(is_space);
+    match &parts(entry.strip_prefix("~/").unwrap_or(entry))[..] {
+        [root, names @ ..] if root.starts_with('/') => format!("{root}{}", names.join("/")),
+        names => names.join("/"),
+    }
+}
+
+/// An entry with a folder in it as a pattern for whole paths. The folders before the first wildcard are
+/// followed through their links, as the paths are that it is measured against, and taken literally.
+fn anchored(entry: &str, home: &Path) -> String {
+    const WILD: [char; 3] = ['*', '?', '['];
+    let parts = parts(entry);
+    let (base, names) = match &parts[..] {
+        [root, names @ ..] if root.starts_with('/') => (Path::new(root), names),
+        names => (home, names),
+    };
+    let wild = names.iter().position(|name| name.contains(WILD));
+    let (fixed, open) = names.split_at(wild.unwrap_or(names.len()));
+    let head = real(&base.join(fixed.join("/")));
+    let mut pattern = String::new();
+    for letter in text(head.as_os_str()).chars() {
+        match WILD.contains(&letter) {
+            true => pattern.extend(['[', letter, ']']),
+            false => pattern.push(letter),
+        }
+    }
+    for name in open {
+        if !pattern.ends_with('/') {
+            pattern.push('/');
+        }
+        pattern += name;
+    }
+    pattern
+}
+
 /// Whether a path is a file of keys or logins, or what version control keeps.
 pub fn is_credential(path: &Path) -> bool {
     any_named(path, &CREDENTIAL)
 }
 
 impl Boundary {
+    /// What `opened` opens. The folders `shut` are never touched, and `has_workspace` says whether
+    /// Jarvis's own folder can be used: it is open to read and to write then.
+    pub fn of(opened: &Opened, home: &Path, shut: &[PathBuf], has_workspace: bool) -> Self {
+        let home = real(home);
+        let given = has_workspace.then(|| opened.workspace(&home));
+        let workspace = given.as_deref().map(real);
+        let roots = |written: &[String]| {
+            let mut roots: Vec<PathBuf> = Vec::new();
+            let written = written.iter().map(|root| real(&below(&home, root)));
+            for root in written.chain(workspace.clone()) {
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+            }
+            roots
+        };
+        let entries = opened.deny.iter().map(|written| entry(written));
+        let (paths, names): (Vec<_>, _) = entries.partition(|entry| entry.contains('/'));
+        Self {
+            read_roots: roots(&opened.read_roots),
+            write_roots: roots(&opened.write_roots),
+            deny: names,
+            deny_paths: paths.iter().map(|entry| anchored(entry, &home)).collect(),
+            protected: shut.iter().map(|folder| real(folder)).collect(),
+            hidden_allow: opened.hidden_allow.clone(),
+            workspace,
+            workspace_given: given,
+            opens_every_name: false,
+            home,
+        }
+    }
+
+    /// Whether the file tools see Jarvis's own folder and nothing else.
+    pub fn is_only_workspace(&self) -> bool {
+        let is_it = |roots: &[PathBuf]| roots.iter().eq(&self.workspace);
+        self.workspace.is_some() && is_it(&self.read_roots) && is_it(&self.write_roots)
+    }
+
     /// Whether a path is inside the workspace. The folder itself is not.
     pub fn in_workspace(&self, path: &Path) -> bool {
         let workspace = self.workspace.as_deref();

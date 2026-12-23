@@ -143,6 +143,8 @@ admitting another batch, so several calls in one message still respect the reque
 
 With `[tools] gate = "compare"` each decision is also told to `besidegate.py`, which asks `host-rs/gate` about the same call and logs a difference ([ADR 0086](../adr/0086-the-gate-moves-to-rust.md)).
 
+With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call is serious, `gatewire.py` tells the whole call, and `rustgate.py` asks `host-rs/gate` in a `jarvis-tools` of its own, one call at a time. `gatewire.ruled` takes an answer only in the exact forms it knows. Each question ends with a number of its own that cannot be guessed, so an answer can only be to the whole of that question. Anything else, a late answer or a program that ended is the refusal `unanswered`, and that program is ended; the next call starts another. A request that is stopped is left at once. Still Python's: what a call is (`serious`, `withheld`, `unsteered`), what `Operation.prepare` and `run` refuse themselves once the gate lets a call through (the owner-only rule of `pc/ownerrequest.py` among them), the count of actions (`ActionRate`), and writing the audit log.
+
 **Must not.** Run an operation that policy refused, or ask anyone. It keeps nothing between calls. What the comparison says changes no decision.
 
 ### `failures.py`
@@ -227,9 +229,16 @@ With `[tools] gate = "compare"` each decision is also told to `besidegate.py`, w
 
 ### `pluginsync.py`
 
-**Owns.** Git for plugins and `jarvisctl plugins`: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvisctl plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvisctl doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
+**Owns.** Git for plugins in Python, for `jarvisctl update --apply` and where the Rust program does not start. `jarvisctl plugins` and the doctor do the same in Rust, in `host-rs/services/src/plugins/`, with the words, limits and Git settings of `contracts/plugins.json` and the same folders, lock and record. Both hold to this: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvisctl plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvisctl doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
 
 **Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
+
+### `plugingit.py`
+
+**Owns.** Running Git for plugins in Python, with only the settings and variables of `contracts/plugins.json`, a limit of
+memory and of what it may say; and `shown`, which marks each letter of a repository's text that would hide or end a line.
+
+**Must not.** Give Git anything of the user's, or run another program.
 
 ### `pluginchange.py`
 

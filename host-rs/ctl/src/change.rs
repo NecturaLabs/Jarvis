@@ -8,13 +8,13 @@ use std::{
     fs::File,
     io::{self, Read as _, Seek as _, Write as _},
     os::fd::{AsFd as _, OwnedFd},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
 };
 
 use jarvis_contracts::TEXTS;
-use jarvis_local::auditlog::AuditLog;
+use jarvis_local::auditlog::{AuditLog, Rules};
 use jarvis_program::pyjson;
 use jarvis_services::{
     Place, general, holds,
@@ -42,9 +42,10 @@ use crate::{
     door::Answer,
     line::{Asked, LINE, filled},
     memory::kept_by,
-    overview, private,
+    overview, plugins, private,
     shown::{self, said},
     status::Settings,
+    tools::{self, Tool},
 };
 
 /// The version of the files that hold the mutes and the authority over what is heard on the PC.
@@ -59,21 +60,12 @@ const SPEED: [&str; 2] = ["audio", "speech_speed"];
 const VOICE: [&str; 2] = ["audio", "voice"];
 const HEARD: [&str; 2] = ["audio", "transcribe_languages"];
 
-type Values = Map<String, Value>;
+pub type Values = Map<String, Value>;
 
 /// Does it, or leaves it to Python before anything is said.
 pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
-    let Settings { values, notes } = settings;
-    let call = Call {
-        command: LINE.command_name(asked.command)?,
-        place: place.clone(),
-        agent,
-        // People read them before the answer.
-        errors: if agent { notes.clone() } else { Vec::new() },
-        lines: Vec::new(),
-        fields: Map::new(),
-        unheard: false,
-    };
+    let values = &settings.values;
+    let call = Call::of(asked, agent, settings, place)?;
     match asked.command {
         "speed" => speed(call, asked.value("value")?),
         "voice" => voice(call, asked.value("name")?, &values["audio"]),
@@ -81,19 +73,19 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
             let (action, code) = (asked.value("action")?, asked.value("code"));
             language(call, action == "add", code, &values["audio"])
         }
-        "tools" => tool(call, asked.value("name")?, asked.value("setting"), values),
         "pc-audio" => pc_audio(call, asked),
         "wake" => wake(call, asked),
+        "plugins" => plugins::answer(call, asked, values),
         _ => None,
     }
 }
 
 /// One command that changes something.
-struct Call {
+pub struct Call {
     command: &'static str,
-    place: Place,
+    pub place: Place,
     /// Whether the answer is one line of JSON.
-    agent: bool,
+    pub agent: bool,
     /// What an agent is told at the end.
     lines: Vec<String>,
     errors: Vec<String>,
@@ -126,8 +118,25 @@ impl Talk for Call {
 }
 
 impl Call {
+    pub fn of(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Self> {
+        Some(Self {
+            command: LINE.command_name(asked.command)?,
+            place: place.clone(),
+            agent,
+            // People read them before the answer.
+            errors: if agent {
+                settings.notes.clone()
+            } else {
+                Vec::new()
+            },
+            lines: Vec::new(),
+            fields: Map::new(),
+            unheard: false,
+        })
+    }
+
     /// The answer that `work` gives, which returns the exit code.
-    fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
+    pub fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
         Answer::Goes(Box::new(move || {
             let code = work(&mut self);
             self.close(code)
@@ -135,7 +144,7 @@ impl Call {
     }
 
     /// Ends a command that did nothing, because of what is wrong with it.
-    fn refused(self, why: String) -> Answer {
+    pub fn refused(self, why: String) -> Answer {
         self.goes(move |call| {
             call.warn(&why);
             2
@@ -167,7 +176,7 @@ impl Call {
         self.save_what(|_| Ok(Some(changes.to_vec())))
     }
 
-    fn save_what<'a>(
+    pub fn save_what<'a>(
         &mut self,
         changes: impl FnOnce(&Values) -> Result<Option<Vec<Change<'a>>>, NotSaved>,
     ) -> Result<Values, u8> {
@@ -194,19 +203,31 @@ impl Call {
 
     /// Writes down that a setting changed. Returns whether it could.
     fn audit(&mut self, values: &Values, event: &Value) -> bool {
-        // The user's own folder may be reached by a link, as when it lies on another drive.
-        let state = Path::new(&self.place.state);
-        let state = state.canonicalize().unwrap_or_else(|_| state.to_owned());
-        let rules = kept_by(values).unwrap_or_default();
-        let log = AuditLog {
-            state: &state,
-            rules,
-        };
-        let noted = log.record(event);
+        let noted = self.log(values).record(event);
         if let Err(why) = &noted {
-            self.warn(&said("not_audited", &[("why", &why.to_string())]));
+            self.not_noted(&why.to_string());
         }
         noted.is_ok()
+    }
+
+    /// The audit log, kept as the settings say.
+    pub fn log(&self, values: &Values) -> Log {
+        // The user's own folder may be reached by a link, as when it lies on another drive.
+        let state = Path::new(&self.place.state);
+        Log {
+            state: state.canonicalize().unwrap_or_else(|_| state.to_owned()),
+            rules: kept_by(values).unwrap_or_default(),
+        }
+    }
+
+    /// Says that something was done and not written down.
+    pub fn not_noted(&mut self, why: &str) {
+        self.warn(&said("not_audited", &[("why", why)]));
+    }
+
+    /// Gives an agent one more field, which it gets when the command did its work.
+    pub fn field(&mut self, name: &str, value: Value) {
+        self.fields.insert(name.to_owned(), value);
     }
 
     /// Has the running voice service take what was saved. One that is off takes it when it starts.
@@ -243,6 +264,19 @@ impl Call {
         self.lines.extend(lines(&out));
         self.errors.extend(lines(&err));
         restarted
+    }
+}
+
+/// Where the events of a command are written down.
+pub struct Log {
+    state: PathBuf,
+    rules: Rules,
+}
+
+impl Log {
+    pub fn record(&self, event: &Value) -> io::Result<()> {
+        let (state, rules) = (&*self.state, self.rules);
+        AuditLog { state, rules }.record(event)
     }
 }
 
@@ -413,33 +447,39 @@ fn language_lines(action: &str, code: &str, audio: &Value, changed: bool) -> [St
     ]
 }
 
-fn tool(call: Call, name: &str, setting: Option<&str>, values: &Values) -> Option<Answer> {
-    let Some(setting) = setting else {
-        return Some(call.goes(|call| {
-            call.trouble(&said("tool_how", &[]));
-            2
-        }));
+/// Says that it lacks what the tool is to be set to.
+pub fn tool_how(call: Call) -> Answer {
+    call.goes(|call| {
+        call.trouble(&said("tool_how", &[]));
+        2
+    })
+}
+
+/// Switches one of the tools `all` on or off. `values` are the settings.
+pub fn tool(
+    call: Call,
+    name: &str,
+    setting: &str,
+    all: Vec<Tool>,
+    values: &Values,
+) -> Option<Answer> {
+    let Some(mut tool) = all.into_iter().find(|tool| tool.name == name) else {
+        let name = quoted(name);
+        return Some(call.refused(said("tool_unknown", &[("name", &name)])));
     };
-    // Which other tools there are, and what an agent reads of each, is Python's to say.
-    let name = LINE.shown.tools.iter().find(|one| *one == name)?.as_str();
-    if call.agent {
-        return None;
-    }
+    let name = jarvis_operations::names().find(|one| *one == name)?;
     let way = ["boundaries", "classes", name];
-    let class = move |values: &Values| match values["boundaries"]["classes"][name] == "deny" {
-        true => "deny",
-        false => "safe",
-    };
+    tool.is_on = setting != "off";
+    let (is_on, to) = (tool.is_on, tools::class(tool.is_on));
     // Every tool ships switched on, and what is as it ships is no entry.
-    let to = if setting == "off" { "deny" } else { "safe" };
-    let new = move || if to == "deny" { to.into() } else { Value::Null };
+    let new = move || if is_on { Value::Null } else { to.into() };
     if call.place.planned(&[(&way, new())]).ok()?.is_empty() || kept_by(values).is_none() {
         return None;
     }
     Some(call.goes(move |call| {
         let mut was = to;
         let saved = call.save_what(|now| {
-            was = class(now);
+            was = tools::class(tools::is_on(now, name));
             Ok(Some(vec![(&way[..], new())]))
         });
         let values = match saved {
@@ -451,8 +491,9 @@ fn tool(call: Call, name: &str, setting: Option<&str>, values: &Values) -> Optio
         });
         let noted = call.audit(&values, &event);
         let restarted = call.restart();
-        let label = if to == "deny" { "off" } else { "on" };
+        let label = tools::label(is_on);
         call.line(&said("tool_set", &[("name", name), ("label", label)]));
+        call.fields.insert("tool".into(), tool.told());
         u8::from(!(restarted && noted))
     }))
 }
