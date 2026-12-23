@@ -969,6 +969,7 @@ dependencies = [
  "jarvis-system",
  "jarvis-tools-desktop",
  "jarvis-tools-media",
+ "jarvis-tools-memory",
  "jarvis-tools-pc",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
@@ -1006,6 +1007,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "jarvis-tools-memory"
+version = "0.1.0"
+dependencies = [
+ "jarvis-memory",
+ "jarvis-settings",
+ "jarvis-system",
+ "jarvis-tools-web",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

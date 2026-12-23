@@ -58,6 +58,7 @@ class _Answer(BaseModel):
     status: Literal["saved", "replaced", "known", "similar"] | None = None
     error: Literal["", "file", "text", "secret", "full", "missing", "changed"] = ""
     says: str = ""
+    left: str | None = None  # of a memory that is gone: why a copy with its words stays
 
     def found(self) -> list[Memory]:
         return list(itertools.starmap(Memory, self.memories))
@@ -88,6 +89,18 @@ class ProgramStore(MemoryStore):
         """Keep the memories in `path`; `language` is the code replies are in ("": English)."""
         super().__init__(path, language=language)
         self._program = program
+        self._copy = threading.local()  # what the program last said of the copy to this thread
+
+    @override
+    def drop_copy(self) -> str:
+        """Say why a copy with words that are gone stays, "" when it does not.
+
+        The program tried to delete it in the folder where it made the change just before. Looked
+        up again here, a link on the way could lead somewhere else by now.
+        """
+        left: str | None = getattr(self._copy, "left", None)
+        self._copy.left = None
+        return super().drop_copy() if left is None else left
 
     def _ask(self, what: str, *, changes: bool = False, **args: object) -> _Answer | None:
         """Return the program's answer, None when it does not take the call.
@@ -101,6 +114,7 @@ class ProgramStore(MemoryStore):
             "language": self._language(),
             **args,
         }
+        self._copy.left = None  # what it said before is of another call
         why = "the memory program gave no answer"
         try:
             said = self._program.call("memory", asked, session=SESSION, within=WITHIN_S)
@@ -114,6 +128,7 @@ class ProgramStore(MemoryStore):
             answer = None
         if answer is None:
             raise UnknownError(why) if changes else StoreError(why)
+        self._copy.left = answer.left
         if answer.error:
             raise _ERRORS[answer.error](answer.says)
         return answer

@@ -1,0 +1,207 @@
+"""The memory tools through the Rust program `jarvis-tools`, when `[tools] memory` says so.
+
+The program does each call whole: it judges the request, does the work and words the answer (ADR
+0084). It is told what is known of the request with every call and keeps nothing between two. Python
+keeps what each operation is (its schema, its spoken form), and all of it for when there is no
+program. A change that was sent is never made again here.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from typing import TYPE_CHECKING, Any, override
+
+from jarvis import logfiles
+from jarvis.longterm.ops import (
+    EMPTY,
+    FORGET_NAME,
+    SAVE_NAME,
+    SEARCH_NAME,
+    MemoryOps,
+    Recalled,
+    uncertain,
+)
+from jarvis.operations import (
+    OperationError,
+    OperationRefusedError,
+    OperationStoppedError,
+    Result,
+    current_request,
+)
+from jarvis.policy import Origin
+from jarvis_host.memoryprogram import RECALL_S, SESSION, WITHIN_S, store
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from jarvis.config import ToolsConfig
+    from jarvis.longterm.store import MemoryStore
+    from jarvis_host.toolprogram import ToolProgram
+
+LOG = logging.getLogger(__name__)
+
+
+class RustMemoryOps(MemoryOps):
+    """The memory operations and the recall, done by the program and by Python without it."""
+
+    def __init__(  # ruff: ignore[too-many-parameters] - what `MemoryOps` takes, and the program
+        self,
+        kept: MemoryStore,
+        program: ToolProgram,
+        path: Path,
+        *,
+        language: Callable[[], str] = lambda: "",
+        web: bool = False,
+        person: str = "",
+    ) -> None:
+        """Use `program` on the memories in `path`; the rest is as for `MemoryOps`."""
+        super().__init__(kept, web=web, person=person)
+        self._program = program
+        self._path = path
+        self._language = language
+
+    def _call(
+        self, name: str, args: dict[str, Any], *, stopped: Callable[[], bool] | None = None
+    ) -> dict[str, Any] | None:
+        """Return the program's answer, None when it does not take the call, empty without one."""
+        try:
+            return self._program.call(
+                name,
+                {**args, "whose": "account" if self._person == "user" else "owner"},
+                session=SESSION,
+                within=WITHIN_S,
+                setting={"file": str(self._path.absolute()), "language": self._language()},
+                stopped=stopped,
+            )
+        except TimeoutError:
+            return {}
+
+    def _ask(self, name: str, step: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Return what the program did, None when Python must do it and empty when nobody knows.
+
+        What it refused, or could not do, is raised as Python raises it.
+
+        Raises:
+            OperationStoppedError: the request ended first, so nothing was changed.
+        """
+        request = current_request()
+        known = (
+            {}
+            if request is None
+            else {
+                "owner_asked": request.owner_asked,
+                "heard": request.foreign,
+                "scheduled": request.scheduled,
+                "outside": bool(request.outside),
+                "told_empty": EMPTY in request.told,
+            }
+        )
+        stopped = None if request is None else request.cancelled
+        said = self._call(name, {"step": step, "args": args, "request": known}, stopped=stopped)
+        if said is None or not said:
+            return said
+        if (failed := said.get("failed")) is None:
+            return said["done"]
+        if failed["kind"] == "stopped":
+            msg = "the request ended first, so long-term memory was not changed"
+            raise OperationStoppedError(msg)
+        raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(
+            failed["text"]
+        )
+
+    @override
+    def _prepare_save(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._ask(SAVE_NAME, "prepare", args) or super()._prepare_save(args)
+
+    @override
+    def _prepare_forget(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._ask(FORGET_NAME, "prepare", args) or super()._prepare_forget(args)
+
+    @override
+    def _save(self, args: dict[str, Any]) -> Result:
+        done = self._ask(SAVE_NAME, "run", args)
+        if done is None:
+            return super()._save(args)
+        if not done:
+            left = self._left() if args.get("replaces") else ""
+            return uncertain(f"it may or may not have been kept{left}")
+        return _told(done)
+
+    @override
+    def _forget(self, args: dict[str, Any]) -> Result:
+        done = self._ask(FORGET_NAME, "run", args)
+        if done is None:
+            return super()._forget(args)
+        if not done:
+            return uncertain(f"memory [{args['id']}] may or may not be forgotten{self._left()}")
+        return _told(done)
+
+    @override
+    def _search(self, args: dict[str, Any]) -> Result:
+        done = self._ask(SEARCH_NAME, "run", args)
+        return _told(done) if done else super()._search(args)
+
+    @override
+    def recall(self, words: str, *, include_outside: bool = True) -> Recalled:
+        """Return what bears on the owner's `words`, or nothing when that takes over `RECALL_S`.
+
+        The limit covers all of it, also a program that has to start first. When it is over, the
+        program is told so and ends its work.
+        """
+        if not words.strip():
+            return Recalled()
+        done: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        over = threading.Event()
+
+        def work() -> None:
+            args = {"args": {"words": words, "outside": include_outside}}
+            try:
+                done.put(self._call("memory_recall", args, stopped=over.is_set))
+            except Exception:
+                LOG.exception("Long-term memory could not be asked for a request.")
+                done.put({})
+
+        run = logfiles.carrying(work)  # the program's log line carries this request's number
+        threading.Thread(target=run, name="memory-recall", daemon=True).start()
+        try:
+            said = done.get(timeout=RECALL_S)
+        except queue.Empty:
+            over.set()
+            LOG.warning("Long-term memory took too long, so the request goes on without it.")
+            return Recalled()
+        if said is None:
+            return super().recall(words, include_outside=include_outside)
+        if (found := said.get("done")) is None:
+            LOG.warning("Long-term memory could not be read for a request.")
+            return Recalled()
+        return Recalled(found["text"], tuple(found["ids"]), outside=found["outside"])
+
+
+def _told(done: dict[str, Any]) -> Result:
+    """Return an answer of the program as a result, and note what the request now knows."""
+    request = current_request()
+    if request is not None and (empty := done.get("empty")) is not None:
+        (request.told.add if empty else request.told.discard)(EMPTY)
+    origin = Origin.TRANSCRIPT if done["outside"] else Origin.TOOL_STATUS
+    return Result(done["text"], origin, ok=done["ok"], note=done["note"])
+
+
+def memory_ops(
+    path: Path,
+    tools: ToolsConfig,
+    *,
+    language: Callable[[], str] = lambda: "",
+    web: bool = False,
+    person: str = "",
+) -> MemoryOps:
+    """Return the memory operations on `path` as `[tools] memory` says."""
+    kept = store(path, tools, language=language)
+    if tools.memory != "rust":
+        return MemoryOps(kept, web=web, person=person)
+    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
+
+    program = toolprogram.shared(toolprogram.chosen(tools))
+    return RustMemoryOps(kept, program, path, language=language, web=web, person=person)

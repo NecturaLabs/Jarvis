@@ -479,7 +479,7 @@ fn a_memory_with_two_forms_of_a_word_counts_once() {
     let found = store.recall("what colour is the bike", true).unwrap();
     assert_eq!(texts(&found), [bikes]);
     let held = |db: &Connection| rank::words(db, &["bike".into()], false);
-    let held = file::open(&path, Use::Read, WAIT, held).unwrap().unwrap();
+    let held = store.open(Use::Read, held).unwrap().unwrap();
     assert_eq!(held[0].holders, 1);
 }
 

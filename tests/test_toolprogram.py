@@ -116,7 +116,7 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
 
 
-def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
+def test_the_program_gets_only_the_way_to_systemd_and_where_the_state_is(
     program: Make, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for name in hostprogram.SESSION:  # it runs videos' programs in scopes of the user's
@@ -132,7 +132,7 @@ def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
 
     assert said is not None
     ours = [name for name in said["env"] if name != "LC_CTYPE"]  # Python's own, in the script
-    assert ours == sorted(hostprogram.SESSION)
+    assert ours == sorted([*hostprogram.SESSION, hostprogram.STATE])
     assert said["cwd"] == "/"
     # The socket, its errors, nowhere for output, and the listing itself; Python opens the script.
     assert len(said["files"]) <= 5

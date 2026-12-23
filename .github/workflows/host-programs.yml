@@ -22,6 +22,8 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
@@ -67,6 +69,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_longterm_ops.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
@@ -82,6 +85,8 @@ on:
       - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis/src/jarvis/longterm/*.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
@@ -124,6 +129,7 @@ on:
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
+      - "tests/test_longterm_ops.py"
       - "tests/test_memory*.py"
       - "tests/test_pc_*.py"
       - "tests/test_web*.py"
@@ -253,7 +259,10 @@ jobs:
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
           PYTHONPATH: tests
-        run: uv run --no-sync pytest -q tests/test_memory_program.py
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_memory_plugin -m "not local" tests/test_longterm_ops.py
+          uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

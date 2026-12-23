@@ -51,8 +51,14 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 
 - **The crate** `cli-rs/memory` holds the file, its checks, ranking, refusals and changes. The client links it, later
   `jarvisctl` and the web server too.
-- **Python** keeps what is not the store: which memories go beside a request and in which words, the tools' texts, the marks of
-  outside text and the audit events. It gets each memory whole, with its mark. The text the model reads stays the same.
+- **The tools** `memory_save`, `memory_search`, `memory_forget` and each request's recall follow the same setting
+  (`host-rs/tools-memory`). The program does a call whole. Python tells it five facts of the request with every call: the
+  user asked for it, it was heard, it was scheduled, outside text came into it, and it was told that nothing is kept. One
+  that is missing or not understood is a refusal. Python keeps what an operation is for the model, and the audit events. The
+  text the model reads stays the same (`contracts/memory_tools.json`).
+- **Whose memories.** A call says whether they are the owner's or an account's. For an account the program refuses the
+  owner's file, by whatever path, link or second name it comes. For that it is told at its start where the owner's state is.
+- **When nobody waits any more** the program stops: a recall ends and notes no use, and a change is made whole or not at all.
 - **`[tools] memory`** chooses, `"python"` first. While both exist, Python answers by itself when the program cannot be asked.
   A change that was sent and got no answer is not repeated: Jarvis says that it does not know whether it was kept.
 - **Once the Python store is deleted,** a missing program means that a request goes on without memories, and that a tool says
@@ -86,7 +92,7 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
   now it holds memories in its own memory, too. The security review has to weigh this. The way out is a program of its own,
   for about 8.5 MB more.
 - **Bad:** until the Python store goes, there are still two, and the cases have to hold them together.
-- **Not measured:** saving and recalling in Rust, which do not exist yet, and the calls on a slow disk. That `uv sync` needs Cargo
+- **Not measured:** the calls on a slow disk. That `uv sync` needs Cargo
   for option 2 is how such builds work; it was not tried here.
 
 ## Related
