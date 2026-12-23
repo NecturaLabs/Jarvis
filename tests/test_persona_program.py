@@ -162,6 +162,38 @@ def test_the_program_is_told_whose_they_are(tmp_path: Path, person: str, whose: 
     assert [asked["setting"] for asked in program.asked] == files
 
 
+def test_the_program_is_told_what_is_known_of_the_request(tmp_path: Path) -> None:
+    program = Scripted(None, None)
+    op = RustOwnerDetails(program, tmp_path / "config.toml").operation()
+    scopes = (
+        (request_scope(foreign=False, pc_overlap=True), {"overlap": True}),
+        (request_scope(foreign=True, said="x"), {"heard": True}),  # in the sandbox
+    )
+    for scope, known in scopes:
+        with scope as request, handling(request.as_contained()):
+            op.run(NAMED)
+        assert program.asked[-1]["request"] == OWN | known
+
+
+def test_what_the_program_changed_is_read_at_the_next_request(tmp_path: Path) -> None:
+    """Also when the file is as long as before, and of the same moment."""
+    path = tmp_path / "config.toml"
+    path.write_text('[owner]\nname = "Ann"\n', encoding="utf-8")
+    before = path.stat()
+
+    class Writes(ToolProgram):
+        @override
+        def call(self, name: str, args: dict[str, Any], **_more: Any) -> dict[str, Any]:
+            path.write_text('[owner]\nname = "Bob"\n', encoding="utf-8")
+            os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+            return {"done": {"text": "Saved.", "ok": True}}
+
+    details = RustOwnerDetails(Writes(tmp_path / "missing"), path)
+    assert details.details().name == "Ann"
+    _run(details.operation(), {"name": "Bob"})
+    assert details.details().name == "Bob"
+
+
 def test_the_program_gets_the_words_of_a_request_only_for_a_language(tmp_path: Path) -> None:
     program = Scripted(None, None, None)
     op = RustPersonaStore(tmp_path / "persona.json", program).operation()

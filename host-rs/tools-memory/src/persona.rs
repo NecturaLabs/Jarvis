@@ -97,12 +97,11 @@ impl<'a> Persona<'a> {
     fn kept(&self) -> Kept {
         let state = self.state.look().unwrap_or_default();
         let style = strip(words(&state, STYLE)).chars();
-        let style: String = style.take(facts::persona().characters).collect();
         let language = Some(words(&state, LANGUAGE)).filter(|code| languages::knows(code));
         Kept {
-            heard: !style.is_empty() && state.get("heard") == Some(&Value::Bool(true)),
+            heard: state.get("heard") == Some(&Value::Bool(true)),
             language: language.unwrap_or_default().to_owned(),
-            style,
+            style: style.take(facts::persona().characters).collect(),
         }
     }
 
