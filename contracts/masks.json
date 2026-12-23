@@ -5,7 +5,7 @@
     "key_block": "(?i:-----BEGIN[A-Z0-9 ]*PRIVATE KEY-----)(?s:.*?)(?:(?i:-----END[A-Z0-9 ]*PRIVATE KEY-----)|\\z)",
     "url_login": "(?P<before>://)[^{space}:/@]*:[^{space}/@]+(?:@[^{space}/@\"'<>]+)*(?P<after>@)",
     "bearer": "(?P<before>(?i:bearer)[{space}]+)[A-Za-z0-9._~+/-]{16,}=*",
-    "token": "(?i:github_pat_|xox[abprs]-)[A-Za-z0-9_-]{10,}",
+    "token": "(?i:github_pat_|xox[abprs]-)[A-Za-z0-9_-]{10,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|npm_[A-Za-z0-9]{36,}|AIza[A-Za-z0-9_-]{35,}|[rs]k_(?:live|test)_[A-Za-z0-9]{20,}",
     "key_id": "A[KS]IA[0-9A-Z]{16}|a[ks]ia[0-9a-z]{16}",
     "jwt": "(?i:eyj)[A-Za-z0-9_-]{8,}(?P<signed>\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,})?",
     "token_or_word": "(?i:sk-|gh[pousr]_)[A-Za-z0-9_-]{10,}",
