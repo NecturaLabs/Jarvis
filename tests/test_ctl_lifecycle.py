@@ -137,7 +137,7 @@ class Both:
                 write(self.home, file, "")
 
     @contextlib.contextmanager
-    def _ready(self, case: Case) -> Generator[None]:
+    def ready(self, case: Case) -> Generator[None]:
         self.lay_out(case)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(sys, "executable", str(self.environment / "bin/python"))
@@ -153,7 +153,7 @@ class Both:
                 fcntl.flock(held.enter_context(lock.open(encoding="utf-8")), fcntl.LOCK_SH)
             yield
 
-    def _left(self, code: int, out: str, err: str) -> Left:
+    def left(self, code: int, out: str, err: str) -> Left:
         calls = self.home / "stand-in/calls"
         said = calls.read_text("utf-8").splitlines() if calls.exists() else []
         same = [_FREE.sub("so much available", text) for text in (out, err)]
@@ -164,7 +164,7 @@ class Both:
         return dict(os.environ) | {"PATH": f"{self.bin}:{os.environ['PATH']}"}
 
     def program(self, case: Case, *words: str) -> Left:
-        with self._ready(case):
+        with self.ready(case):
             done = subprocess.run(
                 [NAMED, "command", self.environment, *words],
                 capture_output=True,
@@ -174,7 +174,7 @@ class Both:
                 env=self.env(),
             )
             assert "panicked" not in done.stderr
-            return self._left(done.returncode, done.stdout, done.stderr)
+            return self.left(done.returncode, done.stdout, done.stderr)
 
     def python(self, capfd: pytest.CaptureFixture[str], case: Case, *words: str) -> Left:
         real = subprocess.run
@@ -190,7 +190,7 @@ class Both:
                 stand_in.symlink_to("systemctl")
             return real([str(stand_in), *args[1:]], **how)
 
-        with self._ready(case), pytest.MonkeyPatch.context() as patch:
+        with self.ready(case), pytest.MonkeyPatch.context() as patch:
             patch.setattr(subprocess, "run", run)
             patch.setattr(sys, "executable", str(self.environment / "bin/python"))
             patch.setattr(ramguard, "MEMINFO", Path("/proc/meminfo"))
@@ -205,7 +205,7 @@ class Both:
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
             said = capfd.readouterr()
-            return self._left(code, said.out, said.err)
+            return self.left(code, said.out, said.err)
 
     def same(self, capfd: pytest.CaptureFixture[str], case: Case, *words: str) -> Left:
         rust = self.program(case, *words)
@@ -391,7 +391,7 @@ def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, s
     for verb in sorted(called - {"is-active", "show"}):
         # systemd does what it was told, and nobody hears how it went.
         kills = {f"{verb}.does": f': > "{both.home}/stand-in/units/{verb}.does"; kill -9 $PPID\n'}
-        with both._ready(case | {"units": units | kills}):
+        with both.ready(case | {"units": units | kills}):
             words = [NAMED, "command", str(both.environment), command]
             ended = subprocess.run(words, env=both.env(), capture_output=True, check=False)
             assert ended.returncode == -signal.SIGKILL, verb
@@ -404,7 +404,7 @@ def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, s
 
 def test_a_restart_waits_for_another_that_writes_the_servers_files(both: Both) -> None:
     case = _case("restart", served=True, units={services.STRATA_UNIT: "active"})
-    with both._ready(case):
+    with both.ready(case):
         lock = both.home / "state/jarvis-host/mode.lock"
         lock.parent.mkdir(exist_ok=True)
         with lock.open("w", encoding="utf-8") as held:
@@ -453,7 +453,7 @@ def _on_a_terminal(both: Both, after: int, url: str = "") -> Generator[tuple[_Lo
         url = url or f"http://127.0.0.1:{server.server_port}/v1"
         case = _case("start", files={"state/jarvis-host/strata.env": "STRATA_API_KEY=a-key\n"})
         case["settings"] += f'[model]\nbase_url = "{url}"\n'
-        with both._ready(case):
+        with both.ready(case):
             for name in ("journalctl", "tail"):
                 write(both.home, f"stand-in/bin/{name}", "#!/bin/sh\necho starting the engine\n")
                 (both.bin / name).chmod(0o700)
