@@ -74,6 +74,7 @@ PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
 UNREAD = contract.TEXTS["transcript"]["unread"]
+OVERHEARD = contract.TEXTS["transcript"]["heard"]
 MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line cannot be read again
 LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
@@ -303,7 +304,7 @@ class Transcript:
         What was heard in PC audio is a stranger's speech: only its length is kept.
         """
         if origin == Origin.PC_AUDIO.value:
-            text = f"[heard in PC audio, not kept: {len(text)} characters]"
+            text = OVERHEARD.format(length=len(text))
         block = {
             "type": "tool_result",
             "tool_use_id": call_id,
