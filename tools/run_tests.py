@@ -21,6 +21,7 @@ import fcntl
 import operator
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,9 @@ OK_EXITS = frozenset({0, PYTEST_EMPTY_EXIT})
 MAX_SAFE_TMP_LEN = 32
 FOLDER = "jrt-"
 IN_USE = "in-use"  # in a run's folder: the file its run and their shards hold locked
+# A shard takes some five minutes on GitHub's machines, whose job ends after fifteen.
+HANGS_AFTER_S = 600.0
+ENDS_WITHIN_S = 10.0
 # Heavy suites whose runtime per byte exceeds average; weighting keeps shards balanced.
 HEAVY_WEIGHTS = {
     "tests/test_product_rules.py": 8,
@@ -133,6 +137,7 @@ def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, i
     env = os.environ.copy()
     env["PIPEWIRE_REMOTE"] = "/nonexistent"
     env["PULSE_SERVER"] = "unix:/nonexistent"
+    env["PYTHONFAULTHANDLER"] = "1"
     shard_tmp = cfg.base_tmp / f"s{idx}"
     shard_tmp.mkdir(parents=True, exist_ok=True)
     env["TMPDIR"] = str(shard_tmp)
@@ -149,17 +154,34 @@ def _run_shard(idx: int, shard: Sequence[Path], cfg: _RunConfig) -> tuple[int, i
     cmd.extend(p.as_posix() for p in shard)
 
     started = time.monotonic()
-    proc = subprocess.run(
+    with subprocess.Popen(
         cmd,
         cwd=cfg.root,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
         pass_fds=(cfg.in_use,),
-    )
-    return idx, proc.returncode, time.monotonic() - started, proc.stdout
+    ) as proc:
+        said = _heard(proc)
+    return idx, proc.returncode, time.monotonic() - started, said
+
+
+def _heard(proc: subprocess.Popen[str]) -> str:
+    """Return what a shard printed. One that never ends is ended, and shows where each thread was.
+
+    A test has a time limit of its own (`pytest-timeout`), but not the end of the process.
+    """
+    try:
+        return proc.communicate(timeout=HANGS_AFTER_S)[0]
+    except subprocess.TimeoutExpired:
+        proc.send_signal(signal.SIGABRT)  # `faulthandler` then prints the stacks
+    try:
+        said = proc.communicate(timeout=ENDS_WITHIN_S)[0]
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        said = proc.communicate()[0]
+    return f"{said}\nrun_tests: ended after {HANGS_AFTER_S} s without an end of its own\n"
 
 
 def _execute_shards(

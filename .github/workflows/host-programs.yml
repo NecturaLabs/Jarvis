@@ -107,6 +107,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/src/jarvis_host/cli/doctor.py"
       - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/webchat_cmd.py"
       - "packages/jarvis-host/src/jarvis_host/doctorfacts.py"
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
@@ -245,6 +246,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "packages/jarvis-host/src/jarvis_host/cli/doctor.py"
       - "packages/jarvis-host/src/jarvis_host/cli/settings.py"
+      - "packages/jarvis-host/src/jarvis_host/cli/webchat_cmd.py"
       - "packages/jarvis-host/src/jarvis_host/doctorfacts.py"
       - "packages/jarvis-host/src/jarvis_host/languages.py"
       - "packages/jarvis-host/src/jarvis_host/voices.py"
@@ -374,6 +376,7 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
+          JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web # goes by what `webchat` changes
           JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
         run: |
           set -euo pipefail
