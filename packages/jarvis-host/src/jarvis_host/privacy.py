@@ -81,12 +81,13 @@ def doctor_check() -> tuple[bool, str, str]:
     The doctor never changes anything: the fix it names is the command that narrows what it found
     (the voice service narrows them too when it starts).
     """
+    said: dict[str, str] = contract.doctor()["said"]
     found = open_to_others()
     if not found:
-        return True, "config folder, state folder and model log are private", ""
+        return True, said["private"], ""
     shown = ", ".join(f"{place} ({_mode(place) or 0:04o})" for place in found)
     fix = "chmod go-rwx " + " ".join(shlex.quote(str(place)) for place in found)
-    return False, f"other users can read {shown}", fix
+    return False, said["not_private"].format(places=shown), fix
 
 
 def _expire_files(files: Iterable[Path], cutoff: float) -> int:

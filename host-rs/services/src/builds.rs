@@ -185,8 +185,11 @@ fn start_of(digest: &str, most: usize) -> &str {
     digest.get(..most).unwrap_or(digest)
 }
 
-/// Where a program is, as `PATH` has it.
-pub(crate) fn find(name: &str, place: &Place) -> Option<PathBuf> {
+/// Where a program is, as `PATH` has it. One that is named with its folder is looked for there.
+pub fn find(name: &str, place: &Place) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Some(PathBuf::from(name)).filter(|path| runs(path));
+    }
     let mut found = env::split_paths(&place.search).map(|folder| folder.join(name));
     found.find(|path| runs(path))
 }
@@ -197,7 +200,7 @@ pub fn cargo(place: &Place) -> Option<PathBuf> {
     find("cargo", place).or_else(own).filter(|path| runs(path))
 }
 
-pub(crate) fn runs(path: &Path) -> bool {
+pub fn runs(path: &Path) -> bool {
     let found = fs::metadata(path);
     found.is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
 }

@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import socket
 import subprocess
 from dataclasses import dataclass
@@ -90,20 +91,25 @@ LAST_S = 30.0
 FOLDERS: Final = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
 
 
+def _said(name: str, /, **about: object) -> str:
+    said: dict[str, str] = contract.doctor()["said"]
+    return said[name].format(**about)
+
+
 def problem(path: Path, name: str, protocol: int) -> str:
     """Return why the program at `path` cannot be used as `name`, or "" when it can."""
     if not path.is_file():
-        return f"there is no program at {path}"
+        return _said("program_missing", path=path)
     if not is_whole(path):  # and so it is not started, not even to say what it is
         return f"{path} is damaged (jarvisctl update --apply gets it again)"
     said = _version(path)
     if not said:
-        return f"{path} does not run"
+        return _said("program_fails", path=path)
     if said[:1] != [name] or said[2:4] != ["protocol", str(protocol)]:
-        return f"{path} was built from another version of Jarvis"
+        return _said("program_other", path=path)
     for checkout in checkouts_of(path):
         if not _is_current(said, checkout):
-            return f"{path} was built from other sources than {checkout} has now"
+            return _said("program_old", path=path, checkout=checkout)
     return ""
 
 
@@ -126,6 +132,36 @@ def is_whole(program: Path) -> bool:
         return not beside.exists() or sum_of(real) in beside.read_text("utf-8")
     except OSError, ValueError:
         return False
+
+
+def never_started(environment: Path) -> tuple[str, str]:
+    """Return why `jarvisctl` never starts the Rust program behind it, and what mends that.
+
+    The script beside the Python of `environment` starts it only when nobody but the user can have
+    written it (`is_own` in `scripts/jarvisctl`). Two empty texts when it would start it.
+    """
+    if environment.name != ".venv":
+        why = _said("program_environment", folder=environment)
+        return why, _said("program_environment_fix")
+    checkout = environment.parent
+    path = checkout / "host-rs" / "target" / "release" / "jarvis-ctl"
+    real = path.resolve()
+    if checkout not in real.parents:
+        way = [one for one in (*reversed(path.parents), path) if checkout in one.parents]
+        links = (one for one in way if one.is_symlink() and checkout not in one.resolve().parents)
+        link = next(links, path)
+        fix = _said("program_outside_fix", link=link)
+        return _said("program_outside", path=path, real=real), fix
+    places = [one for one in (*reversed(real.parents), real) if one.is_relative_to(checkout)]
+    found = [(place, place.stat()) for place in places]
+    if foreign := [str(place) for place, its in found if its.st_uid != os.getuid()]:
+        why = _said("program_foreign", places=", ".join(foreign))
+        return why, _said("program_foreign_fix")
+    if shared := [str(place) for place, its in found if its.st_mode & 0o022]:
+        command = "chmod go-w " + " ".join(map(shlex.quote, shared))
+        why = _said("program_open", places=", ".join(shared))
+        return why, _said("program_open_fix", command=command)
+    return "", ""
 
 
 def as_it_is(path: Path) -> tuple[int, ...]:

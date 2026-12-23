@@ -23,7 +23,7 @@ use jarvis_program::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    agent, archive, change, control, forget, help, journal,
+    agent, archive, change, control, doctor, forget, help, journal,
     line::{Asked, LINE, is_agent},
     logs, memory, overview, profile, shown,
     status::{self, Settings},
@@ -129,9 +129,12 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "forget"
             | "memory"
             | "unload"
+            | "doctor"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
-    (knows && current(environment)).then(|| command(&asked, agent, python))?
+    let is_right =
+        || current(environment) || (asked.command == "doctor" && !doctor::has_python(python));
+    (knows && is_right()).then(|| command(&asked, agent, python))?
 }
 
 /// The overview, which is the answer without a command.
@@ -205,6 +208,7 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
         }
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),
         "forget" if asked.has("--everything") => forget::answer(place),
+        "doctor" => doctor::answer(asked, agent, place.clone()),
         "memory" => memory::answer(asked, agent, place),
         "status" => {
             let settings = status::settings(place)?;
@@ -249,7 +253,7 @@ fn live_only(said: String, name: &str, agent: bool) -> Answer {
 
 /// The answer, with something about the settings said as an error before it. An agent finds that in
 /// the answer itself.
-fn noted(notes: Vec<String>, answer: Answer, agent: bool) -> Answer {
+pub fn noted(notes: Vec<String>, answer: Answer, agent: bool) -> Answer {
     if agent || notes.is_empty() {
         return answer;
     }

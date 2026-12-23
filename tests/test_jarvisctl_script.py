@@ -131,7 +131,7 @@ def test_a_process_the_program_leaves_behind_holds_nothing_up(
     assert time.monotonic() - began < 8
 
 
-@pytest.mark.parametrize("word", ["update", "doctor", "restart"])
+@pytest.mark.parametrize("word", ["update", "restart"])
 def test_what_mends_an_install_never_starts_the_rust_program(command: Path, word: str) -> None:
     """It may start and yet fail in the middle of the command."""
     pid, code, said = _run(command, word, "--apply")
@@ -293,12 +293,12 @@ def test_a_damaged_program_is_not_started_and_nothing_is_in_its_place(
 ) -> None:
     _change(_with_sums(command), how)
 
-    for words in (["run"], ["--agent", "status"], []):
+    for words in (["run"], ["--agent", "status"], ["doctor"], []):
         code, said, wrong = _refusal(command, *words)
         assert (code, said) == (127, "")
         assert wrong == f'{SAID}"{command.parents[2]}/install.sh" --programs\n'
     # What mends it is Python's, as long as that is there.
-    for word in ("update", "doctor", "restart"):
+    for word in ("update", "restart"):
         assert _refusal(command, word)[0] == 6
 
     _with_sums(command)

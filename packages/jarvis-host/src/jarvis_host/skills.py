@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, paths
 from jarvis.operations import Operation, OperationError, Result, inert_chars
@@ -55,7 +55,10 @@ MAX_DESCRIPTION_CHARS: Final = _LIMITS["own"]["description"]  # one owner skill'
 # All owner skills' lines together, so the prompt keeps its size.
 MAX_DESCRIPTIONS_CHARS: Final = _LIMITS["own"]["descriptions"]
 MAX_BODY_BYTES: Final = _LIMITS["own"]["bytes"]  # one owner skill, read whole as one tool result
-MAX_SKIPPED_NOTES = 20  # the most files `jarvisctl doctor` names as left out
+_DOCTOR: Final[dict[str, Any]] = contract.doctor()
+MAX_SKIPPED_NOTES: Final[int] = _DOCTOR[
+    "most_skipped"
+]  # the most files `jarvisctl doctor` names as left out
 # Written by Jarvis around every plugin skill's text, so third-party text is read as what it is
 # and cannot pass its own end or the owner's words off as Jarvis's.
 GUIDANCE: Final = _SAID["read"]["guidance"]
@@ -341,10 +344,11 @@ def doctor_notes(folder: Path | None = None) -> list[str]:
     """Return `jarvisctl doctor`'s notes on the owner's skills: how many, and any left out."""
     mine, skipped = owner_skills(folder)
     where = owner_folder() if folder is None else folder
-    notes = [f"note your skills: {len(mine)} read from {where}"] if mine else []
-    shown = [f"note skill left out: {line}" for line in skipped[:MAX_SKIPPED_NOTES]]
-    if len(skipped) > MAX_SKIPPED_NOTES:
-        shown.append(f"note {len(skipped) - MAX_SKIPPED_NOTES} more skill files left out")
+    said: dict[str, str] = _DOCTOR["said"]
+    notes = [said["skills"].format(count=len(mine), folder=where)] if mine else []
+    shown = [said["skill_left_out"].format(why=line) for line in skipped[:MAX_SKIPPED_NOTES]]
+    if (more := len(skipped) - MAX_SKIPPED_NOTES) > 0:
+        shown.append(said["skills_left_out"].format(count=more))
     return [*notes, *shown]
 
 
