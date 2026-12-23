@@ -118,6 +118,7 @@ class HostTools:
     _ready: threading.Event = field(default_factory=threading.Event)
     _said: dict[str, Any] = field(default_factory=dict[str, Any])
     _asked: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    _together: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # for `begin`
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _writing: threading.Lock = field(default_factory=threading.Lock)
     _finished: queue.SimpleQueue[dict[str, Any] | None] = field(default_factory=queue.SimpleQueue)
@@ -187,8 +188,9 @@ class HostTools:
         request: Request,
         barred: Callable[[str, bool], tuple[str, str]],
     ) -> None:
-        """Run a call. Its result, or that nobody knows it, comes in `results`.
+        """Have a call ready for `begin`. Its result, or that nobody knows it, comes in `results`.
 
+        `read` in `call` is the revision at which the engine read all of the file it changes.
         `heard` is the outside text of `request` that the tools do not know yet, by this server's
         record. It is emptied once they are told. `barred` says why a tool may not run
         now, and the reason in one word; it gets the name and whether the tool changes something.
@@ -215,15 +217,23 @@ class HostTools:
             self._over(question, failed("Not run: the tools ended early.", started=False))
             return
         asked = {"id": question, "name": name, "args": call.get("args")}
+        if read := call.get("read"):
+            asked["read"] = read
         marks = {
             "outside": sorted(request.outside),
             "first": request.first_outside,
             "lost": sorted(request.lost_sources),
         }
-        self.write(
-            {"call": {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}}
+        self._together.append(
+            {**asked, "heard": [heard_row(text) for text in heard], "marks": marks}
         )
         heard.clear()
+
+    def begin(self) -> None:
+        """Run the calls that are ready. All of them are decided there before the first one runs."""
+        together, self._together = self._together, []
+        for sent, call in enumerate(together, 1):
+            self.write({"call": {**call, "following": len(together) - sent}})
 
     def added(self, words: str) -> None:
         """Tell the host what the user added: a place named in it is the user's."""
