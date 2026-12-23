@@ -358,6 +358,24 @@ def test_what_an_operation_refuses_itself_stays_refused_though_the_gate_lets_it_
     assert (failed["event"], call["event"], call["not_run"]) == ("tool_failed", "tool_call", True)
 
 
+@pytest.mark.parametrize("rust", [True, False])
+def test_a_call_that_may_run_is_noted_in_its_request_as_the_model_made_it(
+    program: Callable[[str], Scripted], rig: Callable[[Path], Rig], *, rust: bool
+) -> None:
+    """Else the same call would be refused once a page was read (ADR 0042)."""
+    made = rig(program("while True: yes(hear())\n").path)
+    made.op = replace(made.op, prepare=lambda args: {**args, "bound": True})
+    if not rust:
+        made.gate = replace(made.gate, decides=None)
+    request = Request(foreign=False, typed="Write notes.txt")
+    assert isinstance(made.ask(request), ApprovedCall)
+    assert request.before == {"write_file": [{"path": "notes.txt"}]}
+    made.gate = replace(made.gate, actions=ActionRate(None, limit=0))
+    if not rust:
+        assert isinstance(made.ask(request), Result)
+        assert len(request.before["write_file"]) == 1
+
+
 def test_a_call_too_long_for_a_line_is_refused_and_ends_nothing(
     program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
 ) -> None:
