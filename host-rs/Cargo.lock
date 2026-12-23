@@ -1146,6 +1146,7 @@ dependencies = [
  "jarvis-secrets",
  "jarvis-system",
  "jiff",
+ "percent-encoding",
  "quinn",
  "regex-lite",
  "rusqlite",
