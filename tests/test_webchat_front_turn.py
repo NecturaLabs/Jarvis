@@ -485,7 +485,12 @@ def test_without_the_program_nothing_is_answered_and_what_was_cut_waits_for_it(
     assert len(server.model.asked) == asked
     # It goes on once the program runs again.
     kept = server.side.site.root / "runs" / server.profile
-    assert [file.stem.split(".")[1] for file in kept.glob("*.json")] == [page.request]
+
+    def waiting() -> list[str]:
+        return [file.stem.split(".")[1] for file in kept.glob("*.json")]
+
+    # The file of a request goes just after its page heard the end.
+    assert wait_until(lambda: waiting() == [page.request]), waiting()
     assert not server.keeps(page.request)
 
 
