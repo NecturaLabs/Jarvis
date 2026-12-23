@@ -1,8 +1,8 @@
 """One request's line to the Rust engine (`contracts/engine.json`), seen from this server.
 
 Whatever the sandbox writes is data. A model call or tool of its choosing is carried out here only
-after this server's own checks, and what the page and the chat get goes through `WorkerEvents`, the
-same checks as a line of the Python worker. What this server knows itself it does not ask for: the
+after this server's own checks, and what the page and the chat get goes through the checks of
+`WorkerEvents`. What this server knows itself it does not ask for: the
 arguments of a call, the thinking and the token counts come from the model's own answers, which
 pass through here.
 """
@@ -51,7 +51,7 @@ from jarvis_host.webchat.steps import CATEGORIES, COMPACTING, OperationSteps
 from jarvis_host.webchat.turn_memory import clean_turn_memory
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.webfilter import STOPPED as WITHDRAWN
-from jarvis_host.webchat.webfilter import known, leaving
+from jarvis_host.webchat.webfilter import Leaving, Refusal, known, leaving
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.turns import TurnRelay
     from jarvis_host.webchat.videos import TurnVideos
-    from jarvis_host.webchat.webfilter import Checks, Leaving, Refusal
+    from jarvis_host.webchat.webfilter import Checks
 
 log = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
 UNCHECKED: Final = "Not run: what this request may change could not be checked."
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive", "cancel"})
 _BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `without_reply` raises for these
-# What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
+# What the audit log keeps of an argument only as a digest.
 HASHED: Final = frozenset({"command", "content", "find"})
 LONGEST_ARGUMENT: Final = 1000
 # The rows of its listings: what they name, and in a search the words found there.
@@ -109,6 +109,7 @@ _LISTED: Final = {
 _CHECKED: Final = frozenset({"run_command", "write_file"})  # what the engine asks about
 # Where the name in a row of a search may end. With two of them nobody can tell which one it is.
 _NAME_ENDS: Final = re.compile(r"([:-])\d+\1 ")
+_AS_READ: Final = frozenset({"artifact_update", "artifact_delete"})  # only a file read whole
 _SILENT: Final = "exit 0"  # all that is told of a command that worked and printed nothing
 # What runs beside the workspace. Everything else the engine has is left out.
 HERE: Final = (
@@ -186,6 +187,14 @@ class Kept:
 
 
 @dataclass(slots=True)
+class Together:
+    """Calls that begin together, by question, once all of them are decided."""
+
+    calls: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    refused: dict[str, Refusal] = field(default_factory=dict[str, Refusal])
+
+
+@dataclass(slots=True)
 class EngineLines:
     """Answers the engine's lines until the request's reply; `sandbox.read_reply` reads them."""
 
@@ -226,14 +235,19 @@ class EngineLines:
     )
     _open: dict[str, str] = field(default_factory=dict[str, str])  # tools under way, by question
     # By a number of this server's own: the engine could give two calls one name.
-    _judged: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    _judged: dict[str, tuple[Together, str]] = field(
+        default_factory=dict[str, tuple[Together, str]]
+    )
     _questions: int = 0
     _held: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # not begun yet
+    # Not begun either, as more calls are to begin with them.
+    _coming: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     _calls: dict[str, tuple[str, dict[str, Any]]] = field(
         default_factory=dict[str, tuple[str, dict[str, Any]]]
     )
     _unstarted: list[str] = field(default_factory=list[str])
     _running: dict[str, str] = field(default_factory=dict[str, str])  # begun, no end told yet
+    _whole: dict[str, str] = field(default_factory=dict[str, str])  # files read whole, as they were
     _answers: int = 0
     _checkpoint: dict[str, object] | None = None
     _origins: set[str] = field(default_factory=set[str])
@@ -352,14 +366,20 @@ class EngineLines:
         key = _key(message)
         self.model.cancel(key)
         self.tools.cancel(key)
-        waiting = [held for held in self._held if held["id"] == key]
-        for asked in waiting:
-            self._held.remove(asked)
-        judged = [number for number, held in self._judged.items() if held["id"] == key]
-        waiting.extend(self._judged.pop(number) for number in judged)
+        waiting = [held for held in (*self._coming, *self._held) if held["id"] == key]
+        for held in (self._coming, self._held):
+            held[:] = [message for message in held if message["id"] != key]
+        judged = [together for together, _ in self._judged.values() if key in together.calls]
+        for number in [n for n, (_, held) in self._judged.items() if held == key]:
+            del self._judged[number]
+        for together in judged[:1]:
+            waiting.append(together.calls.pop(key))
+            together.refused.pop(key, None)
         for asked in waiting:
             withdrawn = failed(STOPPED, started=False, reason="cancelled")
             self._tool_ended(key, str(asked.get("call") or ""), withdrawn)
+        for together in judged[:1]:
+            self._begin(together)
 
     def _answered(self, call: Call) -> None:
         self.model.over()
@@ -408,37 +428,50 @@ class EngineLines:
     # Tools
 
     def _tool_call(self, message: dict[str, Any]) -> None:
-        """Start a tool of this server. `HostTools` refuses one this request does not have.
+        """Start a tool of this server with those that begin together with it, once all are here.
+
+        `HostTools` refuses one this request does not have.
 
         Raises:
-            WorkspaceError: the question is open already, or more wait than an engine ever asks.
+            WorkspaceError: the question is open already, more wait than an engine ever asks, or it
+                does not say how many follow.
         """
         self._stop_check()
-        key = _key(message)
-        if key in self._open or any(held["id"] == key for held in self._held):
+        key, following = _key(message), message.get("following")
+        waiting = [*self._coming, *self._held]
+        if key in self._open or any(held["id"] == key for held in waiting):
             raise WorkspaceError
-        if len(self._open) + len(self._held) >= MOST_WAITING:
+        if len(self._open) + len(waiting) >= MOST_WAITING:
             raise WorkspaceError
-        self._held.append(message)
-        self._start_held()
+        if type(following) is not int or following < 0:
+            raise WorkspaceError
+        self._coming.append(message)
+        if following == 0:
+            self._held += self._coming
+            self._coming.clear()
+            self._start_held()
 
     def _start_held(self) -> None:
         """Start what waits, but nothing beyond the last look-ups until their results are here."""
+        if self.stopping or self.cancelled():
+            return
+        together, asks = Together(), list[tuple[str, Leaving]]()
         while self._held and not self.lookups.last(len(self._open)):
-            if self.stopping or self.cancelled():
-                return
             message = self._held.pop(0)
             key, name = _key(message), str(message.get("name", ""))
             self._open[key] = name
             self.asked.add(name)
-            sends = self._leaves(name, obj(message.get("args")))
-            if sends is None or self.checks is None:
-                self.tools.start(key, message, self._heard, self.request, self._barred)
-                continue
-            self._questions += 1
-            self._judged[str(self._questions)] = message
+            together.calls[key] = message
+            if (sends := self._leaves(name, obj(message.get("args")))) is not None:
+                self._questions += 1
+                asks.append((str(self._questions), sends))
+                self._judged[str(self._questions)] = together, key
+        if self.checks is not None and asks:
             self.tools.warm()  # what sends nothing need not wait for the answer
-            self.checks.ask(str(self._questions), sends)
+            for number, sends in asks:
+                self.checks.ask(number, sends)
+        elif together.calls:
+            self._begin(together)
 
     def _leaves(self, name: str, args: dict[str, Any]) -> Leaving | None:
         """Return what a tool is about to send to the web and somebody must judge first."""
@@ -447,16 +480,35 @@ class EngineLines:
         return leaving(name, args, known(self.events.web_state))
 
     def _may_leave(self, number: str, refused: Refusal | None) -> None:
-        """Start a tool once it was judged, unless it was refused or withdrawn meanwhile."""
-        if (message := self._judged.pop(number, None)) is None or self.stopping:
+        """Note what was said of a tool, and start it once all it begins with were judged."""
+        if (judged := self._judged.pop(number, None)) is None or self.stopping:
             return
-        key = _key(message)
-        if refused is None and not self.cancelled():
-            self.tools.start(key, message, self._heard, self.request, self._barred)
+        together, key = judged
+        if refused is not None:
+            together.refused[key] = refused
+        self._begin(together)
+
+    def _begin(self, together: Together) -> None:
+        """Start calls together, but for those refused or withdrawn, once nobody judges any."""
+        if any(waiting is together for waiting, _ in self._judged.values()):
             return
-        told = refused or WITHDRAWN
-        over = failed(told.text, started=False, reason=told.reason)
-        self._tool_ended(key, str(message.get("call") or ""), over)
+        stopped = self.cancelled()
+        refused = dict.fromkeys(together.calls, WITHDRAWN) if stopped else {}
+        refused.update(together.refused)
+        for key, message in together.calls.items():
+            if key not in refused:
+                self._run(key, message)
+        self.tools.begin()
+        for key, told in refused.items():
+            over = failed(told.text, started=False, reason=told.reason)
+            self._tool_ended(key, str(together.calls[key].get("call") or ""), over)
+
+    def _run(self, key: str, message: dict[str, Any]) -> None:
+        """Start a tool. An artifact changes only as the engine read it, which it is told here."""
+        name, path = str(message.get("name", "")), obj(message.get("args")).get("path")
+        read = self._whole.get(str(path)) if name in _AS_READ else None
+        call = {**message, "read": read}
+        self.tools.start(key, call, self._heard, self.request, self._barred)
 
     def _barred(self, name: str, acting: bool) -> tuple[str, str]:  # ruff: ignore[boolean-annotated-positional-parameter] - `HostTools.start` calls it
         """Return why a tool may not run now, and the reason in one word; "" when it may."""
@@ -628,6 +680,8 @@ class EngineLines:
             self._origins.add(origin.value)
             heard = Heard(origin.value, text)
             self._saw(read_by_engine(name, heard, args) if ok else heard)
+        if name == "read_file" and ok and (whole := obj(event.get("read"))):
+            self._whole[str(whole.get("path"))] = str(whole.get("revision"))
         code = how_it_ended(event, outcome)
         self._outcomes[code] = self._outcomes.get(code, 0) + 1
         self.receipts.ended(name, args, code, event.get("exit_code"))
@@ -686,6 +740,7 @@ class EngineLines:
                 case [str(name), str(raw)]:
                     self._calls[key] = name, _arguments({"arguments": raw})
                     self._unstarted.append(key)
+        self._whole.update({path: str(seen) for path, seen in obj(work.get("read")).items()})
         if type(began := work.get("began")) is int:
             self.began = self.tools.setup["began"] = began
         known = obj(self._checkpoint.get("provenance"))
@@ -707,6 +762,7 @@ class EngineLines:
             "lookups": [self.lookups.done, self.lookups.thorough],
             "asked": dict.fromkeys(self.asked, True),
             "receipts": self.receipts.kept(),
+            "read": dict(self._whole),
             "open": {key: [name, json.dumps(args)] for key, (name, args) in waiting.items()},
         }
 
@@ -823,7 +879,7 @@ def read_by_engine(name: str, heard: Heard, args: Mapping[str, object]) -> Heard
     """Return what a file tool of the engine printed, a listing's names apart from its text.
 
     A name a listing shows is no word of a file that names it: the user's own file may be acted
-    on by it, as with the listings of the Python worker (`grounding.workspace_source`).
+    on by it (as in `grounding.workspace_source`).
     """
     kind = name
     if name == "search_files" and args.get("mode") in {"files", "count"}:
@@ -858,7 +914,7 @@ def cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) ->
 
 
 def without_reply(code: str, error: str) -> str:
-    """Return what the user reads of a request that failed, as the Python worker words it.
+    """Return what the user reads of a request that failed.
 
     Raises:
         WorkspaceError: this server started the engine wrongly.

@@ -52,7 +52,7 @@ SCOPE: Final = (
     "--collect",
     "--expand-environment=no",
     "-p",
-    "MemoryMax=4G",  # as the Python worker has it, with its commands
+    "MemoryMax=4G",  # with its commands
     "-p",
     "MemorySwapMax=0",
     "-p",

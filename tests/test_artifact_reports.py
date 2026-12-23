@@ -4,7 +4,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rust_reports import artifact_ops
+from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis import config, contract
 from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, UNSEEN, ArtifactOps
@@ -21,7 +21,6 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary
-from jarvis_host.pc.files import FileOps
 from jarvis_host.reports import MISSING, BuiltReports
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat.proof import Proof
@@ -48,6 +47,16 @@ REPORT: dict[str, Any] = {
 }
 
 
+pytestmark = pytest.mark.usefixtures("side")
+
+
+@pytest.fixture(params=both_sides())
+def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Have Python do the operations, then Rust."""
+    monkeypatch.setitem(SIDE, "now", request.param)
+    return request.param
+
+
 def _turn(root: Path) -> Proof:
     """Return a turn of Jarvis Web that was asked for a change."""
     files = config.FilesConfig(
@@ -59,8 +68,6 @@ def _turn(root: Path) -> Proof:
         session="20260101-000000-abcdef",
         run="a" * 32,
         words="Write a report.",
-        resume=None,
-        recovering=False,
     )
     turn.change_check = lambda _: "CHANGE"
     return turn
@@ -363,15 +370,13 @@ def test_a_report_comes_whole(tmp_path: Path) -> None:
     "path",
     ["artifacts/html/x.html", "./artifacts/plans/x.HTM"],
 )
-def test_a_file_tool_writes_no_page_among_the_artifacts(tmp_path: Path, path: str) -> None:
+def test_the_engine_may_write_no_page_among_the_artifacts(tmp_path: Path, path: str) -> None:
     turn = _turn(tmp_path)
-    (tmp_path / "demo").mkdir()
-    use = _bound(turn.registry(Registry(FileOps(turn.edits.boundary, max_chars=1600).operations())))
-    with pytest.raises(OperationRefusedError) as refused:
-        use("write_file", path=path, content="<p>x</p>")
-    assert str(refused.value) == PAGE_REFUSED
-    use("write_file", path="demo/index.html", content="<p>x</p>")
-    assert [file.name for file in tmp_path.rglob("*.*") if file.is_file()] == ["index.html"]
+    with request_scope(foreign=False, words="Make a page."):
+        with pytest.raises(OperationRefusedError) as refused:
+            turn.allow("write_file", {"path": path, "content": "<p>x</p>"})
+        assert str(refused.value) == PAGE_REFUSED
+        turn.allow("write_file", {"path": "demo/index.html", "content": "<p>x</p>"})
 
 
 def test_a_report_edited_by_hand_is_shown_as_its_text(use: Use, tmp_path: Path) -> None:

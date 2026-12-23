@@ -11,17 +11,16 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use jarvis_system::file::open_folder;
+use jarvis_system::{
+    file::open_folder,
+    target::{itself, kind},
+};
 use rustix::{
     fs::{FileType, Mode, OFlags, fstat, openat},
     io::Errno,
 };
 
-use crate::{
-    boundary::Boundary,
-    facts::CODING,
-    files::{itself, kind},
-};
+use crate::{boundary::Boundary, facts::CODING};
 
 /// `bwrap`'s options that mount what is open, and the open files that they name by number. A command
 /// gets no other: it could reach around the read-only parts through one.

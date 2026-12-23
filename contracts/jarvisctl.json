@@ -251,7 +251,7 @@
               "options": ["--program"],
               "takes": "one",
               "shown": "NAME",
-              "help": "only one program: run, web, web-worker, jarvis-tools..."
+              "help": "only one program: run, web, web-tools, jarvis-tools..."
             },
             {
               "options": ["--limit"],

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rust_reports import artifact_ops
+from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis.artifacts import (
     MAX_ARTIFACT_BYTES,
@@ -17,6 +17,16 @@ from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.policy import Verdict, decide
 
 CASES = json.loads((Path(__file__).parent.parent / "contracts/cases/artifacts.json").read_text())
+
+
+pytestmark = pytest.mark.usefixtures("side")
+
+
+@pytest.fixture(params=both_sides())
+def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Have Python do the operations, then Rust."""
+    monkeypatch.setitem(SIDE, "now", request.param)
+    return request.param
 
 
 def test_slugify_and_extension_helpers() -> None:
@@ -177,6 +187,22 @@ def test_artifact_validation_limits_and_symlink_refusal(tmp_path: Path) -> None:
     with pytest.raises(OperationError, match="not found"):
         ops["artifact_delete"].run({"path": "artifacts/notes/evil.md"})
     assert outside.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.parametrize(
+    ("name", "to"),
+    [
+        ("artifact_create", {"title": "Tides", "category": "plans", "kind": "markdown"}),
+        ("artifact_update", {"path": "artifacts/plans/tides.md"}),
+    ],
+)
+def test_a_text_may_be_as_long_as_a_file(name: str, to: dict[str, object], tmp_path: Path) -> None:
+    ops = {op.name: op for op in artifact_ops(tmp_path)}
+    longest = "a" * MAX_ARTIFACT_BYTES
+
+    assert validate_args(ops[name], {**to, "content": longest})["content"] == longest
+    with pytest.raises(ArgumentError, match="content is too long"):
+        validate_args(ops[name], {**to, "content": longest + "a"})
 
 
 def test_artifact_policy_deny_refuses_call(tmp_path: Path) -> None:

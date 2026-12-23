@@ -860,6 +860,22 @@ fn a_rejected_answer_is_asked_for_again_after_a_restart() {
 }
 
 #[test]
+fn a_file_may_be_read_again_after_a_restart() {
+    let read = || calls(&[("read_file", json!({"path":"notes.md"}))]);
+    let (mut rt, world) = with_checkpoints(vec![read(), say("Read.")]);
+    let go = AtomicBool::new(false);
+    rt.turn("Write the plan", &go, &mut person(|_| "once"))
+        .unwrap();
+    let (_, _, state) = world.kept.take().pop().unwrap();
+    // The process that takes it up has read nothing, and changes no file it has not read.
+    let (mut rt, world) = with_checkpoints(vec![read(), read(), say("Read.")]);
+    resume(&mut rt, state, &[]).unwrap();
+    assert_eq!(world.ran.borrow().len(), 1);
+    let last = rt.receipts.last().unwrap();
+    assert_eq!(last["reason"], "duplicate");
+}
+
+#[test]
 fn a_result_from_before_the_restart_is_told_without_a_second_call() {
     let state = with_running();
     let (mut rt, _) = with_checkpoints(vec![say("Written.")]);
