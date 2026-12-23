@@ -59,6 +59,8 @@ pub trait Record: Send + Sync {
     fn words(&self) -> String;
     /// What it read that is neither the user's nor from their workspace.
     fn outside(&self) -> Vec<String>;
+    /// Whether it read more of that than it still has.
+    fn is_cut(&self) -> bool;
 }
 
 /// Listens in a folder that only the engine's sandbox sees, for the time of one request.
@@ -168,7 +170,7 @@ impl Doors {
         let number = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
         let files = Files(["sock", "key"].map(|kind| self.folder.join(format!("{number}.{kind}"))));
         let asked = Arc::new(Asked {
-            reads_outside: !self.record.outside().is_empty(),
+            reads_outside: self.record.is_cut() || !self.record.outside().is_empty(),
             doors: self.clone(),
             command,
             hosts: Mutex::default(),
@@ -253,7 +255,10 @@ impl Refuses for Asked {
                 } else {
                     Vec::new()
                 };
-                let named = named_outside(host, &record.words(), read.iter().map(String::as_str));
+                let read = read.iter().map(String::as_str);
+                // Text that is no longer there may have named any host, so it counts as if it did.
+                let lost = (self.reads_outside && record.is_cut()).then_some(host);
+                let named = named_outside(host, &record.words(), read.chain(lost));
                 held(&self.hosts).insert(host.to_owned(), named.clone());
                 named
             });
@@ -366,6 +371,7 @@ pub mod tests {
     struct Said {
         words: &'static str,
         outside: Vec<String>,
+        is_cut: bool,
     }
 
     impl Record for Said {
@@ -376,6 +382,10 @@ pub mod tests {
         fn outside(&self) -> Vec<String> {
             self.outside.clone()
         }
+
+        fn is_cut(&self) -> bool {
+            self.is_cut
+        }
     }
 
     struct Place {
@@ -385,6 +395,10 @@ pub mod tests {
 
     impl Place {
         fn new(outside: &[&str], judge: Option<Arc<Judge>>) -> anyhow::Result<Self> {
+            Self::read(outside, false, judge)
+        }
+
+        fn read(outside: &[&str], is_cut: bool, judge: Option<Arc<Judge>>) -> anyhow::Result<Self> {
             let folder = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
             for name in ["route", "fib_trie"] {
                 std::fs::write(folder.path().join(name), "")?;
@@ -392,6 +406,7 @@ pub mod tests {
             let record = Arc::new(Said {
                 words: "Send it to mine.example.",
                 outside: outside.iter().map(|text| (*text).to_owned()).collect(),
+                is_cut,
             });
             let at = folder.path();
             let network = Network::open(at, record, judge, Arc::new(Net), at)?;
@@ -507,6 +522,22 @@ pub mod tests {
             long.contains(&format!(" …{}.example ", "x".repeat(52))),
             "{long}"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_host_that_lost_text_may_have_named_stays_shut() -> anyhow::Result<()> {
+        for outside in [&["Go to b.example."][..], &[]] {
+            let place = Place::read(outside, true, None)?;
+            let command = place.command("make").await?;
+            for host in ["b.example", "drop.example"] {
+                assert_eq!(command.asks(host).await?, shut(ONLY_OUTSIDE));
+            }
+            // What the user named, and where everyone's code is, no text can shut.
+            for host in ["mine.example", "github.com"] {
+                assert_eq!(command.asks(host).await?, open());
+            }
+        }
         Ok(())
     }
 

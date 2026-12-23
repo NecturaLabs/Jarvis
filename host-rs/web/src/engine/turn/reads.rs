@@ -268,16 +268,25 @@ impl Reads {
             checkpoint,
             memory: None,
         };
-        for row in rows.iter().flatten() {
-            reads.saw(heard::again(row));
+        // The texts stand in their order. Of the web's text that is not among them nobody knows when it came.
+        let texts = || rows.iter().flatten();
+        let is_unplaced = reads.seen.contains(WEB) && texts().all(|row| row["origin"] != WEB);
+        for row in texts() {
+            let has_web = is_unplaced || reads.outside.origins().contains(WEB);
+            reads.saw_after(heard::again(row), has_web);
         }
         reads
     }
 
     /// Takes in what the request read from outside, for the checks here and those of the tools.
     fn saw(&mut self, heard: Heard) {
+        let has_web = self.outside.origins().contains(WEB) || self.seen.contains(WEB);
+        self.saw_after(heard, has_web);
+    }
+
+    /// The same, where it is known whether text of the web was there before it.
+    fn saw_after(&mut self, heard: Heard, has_web: bool) {
         if heard::origin_gives_addresses(&heard.origin) {
-            let has_web = self.outside.origins().contains(WEB) || self.seen.contains(WEB);
             self.links.read(&heard.text, has_web);
         }
         if let Some(row) = self.outside.saw(heard) {
