@@ -1,0 +1,192 @@
+"""Reminders through the Rust program, seen from Python: nothing is done twice when an answer is
+lost (ADR 0072). A stand-in answers for the program; `test_schedule_program.py` has the real one.
+"""
+
+import time
+from dataclasses import asdict
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+from jarvis.config import ToolsConfig
+from jarvis.operations import OperationError, UncertainOutcomeError, request_scope
+from jarvis.policy import Origin
+from jarvis_host.rustschedule import RustJobStore, RustScheduleOps, job_store, schedule_ops
+from jarvis_host.schedule import PAUSE_DUE_S, JobStore, ScheduleOps
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from jarvis_host.toolprogram import ToolProgram
+
+type Answer = Callable[[str, dict[str, Any]], dict[str, Any] | None]
+SAID = {"text": "Done.", "spoken": "Yes.", "is_failed": False, "is_models": True}
+
+
+class Link:
+    """In the program's place: `answer` is what it says to a call, or raises."""
+
+    def __init__(self, answer: Answer) -> None:
+        """Answer calls with `answer`."""
+        super().__init__()
+        self._answer = answer
+        self.calls: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+
+    def call(self, name: str, args: dict[str, Any], **more: Any) -> dict[str, Any] | None:  # ruff: ignore[any-type] - as `ToolProgram.call`
+        """Say what this call came to."""
+        self.calls.append((name, args, more["setting"]))
+        return self._answer(name, args)
+
+    @property
+    def program(self) -> ToolProgram:
+        """This, as the program."""
+        return cast("ToolProgram", self)
+
+
+class _Clock:
+    now = 1_800_000_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _hangs(_name: str, _args: dict[str, Any]) -> dict[str, Any] | None:
+    raise TimeoutError
+
+
+def _ends(_name: str, _args: dict[str, Any]) -> dict[str, Any] | None:
+    return {}
+
+
+def _says_something_else(_name: str, _args: dict[str, Any]) -> dict[str, Any] | None:
+    return {"done": 5}
+
+
+LOST: list[Answer] = [_ends, _says_something_else, _hangs]
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    return tmp_path / "state" / "schedule.json"
+
+
+@pytest.mark.parametrize("answer", LOST)
+def test_a_change_whose_answer_is_lost_is_not_made_by_python(path: Path, answer: Answer) -> None:
+    kept = JobStore(path).add({"text": "tea", "in_minutes": 5})
+    ops = RustScheduleOps(Link(answer).program, path)
+
+    with pytest.raises(UncertainOutcomeError, match="List the reminders"):
+        ops.add({"text": "milk", "in_minutes": 5})
+    with pytest.raises(UncertainOutcomeError):
+        ops.cancel({"id": "1"})
+
+    assert JobStore(path).jobs() == [kept]
+    assert "tea" in ops.list_jobs({}).text  # what only reads is read again
+    assert ops.cancel_summary({"id": "1"}) == 'cancel the reminder "tea"'
+
+
+def test_python_does_what_the_program_does_not_take(path: Path) -> None:
+    clock = _Clock()
+    link = Link(lambda _name, _args: None)
+    ops = RustScheduleOps(link.program, path, clock=clock)
+    store = RustJobStore(link.program, path, clock)
+
+    assert ops.add({"text": "tea", "in_minutes": 5}).ok
+    clock.now += 300
+    (due,) = store.take_due()
+    assert store.begin(due.job) is True
+    store.note(due.job, "completed")
+
+    assert "it was said" in ops.list_jobs({}).text
+    assert [name for name, _args, _setting in link.calls] == [
+        "schedule_add",
+        "schedule_take",
+        "schedule_begin",
+        "schedule_note",
+        "schedule_list",
+    ]
+
+
+def test_what_the_program_refuses_python_does_not_do(path: Path) -> None:
+    ops = RustScheduleOps(Link(lambda _name, _args: {"failed": "Not now."}).program, path)
+
+    with pytest.raises(OperationError, match=r"^Not now\.$"):
+        ops.add({"text": "tea", "in_minutes": 5})
+    with pytest.raises(OperationError, match=r"^Not now\.$"):
+        ops.list_jobs({})
+
+    assert JobStore(path).jobs() == []
+
+
+def test_the_program_is_told_whose_request_it_is_and_how_long_it_has(path: Path) -> None:
+    link = Link(lambda _name, _args: {"done": SAID})
+    ops = RustScheduleOps(link.program, path, twelve_hour=False, voice_running=lambda: False)
+    with request_scope(foreign=True, scheduled=True) as request:
+        request.outside.update(("web", "file"))
+        result = ops.add({"text": "tea", "in_minutes": 5})
+
+    assert (result.text, result.spoken, result.origin) == ("Done.", "Yes.", Origin.MODEL)
+    ((_name, args, setting),) = link.calls
+    assert args == {"text": "tea", "in_minutes": 5}
+    left = setting.pop("until") - time.clock_gettime(time.CLOCK_BOOTTIME)
+    assert 0 < left <= 5
+    assert setting == {
+        "file": str(path),
+        "now": None,
+        "twelve_hour": False,
+        "voice": False,
+        "caller": {
+            "foreign": True,
+            "scheduled": True,
+            "overlap": False,
+            "outside": ["file", "web"],
+        },
+    }
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_jobs_given_out_without_a_word_are_given_once_more(path: Path, lost: Answer) -> None:
+    clock = _Clock()
+    python = JobStore(path, clock)
+    python.add({"text": "tea", "in_minutes": 5})
+    python.add({"text": "stretch", "repeat": "every", "every_minutes": 5})
+    before = python.add({"text": "before", "in_minutes": 4})
+    clock.now += 240
+    python.take_due()  # by a voice service that ended before it said it
+    clock.now += 60
+    answers: list[Answer] = []
+
+    def answer(name: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Give the jobs out as the program does, with an answer that arrives or not."""
+        given = JobStore(path, clock).give_out(args["since"])
+        if answers:
+            return answers.pop()(name, args)
+        due = [{"job": asdict(one.job), "late_s": one.late_s} for one in given]
+        return {"done": {"due": due, "soonest": None, "stamp": None}}
+
+    link = Link(answer)
+    store = RustJobStore(link.program, path, clock)
+    answers.append(lost)
+    asked = clock.now
+    with pytest.raises(UncertainOutcomeError):
+        store.take_due()
+    clock.now += PAUSE_DUE_S
+    again = store.take_due()
+
+    assert [args["since"] for _name, args, _setting in link.calls] == [None, asked]
+    assert sorted(due.job.text for due in again) == ["stretch", "tea"]
+    assert {due.late_s for due in again} == {PAUSE_DUE_S}
+    clock.now += PAUSE_DUE_S
+    assert [due.job.text for due in store.take_due()] == []
+    assert before.text not in [due.job.text for due in again]
+
+
+def test_the_setting_chooses_the_side(path: Path) -> None:
+    rust, python = ToolsConfig(schedule="rust"), ToolsConfig()
+
+    def ops(tools: ToolsConfig) -> ScheduleOps:
+        return schedule_ops(tools, path, twelve_hour=True, voice_running=lambda: True)
+
+    assert [type(ops(rust)), type(job_store(rust, path))] == [RustScheduleOps, RustJobStore]
+    assert [type(ops(python)), type(job_store(python, path))] == [ScheduleOps, JobStore]

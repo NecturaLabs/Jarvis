@@ -24,9 +24,43 @@
     "when": "say when: in_seconds, in_minutes, or at a time of day",
     "passed": "{at} has already passed today, so the day cannot be today"
   },
+  "said": {
+    "reminder": "reminder",
+    "request": "request",
+    "added": "Added {kind} {id}: \"{text}\", {when}.",
+    "added_request": " It runs as a scheduled request: anything serious (turning the PC off, a command that deletes or publishes) is refused then, so tell the owner if they asked for one.",
+    "remind_spoken": "I'll remind you {when}.",
+    "request_spoken": "Scheduled for {when}.",
+    "no_voice": " The voice service isn't running, so it won't be said until it is started.",
+    "again": "{why}. Call it again with that corrected.",
+    "full": "there are {count} reminders and scheduled requests already. Ask the owner which to cancel.",
+    "none": "The owner has no reminders or scheduled requests.",
+    "none_spoken": "You have no reminders or scheduled requests.",
+    "job": "{id}. {kind} \"{text}\", {when}.",
+    "job_ran": "{id}. {kind} \"{text}\".",
+    "last_run": " Its last run was {when}, and it {outcome}.",
+    "was_said": "was said",
+    "gone": "No longer scheduled:",
+    "all_gone": "None is scheduled. Recently:",
+    "not_now": "a request to act later on its own is set only when the owner asks for it in their own words. Tell the owner that it was not set",
+    "id": "id must be a job's number, or all. Call it again with one of them.",
+    "cancelled": "Cancelled the {kind} \"{text}\".",
+    "cancelled_all": "Cancelled all {count} reminders and requests.",
+    "nothing": "Failed: there was nothing to cancel.",
+    "nothing_spoken": "There was nothing to cancel.",
+    "unknown": "Failed: there is no job {id}. Ask the owner which one they mean.",
+    "unknown_spoken": "I don't have a reminder or request numbered {id}.",
+    "will_remind": "set a reminder{when} saying \"{text}\"",
+    "will_do": "run {whose} request \"{text}\"{when}",
+    "will_cancel": "cancel the {kind} \"{text}\"",
+    "will_cancel_unknown": "cancel job number {id}",
+    "will_cancel_all": "cancel every reminder and scheduled request"
+  },
   "unread": {
     "unreadable": "the saved reminders could not be read, so it is not known which there are, and none can be changed now. They are kept. Tell the owner that schedule.json in the state folder must be a file of their own that only they can read (chmod 600)",
     "busy": "the saved reminders are in use by another program that does not let go of them, so it is not known which there are, and nothing was changed. Try once more in a minute, and tell the owner if it is still so",
+    "unwritten": "the saved reminders could not be written, so nothing was changed. Tell the owner",
+    "lost": "the tool program ended or hung after it was told to do it. List the reminders before it is asked for again",
     "newer": "the saved reminders are from a newer version, so it is not known which there are, and none can be changed now. Tell the owner to update"
   },
   "due": {
@@ -35,6 +69,8 @@
     "hour": "an hour",
     "hours": "{count} hours",
     "missed": "A scheduled request came too late to run, so it was not done: {text}",
+    "unsure_remind": "This reminder may have been missed: {text}",
+    "unsure_do": "This scheduled request may not have been done: {text}",
     "request": "(A request you scheduled earlier, due now. The owner may not be there: do it, or say plainly why not; don't ask a question.) {text}"
   },
   "when": {

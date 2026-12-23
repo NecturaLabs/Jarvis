@@ -41,6 +41,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/schedule.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -53,6 +54,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
+      - "tests/*schedule*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_engine*.py"
@@ -91,6 +93,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/schedule.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -100,6 +103,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/cli/parser.py"
       - "tests/front_*.py"
       - "tests/test_ctl_program.py"
+      - "tests/*schedule*.py"
       - "tests/rust_*.py"
       - "tests/scripted_program.py"
       - "tests/test_engine*.py"
@@ -216,6 +220,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_pc_plugin -m "not local" \
             tests/test_pc_files.py tests/test_workspace.py
           uv run --no-sync pytest -q tests/test_rustfiles_program.py
+
+      - name: The reminders' tests, with the program at work
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_schedule_plugin -m "not local" tests/test_schedule.py
+          uv run --no-sync pytest -q tests/test_schedule_program.py
 
       - name: The desktop tools' tests, with the program at work
         env:

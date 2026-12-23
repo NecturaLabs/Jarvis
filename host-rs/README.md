@@ -97,15 +97,18 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
-| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. |
+| `schedule/src/tools.rs` | Setting, listing and cancelling reminders and scheduled requests, and what the voice service asks of them |
+| `schedule/src/store.rs` | The file of jobs, which Python changes too: what is due is given out once. Before a second program holds jobs, `begin` must be told which time of a repeating job is meant, not only its number, and a store that cannot say must not let two holders both run a job |
+| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a job is due, whether it came too late, and how that is said |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/until.rs` | Until when a call may still change something |
+| `system/src/state.rs` | A private JSON file with a version, its lock, and what happens to one that cannot be used |
 | `system/src/file.rs`, `folder.rs` | Files opened without following a link, and private folders |
 
 `lib.rs` in `tools` and `packages/jarvis-host/src/jarvis_host/toolprogram.py` are the two ends of one protocol:
 raise `PROTOCOL` in both when a message changes. Words, limits and tables come from `contracts/`:
-`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json` and `desktop.json`. The `tools-` libraries and
+`web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `desktop.json` and `schedule.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:

@@ -298,7 +298,7 @@ those of the conversations.
 | `conversation.json`, `chat-conversation.json`, `acp-sessions/*.memory.json` | `memory.py` | 1 | set aside |
 | `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `acp-sessions/<session>.json` (a kept session's model and effort) | `acp.py` | 1 | set aside |
-| `schedule.json` | `schedule.py` | 1 | kept in place; no reminder can be changed |
+| `schedule.json` | `schedule.py`, `host-rs/schedule/` | 1 | kept in place; no reminder can be changed |
 | `notes.json` | `notes.py` | 1 | set aside |
 | `persona.json` | `persona.py` | 1 | set aside |
 | `mode.json` | `modes.py` | 1 | set aside |
@@ -333,8 +333,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and
-  watch videos, read and write files, and list windows and programs: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
-  `host-rs/tools-media/`, `host-rs/tools-pc/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
+  watch videos, read and write files, list windows and programs, and keep reminders: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
+  `host-rs/tools-media/`, `host-rs/tools-pc/`, `host-rs/tools-desktop/`, `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with
   `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and which download becomes one,
   `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;

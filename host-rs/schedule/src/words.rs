@@ -44,7 +44,7 @@ impl Now<'_> {
             let name = if seconds == 1 { "second" } else { "seconds" };
             return when(name, &[("count", &seconds.to_string())]);
         }
-        self.on_day(&moment, &clock)
+        self.day_of(&moment, &clock)
     }
 
     /// The time of day.
@@ -58,8 +58,13 @@ impl Now<'_> {
         today.until(date).map_or(0, |days| days.get_days())
     }
 
-    /// The day and time of a moment to come: "tomorrow at 9:00 AM".
-    fn on_day(&self, moment: &ZonedDateTime, clock: &str) -> String {
+    /// The day and time of a moment: "tomorrow at 9:00 AM".
+    pub fn on_day(&self, moment: f64) -> String {
+        let moment = local(moment, self.zone);
+        self.day_of(&moment, &self.clock(&moment))
+    }
+
+    fn day_of(&self, moment: &ZonedDateTime, clock: &str) -> String {
         const WEEK: i32 = 7;
         match self.days_to(moment.date()) {
             0 => when("today", &[("clock", clock)]),
@@ -84,7 +89,7 @@ impl Now<'_> {
         } else if self.days_to(moment.date()) == 0 {
             when("next_at", &[("clock", clock)])
         } else {
-            when("next", &[("when", &self.on_day(moment, clock))])
+            when("next", &[("when", &self.day_of(moment, clock))])
         };
         let (name, count) = match job.every {
             HOUR => ("every_hour", 1),

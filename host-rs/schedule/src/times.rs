@@ -1,6 +1,6 @@
 //! When a job is due: first, as it was asked for, and next, once it was.
 
-use jarvis_tools_web::text::{is_space, one_line};
+use jarvis_tools_web::text::{one_line, strip};
 use jiff::{
     Span, Timestamp, ZonedDateTime,
     civil::{Date, Time},
@@ -84,13 +84,18 @@ fn weekday(date: Date) -> u8 {
 }
 
 /// A time of day, "7:30" or "07:30".
-fn clock(text: &str) -> Option<Time> {
+pub(crate) fn clock(text: &str) -> Option<Time> {
     let (hour, minute) = text.split_once(':')?;
     let is_number = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
     if !matches!(hour.len(), 1 | 2) || minute.len() != 2 || !is_number(hour) || !is_number(minute) {
         return None;
     }
     Time::new(hour.parse().ok()?, minute.parse().ok()?, 0, 0).ok()
+}
+
+/// "07:30".
+pub(crate) fn written(at: Time) -> String {
+    at.strftime("%H:%M").to_string()
 }
 
 /// The first such time of day on one of the days that is later than `now`.
@@ -127,7 +132,7 @@ impl Asked {
         if !matches!(self.repeat, Repeat::None | Repeat::Weekly) {
             return Ok(Day::Any);
         }
-        let day = caseless::default_case_fold_str(self.day.trim_matches(is_space));
+        let day = caseless::default_case_fold_str(strip(&self.day));
         match &*day {
             "" => Ok(Day::Any),
             "today" => Ok(Day::Today),
@@ -143,7 +148,7 @@ impl Asked {
         if self.at.is_empty() {
             return Ok(None);
         }
-        let at = clock(self.at.trim_matches(is_space));
+        let at = clock(strip(&self.at));
         at.map_or_else(|| is_wrong("clock", &[]), |at| Ok(Some(at)))
     }
 }
@@ -194,7 +199,7 @@ pub fn plan(asked: &Asked, now: f64, id: i64, zone: &TimeZone) -> Result<Job, Wr
         (Repeat::None, Some(at)) => once(day, at, now, zone)?,
         (_, None) => return is_wrong("at", &[("repeat", repeat.name())]),
         (_, Some(at)) => {
-            job.at = at.strftime("%H:%M").to_string();
+            job.at = written(at);
             job.days = match repeat {
                 Repeat::Weekdays => EVERY_DAY[..5].to_vec(),
                 Repeat::Weekends => EVERY_DAY[5..].to_vec(),
@@ -229,7 +234,7 @@ fn once(day: Day, at: Time, now: f64, zone: &TimeZone) -> Result<Option<f64>, Wr
         Day::Today => {
             let moment = on(today, at, zone).map(|moment| epoch(&moment));
             if moment.is_some_and(|moment| moment <= now) {
-                return is_wrong("passed", &[("at", &at.strftime("%H:%M").to_string())]);
+                return is_wrong("passed", &[("at", &written(at))]);
             }
             moment
         }

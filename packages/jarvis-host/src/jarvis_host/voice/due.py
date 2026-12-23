@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import announce, modes
-from jarvis_host.schedule import missed_words, reminder_words, scheduled_request
+from jarvis_host.schedule import (
+    missed_words,
+    reminder_words,
+    scheduled_request,
+    unsure_words,
+)
 from jarvis_host.voice.constants import (
     State,
 )
@@ -148,10 +153,10 @@ class VoiceDue(VoicePc):
 
         It is asked again by whoever asked for it: the owner, or PC audio for a request first
         heard there, with the outside text its request had seen counted as in the
-        conversation. One that came too late is not
-        done but audited as missed, and a request so missed is said, so the owner knows it did
-        not run: how late is counted now, as jobs served before it took time since it was taken
-        at `taken_at`.
+        conversation. One that came too late is not done but audited as missed, and a request so
+        missed is said, so the owner knows it did not run. So is any job of which nobody knows
+        whether it ran. How late is counted now, as jobs served before it took time since it was
+        taken at `taken_at`.
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
@@ -171,10 +176,12 @@ class VoiceDue(VoicePc):
             if self._audit is not None:
                 self._audit.record("schedule_missed", **fields)
             self._note_run(job, "missed")
-            if job.action != "remind":  # a late reminder is past its use; a request is still owed
+            # A late reminder is past its use. A request is still owed, and so is what is not known.
+            if job.action != "remind" or wanted is None:
                 self.state = State.SPEAK
-                words = missed_words(job)
-                announce.publish(words, announce.SCHEDULE)
+                words = unsure_words(job) if wanted is None else missed_words(job)
+                kind = announce.REMINDER if job.action == "remind" else announce.SCHEDULE
+                announce.publish(words, kind)
                 self._chime()
                 self._say(words)
             return

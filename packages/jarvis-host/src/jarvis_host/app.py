@@ -111,7 +111,7 @@ from jarvis_host.personaprompt import (
 from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
-from jarvis_host.schedule import JobStore, ScheduleOps
+from jarvis_host.rustschedule import schedule_ops
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -940,8 +940,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *rustmedia.operations(
             config.tools, config.audio, online.admit, files_boundary(config).readable
         ),
-        *ScheduleOps(
-            JobStore(paths.schedule_file()),
+        *schedule_ops(
+            config.tools,
+            paths.schedule_file(),
             twelve_hour=config.clock.twelve_hour,
             voice_running=voice_running,
         ).operations(),

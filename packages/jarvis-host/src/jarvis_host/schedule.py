@@ -20,7 +20,8 @@ stopped, failed or cancelled (declined, for a run from before ADR 0041), and whe
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
 (`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
 was stopped or crashed) says so; it is never run again for that time. A result is kept while its
-job is listed, and for `RESULT_KEEP_S` after that.
+job is listed, and for `RESULT_KEEP_S` after that; "due" is kept until the job is begun or
+cancelled, since without it the job would not be run.
 """
 
 import contextlib
@@ -33,9 +34,16 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
-from jarvis import contract, wording
+from jarvis import contract
 from jarvis.jsonutil import obj, objs
-from jarvis.operations import ArgumentError, Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    ArgumentError,
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis.policy import Origin
 from jarvis.statefile import NewerStateError, StateFile
 from jarvis_host import announce
@@ -50,6 +58,7 @@ log = logging.getLogger(__name__)
 FILE_VERSION = 1
 _LIMITS: Final[dict[str, Any]] = contract.SCHEDULE["limits"]
 _WRONG: Final[dict[str, str]] = contract.SCHEDULE["wrong"]
+_SAID: Final[dict[str, str]] = contract.SCHEDULE["said"]
 _UNREAD: Final[dict[str, str]] = contract.SCHEDULE["unread"]
 _DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
 _WHEN: Final[dict[str, str]] = contract.SCHEDULE["when"]
@@ -171,6 +180,11 @@ def reminder_words(due: Due) -> str:
 def missed_words(job: Job) -> str:
     """Return what Jarvis says of a scheduled request that came too late to run."""
     return _DUE["missed"].format(text=job.text)
+
+
+def unsure_words(job: Job) -> str:
+    """Return what Jarvis says of a job that is not run, as nobody knows whether it was."""
+    return _DUE[f"unsure_{job.action}"].format(text=job.text)
 
 
 def scheduled_request(job: Job) -> str:
@@ -398,6 +412,7 @@ class JobStore:
         self._soonest: float | None = None
         self._looked = float("-inf")
         self._busy_until = float("-inf")
+        self._unheard: float | None = None  # since when an answer with due jobs is missing
         self._hands_off: str | None = None  # why the file as read must never be written over
         self._results: list[Ran] = []  # as the file held them at the last read
 
@@ -438,7 +453,7 @@ class JobStore:
         jobs: list[Job] = []
         for item in objs(data.get("jobs")):
             with contextlib.suppress(KeyError, TypeError, ValueError):
-                jobs.append(_job(item))
+                jobs.append(job_of(item))
         for item in objs(data.get("results")):
             with contextlib.suppress(KeyError, TypeError, ValueError):
                 self._results.append(_ran(item))
@@ -469,14 +484,26 @@ class JobStore:
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:
-        """Return each job's latest result still worth keeping, the newest first."""
+        """Return each job's latest result still worth keeping, the newest first.
+
+        That a job came due is always kept: only with it may the job be run (`begin`).
+        """
+        told = {ran.job.id for ran in self._told_results(jobs, but_due=True)}
+        return [
+            ran for ran in self._latest().values() if ran.outcome == "due" or ran.job.id in told
+        ]
+
+    def _told_results(self, jobs: list[Job], *, but_due: bool = False) -> list[Ran]:
+        """Return each job's latest result still worth telling of, the newest first."""
         listed = {job.id for job in jobs}
         now = self._clock()
-        latest: dict[int, Ran] = {}
-        for ran in sorted(self._results, key=lambda ran: ran.at, reverse=True):
-            if ran.job.id not in latest and (ran.job.id in listed or now - ran.at < RESULT_KEEP_S):
-                latest[ran.job.id] = ran
-        return list(latest.values())[:MAX_RESULTS]
+        told = [
+            ran
+            for ran in self._latest().values()
+            if (ran.job.id in listed or now - ran.at < RESULT_KEEP_S)
+            and not (but_due and ran.outcome == "due")
+        ]
+        return told[:MAX_RESULTS]
 
     def jobs(self) -> list[Job]:
         """Return every job, the soonest first."""
@@ -486,7 +513,7 @@ class JobStore:
     def listing(self) -> tuple[list[Job], list[Ran]]:
         """Return every job, the soonest first, and the latest result kept for each job run."""
         with self._locked() as (_free, jobs):
-            return sorted(jobs, key=lambda job: job.next), self._kept_results(jobs)
+            return sorted(jobs, key=lambda job: job.next), self._told_results(jobs)
 
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
@@ -519,11 +546,7 @@ class JobStore:
         """
         with self._locked() as (free, jobs):
             if len(jobs) >= MAX_JOBS:
-                msg = (
-                    f"there are {MAX_JOBS} reminders and scheduled requests already. "
-                    "Ask the owner which to cancel."
-                )
-                raise OperationError(msg)
+                raise OperationError(_SAID["full"].format(count=MAX_JOBS))
             job = replace(
                 plan(args, self._clock(), free),
                 foreign=foreign,
@@ -560,8 +583,8 @@ class JobStore:
         """Note a taken job as started and return True, or return False if it may not run.
 
         It may only while its latest result is `due`: it was not cancelled, and nobody began it,
-        whoever else holds it. None says that nothing is known of it any more, as its result was
-        kept too long ago or newer ones took its place. It may have run, so it is noted as missed.
+        whoever else holds it. None says that nothing is known of it any more, as when the file
+        was damaged or removed meanwhile. It may have run, so it is noted as missed.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
@@ -599,29 +622,60 @@ class JobStore:
 
         While another program holds the file nothing is taken, which is an `OperationError`, and
         for `PAUSE_DUE_S` nothing is due.
+
+        Raises:
+            UncertainOutcomeError: jobs may have been given out without a word of it. The next look
+                asks for them again.
         """
         if not self.may_be_due():
             return []
         now = self._looked = self._clock()
         self._busy_until = now + PAUSE_DUE_S
+        try:
+            due = self.give_out(self._unheard)
+        except UncertainOutcomeError:
+            self._unheard = now if self._unheard is None else self._unheard
+            raise
+        self._busy_until, self._unheard = float("-inf"), None
+        return due
+
+    def give_out(self, since: float | None) -> list[Due]:
+        """Take the jobs whose time came, for `take_due`.
+
+        `since` is when it was asked before and nothing was heard: what was given out from then on
+        and has not begun is given once more.
+        """
         with self._locked(WAIT_DUE_S) as (free, jobs):
-            self._busy_until = float("-inf")
-            due = [Due(job, now - job.next) for job in jobs if job.next <= now]
+            now = self._clock()
+            due = [job for job in jobs if job.next <= now]
             kept: list[Job] = []
             for job in jobs:
                 if job.next > now:
                     kept.append(job)
                 elif (later := following(job, now)) is not None:
                     kept.append(replace(job, next=later))
+            taken = {job.id for job in due}
+            lost = [
+                ran.job
+                for ran in self._latest().values()
+                if since is not None
+                and ran.at >= since
+                and ran.outcome == "due"
+                and ran.job.id not in taken
+            ]
             if due:
                 # Each is noted as due in the write that takes it, so a one-off job Jarvis is
                 # stopped before saying still tells of itself in the list, and one held back
                 # until the owner stops dictating can still be cancelled.
-                self._told([item.job for item in due], "due")
+                self._told(due, "due")
                 self._write(free, kept)
-            self._soonest = min((job.next for job in kept), default=None)
-            self._seen = self._stamp()
-        return sorted(due, key=lambda item: item.job.next)
+            self.looked_at(min((job.next for job in kept), default=None), self._stamp())
+        given = [Due(job, now - job.next) for job in [*lost, *due]]
+        return sorted(given, key=lambda item: item.job.next)
+
+    def looked_at(self, soonest: float | None, seen: tuple[int, int, int] | None) -> None:
+        """Keep when the next job is due, and which file that was read from."""
+        self._soonest, self._seen = soonest, seen
 
     def _stamp(self) -> tuple[int, int, int] | None:
         try:
@@ -656,7 +710,7 @@ def _lock(fd: int, within: float) -> None:
             return
 
 
-def _job(item: dict[str, Any]) -> Job:
+def job_of(item: dict[str, Any]) -> Job:
     """Return a job read back from the file.
 
     An entry that is not one raises `KeyError`, `TypeError` or, as here, `ValueError`.
@@ -692,7 +746,7 @@ def _job(item: dict[str, Any]) -> Job:
 
 
 def _ran(item: dict[str, Any]) -> Ran:
-    """Return a run's result read back from the file; one that is not raises as `_job` does.
+    """Return a run's result read back from the file; one that is not raises as `job_of` does.
 
     Raises:
         ValueError: an unknown outcome.
@@ -700,7 +754,7 @@ def _ran(item: dict[str, Any]) -> Ran:
     outcome = str(item["outcome"])
     if outcome not in OUTCOMES:
         raise ValueError(outcome)
-    return Ran(_job(obj(item["job"])), outcome, float(item["at"]))
+    return Ran(job_of(obj(item["job"])), outcome, float(item["at"]))
 
 
 def _ran_entry(ran: Ran) -> dict[str, object]:
@@ -716,7 +770,7 @@ def _origins(value: object) -> tuple[str, ...]:
 
 
 def _kind(job: Job) -> str:
-    return "reminder" if job.action == "remind" else "request"
+    return _SAID["reminder" if job.action == "remind" else "request"]
 
 
 def _words_of(jobs: Iterable[Job]) -> Origin:
@@ -788,30 +842,24 @@ class ScheduleOps:
                 else self._store.add(args, foreign=request.foreign, outside=request.outside)
             )
         except ArgumentError as exc:
-            raise OperationError(f"{exc}. Call it again with that corrected.") from exc
-        sentence = (
-            f"I'll remind you {self._when(job)}."
-            if job.action == "remind"
-            else f"Scheduled for {self._when(job)}."
-        )
+            raise OperationError(_SAID["again"].format(why=exc)) from exc
+        when = self._when(job)
+        spoken = "remind_spoken" if job.action == "remind" else "request_spoken"
+        sentence = _SAID[spoken].format(when=when)
         if not self._voice_running():
-            sentence += " The voice service isn't running, so it won't be said until it is started."
-        text = f'Added {_kind(job)} {job.id}: "{job.text}", {self._when(job)}.'
+            sentence += _SAID["no_voice"]
+        text = _SAID["added"].format(kind=_kind(job), id=job.id, text=job.text, when=when)
         if job.action != "remind":
-            text += (
-                " It runs as a scheduled request: anything serious (turning the PC off, a"
-                " command that deletes or publishes) is refused then, so tell the owner if they"
-                " asked for one."
-            )
+            text += _SAID["added_request"]
         return Result(text, Origin.TOOL_STATUS, spoken=sentence)
 
     def _last_run(self, ran: Ran) -> str:
         words = _OUTCOME_WORDS[ran.outcome]
         if ran.job.action == "remind" and ran.outcome == "completed":
-            words = "was said"
+            words = _SAID["was_said"]
         moment = _local(ran.at)
         clock = spoken_time(moment, twelve_hour=self._twelve_hour)
-        return f"Its last run was {_on_day(moment, self._clock(), clock)}, and it {words}."
+        return _SAID["last_run"].format(when=_on_day(moment, self._clock(), clock), outcome=words)
 
     def list_jobs(self, _args: dict[str, Any]) -> Result:
         """List the reminders and scheduled requests, the soonest first, with how each last ran.
@@ -825,23 +873,20 @@ class ScheduleOps:
         if why := self._store.unread:
             raise OperationError(why)
         if not jobs and not results:
-            return Result(
-                "The owner has no reminders or scheduled requests.",
-                Origin.TOOL_STATUS,
-                spoken="You have no reminders or scheduled requests.",
-            )
+            return Result(_SAID["none"], Origin.TOOL_STATUS, spoken=_SAID["none_spoken"])
         last = {ran.job.id: ran for ran in results}
         lines = [
-            f'{job.id}. {_kind(job)} "{job.text}", {self._when(job)}.'
-            + (f" {self._last_run(last[job.id])}" if job.id in last else "")
+            _SAID["job"].format(id=job.id, kind=_kind(job), text=job.text, when=self._when(job))
+            + (self._last_run(last[job.id]) if job.id in last else "")
             for job in jobs
         ]
         listed = {job.id for job in jobs}
         gone = [ran for ran in results if ran.job.id not in listed]
         if gone:
-            lines.append("No longer scheduled:" if jobs else "None is scheduled. Recently:")
+            lines.append(_SAID["gone" if jobs else "all_gone"])
             lines.extend(
-                f'{ran.job.id}. {_kind(ran.job)} "{ran.job.text}". {self._last_run(ran)}'
+                _SAID["job_ran"].format(id=ran.job.id, kind=_kind(ran.job), text=ran.job.text)
+                + self._last_run(ran)
                 for ran in gone
             )
         return Result("\n".join(lines), _words_of([*jobs, *(ran.job for ran in gone)]))
@@ -855,23 +900,19 @@ class ScheduleOps:
         """
         which = str(args["id"]).strip().lower()
         if which != "all" and not (which.isascii() and which.isdigit()):
-            msg = "id must be a job's number, or all. Call it again with one of them."
-            raise OperationError(msg)
+            raise OperationError(_SAID["id"])
         gone = self._store.cancel(None if which == "all" else int(which))
         if not gone:
             if why := self._store.unread:
                 raise OperationError(why)
-            if which == "all":
-                reason, spoken = "there was nothing to cancel", "There was nothing to cancel."
-            else:
-                reason = f"there is no job {which}. {wording.ASK_WHICH}"
-                spoken = f"I don't have a reminder or request numbered {which}."
-            return Result(wording.line(wording.FAILED, reason), ok=False, spoken=spoken)
+            what = "nothing" if which == "all" else "unknown"
+            text, spoken = _SAID[what], _SAID[f"{what}_spoken"]
+            return Result(text.format(id=which), ok=False, spoken=spoken.format(id=which))
         if len(gone) == 1:
-            sentence = f'Cancelled the {_kind(gone[0])} "{gone[0].text}".'
+            sentence = _SAID["cancelled"].format(kind=_kind(gone[0]), text=gone[0].text)
             origin = _words_of(gone)
         else:
-            sentence = f"Cancelled all {len(gone)} reminders and requests."
+            sentence = _SAID["cancelled_all"].format(count=len(gone))
             origin = Origin.TOOL_STATUS
         return Result(sentence, origin, spoken=sentence)
 
@@ -883,15 +924,15 @@ class ScheduleOps:
             when = ""
         text = " ".join(str(args.get("text", "")).split())
         if args.get("action", "remind") == "remind":
-            return f'set a reminder{when} saying "{text}"'
+            return _SAID["will_remind"].format(when=when, text=text)
         whose = "the" if _serious_add(args) else "your"  # words from outside are not the owner's
-        return f'run {whose} request "{text}"{when}'
+        return _SAID["will_do"].format(whose=whose, text=text, when=when)
 
     def cancel_summary(self, args: dict[str, Any]) -> str:
         """What cancelling does, in words: which job, by what it says."""
         which = str(args.get("id", "")).strip().lower()
         if which == "all":
-            return "cancel every reminder and scheduled request"
+            return _SAID["will_cancel_all"]
         try:
             jobs, results = self._store.listing()
         except OperationError:
@@ -899,8 +940,8 @@ class ScheduleOps:
         held = [ran.job for ran in results if ran.outcome == "due"]  # taken, not yet run
         found = next((job for job in [*jobs, *held] if str(job.id) == which), None)
         if found is None:
-            return f"cancel job number {which}"
-        return f'cancel the {_kind(found)} "{found.text}"'
+            return _SAID["will_cancel_unknown"].format(id=which)
+        return _SAID["will_cancel"].format(kind=_kind(found), text=found.text)
 
     def operations(self) -> list[Operation]:
         """Return the schedule operations."""

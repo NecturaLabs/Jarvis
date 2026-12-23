@@ -9,6 +9,11 @@ pub fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// `text.strip()`.
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
 /// `str.isprintable`, for one character.
 pub fn is_printable(c: char) -> bool {
     c == ' '

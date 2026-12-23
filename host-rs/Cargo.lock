@@ -872,6 +872,7 @@ name = "jarvis-schedule"
 version = "0.1.0"
 dependencies = [
  "caseless",
+ "jarvis-system",
  "jarvis-tools-web",
  "jiff",
  "serde",
@@ -920,8 +921,10 @@ name = "jarvis-system"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.4",
+ "jiff",
  "rustix",
  "serde",
+ "serde_json",
  "tokio",
 ]
 
@@ -932,12 +935,14 @@ dependencies = [
  "anyhow",
  "jarvis-filter",
  "jarvis-program",
+ "jarvis-schedule",
  "jarvis-system",
  "jarvis-tools-desktop",
  "jarvis-tools-media",
  "jarvis-tools-pc",
  "jarvis-tools-spotify",
  "jarvis-tools-web",
+ "jiff",
  "rustls",
  "serde",
  "serde_json",

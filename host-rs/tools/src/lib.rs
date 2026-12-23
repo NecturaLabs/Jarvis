@@ -25,6 +25,7 @@ use std::{
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
+use jarvis_schedule::tools;
 use jarvis_system::scope::{Runner, Stop};
 use jarvis_tools_media::{Download, Failed, Media, Piece, Watch, bridge};
 use jarvis_tools_pc::apart;
@@ -34,6 +35,7 @@ use jarvis_tools_web::{
     page::Gate,
     wire::{Later, Wire},
 };
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
@@ -427,6 +429,15 @@ impl Program {
             let work = move || {
                 let work = || jarvis_tools_pc::call(&name, args, setting, &itself, &stop);
                 jarvis_program::request::within_here(&request, work)
+            };
+            // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if tools::knows(&call.name) {
+            let work = move || {
+                let zone = TimeZone::system();
+                tools::call(&call.name, call.args, call.setting, &zone)
             };
             // An empty one: it failed inside, and what it did until then is not known.
             let done = tokio::task::spawn_blocking(work).await;
