@@ -35,7 +35,11 @@ if TYPE_CHECKING:
     type Json = dict[str, Any]
 
 SECRET = "/home/someone/private-plan.txt"
-RUNS: Json = {"runs": True, "text": ""}
+RUNS: Json = {"runs": True, "refusal": None, "lines": []}
+
+
+def _refuses(text: str) -> Json:
+    return {"runs": False, "refusal": {"text": text}, "lines": []}
 
 
 class _Program(ToolProgram):
@@ -101,7 +105,7 @@ def test_python_decides_and_the_same_answer_is_not_logged(
 ) -> None:
     alone, _ = _decide(_gate(None), _opened(), {"path": SECRET}, request_)
     text = alone.text if isinstance(alone, Result) else ""
-    program = _Program({"runs": not text, "text": text})
+    program = _Program(_refuses(text) if text else RUNS)
     beside = BesideGate(program)
     found, _ = _decide(_gate(beside), _opened(), {"path": SECRET}, request_)
     beside.settle()
@@ -127,7 +131,7 @@ def test_a_difference_is_one_line_with_both_reasons_and_no_word_of_the_call(
 ) -> None:
     if isinstance(answer, str):
         said = contract.GATE["refused"].get(answer, {"text": f"{answer} about {SECRET}"})
-        answer = {"runs": False, "text": said["text"]}
+        answer = _refuses(said["text"])
     alone, _ = _decide(_gate(None), _opened(), {"path": SECRET}, request_)
     beside = BesideGate(_Program(answer))
     found, _ = _decide(_gate(beside), _opened(), {"path": SECRET}, request_)

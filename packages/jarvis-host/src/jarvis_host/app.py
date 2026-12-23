@@ -50,6 +50,7 @@ from jarvis_host import (
     privacy,
     profileops,
     ramguard,
+    rustgate,
     services,
     skills,
     voices,
@@ -1005,6 +1006,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
         beside=besidegate.beside(config.tools),
+        decides=rustgate.decides(config.tools),
     )
 
 

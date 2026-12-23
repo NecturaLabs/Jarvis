@@ -48,18 +48,18 @@ pub fn all(known: &Known) -> Part {
     };
     if values["agent"]["engine"] == "rust" {
         let set = text(&values["agent"]["engine_program"]);
-        look("program_engine", ENGINE, set, true);
+        look("program_engine", ENGINE, set, "program_needed");
     }
     if values["webchat"]["server"] == "rust" {
         look(
             "program_web",
             WEB,
             text(&values["webchat"]["program"]),
-            false,
+            "",
         );
     }
     let set = text(&values["webchat"]["engine_program"]);
-    look("program_web_engine", ENGINE, set, true);
+    look("program_web_engine", ENGINE, set, "program_needed");
 
     let path = place(known, TOOLS, text(&values["tools"]["program"]));
     let why = problem(&path, TOOLS, &mut digests);
@@ -72,7 +72,11 @@ pub fn all(known: &Known) -> Part {
             before => format!("{} and {last}", before.join(", ")),
         };
         let what = say("program_tools", &[("names", &names)]);
-        part.add(said(known, &what, &path, why.clone(), false));
+        part.add(said(known, &what, &path, why.clone(), ""));
+    }
+    if values["tools"]["gate"] == "rust" {
+        let what = say("program_gate", &[]);
+        part.add(said(known, &what, &path, why.clone(), "program_refuses"));
     }
     filters(known, why.as_deref(), &mut part);
     part
@@ -117,7 +121,7 @@ fn own(known: &Known, digests: &mut Digests) -> Part {
         return Check::new(false, what, fix).into();
     }
     let why = problem(&path, CTL, digests);
-    said(known, &what, &path, why, false)
+    said(known, &what, &path, why, "")
 }
 
 /// Why the script never starts the program, and what mends that (`is_own` in `scripts/jarvisctl`).
@@ -168,13 +172,13 @@ fn never_started(environment: &Path) -> Option<(String, String)> {
 }
 
 /// What is said of a program. One that is `needed` has nothing in its place, so it fails without the
-/// program, too.
-fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: bool) -> Part {
+/// program, too, with the sentence of that name.
+fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: &str) -> Part {
     let Some(why) = why else {
         return Check::new(true, what.to_owned(), String::new()).into();
     };
     let about = [("what", what), ("why", &*why)];
-    if !needed && !path.exists() {
+    if needed.is_empty() && !path.exists() {
         let mut part = Part::default();
         part.note("program_absent", &about);
         return part;
@@ -197,9 +201,9 @@ fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: boo
         fix = say("program_damaged_fix", &[("installer", &installer)]);
     }
     let what = match needed {
-        true => "program_needed",
-        false if is_damaged && path.ends_with(CTL) => "program_stopped",
-        false => "program_wrong",
+        "" if is_damaged && path.ends_with(CTL) => "program_stopped",
+        "" => "program_wrong",
+        needed => needed,
     };
     Check::new(false, say(what, &about), fix).into()
 }

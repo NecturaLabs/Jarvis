@@ -1013,6 +1013,21 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     assert doctor.tools_program_check(alone) == ([], [])
 
 
+def test_the_doctor_fails_without_the_program_that_decides_about_calls(program: Make) -> None:
+    script = program("")
+    tools = ToolsConfig(gate="rust", program=str(script.path))
+    decides = "the Rust program that decides about tool calls"
+    assert doctor.gate_program_check(Config(tools=tools)) == ([(True, decides, "")], [])
+    script.path.unlink()
+    ((ok, what, fix),), notes = doctor.gate_program_check(Config(tools=tools))
+    assert (ok, notes) == (False, [])
+    assert what.startswith(f"{decides}: there is no program at ")
+    assert what.endswith(", so Jarvis makes no tool call")
+    assert "cargo build" in fix
+    asked = tools.model_copy(update={"gate": "compare"})
+    assert doctor.gate_program_check(Config(tools=asked)) == ([], [])
+
+
 def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
     program: Make, caplog: pytest.LogCaptureFixture
 ) -> None:
