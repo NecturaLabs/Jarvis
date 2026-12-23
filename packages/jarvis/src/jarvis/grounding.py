@@ -20,7 +20,7 @@ letter or an accent in a page's copy does not hide it. A look-alike from another
 import re
 import unicodedata
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
 
@@ -29,18 +29,18 @@ if TYPE_CHECKING:
 
     from jarvis.operations import Heard, Request
 
-_COMPARED: Final[dict[str, int]] = contract.GATE["compared"]
+_COMPARED: Final[dict[str, Any]] = contract.GATE["compared"]
 # Characters (in plain form) a value needs before it is compared: a shorter one is in any text.
-MIN_VALUE: Final = _COMPARED["characters"]
+MIN_VALUE: Final[int] = _COMPARED["characters"]
 # A value of this many words or more is also looked for in runs of this many.
-RUN_WORDS: Final = _COMPARED["words"]
+RUN_WORDS: Final[int] = _COMPARED["words"]
 # Characters of outside text a request keeps to compare with, the newest.
-MAX_KEPT: Final = _COMPARED["kept"]
+MAX_KEPT: Final[int] = _COMPARED["kept"]
 # The same on the user's own PC: about 50 full reads, 140 ms a comparison.
-MAX_HEARD: Final = _COMPARED["heard"]
+MAX_HEARD: Final[int] = _COMPARED["heard"]
 # Letters a word may run on past what it shares with another and still be that word ("shut" and
 # "shuts", "delete" and "deleting"); "down" and "download" are two words.
-ENDING: Final = _COMPARED["ending"]
+ENDING: Final[int] = _COMPARED["ending"]
 
 _DROPPED = frozenset({"Cf", "Cc"})  # zero width and soft characters, controls
 _SCHEME = re.compile(r"\b(?:https?|ftp)://(?:www\.)?|\bwww\.", re.IGNORECASE)
@@ -316,17 +316,7 @@ def listed(value: str, printed: Iterable[str]) -> bool:
     return any(plain(part).strip() in printed for part in (value, _SEPARATORS.split(value)[-1]))
 
 
-_QUOTES = {
-    '"': '"',
-    "'": "'",
-    "\x60": "\x60",
-    "\u2018": "\u2019",
-    "“": "”",
-    "«": "»",
-    "\u2039": "\u203a",
-    "「": "」",
-    "『": "』",
-}
+_QUOTES: Final[dict[str, str]] = contract.GATE["compared"]["quotes"]
 
 
 def _path_tokens(words: str) -> Iterator[str]:
