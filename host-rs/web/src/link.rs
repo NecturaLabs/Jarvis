@@ -560,3 +560,29 @@ pub async fn send(to: &UnixStream, words: &[u8], socket: Option<&StdUnixStream>)
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
     kept.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_has_an_end() {
+        let bytes = |size: usize| format!("{{\"bytes\":{size}}}\n").into_bytes();
+        let whole = [bytes(MOST_BYTES), vec![b'a'; MOST_BYTES]].concat();
+        for (said, is_heard) in [
+            (whole, true),
+            (bytes(MOST_BYTES + 1), false),
+            (vec![b' '; LONGEST_LINE + PIECE], false),
+        ] {
+            let (mut ours, mut theirs) = Talk::pair();
+            let says = tokio::spawn(async move {
+                let _ = theirs.socket.write_all(&said).await;
+                theirs // still open: only its size ends the wait
+            });
+            let heard = timeout(Duration::from_secs(5), ours.answer()).await;
+            assert_eq!(heard.expect("it is no wait").is_ok(), is_heard);
+            drop(ours);
+            says.await.unwrap();
+        }
+    }
+}

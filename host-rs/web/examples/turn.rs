@@ -29,6 +29,8 @@ mod plain;
 mod query;
 #[path = "../src/quic.rs"]
 mod quic;
+#[path = "../src/reader.rs"]
+mod reader;
 #[path = "../src/runs/mod.rs"]
 mod runs;
 #[path = "../src/shown.rs"]

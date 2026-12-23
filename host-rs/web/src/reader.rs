@@ -8,23 +8,20 @@
 use std::{
     collections::HashMap,
     io::{self, Write as _},
-    os::{fd::OwnedFd, unix::net::UnixStream as StdUnixStream},
-    process::{Child, Command, Stdio},
+    os::unix::net::UnixStream as StdUnixStream,
+    process::Stdio,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
 use anyhow::Context as _;
 use jarvis_program::log::{Event, Level};
-use rustix::{
-    net::{AddressFamily, SocketFlags, SocketType, socketpair},
-    process::{Pid, PidfdFlags, pidfd_open},
-};
+use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::{
-    io::unix::AsyncFd,
     net::UnixStream,
+    process::{Child, Command},
     sync::Notify,
     time::{Instant, sleep_until, timeout},
 };
@@ -156,7 +153,7 @@ impl Reader {
         Ok(lease)
     }
 
-    fn start(&self) -> io::Result<(Started, Arc<Running>)> {
+    fn start(&self) -> io::Result<(Child, Arc<Running>)> {
         let kind = SocketType::SEQPACKET;
         let (ours, theirs) = socketpair(AddressFamily::UNIX, kind, SocketFlags::CLOEXEC, None)?;
         let ours = StdUnixStream::from(ours);
@@ -176,8 +173,8 @@ impl Reader {
             .stdin(theirs)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit()) // the Python server reads the log lines of both there
+            .kill_on_drop(true)
             .spawn()?;
-        let started = Started::new(started)?;
         let running = Running {
             socket: UnixStream::from_std(ours)?,
             used: Mutex::new(Used {
@@ -190,43 +187,8 @@ impl Reader {
     }
 }
 
-/// The process itself, with a handle that tells when it has ended. Dropped, it is killed.
-struct Started {
-    child: Child,
-    handle: AsyncFd<OwnedFd>,
-}
-
-impl Started {
-    fn new(mut child: Child) -> io::Result<Self> {
-        let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-        let handle = pid.ok_or(io::ErrorKind::NotFound.into()).and_then(|pid| {
-            // tokio reads it, so it must not block.
-            AsyncFd::new(pidfd_open(pid, PidfdFlags::NONBLOCK)?)
-        });
-        match handle {
-            Ok(handle) => Ok(Self { child, handle }),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(error)
-            }
-        }
-    }
-
-    async fn ended(&self) {
-        let _ = self.handle.readable().await;
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 /// Ends the process once nobody used it for a while, and notes when it ends by itself.
-async fn watch(state: Arc<Mutex<State>>, mut child: Started, running: Arc<Running>) {
+async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>) {
     loop {
         let until = {
             let used = lock(&running.used);
@@ -239,12 +201,12 @@ async fn watch(state: Arc<Mutex<State>>, mut child: Started, running: Arc<Runnin
             }
         };
         tokio::select! {
-            () = child.ended() => {
+            ended = child.wait() => {
                 let mut state = lock(&state);
                 state.forget(&running);
                 state.crashes.push(Instant::now());
                 drop(state);
-                let ended = child.child.wait().ok().and_then(|ended| ended.code());
+                let ended = ended.ok().and_then(|ended| ended.code());
                 Event::new(Level::Error, "program.ended", "The reader of pages ended by itself")
                     .code("program", "jarvis-reader")
                     .whole("exit", ended.unwrap_or(-1).into())
@@ -263,7 +225,7 @@ async fn watch(state: Arc<Mutex<State>>, mut child: Started, running: Arc<Runnin
         }
     }
     let _ = rustix::net::shutdown(&running.socket, rustix::net::Shutdown::Both);
-    let _ = timeout(LAST, child.ended()).await;
+    let _ = timeout(LAST, child.wait()).await;
 }
 
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -314,7 +276,9 @@ mod tests {
 
     #[tokio::test]
     async fn one_that_ends_too_often_is_not_started_for_a_minute() {
-        for script in ["exit 3", ""] {
+        // It ends once it has heard its first packet and the question.
+        let ends = "dd bs=64k count=2 of=/dev/null 2>/dev/null; exit 3";
+        for script in [ends, ""] {
             let mut reader = reader(script);
             if script.is_empty() {
                 reader.told.command = vec!["/nonexistent".into()];
@@ -358,5 +322,30 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(lock(&reader.state).crashes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn one_that_does_not_end_is_killed() {
+        let reader = reader("echo $$ >&0; exec sleep 600");
+        let args = Map::new();
+        let (_talk, lease) = reader.ask(&question(&args)).await.unwrap();
+        lease.0.socket.readable().await.unwrap();
+        let mut pid = [0; 16];
+        let read = lease.0.socket.try_read(&mut pid).unwrap();
+        let pid = String::from_utf8_lossy(&pid[..read]).trim().to_owned();
+        let runs = || std::path::Path::new("/proc").join(&pid).exists();
+        tokio::time::pause();
+        drop(lease);
+        tokio::task::yield_now().await;
+        tokio::time::advance(IDLE + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(runs());
+        tokio::time::advance(LAST + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        let until = Instant::now() + Duration::from_secs(20);
+        while runs() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!runs());
     }
 }
