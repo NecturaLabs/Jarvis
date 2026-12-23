@@ -133,6 +133,7 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[Process]:
 
 @pytest.fixture
 def rig() -> Iterator[Callable[[Path], Rig]]:
+    before = set(threading.enumerate())
     made: list[Rig] = []
 
     def make(path: Path) -> Rig:
@@ -142,6 +143,8 @@ def rig() -> Iterator[Callable[[Path], Rig]]:
     yield make
     for one in made:
         one.rust.close()
+    for thread in set(threading.enumerate()) - before:
+        thread.join(10)  # a start that fails late would log into the next test
 
 
 def _long() -> Request:

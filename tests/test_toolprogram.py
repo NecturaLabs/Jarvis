@@ -73,6 +73,7 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
 
 _CRASH = "hear()\n"  # and the script ends without an answer
 _SILENT = "while True: hear()\n"
+PYTHON = ToolsConfig.without_program()
 
 
 class _Web:
@@ -984,17 +985,13 @@ def test_the_program_is_the_default_and_python_alone_is_chosen_by_name(tmp_path:
 
 def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
     script = program(_SILENT)
-    config = Config(
-        tools=ToolsConfig(web="rust", spotify="python", media="python", program=str(script.path))
-    )
+    config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
 
     assert doctor.tools_program_check(config) == (
         [(True, "the Rust program for web tools", "")],
         [],
     )
-    both = Config(
-        tools=ToolsConfig(web="rust", spotify="rust", media="python", program=str(script.path))
-    )
+    both = config.model_copy(update={"tools": config.tools.model_copy(update={"spotify": "rust"})})
     (((_, what, _),), _) = doctor.tools_program_check(both)
     assert what == "the Rust program for web tools and Spotify"
     every = both.model_copy(update={"tools": both.tools.model_copy(update={"media": "rust"})})
@@ -1009,7 +1006,7 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     checks, (note,) = doctor.tools_program_check(config)
     assert not checks
     assert "there is no program at" in note
-    alone = Config(tools=ToolsConfig(web="python", spotify="python", media="python"))
+    alone = Config(tools=PYTHON)
     assert doctor.tools_program_check(alone) == ([], [])
 
 

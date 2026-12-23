@@ -220,8 +220,8 @@ def test_the_program_gives_a_search_up_before_it_is_taken_to_hang() -> None:
 
 def test_the_setting_chooses_who_searches() -> None:
     paths.select_app(paths.HOST_APP)
-    assert type(transcript_search(ToolsConfig())) is TranscriptSearch
-    tools = ToolsConfig(memory="rust")
+    assert type(transcript_search(ToolsConfig(memory="python"))) is TranscriptSearch
+    tools = ToolsConfig()
     chosen = [transcript_search(tools), transcript_search(tools, web=True)]
     paths.select_profile(paths.SANDBOX)
     chosen.append(transcript_search(tools))

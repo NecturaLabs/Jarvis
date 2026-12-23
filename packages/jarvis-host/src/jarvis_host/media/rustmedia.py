@@ -212,9 +212,14 @@ def _picture(file: Path, name: str) -> Picture | None:
 
 
 def _program(tools: ToolsConfig) -> ToolProgram:
+    """Return the program for videos: one of its own.
+
+    A download takes long. A file or a window that hangs ends the program it was asked of, and so
+    what else that runs.
+    """
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
 
-    return toolprogram.shared(toolprogram.chosen(tools))
+    return toolprogram.shared(toolprogram.chosen(tools), "media")
 
 
 @functools.cache
