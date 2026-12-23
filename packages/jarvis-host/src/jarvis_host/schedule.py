@@ -20,7 +20,8 @@ stopped, failed or cancelled (declined, for a run from before ADR 0041), and whe
 dictates); a job taken but not yet run can still be cancelled, and the voice then does not run it
 (`begin`). "started" is written before a job runs, so a job whose run Jarvis never finished (it
 was stopped or crashed) says so; it is never run again for that time. A result is kept while its
-job is listed, and for `RESULT_KEEP_S` after that.
+job is listed, and for `RESULT_KEEP_S` after that; "due" is kept until the job is begun or
+cancelled, since without it the job would not be run.
 """
 
 import contextlib
@@ -166,6 +167,11 @@ def reminder_words(due: Due) -> str:
 def missed_words(job: Job) -> str:
     """Return what Jarvis says of a scheduled request that came too late to run."""
     return _DUE["missed"].format(text=job.text)
+
+
+def unsure_words(job: Job) -> str:
+    """Return what Jarvis says of a job that is not run, as nobody knows whether it was."""
+    return _DUE[f"unsure_{job.action}"].format(text=job.text)
 
 
 def scheduled_request(job: Job) -> str:
@@ -459,14 +465,26 @@ class JobStore:
         self._seen = None  # look again at once
 
     def _kept_results(self, jobs: list[Job]) -> list[Ran]:
-        """Return each job's latest result still worth keeping, the newest first."""
+        """Return each job's latest result still worth keeping, the newest first.
+
+        That a job came due is always kept: only with it may the job be run (`begin`).
+        """
+        told = {ran.job.id for ran in self._told_results(jobs, but_due=True)}
+        return [
+            ran for ran in self._latest().values() if ran.outcome == "due" or ran.job.id in told
+        ]
+
+    def _told_results(self, jobs: list[Job], *, but_due: bool = False) -> list[Ran]:
+        """Return each job's latest result still worth telling of, the newest first."""
         listed = {job.id for job in jobs}
         now = self._clock()
-        latest: dict[int, Ran] = {}
-        for ran in sorted(self._results, key=lambda ran: ran.at, reverse=True):
-            if ran.job.id not in latest and (ran.job.id in listed or now - ran.at < RESULT_KEEP_S):
-                latest[ran.job.id] = ran
-        return list(latest.values())[:MAX_RESULTS]
+        told = [
+            ran
+            for ran in self._latest().values()
+            if (ran.job.id in listed or now - ran.at < RESULT_KEEP_S)
+            and not (but_due and ran.outcome == "due")
+        ]
+        return told[:MAX_RESULTS]
 
     def jobs(self) -> list[Job]:
         """Return every job, the soonest first."""
@@ -476,7 +494,7 @@ class JobStore:
     def listing(self) -> tuple[list[Job], list[Ran]]:
         """Return every job, the soonest first, and the latest result kept for each job run."""
         with self._locked() as (_free, jobs):
-            return sorted(jobs, key=lambda job: job.next), self._kept_results(jobs)
+            return sorted(jobs, key=lambda job: job.next), self._told_results(jobs)
 
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
@@ -550,8 +568,8 @@ class JobStore:
         """Note a taken job as started and return True, or return False if it may not run.
 
         It may only while its latest result is `due`: it was not cancelled, and nobody began it,
-        whoever else holds it. None says that nothing is known of it any more, as its result was
-        kept too long ago or newer ones took its place. It may have run, so it is noted as missed.
+        whoever else holds it. None says that nothing is known of it any more, as when the file
+        was damaged or removed meanwhile. It may have run, so it is noted as missed.
         All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """

@@ -1033,19 +1033,89 @@ def test_a_clock_set_back_does_not_let_a_job_run_again(tmp_path: Path) -> None:
     assert store.begin(due.job) is False
 
 
-@pytest.mark.parametrize("gone", ["pushed out", "a day old"])
-def test_a_job_whose_note_is_gone_is_not_run(tmp_path: Path, gone: str) -> None:
+def _taken(store: JobStore, clock: _Clock, count: int) -> list[Job]:
+    """Take so many one-off jobs that come due together."""
+    for n in range(count):
+        store.add({"text": f"job {n}", "in_minutes": 30})
+    clock.now += 30 * 60
+    return [due.job for due in store.take_due()]
+
+
+def test_jobs_run_though_the_clock_was_set_back_after_many_others(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    for count in (40, 40):
+        for job in _taken(store, clock, count):
+            assert store.begin(job)
+            store.note(job, "completed")
+    clock.now -= 2 * 3600
+
+    jobs = _taken(store, clock, 50)
+
+    assert [store.begin(job) for job in jobs] == [True] * 50
+
+
+def test_as_many_jobs_as_are_held_through_a_dictation_run(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    jobs = [job for _ in range(3) for job in _taken(store, clock, 50)]
+
+    assert [store.begin(job) for job in jobs] == [True] * 150
+
+
+def test_jobs_held_while_the_clock_went_a_day_on_run(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    jobs = _taken(store, clock, 5)
+    clock.now += RESULT_KEEP_S
+
+    assert [store.begin(job) for job in jobs] == [True] * 5
+
+
+def test_a_job_nobody_knows_pushes_out_none_that_came_due(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    jobs = _taken(store, clock, 2)
+    for n in range(MAX_RESULTS + 1):
+        clock.now += 1
+        assert store.begin(Job(n + 100, "remind", "x", "none", "", (), 0, clock.now)) is None
+
+    assert [store.begin(job) for job in jobs] == [True] * 2
+
+
+def test_jobs_that_are_held_push_out_none_that_ran(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    assert store.begin(job)
+    held = [job for _ in range(3) for job in _taken(store, clock, 50)]
+    assert len(held) > MAX_RESULTS
+
+    assert store.begin(job) is False
+
+
+def test_the_note_that_a_job_came_due_is_listed_only_as_long_as_any_other(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    jobs = _taken(store, clock, 2)
+    clock.now += RESULT_KEEP_S - 1
+    assert len(store.listing()[1]) == 2
+    clock.now += 1
+    assert store.listing()[1] == []
+
+    assert [job.id for job in store.cancel(None)] == [job.id for job in jobs]  # still held
+
+
+def test_a_note_that_a_job_came_due_does_not_come_back(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    (job,) = _taken(store, clock, 1)
+    assert store.begin(job)
+    clock.now += RESULT_KEEP_S
+    store.add({"text": "tea", "in_minutes": 5})  # the note that it began is too old, and goes
+
+    assert store.begin(job) is None
+
+
+def test_a_job_whose_note_is_gone_is_not_run(tmp_path: Path) -> None:
     store, clock = _store(tmp_path)
     store.add({"text": "stretch", "in_minutes": 30})
     clock.now += 30 * 60
     (due,) = store.take_due()
-    if gone == "a day old":
-        clock.now += RESULT_KEEP_S
-        store.add({"text": "tea", "in_minutes": 5})  # what is too old goes with the next write
-    else:
-        for n in range(MAX_RESULTS):
-            clock.now += 1
-            store.note(Job(n + 100, "remind", "x", "none", "", (), 0, clock.now), "completed")
+    (tmp_path / "state" / "schedule.json").unlink()
 
     assert store.begin(due.job) is None  # nobody knows whether it ran
     assert store.begin(due.job) is False  # and that is told once

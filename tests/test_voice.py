@@ -37,7 +37,7 @@ from jarvis_host.audio import stt as audio_stt
 from jarvis_host.audio.speechserver import SpeechServerError
 from jarvis_host.mutes import PcMute
 from jarvis_host.pc.hearing import PcHearing
-from jarvis_host.schedule import LATE_S, Due, Job, Outcome, missed_words
+from jarvis_host.schedule import LATE_S, Due, Job, Outcome
 from jarvis_host.session import Session
 from jarvis_host.sing import soulx
 from jarvis_host.sing.handover import SongQueue
@@ -5039,17 +5039,22 @@ def test_a_job_given_again_while_it_is_held_is_missed_once() -> None:
     assert len(speaker.said) == 1
 
 
-def test_a_request_that_may_have_run_is_not_run_but_said_to_be_missed() -> None:
+@pytest.mark.parametrize("late_s", [0.0, 7 * 3600.0])
+def test_a_job_that_may_have_run_is_not_run_but_said_to_be_perhaps_missed(late_s: float) -> None:
     agent = Agent()
     speaker = Speaker()
     runs = Runs()
-    due = DueJobs([Due(_job(6, "do", "pause the music"), 0.0)])
+    jobs = [_job(6, "do", "pause the music"), _job(7, "remind", "stretch")]
+    due = DueJobs([Due(job, late_s) for job in jobs])
 
     _run(_loop(agent, Mic(SILENCE), speaker, due=due, begin=lambda _j: None, ran=runs))
 
     assert agent.calls == []
-    assert speaker.said == [missed_words(_job(6, "do", "pause the music"))]
-    assert runs.kept == [(6, "missed")]
+    assert speaker.said == [
+        "This scheduled request may not have been done: pause the music",
+        "This reminder may have been missed: stretch",
+    ]
+    assert runs.kept == [(6, "missed"), (7, "missed")]
 
 
 def test_a_held_job_cancelled_meanwhile_is_not_given() -> None:

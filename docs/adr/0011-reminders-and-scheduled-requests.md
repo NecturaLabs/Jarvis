@@ -82,7 +82,8 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   not answer, or time ran out before any action succeeded). "started" is written before the job runs, so
   a run Jarvis never finished stays "started", shown as not known, and is never retried: the job was
   already moved on or removed when it was taken. A result is kept while its job is listed and for a day
-  after, at most 100; cancelling a job drops its result. `schedule_list` reads them, so the owner can ask
+  after, at most 100; cancelling a job drops its result. That a job came due is kept until it is run or cancelled,
+  as only that lets it run; the list tells of it for a day. `schedule_list` reads them, so the owner can ask
   whether a job happened.
 
 ### Consequences

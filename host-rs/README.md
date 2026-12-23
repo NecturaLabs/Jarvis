@@ -97,7 +97,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-pc/src/files.rs`, `search.rs`, `write.rs` | Listing, reading, searching and writing files |
 | `tools-pc/src/pattern.rs`, `plaintext.rs` | Python's regular expressions, and which files are text |
 | `tools-pc/src/workspace.rs`, `found.rs` | Whether the workspace is safe to write in, and what a result holds |
-| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. |
+| `schedule/src/times.rs`, `job.rs`, `words.rs` | When a reminder or scheduled request is due, whether it came too late, and how that is said. Nothing asks it yet. Before a second program may hold jobs: `begin` must be told which time of a repeating job is meant, not only its number; that a store cannot say must not let two holders both run a job; and the caller must set `foreign` and `outside`, which the crate leaves empty. |
 | `filter/src/lib.rs`, `question.md` | The question to the model whether a request may go to the web, and what its answer means ([ADR 0079](../docs/adr/0079-two-uses-the-web-is-refused-for.md)). Nothing asks it yet. |
 | `system/src/scope.rs` | A program in a systemd scope: its time, its output and its end |
 | `system/src/until.rs` | Until when a call may still change something |

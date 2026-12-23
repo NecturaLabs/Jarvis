@@ -34,6 +34,8 @@
     "hour": "an hour",
     "hours": "{count} hours",
     "missed": "A scheduled request came too late to run, so it was not done: {text}",
+    "unsure_remind": "This reminder may have been missed: {text}",
+    "unsure_do": "This scheduled request may not have been done: {text}",
     "request": "(A request you scheduled earlier, due now. The owner may not be there: do it, or say plainly why not; don't ask a question.) {text}"
   },
   "when": {
