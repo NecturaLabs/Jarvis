@@ -146,6 +146,43 @@ impl Argument {
     }
 }
 
+impl Argument {
+    /// What its value is called.
+    pub fn metavar(&self) -> String {
+        if let Some(shown) = &self.shown {
+            return shown.clone();
+        }
+        if !self.choices.is_empty() {
+            return format!("{{{}}}", self.choices.join(","));
+        }
+        match self.options.first() {
+            None => self.name.clone(),
+            Some(option) => {
+                let name = self.to.as_deref().unwrap_or(option.trim_start_matches('-'));
+                name.replace('-', "_").to_uppercase()
+            }
+        }
+    }
+
+    /// Its value as the usage shows it.
+    pub fn value(&self) -> String {
+        let name = self.metavar();
+        match self.takes {
+            Some(Takes::Optional) => format!("[{name}]"),
+            Some(Takes::Any) => format!("[{name} ...]"),
+            _ => name,
+        }
+    }
+
+    /// The option with the value it takes.
+    pub fn written(&self, option: &str) -> String {
+        match self.takes {
+            None => option.to_owned(),
+            Some(_) => format!("{option} {}", self.value()),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Takes {

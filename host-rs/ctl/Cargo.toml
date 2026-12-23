@@ -26,6 +26,7 @@ jarvis-accounts = { path = "../accounts" }
 jarvis-acp = { path = "../acp" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
+jarvis-line = { path = "../line" }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-operations = { path = "../operations" }

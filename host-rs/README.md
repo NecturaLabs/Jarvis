@@ -230,7 +230,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | File | Holds |
 |---|---|
 | `ctl/src/door.rs` | Which commands it answers, and the way to Python |
-| `ctl/src/line.rs`, `help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
+| `line/src/lib.rs`, `ctl/src/help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
 | `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |

@@ -10,7 +10,6 @@ mod door;
 mod forget;
 mod help;
 mod journal;
-mod line;
 mod logs;
 mod memory;
 mod overview;
@@ -34,6 +33,7 @@ use std::{
     process::ExitCode,
 };
 
+use jarvis_line as line;
 use jarvis_services::Place;
 use jarvis_settings::{folders::Folders, parse};
 use serde_json::{Value, json};

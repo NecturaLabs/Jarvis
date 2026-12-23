@@ -1026,6 +1026,7 @@ dependencies = [
  "jarvis-acp",
  "jarvis-contracts",
  "jarvis-filter",
+ "jarvis-line",
  "jarvis-local",
  "jarvis-memory",
  "jarvis-operations",
@@ -1150,6 +1151,15 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-line"
+version = "0.1.0"
+dependencies = [
+ "jarvis-settings",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

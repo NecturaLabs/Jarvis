@@ -1,0 +1,16 @@
+[package]
+name = "jarvis-line"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What jarvisctl takes on its command line, for each program that reads one"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+jarvis-settings = { path = "../settings" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
