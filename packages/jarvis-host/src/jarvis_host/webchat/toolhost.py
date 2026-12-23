@@ -84,7 +84,7 @@ FILES_GUIDE = "files"
 # Of these the engine takes the words from here, as its own catalog tells of the user's computer.
 SAME_ARGUMENTS = ("calculate", "run_command")
 # The groups of `[tools]` that the Rust program may do in this sandbox.
-GROUPS = ("web",)
+GROUPS = ("web", "artifacts")
 # The engine's own tools by the operation whose setting holds for them too.
 THEIRS = {
     "calculate": "calculate",

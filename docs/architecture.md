@@ -180,7 +180,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `acp.py` | `jarvisctl acp`: Jarvis as an ACP agent on stdio (ADR 0023). | Write non-protocol output; make a second agent. |
 | `acpstore.py` | The folder of kept ACP sessions: lock, forget, prune, expire. | Import the server; write a conversation. |
 | `todos.py` | `todo_write`: the chat conversation's todo list. | Reach the agent or model. |
-| `artifacts.py` | `artifact_*` tools: workspace artifacts under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
+| `artifacts.py`, `rustartifacts.py` | `artifact_*` tools: files under `artifacts/`. | Follow symlinks, write elsewhere or take model HTML. |
 | `posixutil.py` | Cross-OS wrappers for POSIX file flags, permissions and advisory locks. | Drop POSIX security checks on Linux/macOS. |
 | `model.py` | `StrataModel`: the chat client, status, load, warm, unload. | Generate tokens for health; reach beyond Strata. |
 | `schedule.py` | `ScheduleOps`: reminders and scheduled requests. | Say or run a job; write a unit or cron line. |

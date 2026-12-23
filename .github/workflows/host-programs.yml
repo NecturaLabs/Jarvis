@@ -23,6 +23,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
+      - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
@@ -49,6 +50,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -87,6 +89,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
+      - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/toolprogram.py"
       - "packages/jarvis/src/jarvis/artifacts.py"
       - "packages/jarvis-host/src/jarvis_host/web/*.py"
@@ -113,6 +116,7 @@ on:
       - "contracts/cases/spotify_*.json"
       - "contracts/cases/pc_files.json"
       - "contracts/cases/desktop.json"
+      - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/sources.json"
@@ -213,10 +217,10 @@ jobs:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
         run: uv run --no-sync pytest -q tests/test_ctl_*.py
 
-      - name: The artifact tools' tests, with the program writing the reports
+      - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
-        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py
+        run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
       - name: The web tools' tests, with the program at the network
         env:

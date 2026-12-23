@@ -333,8 +333,9 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and
-  watch videos, read and write files, run shell commands, and list windows and programs: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
-  `host-rs/tools-media/`, `host-rs/tools-pc/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
+  watch videos, read and write files, save artifacts, run shell commands, and list windows and programs:
+  `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`, `host-rs/tools-pc/`,
+  `host-rs/tools-artifacts/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
   `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and which download becomes one,
   `programbuilds.py`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
@@ -343,5 +344,5 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
   `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
-- each account's own workspace files and shared artifacts: `artifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/gateway_reports.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
+- each account's own workspace files and shared artifacts: `artifacts.py`, `rustartifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/gateway_reports.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
 - the terminal client, with its credentials, folder trust and approvals: `cli-rs/`.

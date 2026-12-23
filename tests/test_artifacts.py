@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rust_reports import artifact_ops
+from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis.artifacts import (
     MAX_ARTIFACT_BYTES,
@@ -17,6 +17,16 @@ from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.policy import Verdict, decide
 
 CASES = json.loads((Path(__file__).parent.parent / "contracts/cases/artifacts.json").read_text())
+
+
+pytestmark = pytest.mark.usefixtures("side")
+
+
+@pytest.fixture(params=both_sides())
+def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Have Python do the operations, then Rust."""
+    monkeypatch.setitem(SIDE, "now", request.param)
+    return request.param
 
 
 def test_slugify_and_extension_helpers() -> None:

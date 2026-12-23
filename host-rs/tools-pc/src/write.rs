@@ -9,7 +9,7 @@
 //! each change. What can still come late is only a change that the system has begun by then.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::OsStr,
     fmt::Write as _,
     fs::{self, File},
     io::{self, Read as _, Write as _},
@@ -20,12 +20,13 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use jarvis_system::{file::is_swapped, until::Until};
+use jarvis_system::{
+    file::is_swapped,
+    target::{self, State, enter},
+    until::Until,
+};
 use rustix::{
-    fs::{
-        AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, linkat, mkdirat, openat, renameat,
-        renameat_with, unlinkat,
-    },
+    fs::{CWD, Mode, OFlags, openat},
     io::Errno,
     process::{getegid, geteuid, getgroups},
 };
@@ -34,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     facts::say,
     failed::Failed,
-    files::{Files, itself, kind},
+    files::Files,
     found::Found,
     log,
     names::text,
@@ -43,9 +44,6 @@ use crate::{
 };
 
 const FILE: Mode = Mode::from_raw_mode(0o644);
-const FOLDER: Mode = Mode::from_raw_mode(0o755);
-/// What a file that replaces another keeps of its rights: never one to run it.
-const CARRIED: u32 = 0o666;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -92,45 +90,10 @@ struct Old {
     old_file: Option<[i64; 3]>,
 }
 
-/// Tells a file from another of the same size, and from itself written again: its number, and when it
-/// and its details last changed, in nanoseconds. Nobody can set the last one back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct State {
-    size: i64,
-    identity: [i64; 3],
-}
-
-impl State {
-    /// Each time is given in seconds and the nanoseconds after them.
-    #[expect(clippy::cast_possible_wrap, reason = "Python reads the same bits")]
-    fn new(size: i64, number: u64, changed: (i64, i64), touched: (i64, i64)) -> Self {
-        let time = |(seconds, rest): (i64, i64)| seconds * 1_000_000_000 + rest;
-        Self {
-            size,
-            identity: [number as i64, time(changed), time(touched)],
-        }
-    }
-}
-
-#[expect(clippy::cast_possible_wrap, reason = "no file is that long")]
-fn state(found: &fs::Metadata) -> State {
-    State::new(
-        found.len() as i64,
-        found.ino(),
-        (found.mtime(), found.mtime_nsec()),
-        (found.ctime(), found.ctime_nsec()),
-    )
-}
-
 /// The file a write goes to, by its name in its open folder.
 struct Target<'a> {
-    folder: OwnedFd,
-    name: &'a OsStr,
+    at: target::Target<'a>,
     shown: &'a str,
-    /// A second name on disk is refused.
-    single: bool,
-    old: Option<State>,
-    until: Until,
 }
 
 /// Why nothing was written: in words, or as the system says it.
@@ -154,6 +117,16 @@ impl From<io::Error> for No {
 impl From<Errno> for No {
     fn from(error: Errno) -> Self {
         Self::System(error.into())
+    }
+}
+
+/// The words for what the system part says of the file at `shown`.
+fn told(no: target::No, shown: &str) -> No {
+    match no {
+        target::No::Changed => self::no("changed", shown).into(),
+        target::No::Linked => self::no("linked", shown).into(),
+        target::No::Late => self::no("late", shown).into(),
+        target::No::System(error) => No::System(error),
     }
 }
 
@@ -195,7 +168,7 @@ impl Files {
             {
                 return Err(no("linked", &shown));
             }
-            let found = found.as_ref().map(state);
+            let found = found.as_ref().map(State::from);
             if asked.mode == How::Edit {
                 if found.is_none() {
                     return Err(no_but("nothing_to_edit", "nothing_to_edit_note", &shown));
@@ -264,19 +237,20 @@ impl Files {
         };
         let folder = self.open(within, asked.new_folders, judged, asked.until, shown)?;
         let old = asked.old_size.zip(asked.old_file);
-        let target = Target {
+        let at = target::Target {
             folder,
             name,
-            shown,
             single: self.single(path),
             old: old.map(|(size, identity)| State { size, identity }),
+            rights: FILE,
             until: asked.until,
         };
+        let target = Target { at, shown };
         let mut content = asked.content.clone();
         match asked.mode {
             How::Edit => {
-                let single = target.single;
-                let now = self.old_text(&target.folder, name, Some(target.old), single, shown)?;
+                let at = &target.at;
+                let now = self.old_text(&at.folder, name, Some(at.old), at.single, shown)?;
                 content = edited(&now, asked, shown)?;
             }
             // Text that is added may end anywhere, a whole file ends its last line.
@@ -337,10 +311,14 @@ impl Files {
         until: Until,
         shown: &str,
     ) -> Result<OwnedFd, No> {
-        let changed = |error: Errno| match error {
-            Errno::NOENT => no("changed", shown).into(),
-            error if is_swapped(error) => no("changed", shown).into(),
-            error => No::from(error),
+        let changed = |why: target::No| match why {
+            target::No::System(error)
+                if Errno::from_io_error(&error)
+                    .is_some_and(|error| error == Errno::NOENT || is_swapped(error)) =>
+            {
+                no("changed", shown).into()
+            }
+            why => told(why, shown),
         };
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let names: Vec<_> = folder
@@ -353,17 +331,8 @@ impl Files {
         for (index, name) in names.iter().enumerate() {
             let name = name.as_os_str();
             way.push(name);
-            let mut next = openat(&open, name, flags, Mode::empty());
-            if next.as_ref().is_err_and(|error| *error == Errno::NOENT)
-                && index + new >= names.len()
-            {
-                if until.is_over() {
-                    return Err(no("late", shown).into());
-                }
-                mkdirat(&open, name, FOLDER)?;
-                next = openat(&open, name, flags, Mode::empty());
-            }
-            open = next.map_err(changed)?;
+            let make = (index + new >= names.len()).then_some(until);
+            open = enter(&open, name, make).map_err(changed)?;
             if let Some(judged) = judged.filter(|_| workspace == Some(&way)) {
                 let folder = File::from(open);
                 let found = folder.metadata()?;
@@ -398,7 +367,7 @@ impl Files {
         let file = openat(folder, name, flags, Mode::empty());
         let file = File::from(file.map_err(|error| unread(error.into()))?);
         let found = file.metadata().map_err(unread)?;
-        if !found.is_file() || bound.is_some_and(|bound| bound != Some(state(&found))) {
+        if !found.is_file() || bound.is_some_and(|bound| bound != Some(State::from(&found))) {
             return Err(no("changed", shown));
         }
         if single && found.nlink() > 1 {
@@ -454,110 +423,22 @@ fn edited(now: &str, asked: &Write, shown: &str) -> Result<String, Failed> {
 }
 
 impl Target<'_> {
-    /// Puts a new file in place of the one the write was bound to. `written` comes just before that,
-    /// once the new one is on the disk.
     fn replace(&self, content: &str, written: impl FnOnce() -> io::Result<()>) -> Result<(), No> {
-        let rights = self.old_rights()?;
-        self.in_time()?;
-        let (new, mut file) = self.beside(rights.is_some())?;
-        let filled = (|| -> Result<(), No> {
-            if let Some(rights) = rights {
-                file.set_permissions(fs::Permissions::from_mode(rights))?;
-            }
-            file.write_all(content.as_bytes())?;
-            file.sync_all()?;
-            written()?;
-            self.old_rights()?;
-            self.in_time()?;
-            renameat(&self.folder, &*new, &self.folder, self.name)?;
-            Ok(())
-        })();
-        if filled.is_err() {
-            let _ = unlinkat(&self.folder, &*new, AtFlags::empty());
-        }
-        filled
-    }
-
-    /// A new file next to the one to write. Nobody else can read it while it has not got the rights of
-    /// the one that it replaces.
-    fn beside(&self, replaces: bool) -> Result<(OsString, File), No> {
-        let chance = getrandom::u64().map_err(io::Error::other)?;
-        let name = OsString::from(format!(".{:012x}.tmp", chance & 0xffff_ffff_ffff));
-        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW;
-        let rights = if replaces {
-            Mode::from_raw_mode(0o600)
-        } else {
-            FILE
-        };
-        let file = openat(&self.folder, &*name, flags | OFlags::CLOEXEC, rights)?;
-        Ok((name, file.into()))
-    }
-
-    /// The rights that the file to replace has, if it is there. It must be the one that was bound.
-    fn old_rights(&self) -> Result<Option<u32>, No> {
-        let found = match itself(&self.folder, self.name) {
-            Err(Errno::NOENT) => None,
-            found => Some(found?),
-        };
-        #[expect(clippy::cast_possible_wrap, reason = "nanoseconds are below a billion")]
-        let now = found.as_ref().map(|found| {
-            State::new(
-                found.st_size,
-                found.st_ino,
-                (found.st_mtime, found.st_mtime_nsec as i64),
-                (found.st_ctime, found.st_ctime_nsec as i64),
-            )
-        });
-        let other = found
-            .as_ref()
-            .is_some_and(|found| kind(found) != FileType::RegularFile);
-        if other || now != self.old {
-            return Err(no("changed", self.shown).into());
-        }
-        if self.single && found.as_ref().is_some_and(|found| found.st_nlink > 1) {
-            return Err(no("linked", self.shown).into());
-        }
-        Ok(found.map(|found| found.st_mode & CARRIED))
+        let done = self.at.replace(content.as_bytes(), written);
+        done.map_err(|why| told(why, self.shown))
     }
 
     fn in_time(&self) -> Result<(), No> {
-        if self.until.is_over() {
-            return Err(no("late", self.shown).into());
-        }
-        Ok(())
+        self.at.in_time().map_err(|why| told(why, self.shown))
     }
 
     fn create(&self, content: &str) -> Result<(), No> {
         self.fill_new(content.as_bytes())
     }
 
-    /// Makes a file that is not there yet. It gets its name once it is whole.
     fn fill_new(&self, content: &[u8]) -> Result<(), No> {
-        self.in_time()?;
-        let (new, mut file) = self.beside(false)?;
-        let filled = (|| {
-            file.write_all(content)?;
-            self.in_time()?;
-            self.name_new(&new)
-        })();
-        if filled.is_err() {
-            let _ = unlinkat(&self.folder, &*new, AtFlags::empty());
-        }
-        filled
-    }
-
-    /// Gives a new file its name, unless something has it.
-    fn name_new(&self, new: &OsStr) -> Result<(), No> {
-        let folder = &self.folder;
-        match renameat_with(folder, new, folder, self.name, RenameFlags::NOREPLACE) {
-            // Some drives of other systems and of the network cannot do that at once.
-            Err(Errno::INVAL) => {
-                linkat(folder, new, folder, self.name, AtFlags::empty())?;
-                unlinkat(folder, new, AtFlags::empty())?;
-            }
-            named => named?,
-        }
-        Ok(())
+        let done = self.at.create(content);
+        done.map_err(|why| told(why, self.shown))
     }
 
     /// Adds to a file in the encoding that it is in.
@@ -590,7 +471,7 @@ impl Target<'_> {
             let mut old = vec![0; usize::try_from(found.len()).unwrap_or_default()];
             let read = read_at(&file, &mut old, 0)?;
             let whole = read == old.len() && preview(&old, true).is_some();
-            if !whole || state(&file.metadata()?) != state(&found) {
+            if !whole || State::from(&file.metadata()?) != State::from(&found) {
                 return said("utf16");
             }
         }
@@ -601,7 +482,7 @@ impl Target<'_> {
 
     fn open(&self, how: OFlags) -> Result<File, No> {
         let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        Ok(openat(&self.folder, self.name, flags | how, FILE)?.into())
+        Ok(openat(&self.at.folder, self.at.name, flags | how, FILE)?.into())
     }
 
     /// Looks at the open file itself: what has its name now may be another.
@@ -609,7 +490,7 @@ impl Target<'_> {
         let found = file.metadata()?;
         let what = match () {
             () if !found.is_file() => "not_regular",
-            () if self.single && found.nlink() > 1 => "linked",
+            () if self.at.single && found.nlink() > 1 => "linked",
             () => return Ok(found),
         };
         let words = say("append", what, &[]);
@@ -713,14 +594,15 @@ mod tests {
 
     fn target<'a>(home: &Home, name: &'a str) -> Target<'a> {
         let found = fs::symlink_metadata(home.at(name)).unwrap();
-        Target {
+        let at = target::Target {
             folder: File::open(home.at("")).unwrap().into(),
             name: name.as_ref(),
-            shown: name,
             single: true,
-            old: Some(state(&found)),
+            old: Some(State::from(&found)),
+            rights: FILE,
             until: Until::after(MINUTE),
-        }
+        };
+        Target { at, shown: name }
     }
 
     #[test]
@@ -798,7 +680,7 @@ mod tests {
         fs::create_dir(home.at("Jarvis")).unwrap();
 
         let mut target = target(&home, "todo.md");
-        target.until = Until::after(Duration::from_millis(50));
+        target.at.until = Until::after(Duration::from_millis(50));
         let slow = || {
             std::thread::sleep(Duration::from_millis(100));
             Ok(())
@@ -821,10 +703,11 @@ mod tests {
         assert_eq!(names(&home.at("")), ["Jarvis", "todo.md"]);
 
         let long = "n".repeat(255);
-        let target = Target {
+        let at = target::Target {
             name: long.as_ref(),
-            ..target
+            ..target.at
         };
+        let target = Target { at, shown: &long };
         assert_eq!(why(target.fill_new(b"new\n")), "done");
         assert_eq!(fs::read_to_string(home.at(&long)).unwrap(), "new\n");
         assert_eq!(names(&home.at("")).len(), 3);
@@ -834,7 +717,7 @@ mod tests {
     fn what_replaces_a_file_is_private_until_it_has_the_same_rights() {
         let home = Home::new();
         home.put("todo.md", "old\n");
-        let (_, file) = target(&home, "todo.md").beside(true).ok().unwrap();
+        let (_, file) = target(&home, "todo.md").at.beside(true).ok().unwrap();
         let mode = file.metadata().unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
