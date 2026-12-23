@@ -56,8 +56,9 @@ from jarvis.model import StrataModel
 from jarvis.toolgroups import CORE_NAME
 from jarvis_host import app, osskills, plugins, skills
 from jarvis_host.enginelink import BUILT
+from jarvis_host.pc.rustprocesses import process_ops
+from jarvis_host.pc.rustwatch import screen_watch
 from jarvis_host.pc.screenshot import ScreenshotOps
-from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
@@ -173,7 +174,8 @@ def registry_for(
         ).operations()
         if not written:
             windows = WindowOps()
-            watching = ScreenWatch(windows, ScreenshotOps(windows, root / "screenshots"))
+            shots = ScreenshotOps(windows, root / "screenshots")
+            watching = screen_watch(windows, shots, process_ops(cfg.tools))
     return app.offered_registry(
         cfg,
         spotify,

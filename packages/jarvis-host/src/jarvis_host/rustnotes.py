@@ -38,6 +38,7 @@ class RustNotesStore(NotesStore):
             self._path,
             person=self._person,
             stopped="the request ended first, so the notes were not changed",
+            fields=() if step == "prepare" else ("text", "ok"),
             step=step,
         )
 

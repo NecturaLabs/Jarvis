@@ -92,7 +92,7 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// How long Hyprland has for each step of an answer.
+    /// How long Hyprland has for a whole answer.
     pub fn answer(&self) -> Duration {
         seconds(self.answer_s)
     }

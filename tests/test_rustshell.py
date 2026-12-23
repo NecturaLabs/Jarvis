@@ -174,7 +174,7 @@ def test_only_the_owners_own_request_reaches_the_program(*, foreign: bool, sched
     assert ran == []
 
 
-def test_python_is_the_default() -> None:
-    assert type(shell_ops(ToolsConfig(), ON, HOME, max_chars=100)) is ShellOps
-    made = shell_ops(ToolsConfig(commands="rust"), ON, HOME, max_chars=100)
+def test_the_program_is_the_default() -> None:
+    assert type(shell_ops(ToolsConfig(commands="python"), ON, HOME, max_chars=100)) is ShellOps
+    made = shell_ops(ToolsConfig(), ON, HOME, max_chars=100)
     assert type(made) is RustShell

@@ -132,6 +132,7 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
+      - "tests/test_tools_default.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
       - "tests/*persona*.py"
@@ -261,6 +262,7 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
+      - "tests/test_tools_default.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
       - "tests/*persona*.py"
@@ -367,6 +369,12 @@ jobs:
         env:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
+
+      - name: Whole requests of the voice, acp and -p, with the tools in Python and in Rust
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
+        run: uv run --no-sync pytest -q tests/test_tools_default.py
 
       - name: The web tools' tests, with the program at the network
         env:

@@ -67,9 +67,14 @@ class _Answer(BaseModel):
         return list(itertools.starmap(Memory, self.memories))
 
     def one(self) -> Memory:
+        """Return the memory that a change was of.
+
+        Raises:
+            UnknownError: the answer names none, so whether it was made is not known.
+        """
         if self.memory is None:
             msg = "the memory program named no memory"
-            raise StoreError(msg)
+            raise UnknownError(msg)
         return Memory(*self.memory)
 
 
