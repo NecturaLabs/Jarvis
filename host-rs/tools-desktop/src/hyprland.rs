@@ -8,7 +8,7 @@ use std::{
     io::{self, Read as _, Write as _},
     os::unix::net::UnixStream,
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jarvis_tools_web::text::is_printable;
@@ -45,10 +45,10 @@ pub enum Start {
 pub fn start(socket: Option<&Path>, command: &str) -> Start {
     let request = format!("eval hl.exec_cmd({})", quoted(command));
     let time = FACTS.limits.start();
-    let Some(Ok(stream)) = socket.map(|socket| tell(socket, &request, time)) else {
+    let Some(Ok(stream)) = socket.map(|socket| tell(socket, &request)) else {
         return Start::Not;
     };
-    match read(&stream).as_deref().map(<[u8]>::trim_ascii) {
+    match read(stream, time).as_deref().map(<[u8]>::trim_ascii) {
         Ok(b"ok") => Start::Taken,
         Ok(b"") | Err(_) => Start::Unknown,
         Ok(_) => Start::Not,
@@ -59,11 +59,12 @@ pub fn start(socket: Option<&Path>, command: &str) -> Start {
 /// for a window that is gone, and may have done what it did not answer. Look at the windows afterwards.
 pub fn run(socket: Option<&Path>, lua: &str) -> bool {
     let request = format!("eval {lua}");
-    let told = socket.map(|socket| tell(socket, &request, FACTS.limits.answer()));
+    let told = socket.map(|socket| tell(socket, &request));
     let Some(Ok(stream)) = told else {
         return false;
     };
-    !read(&stream).is_ok_and(|answer| !matches!(answer.trim_ascii(), b"" | b"ok"))
+    !read(stream, FACTS.limits.answer())
+        .is_ok_and(|answer| !matches!(answer.trim_ascii(), b"" | b"ok"))
 }
 
 /// A text as Lua reads it, with every byte escaped that could end or bend it.
@@ -83,26 +84,46 @@ pub fn quoted(text: &str) -> String {
 }
 
 fn ask(socket: &Path, request: &str) -> io::Result<Vec<u8>> {
-    read(&tell(socket, request, FACTS.limits.answer())?)
+    read(tell(socket, request)?, FACTS.limits.answer())
 }
 
-/// Sends a request. `time`: how long its answer may take.
-fn tell(socket: &Path, request: &str, time: Duration) -> io::Result<UnixStream> {
+/// Sends a request.
+fn tell(socket: &Path, request: &str) -> io::Result<UnixStream> {
     let mut stream = reach(socket)?;
-    stream.set_read_timeout(Some(time))?;
     stream.set_write_timeout(Some(FACTS.limits.answer()))?;
     stream.write_all(request.as_bytes())?;
     Ok(stream)
 }
 
-fn read(stream: &UnixStream) -> io::Result<Vec<u8>> {
+/// The whole answer, which may take `time` in all, however many pieces it comes in.
+fn read(stream: UnixStream, time: Duration) -> io::Result<Vec<u8>> {
     let most = FACTS.limits.answer_bytes;
+    let until = Instant::now() + time;
     let mut answer = Vec::new();
-    stream.take(most + 1).read_to_end(&mut answer)?;
+    Timed { stream, until }
+        .take(most + 1)
+        .read_to_end(&mut answer)?;
     if answer.len() as u64 > most {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     Ok(answer)
+}
+
+/// A socket that is read only `until` then.
+struct Timed {
+    stream: UnixStream,
+    until: Instant,
+}
+
+impl io::Read for Timed {
+    fn read(&mut self, piece: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        self.stream.read(piece)
+    }
 }
 
 /// Connects at once or not at all: a Hyprland that hangs has a full queue, and would keep the call.

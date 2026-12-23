@@ -21,6 +21,8 @@ from jarvis.redact import BOUND, untyped
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
+    from jarvis.policy import Origin
+
 log = logging.getLogger(__name__)
 
 # Characters the audit log keeps of a reason, an error or a result.
@@ -50,21 +52,24 @@ def with_digests(args: Mapping[str, Any], hashed: Collection[str]) -> dict[str, 
     }
 
 
-def uncertain_note(op: Operation, args: dict[str, Any]) -> str:
-    """Return what the model is told when `op` may or may not have taken effect: what it was."""
+def _uncertain(op: Operation, args: dict[str, Any], origin: Origin) -> Result:
+    """Return what the model is told when `op` may or may not have taken effect: what it was.
+
+    What others wrote in the summary, as `origin` says, stays apart from Jarvis's own words.
+    """
     try:
         what = op.spoken_summary(args).strip().rstrip(".")
     except Exception:
         log.exception("the summary of %s failed", op.name)
         what = ""
-    reason = (
-        f"it may or may not have gone through ({what})"
-        if what
-        else ("it may or may not have gone through")
-    )
-    return wording.line(
+    is_own = origin in TRUSTED_ORIGINS
+    reason = "it may or may not have gone through" + (f" ({what})" if what and is_own else "")
+    said = wording.line(
         wording.UNCERTAIN, reason, "Don't try it again; tell the owner it may not have worked."
     )
+    if is_own or not what:
+        return Result(said, ok=False, uncertain=True)
+    return Result(f"{what}.", origin, note=said, ok=False, uncertain=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,8 +90,7 @@ def failure(exc: Exception, op: Operation, args: dict[str, Any], *, web: bool) -
     """
     if isinstance(exc, UncertainOutcomeError):
         log.warning("%s may or may not have gone through: %s", op.name, exc)
-        result = Result(uncertain_note(op, args), ok=False, uncertain=True)
-        return Failure(result, "tool_uncertain", {"error": str(exc)})
+        return Failure(_uncertain(op, args, exc.origin), "tool_uncertain", {"error": str(exc)})
     if isinstance(exc, OperationStoppedError):
         log.info("%s was stopped: %s", op.name, exc)
         result = Result(wording.line(wording.STOPPED, str(exc)), ok=False, category="cancelled")

@@ -22,8 +22,8 @@ language is a hole.
 Chosen option: 1. With option 2 a path would be judged in one process and opened in another, and with option 3 nobody
 could say what had changed.
 
-- `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust`, with `python` as the
-  default. It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
+- `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust` (the
+  default since 2026-12-23). It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
   commands (`serious.rs`) are there too, for the shell tools that come next; nothing calls them yet.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
   too. `contracts/cases/pc_files.json` and `serious.json` hold both sides to the same verdicts.
@@ -40,7 +40,7 @@ could say what had changed.
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
-- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` and
+- **Shell commands have a setting of their own**, `[tools] commands`. It covers `pc_shell` and
   `run_command`. The words, the limits and the programs around a command are in `contracts/shell.json`, and the sandbox of
   `run_command` is in `contracts/coding.json`. Python still decides whose request may run one and what is serious, binds the
   folder that `pc_shell` starts in and names each scope.
@@ -79,7 +79,7 @@ could say what had changed.
 - **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
   past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
   command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
-- **The list of running programs has a setting of its own**, `[tools] processes`, `python` by default. It covers
+- **The list of running programs has a setting of its own**, `[tools] processes`. It covers
   `find_processes` and `stop_process`. The program reads the processes and Hyprland's windows, says which of them are
   never stopped, and stops one. Python still decides whose request may stop one, remembers which PIDs a request was
   shown, and watches them.
@@ -175,8 +175,8 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 
 ## Added 2026-12-23: the documents of Jarvis Web
 
-`create_document`, `edit_document`, `redact_pdf`, `redact_docx` and `redact_xlsx` move behind `[tools] documents`, `python`
-by default. They were written twice, in Python for Jarvis Web and in `cli-rs/documents` for the terminal client.
+`create_document`, `edit_document`, `redact_pdf`, `redact_docx` and `redact_xlsx` move behind `[tools] documents`.
+They were written twice, in Python for Jarvis Web and in `cli-rs/documents` for the terminal client.
 
 - **`jarvis-tools` uses the terminal client's crate.** Nothing is written a third time. It runs inside the sandbox of the
   request, with the folder and the size limits as before. The programs that read PDF pages start in the same second sandbox.
