@@ -10,9 +10,11 @@ import socket
 import sqlite3
 import threading
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 
 import pytest
@@ -41,7 +43,6 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections import Counter
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
 type Pair = tuple[Side, Side]
 
@@ -619,11 +620,11 @@ def drawn(form: str, size: tuple[int, int] = (64, 48), mode: str = "RGB", **how:
     return kept.getvalue()
 
 
-def turned(form: str, number: int) -> bytes:
+def turned(form: str, number: int, size: tuple[int, int] = (64, 48)) -> bytes:
     exif = Image.Exif()
     exif[0x0112] = number
     exif[0x010E] = "a private place"
-    return drawn(form, exif=exif)
+    return drawn(form, size, exif=exif)
 
 
 def in_xmp(number: int) -> bytes:
@@ -631,11 +632,21 @@ def in_xmp(number: int) -> bytes:
     return drawn("JPEG", xmp=words.encode())
 
 
-def frames(form: str) -> bytes:
+def frames(form: str, mode: str = "RGB", **how: object) -> bytes:
     kept = io.BytesIO()
-    one, two = Image.new("RGB", (40, 30), "red"), Image.new("RGB", (40, 30), "blue")
-    one.save(kept, form, save_all=True, append_images=[two])
+    one, two = (Image.new("RGB", (40, 30), colour) for colour in ("red", "blue"))
+    one.paste((0, 255, 0), (0, 0, 10, 10))
+    if mode == "RGBA":
+        one.putalpha(90)
+        two.putalpha(90)
+    one.save(kept, form, save_all=True, append_images=[two], **how)
     return kept.getvalue()
+
+
+def turned_frames(number: int) -> bytes:
+    exif = Image.Exif()
+    exif[0x0112] = number
+    return frames("WEBP", exif=exif, lossless=True)
 
 
 GOOD: dict[str, Callable[[], bytes]] = {
@@ -658,8 +669,10 @@ GOOD: dict[str, Callable[[], bytes]] = {
     "wide": lambda: drawn("PNG", (3001, 40)),
     "tall with alpha": lambda: drawn("PNG", (40, 3001), mode="RGBA"),
     **{f"turned {n}": lambda n=n: turned("JPEG", n) for n in range(1, 9)},
+    "turned and long": lambda: turned("JPEG", 6, (3111, 3)),
     "turned png": lambda: turned("PNG", 6),
     "turned webp": lambda: turned("WEBP", 6),
+    "turned webp that moves": lambda: turned_frames(6),
     "turned in xmp": lambda: in_xmp(6),
     "turned by no known number": lambda: turned("JPEG", 9),
 }
@@ -741,6 +754,38 @@ def test_what_is_no_picture_is_refused_alike_and_leaves_nothing(sides: Pair, nam
     assert not any(any(uploads_folder(root_of(side)).glob("*")) for side in sides)
 
 
+def part(kind: bytes, data: bytes) -> bytes:
+    ends = zlib.crc32(kind + data).to_bytes(4)
+    return len(data).to_bytes(4) + kind + data + ends
+
+
+def test_a_small_file_cannot_ask_for_much_memory(sides: Pair) -> None:
+    """The colour profile of this picture is a gigabyte of zeros, packed."""
+    million = 1 << 20
+    packer = zlib.compressobj(9, wbits=-15)
+    block = packer.compress(bytes(million)) + packer.flush(zlib.Z_FULL_FLUSH)
+    size = 1024 * million
+    ends = b"\x03\0" + (size % 65521 << 16 | 1).to_bytes(4)
+    profile = part(b"iCCP", b"x\0\0" + b"\x78\xda" + block * 1024 + ends)
+    body = drawn("PNG")
+    head = send(sides[1], body[:33] + profile + body[33:])[0]
+    assert " 200 " in head or " 422 " in head
+    front = sides[1].front
+    assert front is not None
+    status = Path(f"/proc/{front.pid}/status").read_text(encoding="utf-8")
+    assert int(re.findall(r"VmHWM:\s+(\d+)", status)[0]) < 600 * 1024
+
+
+def test_a_picture_that_its_decoder_fails_on_is_answered(sides: Pair) -> None:
+    body = bytearray(frames("WEBP", "RGBA", quality=50))
+    at = body.index(b"ANMF")
+    body[at + 14] = 3  # so wide is the first frame now, and not the picture in it
+    head, told = send(sides[1], bytes(body))
+    assert " 422 " in head
+    assert told["error"] == contract.TEXTS["picture"]["broken"].format(name="image")
+    assert " 200 " in send(sides[1], drawn("PNG"))[0]
+
+
 def test_who_may_not_send_a_picture_is_told_alike(sides: Pair) -> None:
     body = drawn("PNG")
     for name, how in {
@@ -755,6 +800,7 @@ def test_who_may_not_send_a_picture_is_told_alike(sides: Pair) -> None:
         "nothing": {"length": 0},
         "too much": {"length": MAX_IMAGE_BYTES + 1},
         "far too much": {"length": 10**12},
+        "as much as a number holds": {"length": 2**64 - 1},
     }.items():
         replies = [send(side, body, **how) for side in sides]  # ty: ignore[invalid-argument-type] - by name
         assert (name, replies[1]) == (name, replies[0])

@@ -134,7 +134,7 @@ where
                 }
             }
             Err(answered) => {
-                unread = (head + length).saturating_sub(read.len());
+                unread = head.saturating_add(length).saturating_sub(read.len());
                 whole = read.split().freeze();
                 Err(answered)
             }

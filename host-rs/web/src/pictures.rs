@@ -6,6 +6,7 @@
 
 use std::{
     io::{self, Cursor, Write},
+    panic::catch_unwind,
     sync::LazyLock,
 };
 
@@ -31,8 +32,11 @@ const LARGEST_PNG: usize = PICTURE.at("png_bytes").whole();
 const QUALITY: u8 = PICTURE.at("jpeg_quality").whole() as u8;
 /// As zlib by itself, which Pillow leaves as it is: how large a PNG gets decides what a photo becomes.
 const COMPRESSION: CompressionType = CompressionType::Level(6);
-/// What a decoder may take beside the pixels: 16 bits of four colours each is the most there is.
+/// What the decoder of a PNG may take beside the pixels: a row of 16 bits of four colours each is the most
+/// there is. It unpacks a colour profile into it, too.
 const MEMORY: u64 = MOST_PIXELS as u64 * 8 + (16 << 20);
+/// What a frame may take that is not as large as its screen.
+const FRAME: u64 = MOST_PIXELS as u64 * 4;
 
 /// A picture that was checked.
 #[derive(Debug)]
@@ -66,14 +70,22 @@ impl Wrong {
     }
 }
 
-/// Reads a picture of any of the formats.
+/// Reads a picture of any of the formats. A decoder that panics found a broken one.
 pub fn prepare(bytes: &[u8]) -> Result<Picture, Wrong> {
+    catch_unwind(|| read(bytes)).unwrap_or(Err(Wrong::Broken))
+}
+
+fn read(bytes: &[u8]) -> Result<Picture, Wrong> {
     let file = Cursor::new(bytes);
     match image::guess_format(bytes) {
-        Ok(ImageFormat::Png) => drawn(PngDecoder::new(file), false),
+        // It reads all before the pixels at once, so it is told its limits first.
+        Ok(ImageFormat::Png) => drawn(PngDecoder::with_limits(file, up_to(MEMORY)), false),
         Ok(ImageFormat::Bmp) => drawn(BmpDecoder::new(file), false),
         Ok(ImageFormat::Gif) => drawn(GifDecoder::new(file), true),
         Ok(ImageFormat::WebP) if is_as_long_as_it_says(bytes) => {
+            if has_too_many_pixels(bytes) {
+                return Err(Wrong::TooLarge);
+            }
             drawn(WebPDecoder::new(file), false)
         }
         // Its decoder makes up what is missing at the end.
@@ -85,6 +97,12 @@ pub fn prepare(bytes: &[u8]) -> Result<Picture, Wrong> {
     }
 }
 
+fn up_to(bytes: u64) -> Limits {
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(bytes);
+    limits
+}
+
 /// With `may_be_opaque` its alpha channel says nothing: a GIF is decoded with one in any case.
 fn drawn(decoder: ImageResult<impl ImageDecoder>, may_be_opaque: bool) -> Result<Picture, Wrong> {
     let mut decoder = decoder.map_err(|_| Wrong::Unknown)?;
@@ -92,16 +110,22 @@ fn drawn(decoder: ImageResult<impl ImageDecoder>, may_be_opaque: bool) -> Result
     if width as usize * height as usize > MOST_PIXELS {
         return Err(Wrong::TooLarge);
     }
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(MEMORY);
-    decoder.set_limits(limits).map_err(|_| Wrong::Broken)?;
+    decoder
+        .set_limits(up_to(FRAME))
+        .map_err(|_| Wrong::Broken)?;
     let turned = orientation(&mut decoder);
     let drawn = DynamicImage::from_decoder(decoder).map_err(|_| Wrong::Broken)?;
     let is_opaque = match drawn.as_rgba8().filter(|_| may_be_opaque) {
         Some(drawn) => drawn.pixels().all(|pixel| pixel.0[3] == u8::MAX),
         None => !drawn.color().has_alpha(),
     };
-    let size = shrunk(drawn.width(), drawn.height());
+    // Rounded as it is once it is upright: from 5 on a turn makes the height the width.
+    let size = if turned.to_exif() < 5 {
+        shrunk(drawn.width(), drawn.height())
+    } else {
+        let (height, width) = shrunk(drawn.height(), drawn.width());
+        (width, height)
+    };
     let mut drawn = if is_opaque {
         smaller(drawn.into_rgb8(), size)
     } else {
@@ -124,7 +148,10 @@ fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
         Regex::new(r#"tiff:Orientation(?:="|>)([1-8])"#).expect("the pattern is a pattern")
     });
     let exif = decoder.exif_metadata().ok().flatten();
-    let said = exif.and_then(|exif| Orientation::from_exif_chunk(&exif));
+    let said = exif.and_then(|exif| {
+        // Some programs keep the mark that it has in a JPEG.
+        Orientation::from_exif_chunk(exif.strip_prefix(b"Exif\0\0").unwrap_or(&exif))
+    });
     let in_xmp = |decoder: &mut dyn ImageDecoder| {
         let xmp = decoder.xmp_metadata().ok().flatten()?;
         let xmp = String::from_utf8_lossy(&xmp);
@@ -244,6 +271,18 @@ fn is_as_long_as_it_says(bytes: &[u8]) -> bool {
     said.is_some_and(|said| u32::from_le_bytes(said) as usize + 8 <= bytes.len())
 }
 
+/// Whether a picture in a WebP has more pixels than may be. The decoder compares it with the canvas, whose
+/// pixels are counted, only once it is decoded.
+fn has_too_many_pixels(bytes: &[u8]) -> bool {
+    let pixels = |head: &[u8]| {
+        let side = |at: usize| usize::from(u16::from_le_bytes([head[at], head[at + 1]]) & 0x3FFF);
+        side(14) * side(16)
+    };
+    let is_picture = |head: &&[u8]| head.starts_with(b"VP8 ") && head[11..14] == [0x9D, 0x01, 0x2A];
+    let mut pictures = bytes.windows(18).filter(is_picture);
+    pictures.any(|head| pixels(head) > MOST_PIXELS)
+}
+
 /// Finds the end of a JPEG by its marks.
 fn ends(bytes: &[u8]) -> Option<()> {
     let mut rest = bytes;
@@ -343,6 +382,21 @@ mod tests {
         for odd in [&b""[..], b"GIF89a", b"<svg/>", b"\x89PNG\r\n\x1a\n"] {
             assert_eq!(prepare(odd).unwrap_err(), Wrong::Unknown, "{odd:?}");
         }
+    }
+
+    #[test]
+    fn a_picture_larger_than_its_canvas_is_not_decoded() {
+        let canvas = b"VP8X\x0a\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        let picture = b"VP8 \x0e\0\0\0\x10\0\0\x9d\x01\x2a\xff\x3f\xff\x3f\0\0\0\0";
+        let bytes = [&b"RIFF\x2c\0\0\0WEBP"[..], canvas, picture].concat();
+        assert_eq!(prepare(&bytes).unwrap_err(), Wrong::TooLarge);
+
+        let mut gif = Vec::new();
+        let drawn = DynamicImage::from(RgbaImage::new(5000, 5000));
+        let encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+        drawn.write_with_encoder(encoder).unwrap();
+        gif[6..10].copy_from_slice(&[1, 0, 1, 0]); // the screen that it is on
+        assert_eq!(prepare(&gif).unwrap_err(), Wrong::Broken);
     }
 
     fn crc(bytes: &[u8]) -> u32 {

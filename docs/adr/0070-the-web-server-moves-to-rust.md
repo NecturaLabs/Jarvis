@@ -352,7 +352,8 @@ Diagnostics. The answers are the Python server's, and both servers use the same 
 - **Pictures** are decoded in the program by the `image` crate, whose decoders hold no C code. Only PNG,
   JPEG, WebP, GIF and BMP are read, by what the bytes are and not by their name. The pixels are counted before any is decoded, at most
   two pictures are decoded at once, and what is kept is a new file with nothing in it but the pixels. The sender's
-  session is looked at again once the picture is there. Pixels may differ by a rounding from what Pillow made; size, format, turn and refusals do not.
+  session is looked at again once the picture is there. Pixels may differ by a rounding from what Pillow made; size, format and turn do not. Which
+  damaged files can still be shown may differ. A decoder has a limit of memory, and one that fails in any way refuses the picture.
 - **Diagnostics** shows what it showed. The program asks the search service itself whether it is up, at most every 15 seconds.
 - **Asked of the Python server:** whether speech works now and whether the model takes pictures. Its first message has the
   voices of the owner's own and the usual personality, until the program reads those settings itself.
