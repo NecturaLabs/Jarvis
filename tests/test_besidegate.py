@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
+import rust_gate
+import rust_reports
 from test_gate_cases import CALLS, operation, told_request
 
 from jarvis import contract, gatewire
@@ -86,7 +88,7 @@ def logged(caplog: pytest.LogCaptureFixture) -> Callable[[], list[Json]]:
 
     def events() -> list[Json]:
         lines = [vars(line) for line in caplog.records]
-        lines = [line for line in lines if line["event"].startswith("gate.")]
+        lines = [line for line in lines if line.get("event", "").startswith("gate.")]
         assert "private-plan" not in json.dumps(lines, default=str)
         return [{"event": line["event"], **line["fields"]} for line in lines]
 
@@ -256,3 +258,34 @@ def test_the_sandbox_of_a_web_chat_follows_the_setting(
     for given, gate in ((["web"], "python"), (["web", "gate"], "compare")):
         tools = cast("ToolsConfig", toolhost.program(given))
         assert (tools.web, tools.gate) == ("rust", gate)
+
+
+@pytest.mark.skipif(not rust_reports.PROGRAM, reason="needs the program")
+def test_the_program_says_the_same_of_each_shared_case(
+    logged: Callable[[], list[Json]],
+) -> None:
+    program = ToolProgram(Path(rust_reports.PROGRAM))
+    beside = BesideGate(program)
+    tools = CALLS["tools"]
+    # What only the owner may do is decided where the arguments are bound, which is not compared.
+    cases = [
+        case
+        for case in CALLS["calls"]
+        if case["tool"] in tools
+        and "owner_only" not in {**tools[case["tool"]], **case.get("but", {})}
+    ]
+    try:
+        for case in cases:
+            told, ours = rust_gate.python({"but": {}, "settings": {}, **case})
+            refused = ours["refusal"]
+            beside(told, None if refused is None else Result(refused["text"], ok=False))
+            beside.settle()
+        found = logged()
+        beside({"tool": {"name": "read_file"}, "request": None}, None)
+        beside.settle()
+    finally:
+        program.close()
+    # The one case with a number that no whole number of Rust's can hold.
+    assert [(line["tool"], line["rust"]) for line in found] == [("memory_save", "unanswered")]
+    assert [line["rust"] for line in logged()] == ["unanswered"] * 2
+    assert len(cases) > 400

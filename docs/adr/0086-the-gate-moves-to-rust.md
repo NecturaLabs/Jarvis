@@ -27,7 +27,8 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   runs, or the refusal the model reads, with the lines for the audit log. It opens no file and runs nothing. Where a path
   leads, links followed, is told to it.
 - **What is missing, unknown or unreadable is refused.** Each field must be there, also when it is empty. A call without a
-  request is refused, while Python still runs one, as only tests make such calls.
+  request is refused, while Python still runs one, as only tests make such calls. So is one with a number of 2⁶³ or
+  more among its arguments, which Rust could take for another number and Python compares as it is.
 - Every list, length and sentence is in `contracts/gate.json`, and both languages read it.
 - `contracts/cases/gate.json` and `gate_web.json` hold what must come of a call. `tests/rust_gate.py` asks both languages
   about random calls and reports each difference.

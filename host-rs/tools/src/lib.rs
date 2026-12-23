@@ -1249,7 +1249,10 @@ mod tests {
         denied["settings"]["class"] = "deny".into();
         let mut unread = call.clone();
         unread["request"].as_object_mut().unwrap().remove("foreign");
-        assert_eq!(result_of("gate", call).await, json!({"runs": true, "text": ""}));
+        assert_eq!(
+            result_of("gate", call).await,
+            json!({"runs": true, "text": ""})
+        );
         for (asked, part) in [
             (denied, "switched off"),
             (unread, "could not be decided"),

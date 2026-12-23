@@ -20,6 +20,10 @@ on:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis/src/jarvis/gatewire.py"
+      - "packages/jarvis/src/jarvis/grounding.py"
+      - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
@@ -60,6 +64,7 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
+      - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
@@ -77,6 +82,8 @@ on:
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
+      - "tests/test_besidegate.py"
+      - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
@@ -97,6 +104,10 @@ on:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
       - "packages/jarvis/src/jarvis/callgate.py"
+      - "packages/jarvis/src/jarvis/gatewire.py"
+      - "packages/jarvis/src/jarvis/grounding.py"
+      - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
@@ -137,6 +148,7 @@ on:
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
       - "contracts/cases/serious.json"
+      - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
@@ -151,6 +163,8 @@ on:
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
+      - "tests/test_besidegate.py"
+      - "tests/test_gate_cases.py"
       - "tests/test_hostprogram.py"
       - "tests/test_*spotify*.py"
       - "tests/test_*media*.py"
@@ -310,6 +324,23 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q -p rust_processes_plugin -m "not local" tests/test_pc_processes.py
+
+      - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
+        env:
+          ASK: ${{ github.workspace }}/host-rs/target/release/examples/ask
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q tests/test_besidegate.py
+          uv run --no-sync python tests/rust_gate.py "$ASK" --calls 40000 >calls.txt 2>&1 &
+          calls=$!
+          uv run --no-sync python tests/rust_gate.py "$ASK" --chats --calls 40000 >chats.txt 2>&1 &
+          chats=$!
+          failed=0
+          wait "$calls" || failed=1
+          wait "$chats" || failed=1
+          tail -n 40 calls.txt chats.txt
+          exit "$failed"
 
       - name: Long-term memory, with the program at work
         env:
