@@ -11,7 +11,7 @@ import threading
 import time
 import wave
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 import pytest
@@ -19,8 +19,9 @@ from waiting import settle, wait_until
 
 import jarvis_host
 from jarvis import config, paths
-from jarvis.config import AudioConfig, Config
+from jarvis.config import Config, StrataConfig
 from jarvis_host import installed, services
+from jarvis_host.audio import make_synthesizer
 from jarvis_host.cli import doctor, lifecycle, main, uninstall
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli import setup as cli_setup
@@ -95,10 +96,8 @@ def kokoro(monkeypatch: pytest.MonkeyPatch) -> type[_Kokoro]:
     return _Kokoro
 
 
-def _config(tmp_path: Path, *, process: bool = True, **audio: object) -> Config:
-    cfg = Config.model_validate(
-        {"data_dir": tmp_path / "models", "audio": {"speech_process": process, **audio}}
-    )
+def _config(tmp_path: Path, **audio: object) -> Config:
+    cfg = Config.model_validate({"data_dir": tmp_path / "models", "audio": audio})
     folder = cfg.data_dir / "voices" / "kokoro"
     folder.mkdir(parents=True, exist_ok=True)
     for name in ("kokoro-v1.0.onnx", "voices-v1.0.bin"):
@@ -117,10 +116,8 @@ def cfg(tmp_path: Path) -> Iterator[Config]:
 # --- the voice service --------------------------------------------------------------------------
 
 
-def test_a_sentence_sounds_the_same_in_place_and_from_the_process(
-    tmp_path: Path, cfg: Config
-) -> None:
-    here = cli_run.speech_synthesizer(_config(tmp_path, process=False))
+def test_a_sentence_sounds_the_same_in_place_and_from_the_process(cfg: Config) -> None:
+    here = make_synthesizer(cfg.data_dir, cfg.audio.synth_voice, cfg.audio.speech_speed)
     with serving(wire.socket_path()):
         there = cli_run.speech_synthesizer(cfg)
         for text in ("Good morning to you.", ""):
@@ -142,13 +139,10 @@ def test_the_voice_service_starts_without_the_process_and_speaks_once_it_is_ther
     assert kokoro.made == [("af_heart", 1.0)]
 
 
-@pytest.mark.parametrize("process", [False, True])
-def test_a_voice_that_cannot_be_loaded_is_not_switched_to(
-    tmp_path: Path, cfg: Config, *, process: bool
-) -> None:
-    del cfg
+@pytest.mark.usefixtures("cfg")
+def test_a_voice_that_cannot_be_loaded_is_not_switched_to(tmp_path: Path) -> None:
     with serving(wire.socket_path()), pytest.raises(OSError, match="no such voice"):
-        cli_run.speech_synthesizer(_config(tmp_path, process=process, voice="kokoro:bf_emma"))
+        cli_run.speech_synthesizer(_config(tmp_path, voice="kokoro:bf_emma"))
 
 
 def test_a_sentence_cut_by_the_processs_end_is_said_whole_by_the_next(
@@ -398,11 +392,15 @@ def systemctl(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
     return calls
 
 
-def test_setup_writes_the_unit_with_the_setting_and_takes_it_away_without(
+def _served(mode: Literal["local", "backend"]) -> Config:
+    return Config(strata=StrataConfig(mode=mode))
+
+
+def test_setup_writes_the_unit_and_takes_it_away_where_only_the_model_is_served(
     systemctl: list[tuple[str, ...]],
 ) -> None:
     unit = services.unit_dir() / services.SPEECH_UNIT
-    on, off = (Config(audio=AudioConfig(speech_process=on)) for on in (True, False))
+    on, off = _served("local"), _served("backend")
     installed.record(units=(services.JARVIS_UNIT, services.SPEECH_UNIT))
     assert cli_setup.speech_unit(off) == ({}, 0)
     assert systemctl == []
@@ -436,7 +434,7 @@ def test_setup_says_when_systemd_does_not_take_the_unit(
     unit = services.unit_dir() / services.SPEECH_UNIT
     installed.record(units=(services.SPEECH_UNIT,))
     monkeypatch.setattr(cli_setup, "systemctl", systemctl)
-    on, off = (Config(audio=AudioConfig(speech_process=on)) for on in (True, False))
+    on, off = _served("local"), _served("backend")
     assert cli_setup.speech_unit(on) == ({services.SPEECH_UNIT: unit}, 1)
     assert "could not enable" in capsys.readouterr().err
     assert cli_setup.speech_unit(off) == ({}, 1)
@@ -453,12 +451,16 @@ def test_uninstall_stops_the_process_after_the_voice_and_before_the_model_server
     assert units.index(services.JARVIS_UNIT) < at < units.index(services.STRATA_UNIT)
 
 
-def test_the_doctor_checks_the_unit_and_the_process_only_with_the_setting(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("user", [services.JARVIS_UNIT, services.WEBCHAT_UNIT])
+def test_the_doctor_checks_the_process_while_the_voice_or_the_web_chat_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, user: str
 ) -> None:
-    monkeypatch.setattr(doctor, "unit_state", lambda _unit: "active")
-    off, on = _config(tmp_path, process=False), _config(tmp_path)
-    assert doctor.speech_process_checks(off, no_service=False) == []
+    running = [user]
+    monkeypatch.setattr(
+        doctor, "unit_state", lambda unit: "active" if unit in running else "inactive"
+    )
+    assert doctor.speech_process_checks(_served("backend"), no_service=False) == []
+    on = _config(tmp_path)
     checks = doctor.speech_process_checks(on, no_service=False)
     assert [ok for ok, _, _ in checks] == [False, False]
     # A restart of the voice service would also start a model server that is off.
@@ -468,6 +470,8 @@ def test_the_doctor_checks_the_unit_and_the_process_only_with_the_setting(
         checks = doctor.speech_process_checks(on, no_service=False)
     assert [ok for ok, _, _ in checks] == [True, True]
     assert len(doctor.speech_process_checks(on, no_service=True)) == 1
+    running.clear()  # with both off it is rightly off
+    assert [ok for ok, _, _ in doctor.speech_process_checks(on, no_service=False)] == [True]
 
 
 def test_a_restart_of_jarvis_restarts_the_process_that_runs(

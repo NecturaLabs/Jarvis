@@ -147,6 +147,8 @@
     "web.runs.resumed": "Requests that a restart cut go on",
     "web.work.unreadable": "The Rust web server said something of a request that Python could not read: the work ended",
     "web.speech.ended": "A recording was transcribed, or words were spoken: how long it took",
+    "web.speech.left": "A speech model did not stop after its reader had left: its work goes on for nobody",
+    "web.speech.not_kept": "A spoken reply could not be kept: it is spoken again the next time",
     "acp.request.failed": "A request of a coding app failed: the kind of error",
     "acp.session.not_kept": "A session of a coding app could not be kept or read: the kind of error",
     "acp.announcement.kept": "An announcement could not be sent into T3 Code, so the next reply shows it",

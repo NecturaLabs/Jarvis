@@ -31,12 +31,10 @@ from jarvis_host.webchat.reply_images import (
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.shell import ISOLATED
 from jarvis_host.webchat.speech import (
-    HERE,
     MAX_PENDING_CLIPS,
     RATE,
     Speech,
     SpeechBusyError,
-    Worker,
     wav_bytes,
 )
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -176,13 +174,13 @@ def test_server_daemon_threads_and_speech_busy_returns_429(tmp_path: Path) -> No
 
     class _BusySpeech(Speech):
         @override
-        def hear(self, root: Path, data: bytes, worker: Worker = HERE) -> tuple[str, str]:
-            del root, data, worker
+        def hear(self, root: Path, data: bytes) -> tuple[str, str]:
+            del root, data
             raise SpeechBusyError
 
         @override
-        def say(self, root: Path, session: str, text: str, worker: Worker = HERE) -> bytes:
-            del root, session, text, worker
+        def say(self, root: Path, session: str, text: str) -> bytes:
+            del root, session, text
             raise SpeechBusyError
 
     def respond(request: httpx.Request) -> httpx.Response:

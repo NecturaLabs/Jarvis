@@ -44,14 +44,15 @@ class Turns:
                 self._changed.notify_all()
 
     @contextlib.contextmanager
-    def one(self, stopped: Callable[[], bool]) -> Generator[Callable[[], None]]:
-        """Make other speech; the block calls what it is given before each piece.
+    def one(self, stopped: Callable[[], bool]) -> Generator[Turn]:
+        """Make other speech; the block calls the turn's `next_piece` before each piece.
 
         That call waits for the piece's turn and raises `StoppedError` once `stopped()` is true.
+        `end` gives the turn to the next one before then, once the piece is made.
         """
-        turn = _Turn(self, stopped)
+        turn = Turn(self, stopped)
         try:
-            yield turn.next_piece
+            yield turn
         finally:
             turn.end()
 
@@ -80,14 +81,22 @@ class Turns:
             self._changed.notify_all()
 
 
-class _Turn:
+class Turn:
+    """The turns of one request."""
+
     def __init__(self, turns: Turns, stopped: Callable[[], bool]) -> None:
+        """Take them of `turns` until `stopped()`."""
         super().__init__()
         self._turns = turns
         self._stopped = stopped
         self._mine = False
 
     def next_piece(self) -> None:
+        """Wait for the next piece's turn.
+
+        Raises:
+            StoppedError: the request was stopped first.
+        """
         self.end()
         if self._stopped():
             raise StoppedError
@@ -95,6 +104,7 @@ class _Turn:
         self._mine = True
 
     def end(self) -> None:
+        """Let others go on, if it is this one's turn."""
         if self._mine:
             self._mine = False
             self._turns.give()

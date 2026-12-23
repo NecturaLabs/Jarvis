@@ -22,7 +22,6 @@ from jarvis_host.webchat import gateway_workspace, listen, wake_listen, workspac
 from jarvis_host.webchat.coldstore import opus_from_wav
 from jarvis_host.webchat.gateway import TEXTS, bearer
 from jarvis_host.webchat.speech import (
-    HERE,
     MAX_SPOKEN_CHARS,
     OPUS,
     WAV,
@@ -39,7 +38,7 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.chat import ChatService
     from jarvis_host.webchat.device_api import Standing
     from jarvis_host.webchat.devices import DeviceStore
-    from jarvis_host.webchat.speech import Speech, Worker
+    from jarvis_host.webchat.speech import Speech
 
 VAD_MODEL_ROUTE: Final = "/gateway/v1/vad/model"
 WAKE_INFO_ROUTE: Final = "/gateway/v1/wake"
@@ -51,7 +50,7 @@ GET_ROUTES: Final = frozenset({VAD_MODEL_ROUTE, WAKE_INFO_ROUTE})
 WS_ROUTES: Final = frozenset({WAKE_LISTEN_ROUTE, LISTEN_ROUTE})
 POST_ROUTES: Final = frozenset({SPEECH_ROUTE})
 MAX_SPEECH_BODY: Final[int] = contract.LIMITS["speech"]["request_bytes"]
-_NONE: Final = "Speech is not available on this server."
+_NONE: Final[str] = TEXTS["no_speech"]
 
 
 def wake_info(speech: Speech | None) -> workspace_api.Answer:
@@ -67,9 +66,7 @@ def vad_model(speech: Speech | None) -> workspace_api.Answer:
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, _NONE)
     loaded = speech.vad_model_bytes()
     if loaded is None:
-        return workspace_api.Answer.error(
-            HTTPStatus.NOT_FOUND, "Silero VAD model is not installed on this server."
-        )
+        return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["no_detector"])
     raw, digest = loaded
     return workspace_api.Answer(
         HTTPStatus.OK,
@@ -87,9 +84,7 @@ def with_voice(speech: Speech | None) -> Speech | workspace_api.Answer:
     """
     if speech is not None and (speech.can_speak() or speech.has_voice()):
         return speech
-    return workspace_api.Answer.error(
-        HTTPStatus.NOT_FOUND, "Speech synthesis is not available on this server."
-    )
+    return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, TEXTS["no_voice"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,16 +187,13 @@ def speaking(
     text: str,
     *,
     want_opus: bool,
-    worker: Worker = HERE,
 ) -> Generator[workspace_api.Answer]:
     """Give `text` spoken in the voice an account chose, and keep its place until the block ends."""
     with contextlib.ExitStack() as place:
         try:
-            wav = place.enter_context(speech.spoken(root, text.strip(), worker))
+            wav = place.enter_context(speech.spoken(root, text.strip()))
         except SpeechBusyError:
-            answer = workspace_api.Answer.error(
-                HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already speaking a reply for you."
-            )
+            answer = workspace_api.Answer.error(HTTPStatus.TOO_MANY_REQUESTS, TEXTS["speaking"])
         except SpeechError:
             answer = workspace_api.Answer.error(HTTPStatus.SERVICE_UNAVAILABLE, TEXTS["unspoken"])
         else:

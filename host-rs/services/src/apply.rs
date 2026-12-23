@@ -14,11 +14,11 @@ use crate::{
     memory, mode,
     place::Place,
     ran::Ran,
-    steps::{Steps, Trouble, failed},
+    steps::{State, Steps, Trouble, failed},
     strata::{Role, Strata},
     systemd::{has_speech, moment, voice_job},
     unfinished::{Kept, Moves, Unfinished},
-    units::{JARVIS, SPEECH, STRATA},
+    units::{JARVIS, SPEECH, STRATA, WEBCHAT},
 };
 
 /// What the note calls the model server's profile. It calls each unit by its name.
@@ -53,6 +53,11 @@ impl Saved {
 
     fn changed(&self) -> io::Result<bool> {
         Ok(read(&self.path)? != self.held)
+    }
+
+    /// Whether it was absent and is there now.
+    fn is_new(&self) -> io::Result<bool> {
+        Ok(self.held.is_none() && self.changed()?)
     }
 
     fn restore(&self) -> io::Result<()> {
@@ -252,7 +257,7 @@ impl<'a> Apply<'a> {
     fn start_voice(&mut self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
         let speech = match has_speech(steps.place) {
             // The web chat may keep it running with the code of before.
-            true => steps.systemctl(&self.root, &["try-restart", SPEECH]),
+            true => self.restart_speech(steps),
             false => Ok(()),
         };
         if speech == Err(Trouble::Stopped) {
@@ -265,6 +270,17 @@ impl<'a> Apply<'a> {
             steps.systemctl(&self.root, &start)?;
         }
         speech
+    }
+
+    /// The voice service brings the speech process along, but not every web chat that runs did so yet.
+    fn restart_speech(&self, steps: &mut Steps<'_>) -> Result<(), Trouble> {
+        steps.systemctl(&self.root, &["try-restart", SPEECH])?;
+        let is_for_web =
+            !self.ran.voice() && steps.settled(&self.root, WEBCHAT) == Some(State::Active);
+        match is_for_web {
+            true => steps.systemctl(&self.root, &["start", SPEECH]),
+            false => Ok(()),
+        }
     }
 
     /// Brings back the old version and what ran, and leaves alone what somebody edited meanwhile.
@@ -330,6 +346,11 @@ impl<'a> Apply<'a> {
         let units = self.units_changed().unwrap_or(true);
         let server = self.server_changed().unwrap_or(true);
         let mut wrong: Vec<Option<Trouble>> = Vec::new();
+        if self.units[2].is_new().unwrap_or(false) {
+            // Before its file goes, which names the units that want it. A link that stays leads
+            // nowhere and does no harm.
+            let _ = steps.systemctl(&self.root, &["disable", "--now", SPEECH]);
+        }
         for saved in std::iter::once(&self.profile).chain(&self.units) {
             wrong.push(saved.restore().err().map(Trouble::from));
         }

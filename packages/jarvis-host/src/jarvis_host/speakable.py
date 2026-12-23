@@ -71,7 +71,8 @@ _MINUS = re.compile(
     rf"(?:(?<=[\d)])|(?<=(?<![A-Za-z])[A-Za-z]))\s?[\u2012\u2013]\s?(?={_TERM}(?:\s*[-+*/\u00d7\u00f7\u2212\u2013]\s*{_TERM})*\s*=)"
 )
 # A long dash anywhere, or a hyphen set off by spaces between words (between numbers it is a minus).
-_DASH = re.compile(r"\s*,?\s*[\u2012-\u2015]\s*|(?<=[^\d\s]),?\s+-{1,2}\s+(?=\D)")
+# The spaces before it are taken once (`*+`): shared out anew, a long gap would take seconds.
+_DASH = re.compile(r"(?:\s*+,)?\s*+[\u2012-\u2015]\s*|(?<=[^\d\s]),?\s+-{1,2}\s+(?=\D)")
 _MINUS_BEFORE = re.compile(r"(?<!\w)(\d*)([A-Za-z])$")
 _MINUS_AFTER = re.compile(r"\d*[A-Za-z](?![\w'])")
 _ARROW = re.compile(r"\s*(?:\u2192|->)\s*")

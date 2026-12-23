@@ -252,9 +252,11 @@ def export(
 def speech_to_text() -> Callable[[NDArray[np.int16]], str]:
     """Return Jarvis's own speech-to-text with the owner's settings, written to its own file."""
     from jarvis import config  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
-    from jarvis_host.cli.run import transcribers  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
+    from jarvis_host.cli.run import own_noise_removal, transcribers  # ruff: ignore[import-outside-top-level] - only `--asr-filter` needs it
 
-    return transcribers(config.load(), str, settings_file="voxtype-library.toml")[1]
+    return transcribers(
+        config.load(), str, settings_file="voxtype-library.toml", removal=own_noise_removal
+    )[1]
 
 
 def build_parser() -> argparse.ArgumentParser:
