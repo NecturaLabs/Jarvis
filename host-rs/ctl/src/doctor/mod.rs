@@ -1,9 +1,9 @@
 //! `jarvisctl doctor`: looks at every part of Jarvis and says what is wrong and how to mend it.
 //!
-//! It starts nothing, loads no model and changes nothing but its own record of digests. Every part
-//! is looked at beside the others, each with a limit of its own, so that a service, a driver or a
-//! drive that hangs costs its limit and no more. What was found is told in Python's order
-//! (`cli/doctor.py`).
+//! It starts nothing, loads no model and changes nothing but its own record of digests and what an
+//! ended update of the plugins left behind. Every part is looked at beside the others, each with a
+//! limit of its own, so that a service, a driver or a drive that hangs costs its limit and no more.
+//! What was found is told in Python's order (`cli/doctor.py`).
 
 mod around;
 mod children;
@@ -24,7 +24,7 @@ use std::{
 };
 
 use jarvis_program::pyjson::is_printable;
-use jarvis_services::{Mode, Place, Role, Strata, builds, systemd::Systemd};
+use jarvis_services::{Mode, Place, Role, Strata, builds, plugins::Downloads, systemd::Systemd};
 use jarvis_settings::{Migration, folders::pure};
 use jarvis_system::ran::Ran;
 use regex::Regex;
@@ -250,6 +250,8 @@ impl Report {
                 around::updates(known, only_strata)
             })
         });
+        let has_plugins = !only_strata && !wants.quick && Downloads::is_used(&known.values);
+        let plugins = has_plugins.then(|| look(known, "plugins", MOST, around::plugins));
         // The parts that a computer with nothing but the model server lacks.
         let client = (role != Role::Backend).then(|| Client::look(known, wants));
 
@@ -307,7 +309,9 @@ impl Report {
         if let Some(updates) = updates {
             found.add(updates.part()?);
         }
-        found.add(python.plugins);
+        if let Some(plugins) = plugins {
+            found.add(plugins.part()?);
+        }
         found.add(around::persona(known));
         found.notes.extend(rest.read.unknown);
         report.verified = rest.read.verified;

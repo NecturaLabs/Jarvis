@@ -28,7 +28,16 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state, tree_of
+from ctl_cases import (
+    NAMED,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    state,
+    tree_of,
+    without_a_library,
+)
 
 from jarvis import contract, paths
 from jarvis.secretfile import write_private_json
@@ -203,6 +212,7 @@ class Stage:
         found = json.loads(token.read_text("utf-8")) if token.exists() else None
         left = sorted(path.name for path in token.parent.glob("*") if path != token)
         login = Login(**seen, opened=opened, file=found, left=left)
+        login.stderr = without_a_library(login.stderr)
         if link := re.search(r"https://\S+", login.stdout):
             query = parse_qs(urlsplit(link[0]).query, strict_parsing=True)
             login.page = {name: value for name, (value,) in query.items()}

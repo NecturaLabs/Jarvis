@@ -19,7 +19,8 @@ class ToolsConfig(BaseModel):
     guides the model reads, `about` what Jarvis says of itself and its own settings files, and
     `documents` making and changing PDF, Word and Excel files in
     Jarvis Web. With `gate` on `compare` Python decides whether a call may run and the program is
-    asked too. Empty `program`: the one built in the checkout's `host-rs/`.
+    asked too; on `rust` the program decides, and a call it gives no answer about is refused.
+    Empty `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -36,7 +37,7 @@ class ToolsConfig(BaseModel):
     documents: Literal["python", "rust"] = "rust"
     calculate: Literal["python", "rust"] = "rust"
     schedule: Literal["python", "rust"] = "rust"
-    gate: Literal["python", "compare"] = "python"
+    gate: Literal["python", "compare", "rust"] = "python"
     guides: Literal["python", "rust"] = "rust"
     about: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""

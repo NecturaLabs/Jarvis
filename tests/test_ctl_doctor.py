@@ -29,6 +29,7 @@ import doctor_setups
 import pytest
 from ctl_cases import (
     NAMED,
+    OF_A_LIBRARY,
     ROOT,
     ask_program,
     environment,
@@ -59,8 +60,7 @@ FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
 # Python's log repeats on the error stream what a check of its own says as well.
 LOGGED = re.compile(
     r"could not (ask Voxtype for its models|(ask|read) whether the screen is locked): "
-    # A library that only Python loads says this of some virtual computers.
-    r"|\S* ?\S+ \[W:onnxruntime:"
+    f"|{OF_A_LIBRARY}"
 )
 # What a parser calls a fault in a file is its own.
 FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
@@ -193,6 +193,19 @@ def test_it_says_when_the_script_never_starts_the_program_and_why(
         assert line.endswith(f": {why}, so Python does this  -> {fix}")
     else:
         assert line == "ok   the Rust program for jarvisctl"
+
+
+@pytest.mark.usefixtures("state")
+def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout: Path) -> None:
+    built_in(checkout / "host-rs" / "target")
+    missing = checkout / "no-such-program"
+    keep_file(paths.config_file(), f'[tools]\ngate = "rust"\nprogram = "{missing}"\n')
+    done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
+    [line] = said_of(done, "decides about tool calls")
+    [(ready, said, fix)], _ = doctor.gate_program_check(load_config())
+    assert not ready
+    assert line == f"FAIL {said}  -> {fix}"
+    assert ", so Jarvis makes no tool call  -> " in line
 
 
 @pytest.mark.parametrize(
