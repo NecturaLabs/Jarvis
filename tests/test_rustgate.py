@@ -467,7 +467,7 @@ def test_the_setting_turns_it_on(tmp_path: Path) -> None:
     assert besidegate.beside(tools) is None
     registry = Registry([Rig(tmp_path).op], decides=decides)
     assert registry.without(["x"]).with_replaced([], web_root="/w").decides is decides
-    assert Config().tools.gate == tools.without_program().gate == "python"
+    assert (Config().tools.gate, tools.without_program().gate) == ("rust", "python")
 
 
 # With the program itself

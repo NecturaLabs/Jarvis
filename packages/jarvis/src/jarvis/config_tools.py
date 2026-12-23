@@ -28,7 +28,7 @@ class ToolsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     web: Literal["python", "rust"] = "rust"
-    web_answers: Literal["python", "rust"] = "python"
+    web_answers: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
     media: Literal["python", "rust"] = "rust"
     pc: Literal["python", "rust"] = "rust"
@@ -40,9 +40,9 @@ class ToolsConfig(BaseModel):
     documents: Literal["python", "rust"] = "rust"
     calculate: Literal["python", "rust"] = "rust"
     schedule: Literal["python", "rust"] = "rust"
-    gate: Literal["python", "compare", "rust"] = "python"
+    gate: Literal["python", "compare", "rust"] = "rust"
     guides: Literal["python", "rust"] = "rust"
-    switching: Literal["python", "rust"] = "python"
+    switching: Literal["python", "rust"] = "rust"
     about: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 

@@ -8,9 +8,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
-- Jarvis Web can start with its Rust program instead of Python: set `start = "rust"` under `[webchat]`. The program then
-  reads the settings, makes the files of accounts and trusts the certificate authorities of your system. It is off by
-  default.
+- Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
+  accounts and trusts the certificate authorities of your system. `start = "python"` under `[webchat]` goes back.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -46,7 +45,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
-  words as Python. It is off by default; `web_answers = "rust"` under `[tools]` turns it on.
+  words as Python. `web_answers = "python"` under `[tools]` turns it off.
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
@@ -76,7 +75,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
 - `jarvis-tools` can also switch the model and the profile when Jarvis does it for you, by the same rules and under the
-  same locks. It is off by default: set `switching = "rust"` under `[tools]`.
+  same locks. `switching = "python"` under `[tools]` turns it off.
 - `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
   setting whose name Jarvis does not know, such as a misspelt one, is left out.
 - `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
@@ -406,10 +405,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
   `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
   has a second name on disk (a hard link) is neither read nor changed.
-- `gate = "compare"` under `[tools]` asks a Rust version of the check that decides whether a tool call may run, beside
-  Python's, and logs each call on which they differ, without a word of it. Python goes on deciding. It is off by default
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). With `gate = "rust"` that version decides by itself, by the
-  same rules: a call that it gives no answer about is refused, and Jarvis says that it could not decide.
+- The check that decides whether a tool call may run is in Rust, by the same rules
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). A call that it gives no answer about is refused, and Jarvis
+  says that it could not decide. `gate = "python"` under `[tools]` has Python decide, and `gate = "compare"` also logs
+  each call on which the two differ, without a word of it.
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
