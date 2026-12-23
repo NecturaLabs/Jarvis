@@ -33,12 +33,34 @@ could say what had changed.
   again in Python.
 - **A write that nobody waits for any more is not made late.** Python waits 60 seconds. It sends with each write the time
   after which the program must change nothing, 30 seconds on, by a clock that also runs while the program is stopped. The
-  program looks at it right before it adds to a file, makes one or puts one in another's place. So only a change that the
-  system had already begun can still come after Jarvis said that it may have been done.
+  program looks at it right before it makes a folder or a file, adds to a file or puts one in another's place. So only a
+  change that the system had already begun can still come after Jarvis said that it may have been done. A new file gets its
+  name once it is whole.
 - **A regular expression runs in a process of its own**, as in Python: the program starts itself again as
   `jarvis-tools match` and kills that when the search's time is up. The engine, `fancy-regex`, counts its steps back, and a
   line that takes too many is passed over, which the answer says. That count alone is not enough: some expressions go on
   for minutes without a step back. Each is read as Python reads it and written anew for the engine.
+- **Shell commands have a setting of their own**, `[tools] commands`, `python` by default. It covers `pc_shell` and
+  `run_command`. The words, the limits and the programs around a command are in `contracts/shell.json`, and the sandbox of
+  `run_command` is in `contracts/coding.json`. Python still decides whose request may run one and what is serious, binds the
+  folder that `pc_shell` starts in and names each scope.
+- **A command that goes on in the background ends with the program that keeps it**, as it ended with Jarvis before. In a
+  scope that outlives the program, a server could go on for hours after Jarvis was killed. When the program ends while
+  Jarvis goes on, `stop_command` says that the command ended with it.
+- **What the sandbox mounts is opened first, without following a link**, and given to `bwrap` by number, as in Python. The
+  standard library cannot hand an open file to a program under its own number and the workspace forbids `unsafe`, so
+  `command-fds` does it. The network fence is still the script for the system's `python3`; both sides read the same one.
+- **Nothing of a command goes on after Jarvis has given it up.** What `systemd-run` starts in the scope is first a line of
+  bash that waits. It says over a socket that it is there, and becomes the command only when the program tells it to. Right
+  before that the program looks whether the request was stopped, whether 10 seconds have passed (by the same clock as a
+  write) and whether Python has hung up. So a command that runs always has its scope, and whoever ends the scope ends the
+  command. When the program is killed first, the line of bash hears the end of the socket and never starts the command.
+  Killed later, the program takes the command with it (`setpriv --pdeathsig`), and Python ends the scope by its name, says
+  that what the command did is not known, and does not run it again. Before, a command that was stopped in its first
+  moments could go on in a scope that was made only after it had been "ended".
+- **Commands have a program of their own**, the same one started a second time with the first command. A call that hangs
+  past its limit ends the program it was given to, so with one program for all a file or a web call could end a running
+  command. The second one keeps about 2.5 MB of memory for itself and uses no processor while it waits.
 - Python keeps the pictures that `read_file` shows the model, the operations' schemas and how a write is said aloud.
 
 ## Consequences
@@ -50,13 +72,15 @@ could say what had changed.
 - **Bad:** two copies until Python's is removed. The web chat, the shell and the sites still use Python's boundary.
 - A few expressions differ. Rust also accepts a look-behind whose length varies, and it does not know `\N{…}`. The reason
   it gives for a wrong expression can be worded differently.
-- **To settle before `rust` becomes the default:** a few rare letters are judged differently.
+- A few rare letters are judged differently. This may be made one later, and does not hold back the switch to `rust`.
   - When case is ignored, `\w` and `\W` inside a set (`[\w-]`, `[^\W]`) take the combining Greek iota `U+0345` for a letter
     in Rust and not in Python. No other character differs there.
   - An expression in ASCII mode, `(?a)` or `(?a:…)`, that ignores case: Python pairs only ASCII letters. Rust also pairs `k`
     with the Kelvin sign `U+212A`, `s` with `ſ` (`U+017F`), `é` with `É`, and `[a-z]` with these and `İ` and `ı`.
   - In `(?a:…)`, but not after `(?a)`, Python's `\W`, `\S` and `\D` miss a character that is a letter, space or digit only
     outside ASCII, such as `é`. That is Python's own mistake, and Rust finds it.
+- A path that leads through more than 200,000 names and links is not followed to its end in Rust. It is refused when it is
+  opened and left out of a listing, which then says that there is more. Python follows it, however long that takes.
 - A listing that takes longer than a search may, 8 seconds, ends there in Rust and says that there is more. Python has no
   such end.
 
@@ -75,4 +99,4 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and limits live
-- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/boundary.py`, `pc/serious.py`
+- `host-rs/tools-pc/`, `pc/rustfiles.py`, `pc/rustshell.py`, `pc/rustcoding.py`, `pc/boundary.py`, `pc/serious.py`

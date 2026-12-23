@@ -14,7 +14,8 @@ from jarvis.agent.constants import (
 from jarvis.agent.hooks import CallShown
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
 from jarvis.jsonutil import obj, objs
-from jarvis.operations import OperationError
+from jarvis.memory import HEARD_STEERED
+from jarvis.operations import OperationError, inert
 from jarvis.policy import Origin, decide
 from jarvis.toolgroups import USE_TOOLS
 from jarvis_host import enginelink
@@ -232,24 +233,36 @@ class EngineTold(EngineCalls):
         else:
             log.warning("the engine told of a decision that is not its own")
 
-    def _steered(self, work: Work, steer: Steer) -> str:
-        """Note the owner's words said over the request; PC audio's never steer it (ADR 0008)."""
+    def _steered(self, work: Work, steer: Steer) -> dict[str, object]:
+        """Note words said over the request, and return them for the engine; {} refuses them.
+
+        The owner's join any request, and make one that PC audio began theirs. PC audio's join only
+        such a request, and never the owner's (ADR 0008).
+        """
         turn, words = work.turn, steer.text.strip()
         if not words:
-            return ""
-        if steer.origin is not Origin.OWNER_SPEECH:
+            return {}
+        owner = steer.origin is Origin.OWNER_SPEECH
+        if not owner and not (steer.origin is Origin.PC_AUDIO and turn.foreign):
             origin, text = steer.origin.value, words[:MAX_AUDIT_TEXT]
             self._audit.record("steer_refused", origin=origin, text=text)
-            return ""
+            return {}
         self._audit.record("steered", text=words[:MAX_AUDIT_TEXT], origin=steer.origin.value)
         if self._transcript is not None:
             self._transcript.user(turn.session, words, origin=steer.origin.value, steering=True)
+        turn.lookups = turn.idle = 0
+        turn.stalled = False
+        if not owner:
+            part = self._heard_part(turn, words)
+            turn.pc_words.append(words)
+            turn.overheard.append(f"{HEARD_STEERED} {part['note']} <heard>{inert(words)}</heard>")
+            return part
+        if turn.foreign:
+            self._take_over(turn, steer)
         turn.steered.append(words)
         if turn.request is not None:
             turn.request.added(words)  # the owner's own: an address in them is theirs
-        turn.lookups = turn.idle = 0
-        turn.stalled = False
-        return words
+        return {"text": words}
 
     def _heard_out(self, work: Work, seconds: float, *, more: bool) -> None:
         """Give the request back the time its answer played, and more for words said over it."""

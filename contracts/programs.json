@@ -12,6 +12,7 @@
     "host-rs/engine",
     "host-rs/filter",
     "host-rs/program",
+    "host-rs/reports",
     "host-rs/schedule",
     "host-rs/services",
     "host-rs/settings",
@@ -28,6 +29,7 @@
     "cli-rs/engine",
     "cli-rs/local",
     "cli-rs/log",
+    "cli-rs/memory",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts"

@@ -8,6 +8,7 @@ import secrets
 import stat
 from typing import TYPE_CHECKING
 
+from jarvis.contract import TEXTS
 from jarvis.files import write_atomic
 from jarvis.posixutil import (
     HAS_POSIX_PERMS,
@@ -21,6 +22,9 @@ from jarvis.posixutil import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+# Why a private file is not read, the same from the Rust programs.
+_TEXTS = TEXTS["private_file"]
 
 
 def _make_folders(folder: Path) -> None:
@@ -72,10 +76,10 @@ def write_private(path: Path, data: str) -> None:
 
 def _check_private(path: Path, status: os.stat_result) -> None:
     if not stat.S_ISREG(status.st_mode) or not is_owner_uid(status.st_uid):
-        msg = f"{path} must be a regular file of your own"
+        msg = _TEXTS["kind"].format(path=path)
         raise PermissionError(msg)
     if HAS_POSIX_PERMS and status.st_mode & 0o077:
-        msg = f"{path} must be private (chmod 600)"
+        msg = _TEXTS["open"].format(path=path)
         raise PermissionError(msg)
 
 
@@ -97,7 +101,7 @@ def read_private(path: Path) -> str | None:
     except OSError as exc:
         if exc.errno != errno.ELOOP:
             raise
-        msg = f"{path} must not be a symbolic link"
+        msg = _TEXTS["link"].format(path=path)
         raise PermissionError(msg) from exc
     try:  # before `fdopen`, which refuses a folder and leaves its descriptor open
         _check_private(path, os.fstat(fd))
@@ -108,7 +112,7 @@ def read_private(path: Path) -> str | None:
         try:
             return handle.read()
         except UnicodeDecodeError as exc:
-            msg = f"{path} is not text"
+            msg = _TEXTS["text"].format(path=path)
             raise OSError(msg) from exc
 
 

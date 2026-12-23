@@ -238,6 +238,15 @@ def test_a_denied_folder_is_closed_however_it_is_written(home: Path, entry: str)
     assert "open" in _read(ops, "~/Documents/open.md")
 
 
+@pytest.mark.parametrize("entry", ["caf\u00e9*", "cafe\u0301*", "~/Documents/caf\u00e9*"])
+def test_a_denied_name_holds_however_its_accents_are_stored(home: Path, entry: str) -> None:
+    ops = _ops(home, deny=[entry])
+    for name in ("caf\u00e9.md", "cafe\u0301.md"):
+        (home / "Documents" / name).write_text("secret plan\n", encoding="utf-8")
+        with pytest.raises(OperationError, match="private"):
+            _read(ops, f"~/Documents/{name}")
+
+
 def test_a_denied_path_is_matched_literally_up_to_its_first_wildcard(tmp_path: Path) -> None:
     home = tmp_path / "home[1]"
     (home / "Documents" / "private-a").mkdir(parents=True)
@@ -1051,16 +1060,18 @@ def test_a_folder_that_cannot_be_entered_is_said_as_such_not_as_a_change(
     assert "Permission denied" not in str(refused.value)  # the system's own text stays in the log
 
 
-def test_a_file_in_a_folder_that_may_not_be_listed_is_not_read(home: Path) -> None:
+@pytest.mark.parametrize("path", ["shut/a.md", "shut/in/a.md"])
+def test_a_file_below_a_folder_that_may_not_be_listed_is_not_read(home: Path, path: str) -> None:
     shut = home / "Documents" / "shut"
-    shut.mkdir()
-    (shut / "a.md").write_text("x\n", encoding="utf-8")
+    file = home / "Documents" / path
+    file.parent.mkdir(parents=True)
+    file.write_text("x\n", encoding="utf-8")
     shut.chmod(0o111)
     try:
         if os.access(shut, os.R_OK):
             pytest.skip("this user may read everything")
         with pytest.raises(OperationError, match="could not be opened"):
-            _read(_ops(home), "~/Documents/shut/a.md")
+            _read(_ops(home), f"~/Documents/{path}")
     finally:
         shut.chmod(0o700)
 

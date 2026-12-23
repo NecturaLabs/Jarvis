@@ -1,0 +1,137 @@
+{
+  "home": "/home/user",
+  "cases": [
+    {
+      "os": "linux",
+      "given": {},
+      "config": "/home/user/.config",
+      "state": "/home/user/.local/state",
+      "data": "/home/user/.local/share",
+      "cache": "/home/user/.cache"
+    },
+    {
+      "os": "linux",
+      "given": {
+        "XDG_CONFIG_HOME": "/x/config",
+        "XDG_STATE_HOME": "/x/state",
+        "XDG_DATA_HOME": "/x/data",
+        "XDG_CACHE_HOME": "/x/cache"
+      },
+      "config": "/x/config",
+      "state": "/x/state",
+      "data": "/x/data",
+      "cache": "/x/cache"
+    },
+    {
+      "os": "linux",
+      "given": {
+        "XDG_CONFIG_HOME": "",
+        "XDG_STATE_HOME": "",
+        "XDG_DATA_HOME": "",
+        "XDG_CACHE_HOME": ""
+      },
+      "config": "/home/user/.config",
+      "state": "/home/user/.local/state",
+      "data": "/home/user/.local/share",
+      "cache": "/home/user/.cache"
+    },
+    {
+      "os": "linux",
+      "given": {
+        "XDG_CONFIG_HOME": "relative/folder",
+        "XDG_STATE_HOME": "relative/folder",
+        "XDG_DATA_HOME": "relative/folder",
+        "XDG_CACHE_HOME": "relative/folder"
+      },
+      "config": "/home/user/.config",
+      "state": "/home/user/.local/state",
+      "data": "/home/user/.local/share",
+      "cache": "/home/user/.cache"
+    },
+    {
+      "os": "linux",
+      "given": {
+        "XDG_STATE_HOME": "/x/state"
+      },
+      "config": "/home/user/.config",
+      "state": "/x/state",
+      "data": "/home/user/.local/share",
+      "cache": "/home/user/.cache"
+    },
+    {
+      "os": "linux",
+      "given": {
+        "APPDATA": "/w",
+        "LOCALAPPDATA": "/w"
+      },
+      "config": "/home/user/.config",
+      "state": "/home/user/.local/state",
+      "data": "/home/user/.local/share",
+      "cache": "/home/user/.cache"
+    },
+    {
+      "os": "macos",
+      "given": {},
+      "config": "/home/user/Library/Application Support",
+      "state": "/home/user/Library/Application Support",
+      "data": "/home/user/Library/Application Support",
+      "cache": "/home/user/Library/Caches"
+    },
+    {
+      "os": "macos",
+      "given": {
+        "XDG_CONFIG_HOME": "/x/config",
+        "XDG_STATE_HOME": "/x/state",
+        "XDG_DATA_HOME": "/x/data",
+        "XDG_CACHE_HOME": "/x/cache"
+      },
+      "config": "/x/config",
+      "state": "/x/state",
+      "data": "/x/data",
+      "cache": "/x/cache"
+    },
+    {
+      "os": "windows",
+      "given": {},
+      "config": "/home/user/AppData/Roaming",
+      "state": "/home/user/AppData/Local",
+      "data": "/home/user/AppData/Local",
+      "cache": "/home/user/AppData/Local"
+    },
+    {
+      "os": "windows",
+      "given": {
+        "APPDATA": "/w/roaming",
+        "LOCALAPPDATA": "/w/local"
+      },
+      "config": "/w/roaming",
+      "state": "/w/local",
+      "data": "/w/local",
+      "cache": "/w/local"
+    },
+    {
+      "os": "windows",
+      "given": {
+        "APPDATA": "relative"
+      },
+      "config": "/home/user/AppData/Roaming",
+      "state": "/home/user/AppData/Local",
+      "data": "/home/user/AppData/Local",
+      "cache": "/home/user/AppData/Local"
+    },
+    {
+      "os": "windows",
+      "given": {
+        "XDG_CONFIG_HOME": "/x/config",
+        "XDG_STATE_HOME": "/x/state",
+        "XDG_DATA_HOME": "/x/data",
+        "XDG_CACHE_HOME": "/x/cache",
+        "APPDATA": "/w/roaming"
+      },
+      "config": "/x/config",
+      "state": "/x/state",
+      "data": "/x/data",
+      "cache": "/x/cache"
+    }
+  ]
+}

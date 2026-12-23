@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from jarvis import config, contract, paths
 from jarvis.jsonutil import obj
-from jarvis.redact import MARK, redact
+from jarvis.redact import MARK, redact, redact_value, visible
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, MutableMapping, Sequence
@@ -43,7 +43,6 @@ _HEAVY = ("output", "input", "text", "call", "summary")  # what old steps lose f
 _NAME = re.compile(r"[\w][\w .-]*\Z")
 _HOST = re.compile(r"[a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*\Z")
 _RESULT = re.compile(r"Search result #[1-9][0-9]{0,3}\Z")
-_CONTROL = re.compile(contract.MASKS["control"])  # bidi overrides too
 # Each operation's class and the words shown for it.
 _LABELS: dict[str, tuple[str, str]] = {
     op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
@@ -206,13 +205,14 @@ def private_values() -> tuple[str, ...]:
 
 
 def mask(text: str) -> str:
-    """Return `text` with secrets and whatever names the service's own set-up masked.
+    """Return `text` without control characters, secrets and what names the service's own set-up.
 
-    Token-shaped secrets (`redact`), this machine's own paths, addresses and keys
+    The control characters go first: one that is not shown must not hide a secret that is. Then
+    token-shaped secrets (`redact`), this machine's own paths, addresses and keys
     (`private_values`), home folders (the account name in them), Jarvis's own sandbox mounts
     and internal network addresses. The workspace and the public internet stay as they are.
     """
-    text = redact(text)
+    text = redact(visible(text))
     for value in private_values():
         text = text.replace(value, _HIDDEN_PATH if value.startswith("/") else _HIDDEN_ADDRESS)
     text = _HOME.sub("/home/[user]", text)
@@ -221,8 +221,8 @@ def mask(text: str) -> str:
 
 
 def shown(text: str, limit: int) -> str:
-    """Return `text` masked, without control characters, and cut to `limit` with a note."""
-    clean = _CONTROL.sub("", mask(text).replace("\r\n", "\n").replace("\r", "\n"))
+    """Return `text` masked and cut to `limit` with a note."""
+    clean = mask(text.replace("\r\n", "\n").replace("\r", "\n"))
     if len(clean) <= limit:
         return clean
     rest = len(clean) - limit
@@ -234,7 +234,7 @@ def _bounded(raw: object, limit: int) -> str:
     if not isinstance(raw, str) or not raw:
         return ""
     # Masked again on the server's side: a worker that missed something cannot pass it on.
-    clean = _CONTROL.sub("", mask(raw))
+    clean = mask(raw)
     return clean if len(clean) <= limit + 64 else ""  # room for `shown`'s note
 
 
@@ -481,6 +481,8 @@ class OperationSteps:
         if op in {"create_document", "edit_document", "redact_docx", "redact_xlsx", "redact_pdf"}:
             args = None
         if args is not None:
+            # By the names of the arguments first: a password alone has no shape that shows it.
+            args = cast("dict[str, object]", redact_value(dict(args), mask))
             payload["call"] = shown(_call(args), MAX_CALL)
             payload["input"] = shown(_input(args), MAX_INPUT)
         if blocked:

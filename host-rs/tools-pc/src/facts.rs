@@ -1,6 +1,11 @@
-//! What Python and Rust must agree on about files, from `contracts/files.json`.
+//! What Python and Rust must agree on about files and commands, from `contracts/files.json`,
+//! `shell.json` and `coding.json`.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::LazyLock,
+};
 
 use jarvis_tools_web::facts::fill;
 use serde::Deserialize;
@@ -8,6 +13,16 @@ use serde::Deserialize;
 pub static FILES: LazyLock<Files> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/files.json"))
         .expect("contracts/files.json holds every fact")
+});
+
+pub static SHELL: LazyLock<Shell> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/shell.json"))
+        .expect("contracts/shell.json holds every fact")
+});
+
+pub static CODING: LazyLock<Coding> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../contracts/coding.json"))
+        .expect("contracts/coding.json holds every fact")
 });
 
 #[derive(Deserialize)]
@@ -92,4 +107,101 @@ pub fn say(about: &str, what: &str, with: &[(&str, &str)]) -> String {
 /// Why something about `path` is refused.
 pub fn refused(why: &str, path: &str) -> String {
     say("refused", why, &[("path", path)])
+}
+
+/// How the user's own shell commands are run.
+#[derive(Deserialize)]
+pub struct Shell {
+    pub programs: Programs,
+    /// Where a command finds its programs.
+    pub path: String,
+    /// What the journal calls a scope.
+    pub description: String,
+    /// Characters kept for what is said around the output.
+    pub headroom: usize,
+    said: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+pub struct Programs {
+    pub setpriv: String,
+    pub env: String,
+    pub sh: String,
+}
+
+/// One of the texts about a command.
+pub fn say_shell(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&SHELL.said[what], with)
+}
+
+/// The sandbox of a project's commands.
+#[derive(Deserialize)]
+pub struct Coding {
+    /// How `bwrap` closes it off.
+    pub sandbox: Vec<String>,
+    /// What of the system it shows.
+    pub system: Vec<Vec<String>>,
+    /// Its own empty home.
+    pub home: PathBuf,
+    pub environment: BTreeMap<String, String>,
+    /// Of the commits that a command makes.
+    pub email: String,
+    /// On one path, as in Linux itself.
+    pub most_links: usize,
+    pub git: Git,
+    pub fence: Fence,
+    pub background: Background,
+    said: HashMap<String, String>,
+}
+
+/// What in a git folder can make git run a program.
+#[derive(Deserialize)]
+pub struct Git {
+    pub files: Vec<String>,
+    pub folders: Vec<String>,
+}
+
+/// What keeps a command from this PC's own services. The system's Python puts it up, inside.
+#[derive(Deserialize)]
+pub struct Fence {
+    pub python: String,
+    /// The version of Landlock that it needs.
+    pub landlock: u32,
+    /// The TCP ports that a command may connect to.
+    pub ports: Vec<u16>,
+    /// How it ends when it could not be put up.
+    pub failed: i32,
+    pub script: Vec<String>,
+}
+
+/// Commands that go on in the background.
+#[derive(Deserialize)]
+pub struct Background {
+    /// Where one is told to listen.
+    pub host: String,
+    /// How long a new one may take to listen or end.
+    pub settle_s: f64,
+    /// How often it is looked at after that.
+    pub watch_s: f64,
+    /// How much of its output is kept, from the start.
+    pub kept_bytes: usize,
+    #[serde(flatten)]
+    said: HashMap<String, String>,
+}
+
+/// One of the texts about a command in the background.
+pub fn say_background(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&CODING.background.said[what], with)
+}
+
+/// One of the texts about a project's command.
+pub fn say_coding(what: &str, with: &[(&str, &str)]) -> String {
+    fill(&CODING.said[what], with)
+}
+
+/// A reason as a sentence of its own.
+pub fn said(why: &str) -> String {
+    let mut chars = why.chars();
+    let first = chars.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(chars).chain(['.']).collect()
 }

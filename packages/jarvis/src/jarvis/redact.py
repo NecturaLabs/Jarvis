@@ -1,48 +1,83 @@
-"""Mask token-shaped secrets in text that Jarvis keeps (the audit log and what is copied from it).
+"""Mask what looks like a secret in text that Jarvis keeps or shows (`contracts/masks.json`).
 
-What the model reads is never masked: the owner asked for that file or page. Only a fixed set of
-shapes with a low false-positive rate is matched: private-key blocks, GitHub, OpenAI-style `sk-`,
-Slack and AWS access keys, bearer tokens, JWTs and the password in a URL. A long token keeps its
-first 6 and last 4 characters so the log still says which one it was; a short one is masked whole.
-Each mask carries `[redacted]`, so the log shows that something was there.
+What the model reads is never masked: the owner asked for that file or page. Only shapes with a low
+false-positive rate are matched: private-key blocks, the login in a URL, what follows `password=`
+and the like, bearer tokens, and the keys of GitHub, OpenAI and the like, Slack and AWS, and JWTs.
+Each becomes `[redacted]`, so the text shows that something was there. `cli-rs/secrets` holds the
+same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers.
+
+No part of a secret stays. Which key it was is told by what stands around it: in the audit log, by
+the tool that ran and the file or page it read.
 """
 
+import contextlib
 import re
 import shlex
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from jarvis import contract
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 MARK = "[redacted]"
-_KEEP_FROM = 18  # a token this long or longer keeps its ends
 
-_KEY_BLOCK, _TOKEN, _BEARER, _URL_PASSWORD = (
-    re.compile(contract.MASKS["secrets"][name])
-    for name in ("key_block", "token", "bearer", "url_password")
+_SECRETS = contract.MASKS["secrets"]
+
+
+def _pattern(text: str) -> re.Pattern[str]:
+    """Compile a shared pattern: with its white space filled in, and the case of plain letters only.
+
+    Rust's patterns know no other case, so a dotless i is no `i` here either.
+    """
+    for space in ("space", "line_space"):
+        text = text.replace(f"{{{space}}}", contract.MASKS[space])
+    return re.compile(text, re.ASCII)
+
+
+(
+    _KEY_BLOCK,
+    _URL_LOGIN,
+    _BEARER,
+    _TOKEN,
+    _KEY_ID,
+    _JWT,
+    _TOKEN_OR_WORD,
+    _KEY_BEGINS,
+    _WORD_ENDS,
+    _NO_SECRET,
+    _FIELD,
+) = (
+    _pattern(_SECRETS[name])
+    for name in (
+        "key_block",
+        "url_login",
+        "bearer",
+        "token",
+        "key_id",
+        "jwt",
+        "token_or_word",
+        "key_begins",
+        "word_ends",
+        "no_secret",
+        "field",
+    )
 )
+_NAMED = _pattern(f"{_SECRETS['named']}(?P<value>{_SECRETS['value']})")
+_UNSEEN = re.compile(contract.MASKS["unseen"])
+_NAMED_CUT = _pattern(contract.MASKS["named_cut"])
+_RUN = re.compile(rf"[A-Za-z0-9]{{{_SECRETS['token_run']},}}")
+_LONG_RUN = _SECRETS["long_token_run"]
+_NEAR = 32  # characters looked at before a key for a colour or an escape
+_DIGIT = re.compile(r"[0-9]")
+_SMALL, _CAPITAL = re.compile(r"[a-z]"), re.compile(r"[A-Z]")
+_LETTER, _GLUED = re.compile(r"[A-Za-z]"), re.compile(r"[A-Za-z0-9_-]")
 
-
-# The white space before `sudo` stops at a line's end, which begins the search anew. With `\s*`
-# twice, blank lines cost the cube of their number.
-_SUDO = re.compile(r"(?:^|[|;&\n])[^\S\n]*(?:![^\S\n]*)?(?:[^\s|;&]*/)?sudo(?=\s|$)([^\n|;&]*)")
-_PASSWORD_OPTION = re.compile(r"\s(?:--stdin\b|-[a-zA-Z]*S)")
-_SHORT_VALUE = frozenset("aCDghpRrtTUu")
-_LONG_VALUE = frozenset(
-    {
-        "--auth-type",
-        "--chdir",
-        "--chroot",
-        "--close-from",
-        "--command-timeout",
-        "--group",
-        "--host",
-        "--other-user",
-        "--prompt",
-        "--role",
-        "--type",
-        "--user",
-    }
-)
+_INPUT = contract.MASKS["password_input"]
+_SUDO, _PASSWORD_OPTION = (_pattern(_INPUT[name]) for name in ("sudo", "option"))
+_SHORT_VALUE = frozenset(_INPUT["short_with_value"])
+_LONG_VALUE = frozenset(_INPUT["long_with_value"])
+_LONGEST_COMMAND = _INPUT["longest"]
 
 
 def _sudo_option(word: str) -> tuple[bool, bool]:
@@ -59,15 +94,28 @@ def _sudo_option(word: str) -> tuple[bool, bool]:
     return False, False
 
 
+def _words(args: str) -> list[str] | None:
+    """Return the words of a command, None when it ends inside quotes.
+
+    Only the start of a very long one is split, which would take `shlex` seconds: the options of
+    `sudo` come first. A quote that is open where it is cut is closed there.
+    """
+    ends = ("", "'", '"') if len(args) > _LONGEST_COMMAND else ("",)
+    for end in ends:
+        with contextlib.suppress(ValueError):
+            return shlex.split(args[:_LONGEST_COMMAND] + end)
+    return None
+
+
 def _sudo_stdin(args: str) -> bool:
     if any(char in args for char in "$`<>()\\"):
         # Shell expansion and redirections can change which words sudo receives.
         return bool(_PASSWORD_OPTION.search(args))
-    try:
-        words = iter(shlex.split(args))
-    except ValueError:
+    split = _words(args)
+    if split is None:
         # A fragment can end inside a quoted argument. Keep the conservative mask.
         return bool(_PASSWORD_OPTION.search(args))
+    words = iter(split)
     for word in words:
         if re.match(r"^[A-Za-z_][A-Za-z_0-9]*=", word):
             continue
@@ -87,33 +135,109 @@ def credential_input(text: str) -> bool:
     return any(_sudo_stdin(match[1]) for match in _SUDO.finditer(text))
 
 
-def _mask(token: str) -> str:
-    if len(token) < _KEEP_FROM:
-        return MARK
-    return f"{token[:6]}{MARK}{token[-4:]}"
+def _follows(found: re.Match[str], letters: re.Pattern[str]) -> bool:
+    """Whether a match goes on from one of `letters`, so that it can be a part of a word.
+
+    No word goes on after a terminal's colour or a line break written as an escape, whose last
+    letter is none of a word's.
+    """
+    text, start = found.string, found.start()
+    if not start or not letters.match(text, start - 1):
+        return False
+    return not _WORD_ENDS.search(text, max(0, start - _NEAR), start)
+
+
+def _is_word(found: re.Match[str]) -> bool:
+    """Whether a match is the end of an ordinary word, as in "risk-assessment", and no token.
+
+    One that follows `_`, `-` or a digit needs only a digit in it to count, so that
+    "en-sk-model-name" stays. One that follows a letter counts only with a run that no word has:
+    small letters, capitals and digits together, or a very long one of digits and one of the others.
+    """
+    if not _follows(found, _LETTER):
+        return not _DIGIT.search(found[0]) and _follows(found, _GLUED)
+    for run in _RUN.findall(found[0]):
+        letters = [_SMALL.search(run), _CAPITAL.search(run)]
+        if _DIGIT.search(run) and (all(letters) or (any(letters) and len(run) >= _LONG_RUN)):
+            return False
+    return True
+
+
+def _is_key_id(found: re.Match[str]) -> bool:
+    """Whether a match is a key's ID, and not a part of a word such as "southeastasia…".
+
+    No word has a digit in it. Without one, only capitals that do not go on from another count.
+    """
+    if _DIGIT.search(found[0]):
+        return True
+    return found[0][0] == "A" and not _follows(found, _CAPITAL)
 
 
 def redact(text: str) -> str:
-    """Return `text` with every token-shaped secret in it masked; other text is unchanged."""
+    """Return `text` with every secret in it masked that has the shape of one."""
     if not text:
         return text
     if credential_input(text):
         return MARK
-    text = _KEY_BLOCK.sub(f"{MARK} private key", text)
-    text = _TOKEN.sub(lambda m: _mask(m.group()), text)
-    text = _BEARER.sub(lambda m: m.group(1) + _mask(m.group(2)), text)
-    return _URL_PASSWORD.sub(lambda m: m.group(1) + MARK + m.group(3), text)
+    text = _KEY_BLOCK.sub(MARK, text)
+    text = _URL_LOGIN.sub(rf"\g<before>{MARK}\g<after>", text)
+    text = _BEARER.sub(rf"\g<before>{MARK}", text)
+    text = _TOKEN.sub(MARK, text)
+    text = _KEY_ID.sub(lambda m: MARK if _is_key_id(m) else m[0], text)
+    text = _JWT.sub(lambda m: MARK if m["signed"] else m[0], text)
+    text = _TOKEN_OR_WORD.sub(lambda m: m[0] if _is_word(m) else MARK, text)
+    return _NAMED.sub(
+        lambda m: m[0] if _NO_SECRET.match(m["value"]) else f"{m['before']}{MARK}", text
+    )
 
 
-def redact_value(value: object) -> object:
-    """Return `value` with `redact` applied to every string in it, inside lists and dicts too."""
+def visible(text: str) -> str:
+    """Return `text` without what a reader does not see: control and format characters.
+
+    A terminal's sequences go whole, such as a colour. Line breaks and tabs stay, and so do the
+    joiners within an emoji or a word. Taken out before `redact`, since one of them in the middle
+    of a key hides it from the patterns and not from the reader. Where one stood between a word and
+    a key, a space takes its place: the key would look like the end of that word.
+    """
+    parts = _UNSEEN.split(_NAMED_CUT.sub(r"\g<before>\g<after>", text))
+    if len(parts) == 1:
+        return parts[0]
+    clean = "".join(parts)
+    shown, start, at = [], 0, 0
+    for part in parts[:-1]:
+        at += len(part)
+        if at > start and _GLUED.match(clean, at - 1) and _KEY_BEGINS.match(clean, at):
+            shown += [clean[start:at], " "]
+            start = at
+    return "".join([*shown, clean[start:]])
+
+
+def is_secret_field(name: str) -> bool:
+    """Whether a field of this name holds a password or key: its value alone may not look so."""
+    return _FIELD.search(visible(name)) is not None
+
+
+def redact_value(value: object, mask: Callable[[str], str] = redact) -> object:
+    """Return `value` with `mask` over every string in it, inside lists and dicts too.
+
+    What a dict holds under the name of a secret is masked whatever it is, but for None and yes or
+    no. What is shown needs a `mask` that takes out what is not seen first (`visible`): with half of
+    a key masked, the other half no longer looks like one.
+    """
     if isinstance(value, str):
-        return redact(value)
+        return mask(value)
     if isinstance(value, dict):
         return {
-            redact(key) if isinstance(key, str) else key: redact_value(item)
+            mask(key) if isinstance(key, str) else key: (
+                MARK
+                if isinstance(key, str)
+                and not (item is None or isinstance(item, bool))
+                and is_secret_field(key)
+                else redact_value(item, mask)
+            )
             for key, item in cast("dict[object, object]", value).items()
         }
     if isinstance(value, list | tuple):
-        return [redact_value(item) for item in cast("list[object] | tuple[object, ...]", value)]
+        items = cast("list[object] | tuple[object, ...]", value)
+        return [redact_value(item, mask) for item in items]
     return value

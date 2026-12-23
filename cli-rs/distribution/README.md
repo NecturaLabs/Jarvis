@@ -137,9 +137,9 @@ the source tree contain placeholders and cannot install anything directly.
   and switches to the previous release. A rollback holds until a newer
   version and build pair arrives or another rollback switches back.
 - Close other sessions and run `jarvis-rs uninstall --yes` to remove the
-  managed binaries and PATH edit. This keeps the profile and sign-in.
-  Add `--purge-state` to remove shared conversations and the VAD cache.
-  Both clients see those deletions. Use `logout` separately to sign out.
+  managed binaries and PATH edit. It never deletes conversations, settings,
+  the sign-in or the VAD cache, and says where they are. `--purge-state` of
+  earlier releases is refused with exit 2. Use `logout` to sign out.
   Two empty lock files remain so simultaneous installers share one lock.
 
 The launcher pins a release with a shared file lock for the child's

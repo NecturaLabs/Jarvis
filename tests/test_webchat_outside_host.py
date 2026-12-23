@@ -125,4 +125,6 @@ def test_the_longest_host_is_checked_quickly_against_a_long_page() -> None:
     host = ".".join(["a"] * 122 + ["example"])[-253:]
     began = time.monotonic()
     assert not _refused(host, "Set it up.", "a." * 100_000)
+    assert not _refused(host, "Set it up.", "example" * 30_000)
+    assert _refused(host, "Set it up.", f"{host} " + "a." * 100_000)
     assert time.monotonic() - began < 5

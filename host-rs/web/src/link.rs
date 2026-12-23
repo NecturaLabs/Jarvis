@@ -45,7 +45,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 7;
+pub const PROTOCOL: u32 = 11;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -84,6 +84,7 @@ pub struct Accounts {
     pub consent: PathBuf,
     pub devices: PathBuf,
     pub usage: PathBuf,
+    pub artifacts: PathBuf,
     /// Is there while the site serves its owners alone.
     pub maintenance: PathBuf,
     /// The terms of use in force, by their date.
@@ -105,7 +106,7 @@ pub struct Accounts {
     pub certificates: PathBuf,
     /// What the providers are told is asking.
     pub user_agent: String,
-    /// The model server, when it is on this PC.
+    /// The model server. Without it the Python server asks it.
     pub model: Option<model::Told>,
 }
 
@@ -176,6 +177,9 @@ pub enum Question<'a> {
     ModelTurn {
         profile: &'a str,
         effort: Option<&'a str>,
+        /// The computer's look-ups are judged by these words of its user (ADR 0079).
+        computer: &'a str,
+        words: &'a str,
     },
     /// A place for a large download of an account, also asked with a socket.
     LargeDownload { profile: &'a str },

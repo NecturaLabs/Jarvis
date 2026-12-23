@@ -61,6 +61,7 @@ from jarvis.memory import Turn, saved_turn, tokens
 from jarvis.model import (
     TODAY,
     Delta,
+    ModelCancelledError,
     ModelContextError,
     ModelError,
     ModelMissingError,
@@ -173,7 +174,10 @@ class ScriptedModel:
         max_tokens: int | None = None,
         load_s: float = 0.0,
         thinking: Thinking | None = None,
+        cancelled: Callable[[], bool] = lambda: False,
     ) -> dict[str, Any]:
+        if cancelled():  # only the Rust engine calls one off
+            raise ModelCancelledError
         self.loads.append(load_s)
         self.thinking.append(thinking)
         self.max_tokens.append(max_tokens)
@@ -367,7 +371,7 @@ def test_a_token_in_a_result_is_masked_in_the_audit_but_not_for_the_model() -> N
 
     assert token in json.dumps(model.seen[1])
     (logged,) = [e for e in audit.events if e["event"] == "tool_result"]
-    assert "ghp_a1" in str(logged["text"])
+    assert str(logged["text"]).endswith("x token = [redacted]")
     assert "a1B2c3D4" not in json.dumps(audit.events)
 
 
@@ -6360,7 +6364,9 @@ class _ToolsSeen(ScriptedModel):
         max_tokens: int | None = None,
         load_s: float = 0.0,
         thinking: Thinking | None = None,
+        cancelled: Callable[[], bool] = lambda: False,
     ) -> dict[str, Any]:
+        del cancelled
         self.calls.append((json.loads(json.dumps(messages)), list(tools), max_tokens))
         if max_tokens == 1:  # the prime
             self.entered.set()

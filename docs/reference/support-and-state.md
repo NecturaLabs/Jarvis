@@ -32,7 +32,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `redact.py`
 
-**Owns.** `redact` and `redact_value`: mask token-shaped secrets (private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's password) in what the audit log keeps; a long token keeps its first 6 and last 4 characters, each mask says `[redacted]`.
+**Owns.** `redact` and `redact_value`: mask what looks like a secret in what Jarvis keeps and shows, each as `[redacted]`: private-key blocks, GitHub, `sk-`, Slack and AWS keys, bearer tokens, JWTs, a URL's login, what follows `password=` and the like, and a field with such a name. No part of a key stays: the audit log tells which one it was by the tool that ran and what it read. The patterns are in `contracts/masks.json`; `cli-rs/secrets` holds the same rule for the Rust programs, and `contracts/cases/masks.json` holds both to the same answers. The audit log is shared the same way: `audit.py` and `cli-rs/local/src/auditlog.rs`, by `contracts/audit.json` and its cases.
 
 **Must not.** Mask what the model reads.
 
@@ -141,7 +141,7 @@ Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` 
 song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` and
 `journalctl --user` (`cli/units.py` and `cli/lifecycle.py`), `xdg-open` (the login link, unless
 `--no-browser`), `wl-paste` (the chat's Ctrl+V, `chat/clipboard.py`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
-`systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`). A program the owner asks
+`systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`; with `[tools] commands = "rust"` `jarvis-tools` starts them). A program the owner asks
 to open (`open_app`, `pc/apps.py`) is started by Hyprland, not by Jarvis: Jarvis sends the command
 through Hyprland's socket.
 
@@ -333,7 +333,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
 - the Rust program `jarvis-tools`, which can make the web tools' requests, run the Spotify operations, download and
-  watch videos, read and write files, and list windows and programs: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
+  watch videos, read and write files, run shell commands, and list windows and programs: `host-rs/tools-web/`, `host-rs/tools-spotify/`,
   `host-rs/tools-media/`, `host-rs/tools-pc/`, `host-rs/tools-desktop/`, `host-rs/system/` and `host-rs/tools/` with
   `toolprogram.py`; which build of it may run, `hostprogram.py` and `host-rs/program/`; and which download becomes one,
   `programbuilds.py`;

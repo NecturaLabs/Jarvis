@@ -14,6 +14,7 @@ from jarvis.audit import AuditLog
 from jarvis_host import (
     cli,
     control,
+    enginelink,
     hostprogram,
     installed,
     modes,
@@ -330,6 +331,7 @@ def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
     target = paths.config_file()
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(old, encoding="utf-8")
+    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
     monkeypatch.setattr(sys, "argv", ["jarvis", phase])
     monkeypatch.chdir(tmp_path)  # a checkout without Rust programs
 
@@ -1108,10 +1110,40 @@ def test_the_health_check_fails_without_the_programs(
     monkeypatch.setattr(update, "finish_host_programs", finish)
     monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
     monkeypatch.setattr(cli_doctor, "_write_service_files", nothing)
+    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
     monkeypatch.setattr(sys, "argv", ["-c", "health"])
     monkeypatch.chdir(tmp_path)
     assert cli.finish_update() == int(not there)
     assert asked == [(tmp_path, True)]
+
+
+@pytest.mark.parametrize(
+    ("said", "code"),
+    [(f"protocol {enginelink.PROTOCOL}", 0), ("protocol 0", 1), ("", 1), (None, 1)],
+)
+def test_an_update_goes_back_when_the_engine_the_settings_name_is_for_another_version(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    said: str | None,
+    code: int,
+) -> None:
+    """The update brings no program for a path of the user's own, and nothing answers without."""
+    engine = tmp_path / enginelink.NAME
+    if said is not None:
+        words = f"{enginelink.NAME} 0.1.0 {said}"
+        engine.write_text(f"#!/bin/sh\necho '{words}'\n", encoding="utf-8")
+        engine.chmod(0o755)
+    config.save(config.Config(agent=config.AgentConfig(engine_program=str(engine))))
+    monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
+    monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
+    monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)
+    monkeypatch.setattr(sys, "argv", ["-c", "health"])
+    monkeypatch.chdir(tmp_path)
+
+    assert cli.finish_update() == code
+
+    assert ("so Jarvis answers none of them" in "".join(capsys.readouterr())) is bool(code)
 
 
 def test_the_updated_jarvis_checks_its_own_programs(

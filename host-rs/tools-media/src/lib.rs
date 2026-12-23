@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-use jarvis_system::scope::{Runner, Stop};
+use jarvis_system::scope::Runner;
 use jarvis_tools_web::wire::{Later, Wire};
 use serde::Serialize;
 use tokio::sync::{OwnedRwLockReadGuard, RwLock, Semaphore};
@@ -116,14 +116,5 @@ impl Media {
         let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let since = since.map_or(0, |since| since.as_millis());
         format!("jarvis-{what}-{}-{since}-{number}", std::process::id())
-    }
-}
-
-/// Stops what a call started when the call is given up.
-struct Leash(Stop);
-
-impl Drop for Leash {
-    fn drop(&mut self) {
-        self.0.set();
     }
 }

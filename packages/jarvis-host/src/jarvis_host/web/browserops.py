@@ -33,6 +33,7 @@ from jarvis_host.web.browser import (
     Element,
     UncertainActionError,
 )
+from jarvis_host.web.found import on_one_of, one_site
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -174,6 +175,7 @@ class BrowserOps:
         preview: Callable[[str], tuple[Browser, str]] | None = None,
         act_preview_only: bool = False,
         check_page: Callable[[View, str], None] | None = None,
+        why_not: Callable[[str], str] = lambda _address: "",
     ) -> None:
         """Drive `browser`; `admit` returns the address to open, or raises OperationError.
 
@@ -183,11 +185,14 @@ class BrowserOps:
         and first address, raising OperationError for a path that may not be served. With
         `act_preview_only`, `browser_act` is offered only alongside `browser_preview` and refuses
         public web pages (read-only on the public web, interactive on local workspace builds).
+        `why_not` says why an address no call named may not be reached (`Found.why_not`).
         """
         super().__init__()
         self._web = self._browser = browser
         self._admit = admit
         self._check_page = check_page
+        self._why_not = why_not
+        self._allowed = set[str]()  # the sites a call named or that were asked about
         self._room = page_chars
         self._shown = shown
         self._start_preview = preview
@@ -203,6 +208,7 @@ class BrowserOps:
         """Close the browser and any preview: a forgotten conversation leaves no page open."""
         self._end_preview()
         self._web.close()
+        self._allowed.clear()
 
     def _end_preview(self) -> None:
         """Close the open preview, if any, and drive the web session again."""
@@ -237,6 +243,7 @@ class BrowserOps:
 
     def _page(self, view: View, part: int = 1, requested: str = "") -> Result:
         """Word what a page shows: its address, a part of its text and the elements it offers."""
+        self._shows(view.url)
         if self._check_page and self._preview is None:
             self._check_page(view, requested or view.url)
         head = f"Page {view.title} ({view.host}): {view.url}" if view.title else f"Page {view.url}"
@@ -278,6 +285,34 @@ class BrowserOps:
         address = self._browser.link(self._native(link))
         return self._admit(address) if public else address
 
+    def _ask(self, address: str) -> None:
+        """Ask before the page at an address is reached or shown.
+
+        Raises:
+            OperationRefusedError: it may not be. The browser is closed, so nothing of it is read.
+        """
+        if why := self._why_not(address):
+            self.reset()
+            raise OperationRefusedError(why, category="blocked")
+        self._allowed.add(one_site(address))
+
+    def _shows(self, address: str) -> None:
+        """Ask about what the browser has open now, if it is on a site nobody was asked about.
+
+        A page can move on by itself at any time, so whatever is shown comes by here with the
+        address it has then. A preview reaches only its own server.
+        """
+        if self._preview is None and not on_one_of(address, self._allowed):
+            self._ask(address)
+
+    def _reached(self, address: str, *, link: bool) -> View:
+        """Open an address, asked about before it is reached where no call named it."""
+        if not link:
+            self._allowed.add(one_site(address))  # the call named it
+        elif _origin(address) != self._preview_origin:
+            self._ask(address)
+        return self._browser.open(address)
+
     def open(self, args: dict[str, Any]) -> Result:
         """Open an address or follow a link the page shows; with only `part`, read on.
 
@@ -309,8 +344,7 @@ class BrowserOps:
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
             address = self._link_address(link) if link else url
-            view = self._browser.open(address)
-            return self._page(view, part, address)
+            return self._page(self._reached(address, link=bool(link)), part, address)
         except BrowserError as exc:
             raise OperationError(f"the page could not be opened: {exc}") from exc
 
@@ -360,6 +394,8 @@ class BrowserOps:
     def screenshot(self, args: dict[str, Any]) -> Result:
         """Show the owner one screen of the open page in the chat.
 
+        It is refused when the page moved on to a site that may not be shown (`_shows`).
+
         Raises:
             OperationError: no page is open, or the picture could not be taken, read or kept.
         """
@@ -375,8 +411,14 @@ class BrowserOps:
             self._check_page(view, view.url)
         part = int(args.get("part", 1))
         try:
-            data = self._browser.screenshot(part)
-            picture = prepare(data, view.title or view.host, max_side=SHOWN_SIDE)
+            shot = self._browser.screenshot(part)
+        except BrowserError as exc:
+            raise OperationError(f"the picture could not be taken: {exc}") from exc
+        for address in shot.urls:
+            self._shows(address)
+        data, host = shot.data, urlsplit(shot.urls[-1]).hostname or ""
+        try:
+            picture = prepare(data, shot.title or host, max_side=SHOWN_SIDE)
             path = (
                 self._shown.keep(picture)
                 if not (self._act_preview_only and self._preview is not None)
@@ -385,8 +427,6 @@ class BrowserOps:
             # The model checks what it built. Its name is Jarvis's own: a page's title is the
             # page's words, and the picture's name reaches the model outside any data wrapper.
             look = prepare(data, f"screen {part}")
-        except BrowserError as exc:
-            raise OperationError(f"the picture could not be taken: {exc}") from exc
         except PictureError as exc:
             raise OperationError(f"the picture could not be shown: {exc}") from exc
         except OSError as exc:
@@ -395,10 +435,10 @@ class BrowserOps:
         if path is None:
             return Result(f"Private preview capture {part}.", Origin.WEB, look=look)
         return Result(
-            f"Screen {part} of {view.host}.",
+            f"Screen {part} of {host}.",
             Origin.WEB,
             picture=str(path),
-            caption=f"{view.title or view.host} · {view.host}",
+            caption=f"{shot.title or host} · {host}",
             look=look,
             note="That picture is now shown to the owner in the chat.",
         )

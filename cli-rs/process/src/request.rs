@@ -138,6 +138,7 @@ fn prepare(
         // In a request of the user's, only their words name what it acts on.
         words.outside.append(&mut words.granted);
     }
+    let heard_parts = start.parts.iter().any(|part| part.origin == "pc_audio");
     let private = |part: &Part| {
         matches!(
             part.origin.as_str(),
@@ -182,6 +183,7 @@ fn prepare(
     if let Some((name, needs)) = rt.unusable() {
         bail!("Tool {name:?} is offered but needs {needs}");
     }
+    rt.heard_parts = heard_parts;
     rt.context = window;
     rt.vision = vision;
     rt.selected = model;

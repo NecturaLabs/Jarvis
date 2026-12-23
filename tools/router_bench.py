@@ -56,10 +56,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from unittest import mock
 
-from first_audio import percentile
+from first_audio import ENGINES_TOO_MANY, percentile
 
 from jarvis import config, efforts, paths, replyguard
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
+from jarvis.agent.constants import LOST, LOST_AFTER, NO_ENGINE
 from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
@@ -105,7 +106,6 @@ P90 = 0.9
 MIN_CHOICES = 2  # an `any_of` lists at least two calls
 EXIT_REFUSED = 2
 EXIT_ERRORS = 3
-ENGINES_TOO_MANY = "That needed more steps than one request may take"  # `agent/steps.rs`
 WARM_UP = "How many days are there in a leap year?"  # sent first, so the server holds the prompt
 LEFT_OUT = ("switch_model",)  # off in every variant: a mode switch needs the mode machinery
 # Omarchy's guides as this benchmark offers them, the same on every machine.
@@ -661,6 +661,8 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
     names = {str(event["event"]) for event in events}
     if "model_error" in names:
         return "the model did not answer"
+    if "engine_lost" in names or any(said in reply for said in (LOST, LOST_AFTER, NO_ENGINE)):
+        return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"
     if reply == TOO_MANY_STEPS or reply.startswith(ENGINES_TOO_MANY):

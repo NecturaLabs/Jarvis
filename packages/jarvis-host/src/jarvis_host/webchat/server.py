@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, urlsplit
 
 from jarvis import __version__, contract, logfiles
-from jarvis.config import ConfigError, TestersConfig
+from jarvis.config import ConfigError, TestersConfig, ToolsConfig
 from jarvis_host.spotify.auth import SpotifyAuthError
 from jarvis_host.webchat import (
     accounts,
@@ -36,6 +36,7 @@ from jarvis_host.webchat import (
     webprefs,
     workspace_api,
 )
+from jarvis_host.webchat.artifact_document import is_framed
 from jarvis_host.webchat.artifact_store import VIEWER_AGE, VIEWER_COOKIE, ArtifactStore
 from jarvis_host.webchat.auth import (
     FLOW_AGE,
@@ -141,6 +142,7 @@ class Site:
     testers: TestersConfig = field(default_factory=TestersConfig)
     research: ResearchGateway = field(default_factory=ResearchGateway)
     services: ServiceMonitor = field(default_factory=ServiceMonitor)
+    tools: ToolsConfig = field(default_factory=ToolsConfig.without_program)
 
     @property
     def auth_store(self) -> AuthStore | None:
@@ -191,6 +193,8 @@ class Server(BoundedServer):
         """Bind the site's local port with a bounded number of connections."""
         self.site = site
         site.chat.queue_refusal = lambda p, k, o: run_control.queue_refusal(self.site, p, k, o)
+        if (accounts := site.auth_store) is not None:
+            site.chat.still_owner = accounts.is_owner
         site.chat.hosting = site_relay.SiteRelay(lambda: self.site)
         self.alt_svc: str | None = None
         super().__init__(("127.0.0.1", port), Handler, MAX_CONNECTIONS, bind=bind)
@@ -305,6 +309,7 @@ class Handler(HttpHandler):
         }
         | accounts.READS
         | artifact_api.OWNER_READS
+        | {artifact_api.PREVIEW}
         | site_api.OWNER_READS
     )
 
@@ -475,9 +480,14 @@ class Handler(HttpHandler):
                 )
             ),
             "/api/reply-image": lambda: self._reply_image(history, query),
-            "/api/memories": lambda: self._answer(list_reply(history.file.parent, query)),
+            "/api/memories": lambda: self._answer(
+                list_reply(history.file.parent, query, self._site.tools)
+            ),
             "/api/access": lambda: self._json(
                 *admin.read_access(self._site.auth_store, user, self._providers())
+            ),
+            artifact_api.PREVIEW: lambda: self._send_public_artifact(
+                artifact_api.preview(self._site, account, query, framed=is_framed(self.headers))
             ),
             "/api/wake": lambda: self._json(self._wake_info()),
             "/api/vad/model": self._vad_model,
@@ -489,9 +499,7 @@ class Handler(HttpHandler):
                 artifact_api.OWNER_READS,
                 lambda: self._workspace(artifact_api.owner_read(self._site, account, path, query)),
             )
-        )
-        simple.update(
-            dict.fromkeys(
+            | dict.fromkeys(
                 site_api.OWNER_READS,
                 lambda: self._workspace(site_api.owner_read(self._site, account, path)),
             )
@@ -843,8 +851,12 @@ class Handler(HttpHandler):
             self._site,
             path,
             query,
-            web_user=self._identity(),
-            viewer_cookie=self._cookie(VIEWER_COOKIE),
+            artifact_api.Visit(
+                web_user=self._identity(),
+                viewer_cookie=self._cookie(VIEWER_COOKIE),
+                origin=self._origin(),
+                framed=is_framed(self.headers),
+            ),
         )
         if reply is None:
             return False
@@ -889,7 +901,9 @@ class Handler(HttpHandler):
     def _gateway_socket(self, query: str) -> None:
         self.close_connection = True
         site = self._site
-        model = gateway.Gateway(site.computers(), site.usage_store(), site.chat, site.testers)
+        model = gateway.Gateway(
+            site.computers(), site.usage_store(), site.chat, site.testers, research=site.research
+        )
         if refused := gateway_socket.serve(
             self.connection, self.headers, query, model, self.standing
         ):
@@ -1063,7 +1077,7 @@ class Handler(HttpHandler):
             ),
             "/api/memories/forget": lambda: (
                 self._note_activity(user, "Updated memory"),
-                self._answer(forget_reply(self._history(profile).file.parent, body)),
+                self._answer(forget_reply(self._history(profile).file.parent, body, site.tools)),
             )[1],
             "/api/notes/forget": lambda: (
                 self._note_activity(user, "Updated memory"),

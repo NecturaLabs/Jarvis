@@ -4,7 +4,8 @@
 makes a coding command serious, and git's own configuration is read-only in the sandbox; amended 2026-12-01
 (below): what a transcript search finds counts as outside and private; amended 2026-12-02 (below): only text
 from off the PC makes a coding command serious; amended 2026-12-02 (below): Jarvis's own command is serious; amended by [ADR 0041](0041-nothing-asks-before-an-action.md) (2026-12-02): nothing asks before an action; amended 2026-12-03 (below): a serious call made over other audio, with PC audio not listened to, is refused;
-amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio without an echo check
+amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio without an echo check;
+amended 2026-12-22 (below): more ways to start Jarvis's own command, and code behind joined options
 **Date:** 2026-11-29
 **Amends:** [ADR 0002](0002-typed-operation-policy.md), [ADR 0016](0016-headless-browser.md),
 [ADR 0031](0031-pc-audio-authority.md)
@@ -325,3 +326,35 @@ The places a serious call is refused (heard in PC audio, just after PC audio, sc
 microphone request made while another program plays audio, or that cannot be told, when PC audio is not
 listened to, so no echo check ran (#114; [ADR 0041](0041-nothing-asks-before-an-action.md), amendment of
 the same date). It is refused with the reason `serious, other audio unchecked`, as a statement, never a question.
+
+## Amendment (2026-12-22): more ways to start Jarvis's own command, and code behind joined options
+
+`jarvisctl` becomes a shell script that starts a Rust program, so a shell can run it as well. Jarvis's own command is now
+also read as the script of a shell (`sh .venv/bin/jarvisctl forget`, `bash -x …`) or of `.` and `source`, as Python's
+module (`python -m jarvis_host.cli forget`, `uv run -m …`) or that module's own files, and as the program behind it
+(`jarvis-ctl command <folder> forget`). Only the script itself counts: `bash run.sh jarvisctl forget` hands a word to
+`run.sh`. A module after `-m` counts only while Python still reads its own options.
+
+Code handed to an interpreter was missed in two places, in every command so far. `python -c '…' -m uv run ls` was read as
+the harmless `uv run ls`, though Python runs the code and never the module. And an option joined to others hid the code:
+`python -Pc '…'`, `perl -we '…'`, `ruby -ne '…'`. Both are serious now. The price is that `perl -ne 'print' notes.md` is
+serious too, as `perl -e` was.
+
+Options are now read as each interpreter reads its own. `contracts/serious.json` holds them per interpreter (`options`):
+those that hand it code, those whose value may be the next word, those whose value is only ever the rest of the word, and
+those that say what runs in place of a script. One list for all had made `python -Ic '…'`, `perl -We '…'` and `ruby -W0e
+'…'` look harmless, and `php -derror_reporting=0 x.php` and `python -I a.py` serious. The lists are from the interpreters'
+own help, tried one by one, except those of PHP and Deno, which are from their documentation.
+
+A shell's options are read the same way: each `o` or `O` among joined letters takes a word of its own, so the script of
+`bash -euo pipefail .venv/bin/jarvisctl forget` is found, and the command of `-c` is the first word that is no option, so
+`bash -ceuo pipefail 'sudo reboot'` is judged by its command. The word right after a `-c` is still judged too, wherever it
+stands, and so is that after fish's `-C`, `--command` and `--init-command`. Letters after a `+` count as those after a
+`-`: bash runs the command of `+c`, and reads its input for `+s`.
+
+`node`, `bun` and `deno` also run what an address names, and one that starts with `data:` is the code itself (`node
+--import='data:text/javascript,…'`, `bun 'data:…'`). Such an address counts wherever it stands. Jarvis's own file
+(`jarvis_host/cli/__main__.py`, or its folder) is its command also where a package runner starts it (`uv run`).
+
+Not covered: `find … -exec sh {} …`, where only `find` knows which file the shell runs, and a build tool that runs a
+program from its source, such as `cargo run -p jarvis-ctl -- command …`.

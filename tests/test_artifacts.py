@@ -1,6 +1,7 @@
 """Jarvis workspace artifact operations: create, update, list, delete and safety checks."""
 
-from typing import TYPE_CHECKING
+import json
+from pathlib import Path
 
 import pytest
 
@@ -15,8 +16,7 @@ from jarvis.artifacts import (
 from jarvis.operations import ArgumentError, OperationError, validate_args
 from jarvis.policy import Verdict, decide
 
-if TYPE_CHECKING:
-    from pathlib import Path
+CASES = json.loads((Path(__file__).parent.parent / "contracts/cases/artifacts.json").read_text())
 
 
 def test_slugify_and_extension_helpers() -> None:
@@ -31,17 +31,21 @@ def test_slugify_and_extension_helpers() -> None:
     assert artifact_kind("artifacts/code/script.py") == "code"
 
 
-def test_validate_artifact_path_rejects_traversal_and_unknown_category() -> None:
-    assert validate_artifact_path("artifacts/plans/launch.md") == ("plans", "launch.md")
-    for bad in (
-        "../escape.md",
-        "artifacts/unknown/file.md",
-        "artifacts/plans/../escape.md",
-        "artifacts/plans/.hidden.md",
-        "notes/file.md",
-    ):
+@pytest.mark.parametrize(("title", "slug"), CASES["slugs"])
+def test_a_title_becomes_the_same_name_as_in_the_client(title: str, slug: str) -> None:
+    assert slugify(title) == slug
+
+
+def test_kinds_and_paths_are_the_same_as_in_the_client() -> None:
+    for kind, language, extension in CASES["extensions"]:
+        assert artifact_extension(kind, language) == f".{extension}", (kind, language)
+    for path, kind in CASES["kinds"]:
+        assert artifact_kind(path) == kind, path
+    for path in CASES["paths"]:
+        assert validate_artifact_path(path) == tuple(path.split("/")[1:])
+    for path in CASES["no_paths"]:
         with pytest.raises(ValueError, match="artifact"):
-            validate_artifact_path(bad)
+            validate_artifact_path(path)
 
 
 def test_artifact_crud_lifecycle_and_sorting(tmp_path: Path) -> None:
