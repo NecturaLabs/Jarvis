@@ -118,7 +118,7 @@ def _came_from(origin: str, *, target: bool, web: bool = False, path: bool = Fal
 
 
 # A request that ended while its call was decided, as the agent says it anywhere else.
-_STOPPED: Final = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+_STOPPED: Final = Result(contract.REPLIES["calls"]["stopped"], ok=False, category="cancelled")
 
 
 class Caller(Protocol):

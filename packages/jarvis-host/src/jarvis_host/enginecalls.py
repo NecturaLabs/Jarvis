@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis.agent.claims import asked_args, call_outcome
 from jarvis.agent.constants import (
     AFTER_ACTION_CALL_S,
+    CALLS,
     CANT_SEE,
     MAX_LOOK_UPS_KEPT,
     MIN_CALL_S,
@@ -37,14 +38,12 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
     from jarvis_host.enginerequest import ToolCall
 
-SHOWN: Final = "(In this order: {names}.)"  # the pictures, which the engine shows without names
+SHOWN: Final = CALLS["shown"]  # the pictures, which the engine shows without names
 ANY: Final = 1_000_000  # look-ups of a request without a limit on them
 _NOT_LOOK_UPS = frozenset({THINK_HARDER, SWITCH_MODEL, "stay_quiet"})
-_STOPPED: Final = Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")
+_STOPPED: Final = Result(CALLS["stopped"], ok=False, category="cancelled")
 _NO_MORE_CALLS: Final = Result(TEXTS["request"]["no_more_calls"], ok=False)
-_NO_TIME: Final = Result(
-    "Not run: this request ran out of time. Report unfinished work.", ok=False, category="timeout"
-)
+_NO_TIME: Final = Result(CALLS["no_time"], ok=False, category="timeout")
 
 
 class EngineCalls(EngineGiven):
@@ -181,7 +180,7 @@ class EngineCalls(EngineGiven):
         """Return the result of a call that ran, or of one that was refused."""
         ready, outcome = asked.outcome or (None, None)
         if outcome is None:  # its thread died, which `CallGate` never lets happen
-            ready, outcome = None, Result("The outcome is not known.", ok=False, uncertain=True)
+            ready, outcome = None, Result(CALLS["unknown"], ok=False, uncertain=True)
         if isinstance(ready, ApprovedCall):
             return self._finished(ready, outcome, hooks, seconds=asked.seconds)
         return outcome.result if isinstance(outcome, Failed) else outcome
@@ -250,11 +249,7 @@ class EngineCalls(EngineGiven):
         """Move Jarvis to the mode the call asked for: the request is answered again there."""
         refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
-            return Result(
-                f"The switch was not made: {refused} Go on with the request in {self._mode} mode, "
-                "and tell the owner the switch was not made and why.",
-                ok=False,
-            )
+            return Result(CALLS["not_switched"].format(why=refused, mode=self._mode), ok=False)
         self._switched = True
         turn.switch = result.mode
         return result

@@ -8,7 +8,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from jarvis.agent.constants import MAX_SECONDS, NO_ACTION
+from jarvis.agent.constants import CALLS, MAX_SECONDS, NO_ACTION
 from jarvis.agent.content import without_pictures
 from jarvis.contract import TEXTS
 from jarvis.jsonutil import obj, objs
@@ -284,19 +284,8 @@ class TurnState:
 
 
 REPEATED = Result(TEXTS["request"]["repeated"], ok=False)
-REMEMBERED = Result(
-    "Not run: this exact call was made in an earlier request of this conversation, and its result "
-    "is above. Answer from it. Only if a fresh result is needed (the owner asked to check again), "
-    "make the call again.",
-    ok=False,
-)
-
-
-FOUND_ABOVE = Result(
-    "Not run: what this looks for is already in this conversation's results above. Answer from "
-    "them. Only if the owner meant an earlier conversation, make the call again.",
-    ok=False,
-)
+REMEMBERED = Result(CALLS["made_earlier"], ok=False)
+FOUND_ABOVE = Result(CALLS["found_above"], ok=False)
 
 _FROM_OTHER_TALKS = f'<data origin="{Origin.TRANSCRIPT.value}"'
 
