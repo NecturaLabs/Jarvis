@@ -248,7 +248,10 @@ async fn main() -> anyhow::Result<()> {
             biased;
             Some(said) = said.recv() => match said {
                 Said::Stop => engaged.stop(),
-                Said::Kept => engaged.kept(),
+                Said::Kept => {
+                    engaged.saved();
+                    engaged.kept();
+                }
                 Said::Watched(answer) => engaged.watched(answer),
             },
             told = engaged.next() => match told {

@@ -7,7 +7,7 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io,
     os::fd::OwnedFd,
     path::PathBuf,
@@ -18,6 +18,8 @@ use std::{
 
 use anyhow::Context as _;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
+use jarvis_contracts::TEXTS;
+use jarvis_program::log::{Event, Level};
 use jarvis_tools_web::wire::{Later, Wire};
 use serde::Deserialize;
 use serde_json::{Map, Value, json, value::RawValue};
@@ -27,7 +29,10 @@ use tokio::{
     time::timeout,
 };
 
-use super::{inbox::Inbox, line::Stop};
+use super::{
+    inbox::Inbox,
+    line::{Stop, Ticket},
+};
 use crate::{
     engine::{
         chat::Exchange,
@@ -44,6 +49,8 @@ use crate::{
 };
 
 type Object = Map<String, Value>;
+
+const UNCONFIRMED: &str = TEXTS.at("site_receipt").at("unconfirmed").words();
 
 /// How many events may wait for the worker.
 const EVENTS: usize = 8;
@@ -221,6 +228,17 @@ fn parts(command: Vec<String>) -> Vec<OsString> {
 }
 
 impl Asked {
+    /// Whether it is the request of this place in the line, with the folders of its account: whose it is
+    /// decides what the engine may do.
+    pub fn is_for(&self, ticket: &Ticket) -> bool {
+        let profile = self.profile.file_name().and_then(OsStr::to_str);
+        profile.is_some_and(|profile| {
+            let mut folders = self.workspace.components();
+            folders.any(|folder| folder.as_os_str() == profile)
+                && ticket.is_of(profile, &self.request)
+        })
+    }
+
     fn read(self, videos: Arc<dyn Videos>) -> anyhow::Result<TurnAsked> {
         let history = self.history.into_iter().map(|said| Exchange {
             request: said.request,
@@ -356,7 +374,19 @@ pub struct Proposal {
     pub has_words_left: bool,
     /// Some task of its list is not done.
     pub has_tasks_left: bool,
-    pub stop: Stop,
+    /// Whether someone stopped the request, or nobody follows it any more.
+    pub is_stopped: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// What became of the change of a site.
+#[derive(Debug, Default, PartialEq)]
+pub struct Receipt {
+    /// What the reply says of it.
+    pub text: String,
+    /// The site that is online now, for the card of the reply.
+    pub site: Option<Value>,
+    /// It was made, or nobody knows.
+    pub may_be_made: bool,
 }
 
 /// The sites a request begins with.
@@ -370,8 +400,8 @@ pub struct Begun {
 pub trait Sites: Send + Sync {
     /// Those of an account, for a request that begins or goes on.
     fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Begun>;
-    /// What the reply says of a change, and the site for its card.
-    fn end(&self, proposal: &Proposal) -> anyhow::Result<(String, Option<Value>)>;
+    /// Makes the change that a request proposed.
+    fn end(&self, proposal: &Proposal) -> anyhow::Result<Receipt>;
 }
 
 /// Whether an account is the owner's now.
@@ -450,7 +480,7 @@ impl Engines {
         let (stops, stopped) = watch::channel(stop.is_set());
         let sites = self.sites.get().and_then(Weak::upgrade);
         let owners = self.owners.clone();
-        let listed = todos.clone();
+        let (listed, left) = (todos.clone(), stopped.clone());
         inbox.read();
         let works = async move {
             let began = {
@@ -487,15 +517,18 @@ impl Engines {
                 change,
                 has_words_left: !inbox.waiting().is_empty(),
                 has_tasks_left: has_open(&listed.lock().unwrap_or_else(PoisonError::into_inner)),
-                stop,
+                is_stopped: Box::new(move || {
+                    stop.is_set() || *left.borrow() || left.has_changed().is_err()
+                }),
             };
             let made = spawn_blocking(move || sites.end(&proposal)).await;
-            let Ok(Ok((words, site))) = made else {
-                return failed("workspace");
-            };
-            adds(&mut said, &words);
+            // The reply is done, and what the request read and did counts whatever came of the change.
+            let made = made.map_err(Into::into).and_then(|made| made);
+            let receipt = made.unwrap_or_else(|error| unconfirmed(&error));
+            adds(&mut said, &receipt.text);
             said["site_change"] = Value::Null;
-            said["site"] = site.into();
+            said["site"] = receipt.site.into();
+            said["is_changed"] = receipt.may_be_made.into();
             said
         };
         Ok(Engaged {
@@ -507,9 +540,25 @@ impl Engines {
             end: None,
             is_over: false,
             kept: None,
+            is_saved: false,
             answers: None,
             inbox,
         })
+    }
+}
+
+/// What is said of a change when nobody can tell how it ended.
+fn unconfirmed(error: &anyhow::Error) -> Receipt {
+    let kind = error.downcast_ref::<rusqlite::Error>();
+    let code = kind.and_then(rusqlite::Error::sqlite_error_code);
+    let line = "Nobody knows whether the change of a site was made";
+    Event::new(Level::Error, "web.site.unconfirmed", line)
+        .error(format_args!("{code:?}"))
+        .write();
+    Receipt {
+        text: UNCONFIRMED.to_owned(),
+        site: None,
+        may_be_made: true,
     }
 }
 
@@ -572,6 +621,8 @@ pub struct Engaged<'a> {
     is_over: bool,
     /// Who waits for a checkpoint to be kept, and for an answer about a video.
     kept: Option<oneshot::Sender<()>>,
+    /// That checkpoint is on disk.
+    is_saved: bool,
     answers: Option<oneshot::Sender<Object>>,
     inbox: &'a Inbox,
 }
@@ -581,9 +632,19 @@ impl Engaged<'_> {
         self.stops.send_replace(true);
     }
 
-    /// The last checkpoint is on disk.
-    pub fn kept(&mut self) {
+    /// The worker had a checkpoint kept.
+    pub fn saved(&mut self) {
+        self.is_saved = self.kept.is_some();
+    }
+
+    /// The worker is done with the last checkpoint, and the engine goes on. False when that is not on
+    /// disk: an action would begin that a restart knows nothing of.
+    pub fn kept(&mut self) -> bool {
+        if !std::mem::take(&mut self.is_saved) {
+            return false;
+        }
         let _ = self.kept.take().map(|waits| waits.send(()));
+        true
     }
 
     pub fn watched(&mut self, answer: Object) {
@@ -629,7 +690,7 @@ impl Engaged<'_> {
             }
             TurnEvent::ModelWait(ahead) => ("model_wait", ahead.into()),
             TurnEvent::Checkpoint(state, waits) => {
-                self.kept = Some(waits);
+                (self.kept, self.is_saved) = (Some(waits), false);
                 ("checkpoint", state.into())
             }
             TurnEvent::Spent(spent) => {

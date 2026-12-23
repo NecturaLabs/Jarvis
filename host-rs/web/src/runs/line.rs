@@ -467,6 +467,18 @@ impl Seat {
 }
 
 impl Ticket {
+    /// Whether this is the place of that request. One of an older version had no name.
+    pub fn is_of(&self, profile: &str, request: &str) -> bool {
+        let is_it = |asked: &Asked| {
+            asked.profile == profile && (asked.request.is_empty() || asked.request == request)
+        };
+        let state = self.line.lock();
+        state
+            .seats
+            .get(&self.id)
+            .is_some_and(|seat| is_it(&seat.asked))
+    }
+
     fn change<T>(&self, change: impl FnOnce(&mut Seat) -> T) -> Option<T> {
         self.line
             .change(|state| state.seats.get_mut(&self.id).map(change))
