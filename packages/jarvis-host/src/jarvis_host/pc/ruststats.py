@@ -18,7 +18,7 @@ from pydantic import BaseModel, ValidationError
 from jarvis.operations import OperationError, Result
 from jarvis.policy import Origin
 from jarvis_host.pc.rustprocesses import SESSION, WITHIN_S, RustProcesses
-from jarvis_host.pc.stats import ABOUT, StatsOps
+from jarvis_host.pc.stats import StatsOps
 from jarvis_host.sysinfo import Sampler
 
 if TYPE_CHECKING:
@@ -44,8 +44,7 @@ class _Report(BaseModel):
 class RustStats(StatsOps):
     """`pc_stats`, whose figures and words are the program's. Only it reads the drives' health."""
 
-    covers: ClassVar[str] = "disks, disk health"
-    about: ClassVar[tuple[str, ...]] = (*ABOUT, DISK_HEALTH)
+    disk_health: ClassVar[bool] = True
 
     def __init__(self, processes: RustProcesses, sampler: Sampler, **given: Any) -> None:  # ruff: ignore[any-type] - as `StatsOps` takes them
         """Ask the program behind `processes`; the rest is as for `StatsOps`."""

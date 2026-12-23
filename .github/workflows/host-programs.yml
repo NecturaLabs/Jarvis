@@ -23,6 +23,9 @@ on:
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/acp*.py"
+      - "packages/jarvis-host/src/jarvis_host/activity.py"
+      - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
@@ -156,6 +159,9 @@ on:
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
+      - "packages/jarvis-host/src/jarvis_host/acp*.py"
+      - "packages/jarvis-host/src/jarvis_host/activity.py"
+      - "packages/jarvis-host/src/jarvis_host/t3push.py"
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
@@ -541,6 +547,15 @@ jobs:
           uv run --no-sync pytest -q -p rust_calc_plugin tests/test_calc.py
           uv run --no-sync pytest -q tests/test_rustcalc.py
 
+      - name: The protocol for coding apps, in Rust and beside Python
+        env:
+          JARVIS_ACP_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/served
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_acp_plugin -m "not local" tests/test_acp.py
+          uv run --no-sync pytest -q tests/test_acp_program.py
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: host-x86_64-unknown-linux-gnu
@@ -598,6 +613,8 @@ jobs:
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
+          uv run --no-sync pytest -q tests/test_webchat_turn_tools.py tests/test_webchat_turn_losses.py >turns.txt 2>&1 &
+          turns=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
@@ -606,6 +623,7 @@ jobs:
           PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
             tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }
-          tail -n 1 coding.txt
+          wait "$turns" || { cat turns.txt; exit 1; }
+          tail -qn 1 coding.txt turns.txt
           uv run --no-sync python tools/engine_tests.py
           EOF

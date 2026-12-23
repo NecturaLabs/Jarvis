@@ -12,6 +12,7 @@
   "operations": {
     "pc_windows": {
       "description": "List the open windows by number: program, title, workspace, whether it shows. Other windows tools take these numbers.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {"workspace": {"type": "string", "enum": ["{*workspaces}", "background"]}},
@@ -22,6 +23,7 @@
     },
     "pc_window": {
       "description": "Change a window, by `program` or a `window` pc_windows listed in this request, as the owner asks. `action`: focus shows it and gives it the keyboard; move sends it to `workspace` (a number, or background); fullscreen_on makes it fill the screen and fullscreen_off puts it back; float_on lets it be moved freely and float_off tiles it again. A fullscreen window can only be focused, taken out of fullscreen, or moved.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -49,6 +51,7 @@
     },
     "pc_window_close": {
       "description": "Close a window, by `program` or a `window` pc_windows listed in this request, as its close button does.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -65,6 +68,7 @@
     },
     "pc_screenshot": {
       "description": "Take a screenshot: the screen, a workspace (even off screen), a window pc_windows listed, or the focused one. It is saved and copied to the clipboard.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -92,6 +96,7 @@
     },
     "pc_watch": {
       "description": "Watch a listed window, workspace or the screen, and say aloud when something shows (a condition, which needs the picture reader) or when a window freezes (frozen=true; leave the condition out for a freeze alone). Or watch a process (of=process, with a PID find_processes listed) and say when it exits, stops or gets stuck.",
+      "offered": {"channel": "voice", "when": ["watching"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -162,12 +167,14 @@
     },
     "pc_watches": {
       "description": "List the running watches.",
+      "offered": {"channel": "voice", "when": ["watching"]},
       "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
       "summary": "list the watches",
       "side_effect": false
     },
     "pc_watch_stop": {
       "description": "Stop a watch by its number, or all of them.",
+      "offered": {"channel": "voice", "when": ["watching"]},
       "parameters": {
         "type": "object",
         "properties": {"watch": {"type": "integer", "minimum": 1}},

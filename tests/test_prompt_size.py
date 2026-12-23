@@ -92,8 +92,7 @@ def test_the_chat_offers_tools_the_voice_cannot_use_and_the_reverse(
     chat = {g.name for g in found["chat"].groups}
 
     assert "browser" in chat - voice
-    screen = {c: next(g for g in found[c].groups if g.name == "screen") for c in found}
-    assert screen["voice"].tools > screen["chat"].tools  # only the voice has the screen watches
+    assert "screen" in voice - chat  # Jarvis Web has no screen to look at
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

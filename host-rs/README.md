@@ -121,6 +121,7 @@ everything on Spotify
 | `tools-about/src/files.rs`, `hide.rs` | Jarvis's own settings files, a fixed list by name, and what is left out of them |
 | `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
 | `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
+| `tools-guides/src/shelf.rs` | Which guides may be asked for by name, for the list of tools |
 | `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
 | `tools-guides/src/prompt.rs`, `read.rs`, `parts.rs` | The list in the prompt, a guide as the model reads it, and long texts in parts |
 | `tools-processes/src/lib.rs` | `call`, one call about running programs, the PC or a watch, and its answer |
@@ -138,7 +139,7 @@ everything on Spotify
 | `tools-memory/src/details.rs` | `set_owner_details`: changes `[owner]` in the settings file |
 | `tools-memory/src/request.rs` | Whose request may use them, and whose files it may see |
 | `tools-memory/src/sessions.rs`, `sessions/words.rs` | `search_transcripts`: whose sessions, the places with the words, one session's exchanges; its words and limits |
-| `tools-memory/src/sessions/kept.rs`, `line.rs`, `matching.rs` | The transcripts' files, also compressed ones; a line and a word as Python reads and finds them |
+| `tools-memory/src/sessions/kept.rs`, `matching.rs` | The transcripts' files, also compressed ones; a word as Python finds it |
 | `tools-media/src/lib.rs` | `Media::download` and `Media::watch`, and what they ask of Python |
 | `tools-media/src/ytdlp.rs`, `sandbox.rs` | yt-dlp's command, its sandbox and why it failed |
 | `tools-media/src/bridge.rs` | `jarvis-tools bridge`: what runs in that sandbox and leads to the proxy |
@@ -182,6 +183,24 @@ than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
 `cargo test -p jarvis-system -- --ignored`, and `tests/test_media_program.py` with `-m local` and `JARVIS_TOOLS_RELAYED` set as below.
+
+## `acp`
+
+The protocol of `jarvisctl acp` ([ADR 0023](../docs/adr/0023-acp-front-end.md#amendment-2026-12-23-the-protocol-in-rust)):
+what an app such as T3 Code asks, and what it is told. Who answers a prompt is behind the traits in `lib.rs`. No
+program uses it yet but `jarvis-ctl`, which asks it for the providers of T3 Code that run Jarvis.
+
+| File | Holds |
+|---|---|
+| `acp/src/lib.rs` | What the protocol needs of others: agents, announcements, and a way into T3 Code |
+| `acp/src/server.rs` | One connection: its requests, its sessions with their modes, and the announcements |
+| `acp/src/prompt.rs` | A prompt from its first line to its answer: one at a time, `/clear`, stops, and what is kept |
+| `acp/src/reply.rs`, `steps.rs` | What is shown of a reply, and of the work beside it |
+| `acp/src/session.rs`, `store.rs` | One session, and the folder that keeps them, which Python shares |
+| `acp/src/blocks.rs` | A prompt's words and pictures, or why it is refused |
+| `acp/src/wire.rs`, `stdio.rs` | Lines of JSON with their limit, on standard input and output that nothing else can use |
+| `acp/src/feed.rs`, `t3.rs` | The announcements of the running voice service, and T3 Code's own command with the tag that proves a message |
+| `acp/examples/served.rs` | The server for `tests/rust_acp_plugin.py`, which plays everybody behind it. Never installed. |
 
 ## `ctl`: `jarvisctl`
 
@@ -281,8 +300,25 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/steps.rs`, `ways.rs`, `runner.rs` | The steps of an update, one program each, and how a program is run and ended |
 | `services/src/signals.rs` | Which signals stay ignored, as after `nohup` |
 | `services/src/statefile.rs` | A private file with a version |
-| `services/src/python.rs` | Numbers and errors as Python writes them |
+| `services/src/python.rs` | Errors and lines as Python writes them |
 | `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
+
+## `operations`: what Jarvis can do
+
+A library that reads `contracts/operations/` as Python does ([how a file is written](../contracts/README.md#operations)).
+It runs no tool. A caller hands it the settings and what is there on the computer, and gets the tools of a front end
+in the order in which the model has them. The cases in `contracts/cases/operations.json` hold both languages to the same
+answers.
+
+| File | Holds |
+|---|---|
+| `operations/src/offer.rs` | `Ask`, who asks and with what is there, and `offered`, the tools of it |
+| `operations/src/contract.rs` | The files, who has a tool, and the order |
+| `operations/src/reading.rs`, `given.rs` | A definition with its places filled in, and what fills them |
+| `operations/src/operation.rs`, `check.rs` | One tool as the model gets it, and the check of a call's arguments |
+| `operations/src/groups.rs` | The groups that `use_tools` opens |
+| `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
+| `operations/examples/told.rs` | Says what the library makes of a case, for a comparison with Python |
 
 ## `engine`: `jarvis-engine`
 
