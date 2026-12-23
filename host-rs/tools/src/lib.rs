@@ -22,6 +22,8 @@ use std::{
     time::Instant,
 };
 
+mod memory;
+
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
 use jarvis_program::log::{Event, Level, Outcome};
@@ -473,6 +475,14 @@ impl Program {
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         match &*call.name {
+            memory::NAME => {
+                let Ok(asked) = memory::Asked::deserialize(call.args) else {
+                    return Value::Null;
+                };
+                // An empty one: it failed inside, and whether it changed something is not known.
+                let done = tokio::task::spawn_blocking(move || memory::call(&asked)).await;
+                return done.unwrap_or_else(|_| json!({}));
+            }
             "filter_question" => {
                 let Ok(asked) = Judged::deserialize(call.args) else {
                     return Value::Null;

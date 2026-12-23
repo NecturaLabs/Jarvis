@@ -175,7 +175,24 @@
     {"file": "schema_version = 5\n", "refused": "schema_version 5 was written by a newer Jarvis (this one reads up to 4); update Jarvis or restore the backup kept beside the file"},
     {"file": "schema_version = 0\n", "refused": "schema_version 0 is not a version number"},
     {"file": "schema_version = true\n", "refused": "schema_version True is not a version number"},
-    {"file": "schema_version = \"4\"\n", "refused": "schema_version '4' is not a version number"}
+    {"file": "schema_version = \"4\"\n", "refused": "schema_version '4' is not a version number"},
+    {"file": "[client]\na = {b = [\n1,\n], c = {}} # {\nd = [\n{e = 1},\n]\n", "is": {}},
+    {"file": "[client]\na = \"\\\\x41 \\\\e \\u001b\"\nb = '\\x41 \\e'\nc = 07:32:59.5\nd = 0001-01-01\n", "is": {}}
+  ],
+  "newer_toml": [
+    "\ufeff[client]\n",
+    "[client]\na = {b = 1,\nc = 2}\n",
+    "[client]\na = {\nb = 1}\n",
+    "[client]\na = {b = 1, }\n",
+    "[client]\na = [{b = [\n1], # why\n}]\n",
+    "[client]\na = \"\\e\"\n",
+    "[client]\na = \"\\\\\\x41\"\n",
+    "[client]\na = \"\"\"\n\\x41\"\"\"\n",
+    "[client]\n\"\\x41\" = 1\n",
+    "[client]\na = 07:32\n",
+    "[client]\na = [1979-05-27T07:32Z]\n",
+    "[client]\na = 07:32:60\n",
+    "[client]\na = {b = 0000-01-01}\n"
   ],
   "write": [
     {"file": "", "set": [["audio", "speech_speed", 1.5]], "becomes": "schema_version = 4\n\n[audio]\nspeech_speed = 1.5\n"},

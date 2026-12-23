@@ -12,8 +12,8 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `spotify` every Spotify
     operation, `media` downloading and watching videos, `pc` the user's files, `desktop` the open
-    windows and installed programs, and `commands` shell commands. Empty `program`: the one built in
-    the checkout's `host-rs/`.
+    windows and installed programs, `memory` long-term memory, and `commands` shell commands. Empty
+    `program`: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -23,6 +23,7 @@ class ToolsConfig(BaseModel):
     media: Literal["python", "rust"] = "rust"
     pc: Literal["python", "rust"] = "python"
     desktop: Literal["python", "rust"] = "python"
+    memory: Literal["python", "rust"] = "python"
     commands: Literal["python", "rust"] = "python"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
@@ -35,5 +36,6 @@ class ToolsConfig(BaseModel):
             media="python",
             pc="python",
             desktop="python",
+            memory="python",
             commands="python",
         )

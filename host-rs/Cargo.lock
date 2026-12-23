@@ -788,6 +788,8 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jarvis-contracts",
+ "jarvis-local",
+ "jarvis-memory",
  "jarvis-program",
  "jarvis-services",
  "jarvis-settings",
@@ -876,6 +878,22 @@ name = "jarvis-log"
 version = "0.1.0"
 
 [[package]]
+name = "jarvis-memory"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-secrets",
+ "jiff",
+ "regex",
+ "rusqlite",
+ "rustix",
+ "serde_json",
+ "sha2",
+ "unicase",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "jarvis-program"
 version = "0.1.0"
 dependencies = [
@@ -932,6 +950,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml_edit",
+ "toml_parser",
  "unicode-normalization",
  "unicode-properties",
 ]
@@ -943,8 +962,11 @@ dependencies = [
  "caseless",
  "command-fds",
  "getrandom 0.4.4",
+ "jarvis-contracts",
  "rustix",
  "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
  "unicode-normalization",
 ]
@@ -955,6 +977,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "jarvis-filter",
+ "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-system",

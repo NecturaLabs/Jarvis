@@ -18,7 +18,8 @@ use jarvis_services::{Place, systemd::Systemd, trouble};
 use jarvis_settings::{folders::Folders, words::strip};
 use rustix::{
     fs::{
-        AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, flock, openat, statat, unlinkat,
+        AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, fcntl_getfl, flock, fstat,
+        makedev, openat, statat, unlinkat,
     },
     io::Errno,
 };
@@ -108,17 +109,15 @@ fn lock(path: &Path) -> Result<Option<File>, Errno> {
 fn asked(state: &Path) -> io::Result<ExitCode> {
     let mut out = io::stdout();
     let found = present(state);
-    if found.is_empty() {
+    let is_shown = is_shown();
+    if is_shown && found.is_empty() {
         writeln!(out, "{}", said("nothing", &[]))?;
         return Ok(ExitCode::SUCCESS);
     }
-    writeln!(out, "{}", said("deletes", &[]))?;
-    for (what, _) in &found {
-        writeln!(out, "{}", said("one", &[("what", what)]))?;
+    if !is_shown || ask(&mut out, &found).is_err() {
+        eprintln!("{}", said("not_shown", &[]));
+        return Ok(ExitCode::from(2));
     }
-    writeln!(out, "{}", said("leaves", &[]))?;
-    write!(out, "{}", said("ask", &[("phrase", &KEPT.phrase)]))?;
-    out.flush()?;
     let mut typed = Vec::new();
     io::stdin().lock().read_until(b'\n', &mut typed)?;
     let typed = String::from_utf8_lossy(&typed).to_lowercase();
@@ -136,6 +135,27 @@ fn asked(state: &Path) -> io::Result<ExitCode> {
     };
     eprintln!("{why}");
     Ok(ExitCode::from(2))
+}
+
+/// Says what goes and what stays, and asks for the phrase.
+fn ask(out: &mut impl io::Write, found: &[(&str, Vec<PathBuf>)]) -> io::Result<()> {
+    writeln!(out, "{}", said("deletes", &[]))?;
+    for (what, _) in found {
+        writeln!(out, "{}", said("one", &[("what", what)]))?;
+    }
+    writeln!(out, "{}", said("leaves", &[]))?;
+    write!(out, "{}", said("ask", &[("phrase", &KEPT.phrase)]))?;
+    out.flush()
+}
+
+/// Whether what this says goes anywhere. In place of an output that was closed before the start, Rust
+/// opens the null device, for reading too; a shell that sends an output there opens it to write.
+fn is_shown() -> bool {
+    let out = io::stdout();
+    let is_null = fstat(&out).is_ok_and(|out| out.st_rdev == makedev(1, 3));
+    // Rust's output counts as written when it is open for reading only.
+    fcntl_getfl(&out)
+        .is_ok_and(|how| how.contains(OFlags::WRONLY) || (how.contains(OFlags::RDWR) && !is_null))
 }
 
 /// Deletes all there is and says so, while no request can begin.
@@ -166,7 +186,11 @@ fn forget(state: &Path, _free: &File) -> ExitCode {
 
 /// How a line of a check begins, as `cliout.py` writes it.
 fn mark(word: &str, colour: &str) -> String {
-    match is_coloured() {
+    marked(word, colour, is_coloured())
+}
+
+pub fn marked(word: &str, colour: &str, coloured: bool) -> String {
+    match coloured {
         true => format!("\x1b[{colour}m{word:<4}\x1b[0m"),
         false => format!("{word:<4}"),
     }

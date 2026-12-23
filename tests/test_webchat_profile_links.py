@@ -24,7 +24,15 @@ import httpx
 import pytest
 
 from jarvis.audit import AuditLog
-from jarvis.config import AudioConfig, Config, ModelConfig, PersonaConfig, PrivacyConfig, save
+from jarvis.config import (
+    AudioConfig,
+    Config,
+    ModelConfig,
+    PersonaConfig,
+    PrivacyConfig,
+    ToolsConfig,
+    save,
+)
 from jarvis.longterm.store import MemoryStore, StoreError
 from jarvis.model import StrataModel
 from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
@@ -210,15 +218,17 @@ def test_another_program_waits_for_the_same_chats(place: Place) -> None:
 
 @pytest.mark.parametrize("part", [*STATE, "state/jarvis/memory.sqlite"])
 def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, part: str) -> None:
-    listed = memories.list_reply(place.theirs, "").data["memories"]
+    listed = memories.list_reply(place.theirs, "", ToolsConfig()).data["memories"]
     assert isinstance(listed, list)
     item = {"id": listed[0]["id"], "stamp": listed[0]["stamp"]}
     place.before = _seen(place.theirs)
     place.link(part)
 
-    assert memories.list_reply(place.mine, "").status == 500
-    assert memories.forget_reply(place.mine, {"memories": [item]}).status == 500
-    found = _refused(lambda: memories.recalled(place.mine, "What colour is the green boat?"))
+    assert memories.list_reply(place.mine, "", ToolsConfig()).status == 500
+    assert memories.forget_reply(place.mine, {"memories": [item]}, ToolsConfig()).status == 500
+    found = _refused(
+        lambda: memories.recalled(place.mine, "What colour is the green boat?", ToolsConfig())
+    )
     assert "theirs" not in str(found)
     place.untouched()
 
@@ -226,17 +236,19 @@ def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, 
 @pytest.mark.parametrize("part", [*STATE, "state/jarvis/notes.json"])
 def test_instructions_behind_a_link_are_not_listed_or_forgotten(place: Place, part: str) -> None:
     place.link(part)
-    assert "theirs" not in str(memories.list_reply(place.mine, "").data)
+    assert "theirs" not in str(memories.list_reply(place.mine, "", ToolsConfig()).data)
     memories.forget_notes_reply(place.mine, {"notes": [{"number": 1, "text": "Call me theirs"}]})
     place.untouched()
 
 
 def test_what_was_forgotten_is_not_noted_through_a_link(place: Place) -> None:
     place.link("state/jarvis/audit.jsonl", "web-preferences.json")
-    listed = memories.list_reply(place.mine, "").data["memories"]
+    listed = memories.list_reply(place.mine, "", ToolsConfig()).data["memories"]
     assert isinstance(listed, list)
     item = {"id": listed[0]["id"], "stamp": listed[0]["stamp"]}
-    assert memories.forget_reply(place.mine, {"memories": [item]}).data["forgotten"] == [1]
+    assert memories.forget_reply(place.mine, {"memories": [item]}, ToolsConfig()).data[
+        "forgotten"
+    ] == [1]
     place.untouched()
 
 
@@ -527,7 +539,7 @@ def test_a_profile_without_links_works_as_before(
     change(root, {"personality": "Short."})
     assert preferences(root)["personality"] == "Short."
     assert engine.settings_of(root).persona.personality == "Short."
-    listed = memories.list_reply(root, "").data
+    listed = memories.list_reply(root, "", ToolsConfig()).data
     assert "The boat of mine is green" in str(listed)
     assert "Call me mine" in str(listed)
     assert "mine" in engine.earlier(root, "")
@@ -547,7 +559,7 @@ def test_a_profile_that_is_new_gets_its_folders(tmp_path: Path) -> None:
     assert Chats(root / "chat.sqlite3").recent() == []
     assert (root / "chat.sqlite3").stat().st_mode & 0o077 == 0
     assert preferences(root)["name"] == "Jarvis"
-    assert memories.list_reply(root, "").data["count"] == 0
+    assert memories.list_reply(root, "", ToolsConfig()).data["count"] == 0
     change(root, {"personality": "Short."})
     assert preferences(root)["personality"] == "Short."
 
