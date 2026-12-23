@@ -31,8 +31,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web and the terminal client refuse their users two uses of the web: sexual content involving minors, and planning
   violence or terrorism. The served model judges each search, address, download and site that a command contacts with
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
-  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt people counts also when it is told without a violent word. Your own requests are not judged. `jarvisctl webchat filter` lists both and
-  switches the one about violence off or on; the one about minors is always on.
+  allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt
+  people counts also when it is told without a violent word. Your own requests are not judged.
+  `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
@@ -1493,6 +1494,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.
 - An answer that holds a rare line separator (U+2028, U+2029 or U+0085) arrives whole.
