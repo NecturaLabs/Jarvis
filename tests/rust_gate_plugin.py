@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 
-from jarvis import gatewire
 from jarvis.callgate import CallGate
+from jarvis.operations import OperationStoppedError
 from jarvis_host.rustgate import RustGate
 
 if TYPE_CHECKING:
@@ -37,11 +37,13 @@ def _rust_decides() -> Iterator[None]:
     made = CallGate.__init__
 
     def decides(asked: dict[str, Any], stopped: Callable[[], bool]) -> object:
-        said = program(asked, stopped)
         ASKED.append(asked["tool"]["name"])
-        if gatewire.ruled(said) is None:
-            pytest.fail(f"no decision about {ASKED[-1]}")
-        return said
+        try:
+            return program(asked, stopped)
+        except OperationStoppedError:
+            raise
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - Jarvis would refuse the call
+            pytest.fail(f"no decision about {ASKED[-1]}: {exc!r}")
 
     def init(gate: CallGate, *args: Any, **named: Any) -> None:  # ruff: ignore[any-type] - passed on
         made(gate, *args, **named)
