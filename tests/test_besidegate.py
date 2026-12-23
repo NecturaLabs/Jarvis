@@ -18,7 +18,6 @@ from test_gate_cases import CALLS, operation, told_request
 from jarvis import contract, gatewire
 from jarvis.audit import AuditLog
 from jarvis.callgate import ApprovedCall, CallGate
-from jarvis.config import Config
 from jarvis.config_tools import ToolsConfig
 from jarvis.operations import OperationRefusedError, Registry, Result, handling
 from jarvis.ratelimit import ActionRate
@@ -274,7 +273,7 @@ def test_the_setting_turns_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
     assert besidegate.beside(ToolsConfig(gate="compare")) is beside
     registry = Registry([_opened()], beside=beside)
     assert registry.without(["x"]).with_replaced([], web_root="/w").beside is beside
-    assert Config().tools.gate == ToolsConfig(gate="compare").without_program().gate == "python"
+    assert ToolsConfig(gate="compare").without_program().gate == "python"
 
 
 def test_the_sandbox_of_a_web_chat_follows_the_setting(

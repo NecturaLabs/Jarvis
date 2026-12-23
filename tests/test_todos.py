@@ -7,7 +7,7 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import Config
+from jarvis.config import Config, ToolsConfig
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
 from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, progress
 from jarvis_host.app import (
@@ -165,7 +165,7 @@ def test_only_a_front_end_that_shows_the_list_is_offered_it() -> None:
 
 
 def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compacting() -> None:
-    config = Config()
+    config = Config(tools=ToolsConfig(gate="python"))  # Rust's refuses without its program
     todos = TodoList()
     registry = channel_registry(config, [], channel_limits(config, "chat"), "chat", todos=todos)
     audit = AuditLog(None)

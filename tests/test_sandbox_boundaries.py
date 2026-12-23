@@ -15,7 +15,7 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis import config, paths, profiles
 from jarvis.agent import Hooks
-from jarvis.config import AgentConfig, Config
+from jarvis.config import AgentConfig, Config, ToolsConfig
 from jarvis.secretfile import ensure_api_key
 from jarvis_host import announce, control
 from jarvis_host.app import build, files_boundary, strata_key_file
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
+GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - `main` selects the profile, and it must not outlive the test
@@ -354,7 +355,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
     live_file = paths.live_config_dir() / "config.toml"
     live_file.write_text('[persona]\nname = "LiveSecretName"\n', encoding="utf-8")
     paths.config_file().symlink_to(live_file)  # made after the process started
-    jarvis = build(Config(agent=PYTHON), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)
@@ -367,7 +368,7 @@ def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
 def test_the_sandbox_reads_its_own_config_with_read_jarvis_file(sandbox: None) -> None:
     del sandbox
     paths.config_file().write_text('[persona]\nname = "BoxName"\n', encoding="utf-8")
-    jarvis = build(Config(agent=PYTHON), via="acp")
+    jarvis = build(Config(agent=PYTHON, tools=GATE), via="acp")
     model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(jarvis.agent, "_model", model)
