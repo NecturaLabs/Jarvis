@@ -45,8 +45,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
-- `jarvis-tools` can also keep, find and forget long-term memories, in the same file and with the same answers
-  (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it too. Before its first
+- `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
+  with the same answers (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it
+  too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -54,9 +55,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
-  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. The
-  Python server answers the rest, and everything without the program or with
-  `server = "python"` under `[webchat]`.
+  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
+  holds the client's voice connections, too, while the speech models stay in Python. It signs accounts in at Spotify
+  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. The Python server
+  answers the rest, and everything without the program or with `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -269,6 +271,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do
   links to a commit and the addresses of a preview. The audit log keeps
   an address with a secret, and a key typed into a form, only as a length and a SHA-256.
+- The terminal client holds the pages it reads to the same rule, also in an editor, with `jarvis -p` and for the people in a call.
+  It decides on your computer, and a resumed or compacted chat still knows the addresses it was given.
 - Jarvis is told to enter your personal details, sign-ins and payment data into a page only when the conversation calls for it,
   such as signing in to a site you build together. It leaves other forms alone, and writes no personal details into an
   address itself.
@@ -1372,8 +1376,28 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
+- When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
+- A scheduled request runs once, even when it is given out twice or the clock is set back meanwhile. When Jarvis cannot
+  tell whether a reminder or a request was done, it says so once, also after a crash or a power cut.
+- A reminder that waits for your dictation or meeting to end is no longer lost when Jarvis restarts meanwhile, nor is one
+  that comes at the same time as others when Jarvis is stopped or paused. Of a scheduled request that a pause cuts off,
+  Jarvis says after the pause that it may not have been done.
+- A reminder that is more than six hours late is said once to be perhaps missed. When the saved reminders were damaged,
+  Jarvis says once that they are lost, and keeps a copy of the file.
+- Reminders come again as soon as you have made their file private, as Jarvis asks. A restart was needed.
+- Repeating reminders and requests come again at once after the PC's clock was ahead and is set right. A clock that is
+  wrong for a moment brings none back and loses none.
+- When the PC was off or asleep for several times of a repeating reminder or request, the latest of them counts.
 - The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
   compiled ones. On a busy disk that took more than half a minute.
+- A computer that is signed out while Jarvis still listens, opens its speech models or speaks for it gets nothing of
+  that any more: no words, no wake word and no sound. A speech model that hangs no longer holds the terminal client's
+  connection and the account's place without end: each answer has a limit, and the work stops when the client leaves.
+  A recording that nobody waits for any more is not transcribed, so others get their words sooner.
+- An account can have one spoken reply on its way to the terminal client at a time. It is sent in pieces, within two
+  minutes, so replies that nobody reads no longer fill the server's memory.
+- A Spotify sign-in from Jarvis Web or the terminal client is saved only while its account may use Jarvis, is not
+  paused and did not disconnect Spotify meanwhile.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
@@ -1394,6 +1418,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
+  long as it ran.
 - `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
   does for `[agent] engine_program`.
 - With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice

@@ -1,6 +1,6 @@
 # ADR: Keep reminders and scheduled requests in Jarvis's own jobs file, said by the voice service
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23: what a service left is told of by the next
 **Date:** 2026-11-23
 
 ## Context and problem statement
@@ -82,7 +82,8 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   not answer, or time ran out before any action succeeded). "started" is written before the job runs, so
   a run Jarvis never finished stays "started", shown as not known, and is never retried: the job was
   already moved on or removed when it was taken. A result is kept while its job is listed and for a day
-  after, at most 100; cancelling a job drops its result. `schedule_list` reads them, so the owner can ask
+  after, at most 100; cancelling a job drops its result. That a job came due is kept until it is run or cancelled,
+  as only that lets it run; the list tells of it for a day. `schedule_list` reads them, so the owner can ask
   whether a job happened.
 
 ### Consequences
@@ -95,3 +96,42 @@ Accepted on 2026-11-23: one jobs file, typed fields, and a scheduled request run
   with its result), and in the audit log with the `schedule_add` call that set it ([privacy](../privacy.md)).
 - A reminder is said even at the lock screen and over other audio, like an alarm. A scheduled request then
   asks its questions aloud like any other.
+
+## Amendment (2026-12-23): what a service left is told of by the next
+
+A job whose time came is done once, or Jarvis says that it may not have been.
+
+- **Held when the service ended.** The next service takes up what the last one had taken and not begun. The late rules
+  apply to it as to any other. A stop or a pause begins no other job: what has not begun waits for the next service,
+  or for the end of the pause.
+- **Begun and never ended.** Jarvis says once, after the restart, that the reminder may have been missed or that the
+  request may not have been done. It is not done again: nobody knows how far it came. A job that the end of the
+  service cuts off is told of in the same way, and a request that a pause cuts off as soon as the pause is over. Until
+  that is said, a repeating job is not given again. Before, only `schedule_list` told of it.
+- **The jobs file cannot say.** A held job is not done then, as it may have been cancelled. Jarvis says that it may
+  not have been done.
+- **Told of is over.** A job that Jarvis said may not have been done is never done after that. It is noted as stopped,
+  not as missed, since a time that was missed may come again. When the file could not be read or written just then,
+  the store keeps the job and notes it with its next write, and looks once a second until that succeeds. Only a
+  restart before that forgets it.
+- **A reminder more than six hours late** is told of once, as one that may have been missed. A repeating one is not,
+  as its next time comes.
+- **A damaged file.** It is set aside, and the new one starts with a reminder that is due at once and says that the
+  others are lost. So it is said once, whichever process found it, and what holds for a reminder holds for it. A file
+  whose `jobs` is no list is damaged as a whole. When only an entry is damaged, the others stay, the file is copied
+  before the entry goes, and the log names the copy.
+- **Which job, and which time of it.** A job is known by all that the file says of it. Its number alone does not do,
+  since a jobs file that was damaged or removed counts from 1 again.
+- **A clock that was wrong.** One that was ahead may have set the next time of a repeating job too far off. So the
+  store also looks for a time that came since its last look. How long ago that was, a clock says that nobody can set
+  and that goes on while the PC sleeps (`CLOCK_BOOTTIME`): the wall clock of then may have been wrong in either way. A
+  look that could not read or write the file does not count. A time that was done or told of does not come again. An
+  `every` job is judged so only once it came, as its first time may rightly be far off. The file keeps the later time
+  until the job comes, because the clock of the moment may be the wrong one. Taking a job is always written, also when
+  its next time stays the same, as it does after a clock that was ahead by a day or less.
+- **A clock that was just set.** A look at which the wall clock and that steady clock have moved apart by a second or more
+  takes nothing and does not count. The clock may be wrong for that one look, and the time since the last look cannot be
+  laid onto it. The next look, a second later, goes by the new time. A clock that stays wrong for longer is believed.
+- **Several times that passed.** When more than one time of a repeating job passed since the last look, the latest one is
+  judged and stands for the others.
+- **A look that failed is made again.** After a look that could not read or write the file, the next one reads it again.

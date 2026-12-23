@@ -6,6 +6,10 @@ use std::{
     cell::{Cell, RefCell},
     fs,
     path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 mod copies;
@@ -128,7 +132,7 @@ fn add(store: &Store<'_>, text: &str) -> Memory {
 
 /// A file as an earlier version left it, with one memory.
 fn old(path: &Path) {
-    file::open(&file::real(path), Use::Add, WAIT, |_| Ok(())).unwrap();
+    at(path, 0.0).open(Use::Add, |_| Ok(())).unwrap();
     fs::write(path, "").unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch(OLD).unwrap();
@@ -678,4 +682,120 @@ fn a_link_turned_in_the_middle_of_a_call_changes_nothing_of_it() {
         let now = [&second, &backup(&second)].map(|file| fs::read(file).unwrap());
         assert!(now == kept, "{point}");
     }
+}
+
+/// A store, and what says that nobody waits for its calls any more.
+fn stoppable(path: &Path) -> (Store<'static>, Arc<AtomicBool>) {
+    let mut store = at(path, 1.81e9);
+    let over = Arc::new(AtomicBool::new(false));
+    let stop = over.clone();
+    store.stop = Some(Arc::new(move || stop.load(Ordering::Relaxed)));
+    (store, over)
+}
+
+#[test]
+fn a_call_that_nobody_waits_for_ends_and_changes_nothing() {
+    let (_folder, path) = place();
+    herd(&path, 3_000, &["The owner's okapi lives in Zurich."]);
+    let (store, over) = stoppable(&path);
+    let before = fs::read(&path).unwrap();
+    over.store(true, Ordering::Relaxed);
+    let words = "where does the okapi live, is it in Zurich near the zebra";
+    let whole = Arc::new(AtomicBool::new(false));
+    let done = whole.clone();
+    let end = move || done.store(true, Ordering::Relaxed);
+    let found = meanwhile("done", end, || store.recall(words, true));
+    assert!(matches!(found, Err(Error::Stopped)));
+    assert!(
+        !whole.load(Ordering::Relaxed),
+        "it did all of the work first"
+    );
+    let new = New {
+        text: "The canoe is green.",
+        ..New::default()
+    };
+    assert!(matches!(store.save(new), Err(Error::Stopped)));
+    assert!(matches!(
+        store.forget(1, Read::default()),
+        Err(Error::Stopped)
+    ));
+    assert!(matches!(store.clear(), Err(Error::Stopped)));
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    over.store(false, Ordering::Relaxed);
+    assert_eq!(store.recall(words, true).unwrap().len(), 1);
+}
+
+/// The request went on without its memories, so it did not use them.
+#[test]
+fn a_recall_given_up_after_it_found_something_notes_no_use() {
+    let (_folder, path) = place();
+    add(&at(&path, 5.0), "The owner's bike is red.");
+    let (store, over) = stoppable(&path);
+    let end = {
+        let over = over.clone();
+        move || over.store(true, Ordering::Relaxed)
+    };
+    let words = "what colour is my bike";
+    let found = meanwhile("found", end, || store.recall(words, true));
+    assert_eq!(found.unwrap().len(), 1);
+    let kept = Store::new(&path).get(1).unwrap().unwrap();
+    assert!(kept.recalled.is_empty());
+    over.store(false, Ordering::Relaxed);
+    store.recall(words, true).unwrap();
+    assert_eq!(store.get(1).unwrap().unwrap().recalled.len(), 1);
+}
+
+#[test]
+fn a_call_ended_while_another_program_has_the_file_says_so() {
+    let (_folder, path) = place();
+    add(&at(&path, 5.0), "The owner's bike is red.");
+    let (mut store, over) = stoppable(&path);
+    store.wait = Duration::from_millis(50);
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(matches!(store.clear(), Err(Error::File(_))));
+    over.store(true, Ordering::Relaxed);
+    assert!(matches!(store.clear(), Err(Error::Stopped)));
+    drop(other);
+    assert_eq!(Store::new(&path).count().unwrap(), 1);
+}
+
+#[test]
+fn a_change_is_made_whole_or_not_at_all_when_its_request_ends() {
+    let (_folder, path) = place();
+    add(&at(&path, 5.0), "The owner's bike is red.");
+    let (store, over) = stoppable(&path);
+    // All is written but not yet for good.
+    let end = {
+        let over = over.clone();
+        move || over.store(true, Ordering::Relaxed)
+    };
+    let cleared = meanwhile("done", end, || store.clear());
+    assert!(matches!(cleared, Err(Error::Stopped)));
+    let again = Store::new(&path);
+    assert_eq!(
+        texts(&again.newest(8, 0).unwrap()),
+        ["The owner's bike is red."]
+    );
+    let files = fs::read_dir(path.parent().unwrap()).unwrap().count();
+    assert_eq!(files, 1, "no journal is left");
+    over.store(false, Ordering::Relaxed);
+    assert_eq!(store.clear().unwrap(), 1);
+}
+
+#[test]
+fn a_call_waits_for_another_program_only_as_long_as_it_is_told() {
+    let (_folder, path) = place();
+    add(&at(&path, 5.0), "The owner's bike is red.");
+    let other = Connection::open(&path).unwrap();
+    other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let mut store = at(&path, 6.0);
+    store.wait = Duration::from_millis(50);
+    let start = std::time::Instant::now();
+    assert!(matches!(
+        store.recall("what colour is my bike", true),
+        Err(Error::File(_))
+    ));
+    assert!(start.elapsed() < WAIT);
 }

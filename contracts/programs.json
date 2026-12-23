@@ -14,6 +14,7 @@
     "host-rs/gate",
     "host-rs/program",
     "host-rs/reports",
+    "host-rs/schedule",
     "host-rs/services",
     "host-rs/settings",
     "host-rs/system",
@@ -21,6 +22,7 @@
     "host-rs/tools-artifacts",
     "host-rs/tools-desktop",
     "host-rs/tools-media",
+    "host-rs/tools-memory",
     "host-rs/tools-pc",
     "host-rs/tools-processes",
     "host-rs/tools-spotify",
@@ -33,6 +35,7 @@
     "cli-rs/local",
     "cli-rs/log",
     "cli-rs/memory",
+    "cli-rs/outgoing",
     "cli-rs/process",
     "cli-rs/secrets",
     "contracts"

@@ -24,6 +24,7 @@ jarvis-documents = { path = "documents" }
 jarvis-voice = { path = "voice", optional = true }
 jarvis-local = { path = "local" }
 jarvis-memory = { path = "memory" }
+jarvis-outgoing = { path = "outgoing" }
 jarvis-terminal = { path = "terminal" }
 jarvis-gateway = { path = "gateway" }
 jarvis-engine = { path = "engine" }

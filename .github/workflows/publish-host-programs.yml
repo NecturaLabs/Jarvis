@@ -20,6 +20,7 @@ on:
       - "cli-rs/log/**"
       - "cli-rs/memory/**"
       - "cli-rs/process/**"
+      - "cli-rs/outgoing/**"
       - "cli-rs/secrets/**"
       - "contracts/**"
       - "!contracts/cases/**"

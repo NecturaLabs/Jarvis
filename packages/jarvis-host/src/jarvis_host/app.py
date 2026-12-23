@@ -21,7 +21,6 @@ from jarvis import (
 )
 from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
 from jarvis.audit import AuditLog
-from jarvis.longterm.ops import MemoryOps
 from jarvis.model import StrataModel
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
@@ -62,7 +61,6 @@ from jarvis_host import modes as mode_state
 from jarvis_host.about import AboutOps
 from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
 from jarvis_host.media import download, rustmedia
-from jarvis_host.memoryprogram import store as memory_store
 from jarvis_host.notes import NotesStore
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc import hearing
@@ -112,6 +110,7 @@ from jarvis_host.recording import NAME as RECORD_NAME
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustartifacts import artifact_operations
+from jarvis_host.rustmemory import memory_ops
 from jarvis_host.schedule import JobStore, ScheduleOps
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
@@ -130,6 +129,7 @@ if TYPE_CHECKING:
 
     from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.config_tools import ToolsConfig
+    from jarvis.longterm.ops import MemoryOps
     from jarvis.model import ModelStatus
     from jarvis_host.spotify.ops import SpotifyOps
     from jarvis_host.voices import VoiceControl
@@ -893,7 +893,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         )
 
     shown = chat_pictures() if channel == "chat" else None
-    memory = memory or MemoryOps(memory_store(paths.memory_file(), config.tools), web=web_turn)
+    memory = memory or memory_ops(paths.memory_file(), config.tools, web=web_turn)
     online = web_ops(
         web,
         shown,
@@ -1441,8 +1441,10 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     # the language replies are in.
     notes, memory = (
         NotesStore(paths.notes_file(), person=person),
-        MemoryOps(
-            memory_store(paths.memory_file(), config.tools, language=persona.language),
+        memory_ops(
+            paths.memory_file(),
+            config.tools,
+            language=persona.language,
             web=web_turn,
             person=person,
         ),

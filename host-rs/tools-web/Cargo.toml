@@ -21,6 +21,7 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.13.1", features = ["client", "http1", "http2"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
 idna = "=1.1.0"
+jarvis-outgoing = { path = "../../cli-rs/outgoing" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }

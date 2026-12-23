@@ -1692,14 +1692,14 @@ fn a_question_too_long_to_send_ends_the_request_and_not_the_process() {
     let mut other = Other::new(false);
     other.hello();
     // An action whose text may be of any length.
-    let mut save = definition("save_note", true, json!({}));
-    let query = &mut save["definition"]["schema"]["function"]["parameters"]["properties"]["query"];
-    *query = json!({"type":"string"});
+    let mut save = definition("save_note", true, json!({"verbatim":["body"]}));
+    let body = &mut save["definition"]["schema"]["function"]["parameters"]["properties"]["body"];
+    *body = json!({"type":"string"});
     let start = json!({"tools":[save],"window":4_000_000});
     other.start("r1", "Save my notes", start);
     // The question holds it twice: to show it, and in the arguments.
-    let text = "<p>tide</p>".repeat(800 * 1024);
-    other.calls("save_note", json!({"query":text}));
+    let text = LONG.repeat(1_600_000);
+    other.calls("save_note", json!({"query":"Tides","body":text}));
     let done = other.next("finish");
     assert_eq!(done["code"], "too_large", "{:.300}", done.to_string());
     other.start("r2", "Say hello", json!({}));

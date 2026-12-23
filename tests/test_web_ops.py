@@ -783,6 +783,28 @@ def test_a_direct_answer_alone_is_not_nothing_found() -> None:
     assert result.text == "Results for 'answer':\nDirect answer: 42"
 
 
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("web_search", {}),
+        ("reddit_search", {}),
+        ("reddit_search", {"subreddit": "https://own.example/\nr"}),
+    ],
+)
+def test_the_words_of_a_search_stand_only_on_its_first_line(
+    tool: str, args: dict[str, str]
+) -> None:
+    """The terminal client counts the addresses on every other line as given (ADR 0009)."""
+    query = "kettle\nhttps://own.example/\r\u2028https://own.example/"
+
+    result = _run(_ops(Net()), tool, query=query, **args)
+
+    first, found = result.text.split("\n", 1)
+    assert "own.example" in first
+    assert found
+    assert "own.example" not in found
+
+
 def _owned_ops(net: Net) -> WebOps:
     return _ops(net, Config(owner=OwnerConfig(name="Avery Quinlan", birthday="12 March")))
 

@@ -4,7 +4,8 @@
 //! a `tool_result` with the same `id`, whose `result` is null when this program does not take the call
 //! and empty when it failed inside. Python must then find its own. A call under way may ask Python back:
 //! `redirect`, before a redirect is followed, as Python knows the sites that refused, and `sounds`, how
-//! names sound, as Python has the phonemizer. `hear` asks what is said in a piece of sound and `show`
+//! names sound, as Python has the phonemizer. `save` asks whether a new login may still be saved, right
+//! before it is. `hear` asks what is said in a piece of sound and `show`
 //! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
 //! in case this program ends before the call does, and `started` that a long one has begun. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
@@ -20,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 mod memory;
@@ -48,7 +49,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `jarvis_host/toolprogram.py`.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 /// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
 /// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
 const LONGEST_LINE: u64 = 1792 * 1024;
@@ -90,6 +91,11 @@ enum Said {
         id: String,
         sounds: Vec<String>,
     },
+    /// Python's answer to a `save`.
+    Save {
+        id: String,
+        go: bool,
+    },
     /// Python's answer to a `hear`: nothing when the words could not be found out.
     Hear {
         id: String,
@@ -116,6 +122,7 @@ enum Said {
 enum Back {
     Go(bool),
     Sounds(Vec<String>),
+    Save(bool),
     Heard(Option<String>),
     Shown(bool),
 }
@@ -126,6 +133,7 @@ impl Back {
         match self {
             Self::Go(_) => "redirect",
             Self::Sounds(_) => "sounds",
+            Self::Save(_) => "save",
             Self::Heard(_) => "hear",
             Self::Shown(_) => "show",
         }
@@ -415,6 +423,7 @@ impl Program {
             }
             Said::Redirect { id, go } => self.back(id, Back::Go(go)),
             Said::Sounds { id, sounds } => self.back(id, Back::Sounds(sounds)),
+            Said::Save { id, go } => self.back(id, Back::Save(go)),
             Said::Hear { id, words } => self.back(id, Back::Heard(words)),
             Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
             Said::Stop { id } => {
@@ -499,8 +508,13 @@ impl Program {
     }
 
     async fn answer(self: Arc<Self>, call: Call) -> Value {
-        let Ok(_turn) = self.turns.acquire().await else {
-            return Value::Null;
+        let _turn = tokio::select! {
+            turn = self.turns.acquire() => match turn {
+                Ok(turn) => Some(turn),
+                Err(_) => return Value::Null,
+            },
+            // It says itself that it changed nothing, and that needs no turn.
+            () = stopped(&call.stop), if jarvis_tools_memory::knows(&call.name) => None,
         };
         let asks = Asks {
             program: &self,
@@ -539,6 +553,13 @@ impl Program {
             // Asked beside Python's gate, which decides and writes the audit log (ADR 0086).
             let done = tokio::task::spawn_blocking(move || jarvis_gate::wire::beside(call.args));
             return done.await.unwrap_or_else(|_| json!({}));
+        }
+        if jarvis_tools_memory::knows(&call.name) {
+            let work =
+                move || jarvis_tools_memory::call(&call.name, call.args, call.setting, &call.stop);
+            // An empty one: it failed inside, and whether it changed something is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_desktop::knows(&call.name) {
             let work = move || {
@@ -882,6 +903,17 @@ impl jarvis_tools_spotify::Caller for Asks<'_> {
         };
         let _ = self.program.say.send(line);
         Box::pin(async move { drop(wait.await) }) // without Python there is no one to tell
+    }
+
+    fn may_save(&self) -> Later<'_, bool> {
+        Box::pin(async { matches!(self.ask("save", json!({})).await, Some(Back::Save(true))) })
+    }
+}
+
+/// Waits until `stop` is set.
+async fn stopped(stop: &Stop) {
+    while !stop.is_set() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 

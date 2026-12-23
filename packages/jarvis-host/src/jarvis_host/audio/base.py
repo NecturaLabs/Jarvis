@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 RATE: int = contract.LIMITS["audio"]["rate_hz"]
-FRAME = 1280  # 80 ms, the wake model's step
+FRAME: int = contract.LIMITS["wake_listen"]["frame_samples"]  # 80 ms, the wake model's step
 STOP_WAIT_S = 5.0  # how long a capture process gets to exit before it is killed
 
 
