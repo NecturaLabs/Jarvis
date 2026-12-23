@@ -4,7 +4,10 @@
 //! What came from outside or from private files is marked so on every turn. A mark is never lost
 //! because a turn is too long or a kept turn says less of itself than its results show.
 
-use std::{collections::HashSet, io};
+use std::{
+    collections::{BTreeSet, HashSet},
+    io,
+};
 
 use jarvis_contracts::{CHOICES, LIMITS, TEXTS};
 use serde::Serialize;
@@ -484,6 +487,45 @@ pub fn origin_name(value: &Value) -> String {
         Some(name) if name.is_empty() || is_origin(name) => name.to_owned(),
         _ => "outside".to_owned(),
     }
+}
+
+/// Where the text of a turn came from, never less than is known here: `seen` holds the origins of what
+/// the request read, `is_private` that some of it is the user's own.
+pub fn outside(told: Option<&Object>, seen: &BTreeSet<String>, is_private: bool) -> Object {
+    let is_here = |origin: &&String| ON_THE_PC.contains(&origin.as_str());
+    let is_kept = |origin: &&String| {
+        [
+            REMEMBERED,
+            REMEMBERED_LISTING,
+            REMEMBERED_OWN,
+            REMEMBERED_PRIVATE,
+        ]
+        .contains(&origin.as_str())
+    };
+    let there = seen.iter().find(|it| !is_here(it) && !is_kept(it));
+    let here = seen.iter().find(is_here);
+    let said = told.and_then(|told| told.get("outside"));
+    let mut outside = said.map_or_else(String::new, origin_name);
+    if let Some(there) = there
+        && (outside.is_empty() || ON_THE_PC.contains(&&*outside))
+    {
+        outside.clone_from(there);
+    } else if let Some(here) = here
+        && (outside.is_empty() || outside == LISTING)
+    {
+        outside.clone_from(here);
+    } else if outside.is_empty() && !seen.is_empty() {
+        let is_listing = seen.len() == 1 && seen.contains(REMEMBERED_LISTING);
+        outside = if is_listing { LISTING } else { REMEMBERED }.to_owned();
+    }
+    let is_private = is_private
+        || seen.contains(REMEMBERED_PRIVATE)
+        || told.is_some_and(|told| is_true(told, "private"));
+    let is_private = is_private && !outside.is_empty();
+    Object::from_iter([
+        ("outside".to_owned(), outside.into()),
+        ("private".to_owned(), is_private.into()),
+    ])
 }
 
 /// The bytes of `object` as Python writes it, which puts a space after each comma and colon.

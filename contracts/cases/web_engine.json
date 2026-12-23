@@ -830,6 +830,7 @@
     [["setup", "web_state"], false],
     [["setup", "describe"], false],
     [["setup", "began"], false],
+    [["setup", "session"], false],
     [["setup", "window"], true]
   ],
   "toolbox": [

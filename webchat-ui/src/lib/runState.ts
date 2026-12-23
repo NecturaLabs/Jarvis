@@ -1,6 +1,7 @@
 import { meterOf, parseTokens, readContext, type ContextFigure } from "@/lib/contextMeter";
 import { normalizeTodos } from "@/lib/todos";
 import type { StreamEvent, TodoItem } from "@/types";
+import { compaction } from "@contracts/texts.json";
 
 /**
  * What the page knows of a run from its stream: where it waits, the window's last figure and what
@@ -71,7 +72,7 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
   }
   switch (event.type) {
     case "progress":
-      return event.phase === "compacting" ? { ...state, compacting: "Compacting the conversation" } : state;
+      return event.phase === "compacting" ? { ...state, compacting: compaction.running } : state;
     case "queued": {
       const place = Number.isInteger(event.place) && (event.place ?? 0) > 0 ? event.place! : 1;
       return { ...state, queuedPlace: place };

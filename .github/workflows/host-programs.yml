@@ -29,6 +29,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
@@ -43,6 +45,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -69,9 +72,11 @@ on:
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/notes.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
@@ -102,8 +107,12 @@ on:
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
+      - "tests/*notes*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -126,6 +135,8 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
+      - "packages/jarvis-host/src/jarvis_host/*notes.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
@@ -140,6 +151,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -166,9 +178,11 @@ on:
       - "contracts/cases/stops_opened.json"
       - "contracts/cases/artifact_tools.json"
       - "contracts/cases/media.json"
+      - "contracts/cases/notes.json"
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -194,8 +208,12 @@ on:
       - "tests/test_*skills.py"
       - "tests/test_plugins.py"
       - "tests/test_memory*.py"
+      - "tests/*notes*.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -207,9 +225,9 @@ on:
 permissions: {}
 
 concurrency:
-  # A newer push leaves the run of the one before: a commit lands on its own result.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # On a topic branch only the newest push is tested. Every commit of the other branches keeps its own run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/')) && 'newest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/') }}
 
 jobs:
   linux:
@@ -398,6 +416,25 @@ jobs:
           uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py \
             tests/test_memory_ops_program.py
 
+      - name: The notes, with the program at work and beside Python
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_notes_plugin -m "not local" tests/test_notes.py
+          uv run --no-sync pytest -q tests/test_notes_program.py
+
+      - name: The search of earlier sessions, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_sessions_plugin -m "not local" \
+            tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
+          uv run --no-sync pytest -q tests/test_session_search_program.py
+
       - name: The calculator's tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -454,15 +491,18 @@ jobs:
           chown -R me: .
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
+          export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup override set 1.100.1
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+            tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
           wait "$coding" || { cat coding.txt; exit 1; }

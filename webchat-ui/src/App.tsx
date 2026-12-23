@@ -1,4 +1,5 @@
 import { about } from "@contracts/commands.json";
+import { compaction } from "@contracts/texts.json";
 import { PreviewCache, type FileLayout } from "@/lib/fileBrowser";
 import { WorkspaceActionDialog } from "@/components/WorkspaceActionDialog";
 import { allowedView, type Draft, ChatDrafts, ImageSend, VIEW_NAMES, previewImage, readDestination, workspaceUrl } from "@/lib/workspaceState";
@@ -3025,7 +3026,7 @@ export function App() {
         if (event.recovered) recovered = true;
         run = reduceRun(run, event, Date.now());
         if (event.type === "started" && event.kind === "compact") {
-          run = { ...run, compacting: "Compacting the conversation" };
+          run = { ...run, compacting: compaction.running };
           compactRun = true;
           liveUserMsgRef.current = null;
           if (isSameView()) setMessages((prev) => prev.filter((m) => m.id !== userMsgId && m.id !== asstMsgId));

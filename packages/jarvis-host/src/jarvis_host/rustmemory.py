@@ -41,9 +41,45 @@ if TYPE_CHECKING:
 
     from jarvis.config import ToolsConfig
     from jarvis.longterm.store import MemoryStore
+    from jarvis.operations import Request
     from jarvis_host.toolprogram import ToolProgram
 
 LOG = logging.getLogger(__name__)
+
+
+def asker(request: Request | None) -> dict[str, bool]:
+    """Return what the program is told of who asked: nothing when there is no request."""
+    if request is None:
+        return {}
+    return {
+        "owner_asked": request.owner_asked,
+        "heard": request.foreign,
+        "scheduled": request.scheduled,
+    }
+
+
+def known(request: Request | None) -> dict[str, bool]:
+    """Return what the program is told of a request: nothing when there is none."""
+    if request is None:
+        return {}
+    return {
+        **asker(request),
+        "outside": bool(request.outside),
+        "told_empty": EMPTY in request.told,
+    }
+
+
+def raise_failed(said: dict[str, Any], stopped: str) -> None:
+    """Raise what the program refused or could not do, as Python raises it.
+
+    Raises:
+        OperationStoppedError: the request ended first, which `stopped` says.
+    """
+    if (failed := said.get("failed")) is None:
+        return
+    if failed["kind"] == "stopped":
+        raise OperationStoppedError(stopped)
+    raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(failed["text"])
 
 
 class RustMemoryOps(MemoryOps):
@@ -92,34 +128,16 @@ class RustMemoryOps(MemoryOps):
         """Return what the program did, None when Python must do it and empty when nobody knows.
 
         What it refused, or could not do, is raised as Python raises it.
-
-        Raises:
-            OperationStoppedError: the request ended first, so nothing was changed.
         """
         request = current_request()
-        known = (
-            {}
-            if request is None
-            else {
-                "owner_asked": request.owner_asked,
-                "heard": request.foreign,
-                "scheduled": request.scheduled,
-                "outside": bool(request.outside),
-                "told_empty": EMPTY in request.told,
-            }
-        )
         stopped = None if request is None else request.cancelled
-        said = self._call(name, {"step": step, "args": args, "request": known}, stopped=stopped)
+        said = self._call(
+            name, {"step": step, "args": args, "request": known(request)}, stopped=stopped
+        )
         if said is None or not said:
             return said
-        if (failed := said.get("failed")) is None:
-            return said["done"]
-        if failed["kind"] == "stopped":
-            msg = "the request ended first, so long-term memory was not changed"
-            raise OperationStoppedError(msg)
-        raise (OperationRefusedError if failed["kind"] == "refused" else OperationError)(
-            failed["text"]
-        )
+        raise_failed(said, "the request ended first, so long-term memory was not changed")
+        return said["done"]
 
     @override
     def _prepare_save(self, args: dict[str, Any]) -> dict[str, Any]:
