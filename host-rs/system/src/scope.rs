@@ -44,7 +44,7 @@ const BASH: &str = "/usr/bin/bash";
 const GATE: &str = r#"gate=$1; shift; echo >&"$gate"; read -r -u "$gate" go && [ "$go" = go ] || exit 1; exec {gate}>&-; exec -- "$@""#;
 const PATH: &str = "/usr/local/bin:/usr/bin";
 /// For the user manager to end a scope, and to answer each question about it.
-const END: Duration = Duration::from_secs(10);
+pub const END: Duration = Duration::from_secs(10);
 /// How often a running program checks whether it was stopped.
 const CHECK: Duration = Duration::from_millis(250);
 

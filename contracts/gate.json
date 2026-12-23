@@ -76,6 +76,7 @@
       "memory-private",
       "memory-process"
     ],
+    "remembered_on_the_pc": ["memory-own", "memory-private", "memory-process"],
     "on_the_pc": ["file", "os_skill", "plugin_skill", "process", "shell"],
     "private": ["file", "pc_audio", "shell", "transcript"],
     "gives_addresses": ["file", "shell"]

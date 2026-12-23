@@ -6,11 +6,11 @@ use std::{any::Any, sync::Arc, time::Duration};
 
 use jarvis_gate::{Args, OwnerOnly};
 use jarvis_outgoing::url::split;
-use jarvis_system::until::Until;
 use jarvis_tools_desktop::page::site_to_open;
 use serde_json::{Value, json};
 
 use super::{
+    desktop,
     links::{Links, WEB, clock, is_after_outside, kept, say, text, withheld},
     stats::{entries, hyprland},
 };
@@ -33,16 +33,9 @@ const TOOLS: [&str; 9] = [
 const STAYS: [&str; 4] = ["web_search", "web_read", "reddit_search", "reddit_read"];
 /// The two steps of the weather have a limit each.
 const WEATHER_WITHIN: Duration = Duration::from_secs(60);
-const OPENS_WITHIN: Duration = Duration::from_secs(20);
-/// A page is not opened later than this, long before nobody waits for the answer any more.
-const BEGINS: Duration = Duration::from_secs(10);
 
-static DESKTOP: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../contracts/desktop.json")).expect("its words")
-});
-
-fn page(what: &str) -> &'static str {
-    DESKTOP["said"]["page"][what].as_str().unwrap_or_default()
+fn say_page(what: &str, with: &[(&str, &str)]) -> String {
+    desktop::say("page", what, with)
 }
 
 pub struct Web(pub Arc<Links>);
@@ -106,7 +99,7 @@ impl Web {
     /// The page that a call names, when the user asked for it and their browser may be given it.
     fn page(&self, asked: &Asked<'_>) -> Result<String, Failed> {
         asked.moment.allows(&OwnerOnly {
-            action: page("action").into(),
+            action: say_page("action", &[]),
             allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: true,
@@ -118,49 +111,20 @@ impl Web {
     }
 
     fn open(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
-        let address = self.page(asked)?;
-        let request = &asked.moment.request;
+        let args = json!({"url": self.page(asked)?});
         let setting = json!({
-            "caller": {
-                "foreign": request.foreign,
-                "delegated": request.delegated,
-                "sandboxed": asked.moment.is_contained,
-                "noted": request.noted,
-                "scheduled": request.scheduled,
-                "overlap": request.overlap,
-            },
+            "caller": desktop::caller(asked),
             "socket": hyprland(),
-            "until": Until::after(BEGINS),
             "entries": entries(asked.desk),
         });
-        let args = json!({"url": address});
-        let lost = DESKTOP["said"]["lost"].as_str().unwrap_or_default();
-        let session = &self.0.session;
-        let answer = asked
-            .desk
-            .ask(OPENS, args, setting, OPENS_WITHIN, session, Nobody);
-        let said = answer.done(lost)?;
-        if let Some(text) = said["done"]["text"].as_str() {
-            return Ok(Done {
-                spoken: text.into(),
-                ..Done::of(text)
-            });
-        }
-        let failed = &said["failed"];
-        let of = |name: &str| failed[name].as_str().unwrap_or_default();
-        let how = match of("kind") {
-            "refused" => How::Refused,
-            "stopped" => How::Stopped,
-            "operation" => How::Failed,
-            "uncertain" => return Err(Failed::new(How::Uncertain, of("text"))),
-            _ => return Err(Failed::new(How::Uncertain, lost)),
-        };
-        let origin = if failed["outside"] == true {
-            "process"
-        } else {
-            OWN
-        };
-        Err(Failed::new(how, of("text")).said_by(origin, of("note")))
+        // Without the toolbox nothing was opened.
+        let missing = say_page("not_taken", &[]);
+        let said = desktop::act(asked, OPENS, args, setting, &missing, OWN)?;
+        let text = said["text"].as_str().unwrap_or_default();
+        Ok(Done {
+            spoken: text.into(),
+            ..Done::of(text)
+        })
     }
 
     /// The site of the page that a call reads, and nothing when it names none.
@@ -247,13 +211,13 @@ impl Group for Web {
                 let site =
                     split(text(args, "url")).and_then(|parts| host(parts.netloc.as_deref()?));
                 let site = match site {
-                    None => page("unknown_site").to_owned(),
+                    None => say_page("unknown_site", &[]),
                     Some((host, None | Some(0))) => host,
-                    Some((host, Some(port))) => page("port")
-                        .replace("{host}", &host)
-                        .replace("{port}", &port.to_string()),
+                    Some((host, Some(port))) => {
+                        say_page("port", &[("host", &host), ("port", &port.to_string())])
+                    }
                 };
-                page("does").replace("{site}", &site)
+                say_page("does", &[("site", &site)])
             }
             "web_read" => self.site_read(args).map_or_else(
                 || say("does", "unnamed", &[]),

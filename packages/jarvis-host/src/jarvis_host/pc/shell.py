@@ -337,17 +337,18 @@ class ShellOps:
     def _shown(self, folder: Path) -> str:
         """Name a folder: home, the workspace, or its path."""
         if folder == self._home:
-            return "your home folder"
+            return _SAID["home"]
         if folder == self._start:
-            return "your workspace folder"
+            return _SAID["workspace"]
         if folder.is_relative_to(self._home):
-            return f"the folder ~/{folder.relative_to(self._home)}"
-        return f"the folder {folder}"
+            return _SAID["below_home"].format(path=folder.relative_to(self._home))
+        return _SAID["elsewhere"].format(path=folder)
 
     def _summary(self, args: dict[str, Any]) -> str:
         """Say what a call does: the command and the folder it starts in."""
         where = Path(str(args["start"])) if args.get("start") else self._where()
-        return f"run the shell command {str(args.get('command', ''))!r} in {self._shown(where)}"
+        command = repr(str(args.get("command", "")))
+        return _SAID["summary"].format(command=command, folder=self._shown(where))
 
     def _prepare(self, args: dict[str, Any]) -> dict[str, Any]:
         """Check the request, then bind the folder the command will start in.
@@ -400,7 +401,7 @@ class ShellOps:
         """
         refuse_unless_owner(
             current_request(),
-            "run a shell command",
+            _SAID["action"],
             allowed_outside=frozenset(),
             allow_overlap=False,
         )
