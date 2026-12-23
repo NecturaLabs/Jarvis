@@ -36,6 +36,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
+- `jarvis-tools` can also keep your reminders and scheduled requests, in the same file as before. It is off until
+  `schedule = "rust"` under `[tools]`; without the program Python does it.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on.
 - `jarvis-tools` can also list, read, search and write your files, within the same folders and with the same files kept
   shut. It is off by default: set `pc = "rust"` under `[tools]`.
@@ -267,6 +269,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
+  is due meanwhile is said or done once they are free.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
   others they keep the length.
 - What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session

@@ -57,6 +57,7 @@
 /packages/jarvis-host/src/jarvis_host/choices.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/logsetup.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/schedule.py            @Nectura
+/packages/jarvis-host/src/jarvis_host/rustschedule.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/voice/                 @Nectura
 /packages/jarvis-host/src/jarvis_host/echo.py                @Nectura
 /packages/jarvis-host/src/jarvis_host/audio/speechserver.py  @Nectura

@@ -4,6 +4,11 @@ use std::fmt::Write as _;
 
 pub use jarvis_outgoing::text::{is_printable, is_space};
 
+/// `text.strip()`.
+pub fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
+}
+
 /// How long a text is once its angle brackets are spelled out, as they are in what others wrote.
 pub fn inert_chars(text: &str) -> usize {
     text.chars().map(inert).sum()
