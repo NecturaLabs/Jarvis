@@ -48,7 +48,8 @@ const REMEMBERED_PRIVATE: &str = "memory-private";
 const LISTING: &str = "process";
 const ON_THE_PC: [&str; 5] = ["file", "shell", LISTING, "os_skill", "plugin_skill"];
 const CHANNELS: [&str; 3] = ["voice", "chat", "scheduled"];
-const PRIVATE: [&str; 4] = ["file", "shell", "pc_audio", "transcript"];
+/// Where the text came from that is the user's own.
+pub const PRIVATE: [&str; 4] = ["file", "shell", "pc_audio", "transcript"];
 
 const UNRECORDED: &str = "stopped by the user before it finished; what it did was not recorded";
 

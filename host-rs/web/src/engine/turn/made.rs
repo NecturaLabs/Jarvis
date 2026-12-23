@@ -30,6 +30,8 @@ pub struct Calls {
     running: Vec<(String, String)>,
     /// The files the engine read whole, each with the revision it had.
     whole: BTreeMap<String, String>,
+    /// From where the results of the tools beside the engine came, by call.
+    from: HashMap<String, &'static str>,
     /// How many ended in each way.
     outcomes: BTreeMap<&'static str, u64>,
     pub receipts: Receipts,
@@ -71,6 +73,20 @@ impl Calls {
         let at = self.unstarted.iter().position(|it| it == key)?;
         self.unstarted.remove(at);
         self.made.get(key).cloned()
+    }
+
+    /// Notes from where the result of a call came, for when the engine tells its end.
+    pub fn came(&mut self, key: &str, from: &'static str) {
+        self.from.insert(key.to_owned(), from);
+    }
+
+    pub fn came_from(&mut self, key: &str) -> Option<&'static str> {
+        self.from.remove(key)
+    }
+
+    /// The revision a file had when the engine read all of it.
+    pub fn read_at(&self, path: &str) -> Option<String> {
+        self.whole.get(path).cloned()
     }
 
     pub fn runs(&mut self, key: &str, op: &str) {

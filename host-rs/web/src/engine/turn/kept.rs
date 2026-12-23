@@ -260,15 +260,32 @@ impl Kept {
         taken.await.unwrap_or_else(|_| Some(UNCHECKED.to_owned()))
     }
 
+    /// Keeps that a tool was refused, as the request has looked up enough.
+    pub async fn capped(&self, name: &str, lookups: u64) {
+        let op: String = name.chars().take(LONGEST_KEY).collect();
+        let event = object(json!({"event": "lookups_capped", "op": op, "lookups": lookups}));
+        self.on(move |records| records.note(event)).await;
+    }
+
+    /// Keeps that the request gets what a thorough look needs.
+    pub async fn deepened(&self, lookups: u64, more_s: &Value) {
+        let event = json!({
+            "event": "research_deepened",
+            "lookups": lookups,
+            "more_seconds": more_s,
+        });
+        self.on(move |records| records.note(object(event))).await;
+    }
+
     /// Keeps what a tool gave back, and from where that came.
-    pub async fn result(&self, key: &str, name: &str, text: &str, ok: bool, origin: &'static str) {
-        let [key, name, text] = [key, name, text].map(str::to_owned);
+    pub async fn result(&self, key: &str, name: &str, text: &str, ok: bool, origin: &str) {
+        let [key, name, text, origin] = [key, name, text, origin].map(str::to_owned);
         self.on(move |records| {
             let result = Shown {
                 name: &name,
                 text: &text,
                 ok,
-                origin,
+                origin: &origin,
             };
             records.write(|transcript| transcript.result(&key, &result));
         })

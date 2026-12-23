@@ -28,6 +28,7 @@ const DONE: &str = r#"say '"type": "finish", "outcome": "completed", "reply": "A
 
 struct Scripts {
     engine: String,
+    tools: String,
     is_usable: bool,
     may_run: bool,
 }
@@ -56,13 +57,14 @@ impl Programs for Scripts {
         })
     }
 
-    fn tools(&self, _asked: &TurnAsked) -> Starts {
-        Box::new(|| {
-            Box::pin(async {
-                let nowhere = fs::File::options().write(true).open("/dev/null")?;
-                sandbox::start(&shell(TOOLS), None, nowhere.into()).await
-            })
-        })
+    fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts {
+        let told = asked.profile.join("told");
+        let script = format!("TOLD='{}'\n{}", told.display(), self.tools);
+        Box::new(move || Box::pin(async move { sandbox::start(&shell(&script), None, said).await }))
+    }
+
+    fn modules(&self) -> Option<PathBuf> {
+        None
     }
 }
 
@@ -113,6 +115,7 @@ fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
         TurnEvent::ModelWait(_) => "model_wait",
         TurnEvent::Checkpoint(..) => "checkpoint",
         TurnEvent::Spent(_) => "spent",
+        TurnEvent::Picture(_) => "picture",
     };
     events.iter().map(kind).collect()
 }
@@ -124,6 +127,10 @@ impl Place {
 
     /// The model says only `delta`.
     async fn says(engine: &str, delta: &str) -> Self {
+        Self::with(engine, TOOLS, delta).await
+    }
+
+    async fn with(engine: &str, tools: &str, delta: &str) -> Self {
         let delta: Value = serde_json::from_str(delta).unwrap();
         let folder = Private::new(&std::env::temp_dir(), "jarvis-web-").unwrap();
         for name in ["p1/config/jarvis", "p1/state/jarvis", "files"] {
@@ -140,6 +147,7 @@ impl Place {
         let server = Server {
             programs: Arc::new(Scripts {
                 engine: engine.to_owned(),
+                tools: tools.to_owned(),
                 is_usable: true,
                 may_run: true,
             }),
@@ -157,6 +165,7 @@ impl Place {
                 home,
             },
             setup: Object::new(),
+            videos: None,
             log_level: "INFO".to_owned(),
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
@@ -193,7 +202,7 @@ impl Place {
     }
 
     /// The end of a request and what was told of it. With `stops_at` it is stopped at that event.
-    async fn ends(&self, asked: TurnAsked, stops_at: Option<&str>) -> (TurnEnd, Vec<TurnEvent>) {
+    async fn ends(&self, asked: TurnAsked, stops_at: Option<&str>) -> (How, Vec<TurnEvent>) {
         self.ends_in(Line::default(), asked, stops_at).await
     }
 
@@ -202,7 +211,7 @@ impl Place {
         line: Line,
         asked: TurnAsked,
         stops_at: Option<&str>,
-    ) -> (TurnEnd, Vec<TurnEvent>) {
+    ) -> (How, Vec<TurnEvent>) {
         let (events, mut told) = mpsc::channel(4);
         let mut seen = Vec::new();
         let follows = async {
@@ -222,7 +231,7 @@ impl Place {
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
-        (end, seen)
+        (end.how, seen)
     }
 
     /// What the engine was told, from its first line.
@@ -235,8 +244,8 @@ impl Place {
     }
 }
 
-fn failed(why: Why) -> TurnEnd {
-    TurnEnd::Failed { why, memory: None }
+fn failed(why: Why) -> How {
+    How::Failed { why, memory: None }
 }
 
 #[tokio::test]
@@ -250,7 +259,7 @@ async fn a_request_ends_with_the_engines_reply() {
     ))
     .await;
     let (end, told) = place.ends(place.asked(), None).await;
-    let TurnEnd::Reply(reply) = end else {
+    let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
     assert_eq!(reply.text, "At noon.");
@@ -316,7 +325,7 @@ async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
     .await;
     let (end, _) = place.ends(place.asked(), Some("checkpoint")).await;
     // It was stopped before the engine had its request, or while it worked on it.
-    assert!(matches!(end, TurnEnd::Stopped { .. }), "{end:?}");
+    assert!(matches!(end, How::Stopped { .. }), "{end:?}");
 
     let place = Place::new(
         r#"say '"type": "event", "event": {"type": "context", "used": 5, "window": 10}'
@@ -325,7 +334,7 @@ async fn a_stopped_request_keeps_what_the_engine_says_was_done() {
     )
     .await;
     let (end, _) = place.ends(place.asked(), Some("context")).await;
-    let TurnEnd::Stopped {
+    let How::Stopped {
         memory: Some(memory),
     } = end
     else {
@@ -347,7 +356,7 @@ async fn an_engine_that_does_not_hear_a_stop_is_ended() {
     .await;
     let began = Instant::now();
     let (end, _) = place.ends(place.asked(), Some("context")).await;
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end, How::Stopped { memory: None });
     assert!(began.elapsed() < LAST_WORDS * 4);
 }
 
@@ -430,14 +439,14 @@ async fn a_request_that_nobody_follows_ends() {
         place.stop.subscribe(),
     );
     let end = timeout(PATIENCE, works).await.unwrap();
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end.how, How::Stopped { memory: None });
 }
 
 #[tokio::test]
 async fn nothing_starts_for_what_cannot_be_answered() {
     let mut place = Place::new(DONE).await;
     let told = |text: &str| {
-        TurnEnd::Reply(Box::new(Replied {
+        How::Reply(Box::new(Replied {
             text: text.to_owned(),
             ..Replied::default()
         }))
@@ -457,6 +466,7 @@ async fn nothing_starts_for_what_cannot_be_answered() {
     assert_eq!(place.ends(unseen, None).await.0, told(UNREAD_PICTURES));
     place.server.programs = Arc::new(Scripts {
         engine: DONE.to_owned(),
+        tools: TOOLS.to_owned(),
         is_usable: false,
         may_run: true,
     });
@@ -515,7 +525,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
         ..Line::default()
     };
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
-    assert_eq!(end, TurnEnd::Stopped { memory: None });
+    assert_eq!(end, How::Stopped { memory: None });
     let [_, TurnEvent::Steered(taken), TurnEvent::ModelWait(ahead)] = &told[..] else {
         panic!("{told:?}");
     };
@@ -552,6 +562,7 @@ async fn a_command_runs_only_where_what_is_shut_is_kept_from_it() {
     for may_run in [true, false] {
         let scripts = Scripts {
             engine: asks(1, &format!("take\n{DONE}")),
+            tools: TOOLS.to_owned(),
             is_usable: true,
             may_run,
         };
@@ -572,7 +583,7 @@ async fn more_questions_than_an_engine_asks_end_the_request() {
         ..Line::default()
     };
     let (end, _) = place.ends_in(line, place.asked(), None).await;
-    let TurnEnd::Failed { why, .. } = end else {
+    let How::Failed { why, .. } = end else {
         panic!("{end:?}");
     };
     assert_eq!(why, Why::Workspace);
@@ -590,7 +601,7 @@ async fn a_call_that_began_and_never_ended_is_kept_as_uncertain() {
     assert!(
         matches!(
             end,
-            TurnEnd::Failed {
+            How::Failed {
                 why: Why::Model,
                 ..
             }

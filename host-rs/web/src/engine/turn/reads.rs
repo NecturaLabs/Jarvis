@@ -1,31 +1,38 @@
 //! What a request makes of the engine's lines and the model's answers, and what the chat keeps of it.
 
-use std::{
-    collections::{BTreeSet, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use jarvis_program::log::{Event as Log, Level};
-use jarvis_secrets::{is_plain_name, typed::untyped};
+use jarvis_gate::Heard;
+use jarvis_program::{
+    log::{Event as Log, Level},
+    pyjson::dumps,
+};
+use jarvis_secrets::{
+    is_plain_name,
+    typed::{typed, untyped},
+};
 use jarvis_system::until::Until;
 use serde_json::{Map, Value, json};
+use tokio::sync::watch;
 
 use super::{
     super::{
         calls::{Calls, Told},
         chat,
-        filter::is_nothing,
+        filter::{Refusal, is_nothing},
         lines::{self, Line},
         model::completion,
-        tools::Tools,
+        tools::{NoTools, Said},
     },
     CHECKPOINT, Ends, Replied, TurnAsked, TurnEvent, Why,
+    beside::{Beside, Ended, Now},
     checks::Checks,
     events::{self, Events},
-    heard::{self, Outside, known_as},
+    heard::{self, Outside, WEB, known_as},
     kept::Kept,
+    links::Links,
     made::{self, Made},
+    videos::Watched,
 };
 use crate::{
     store::{hex, inside::Inside, usage::Spent},
@@ -58,6 +65,18 @@ const HASHED: [&str; 3] = ["command", "content", "find"];
 const LONGEST_ARGUMENT: usize = 1000;
 /// All that is told of a command that worked and printed nothing.
 const SILENT: &str = "exit 0";
+/// The tool that makes a site ready, and what the user reads when nobody can say that it is done.
+const SITES: &str = "site_manage";
+const INCOMPLETE: &str = jarvis_contracts::TEXTS
+    .at("site_check")
+    .at("incomplete")
+    .words();
+/// The longest change to a site.
+const LONGEST_CHANGE: usize = 4096;
+/// The tools that look at what was made.
+const LOOKS: [&str; 4] = jarvis_contracts::CHOICES.at("web_checks").list();
+/// The tools whose work leaves nothing behind that a note would tell of.
+const TRANSIENT: [&str; 5] = jarvis_contracts::CHOICES.at("web_transient").list();
 /// What Jarvis says itself of a call.
 const STATUS: &str = "tool_status";
 const MEMORY: &str = "state/jarvis/memory.sqlite";
@@ -90,8 +109,7 @@ impl Known {
     /// What a request goes on with, or what a new one starts with.
     fn of(checkpoint: &Object, steers: &[String], began: i64) -> Self {
         let kept = |name: &str| checkpoint.get(name).and_then(Value::as_object);
-        let mut work = object(json!({"lookups": [0, false], "asked": {}}));
-        work.extend(kept("work").cloned().unwrap_or_default());
+        let mut work = kept("work").cloned().unwrap_or_default();
         work.insert("began".to_owned(), began.into());
         Self {
             is_private: kept("provenance")
@@ -109,6 +127,30 @@ fn object(value: Value) -> Object {
     }
 }
 
+/// What a request needs to be read with.
+pub struct With {
+    pub events: Events,
+    pub kept: Kept,
+    pub checks: Checks,
+    pub outside: Arc<Outside>,
+    pub beside: Beside,
+    pub videos: Watched,
+    pub stop: watch::Receiver<bool>,
+}
+
+/// A request that the engine says is over, before the tools beside it have.
+pub struct Finished {
+    replied: Replied,
+    /// The tools are to say what becomes of a site.
+    site: bool,
+    /// A site was made ready.
+    is_staged: bool,
+}
+
+fn incomplete() -> String {
+    format!("\n\n{INCOMPLETE}")
+}
+
 /// A request while it runs, as far as it is known here.
 pub struct Reads {
     pub request: String,
@@ -120,14 +162,18 @@ pub struct Reads {
     chat: Object,
     /// Whether the engine said how the request ended.
     is_over: bool,
+    /// The request was stopped: nothing begins any more.
+    is_stopping: bool,
+    stop: watch::Receiver<bool>,
     /// Whether all of its work is done.
     is_done: bool,
     /// What the request read. The chat before it counts, too.
     outside: Arc<Outside>,
     /// From where a checkpoint says that it read, or a tool of the engine told.
     seen: BTreeSet<String>,
-    /// The tools beside the engine, by name.
-    beside: HashSet<String>,
+    pub beside: Beside,
+    pub videos: Watched,
+    links: Links,
     made: made::Calls,
     /// What a restart needs to know beside the engine's own state.
     known: Known,
@@ -143,15 +189,16 @@ pub struct Reads {
 
 impl Reads {
     /// `steers` were added before a restart, and the request began at the second `began`.
-    pub fn new(
-        asked: &TurnAsked,
-        steers: &[String],
-        began: i64,
-        events: Events,
-        kept: Kept,
-        checks: Checks,
-        outside: Arc<Outside>,
-    ) -> Self {
+    pub fn new(asked: &TurnAsked, steers: &[String], began: i64, with: With) -> Self {
+        let With {
+            events,
+            kept,
+            checks,
+            outside,
+            mut beside,
+            videos,
+            stop,
+        } = with;
         let checkpoint = asked.resume.clone().unwrap_or_default();
         let kept_of = |name: &str| checkpoint.get(name).unwrap_or(&Value::Null);
         let provenance = kept_of("provenance");
@@ -160,10 +207,14 @@ impl Reads {
         if !asked.pictures.is_empty() {
             outside.marked(PICTURE);
         }
-        outside.restore(kept_of("heard"), &provenance["lost"]);
+        outside.restore(&provenance["lost"]);
         let mut made = made::Calls::default();
-        made.restore(kept_of("work"));
-        Self {
+        let work = kept_of("work");
+        made.restore(work);
+        let names = work["asked"].as_object().into_iter().flatten();
+        beside.asked.extend(names.map(|(name, _)| name.clone()));
+        let rows = kept_of("heard").as_array().cloned();
+        let mut reads = Self {
             request: asked.request.clone(),
             events,
             kept,
@@ -171,9 +222,13 @@ impl Reads {
             says: Vec::new(),
             chat: Object::new(),
             is_over: false,
+            is_stopping: false,
+            stop,
             is_done: false,
             seen: seen.collect(),
-            beside: HashSet::new(),
+            beside,
+            videos,
+            links: Links::new(&asked.web_state),
             made,
             known: Known::of(&checkpoint, steers, began),
             outside,
@@ -182,6 +237,20 @@ impl Reads {
             context: None,
             checkpoint,
             memory: None,
+        };
+        for row in rows.iter().flatten() {
+            reads.saw(heard::again(row));
+        }
+        reads
+    }
+
+    /// Takes in what the request read from outside, for the checks here and those of the tools.
+    fn saw(&mut self, heard: Heard) {
+        if heard::origin_gives_addresses(&heard.origin) {
+            self.links.gave(&heard.text);
+        }
+        if let Some(row) = self.outside.saw(heard) {
+            self.beside.hears(row);
         }
     }
 
@@ -189,9 +258,10 @@ impl Reads {
         self.is_over
     }
 
-    /// What is left of it: where it is recorded, and what the chat keeps.
-    pub fn over(self) -> (Kept, Option<Object>) {
-        (self.kept, self.memory)
+    /// What is left of it: where it is recorded, what the chat keeps of one without a reply, and the
+    /// links of the chat.
+    pub fn over(self) -> (Kept, Option<Object>, Links) {
+        (self.kept, self.memory, self.links)
     }
 
     /// Notes what the chat before it brought, and that this engine answers it.
@@ -206,18 +276,10 @@ impl Reads {
         self.save().await
     }
 
-    /// Which tools the engine has, by its `start` line.
-    pub fn offers(&mut self, tools: &Value) {
-        let tools = tools.as_array().into_iter().flatten();
-        let beside = tools.filter(|tool| tool["runs"] == "there");
-        let names = beside.filter_map(|tool| Some(tool["name"].as_str()?.to_owned()));
-        self.beside = names.collect();
-    }
-
     /// What stands beside the user's words: which pictures there are, and what the memory holds.
-    pub async fn beside(&mut self, asked: &TurnAsked, tools: &Tools) -> Vec<String> {
+    pub async fn stands_beside(&mut self, asked: &TurnAsked) -> Vec<String> {
         let mut beside = vec![attached(asked).await];
-        if tools.has("memory_search") {
+        if self.beside.tools.has("memory_search") {
             let (words, profile) = (asked.words.clone(), asked.profile.clone());
             // Later than this it is of no use, and it ends by itself.
             let until = Until::after(jarvis_tools_memory::recall_limit());
@@ -250,7 +312,8 @@ impl Reads {
         line: &[u8],
         calls: &Arc<Calls>,
         is_stopping: bool,
-    ) -> Result<Option<Replied>, Ends> {
+    ) -> Result<Option<Finished>, Ends> {
+        self.is_stopping |= is_stopping;
         let read = lines::read(line, &self.request, is_stopping);
         let read = read.map_err(|_| self.not_the_engine())?;
         let Some(read) = read else {
@@ -270,21 +333,32 @@ impl Reads {
                 asked.map_err(|_| self.not_the_engine())?;
             }
             Line::ToolCall(call) => {
-                let no = super::super::tools::failed(UNCHECKED, false, "blocked");
-                self.say("tool_result", json!({"id": call.id, "result": no}));
+                self.beside.call(call).map_err(|_| self.not_the_engine())?;
+                self.goes_on().await?;
             }
             Line::Check { id, name, args } => {
                 let asked = self.checks.begin(id, name, args);
                 asked.map_err(|_| self.not_the_engine())?;
             }
             Line::ReadResults { id } => self.say("pages", json!({"id": id, "pages": []})),
-            Line::Approve { id, hash, .. } => {
+            Line::Approve { id, hash, action } => {
+                // What may run was decided when it was offered, and the tool checks each call itself.
+                // The engine's own edits and commands ask otherwise (`Check`).
+                let op = action.get("op").and_then(Value::as_str).unwrap_or_default();
+                let is_remote = action.get("kind").is_some_and(|kind| kind == "remote");
+                let is_ours = is_remote && self.beside.tools.has(op);
+                let answer = if is_ours { "once" } else { "deny" };
                 self.say(
                     "approval",
-                    json!({"id": id, "hash": hash, "answer": "deny"}),
+                    json!({"id": id, "hash": hash, "answer": answer}),
                 );
             }
-            Line::Cancel { id } => calls.cancel(&id),
+            Line::Cancel { id } => {
+                calls.cancel(&id);
+                self.with_now(async |beside, now| beside.cancel(&id, now).await)
+                    .await?;
+                self.goes_on().await?;
+            }
             Line::Steered { .. } => self.events.tell(TurnEvent::Steered(0)).await?,
             Line::Event { event } => self.event(&event).await?,
             Line::Audit { event } => self.kept.decided(&event).await,
@@ -381,6 +455,122 @@ impl Reads {
         Ok(self.events.progress(written, self.answers + 1).await?)
     }
 
+    /// Does something with the calls beside the engine, by what the request is now.
+    async fn with_now(
+        &mut self,
+        does: impl AsyncFnOnce(&mut Beside, &Now<'_>) -> Result<(), NoTools>,
+    ) -> Result<(), Ends> {
+        let made = &self.made;
+        let now = Now {
+            listed: &self.links.listed(),
+            whole: &|path| made.read_at(path),
+            marks: self.outside.marks(),
+            is_stopped: self.is_stopping || *self.stop.borrow(),
+        };
+        let done = does(&mut self.beside, &now).await;
+        done.map_err(|_| Ends::Failed(Why::Workspace))
+    }
+
+    /// Begins the calls beside the engine that may, and tells it of those that ended here.
+    async fn goes_on(&mut self) -> Result<(), Ends> {
+        self.with_now(async |beside, now| beside.starts(now).await)
+            .await?;
+        while let Some(ended) = self.beside.next_ended() {
+            self.tool_ended(ended).await?;
+            self.with_now(async |beside, now| beside.starts(now).await)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Takes what was said of a call that is about to send something to the web.
+    pub async fn judged(&mut self, number: &str, refused: Option<Refusal>) -> Result<(), Ends> {
+        self.with_now(async |beside, now| beside.judged(number, refused, now).await)
+            .await?;
+        self.goes_on().await
+    }
+
+    /// Takes what the tools beside the engine say. Their word on all of their work, if it is that.
+    pub async fn tools_said(&mut self, said: Said) -> Result<Option<Option<Object>>, Ends> {
+        match said {
+            Said::Ended {
+                question,
+                call,
+                result,
+            } => {
+                let ended = Ended {
+                    question,
+                    call,
+                    result,
+                };
+                self.tool_ended(ended).await?;
+                self.goes_on().await?;
+            }
+            Said::Relayed(relayed) => {
+                let line = &relayed.line;
+                // They may say nothing else to the page or to this server.
+                if let Some(picture) = line.get("shown_image") {
+                    self.events.picture(picture, line.get("caption")).await?;
+                } else if let Some(call) = line.get("watch") {
+                    let asked = self.videos.ask(call.clone());
+                    asked.map_err(|_| Ends::Failed(Why::Workspace))?;
+                }
+            }
+            Said::Finished(said) => return Ok(Some(said)),
+        }
+        Ok(None)
+    }
+
+    async fn tool_ended(&mut self, ended: Ended) -> Result<(), Ends> {
+        let Ended {
+            question,
+            call,
+            mut result,
+        } = ended;
+        if let Some(state) = result.remove("web_state").filter(|it| !it.is_null()) {
+            self.links.told(state.as_str().unwrap_or_default());
+        }
+        result.remove("more"); // Only this server grants it.
+        let how = result.remove("typed");
+        let made = self.made.get(&call);
+        if let (Some(made), Some("password" | "words")) =
+            (made, how.as_ref().and_then(Value::as_str))
+        {
+            typed(&made.name, &made.args, how == Some("password".into()));
+        }
+        let name = self.beside.over(&question);
+        let origin = heard::place(&result);
+        // One beside it in the same answer may be of another tool.
+        let args = made.filter(|made| made.name == name).map(|made| &made.args);
+        let is_ok = result.get("ok") == Some(&true.into());
+        let more = if origin == Some(WEB) && is_ok && !self.beside.tools.acts(&name) {
+            self.beside.lookups.ended(args)
+        } else {
+            None
+        };
+        if let Some(origin) = origin {
+            self.made.came(&call, origin);
+            self.seen.insert(origin.to_owned());
+            self.known.is_private |= chat::PRIVATE.contains(&origin);
+            // What only this text names is no wish of the user's, for a command's hosts either.
+            let text = result.get("text").and_then(Value::as_str);
+            self.saw(heard::plain(origin, text.unwrap_or_default()));
+        }
+        if let Some(more) = more {
+            let deep = self.beside.lookups.deep();
+            self.kept.deepened(deep, &more["seconds"]).await;
+            result.insert("more".to_owned(), more);
+        }
+        if !call.is_empty()
+            && let Some(finished) = self.checkpoint.get_mut("finished")
+        {
+            finished[call] = result.clone().into(); // A restart from now on finds it.
+        }
+        self.save().await?;
+        self.say("tool_result", json!({"id": question, "result": result}));
+        Ok(())
+    }
+
     async fn event(&mut self, event: &Object) -> Result<(), Ends> {
         let is = |name: &str, value: &str| event.get(name).is_some_and(|it| it == value);
         let key = event.get("id").and_then(Value::as_str).unwrap_or_default();
@@ -410,7 +600,7 @@ impl Reads {
         }
         let op = known_as(&name);
         untyped(&name, &mut args);
-        if !self.beside.contains(&name) {
+        if !self.beside.tools.has(&name) {
             // Those beside record their own calls, once checked.
             let is_made_up = !HERE.contains(&&*name);
             self.kept
@@ -439,7 +629,7 @@ impl Reads {
         if let Some(origin) = origin.filter(|_| !is_silent) {
             self.known.is_private = true;
             self.seen.insert(origin.to_owned());
-            self.outside.saw(if ok {
+            self.saw(if ok {
                 heard::printed(name, args, origin, text)
             } else {
                 heard::plain(origin, text)
@@ -447,7 +637,8 @@ impl Reads {
         }
         self.made.ended(key, &made, event);
         self.events.returned(key, known_as(name), event).await?;
-        let origin = origin.unwrap_or(STATUS);
+        let came_from = self.made.came_from(key);
+        let origin = origin.or(came_from).unwrap_or(STATUS);
         self.kept.result(key, name, text, ok, origin).await;
         Ok(())
     }
@@ -472,6 +663,10 @@ impl Reads {
         }
         let mut work = known.work.clone();
         work.extend(self.made.kept());
+        work.insert("lookups".to_owned(), self.beside.lookups.kept());
+        let asked = self.beside.asked.iter();
+        let asked: Object = asked.map(|name| (name.clone(), true.into())).collect();
+        work.insert("asked".to_owned(), asked.into());
         for (name, value) in [
             ("steers", known.steers.clone()),
             ("provenance", provenance),
@@ -503,28 +698,38 @@ impl Reads {
         true
     }
 
+    /// Notes which tools the engine was offered, for the notes over the reply.
+    pub fn offered(&mut self) {
+        let acting = self.beside.tools.acting();
+        let acting = acting.filter(|name| !TRANSIENT.contains(&&***name));
+        self.made.receipts.acts(acting.cloned());
+    }
+
     /// Ends what still runs for the request, once its engine has ended.
     pub async fn close(&mut self) {
+        self.videos.end().await;
         self.checks.end(self.is_done).await;
         for (key, op) in self.made.lost() {
             self.kept.lost(&op, &key).await;
         }
     }
 
-    async fn finish(&mut self, finish: lines::Finish) -> Result<Replied, Ends> {
+    /// Takes the engine's word that the request is over.
+    async fn finish(&mut self, finish: lines::Finish) -> Result<Finished, Ends> {
         self.is_over = true;
         let changed = finish.proof.get("changed"); // Before a restart, too.
         self.made.receipts.wrote |= changed.is_some_and(|it| !is_nothing(it));
         let memory = self.remembered(&finish.turn);
         let is_stopped = finish.outcome == "stopped" || finish.code == "revoked";
-        if is_stopped || ["invalid_start", "ended"].contains(&&*finish.code) {
+        let memory = if is_stopped || ["invalid_start", "ended"].contains(&&*finish.code) {
             let how = if is_stopped { "stopped" } else { "failed" };
             self.memory = memory.map(|turn| lines::cut_short(turn, &finish.receipts, how));
-            if is_stopped {
-                return Err(Ends::Stopped);
-            }
+            None
         } else {
-            self.memory = memory;
+            memory
+        };
+        if is_stopped {
+            return Err(Ends::Stopped);
         }
         let is_completed = finish.outcome == "completed";
         let text = if is_completed {
@@ -537,25 +742,96 @@ impl Reads {
         let context = self.context.as_ref();
         let context = context.map(|(event, is_estimate)| (event, *is_estimate, turns));
         let (made, ms) = self.written;
-        let mut stats = events::stats(made, ms / 1000.0, context);
+        let stats = events::stats(made, ms / 1000.0, context);
         self.is_done = is_completed && self.is_complete(&finish.proof).await;
+        let pages = changed.and_then(Value::as_array).into_iter().flatten();
+        let mut pages = pages.filter_map(Value::as_str);
+        let has_pages = pages.any(|path| path.ends_with(".html"));
+        let is_built = finish.proof.get("built") == Some(&true.into());
+        let is_staged = self.beside.asked.contains(SITES);
+        let has_site = is_staged || has_pages || is_built;
+        Ok(Finished {
+            replied: Replied {
+                text,
+                memory,
+                summary: chat::kept_summary(&finish.chat, &self.chat)
+                    .and_then(|summary| chat::clean_summary(&summary.into())),
+                stats,
+                site_change: None,
+            },
+            site: has_site && is_completed && self.beside.tools.has(SITES),
+            is_staged,
+        })
+    }
+
+    /// Asks the tools how their work went, unless there was none that has an outcome. Whether they are
+    /// to say it.
+    pub async fn asks_the_tools(&mut self, finished: &mut Finished) -> bool {
+        let Finished {
+            replied,
+            site,
+            is_staged,
+        } = finished;
+        if *is_staged && !*site {
+            replied.text.push_str(&incomplete()); // Nobody can say that the site is done.
+        }
+        let asked = &self.beside.asked;
+        let has_worked = asked
+            .iter()
+            .any(|name| super::super::told::WRITERS.contains(&&**name) || LOOKS.contains(&&**name));
+        if !*site && !has_worked {
+            return false;
+        }
+        let asks = self.beside.tools.finish(&replied.text, self.is_done, *site);
+        let is_asked = asks.await.is_ok();
+        if !is_asked {
+            self.nobody_knows(finished);
+        }
+        is_asked
+    }
+
+    /// The tools did not say how their work went.
+    pub fn nobody_knows(&self, finished: &mut Finished) {
+        let words = "What became of the work of a web request's tools is unknown";
+        Log::new(Level::Warning, "web.tools.unknown", words).write();
+        if finished.site && finished.is_staged {
+            finished.replied.text.push_str(&incomplete());
+        }
+    }
+
+    /// The end of a request, with what the user is told of the work over its reply. `said` is the word
+    /// of the tools on theirs.
+    pub async fn replied(&self, finished: Finished, said: Option<Object>) -> Result<Replied, Ends> {
+        let mut replied = finished.replied;
+        let said = said.unwrap_or_default();
+        if let Some(reply) = said.get("reply") {
+            replied.text = reply
+                .as_str()
+                .map_or_else(|| reply.to_string(), str::to_owned);
+        }
+        let notes = said.get("notes").and_then(Value::as_array);
+        let notes = notes.into_iter().flatten().map(|note| {
+            note.as_str()
+                .map_or_else(|| note.to_string(), str::to_owned)
+        });
+        let is_checked = said.get("checked") == Some(&true.into());
         let shown = &self.events.shown;
-        let text = self.made.receipts.told(shown, &text, &[], false);
-        let text = text.map_err(|error| super::workspace(&error))?;
+        let notes: Vec<_> = notes.collect();
+        let receipts = &self.made.receipts;
+        let text = receipts.told(shown, &replied.text, &notes, is_checked);
+        replied.text = text.map_err(|error| super::workspace(&error))?;
+        let change = said.get("site_change").and_then(Value::as_object);
+        let change = change.filter(|change| !change.is_empty());
+        let is_short = |change: &&Object| dumps(&(*change).clone().into()).len() < LONGEST_CHANGE;
+        replied.site_change = change.filter(is_short).cloned();
         let outcomes = self.made.outcomes();
         if !outcomes.is_empty() {
-            stats.insert("outcomes".to_owned(), outcomes.into());
+            replied.stats.insert("outcomes".to_owned(), outcomes.into());
         }
         if let Some(intent) = events::intent(&self.checks.allowed().intent().await) {
-            stats.insert("intent".to_owned(), intent.into());
+            replied.stats.insert("intent".to_owned(), intent.into());
         }
-        Ok(Replied {
-            text,
-            memory: None,
-            summary: chat::kept_summary(&finish.chat, &self.chat)
-                .and_then(|summary| chat::clean_summary(&summary.into())),
-            stats,
-        })
+        Ok(replied)
     }
 
     /// What the chat keeps of the turn, never without where its text came from.

@@ -33,7 +33,7 @@ const VERSION: u8 = 2;
 const MOST_BYTES: usize = 65_536;
 const READ: &str = "READ";
 const WORKSPACE: &str = "/workspace/";
-const STOPPED: &str =
+pub const STOPPED: &str =
     jarvis_contracts::Json::new(include_str!("../../../../../contracts/gate.json"))
         .at("web")
         .at("refused")
