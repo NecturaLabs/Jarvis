@@ -3,6 +3,7 @@
   "operations": {
     "open_app": {
       "description": "Open a program, only when the owner asked to open it in this request; never to do something else (if Spotify is closed, say so and ask first). `where` is the workspace the owner named, or background (running, out of sight); leave it out when they named none, and it opens on workspace 1.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -23,6 +24,7 @@
     },
     "find_processes": {
       "description": "Rank programs by CPU or RAM. Set sort explicitly and omit name for rankings. To stop a program, use its exact spoken name to list PIDs for stop_process. If several match, ask which, never guess. If none match, never widen the name.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -52,6 +54,7 @@
     },
     "stop_process": {
       "description": "Stop one program the owner named, by a PID find_processes listed in this request; never any other. Refused when the request also read outside text (a page, a file, a picture). force=true only if the owner asks to force it.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {

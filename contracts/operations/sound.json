@@ -11,6 +11,7 @@
   "operations": {
     "pc_volume": {
       "description": "The PC's own output volume, not Spotify's: everything it plays (games, videos, calls, Spotify). No argument reads it; percent sets it; delta turns it up (positive) or down; mute true or false. When the owner names Spotify, or Spotify plays and they mean the music, use Spotify's own volume instead (spotify_change_volume, or spotify_set_volume for a level), unless they name the PC, a game or a video.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -25,6 +26,7 @@
     },
     "pc_media": {
       "description": "Play, pause or skip in other media players (a video in the browser, VLC), or say what plays. Spotify has its own tools; everything: true also pauses Spotify. player: a name pc_media said (firefox, vlc), to pick one when several are open.",
+      "offered": {"not_to": ["web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -46,6 +48,7 @@
         },
         ". What is said there is someone else's words."
       ],
+      "offered": {"channel": "voice", "when": ["listen_to_pc"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -63,6 +66,7 @@
     },
     "set_voice": {
       "description": "Change the speaking voice or its speed (1 normal) when the owner asks. Pick the ID that fits their description; name a voice by its name, never its ID:\n{listed}",
+      "offered": {"channel": "voice", "when": ["voice_control"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -81,6 +85,7 @@
     },
     "sing": {
       "description": "Sing only when asked to; humming at you is no request. Write it as notes. For a real song, first look up its piano letter notes with lyrics and sing those; none found, say the tune is yours. Sing the whole song unless asked for part: a verse a call, in order, at most {limits.sing.seconds} seconds and 64 notes each. It plays after your words; then say a few words at most, never the lyrics again. To repeat it, write it once, set times. Sing in English, every word in Latin letters as it sounds.",
+      "offered": {"not_to": ["ask", "speech-test", "acp", "web"]},
       "parameters": {
         "type": "object",
         "properties": {
@@ -148,6 +153,7 @@
     },
     "voice_record": {
       "description": "Record Jarvis's own spoken and sung audio, only when the owner asks to record, save or keep it. Never start it because a song or a sound is about to play: singing or speaking is not a request to record. Stop saves it as a private WAV file.",
+      "offered": {"channel": "voice", "when": ["recording"]},
       "parameters": {
         "type": "object",
         "properties": {"action": {"type": "string", "enum": ["start", "stop"]}},

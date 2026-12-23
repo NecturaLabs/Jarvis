@@ -2,11 +2,22 @@
   "summary": "The owner's files: list a folder, search files for text or names, read a file, write or change a file.",
   "operations": {
     "list_dir": {
-      "description": "{listing}",
+      "description": [
+        {"$when": "in_workspace", "$say": "List a folder in the workspace ({label}), with sizes and dates. Never guess a path: list the folder first."},
+        {"$when": "!in_workspace", "$say": "List a folder on the owner's PC, with sizes and dates. Never guess a path: list the likely folder first."}
+      ],
       "parameters": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": [
+              {"$when": "in_workspace", "$say": "In {label}: use {label} for the root or a relative path like notes.md (never ~/)"},
+              {"$when": "!in_workspace", "$say": "Starts with ~/"}
+            ]
+          },
           "pattern": {
             "type": "string",
             "maxLength": 100,
@@ -24,14 +35,25 @@
       "summary": "list {path|that folder}",
       "side_effect": false,
       "concurrent": true,
-      "first_note": "{note}"
+      "first_note": [
+        {"$when": "in_workspace", "$say": "Use {label} or a relative path inside it (never ~/). Narrow a big folder with pattern, and list a subfolder rather than guess a path."},
+        {"$when": "!in_workspace", "$say": "Paths start with ~/. Narrow a big folder with pattern, and list a subfolder rather than guess a path."}
+      ]
     },
     "search_files": {
       "description": "Find which file mentions something, or a file by name, in a folder and below it, then read_file the one it names. Use it, not a shell command.",
       "parameters": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{folder}"},
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": [
+              {"$when": "in_workspace", "$say": "Folder in {label} to search, such as {label}"},
+              {"$when": "!in_workspace", "$say": "Folder to search, such as ~/Projects"}
+            ]
+          },
           "pattern": {
             "type": "string",
             "maxLength": 300,
@@ -83,7 +105,15 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": [
+              {"$when": "in_workspace", "$say": "In {label}: use {label} for the root or a relative path like notes.md (never ~/)"},
+              {"$when": "!in_workspace", "$say": "Starts with ~/"}
+            ]
+          },
           "from_line": {"type": "integer", "minimum": 1, "maximum": 10000000},
           "from_char": {"type": "integer", "minimum": 1, "maximum": "{files.limits.read_bytes}"}
         },
@@ -105,7 +135,15 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "{path}"},
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": [
+              {"$when": "in_workspace", "$say": "In {label}: use {label} for the root or a relative path like notes.md (never ~/)"},
+              {"$when": "!in_workspace", "$say": "Starts with ~/"}
+            ]
+          },
           "content": {"type": "string", "maxLength": "{part}"},
           "mode": {"type": "string", "enum": ["create", "replace", "append", "edit"]},
           "find": {"type": "string", "maxLength": "{part}"}

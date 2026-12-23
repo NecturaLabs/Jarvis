@@ -79,7 +79,11 @@ its `operations` by name. One operation has:
   has none. One that has to work something out stays in the code;
 - the fields of `Operation` (`packages/jarvis/src/jarvis/operations.py`) that are not their default, such as
   `side_effect`, `targets`, `clamped` or `contained`. `prepares` says that it finds what a request names before it runs;
-- `web`, for Jarvis Web: another `description`, others for single `arguments`, and `brief` when the rest have none.
+- `offered`, who has it: only the `channel` "voice" or "chat", `only_to` or `not_to` some front ends, `when` all of the
+  named flags hold, and `always` for how Jarvis answers, which nobody can switch off. Without it everyone has it. One of
+  the whole file holds for each operation that has none of its own;
+- `web`, for Jarvis Web: another `description` or `more` behind it, changed `properties` of the schema (null takes one
+  away), other descriptions of single `arguments`, and `brief` when the rest have none.
 
 A name in braces is filled in by the code that builds the operation. With dots it is a value of another contract:
 `{schedule.repeats}`. A text that is nothing but such a name becomes the value itself, a number or a list, and
@@ -88,6 +92,10 @@ A name in braces is filled in by the code that builds the operation. With dots i
 `description` may be such a list, whose pieces are joined. A name that is missing or that nobody asked for is an error.
 
 `name@web` is the same tool with another definition for Jarvis Web.
+
+`index.json` has the `groups` in their order, the `fronts` with the channel of each, what each of the `flags` means, the
+arguments the agent itself adds to a look-up, what the web's engine does itself (`web`), and the `order` in which the
+model gets the tools. Its cached prompt begins with them, so a new tool goes where it belongs and moves no other.
 
 `tests/test_contract_copies.py` fails when code names a constant with the number of one of these limits and a word of
 its name, writes out a whole list of two or more options, or repeats a sentence. A constant that has the same number

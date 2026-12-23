@@ -6,7 +6,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `toolswitch.py`
 
-**Owns.** Each tool's setting for `jarvisctl tools` and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.CODING_ONLY` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
+**Owns.** Each tool's setting for `jarvisctl tools` and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.SOMETIMES` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
@@ -333,7 +333,7 @@ A change holds the file's lock (`persona.json.lock`, `flock`) from its first loo
 
 ### `todos.py`
 
-**Owns.** `todo_write` and `TodoList`: the conversation's todo list (at most 20 tasks, one in progress), offered only to `jarvisctl acp` and the web chat (`app.SHOWS_TODOS`), cleared by the registry's resets (a new conversation), kept by `/compact`; an ACP session subscribes to send it as its plan (`acp.Planned`), and the web chat shows it above the reply.
+**Owns.** `todo_write` and `TodoList`: the conversation's todo list (at most 20 tasks, one in progress), offered only to `jarvisctl acp` and the web chat, cleared by the registry's resets (a new conversation), kept by `/compact`; an ACP session subscribes to send it as its plan (`acp.Planned`), and the web chat shows it above the reply.
 
 **Must not.** Reach the agent or the model, or keep a list of anything but the chat's.
 

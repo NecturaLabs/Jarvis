@@ -4,41 +4,14 @@ import hashlib
 import json
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any
+from typing import Any, Final
 
+from jarvis import operationdata
 from jarvis.operations import OperationError, Result
 
 ACTIONS = ("viewport", "reload", "wheel", "mousemove", "evaluate", "console", "errors")
-KEYS = [
-    "Tab",
-    "Shift+Tab",
-    "Enter",
-    "Escape",
-    "Space",
-    "PageDown",
-    "PageUp",
-    "Home",
-    "End",
-    "ArrowLeft",
-    "ArrowRight",
-    "ArrowDown",
-    "ArrowUp",
-]
-EXPECT = [
-    "down",
-    "up",
-    "right",
-    "left",
-    "stationary",
-    "fits",
-    "dialog_open",
-    "dialog_closed",
-    "focus_kept",
-    "focus_moved",
-    "focus_inside",
-    "focus_selected",
-    "inner_scroll",
-]
+KEYS: Final[list[str]] = operationdata.limit("browser_act", "key", "enum")
+EXPECT: Final[list[str]] = operationdata.limit("browser_act", "expect", "enum")
 # This expression is constant. No selectors, URLs or text supplied by the caller.
 OBSERVE = """(async () => {
  const el = document.activeElement, root = document.documentElement;
@@ -87,24 +60,6 @@ OBSERVE = """(async () => {
  visible:visible.slice(0,12).map(label),
  partial:incomplete || visible.length>12 || choices.length>8};
 })()"""
-
-
-def properties() -> dict[str, object]:
-    """Extra arguments available only to the isolated Web preview."""
-    offset = {"type": "integer", "minimum": -3000, "maximum": 3000}
-    size = {"type": "integer", "minimum": 240, "maximum": 2048}
-    return {
-        "action": {
-            "type": "string",
-            "enum": ["element", "key", "wheel", "resize", "reload", "observe"],
-        },
-        "key": {"type": "string", "enum": KEYS},
-        "dx": offset,
-        "dy": offset,
-        "width": size,
-        "height": size,
-        "expect": {"type": "string", "enum": EXPECT},
-    }
 
 
 def commands(args: dict[str, Any]) -> list[list[str]]:

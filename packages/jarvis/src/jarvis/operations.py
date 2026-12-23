@@ -37,12 +37,7 @@ MAX_PROGRESS = LIMITS["progress_line"]["characters"]  # of one such line
 AGENT_ARGS = frozenset({PROGRESS, DEPTH})
 # How the voice prompt tells the model to use them (`prompts/voice.md`): each schema stays short,
 # since every narrated look-up carries it in every first call.
-_DEPTH_ARG = {"type": "string", "enum": ["quick", THOROUGH]}
-_PROGRESS_ARG = {
-    "type": "string",
-    "maxLength": MAX_PROGRESS,
-    "description": "Said aloud as it runs",
-}
+_AGENT_ARGS: Final = operationdata.AGENT_ARGUMENTS
 MAX_INTEGER = 2**31 - 1
 _SAID: Final = TEXTS["argument"]
 # The agent's `<data origin="…">` and `</data>` around outside text, at the longest origin's name.
@@ -823,8 +818,8 @@ class Operation:
         """Return the OpenAI tool definition, with the agent's own arguments it offers last."""
         parameters = self.parameters
         extra = {
-            **({DEPTH: _DEPTH_ARG} if self.deepens else {}),
-            **({PROGRESS: _PROGRESS_ARG} if self.narrated else {}),
+            **({DEPTH: _AGENT_ARGS[DEPTH]} if self.deepens else {}),
+            **({PROGRESS: _AGENT_ARGS[PROGRESS]} if self.narrated else {}),
         }
         if extra:
             parameters = {**parameters, "properties": {**parameters.get("properties", {}), **extra}}
