@@ -103,6 +103,7 @@ impl Home {
             place: self.place.clone(),
             values: setup.values,
             limits: setup.limits,
+            channel: Front::Ask.channel(),
             request: "a".into(),
             stop: Stop::default(),
         }

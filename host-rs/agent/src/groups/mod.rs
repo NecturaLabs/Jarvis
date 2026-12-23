@@ -6,7 +6,9 @@ mod documents;
 mod files;
 mod listed;
 mod own;
+mod screen;
 mod shell;
+mod shown;
 mod spawned;
 mod spotify;
 mod stats;
@@ -27,6 +29,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),
         Box::new(apps::Apps::new(listed)),
+        Box::new(screen::Screen::default()),
         Box::new(documents::Documents::new(values, place)),
         Box::new(spotify::Music::new(values, place, session)),
     ]

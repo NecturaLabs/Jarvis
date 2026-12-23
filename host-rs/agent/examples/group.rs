@@ -160,6 +160,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         place,
         values: setup.values.clone(),
         limits: setup.limits.clone(),
+        channel: front.channel(),
         request: "a".into(),
         stop: Stop::default(),
     };

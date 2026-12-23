@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from jarvis import logfiles
 from jarvis.operations import OperationError, OperationRefusedError, Result
-from jarvis.pictures import MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
+from jarvis.pictures import MANY_PICTURES_SIDE, MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
 from jarvis.pictures import SUFFIXES as PICTURE_SUFFIXES
 from jarvis.policy import Origin
 from jarvis.web.page import Page, PageError
@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 MAX_SEEN_PICTURES: Final[int] = LIMITS["seen_pictures"]  # that one see_pictures call shows
 # Up to this many are seen at full size; more are seen smaller.
 FULL_SIZE_PICTURES: Final[int] = LIMITS["full_size_pictures"]
-MANY_PICTURES_SIDE = 1280  # so eight pictures fit the context: about 900 tokens each
 SEEN_TOGETHER: Final[int] = LIMITS["seen_together"]  # pictures fetched at once
 # Of a page's pictures, listed with web_read.
 MAX_LISTED_PICTURES: Final[int] = LIMITS["listed_pictures"]

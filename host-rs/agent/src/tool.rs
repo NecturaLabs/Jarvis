@@ -16,7 +16,7 @@ use std::{
 };
 
 use jarvis_gate::{Args, OwnerOnly, Request};
-use jarvis_operations::Operation;
+use jarvis_operations::{Channel, Operation};
 use jarvis_program::words::line;
 use jarvis_services::Place;
 use jarvis_system::scope::Stop;
@@ -365,6 +365,7 @@ pub struct Desk {
     pub values: Map<String, Value>,
     /// Those of the channel, such as how much of a result the model reads.
     pub limits: Limits,
+    pub channel: Channel,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.

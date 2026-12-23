@@ -21,6 +21,7 @@ jarvis-local = { path = "../../cli-rs/local" }
 jarvis-logs = { path = "../logs" }
 jarvis-model = { path = "../model" }
 jarvis-operations = { path = "../operations" }
+jarvis-pictures = { path = "../pictures" }
 jarvis-program = { path = "../program" }
 jarvis-records = { path = "../records" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
@@ -28,6 +29,7 @@ jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
+jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-media = { path = "../tools-media" }
 jarvis-tools-memory = { path = "../tools-memory" }

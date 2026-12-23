@@ -6,17 +6,17 @@
 
 use std::{sync::Arc, time::Duration};
 
-use jarvis_gate::{Args, OwnerOnly};
+use jarvis_gate::Args;
 use jarvis_program::words::line;
 use jarvis_system::until::Until;
 use serde_json::{Value, json};
 
 use super::{
-    desktop,
+    desktop::{self, PROCESS},
     listed::{self, FACTS, Listed, say},
     spawned, stats,
 };
-use crate::tool::{Answer, Asked, Done, Failed, GATE, Group, How, Nobody, OWN, prefix};
+use crate::tool::{Answer, Asked, Done, Failed, Group, How, Nobody, OWN, prefix};
 
 const OPENS: &str = "open_app";
 const FINDS: &str = "find_processes";
@@ -25,8 +25,6 @@ const STOPS: &str = "stop_process";
 const SESSION: &str = "processes";
 /// For one that hangs: a list of all measures for half a second.
 const WITHIN: Duration = Duration::from_secs(10);
-/// The names of programs, and the titles of their windows.
-const ORIGIN: &str = "process";
 
 pub struct Apps {
     listed: Arc<Listed>,
@@ -36,36 +34,25 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
-fn owner_only(action: String, allowed_outside: Option<Vec<String>>) -> OwnerOnly {
-    OwnerOnly {
-        action,
-        allow_delegated: true,
-        allow_scheduled: true,
-        allow_overlap: true,
-        allowed_outside,
-    }
-}
-
 /// What the toolbox must know to open a program.
 fn setting(asked: &Asked<'_>) -> Value {
-    let (desk, apps) = (asked.desk, &asked.desk.values["apps"]);
-    json!({
+    let apps = &asked.desk.values["apps"];
+    let mut setting = json!({
         "caller": desktop::caller(asked),
         "socket": stats::hyprland(),
         "apps": apps["programs"],
         "installed": apps["installed"],
         "words": asked.moment.request.owner(),
-        "entries": stats::entries(desk),
-        "steam": [
-            format!("{}/Steam", desk.place.data_home),
-            desk.place.home().join(".steam/steam"),
-        ],
-    })
+    });
+    for (name, folders) in desktop::folders(asked.desk) {
+        setting[name] = folders;
+    }
+    setting
 }
 
 fn may_open(asked: &Asked<'_>) -> Result<(), Failed> {
     let action = desktop::say("open", "action", &[]);
-    asked.moment.allows(&owner_only(action, None))
+    asked.moment.allows(&desktop::owner_only(action, None))
 }
 
 /// Where it was not even looked for the program.
@@ -84,7 +71,11 @@ fn open(asked: &Asked<'_>) -> Result<Done, Failed> {
         spawned::add(window.clone(), started, since);
     }
     let is_ok = done["ok"] == true;
-    let origin = if done["outside"] == true { ORIGIN } else { OWN };
+    let origin = if done["outside"] == true {
+        PROCESS
+    } else {
+        OWN
+    };
     Ok(Done {
         origin: origin.into(),
         is_ok,
@@ -129,10 +120,8 @@ fn not_stopped(failed: &Value) -> Failed {
 /// Only the user's own request stops a program, or one that they let act for them. What it read of the
 /// programs themselves does not matter, nor what it remembers: the user asks now.
 fn may_stop(asked: &Asked<'_>) -> Result<(), Failed> {
-    let remembered = GATE["origins"]["remembered"].as_array();
-    let remembered = remembered.into_iter().flatten().filter_map(Value::as_str);
-    let allowed = remembered.chain([ORIGIN]).map(Into::into).collect();
-    let rule = owner_only(say("action", &[]), Some(allowed));
+    let outside = Some(desktop::listing_or_remembered());
+    let rule = desktop::owner_only(say("action", &[]), outside);
     asked.moment.allows(&rule)
 }
 
@@ -166,7 +155,7 @@ impl Apps {
             self.listed.add(asked, &done["shown"]);
         }
         Ok(Done {
-            origin: ORIGIN.into(),
+            origin: PROCESS.into(),
             note: text(done, "note").into(),
             ..Done::of(text(done, "text"))
         })
@@ -206,7 +195,7 @@ impl Apps {
         let seconds = FACTS["limits"]["stop_wait_s"].as_f64().unwrap_or_default();
         let within = WITHIN + Duration::from_secs_f64(seconds);
         let done = |text| Done {
-            origin: ORIGIN.into(),
+            origin: PROCESS.into(),
             ..Done::of(text)
         };
         let ended = || done(say("ended", &[("program", program)]));
