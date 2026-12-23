@@ -1368,6 +1368,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
+- The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
+  compiled ones. On a busy disk that took more than half a minute.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
