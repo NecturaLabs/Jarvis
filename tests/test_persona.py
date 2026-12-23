@@ -622,3 +622,12 @@ def test_a_change_loses_nothing_when_a_reading_fails_for_a_moment(
         assert store.operation().run({"style": "a pirate"}).ok
 
     assert (store.style(), store.language()) == ("a pirate", "fr")
+
+
+def test_half_a_character_is_kept_as_one_that_every_language_reads(tmp_path: Path) -> None:
+    """The model's JSON may hold the escape of one half alone."""
+    store = PersonaStore(tmp_path / "persona.json")
+    with request_scope(foreign=False):
+        assert store.operation().run({"style": "a pirate \U0001f3f4 \ud83c"}).ok
+
+    assert store.style() == "a pirate \U0001f3f4 \ufffd"

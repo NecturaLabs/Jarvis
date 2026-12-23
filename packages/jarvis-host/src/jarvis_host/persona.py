@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
+from jarvis.jsonutil import obj, unbroken_json
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -149,7 +150,8 @@ class PersonaStore:
         request = current_request()
         if request is None or not request.owner_asked or request.scheduled or request.pc_overlap:
             raise OperationRefusedError(owner_only("change how you talk", _because(request)))
-        return self._change(args, request)
+        # The model's JSON may hold half a character, which no other language reads in the file.
+        return self._change(obj(unbroken_json(args)), request)
 
     def _change(self, args: dict[str, Any], request: Request) -> Result:
         """Make a change that the user's own request asks for, and say how Jarvis talks now.
