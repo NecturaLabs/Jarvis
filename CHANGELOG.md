@@ -1536,6 +1536,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With `jarvis --pc-audio`, an echo of Jarvis's own answer no longer opens a new ten seconds for requests without the
+  wake word; only the time it left goes on. The mode refuses a session folder that others may write to, and a call in
+  which nobody asked anything leaves no file behind.
+- A screenshot ends at once when you stop it, also while the clipboard program hangs.
+- While the model loads, the working line of Jarvis Web says so instead of "Thinking…". Colour-blind people can tell the
+  colours of its charts apart.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.
 - In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
