@@ -273,7 +273,10 @@ impl Shown {
     }
 
     /// The same for words that are the model's alone, their first line too.
-    #[cfg(test)] // the engine's end uses it, once a request runs here
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the engine, which nothing calls yet")
+    )]
     pub fn without_echoes(&self, reply: &str) -> anyhow::Result<String> {
         self.without_receipts(reply, false)
     }

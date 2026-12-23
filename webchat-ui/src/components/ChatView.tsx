@@ -16,6 +16,7 @@ import { FollowUpQueue } from "@/components/FollowUpQueue";
 import { NoticeLine } from "@/components/NoticeLine";
 import { LimitNotice } from "@/components/UsageView";
 import { LoadError } from "@/components/ui/load-error";
+import { compaction } from "@contracts/texts.json";
 import { composerSend } from "@/lib/noticeWords";
 import { TodoList } from "@/components/TodoList";
 import { pinnedTodos, todoListKey } from "@/lib/todos";
@@ -947,7 +948,7 @@ export function ChatView({
   const calls = reply?.steps?.filter((row) => row.action !== "thought" && row.action !== "note") ?? [];
   const running = calls.findLast((row) => row.status === "running");
   const activity = liveRun ?? (manualCompactAt ? {
-    startedAt: manualCompactAt, queuedPlace: null, modelBusySince: null, compacting: "Compacting the conversation",
+    startedAt: manualCompactAt, queuedPlace: null, modelBusySince: null, compacting: compaction.running,
   } : null);
   const composerSection = (
     <div

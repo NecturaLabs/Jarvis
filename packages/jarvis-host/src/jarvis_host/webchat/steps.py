@@ -128,7 +128,7 @@ _OUTCOMES = frozenset(contract.CHOICES["step_outcome"])
 # `status` step): it ends with the `compacted` event or the next step.
 COMPACTING = {
     "request_compacting": "Compacting the run's notes",
-    "memory_summarizing": "Compacting the conversation",
+    "memory_summarizing": contract.TEXTS["compaction"]["running"],
 }
 
 

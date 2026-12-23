@@ -32,8 +32,8 @@ const LEFT_OUT: &str = SAID.at("left_out").words();
 const LOGGED: &str = SAID.at("logged").words();
 const THEIRS: Json = LOGS.at("sandboxed");
 /// The events, codes and numbers that such a program may say.
-const EVENTS: [&str; 11] = THEIRS.at("events").list();
-const CODES: [&str; 13] = THEIRS.at("codes").list();
+const EVENTS: [&str; 14] = THEIRS.at("events").list();
+const CODES: [&str; 15] = THEIRS.at("codes").list();
 const NUMBERS: [&str; 38] = THEIRS.at("numbers").list();
 const OUTCOMES: [&str; 6] = LOGS.at("outcomes").list();
 /// What a program may be ahead of this one.
