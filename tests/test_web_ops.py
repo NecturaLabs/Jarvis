@@ -837,6 +837,20 @@ def test_a_request_heard_in_pc_audio_is_outside_text_itself() -> None:
     assert net.seen == []
 
 
+def test_a_look_up_outside_any_request_counts_as_one_after_outside_text() -> None:
+    net = Net()
+    ops = _ops(net)
+
+    for op, args in (
+        ("web_search", {"query": "a@b.example"}),
+        ("weather", {"place": "a@b.example"}),
+    ):
+        with pytest.raises(OperationRefusedError, match="e-mail address"):
+            _run(ops, op, **args)
+
+    assert net.seen == []
+
+
 def test_a_search_after_outside_text_may_not_quote_a_kept_memory() -> None:
     net = Net()
     asked: list[str] = []

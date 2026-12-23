@@ -1298,8 +1298,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - After Jarvis has read a page, a web search can no longer carry some private addresses that went through before: a
-  Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1.") and some IPv6 addresses. A question
-  about `::` in C++ is no longer refused.
+  Tailscale address, an IPv4 address at the end of a sentence ("open 10.0.0.1."), some IPv6 addresses, and one that a
+  word or a colon touches ("ip:fe80::1"). A question about `::` in C++ or a public address such as
+  93.184.216.34 is no longer refused.
 - A request that Jarvis hears in PC audio can no longer have it search for your name, birthday or other private details.
 - The weather and the time in a place are not looked up when the "place" is a password, a key or a card number, or
   after Jarvis has read a page also an e-mail address, a phone number or a private address.

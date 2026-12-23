@@ -23,6 +23,12 @@ use crate::{
 
 /// The most a separator between two digits of a phone number takes.
 const BETWEEN_DIGITS: usize = 2;
+/// The digits of a group in a large number.
+const THOUSANDS: usize = 3;
+/// The fewest colons of an IPv6 address.
+const COLONS: usize = 2;
+/// The most characters of an IPv6 address, with an IPv4 address at its end.
+const LONGEST_IPV6: usize = 45;
 
 #[derive(Deserialize)]
 pub struct Limits {
@@ -93,7 +99,6 @@ fn private(text: &str, outside: bool) -> Option<&'static str> {
     } else if email(text) {
         Some("email")
     } else if local_address(text) {
-        // Before phone numbers: the digits of an IP address look like one.
         Some("address")
     } else {
         phone(text).then_some("phone")
@@ -141,14 +146,104 @@ fn email(text: &str) -> bool {
 /// Whether `text` names this PC or a network that is not public.
 fn local_address(text: &str) -> bool {
     text.split(|c| !in_name(c) && c != '.').any(is_local_name)
+        || private_ipv4(&text.chars().collect::<Vec<_>>())
         || text
-            .split(|c| !is_digit(c) && c != '.')
-            .map(|run| run.trim_end_matches('.'))
-            .any(|run| run.parse().is_ok_and(|ip: Ipv4Addr| !is_public(ip.into())))
-        || text
-            .split(|c| !in_word(c) && c != ':')
-            .filter(|run| *run != "::") // of C++, and of no address
-            .any(|run| run.parse().is_ok_and(|ip: Ipv6Addr| !is_public(ip.into())))
+            .split(|c| !in_word(c) && !matches!(c, ':' | '.'))
+            .any(private_ipv6)
+}
+
+/// Whether four numbers are an address that is not public, also as `010.0.0.1`.
+fn private_ipv4(text: &[char]) -> bool {
+    dotted(text).iter().any(|&(start, end)| {
+        let numbers: String = text[start..end].iter().collect();
+        let numbers: Vec<_> = numbers
+            .split('.')
+            .map(|number| match number.trim_start_matches('0') {
+                "" => "0",
+                number => number,
+            })
+            .collect();
+        let address = numbers.join(".").parse();
+        address.is_ok_and(|ip: Ipv4Addr| !is_public(ip.into()))
+    })
+}
+
+/// Where four numbers of up to three digits stand with a dot between them, and no fifth beside them.
+fn dotted(text: &[char]) -> Vec<(usize, usize)> {
+    let digit = |at: usize| text.get(at).copied().is_some_and(is_digit);
+    let dot = |at: usize| text.get(at) == Some(&'.');
+    let number = |start: usize| {
+        let end = (start..).find(|&at| !digit(at)).unwrap_or(start);
+        (1..=3).contains(&(end - start)).then_some(end)
+    };
+    let four = |start: usize| {
+        let mut end = number(start)?;
+        for _ in 0..3 {
+            end = number(end + 1).filter(|_| dot(end))?;
+        }
+        (!(dot(end) && digit(end + 1))).then_some(end)
+    };
+    let mut found = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let inside =
+            start > 0 && digit(start - 1) || start > 1 && dot(start - 1) && digit(start - 2);
+        match four(start).filter(|_| !inside) {
+            Some(end) => {
+                found.push((start, end));
+                start = end;
+            }
+            None => start += 1,
+        }
+    }
+    found
+}
+
+/// Whether a run of words, colons and dots holds an address that is not public. A word and a colon may
+/// stand before it (`ip:fe80::1`) and a colon behind it, as in a log.
+fn private_ipv6(run: &str) -> bool {
+    if run.matches(':').count() < COLONS {
+        return false;
+    }
+    let ends = run.match_indices([':', '.', '_']).map(|(at, _)| at);
+    let ends: Vec<_> = ends.chain([run.len()]).collect();
+    let mut after = 0;
+    for start in [0].into_iter().chain(ends.iter().map(|end| end + 1)) {
+        if start < after || start > run.len() {
+            continue;
+        }
+        // An address has one byte to a character, and what has more is none.
+        let whole = ends.iter().rev();
+        let whole = whole.filter(|&&end| start < end && end <= start + LONGEST_IPV6);
+        let Some((end, address)) = whole
+            .filter_map(|&end| Some((end, ipv6(&run[start..end])?)))
+            .next()
+        else {
+            continue;
+        };
+        if !is_public(address.into()) {
+            return true;
+        }
+        if is_given_out(address) {
+            after = end;
+        }
+    }
+    false
+}
+
+/// An address, but for `::add` and `::`, which are of C++ or CSS. Of those that begin so, only `::1`
+/// is used.
+fn ipv6(text: &str) -> Option<Ipv6Addr> {
+    let address: Ipv6Addr = text.parse().ok()?;
+    let is_word = address.to_bits() >> 32 == 0 && address != Ipv6Addr::LOCALHOST;
+    (!is_word).then_some(address)
+}
+
+/// Whether addresses like it are given out. One that is, is read whole; the first group of another may
+/// be a word.
+fn is_given_out(address: Ipv6Addr) -> bool {
+    let groups = address.segments();
+    groups[0] >> 13 == 1 || groups[..6] == [0x64, 0xff9b, 0, 0, 0, 0]
 }
 
 /// Whether a run of letters, digits, `_`, `-` and dots begins with the name of a local host.
@@ -181,9 +276,9 @@ fn small(c: char) -> char {
 ///
 /// With a leading plus, a dash, dot or bracket, in one run, or in groups split by spaces that start
 /// with a trunk 0 ("020 7946 0958"). Numbers split by spaces alone that don't are years, sizes and
-/// counts ("2024 2025 2026").
+/// counts ("2024 2025 2026"). One of those may stand before a phone number ("port 80 4155550134").
 fn phone(text: &str) -> bool {
-    let text: Vec<char> = text.chars().collect();
+    let text = without_ipv4(text);
     let mut start = 0;
     while start < text.len() {
         let inside = start > 0 && (in_word(text[start - 1]) || text[start - 1] == '.');
@@ -191,16 +286,63 @@ fn phone(text: &str) -> bool {
             start += 1;
             continue;
         };
-        let number = &text[start..end];
-        if matches!(number[0], '+' | '(' | '0')
-            || number.iter().any(|c| matches!(c, '.' | '-' | '(' | ')'))
-            || !number.contains(&' ')
-        {
+        if is_phone(&text[start..end]) {
             return true;
         }
         start = end;
     }
     false
+}
+
+fn is_phone(number: &[char]) -> bool {
+    if number
+        .iter()
+        .any(|c| matches!(c, '+' | '.' | '-' | '(' | ')'))
+    {
+        return true;
+    }
+    let least = FACTS.outgoing.phone_digits.least;
+    let groups = number
+        .split(|c| *c == ' ')
+        .filter(|group| !group.is_empty());
+    let groups: Vec<_> = groups.collect();
+    groups.iter().any(|group| group.len() >= least)
+        || (0..groups.len()).any(|start| {
+            let rest = &groups[start..];
+            // Groups of three behind another number are its thousands: "10 000 000 000".
+            rest[0][0] == '0'
+                && rest.iter().map(|group| group.len()).sum::<usize>() >= least
+                && (start == 0 || rest.iter().any(|group| group.len() != THOUSANDS))
+        })
+}
+
+/// `text` without its IPv4 addresses, whose digits look like a phone number's. Four numbers with a
+/// leading 0, or behind the start of a phone number ("(030) 12.34.56.78"), are no address.
+fn without_ipv4(text: &str) -> Vec<char> {
+    let text: Vec<char> = text.chars().collect();
+    let (mut left, mut at) = (Vec::with_capacity(text.len()), 0);
+    for (start, end) in dotted(&text) {
+        left.extend_from_slice(&text[at..start]);
+        at = start;
+        let numbers: String = text[start..end].iter().collect();
+        if numbers.parse::<Ipv4Addr>().is_ok() && !is_dialled(&left) {
+            left.push('\n');
+            at = end;
+        }
+    }
+    left.extend_from_slice(&text[at..]);
+    left
+}
+
+/// Whether a text ends within a phone number that begins with a plus, a bracket or a trunk 0.
+fn is_dialled(text: &[char]) -> bool {
+    let goes_on = |c: char| is_digit(c) || matches!(c, ' ' | '(' | ')' | '.' | '-');
+    let from = text.iter().rposition(|c| !goes_on(*c));
+    (from.unwrap_or(0)..text.len()).any(|at| {
+        let inside = at > 0 && (in_word(text[at - 1]) || text[at - 1] == '.');
+        let digit_next = text.get(at + 1).copied().is_some_and(is_digit);
+        !inside && (text[at] == '+' || matches!(text[at], '(' | '0') && digit_next)
+    })
 }
 
 /// Where the number that begins at `start` ends: after as many digits as a phone number may have,
