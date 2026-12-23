@@ -210,10 +210,10 @@ impl Downloads {
             let allowed = self.allowed.answer(DOWNLOAD, args).await;
             if allowed["ok"] != true {
                 let words = |name: &str| allowed[name].as_str().unwrap_or_default().to_owned();
-                return Went::Unasked(words("text"), words("reason"));
+                return Err(Went::Unasked(words("text"), words("reason")));
             }
             if given.is_unsure {
-                return Went::Through(Err(no(How::Refused, UNSURE, "")));
+                return Err(Went::Through(Err(no(How::Refused, UNSURE, ""))));
             }
             let request = self.outside.known();
             let (words, listed) = (request.owner(), |_| given.listed.clone());
@@ -236,16 +236,24 @@ impl Downloads {
                 held: self.held.clone(),
                 boundary: &self.boundary,
             };
-            Went::Through(fetch.run(args).await)
+            let saving = fetch.begin(args).await;
+            saving.map_err(|no| Went::Through(Err(no)))
         };
-        tokio::select! {
+        let saving = tokio::select! {
             biased;
-            went = works => went,
-            _ = stop.wait_for(|is_set| *is_set) => {
-                let said = const { TEXTS.at("download").at("stopped").words() };
-                Went::Through(Err(no(How::Refused, said, "cancelled")))
+            saving = works => saving,
+            _ = stop.wait_for(|is_set| *is_set) => Err(Went::Through(Err(NotSaved::stopped()))),
+        };
+        let saving = match saving {
+            Ok(saving) => saving,
+            Err(went) => return went,
+        };
+        let stopped = async {
+            if stop.wait_for(|is_set| *is_set).await.is_err() {
+                std::future::pending().await // Nobody can stop it any more.
             }
-        }
+        };
+        Went::Through(saving.end(stopped).await)
     }
 
     /// Keeps how it ended, and says it as `jarvis/failures.py` does.
@@ -377,8 +385,10 @@ impl Downloading {
         }
     }
 
+    /// Stops the one under way and waits until it is recorded how it ended. A stop takes two seconds at
+    /// most ([`crate::workspace::fetch::Saving::end`]).
     pub async fn end(&mut self) {
         self.stop();
-        self.works.shutdown().await;
+        while self.works.join_next().await.is_some() {}
     }
 }

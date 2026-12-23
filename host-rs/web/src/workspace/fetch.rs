@@ -1,16 +1,14 @@
 //! `workspace_download`: one public file from the web into a new file of the request's own workspace.
 //! `webchat/download.py` in Rust, with what `webchat/edits.py` checks of the file before.
 //!
-//! Nothing is on the disk before all of the file is here, and then it gets its name in one step. So a
-//! request that is stopped, by dropping the future, leaves no part of it.
+//! Nothing is on the disk before all of the file is here, and then it gets its name in one step. A stop
+//! and that step decide between them which was first (`Name`), so what is told of a stopped one is true.
 
 use std::{
     collections::BTreeSet,
     path::Path,
-    sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 use jarvis_contracts::{Json, TEXTS};
@@ -24,7 +22,10 @@ use jarvis_tools_web::{
     wire::Later,
 };
 use serde_json::{Map, Value};
-use tokio::task::spawn_blocking;
+use tokio::{
+    task::{JoinHandle, spawn_blocking},
+    time::timeout,
+};
 use unicode_normalization::is_nfc;
 
 use super::{Done, LARGEST_FILE, Wrong, change};
@@ -36,6 +37,9 @@ use crate::{
 const SAID: Json = TEXTS.at("download");
 const CHANGE: Json = TEXTS.at("file_change");
 const LONGEST_ADDRESS: usize = 2048;
+/// How long a stop waits for a file that is getting its name. A stopped request has three seconds for
+/// its last words (`LAST_WORDS` of the turn).
+const NAMES: Duration = Duration::from_secs(2);
 /// What a sentence puts after an address.
 const TRAILING: [char; 9] = ['.', ',', ';', ':', '!', '?', ')', ']', '}'];
 
@@ -94,6 +98,11 @@ impl NotSaved {
         Self::new(how, CHANGE.at(why).words(), "")
     }
 
+    /// A stop came first, so there is no file.
+    pub fn stopped() -> Self {
+        Self::new(How::Refused, SAID.at("stopped").words(), "cancelled")
+    }
+
     fn not_exact() -> Self {
         Self::new(How::Refused, CHANGE.at("not_exact").words(), "target")
     }
@@ -138,8 +147,9 @@ pub struct Fetch<'a> {
 }
 
 impl Fetch<'_> {
-    /// Does one call, whose arguments are as the tool describes them. The answer is for the model.
-    pub async fn run(&self, args: &Map<String, Value>) -> Result<String, NotSaved> {
+    /// Does one call, whose arguments are as the tool describes them, until its file is being saved.
+    /// Until then, dropping the future stops it.
+    pub async fn begin(&self, args: &Map<String, Value>) -> Result<Saving, NotSaved> {
         let asked = args.get("path").and_then(Value::as_str).unwrap_or_default();
         if !(self.before.is_allowed && self.before.is_counted) {
             let said = SAID.at("not_ready").words();
@@ -155,22 +165,15 @@ impl Fetch<'_> {
         let path = change::saved(&path).map_err(|wrong| NotSaved::of_file(&wrong))?;
         let data = self.data(&address).await?;
         let size = data.len().to_string();
-        // Dropped with this future: what has not got its name by then does not get it.
-        let stop = Stop::default();
-        let (stopped, root) = (stop.0.clone(), self.root.to_owned());
-        let held = self.held.clone();
-        let saving = spawn_blocking(move || {
+        let name = Name::default();
+        let (gives, root, held) = (name.clone(), self.root.to_owned(), self.held.clone());
+        let works = spawn_blocking(move || {
             let _held = held;
-            save(&root, &path, &data, &stopped)
+            save(&root, &path, &data, &gives)
         });
-        match saving.await {
-            Ok(Ok(())) => {
-                let said = SAID.at("saved").words();
-                Ok(said.replace("{size}", &size).replace("{path}", asked))
-            }
-            Ok(Err(wrong)) => Err(NotSaved::of_file(&wrong)),
-            Err(_) => Err(NotSaved::of_file(&Wrong::Io)),
-        }
+        let said = SAID.at("saved").words();
+        let said = said.replace("{size}", &size).replace("{path}", asked);
+        Ok(Saving { name, works, said })
     }
 
     /// The path below the workspace, which must be exactly what was asked for.
@@ -278,20 +281,57 @@ impl Gate for Way<'_> {
     }
 }
 
-#[derive(Default)]
-struct Stop(Arc<AtomicBool>);
+/// Whether the file gets its name. Whoever asks first decides it: the thread that saves, or a stop.
+#[derive(Clone, Default)]
+struct Name(Arc<OnceLock<bool>>);
 
-impl Drop for Stop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+impl Name {
+    fn is_given(&self, gives: bool) -> bool {
+        *self.0.get_or_init(|| gives)
     }
 }
 
-fn save(root: &Path, path: &str, data: &[u8], stopped: &AtomicBool) -> Done<()> {
-    let is_stopped = || stopped.load(Ordering::Acquire);
-    if is_stopped() {
+/// A file that is all here and is being saved. Dropping this stops it, as far as that can be.
+pub struct Saving {
+    name: Name,
+    works: JoinHandle<Done<()>>,
+    /// What the model hears of a file that is saved.
+    said: String,
+}
+
+impl Saving {
+    /// How it ended. A `stop` that comes before the file has its name ends it at once. After that it
+    /// is told as it ended.
+    pub async fn end(mut self, stop: impl Future<Output = ()>) -> Result<String, NotSaved> {
+        let done = tokio::select! {
+            biased;
+            done = &mut self.works => Some(done),
+            () = stop => {
+                if !self.name.is_given(false) {
+                    return Err(NotSaved::stopped());
+                }
+                timeout(NAMES, &mut self.works).await.ok()
+            }
+        };
+        match done {
+            Some(Ok(Ok(()))) => Ok(std::mem::take(&mut self.said)),
+            Some(Ok(Err(wrong))) => Err(NotSaved::of_file(&wrong)),
+            _ => Err(NotSaved::of_file(&Wrong::Io)),
+        }
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        self.name.is_given(false);
+    }
+}
+
+fn save(root: &Path, path: &str, data: &[u8], name: &Name) -> Done<()> {
+    if name.0.get() == Some(&false) {
         return Err(Wrong::Io); // which nobody hears
     }
+    let is_stopped = || !name.is_given(true);
     change::create_unless(&Inside::root(root)?, path, data, is_stopped).map(drop)
 }
 
@@ -638,9 +678,10 @@ mod tests {
                 root: &self.folder.path().join("workspace"),
                 boundary: &self.boundary,
             };
-            fetch
-                .run(case["args"].as_object().unwrap_or(&Map::new()))
-                .await
+            let saving = fetch
+                .begin(case["args"].as_object().unwrap_or(&Map::new()))
+                .await?;
+            saving.end(std::future::pending()).await
         }
 
         fn held(&self) -> io::Result<Value> {
@@ -745,17 +786,47 @@ mod tests {
     fn what_was_stopped_before_it_is_saved_is_not_saved() -> anyhow::Result<()> {
         let place = Place::new(&hosts(), &json!({}))?;
         let root = place.folder.path().join("workspace");
-        let stop = Stop::default();
-        let stopped = stop.0.clone();
-        drop(stop);
+        let stopped = Name::default();
+        assert!(!stopped.is_given(false));
         assert_eq!(save(&root, "bird.bin", b"bird", &stopped), Err(Wrong::Io));
         assert_eq!(place.held()?, json!({}));
-        assert_eq!(
-            save(&root, "bird.bin", b"bird", &AtomicBool::default()),
-            Ok(())
-        );
+        assert_eq!(save(&root, "bird.bin", b"bird", &Name::default()), Ok(()));
         assert_eq!(place.held()?, json!({"bird.bin": "bird"}));
         Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_is_told_what_became_of_the_file() {
+        let unsure = NotSaved::of_file(&Wrong::Io);
+        assert_eq!(unsure.how, How::Uncertain);
+        let saved = || Ok("Saved.".to_owned());
+        let busy = NotSaved::of_file(&Wrong::Busy);
+        // Whether it was getting its name, how long that took, how it ended, and what is told.
+        for (is_named, took, ended, told) in [
+            (false, 1, Ok(()), Err(NotSaved::stopped())),
+            (true, 1, Ok(()), saved()),
+            (true, 1, Err(Wrong::Busy), Err(busy)),
+            (true, 60, Ok(()), Err(unsure)),
+        ] {
+            let name = Name::default();
+            if is_named {
+                assert!(name.is_given(true));
+            }
+            let works = tokio::spawn(async move {
+                sleep(Duration::from_secs(took)).await;
+                ended
+            });
+            let saving = Saving {
+                name: name.clone(),
+                works,
+                said: "Saved.".to_owned(),
+            };
+            let began = Instant::now();
+            assert_eq!(saving.end(async {}).await, told);
+            assert_eq!(name.is_given(true), is_named);
+            assert!(began.elapsed() <= NAMES);
+            assert!(is_named || began.elapsed().is_zero());
+        }
     }
 
     const BIRD: &str = r#"[{"status": 200, "headers": {}, "text": "bird"}]"#;
@@ -851,7 +922,7 @@ mod tests {
         let out = place.folder.path().join("out");
         fs::create_dir(&out)?;
         let root = place.folder.path().join("workspace");
-        let go = AtomicBool::default();
+        let go = Name::default();
         assert_eq!(save(&root, "new/bird.bin", b"bird", &go), Err(Wrong::Io));
         assert_eq!(fs::read_dir(out)?.count(), 0);
         Ok(())
