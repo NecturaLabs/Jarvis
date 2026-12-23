@@ -1,7 +1,7 @@
 //! Only fixed Poppler filters see input PDFs. Each filter has a fresh offline
 //! namespace. No source objects or raw streams enter the output PDF.
 use crate::{
-    MAX_BYTES, Result, active,
+    MAX_BYTES, Over, Result, active,
     matches::{self, Counts, Field, Sought},
     require,
 };
@@ -14,7 +14,6 @@ use std::{
     ops::Range,
     path::Path,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -40,8 +39,8 @@ enum Mode {
     Text,
 }
 
-fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
-    active(cancel)?;
+fn filter(data: &[u8], mode: Mode, over: Over<'_>) -> Result<Vec<u8>> {
+    active(over)?;
     let mut input = File::from(memfd_create("input", MemfdFlags::CLOEXEC)?);
     input.write_all(data)?;
     input.rewind()?;
@@ -115,7 +114,7 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
                 require(status.success())?;
                 break;
             }
-            Ok(None) if Instant::now() < deadline && !cancel.load(Ordering::Acquire) => {
+            Ok(None) if Instant::now() < deadline && !over() => {
                 thread::sleep(Duration::from_millis(10))
             }
             _ => {
@@ -125,7 +124,7 @@ fn filter(data: &[u8], mode: Mode, cancel: &AtomicBool) -> Result<Vec<u8>> {
             }
         }
     }
-    active(cancel)?;
+    active(over)?;
     require(output.metadata()?.len() < LIMIT as u64)?;
     output.rewind()?;
     let mut result = vec![];
@@ -416,18 +415,18 @@ fn image(page: &Page, bytes: &[u8]) -> Result<Stream> {
 pub(super) fn redact(
     data: &[u8],
     counts: &mut Counts,
-    cancel: &AtomicBool,
+    over: Over<'_>,
 ) -> Result<(Vec<u8>, usize, &'static str)> {
     require(data.starts_with(b"%PDF-"))?;
-    let images = filter(data, Mode::Images, cancel)?;
+    let images = filter(data, Mode::Images, over)?;
     require(std::str::from_utf8(&images)?.lines().count() == 2)?;
-    let pages = plan(&filter(data, Mode::Layout, cancel)?, counts)?;
+    let pages = plan(&filter(data, Mode::Layout, over)?, counts)?;
     let mut doc = Document::with_version("1.7");
     let tree = doc.new_object_id();
     let mut kids = vec![];
     let mut remaining = MAX_BYTES;
     for (index, page) in pages.iter().enumerate() {
-        let png = filter(data, Mode::Render(index + 1), cancel)?;
+        let png = filter(data, Mode::Render(index + 1), over)?;
         let img = image(page, &png)?;
         remaining = remaining
             .checked_sub(img.content.len())
@@ -452,7 +451,7 @@ pub(super) fn redact(
     doc.save_to(&mut out)?;
     require(
         out.len() <= MAX_BYTES
-            && filter(&out, Mode::Text, cancel)?
+            && filter(&out, Mode::Text, over)?
                 .iter()
                 .all(|b| b.is_ascii_whitespace()),
     )?;

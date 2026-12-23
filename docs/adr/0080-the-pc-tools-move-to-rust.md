@@ -126,6 +126,22 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
   The programs and screens it is judged with are read before that list, so that no time is lost between it and the
   step.
 
+## Added 2026-12-23: the documents of Jarvis Web
+
+`create_document`, `edit_document`, `redact_pdf`, `redact_docx` and `redact_xlsx` move behind `[tools] documents`, `python`
+by default. They were written twice, in Python for Jarvis Web and in `cli-rs/documents` for the terminal client.
+
+- **`jarvis-tools` uses the terminal client's crate.** Nothing is written a third time. It runs inside the sandbox of the
+  request, with the folder and the size limits as before. The programs that read PDF pages start in the same second sandbox.
+- **What is taken out is written once**, in `contracts/document.json`: the shape of a phone number or a card, the words that
+  name a date of birth. `contracts/cases/document.json` holds both languages to the same results.
+- **A result that cannot be checked is refused**, in both.
+- **What a user may notice with `rust`:** a PDF field refuses Hebrew and control characters, which Python writes though they
+  do not show, and a value longer than the field allows. A new value for Word may not hold characters that turn the
+  direction of text. `€` in the text of a page is kept.
+- A file that got no answer from the program is made again by Python only if nothing is there. Otherwise Jarvis says that it
+  may have been made.
+
 ## Related
 
 - [ADR 0025](0025-workspace-folder.md): the workspace; [ADR 0041](0041-nothing-asks-before-an-action.md): nothing asks

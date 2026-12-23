@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, override
+from zipfile import ZipFile
 
 import pytest
 from PIL import Image
@@ -28,6 +29,7 @@ from webchat_engine import (
 )
 
 from jarvis import contract, logfiles
+from jarvis.client import pdf
 from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -641,6 +643,40 @@ def test_a_report_is_made_changed_and_shown(
     assert "Checked" in page
     results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
     assert section["content"] in results[2]
+
+
+@pytest.mark.parametrize("side", ["python", "rust"])
+def test_documents_are_made_and_cleaned_inside_the_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: Side
+) -> None:
+    require_tools()
+    tools = ToolsConfig(web="python", documents=side, spotify="python", program=str(TOOLS))
+    sandbox, profile = engine_sandbox(tmp_path, monkeypatch, tools=tools), tmp_path / "profiles/p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
+    calls = [
+        called(name, f"{name}-{ext}", **args)
+        for ext in ("docx", "xlsx", *(["pdf"] if pdf.available() else []))
+        for name, args in (
+            ("create_document", {"output": f"in/a.{ext}", "title": "Visit", "fields": fields}),
+            (f"redact_{ext}", {"path": f"in/a.{ext}", "output": f"b.{ext}", "fields": ["email"]}),
+        )
+    ]
+    model = ListModel([*calls, said("They are clean.")])
+    words = "Make a form in each format and take the addresses out of a copy."
+    reply, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), words)
+
+    assert "They are clean." in reply
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    outcomes = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert outcomes == ["done"] * len(calls), results
+    assert all("Created in Files." in text for text in results)
+    for ext in ("docx", "xlsx"):
+        with ZipFile(workspace / f"b.{ext}") as archive:
+            text = "".join(archive.read(name).decode() for name in archive.namelist())
+        assert "Haifa" in text
+        assert "example.org" not in text
 
 
 REPORT = "artifacts/research/tide.html"

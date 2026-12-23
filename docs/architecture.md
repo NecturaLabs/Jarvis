@@ -36,10 +36,11 @@ Paths are relative to either Python package.
 - [`cli-rs/`](../cli-rs/README.md) is the Rust terminal client ([0065](adr/0065-native-client.md)). Its agent is
   [`engine/`](../cli-rs/engine/README.md). [`process/`](../cli-rs/process/README.md) runs that for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
-- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for Jarvis Web's address
-  (ADR 0070), `jarvis-tools` for tools (ADR 0072).
+- [`host-rs/`](../host-rs/README.md) has `jarvis-web` for the web address
+  (ADR 0070), `jarvis-tools` (ADR 0072).
 - `client/`: `document_tools.py`, `documents.py`, `document_create.py`,
-  `forms.py`, `pdf.py`, `office.py`; `research.py`: gateway lookups.
+  `forms.py`, `pdf.py`, `office.py`, `sought.py`; in Rust: `rustdocuments.py`.
+  `research.py`: lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
   `wake_listen.py`: wake words (ADR 0062).

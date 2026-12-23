@@ -48,7 +48,7 @@ How each side reads them:
 - **Rust:** the crate `cli-rs/contracts` embeds the files the client needs.
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `tools-web` reads `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
-  `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools-processes` `processes.json`, `schedule` `schedule.json`, `settings` `settings.json`,
+  `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-desktop` `desktop.json`, `tools` through `cli-rs/documents` `document.json`, `tools-processes` `processes.json`, `schedule` `schedule.json`, `settings` `settings.json`,
   `ctl` `jarvisctl.json` and `kept.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.

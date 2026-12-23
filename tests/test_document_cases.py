@@ -129,7 +129,12 @@ def test_a_phrase_is_taken_out_of_what_a_pdf_says_beside_its_pages(
     page[NameObject("/Contents")] = writer._add_object(content)
     for place, given in ((page, on_page), (writer.root_object, top)):
         for key, value in given.items():
-            place[NameObject("/" + key)] = value()
+            one = value()
+            holds = one[0] if isinstance(one, ArrayObject) else one
+            if isinstance(holds, StreamObject):  # which never lies in another object
+                kept = writer._add_object(holds)
+                one = ArrayObject([kept]) if isinstance(one, ArrayObject) else kept
+            place[NameObject("/" + key)] = one
     source = BytesIO()
     writer.write(source)
     change = [{"action": "redact", "target": "Bluebird"}]

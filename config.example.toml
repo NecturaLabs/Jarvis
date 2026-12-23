@@ -375,8 +375,8 @@ read_first = 0  # results a search reads when the call does not say (up to 3)
 
 # Which side runs the web tools, the Spotify operations, videos (`media`), your files (`pc`), the lists of
 # windows and programs (`desktop`), long-term memory, shell commands (`commands`), running programs (`processes`) and
-# what Jarvis saves as `artifacts`: "rust" for the program built in host-rs/, with Python where there is none, or
-# "python" alone (docs/configuration.md). `program` names another build of it.
+# what Jarvis saves as `artifacts` and the `documents` of Jarvis Web's accounts: "rust" for the program built in host-rs/,
+# with Python where there is none, or "python" alone (docs/configuration.md). `program` names another build of it.
 [tools]
 web = "rust"
 spotify = "rust"
@@ -387,6 +387,7 @@ memory = "python"
 commands = "python"
 processes = "python"
 artifacts = "python"
+documents = "python"
 program = ""
 
 # The headless browser (agent-browser, when it is on PATH): pages that need scripts, a search

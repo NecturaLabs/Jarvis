@@ -89,6 +89,8 @@ class Workspace:
 
     allowed: Callable[[], bool]
     save: Callable[[Path | None, Path, Callable[[bytes], tuple[bytes, str]]], str]
+    # Makes a whole document from a tool's name and arguments, or gives None to have it done here.
+    program: Callable[[str, dict[str, Any], Path | None, Path], str | None] | None = None
 
 
 type Conversion = tuple[bytes, int, dict[str, int]]
@@ -161,7 +163,9 @@ def local_tool(  # ruff: ignore[too-many-parameters] - typed operation factory w
             or (name.startswith("redact_") and name != "redact_" + ext)
         ):
             return Result("Choose a new output with the same supported extension.", ok=False)
-        report = access.save(source, dest, lambda data: convert(data, ext, args))
+        report = access.program(name, args, source, dest) if access.program else None
+        if report is None:
+            report = access.save(source, dest, lambda data: convert(data, ext, args))
         return Result("Created in Files. " + report, acted=True, dispatched=True)
 
     def dispatch(args: dict[str, Any]) -> Result:

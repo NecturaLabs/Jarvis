@@ -46,6 +46,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   default: set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
+- `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
+  the terminal client has. It is off by default: set `documents = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
   with the same answers (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it
   too. Before its first

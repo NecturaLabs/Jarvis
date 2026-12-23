@@ -29,6 +29,7 @@
     "host-rs/web",
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
+    "cli-rs/documents",
     "cli-rs/engine",
     "cli-rs/local",
     "cli-rs/log",
