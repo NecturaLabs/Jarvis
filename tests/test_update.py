@@ -503,6 +503,10 @@ def test_timer_is_opt_in_and_can_be_removed(
     text = service.read_text(encoding="utf-8")
     assert str(local / ".venv" / "bin" / "jarvisctl") in text
     assert "update --apply --quiet" in text
+    lines = text.splitlines()
+    assert f"TimeoutStopSec={update.STOP_S}" in lines  # Omarchy's own limit is two seconds
+    assert update.STOP_S > update.SYNC_S + update.SYSTEMCTL_S  # what an undo can take
+    assert f"SuccessExitStatus={update.BUSY} {update.INTERRUPTED}" in lines
     assert any(args[1:] == ("--user", "enable", "--now", "jarvis-update.timer") for args in called)
     record = installed.read()
     assert record is not None
@@ -517,6 +521,24 @@ def test_timer_is_opt_in_and_can_be_removed(
     assert record is not None
     assert record.units == ()
     assert _results() == ["auto on", "auto off"]
+
+
+@pytest.mark.usefixtures("checkout")
+def test_an_update_renews_the_job_of_an_older_jarvis(called: list[tuple[str, ...]]) -> None:
+    job = services.unit_dir() / update.JOB
+    assert cli.main(["update", "--apply"]) == 0
+    assert not job.exists()  # nobody asked for automatic updates
+    assert cli.main(["update", "--auto", "on"]) == 0
+    now = job.read_text(encoding="utf-8")
+    job.write_text(now.replace(f"TimeoutStopSec={update.STOP_S}\n", ""), encoding="utf-8")
+    called.clear()
+
+    assert cli.main(["update"]) == 0
+    assert "TimeoutStopSec" not in job.read_text(encoding="utf-8")  # it only looks
+    for _again in range(2):
+        assert cli.main(["update", "--apply"]) == 0
+        assert job.read_text(encoding="utf-8") == now
+    assert len([args for args in called if "daemon-reload" in args]) == 1  # nothing to renew twice
 
 
 @pytest.mark.parametrize("profile_newer", [True, False])
@@ -1022,6 +1044,167 @@ def test_an_update_that_is_told_to_end_brings_back_what_it_stopped(
     assert _git(local, "rev-parse", "HEAD") == previous
     assert _events("update")[-1]["result"] == ("rolled back" if phase == "health" else "stopped")
     assert signal.getsignal(signal.SIGTERM) is before
+
+
+def _term() -> None:
+    signal.raise_signal(signal.SIGTERM)
+
+
+def _ctrl_c() -> None:
+    raise KeyboardInterrupt
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize("stop", [_term, _ctrl_c])
+@pytest.mark.parametrize("fails", ["health", "ready"])
+def test_an_undo_that_is_interrupted_leaves_nothing_off(
+    checkout: tuple[Path, Path, str],
+    site: Site,
+    stop: Callable[[], object],
+    fails: str,
+) -> None:
+    _commit(checkout[0], "new upstream")
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.fails = fails
+    # The second sync is that of the undo.
+    systemd.at = {"sync": lambda: systemd.at.update(sync=stop)}
+
+    assert cli.main(["update", "--apply"]) == update.INTERRUPTED
+
+    assert systemd.running == {_VOICE, _MODEL}
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_a_second_sigterm_does_not_cut_the_undo_short(
+    checkout: tuple[Path, Path, str], site: Site
+) -> None:
+    remote, local, previous = checkout
+    _commit(remote, "new upstream")
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.at = {"health": _term, "sync": lambda: systemd.at.update(sync=_term)}
+
+    # A stop that undid the update is no failure of the timer's job.
+    assert cli.main(["update", "--apply"]) == update.INTERRUPTED
+
+    assert not systemd.at  # both came
+    assert _events("update")[-1]["result"] == "rolled back"
+    assert _git(local, "rev-parse", "HEAD") == previous
+    assert systemd.running == {_VOICE, _MODEL}
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_a_sigterm_handler_of_the_caller_stays(monkeypatch: pytest.MonkeyPatch, site: Site) -> None:
+    def own(_number: int, _frame: object) -> None:
+        """Do nothing."""
+
+    seen: list[object] = []
+    before = signal.signal(signal.SIGTERM, own)
+    try:
+        _Systemd(site)
+        fetch = update.Checkout.fetch
+
+        def look(checkout: update.Checkout) -> str:
+            seen.append(signal.getsignal(signal.SIGTERM))
+            return fetch(checkout)
+
+        monkeypatch.setattr(update.Checkout, "fetch", look)
+        assert cli.main(["update", "--apply"]) == 0
+        assert [*seen, signal.getsignal(signal.SIGTERM)] == [own, own]
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.usefixtures("checkout", "called")
+@pytest.mark.parametrize("stop", [_term, _ctrl_c])
+def test_a_model_stopped_while_the_update_waits_for_it_is_not_loaded_by_an_interrupt(
+    monkeypatch: pytest.MonkeyPatch, site: Site, tmp_path: Path, stop: Callable[[], object]
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _VOICE, _MODEL)
+
+    def stopped_by_somebody() -> None:
+        systemd.running.remove(_MODEL)
+        stop()
+
+    systemd.at = {"ready": stopped_by_somebody}
+
+    assert cli.main(["update", "--apply"]) == update.INTERRUPTED
+
+    assert systemd.running == {_VOICE}
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_a_strata_update_that_is_interrupted_twice_leaves_nothing_off(
+    monkeypatch: pytest.MonkeyPatch, site: Site, tmp_path: Path
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _VOICE, _MODEL)
+
+    def next_stop() -> None:  # the voice service stops, and the interrupt comes with the model's
+        systemd.at["stop"] = _ctrl_c
+
+    systemd.at = {"stop": next_stop, "start": _ctrl_c}
+
+    assert cli.main(["update", "--apply"]) == update.INTERRUPTED
+
+    assert systemd.running == {_VOICE, _MODEL}
+
+
+@pytest.mark.usefixtures("checkout")
+def test_what_failed_is_started_once_more_with_a_clean_state_and_no_switch_of_modes_beside_it(
+    called: list[tuple[str, ...]], monkeypatch: pytest.MonkeyPatch, site: Site, tmp_path: Path
+) -> None:
+    _strata_behind(tmp_path, monkeypatch)
+    systemd = _Systemd(site, _MODEL)
+    systemd.broken = {_MODEL}
+    free: list[bool] = []
+
+    def once_more() -> None:
+        systemd.broken.clear()
+        with modes.locked_if_free() as got:
+            free.append(got)
+
+    systemd.at = {"reset-failed": once_more}
+
+    assert cli.main(["update", "--apply"]) == 0
+
+    assert systemd.running == {_MODEL}
+    assert free == [False]
+    asked = [args[2:] for args in called if args[0] == "systemctl"]
+    assert ("reset-failed", _MODEL) in asked
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_an_undo_names_a_model_server_that_does_not_start(
+    checkout: tuple[Path, Path, str], site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(checkout[0], "new upstream")
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    systemd.broken = {_MODEL}
+    systemd.fails = "health"
+    systemd.at = {"sync": lambda: systemd.running.discard(_MODEL)}
+
+    assert cli.main(["update", "--apply"]) == 1
+
+    assert systemd.running == {_VOICE}
+    assert _events("update")[-1]["result"] == "rollback failed"
+    said = capsys.readouterr().err
+    assert "the model server ran before the update and did not come back" in said
+
+
+@pytest.mark.usefixtures("checkout", "called")
+def test_a_speech_process_that_does_not_restart_does_not_keep_the_voice_service_down(
+    checkout: tuple[Path, Path, str], site: Site, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(checkout[0], "new upstream")
+    services.write_speech_unit()
+    systemd = _Systemd(site, _VOICE, _MODEL)
+    site.other = lambda args: 1 if "try-restart" in args else systemd.run(args)
+
+    assert cli.main(["update", "--apply"]) == 1
+
+    assert systemd.running >= {_VOICE, _MODEL}
+    assert "systemd could not try-restart" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("checkout", "called")

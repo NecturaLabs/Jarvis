@@ -45,6 +45,7 @@ SYSTEMCTL_S = 120
 HEALTH_S = 60
 WAIT_S = 30
 PROGRAMS_S = 3600  # to download the Rust programs, and to build them if that fails
+STOP_S = 2 * SYNC_S  # for the timer's job to undo an update once it is told to end
 HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
 _TIMER_TEXT = """\
@@ -547,6 +548,7 @@ class Apply:
 
     def apply(self) -> None:
         """Install and validate the forward update, preserving which services were running."""
+        self.ran.owe_all()  # for an interrupt during the undo, which nobody undoes
         if self.voice:
             _systemctl(self.root, "stop", services.JARVIS_UNIT)
         _checked(
@@ -610,14 +612,20 @@ class Apply:
             _worker(self.root, "ready", *ready)
 
     def _start_voice(self) -> None:
+        failed: UpdateError | None = None
         if (services.unit_dir() / services.SPEECH_UNIT).is_file():
             # The web chat may keep it running with the code of before.
-            _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
+            try:
+                _systemctl(self.root, "try-restart", services.SPEECH_UNIT)
+            except UpdateError as exc:
+                failed = exc  # the voice service starts all the same
         if self.voice:
             if _unit_state(self.root, services.JARVIS_UNIT) == "failed":
                 _systemctl(self.root, "reset-failed", services.JARVIS_UNIT)
             self.started_voice = True
             _systemctl(self.root, *services.voice_job("start", model_runs=self.strata))
+        if failed is not None:
+            raise failed
 
     def restore(self) -> None:
         """Restore the old checkout and environment without discarding intervening edits.
@@ -741,12 +749,14 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
             action.apply()
         except (*_ERROR, KeyboardInterrupt) as exc:
             print(f"jarvis: update failed ({str(exc) or 'interrupted'})", file=sys.stderr)
+            code = INTERRUPTED if isinstance(exc, KeyboardInterrupt) else 1
             try:
                 action.restore()
             except _ERROR as exc:
                 missing = action.ran.missing(checkout.root)
                 restore = f"{missing}; {exc}" if missing else str(exc)
                 action.ran.owe_nothing()  # said here, and not tried once more
+                code = 1
                 print(
                     f"jarvis: rollback failed ({restore}); previous commit was {before}",
                     file=sys.stderr,
@@ -761,7 +771,7 @@ def _apply(  # ruff: ignore[too-many-parameters] - what `Apply` needs, and the a
             else:
                 print(f"jarvis: restored {before[:12]}", file=sys.stderr)
                 audit.record("update", result="rolled back", before=before, target=target)
-            return 1
+            return code
     print(f"jarvis: updated {before[:12]} to {target[:12]}")
     audit.record("update", result="applied", before=before, target=target)
     return 0
@@ -992,6 +1002,7 @@ def _with_services_stopped(
         return result
     finally:
         _start_again(root, ran.owed)
+        ran.owe(root, ran.owed)  # from here on, one that is off was stopped by somebody
 
 
 def _look(root: Path, checkout: Path, ran: Ran) -> list[str]:
@@ -1058,14 +1069,15 @@ def _is_back(checkout: Path, unit: str) -> bool:
     return True
 
 
-def _timer(cfg: config.Config, *, on: bool) -> None:
-    directory = services.unit_dir()
-    timer, job = directory / TIMER, directory / JOB
-    if on:
-        root = Checkout.installed(cfg.update.branch).root
-        exe = services.exec_program(str(root / ".venv" / "bin" / "jarvisctl"))
-        uv = services.environment_line(UV_ENV, _uv())
-        job_text = f"""\
+def _job_text(root: Path) -> str:
+    """Return the unit of the timer's job.
+
+    systemd ends a job that is still busy after `TimeoutStopSec`, and what it stopped then stays
+    off. The limit that a system sets for all units can be two seconds.
+    """
+    exe = services.exec_program(str(root / ".venv" / "bin" / "jarvisctl"))
+    uv = services.environment_line(UV_ENV, _uv())
+    return f"""\
 [Unit]
 Description=Update Jarvis when idle
 [Service]
@@ -1073,9 +1085,31 @@ Type=oneshot
 Environment={TIMER_ENV}=1
 {services.xdg_environment()}{uv}
 ExecStart={exe} update --apply --quiet
-SuccessExitStatus={BUSY}
+SuccessExitStatus={BUSY} {INTERRUPTED}
+TimeoutStopSec={STOP_S}
 """
-        write_atomic(job, job_text)
+
+
+def _renew_job(cfg: config.Config) -> None:
+    """Write the timer's job anew when an older Jarvis wrote it. It holds for a job that runs."""
+    job = services.unit_dir() / JOB
+    if not job.exists():
+        return
+    try:
+        root = Checkout.installed(cfg.update.branch).root
+        if job.read_text(encoding="utf-8") != (text := _job_text(root)):
+            write_atomic(job, text)
+            _systemctl(root, "daemon-reload")
+    except _ERROR as exc:  # the update goes on without
+        print(f"jarvis: {JOB} could not be renewed: {exc}", file=sys.stderr)
+
+
+def _timer(cfg: config.Config, *, on: bool) -> None:
+    directory = services.unit_dir()
+    timer, job = directory / TIMER, directory / JOB
+    if on:
+        root = Checkout.installed(cfg.update.branch).root
+        write_atomic(job, _job_text(root))
         write_atomic(timer, _TIMER_TEXT)
         _recorded(installed.record, units=(TIMER, JOB))
         _systemctl(root, "daemon-reload")
@@ -1178,6 +1212,8 @@ def _command(args: Namespace, audit: AuditLog, before_apply: BeforeApply | None)
     if os.environ.get(TIMER_ENV) == "1" and not cfg.update.auto:
         audit.record("update", result="auto disabled")
         return 0
+    if args.apply:
+        _renew_job(cfg)
     if args.apply and before_apply is not None:
         before_apply(cfg, audit)  # before Jarvis's own update, whose restart then reads its result
     ran = Ran()
