@@ -554,6 +554,11 @@ def test_a_text_is_read_aloud_as_far_as_its_limit(
         with pytest.raises(SpeechFailedError, match="too long"):
             _read(client, "a" * 101)
         with client.request("read", {"voice": "a voice"}) as asked:
+            asked.send({}, b"a" * 101)
+            time.sleep(0.2)  # it is refused by then, while more is sent
+            with pytest.raises(SpeechFailedError, match="too long"):
+                asked.send({"end": True})
+        with client.request("read", {"voice": "a voice"}) as asked:
             asked.send({}, b"\xff")
             with contextlib.suppress(LostError):  # it may be told, and gone, by then
                 asked.send({"end": True})

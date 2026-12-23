@@ -257,6 +257,7 @@ fn needed(files: &[PathBuf], lib: &Path) -> BTreeSet<PathBuf> {
         let asked = Command::new("/usr/bin/timeout")
             .args([LDD_SECONDS, "/usr/bin/ldd"])
             .args(batch)
+            .env_clear() // what is set for this program may name other libraries
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output();

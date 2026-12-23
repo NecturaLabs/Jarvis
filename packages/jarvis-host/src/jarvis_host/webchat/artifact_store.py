@@ -37,43 +37,8 @@ TEXTS = contract.TEXTS["artifacts"]
 MAX_WHITELIST: int = contract.LIMITS["artifact"]["people"]
 MAX_TITLE: int = contract.LIMITS["artifact"]["title_characters"]
 
-_SCHEMA = (
-    (
-        "CREATE TABLE IF NOT EXISTS artifact_share ("
-        "id TEXT PRIMARY KEY, "
-        "profile TEXT NOT NULL, "
-        "path TEXT NOT NULL, "
-        "title TEXT NOT NULL DEFAULT '', "
-        "mode TEXT NOT NULL DEFAULT 'private', "
-        "created_at REAL NOT NULL, "
-        "updated_at REAL NOT NULL, "
-        "UNIQUE(profile, path))"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS artifact_content ("
-        "artifact_id TEXT PRIMARY KEY REFERENCES artifact_share(id) ON DELETE CASCADE, "
-        "digest TEXT NOT NULL)"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS artifact_whitelist ("
-        "artifact_id TEXT NOT NULL REFERENCES artifact_share(id) ON DELETE CASCADE, "
-        "provider TEXT NOT NULL, "
-        "target TEXT NOT NULL, "
-        "added_at REAL NOT NULL, "
-        "PRIMARY KEY (artifact_id, provider, target))"
-    ),
-    (
-        "CREATE TABLE IF NOT EXISTS viewer_session ("
-        "token_hash TEXT PRIMARY KEY, "
-        "provider TEXT NOT NULL, "
-        "email TEXT NOT NULL DEFAULT '', "
-        "discord_id TEXT NOT NULL DEFAULT '', "
-        "name TEXT NOT NULL DEFAULT '', "
-        "expires INTEGER NOT NULL)"
-    ),
-    # Since when only reports that our code builds are shown as pages (ADR 0085).
-    "CREATE TABLE IF NOT EXISTS built_since (at REAL NOT NULL)",
-)
+# `built_since`: since when only reports that our code builds are shown as pages (ADR 0085).
+_SCHEMA: tuple[str, ...] = tuple(contract.accounts()["artifacts"]["tables"])
 
 
 def _digest(value: str) -> str:

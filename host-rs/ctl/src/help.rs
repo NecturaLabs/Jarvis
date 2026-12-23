@@ -3,7 +3,7 @@
 use std::{env, iter};
 
 use crate::{
-    line::{Argument, Command, LINE, Line, Takes},
+    line::{Argument, Command, LINE, Line},
     wrap::wrapped,
 };
 
@@ -279,42 +279,5 @@ impl Page {
             text += &format!("{:column$}{line}\n", "");
         }
         text
-    }
-}
-
-impl Argument {
-    /// What its value is called.
-    fn metavar(&self) -> String {
-        if let Some(shown) = &self.shown {
-            return shown.clone();
-        }
-        if !self.choices.is_empty() {
-            return format!("{{{}}}", self.choices.join(","));
-        }
-        match self.options.first() {
-            None => self.name.clone(),
-            Some(option) => {
-                let name = self.to.as_deref().unwrap_or(option.trim_start_matches('-'));
-                name.replace('-', "_").to_uppercase()
-            }
-        }
-    }
-
-    /// Its value as the usage shows it.
-    fn value(&self) -> String {
-        let name = self.metavar();
-        match self.takes {
-            Some(Takes::Optional) => format!("[{name}]"),
-            Some(Takes::Any) => format!("[{name} ...]"),
-            _ => name,
-        }
-    }
-
-    /// The option with the value it takes.
-    fn written(&self, option: &str) -> String {
-        match self.takes {
-            None => option.to_owned(),
-            Some(_) => format!("{option} {}", self.value()),
-        }
     }
 }

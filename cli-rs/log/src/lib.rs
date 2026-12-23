@@ -12,7 +12,7 @@
 //! A line goes to the standard error, which Python reads, checks and writes to the log files. Python
 //! gives the program a pipe that never makes it wait: a line that does not fit is dropped, and the
 //! next one says how many were. A Rust program that has Jarvis's tools in itself gives them another place
-//! (`write_to`). The message and the names are constants of the code. What comes from
+//! (`write_to`), as one does that no Python started (`write_all_to`). The message and the names are constants of the code. What comes from
 //! outside can only be a number or a code, so nobody's words get in.
 
 use std::{
@@ -21,7 +21,7 @@ use std::{
     io::Write as _,
     process::ExitCode,
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -48,6 +48,19 @@ pub fn write_to(place: Option<Place>) {
 /// Where the lines of this thread go, for another one that works for it. `None` is the standard error.
 pub fn place() -> Option<Place> {
     PLACE.with_borrow(Clone::clone)
+}
+
+static OF_ALL: OnceLock<Place> = OnceLock::new();
+
+/// Gives the lines of every thread without a place of its own to `place`, for as long as the program
+/// runs. Only the first call counts.
+pub fn write_all_to(place: Place) {
+    let _ = OF_ALL.set(place);
+}
+
+/// Where the lines of every thread go, when there is such a place: those of a child belong there, too.
+pub fn place_of_all() -> Option<Place> {
+    OF_ALL.get().cloned()
 }
 
 static LEAST: AtomicU8 = AtomicU8::new(Level::Info as u8);
@@ -273,14 +286,15 @@ impl Event {
         self.line.push_str("}\n");
         let line = self.line.as_bytes();
         // A copy, as whoever takes the line may write one too.
-        let place = PLACE.try_with(|place| place.borrow().clone());
+        let own = PLACE.try_with(|place| place.borrow().clone());
+        let place = own.ok().flatten().or_else(|| OF_ALL.get().cloned());
         let written = line.len() <= LINE_BYTES
             && match place {
-                Ok(Some(place)) => {
+                Some(place) => {
                     place(self.line.trim_end());
                     true
                 }
-                _ => matches!(std::io::stderr().write(line), Ok(1..)),
+                None => matches!(std::io::stderr().write(line), Ok(1..)),
             };
         if !written {
             DROPPED.fetch_add(dropped + 1, Ordering::Relaxed);

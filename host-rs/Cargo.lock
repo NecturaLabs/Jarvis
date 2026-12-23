@@ -1068,6 +1068,7 @@ dependencies = [
  "jarvis-agent",
  "jarvis-contracts",
  "jarvis-filter",
+ "jarvis-line",
  "jarvis-local",
  "jarvis-logs",
  "jarvis-memory",
@@ -1194,6 +1195,15 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-line"
+version = "0.1.0"
+dependencies = [
+ "jarvis-settings",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1334,6 +1344,7 @@ name = "jarvis-reader"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jarvis-logs",
  "jarvis-program",
  "jarvis-speech",
  "rustix",
@@ -1421,6 +1432,28 @@ dependencies = [
  "tokio",
  "toml_edit",
  "unicode-properties",
+]
+
+[[package]]
+name = "jarvis-serving"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64",
+ "jarvis-accounts",
+ "jarvis-contracts",
+ "jarvis-line",
+ "jarvis-logs",
+ "jarvis-services",
+ "jarvis-settings",
+ "jarvis-system",
+ "rcgen",
+ "regex-lite",
+ "rustls",
+ "rustls-webpki",
+ "serde_json",
+ "time",
 ]
 
 [[package]]
@@ -1732,6 +1765,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-gate",
  "jarvis-local",
+ "jarvis-logs",
  "jarvis-memory",
  "jarvis-model",
  "jarvis-operations",
@@ -1742,6 +1776,7 @@ dependencies = [
  "jarvis-records",
  "jarvis-reports",
  "jarvis-secrets",
+ "jarvis-serving",
  "jarvis-settings",
  "jarvis-speech",
  "jarvis-system",
