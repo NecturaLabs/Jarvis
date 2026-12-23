@@ -12,6 +12,7 @@ mod known;
 mod oauth;
 mod own;
 mod owner;
+mod places;
 pub mod room;
 mod shared;
 mod sign_in;
@@ -418,6 +419,7 @@ pub struct Api {
     music: Option<spotify::Music>,
     music_in_python: bool,
     under_way: Semaphore,
+    places: places::Places,
     room: Rooms,
     chats_open: Arc<gateway::chat::Open>,
     /// Threads that send downloads.
@@ -477,6 +479,7 @@ impl Api {
                 .map(|told| spotify::Music::new(told, roots))
                 .transpose()?,
             under_way: Semaphore::new(most),
+            places: places::Places::default(),
             chats_open: Arc::default(),
             room: Rooms::default(),
             downloads: Arc::new(Semaphore::new(most)),

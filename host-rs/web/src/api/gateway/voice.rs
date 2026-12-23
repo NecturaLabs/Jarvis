@@ -21,7 +21,7 @@ use tokio::{
 
 use super::{Guest, TEXTS};
 use crate::{
-    api::{Answer, Api, Asked, Content, Halt, Pieces, Said, files},
+    api::{Answer, Api, Asked, Content, Halt, Pieces, Said, files, places::Kind},
     door::{Call, Wanted},
     link::{Question, Talk},
     socket::{Gone, NO_TEXT, NORMAL, Socket},
@@ -162,14 +162,20 @@ impl Api {
         };
         // One client can ask for many at once, and each takes threads until the account's place is
         // looked at.
-        let Ok(_permit) = self.under_way.try_acquire() else {
+        let busy = || {
             let said = Said::error(StatusCode::SERVICE_UNAVAILABLE, TEXTS.at("busy").words());
-            return (Ok(files::shown_to(call, said)), String::new());
+            Ok(files::shown_to(call, said))
+        };
+        let Ok(_permit) = self.under_way.try_acquire() else {
+            return (busy(), String::new());
         };
         let account = match self.still_known(&call.bearer, request).await {
             Ok(Ok(account)) => account,
             Ok(Err((said, account))) => return (Ok(files::shown_to(call, said)), account),
             Err(halt) => return (Err(halt), String::new()),
+        };
+        let Some(_place) = self.places.take(&account, Kind::Speech) else {
+            return (busy(), account);
         };
         let said = self.spoken(call, body, request, &account).await;
         (said.map(|said| files::shown_to(call, said)), account)

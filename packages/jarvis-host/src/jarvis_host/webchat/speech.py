@@ -342,7 +342,8 @@ class Speech:
         with self._claim(self._listening_profiles, root.name):
             if len(self._listening_profiles) > MAX_DICTATIONS:
                 raise SpeechBusyError
-            with _opened(worker.entered(self._models().dictation(request=request))) as listening:
+            opening = self._models().dictation(request=request, stopped=worker.is_over)
+            with _opened(worker.entered(opening)) as listening:
                 yield listening
 
     @staticmethod

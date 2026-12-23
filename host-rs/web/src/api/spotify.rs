@@ -34,6 +34,7 @@ use tokio::{net::TcpStream, runtime::Handle, time::timeout};
 
 use super::{
     AfterChange as _, Answer, Api, Asked, Halt, SESSION_COOKIE, Said, files,
+    places::Kind,
     sign_in::{MOST_FIELDS, is_code, only, redirect},
 };
 use crate::{
@@ -52,9 +53,6 @@ const TICKET: &str = "cli-spotify-ticket:";
 const FLOW: &str = "cli-spotify-flow:";
 /// The largest call of an operation.
 pub const LARGEST_BODY: usize = 32_768;
-/// What one account may have under way at once, of its calls and sign-ins and apart from them of its
-/// disconnects. More would let it take every request's place.
-const MOST_AT_ONCE: usize = 3;
 /// How long a call may take, and until when it may send a command. A client that waits longer hears
 /// that it may have run; a renewal of the login that began goes on to its end.
 const LONGEST_CALL: Duration = Duration::from_secs(180);
@@ -78,35 +76,8 @@ pub struct Music {
     setting: Map<String, Value>,
     /// Until when Spotify takes no request of an account, and whether its quota is why.
     held: Mutex<HashMap<String, (Instant, bool)>>,
-    /// How much each account has under way.
-    under_way: Mutex<HashMap<(String, Kind), usize>>,
     /// How often each account was disconnected. A sign-in from before the last time saves nothing.
     ended: Mutex<HashMap<String, u64>>,
-}
-
-/// What takes a place of an account. A disconnect must not wait for a call to end.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Kind {
-    Call,
-    Disconnect,
-}
-
-/// One of an account's places, free again when this is dropped.
-struct Place<'a> {
-    music: &'a Music,
-    of: (String, Kind),
-}
-
-impl Drop for Place<'_> {
-    fn drop(&mut self) {
-        let mut under_way = lock(&self.music.under_way);
-        if let Some(count) = under_way.get_mut(&self.of) {
-            *count -= 1;
-            if *count == 0 {
-                under_way.remove(&self.of);
-            }
-        }
-    }
 }
 
 fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -184,7 +155,6 @@ impl Music {
             client_id: told.client_id,
             setting: told.setting,
             held: Mutex::default(),
-            under_way: Mutex::default(),
             ended: Mutex::default(),
         })
     }
@@ -192,17 +162,6 @@ impl Music {
     /// Waits until each login that is being renewed is saved: Spotify takes the old one no more.
     pub async fn finish(&self) {
         self.spotify.finish().await;
-    }
-
-    /// A place for one more of an account's `kind`, if it has one left.
-    fn place(&self, profile: &str, kind: Kind) -> Option<Place<'_>> {
-        let of = (profile.to_owned(), kind);
-        let mut under_way = lock(&self.under_way);
-        let count = under_way.entry(of.clone()).or_default();
-        (*count < MOST_AT_ONCE).then(|| {
-            *count += 1;
-            Place { music: self, of }
-        })
     }
 
     fn ended(&self, profile: &str) -> u64 {
@@ -387,7 +346,7 @@ impl Api {
     /// under way saves nothing any more.
     fn forget_spotify(&self, music: &Music, profile: &str) -> bool {
         *lock(&music.ended).entry(profile.to_owned()).or_default() += 1;
-        let Some(_place) = music.place(profile, Kind::Disconnect) else {
+        let Some(_place) = self.places.take(profile, Kind::SpotifyDisconnect) else {
             return false;
         };
         let Ok(file) = self.spotify_file(profile) else {
@@ -430,7 +389,7 @@ impl Api {
             Ok(args) => args,
             Err(words) => return refused(&words),
         };
-        let Some(_place) = music.place(profile, Kind::Call) else {
+        let Some(_place) = self.places.take(profile, Kind::Spotify) else {
             let said = Said::json(StatusCode::OK, &unanswered(&words("busy")));
             return Ok(files::shown(asked, said));
         };
@@ -618,7 +577,7 @@ impl Api {
         verifier: &str,
     ) -> bool {
         let ended = music.ended(profile);
-        let Some(_place) = music.place(profile, Kind::Call) else {
+        let Some(_place) = self.places.take(profile, Kind::Spotify) else {
             return false;
         };
         // It may have been revoked or paused since the flow began.

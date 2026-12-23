@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast, override
 
@@ -704,6 +705,63 @@ def test_a_dictation_ends_when_the_process_stays_away(
         listening.add(SOUND)
         with pytest.raises(HearingError):
             listening.hear()
+
+
+def test_what_is_closed_while_it_listens_does_not_begin_again(path: Path) -> None:
+    began, let_go, made = threading.Event(), threading.Event(), list[int]()
+
+    class Slow(_Awake):
+        @staticmethod
+        @override
+        def heard(_frame: np.ndarray) -> bool:
+            began.set()
+            return let_go.wait(10)
+
+    def wake() -> WakeWord:
+        made.append(1)
+        return cast("WakeWord", Slow())
+
+    with (
+        _client(path) as client,
+        serving(path, Models(wake=wake).engine),
+        ThreadPoolExecutor() as pool,
+    ):
+        with RemoteEngine(client).wake() as ear:
+            heard = pool.submit(ear.heard, SOUND)
+            assert began.wait(5)
+        with pytest.raises(HearingError):
+            heard.result(5)
+        let_go.set()
+        settle(0.3)
+        assert made == [1]
+
+
+def test_a_recording_that_nobody_waits_for_is_not_transcribed(path: Path) -> None:
+    began, let_go, heard = threading.Event(), threading.Event(), list[int]()
+
+    def transcribe(samples: np.ndarray) -> str:
+        heard.append(len(samples))
+        began.set()
+        let_go.wait(10)
+        return "words"
+
+    models = Models(transcribe, lambda _s: None, _Speech)
+    with _client(path) as client, serving(path, models.engine), ThreadPoolExecutor() as pool:
+        engine = RemoteEngine(client)
+        first = pool.submit(engine.hear, SOUND)
+        assert began.wait(5)
+        with engine.dictation(request=False) as listening:
+            listening.add(SOUND * 5)
+            waits = pool.submit(listening.finish)
+            settle(0.4)
+        with pytest.raises(HearingError):
+            waits.result(5)
+        assert engine.hearing() == "available", "no line has two that wait on it"
+        settle(0.6)
+        let_go.set()
+        assert first.result(5) == "words"
+        assert engine.hear(SOUND * 2) == "words"
+    assert heard == [len(SOUND) // 2, len(SOUND)]
 
 
 def test_the_wake_word_is_listened_for_through_every_restart(path: Path) -> None:

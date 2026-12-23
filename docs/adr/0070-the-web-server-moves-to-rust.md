@@ -120,7 +120,9 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - Each answer of the speech models has a limit (`contracts/limits.json`, `listen.answer_s` and `speech.speaking_s`), and
     so has opening them. While the program waits it also hears the client leave and checks the sign-in, and it checks
     once more before it passes on words, the wake word or a reply. The Python server sees the closed socket and ends the
-    work. A model that hangs keeps the account's place for up to 30 seconds more.
+    work. A model that hangs keeps the account's place for up to 30 seconds more. Its work is then left behind, and until
+    it ends the account can begin no other of its kind (dictation, wake word, speech), nor can anyone once four are left.
+    A recording whose client is gone is not transcribed any more.
   - A spoken reply is passed on in pieces, within `speech.sending_s`. The account's place to speak is free when the
     last piece is out or the client has left.
 - The program also has everything about an account's Spotify but the tools of a chat: the client's

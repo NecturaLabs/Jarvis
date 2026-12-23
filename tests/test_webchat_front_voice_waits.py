@@ -182,9 +182,9 @@ def test_who_is_signed_out_while_the_models_open_is_not_let_in(
     assert opened
     real = opened.dictation
 
-    def dictation(*, request: bool) -> object:
+    def dictation(*, request: bool, stopped: Callable[[], bool]) -> object:
         slow()
-        return real(request=request)
+        return real(request=request, stopped=stopped)
 
     monkeypatch.setattr(opened, "dictation", dictation)
     asked: list[int] = []
@@ -394,11 +394,13 @@ def test_nobody_waits_long_for_a_python_server_that_is_stopped(tmp_path: Path) -
             python.communicate("")
 
 
-def test_no_more_texts_are_taken_at_once_than_requests(
-    tmp_path: Path, pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("limits", [(2, 2), (20, 3)])
+def test_no_more_texts_are_taken_at_once_than_requests_or_three_of_an_account(
+    tmp_path: Path, pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch, limits: tuple[int, int]
 ) -> None:
     """A connection has 32 streams, and a text takes threads until its account has a place."""
-    monkeypatch.setattr(front, "MAX_CONNECTIONS", 3)
+    requests, most = limits
+    monkeypatch.setattr(front, "MAX_CONNECTIONS", requests)
     asked: list[int] = []
     tells = front.ANSWERS["voice"]
 
@@ -418,18 +420,18 @@ def test_no_more_texts_are_taken_at_once_than_requests(
         statuses, told = Counter[bytes](), b""
         client.settimeout(5)
         with contextlib.suppress(TimeoutError):  # or the rest waits, which fails below
-            while told.count(b"The server is busy") < 9:
+            while told.count(b"The server is busy") < 12 - most:
                 for event in connection.receive_data(client.recv(1 << 20)):
                     if isinstance(event, ResponseReceived):
                         statuses[dict(event.headers or ())[b":status"]] += 1
                     elif isinstance(event, DataReceived):
                         told += event.data
-        wait_until(lambda: len(asked) >= 3, 5)  # their answers and these come in any order
+        wait_until(lambda: len(asked) >= most, 5)  # their answers and these come in any order
         taken = len(asked)
         slow.let_go.set()
-    assert statuses == {b"503": 9}
-    assert told.count(b"The server is busy. Try again shortly.") == 9
-    assert taken == 3
+    assert statuses == {b"503": 12 - most}
+    assert told.count(b"The server is busy. Try again shortly.") == 12 - most
+    assert taken == most
 
 
 def test_a_reply_arrives_whole_and_its_place_is_free_again(pair: Pair) -> None:
@@ -443,13 +445,91 @@ def test_a_reply_arrives_whole_and_its_place_is_free_again(pair: Pair) -> None:
         assert wait_until(lambda: not _is_taken(pair, "voice"), 5)
 
 
+def _workers() -> int:
+    return sum(thread.name == "jarvis-web-speech" for thread in threading.enumerate())
+
+
+def _open_files() -> int:
+    return len(list(Path("/proc/self/fd").iterdir()))
+
+
+def test_what_is_left_behind_does_not_pile_up(
+    pair: Pair, slow: Slow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording is worked on for long, and its client and others come and leave meanwhile."""
+    monkeypatch.setattr(front_speech, "LEFT_S", 0.5)
+    transcribed: list[int] = []
+
+    def transcribe(samples: object) -> str:
+        transcribed.append(1)
+        slow(samples)
+        return "play some jazz"
+
+    def says(who: str) -> None:
+        with computer(pair, who).socket(LISTEN) as ws:
+            assert ws.receive() == {"type": "ready"}
+            ws.send_bytes(LOUD * 2 * SECOND)
+            ws.send_json(STOP)
+            assert wait_until(lambda: _workers() >= len(transcribed), 5)
+            time.sleep(0.2)
+            ws.abort()
+
+    pair.models.transcribe = transcribe
+    says("tester")
+    assert slow.began.is_set()
+    assert wait_until(lambda: not _is_taken(pair, "words"), 5), "its place is free again"
+    before = _open_files()
+    for _ in range(3):
+        with computer(pair).socket(LISTEN) as ws:
+            assert ws.status == 429, "one of its recordings is still worked on"
+        says("owner")
+        assert wait_until(lambda: _workers() == 1, 5), "who waits for the model stops waiting"
+    assert _open_files() <= before + 2
+    slow.let_go.set()
+    assert wait_until(lambda: _workers() == 0, 5)
+    assert transcribed == [1], "nobody waited for the others"
+    with computer(pair).socket(LISTEN) as ws:
+        ws.receive()
+        ws.send_bytes(LOUD * 2 * SECOND)
+        ws.send_json(STOP)
+        assert '"final"' in "".join(_rest(ws, 5)[0])
+
+
+def test_only_a_few_of_all_accounts_are_left_behind(
+    slow: Slow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(front_speech, "LEFT_S", 0.05)
+    accounts = [str(number) for number in range(front_speech.MOST_LEFT)]
+    with contextlib.ExitStack() as opened:
+
+        def work(kind: str, account: str) -> front_speech.Work:
+            ours, theirs = socket.socketpair()
+            opened.enter_context(ours)
+            theirs.close()  # nobody waits for it
+            return front_speech.Work(ours, kind, account)
+
+        begun = work("wake", accounts[0])
+        assert begun.do(lambda: 1) == 1
+        for account in accounts:
+            with pytest.raises(wire.ClosedError):
+                work("wake", account).do(slow)
+        for account in (accounts[0], "one more"):
+            with pytest.raises(SpeechBusyError):
+                work("wake", account).do(lambda: 2)
+        assert begun.do(lambda: 3) == 3, "what is under way goes on"
+        assert work("speak", accounts[0]).do(lambda: 4) == 4
+        slow.let_go.set()
+        assert wait_until(lambda: _workers() == 0, 5)
+        assert work("wake", "one more").do(lambda: 5) == 5
+
+
 def test_work_nobody_waits_for_is_ended_late_or_left_behind(
     slow: Slow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(front_speech, "LEFT_S", 0.3)
     ours, theirs = socket.socketpair()
     with ours, theirs:
-        work = front_speech.Work(ours)
+        work = front_speech.Work(ours, "speak", "one")
         assert work.do(lambda: 7) == 7
         with pytest.raises(ValueError, match="no number"):
             work.do(lambda: int("no number"))

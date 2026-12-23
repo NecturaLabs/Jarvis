@@ -17,11 +17,12 @@ import select
 import socket
 import threading
 from http import HTTPStatus
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Final, override
 
 from jarvis import contract, logfiles
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc import wire
+from jarvis_host.speechproc.turns import StoppedError
 from jarvis_host.webchat import gateway_voice, listen, wake_listen
 from jarvis_host.webchat.speech import SpeechBusyError, SpeechError, Worker
 from jarvis_host.webchat.weblog import speech_timed
@@ -41,6 +42,7 @@ type Question = dict[str, object]
 PIECE = 64 * 1024  # of a recording that the program sends on as its client reads it
 SENDING_S: float = contract.LIMITS["speech"]["sending_s"]
 LEFT_S = 30.0  # how long work goes on that nobody waits for, before it is given up
+MOST_LEFT = 4  # of each kind that was given up and still goes on, over all accounts
 
 
 def _root(site: Site, question: Question) -> Path:
@@ -64,22 +66,104 @@ def voice(site: Site, _question: Question) -> dict[str, object]:
     return _refusal(speech) if isinstance(speech, Answer) else {}
 
 
+class _Left:
+    """The accounts of work that was given up and still goes on, by its kind."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._of = list[tuple[str, str]]()
+
+    def add(self, kind: str, account: str) -> None:
+        with self._guard:
+            self._of.append((kind, account))
+
+    def ended(self, kind: str, account: str) -> None:
+        with self._guard:
+            self._of.remove((kind, account))
+
+    def allows(self, kind: str, account: str) -> bool:
+        """Whether the account may begin more: it left none, and all together only a few."""
+        with self._guard:
+            accounts = [who for what, who in self._of if what == kind]
+        return account not in accounts and len(accounts) < MOST_LEFT
+
+
+_LEFT: Final = _Left()
+
+
+class _Job[T]:
+    """One piece of work on a thread of its own, and whether somebody still waits for it.
+
+    `done` hears the other end close when it is done. `late` is told of what comes when nobody
+    waits any more.
+    """
+
+    def __init__(
+        self, work: Callable[[], T], late: Callable[[T], object] | None, whose: tuple[str, str]
+    ) -> None:
+        self.done, self._ends = socket.socketpair()
+        self._work, self._late, self._whose = work, late, whose
+        self._guard, self._waits = threading.Lock(), True
+        self._came, self._raised = list[T](), list[BaseException]()
+
+    def run(self) -> None:
+        with contextlib.closing(self._ends):
+            came, raised = list[T](), list[BaseException]()
+            try:
+                came.append(self._work())
+            except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised where it is waited for
+                raised.append(exc)
+            with self._guard:
+                if self._waits:
+                    self._came, self._raised = came, raised
+                    return
+            try:
+                if came and self._late is not None:
+                    self._late(came[0])
+            finally:
+                _LEFT.ended(*self._whose)
+
+    def leave(self) -> bool:
+        """Leave it behind, unless it is done; say whether it was."""
+        with self._guard:
+            if self._came or self._raised:
+                return False
+            self._waits = False
+            _LEFT.add(*self._whose)
+            return True
+
+    def result(self) -> T:
+        """Return what came of it, or raise what it raised.
+
+        Raises:
+            ClosedError: it was stopped, as only happens once the program is gone.
+        """
+        if not self._raised:
+            return self._came[0]
+        if isinstance(self._raised[0], StoppedError):
+            raise wire.ClosedError from self._raised[0]
+        raise self._raised[0]
+
+
 class Work(Worker):
     """Does what a model does on threads of their own, so that this one sees the program leave.
 
     The program closes its end when its client leaves, is signed out or has waited too long. The
     account's place is given back once the work has ended, so that nobody can have more of it going
-    than places. Work that does not end by then either is left behind.
+    than places. Work that does not end by then either is left behind, and until it ends its account
+    can begin no other of the same kind.
     """
 
-    def __init__(self, held: socket.socket) -> None:
+    def __init__(self, held: socket.socket, kind: str, account: str) -> None:
         """Do it for whoever is at the other end of `held`."""
         self._held = held
+        self._whose = kind, account
+        self._begun = False
 
     @override
     def is_over(self) -> bool:
         """Whether the program has closed its end."""
-        return _closed(self._held, 0)
+        return self._held.fileno() < 0 or _closed(self._held, 0)
 
     @override
     def do[T](self, work: Callable[[], T], late: Callable[[T], object] | None = None) -> T:
@@ -87,40 +171,21 @@ class Work(Worker):
 
         Raises:
             ClosedError: the program is gone.
+            SpeechBusyError: this is the first of it, and there is too much left behind.
         """
-        ours, theirs = socket.socketpair()
-        guard, came = threading.Lock(), list[T]()
-        raised: list[BaseException] = []
-        waits = True
-
-        def run() -> None:
-            with contextlib.closing(theirs):  # which tells that it is done
-                try:
-                    done = work()
-                except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - raised where it is waited for
-                    raised.append(exc)
-                    return
-                with guard:
-                    if waits:
-                        came.append(done)
-                        return
-                if late is not None:
-                    late(done)
-
-        context = contextvars.copy_context()
+        if not self._begun and not _LEFT.allows(*self._whose):
+            raise SpeechBusyError
+        self._begun = True
+        job, context = _Job(work, late, self._whose), contextvars.copy_context()
         threading.Thread(
-            target=context.run, args=(run,), name="jarvis-web-speech", daemon=True
+            target=context.run, args=(job.run,), name="jarvis-web-speech", daemon=True
         ).start()
-        with ours:
-            if not _closed(ours, None, unless=self._held) and not _closed(ours, LEFT_S):
-                with guard:
-                    waits = bool(came or raised)
-                if not waits:
-                    LOG.error("A speech model did not stop. Its work was left behind.")
-                    raise wire.ClosedError
-        if raised:
-            raise raised[0]
-        return came[0]
+        with job.done as done:
+            ends = _closed(done, None, unless=self._held) or _closed(done, LEFT_S)
+            if not ends and job.leave():
+                LOG.error("A speech model did not stop. Its work was left behind.")
+                raise wire.ClosedError
+        return job.result()
 
     @override
     @contextlib.contextmanager
@@ -143,6 +208,10 @@ def _closed(
         waiting.register(unless, select.POLLRDHUP)
     over = {found for found, _ in waiting.poll(None if within is None else within * 1000)}
     return mine.fileno() in over
+
+
+def _work(question: Question, held: socket.socket, kind: str) -> Work:
+    return Work(held, kind, str(question["profile"]))
 
 
 @contextlib.contextmanager
@@ -185,7 +254,7 @@ def speak(site: Site, question: Question, held: socket.socket) -> None:
             _give(line, speech)
             return
         text, opus = str(question["text"]), question["opus"] is True
-        work, root = Work(held), _root(site, question)
+        work, root = _work(question, held, "speak"), _root(site, question)
         spoken = gateway_voice.speaking(speech, root, text, want_opus=opus, worker=work)
         with spoken as answer:
             _give(line, answer)
@@ -200,7 +269,7 @@ def dictation(site: Site, question: Question, held: socket.socket) -> None:
             line.send(_refusal(gateway_voice.wake_info(None)))
             return
         by_itself = question["ends_by_itself"] is True
-        work, root = Work(held), _root(site, question)
+        work, root = _work(question, held, "dictation"), _root(site, question)
         try:
             opened = speech.dictation(root, request=by_itself, worker=work)
             with opened as listening:
@@ -248,7 +317,7 @@ def wake_ear(site: Site, question: Question, held: socket.socket) -> None:
             line.send(_refusal(gateway_voice.wake_info(None)))
             return
         try:
-            work = Work(held)
+            work = _work(question, held, "wake")
             with speech.wake_session(_root(site, question), work) as ear:
                 line.send({"ready": True})
                 _wait(line, ear, work)
