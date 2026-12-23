@@ -394,9 +394,10 @@ pub fn site_of(address: &str) -> String {
     if valid.is_ok() { shown } else { host }
 }
 
-/// The site as one is asked about: `www.` and the bare name are one.
+/// The site of an address: `www.` and the bare name are one, and so are all ways to write a name.
 pub fn one_site(address: &str) -> String {
-    let site = site_of(address);
+    let site = Target::read(address).map_or_else(|_| host(address), |target| target.host);
+    let site = site.trim_end_matches('.').to_lowercase();
     site.strip_prefix("www.").map(str::to_owned).unwrap_or(site)
 }
 

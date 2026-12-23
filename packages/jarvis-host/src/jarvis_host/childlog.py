@@ -60,6 +60,8 @@ CLOCK_S = 3600.0  # how far a program's clock may be off before its time is not 
 LONGEST_MODULE = 80
 MOST_NUMBER = 2**53
 END_S = 0.5  # for the last lines, once a program has ended
+# A trusted program shares its standard error with these, which it starts itself.
+_BESIDE: Final = {"jarvis-web": frozenset({"jarvis-reader"})}
 _LABELS: Final = ("request", "session", "account", "channel", "source")
 _CORE: Final = frozenset(
     {"ts", "level", "logger", "msg", "process", "pid", "thread", "exc", "event", *_LABELS}
@@ -226,6 +228,9 @@ class ChildLog:
             entry: dict[str, object] = {"msg": _line(said.get("msg", "")), **_labels(said)}
             if isinstance(name, str) and EVENT.fullmatch(name):
                 entry["event"] = name
+            if (process := said.get("process")) in _BESIDE.get(self._process, ()):
+                pid = said.get("pid")
+                entry |= {"process": process, "pid": pid if isinstance(pid, int) else 0}
             exc = _text(exc, EXC_CHARS)
         else:
             number = min(number, logging.ERROR)

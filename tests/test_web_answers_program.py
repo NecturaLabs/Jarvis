@@ -29,6 +29,7 @@ from jarvis.config import ClockConfig, Config, OwnerConfig, ResearchConfig
 from jarvis.operations import OperationError, OperationStoppedError, Result, request_scope
 from jarvis.pictures import PictureCache
 from jarvis.web.page import Page, PageReader
+from jarvis_host.reader.lookups import _reason  # ruff: ignore[import-private-name] - what a computer is told
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import rustanswers
 from jarvis_host.web.arctic import ArcticShift
@@ -38,7 +39,6 @@ from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.rustanswers import PART, SEARCHES, RustWebOps
 from jarvis_host.web.rustclients import RustArchive, RustPages, RustSearch, RustTools
 from jarvis_host.web.searxng import Searxng
-from jarvis_host.webchat.gateway_research import _reason  # ruff: ignore[import-private-name] - what a computer is told
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence

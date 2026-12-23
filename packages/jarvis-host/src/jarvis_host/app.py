@@ -41,8 +41,6 @@ from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
 from jarvis.transcript import Index, Transcript, TranscriptSearch
-from jarvis.web.guard import public_client
-from jarvis.web.page import PageReader
 from jarvis_host import (
     besidegate,
     enginechoice,
@@ -116,11 +114,9 @@ from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.voices import SET_VOICE, with_voice
-from jarvis_host.web import browser, browserops, preview, rustanswers, rustclients
-from jarvis_host.web.arctic import ArcticShift
-from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients, Found, WebOps
-from jarvis_host.web.searxng import Searxng
+from jarvis_host.web import browser, browserops, preview
+from jarvis_host.web.online import web_ops
+from jarvis_host.web.ops import Found, WebOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -491,36 +487,6 @@ def voice_busy() -> bool:
 
     answer = control.send("status", timeout=1.0)
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
-
-
-def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, four keyword-only
-    config: Config,
-    shown: PictureCache | None = None,
-    found: Found | None = None,
-    *,
-    spoken: bool = False,
-    deepens: bool = False,
-    owner: OwnerDetails | None = None,
-    memories: Callable[[str], list[str]] | None = None,
-    stopped: Callable[[], bool] | None = None,
-) -> WebOps:
-    """Build the channel's web tools (`WebOps`). Its clients open nothing until they are used."""
-    clients = Clients(
-        search=Searxng(config.research.searxng_url),
-        weather=OpenMeteo(factory=public_client),
-        reddit=ArcticShift(factory=public_client),
-        pages=PageReader(factory=public_client),
-    )
-    return rustanswers.chosen_ops(config.tools)(
-        config,
-        rustclients.chosen_clients(config, clients, stopped),
-        shown=shown,
-        found=found,
-        spoken=spoken,
-        deepens=deepens,
-        owner=owner.details if owner is not None else None,
-        memories=memories,
-    )
 
 
 def web_operations(config: Config, shown: PictureCache | None = None) -> list[Operation]:

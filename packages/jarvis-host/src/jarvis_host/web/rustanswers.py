@@ -377,6 +377,7 @@ class RustWebOps(WebOps):
     def _read_here(self, said: dict[str, Any]) -> Page:
         if said["data"] is None:
             reader = PageReader(factory=public_client)
+            reader.turn = self._pages.turn
             url: str = said["url"]
             return reader.read(url, refuse=self._found.followed(url, self._page_refused))
         body = fetched(

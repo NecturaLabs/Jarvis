@@ -26,6 +26,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
@@ -108,10 +109,14 @@ on:
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/rust_*.py"
+      - "tests/stand_in_web.py"
+      - "tests/test_reader.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
@@ -154,6 +159,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
@@ -231,10 +237,14 @@ on:
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/rust_*.py"
+      - "tests/stand_in_web.py"
+      - "tests/test_reader.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
+      - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
       - "tests/test_engine*.py"
       - "tests/test_besidegate.py"
@@ -281,7 +291,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       UV_PYTHON_PREFERENCE: managed
       PIPEWIRE_REMOTE: /nonexistent
@@ -319,6 +329,9 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
+          # The pages of look-ups are read in a sandbox (ADR 0087).
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
             tests/test_webchat_artifact_document.py \
@@ -341,7 +354,12 @@ jobs:
       - name: jarvisctl's program beside Python's commands
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
-        run: uv run --no-sync pytest -q tests/test_ctl_*.py
+          JARVIS_NEEDS_SANDBOX: "1" # the sign-in at Spotify has a network of its own there
+        run: |
+          set -euo pipefail
+          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          uv run --no-sync pytest -q tests/test_ctl_*.py
 
       - name: The artifact tools' tests, by Python and by the program, which writes the reports of both
         env:
@@ -584,6 +602,9 @@ jobs:
             tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
+          uv run --no-sync pytest -q tests/test_reader.py
+          PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
+            tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }
           tail -n 1 coding.txt
           uv run --no-sync python tools/engine_tests.py
