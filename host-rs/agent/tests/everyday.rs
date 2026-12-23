@@ -40,7 +40,10 @@ impl Chat {
     }
 
     fn in_session(settings: &str, session: &str) -> Self {
-        let home = Home::new(settings);
+        Self::at(Home::new(settings), session)
+    }
+
+    fn at(home: Home, session: &str) -> Self {
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
         let values = home.place.settings().unwrap().values;
@@ -577,4 +580,71 @@ fn earlier_sessions_are_searched_and_the_one_in_progress_is_not() {
     };
     assert_eq!(looks_for(json!({"query": "tea"})).as_deref(), Some("tea"));
     assert_eq!(looks_for(json!({"query": "tea", "session": tag})), None);
+}
+
+#[test]
+fn a_guide_is_read_as_the_settings_and_the_tools_have_it() {
+    let chat = Chat::new("[files]\nread_roots = [\"~/Books\", \"~/Books/new\"]\n");
+    let read = |name: &str| chat.call("read_skill", json!({"name": name}), &users());
+    let files = read("files").unwrap();
+    assert_eq!(files.origin, "tool_status");
+    assert!(
+        files.text.contains("`~/Books` and `~/Documents/Jarvis`"),
+        "{}",
+        files.text
+    );
+    assert!(
+        !files.text.contains("~/Books/new") && !files.text.contains("{"),
+        "{}",
+        files.text
+    );
+    let mut few = Chat::new("");
+    few.desk.offered.retain(|tool| tool == "read_skill");
+    let refused = few.call("read_skill", json!({"name": "files"}), &users());
+    assert_eq!(refused.unwrap_err().how, How::Failed);
+}
+
+#[test]
+fn a_guide_of_the_users_own_is_of_the_time_its_list_was_made() {
+    let home = Home::new("");
+    let own = Path::new(&home.place.config).join("skills");
+    fs::create_dir_all(&own).unwrap();
+    let guide = own.join("tea.md");
+    fs::write(
+        &guide,
+        "---\ndescription: How to make tea.\n---\nWarm {the} pot.\n",
+    )
+    .unwrap();
+    let chat = Chat::at(home, "a");
+    fs::write(
+        &guide,
+        "---\ndescription: How to make tea.\n---\nBreak the pot.\n",
+    )
+    .unwrap();
+    let read = chat
+        .call("read_skill", json!({"name": "tea"}), &users())
+        .unwrap();
+    assert_eq!(
+        (&*read.text, &*read.origin),
+        ("Warm {the} pot.\n", "tool_status")
+    );
+}
+
+#[test]
+fn jarvis_tells_what_it_goes_by_and_reads_its_own_settings_as_data() {
+    let session = "20260102-030405-abcdef";
+    let settings = "[persona]\nname = \"Friday\"\n[owner]\nname = \"Robin\"\n";
+    let chat = Chat::in_session(settings, session);
+    let about = chat.call("about_jarvis", json!({}), &users()).unwrap();
+    assert_eq!(about.origin, "tool_status");
+    for told in ["Friday", "1.2.3", session] {
+        assert!(about.text.contains(told), "{told}: {}", about.text);
+    }
+    assert!(!about.text.contains("Robin"), "{}", about.text);
+    let read = |args| chat.call("read_jarvis_file", args, &users());
+    let config = read(json!({"file": "config"})).unwrap();
+    assert_eq!(config.origin, "file");
+    assert!(config.text.contains("Friday"), "{}", config.text);
+    let none = read(json!({"file": "config", "section": "tea"})).unwrap_err();
+    assert_eq!(none.how, How::Failed);
 }

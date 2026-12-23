@@ -5,6 +5,7 @@ mod calc;
 mod desktop;
 mod documents;
 mod files;
+pub(crate) mod guides;
 mod listed;
 mod memory;
 mod own;
@@ -29,6 +30,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(calc::Calculator),
         Box::new(schedule::Schedule::new(place)),
         Box::new(memory::Memories::new(place, session)),
+        Box::new(guides::Guides::new(values, place, session)),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),

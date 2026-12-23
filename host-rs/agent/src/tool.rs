@@ -371,6 +371,8 @@ pub struct Desk {
     pub channel: Channel,
     /// The names of the tools that the model is offered.
     pub offered: Vec<String>,
+    /// Jarvis's own.
+    pub version: String,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.

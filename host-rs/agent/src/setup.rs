@@ -1,21 +1,15 @@
 //! What a request of one front works with in one mode: its settings, its limits, its tools and the
 //! prompt that tells the model of them (`jarvis_host/app.py`, `setup`). All of it waits for the disk.
 
-use std::path::Path;
-
 use jarvis_operations::{
     Ask, Channel, Front, Operation, There, always_offered, offered, pc, unknown_classes,
 };
 use jarvis_services::{Mode, Place, Role, Strata, keys, reads_pictures, said, said_of, workspace};
-use jarvis_tools_guides::Library;
 use jarvis_tools_pc::boundary::{Boundary, Opened};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
-use crate::{limits::Limits, mode, prompt::Asks};
-
-/// Where the plugins are below `data_dir`.
-const PLUGINS: &str = "plugins";
+use crate::{groups::guides::library, limits::Limits, mode, prompt::Asks};
 
 pub struct Setup {
     pub front: Front,
@@ -103,10 +97,7 @@ impl Setup {
         };
         classes(settings, &there)?;
         let tools = offered(&Ask::of(front, is_coding, &values, &there))?;
-        let own = Path::new(&place.config).join("skills");
-        let data = Path::new(values["data_dir"].as_str().unwrap_or_default());
-        let guides = Library::of_desktop(&own, &data.join(PLUGINS), values["plugins"].clone());
-        let guides = guides.ok_or_else(|| lacks("[plugins]"))?;
+        let guides = library(&values, place).ok_or_else(|| lacks("[plugins]"))?;
         let opened = Opened::deserialize(&values["files"]).map_err(|error| error.to_string())?;
         let opened = if place.sandbox {
             opened.in_sandbox()

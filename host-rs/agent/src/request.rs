@@ -242,6 +242,7 @@ impl Jarvis<'_> {
                 limits: setup.limits.clone(),
                 channel: self.front.channel(),
                 offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+                version: self.version.into(),
                 request: audit.request.clone(),
                 stop: stop.within(),
             };

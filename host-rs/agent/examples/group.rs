@@ -162,6 +162,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         limits: setup.limits.clone(),
         channel: front.channel(),
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
+        version: "1.2.3".into(),
         request: "a".into(),
         stop: Stop::default(),
     };
