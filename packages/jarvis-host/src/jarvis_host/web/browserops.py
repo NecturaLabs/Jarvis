@@ -291,7 +291,7 @@ class BrowserOps:
             public(view, view.url)
         address = self._browser.link(self._native(link))
         if self._addresses is not None and self._preview is None:
-            self._addresses.shown(address)
+            self._addresses.linked(address)
         return self._admit(address) if public else address
 
     def _ask(self, address: str) -> None:

@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
+from jarvis.redact import named_plainly
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -93,7 +95,8 @@ def effective_class(op: Classified, overrides: Mapping[str, str]) -> OpClass:
 def decide(op: Classified | None, name: str, overrides: Mapping[str, str]) -> Decision:
     """Decide whether a validated tool call may run or is refused: off, or unknown."""
     if op is None:
-        return Decision(Verdict.DENY, f"unknown operation {name!r}", None)
+        named = f" {name!r}" if named_plainly(name) else ""  # it goes into the audit log
+        return Decision(Verdict.DENY, f"unknown operation{named}", None)
     cls = effective_class(op, overrides)
     verdict = Verdict.RUN if cls is OpClass.SAFE else Verdict.DENY
     return Decision(verdict, f"class {cls.value}", cls)

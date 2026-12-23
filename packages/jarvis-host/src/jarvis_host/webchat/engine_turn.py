@@ -36,6 +36,7 @@ from jarvis.operations import (
     Heard,
 )
 from jarvis.policy import Origin
+from jarvis.redact import named_plainly
 from jarvis.steplog import ENGINE
 from jarvis_host.activity import progress_parts
 from jarvis_host.enginelink import decision
@@ -593,6 +594,8 @@ class EngineLines:
             told = with_digests(args, HASHED)
             told.update({k: v for k, v in short.items() if k not in HASHED})
             made_up = {} if name in HERE else {"by": ENGINE}  # a tool nobody has: not for the log
+            if made_up:  # nor is what the model hid in its arguments
+                told = with_digests({k: v for k, v in args.items() if named_plainly(k)}, args)
             self.kept.audit.record("tool_call", op=op, args=told, **made_up)
         self._running[key] = op
         self.steps.call(CallShown(op, args, key))

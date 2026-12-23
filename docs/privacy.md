@@ -319,7 +319,7 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   showed in the same conversation opens as it is. One that Jarvis put together itself is refused when it holds
   something shaped like a key, a token, a password or a card number, and once text from outside is in the
   conversation, also when it holds what a search may not carry then. The same goes for an address Jarvis types into a
-  page's form. Such an address is in the audit log only as a length and a SHA-256
+  page's form, where it also types no key, password or card number that you did not say exactly so. Such an address is in the audit log only as a length and a SHA-256
   ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)). Jarvis checks the PC's own addresses and connected networks before
   opening a connection. If it cannot read that information, it refuses the connection. The site sees
   your IP address and a generic user agent. A web search also reads its first two results' pages ahead

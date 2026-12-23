@@ -1029,6 +1029,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((shell.reset,) if shell is not None else ()),
         ),
         leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        heard=(online.addresses.heard,),
     )
 
 

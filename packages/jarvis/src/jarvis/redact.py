@@ -241,3 +241,13 @@ def redact_value(value: object, mask: Callable[[str], str] = redact) -> object:
         items = cast("list[object] | tuple[object, ...]", value)
         return [redact_value(item, mask) for item in items]
     return value
+
+
+# A name of a tool or an argument: words, with one short number at most.
+_NAME = re.compile(r"[A-Za-z_-]+(?:[0-9]{1,3}[A-Za-z_-]*)?")
+_LONGEST_NAME = 60
+
+
+def named_plainly(name: str) -> bool:
+    """Whether a tool's or argument's name is one, and nothing the model hid in its place."""
+    return len(name) <= _LONGEST_NAME and _NAME.fullmatch(name) is not None

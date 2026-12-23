@@ -21,6 +21,7 @@ from jarvis.toolgroups import USE_TOOLS
 from jarvis_host import enginelink
 from jarvis_host.enginecalls import EngineCalls
 from jarvis_host.engineprogram import EngineLostError
+from jarvis_host.web.outgoing import masked
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -184,7 +185,7 @@ class EngineTold(EngineCalls):
             reason = decide(None, name, self._overrides).reason
             self._audit.record("tool_denied", op=name, reason=reason)
         elif reason == "invalid_arguments":
-            text = str(event["text"])[:MAX_AUDIT_TEXT]
+            text = masked(str(event["text"]))[:MAX_AUDIT_TEXT]
             if shown is not None and isinstance(args, dict):
                 shown(CallShown(name, cast("dict[str, Any]", args), ""))
             self._audit.record("tool_rejected", op=name, reason=text)

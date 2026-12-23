@@ -266,10 +266,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis opens an address that holds a key, a token, a password or a card number only when you wrote it, a search
   returned it or a page showed it, exactly so, in the same conversation. After Jarvis has read text from outside, the same goes for an
   address with an e-mail address, a phone number, a private address, your own details or words of a long-term memory.
-  It also holds for addresses that Jarvis types into a page's form. Links with a signature or a token open
+  An address from an earlier message of yours counts too. The same holds for addresses that Jarvis types into a page's
+  form, and there a key, a password or a card number goes in only if you said exactly that. Links with a signature or a token open
   as before. The audit log keeps a refused address, and one with a secret in it, only as a length and a SHA-256.
 - Web searches and look-ups of places see through characters that never show: a card number, an e-mail address, a phone
-  number or a private address with one of them in it is told like any other.
+  number or a private address with some of them in it is told like any other.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
   `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
   else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once

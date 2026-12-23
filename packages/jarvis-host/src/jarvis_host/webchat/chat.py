@@ -1111,7 +1111,7 @@ class ChatService:
                 reply,
                 stamp,
                 session=session,
-                web_state=web_turn.current,
+                web_state=web_turn.state(display_words),
                 images=web_turn.images,
                 title_until=until,
                 activity=web_turn.steps.saved(),
@@ -1182,7 +1182,7 @@ class ChatService:
         """Return the web state a request starts with: the chat's saved links and memory."""
         ticket = self._running(chats)
         turn = WebTurn(
-            chats.web_state(key) if key and self.sandbox is not None else "",
+            chats.web_state(key) if key else "",
             web_owner=web_owner,
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",

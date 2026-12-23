@@ -469,8 +469,9 @@ class CallGate:
         )
         if result.acted:
             shown["acted"] = True
+        text = op.kept_text(result.text) if op.kept_text is not None else result.text
         kept = (
-            {"text": redact(result.text)[:MAX_AUDIT_TEXT]}
+            {"text": redact(text)[:MAX_AUDIT_TEXT]}
             if op.audit_text
             else {
                 "text_sha256": hashlib.sha256(result.text.encode()).hexdigest(),

@@ -165,6 +165,16 @@ class WebTurn:
     work: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])  # what it had read
     remembers: bool = False  # the chat before the request, or its pictures, held outside text
 
+    def state(self, words: str) -> str | None:
+        """Return the link state to keep with the chat; the addresses in the user's words are given.
+
+        They are also where the turn made no call, or was stopped. None changes nothing.
+        """
+        found = restore_web_state(self.current if self.current is not None else self.previous)
+        given = found.given.newest(MAX_GIVEN)
+        found.given.read(words)
+        return self.current if found.given.newest(MAX_GIVEN) == given else snapshot_web_state(found)
+
     def checkpointed(self, snapshot: dict[str, object]) -> None:
         """Keep the run's newest checkpoint, which covers every step reported so far."""
         self.checkpoint = snapshot

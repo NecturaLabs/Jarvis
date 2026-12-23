@@ -866,7 +866,7 @@ class WebOps:
         (`Addresses.check`).
         """
         if self.knows_given:
-            self.addresses.check(url)
+            url = self.addresses.check(url)
         if self.check_sources:
             self._found.admit(url)
         known = self._remembered(url)
