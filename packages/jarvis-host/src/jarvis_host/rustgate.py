@@ -11,11 +11,12 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import secrets
 import select
 import threading
 import time
 from concurrent.futures import Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Final
 
@@ -84,7 +85,6 @@ class _Running:
 
     process: hostprogram.Process
     link: socket.socket
-    _asked: list[int] = field(default_factory=lambda: [0])
 
     def has_ended(self) -> bool:
         """Whether it is gone or speaks unasked, while nothing is asked."""
@@ -95,11 +95,11 @@ class _Running:
 
         Raises:
             ConnectionResetError: it is gone.
-            NoAnswerError: what it said is no answer.
+            NoAnswerError: what it said is no answer, or no decision.
         """
-        self._asked[0] += 1
-        ident = str(self._asked[0])
-        rest, said = memoryview(b'{"id": "%s", %b}\n' % (ident.encode(), asked)), bytearray()
+        # Nobody can guess it, and it comes last: whoever answers it has read the whole question.
+        ident = secrets.token_hex(16)
+        rest, said = memoryview(b'{%b, "id": "%b"}\n' % (asked, ident.encode())), bytearray()
         both = _poll(self.link, select.POLLIN | select.POLLOUT)
         answers = _poll(self.link, select.POLLIN)
         while not said.endswith(b"\n"):
@@ -161,7 +161,9 @@ def _answer(line: bytes, ident: str) -> object:
     except (ValueError, RecursionError) as exc:
         raise NoAnswerError from exc
     match said:
-        case {"type": "tool_result", "id": str(found), "result": result} if found == ident:
+        case {"type": "tool_result", "id": str(found), "result": result} if (
+            found == ident and gatewire.ruled(result) is not None
+        ):
             return result
         case _:
             raise NoAnswerError

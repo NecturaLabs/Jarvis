@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import signal
+import textwrap
 import threading
 import time
 from dataclasses import replace
@@ -74,7 +75,7 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callabl
 
 
 def _made(make: Make, body: str) -> Scripted:
-    return make(_HEAD + body)
+    return make(_HEAD + textwrap.dedent(body))
 
 
 class Rig:
@@ -212,12 +213,22 @@ def test_without_an_answer_a_call_is_refused_and_the_next_one_starts_the_program
 
 
 @pytest.mark.parametrize("answer", NO_DECISION)
-def test_what_is_no_decision_refuses_the_call(
-    answer: str, program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
+def test_what_is_no_decision_refuses_the_call_and_ends_the_program(
+    answer: str,
+    program: Callable[[str], Scripted],
+    rig: Callable[[Path], Rig],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     assert gatewire.ruled(NO_DECISION[answer]) is None
-    made = rig(program(_said(NO_DECISION[answer])).path)
-    made.refused()
+    script = program(_said(NO_DECISION[answer]))
+    made = rig(script.path)
+    with caplog.at_level("WARNING"):
+        made.refused()
+    assert [record.message for record in caplog.records] == [
+        "The gate gave no answer about a call, so it was refused"
+    ]
+    assert isinstance(made.ask(), ApprovedCall)  # by another one: that program was ended
+    assert script.starts == 2
 
 
 def test_a_program_that_does_not_read_is_not_waited_for(
@@ -226,6 +237,30 @@ def test_a_program_that_does_not_read_is_not_waited_for(
     script = program("time.sleep(60)\n")
     made = rig(script.path)
     made.refused(_long())
+    assert isinstance(made.ask(_long()), ApprovedCall)
+
+
+def test_an_answer_without_end_is_not_read_to_the_last_second(
+    program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
+) -> None:
+    made = rig(program(FAULTS["its answer has no end"]).path)
+    made.rust.within = 30.0  # nothing else ends it
+    made.refused()
+
+
+def test_a_yes_before_the_whole_question_was_taken_is_none(
+    program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
+) -> None:
+    """A question often leaves in one piece, so only its end can say which one an answer is to."""
+    script = program("""
+        import re
+        known = re.findall(r'"id": "(\\w+)"', link.recv(65536).decode())
+        yes({"request": "", "id": (known or ["2"])[-1]})
+        while link.recv(65536): pass
+    """)
+    made = rig(script.path)
+    made.refused(_long())
+    assert script.starts == 1
     assert isinstance(made.ask(_long()), ApprovedCall)
 
 
@@ -320,6 +355,18 @@ def test_without_a_program_every_call_is_refused_until_there_is_one(
     made.refused()
     away.rename(script.path)
     assert isinstance(made.ask(), ApprovedCall)
+
+
+def test_no_two_questions_have_the_same_number_and_it_ends_the_line(
+    program: Callable[[str], Scripted], rig: Callable[[Path], Rig]
+) -> None:
+    script = program("while True: yes(hear())\n")
+    made = rig(script.path)
+    for _ in range(3):
+        assert isinstance(made.ask(), ApprovedCall)
+    asked = script.told[1:]  # after its hello
+    assert len({call["id"] for call in asked}) == len(asked) == 4
+    assert {[*call][-1] for call in asked} == {"id"}
 
 
 def test_calls_of_two_threads_each_get_their_answer(
