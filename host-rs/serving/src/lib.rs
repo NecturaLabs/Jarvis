@@ -26,6 +26,8 @@ use crate::{
 };
 pub use told::AUTHORITIES;
 
+const PROGRAM: &str = "jarvis-web";
+
 /// A sentence of `webchat` in `contracts/jarvisctl.json`.
 pub fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&LINE.webchat[name], about)
@@ -87,7 +89,8 @@ pub fn read(options: &Options, python: &Path) -> Result<(Value, LogFiles), Stop>
     let settings = place
         .settings()
         .map_err(|refused| Stop::wrong(&refused.0))?;
-    let logs = LogFiles::open(Path::new(&place.state), "web", Some(&settings));
+    // As its lines are called when Python writes them down.
+    let logs = LogFiles::open(Path::new(&place.state), PROGRAM, Some(&settings));
     let values = settings.values;
     let defaults = Folders::of_user().and_then(|folders| jarvis_settings::parse("", &folders).ok());
     let defaults = defaults.ok_or_else(|| Stop::wrong(&said("no_place", &[])))?;

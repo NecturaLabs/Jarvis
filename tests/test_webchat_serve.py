@@ -193,8 +193,10 @@ def _told_by_python(tmp_path: Path, text: str, options: list[str]) -> dict[str, 
     stand_in.write_text(STAND_IN.replace("KEPT", repr(str(kept))), encoding="utf-8")
     stand_in.chmod(0o700)
     _set(f"{text}\n[webchat]\nprogram = {json.dumps(str(stand_in))}\n")
-    with _running(_by_python(*options), "listening"):
-        return json.loads(kept.read_bytes())
+    with _running(_by_python(*options), "listening") as server:
+        told = json.loads(kept.read_bytes())
+        server.kill()  # the stand-in knows no other end
+        return told
 
 
 def _told_by_itself(options: list[str]) -> dict[str, Any]:
@@ -309,8 +311,8 @@ STEPS = {
     "no such file": get("/../access.sqlite3"),
     "a file of the state": get("/access.sqlite3"),
     "health": get("/healthz"),
-    "sign in with Google": get("/auth/google/login"),
-    "sign in with Discord": get("/auth/login"),
+    "sign in with Google": get("/auth/google/start"),
+    "sign in with Discord": get("/auth/start"),
     "a callback nobody asked for": get("/auth/google/callback?code=x&state=y"),
     "the terms": get("/terms"),
     "me, a stranger": get("/api/me"),
@@ -367,21 +369,26 @@ def _bound(port: int) -> set[tuple[str, str]]:
     return found
 
 
-def _logged() -> Counter[tuple[object, ...]]:
-    """Return what the log files say of the requests, and start them anew."""
+def _lines() -> list[dict[str, object]]:
+    """Return what the log files say of the requests so far."""
     logs = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "logs"
     lines = [
         json.loads(line)
         for file in logs.rglob("*-web*.jsonl")
-        for line in file.read_text("utf-8").splitlines()
+        for line in file.read_text("utf-8").splitlines(keepends=True)
+        if line.endswith("\n")
     ]
-    shutil.rmtree(logs)
-    about = ("level", "process", "program", "method", "route", "status", "outcome", "msg")
-    return Counter(
-        tuple(line.get(name) for name in about)
-        for line in lines
-        if line.get("event") == "web.request.ended"
-    )
+    return [line for line in lines if line.get("event") == "web.request.ended"]
+
+
+def _logged(asked: int) -> Counter[tuple[object, ...]]:
+    """Return what is logged of so many requests, and start the log files anew."""
+    # Python reads the lines of the program behind it a moment later.
+    wait_until(lambda: len(_lines()) >= asked, timeout_s=10)
+    lines = _lines()
+    shutil.rmtree(Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "logs")
+    about = ("process", "level", "program", "method", "route", "status", "outcome", "msg")
+    return Counter(tuple(line.get(name) for name in about) for line in lines)
 
 
 def _rights(folder: Path) -> dict[str, str]:
@@ -395,14 +402,17 @@ def _rights(folder: Path) -> dict[str, str]:
 
 @needs_web
 @pytest.mark.parametrize("secure", [False, True], ids=["behind a tunnel", "with a certificate"])
-def test_both_ways_to_start_serve_the_same_site(site: Path, tmp_path: Path, secure: bool) -> None:
+@pytest.mark.parametrize("first", ["python", "rust"], ids=["Python alone", "Python first"])
+def test_both_ways_to_start_serve_the_same_site(
+    site: Path, tmp_path: Path, secure: bool, first: str
+) -> None:
     kept = _seeded(site)
     second = tmp_path / "another"
     shutil.copytree(site, second)
-    _set(APART, "https://127.0.0.1:1/v1")
+    _starts_with("python", WEB, first)
     more = [f"--origin={SITE}", f"--page={PAGE}", *(["--https"] if secure else [])]
-    answers, logged = [], []
-    for folder, start in ((site, _by_python), (second, _by_itself)):
+    answers, logged = [], [Counter[tuple[object, ...]]()]
+    for folder, start in ((second, _by_itself), (site, _by_python)):
         port = _free()
         with _running(start(*_options(folder, *more, port=port)), "listening") as server:
             assert _bound(port) == {("tcp", HERE), *([("udp", HERE)] if secure else [])}
@@ -411,16 +421,23 @@ def test_both_ways_to_start_serve_the_same_site(site: Path, tmp_path: Path, secu
             for host in ("evil.example", f"127.0.0.1:{port}", f"localhost:{port}", ""):
                 said = _asked(STEPS["me"], on, host or "chat.example.test, evil.example")
                 answers[-1][f"host {host.partition(':')[0]}"] = said
+            logged.append(_logged(logged[-1].total()))
             if start is _by_itself:
                 server.send_signal(signal.SIGTERM)
                 assert server.wait(40) == 0
-        logged.append(_logged())
-    assert logged[1] == logged[0]
-    assert sum(logged[1].values()) > 5
+    if first == "python":  # which then also writes the lines of what the program answers
+        for lines in logged:
+            for process, *line in list(lines.elements()):
+                lines[process, *line] -= 1
+                lines["either", *line] += 1
+    assert +logged[1] == +logged[2]
+    assert logged[1].total() > 5
+    answers.reverse()
     for name, said in answers[0].items():
         assert answers[1][name] == said, name
     assert "HTTP/1.1 200" in answers[1]["me, the owner"]
     assert answers[1]["me, turned away"] == answers[1]["me, a stranger"]
+    assert "accounts.google.com" in answers[1]["sign in with Google"]
     python, ours = _rights(site), _rights(second)
     assert {name: ours.get(name) for name in python} == python
     # What is only made when it is needed there exists here from the start.

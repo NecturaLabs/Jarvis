@@ -56,7 +56,7 @@ class Behind(front.Relay):
     """Answers what the program hands on, until one of the two ends."""
 
     def __init__(self, site: Site, link: socket.socket, *, port: int, secure: bool) -> None:
-        """Tell the program at the other end of `link` that it may serve `site` at `port`."""
+        """Serve `site` for the program at the other end of `link`, which holds `port`."""
         backend = Server(0, site, bind=False)
         if secure:
             backend.alt_svc = alt_svc(port)
@@ -66,10 +66,14 @@ class Behind(front.Relay):
         self._link = link
         # From before its first request on, so that no moment has two that may start one.
         site.chat.keeper = None if site.auth_store is None else ProgramLine(link)
-        link.sendall(json.dumps({"protocol": front.PROTOCOL}).encode())
 
     def serve_forever(self) -> None:
-        """Answer what the program hands on until it ends, or until `shutdown`."""
+        """Tell the program that it may serve, and answer what it hands on until one of them ends.
+
+        Only now, as the program passes a stop on from here on, and that must find its handler.
+        """
+        with contextlib.suppress(OSError):  # it ended meanwhile, or `shutdown` was first
+            self._link.sendall(json.dumps({"protocol": front.PROTOCOL}).encode())
         self.relay(self._link)
         if self.site.chat.keeper is None:  # else the program keeps the requests
             self.site.chat.drain()
