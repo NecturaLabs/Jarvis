@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from jarvis import cliout
 from jarvis_host import paths as host_paths
+from jarvis_host.services import said
 
 if TYPE_CHECKING:
     import argparse
@@ -24,14 +25,12 @@ def cmd_migrate_paths(args: argparse.Namespace) -> int:
         "host_state_dir": str(host_paths.host_state_dir()),
         "host_cache_dir": str(host_paths.host_cache_dir()),
     }
-    verb = "would copy" if dry_run else "copied"
-    if report.copied:
-        for item in report.copied:
-            print(cliout.check(f"{verb} {item}", ok=True))
-    else:
-        print(cliout.note("Nothing to migrate; jarvis-host paths are already populated."))
+    for item in report.copied:
+        print(cliout.check(said("moves_would" if dry_run else "moves_copied", item=item), ok=True))
+    if not report.copied:
+        print(cliout.note(said("moves_nothing")))
     if report.skipped:
-        print(cliout.note(f"skipped {len(report.skipped)} existing or user-CLI entry/entries"))
+        print(cliout.note(said("moves_skipped", count=len(report.skipped))))
     return 0
 
 

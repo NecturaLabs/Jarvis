@@ -16,6 +16,7 @@ pub mod keys;
 pub mod lifecycle;
 pub mod loading;
 pub mod memory;
+pub mod migrate;
 pub mod mode;
 mod newer;
 mod place;
@@ -44,6 +45,7 @@ pub mod workspace;
 
 use std::fmt;
 
+pub use contract::said as sentence;
 pub use engine::{control_in_use, stranded_files, version_key};
 pub use place::Place;
 pub use profile::{due_expert_seed, strata_profile, write_strata_profile};

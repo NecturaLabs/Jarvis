@@ -146,6 +146,11 @@
     "only_if_short": "\"$@\"; [ $? -eq 75 ] && exit 75; exit 0"
   },
   "mode_lock_s": 120,
+  "moves": {
+    "from": "jarvis",
+    "to": "jarvis-host",
+    "clients": ["tester-auth.json", "trusted-folders.json", "tui-history", "sessions"]
+  },
   "voice_memory_gib": 4,
   "memory_max_percent": 110,
   "profile": {
@@ -275,6 +280,11 @@
     "venv_unread": "it cannot be looked through ({why})",
     "venv_filled": "something was put into it meanwhile",
     "link_changed": "it no longer links to Jarvis's environment",
+    "moves_would": "would copy {item}",
+    "moves_copied": "copied {item}",
+    "moves_failed": "{item} could not be copied",
+    "moves_nothing": "Nothing to migrate; jarvis-host paths are already populated.",
+    "moves_skipped": "skipped {count} existing or user-CLI entry/entries",
     "keeps_config": "your settings and skills",
     "keeps_state": "your memory, transcripts, recordings, audit log and keys",
     "keeps_models": "model and voice files",
