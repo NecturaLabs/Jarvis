@@ -1,6 +1,7 @@
 //! The groups of tools, one file for each. A new one goes on the list of [`all`].
 
 mod apps;
+mod calc;
 mod desktop;
 mod documents;
 mod files;
@@ -23,6 +24,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
+        Box::new(calc::Calculator),
         Box::new(stats::Stats),
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),
