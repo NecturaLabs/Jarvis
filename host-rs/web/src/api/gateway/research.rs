@@ -14,6 +14,7 @@ use std::{
 use anyhow::Context as _;
 use http::StatusCode;
 use jarvis_contracts::{Json, LIMITS, TEXTS, WEB};
+use jarvis_model::server::Trouble;
 use jarvis_outgoing::{Known, search_refusal};
 use jarvis_program::request;
 use jarvis_system::file::read_written;
@@ -27,7 +28,7 @@ use tokio::{
     time::{error::Elapsed, timeout},
 };
 
-use super::{model::Trouble, recent::Recent};
+use super::recent::Recent;
 use crate::{
     api::{Answer, Api, Halt, Said},
     door::Wanted,

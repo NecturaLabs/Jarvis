@@ -25,5 +25,10 @@
   "offer": "(?:just\\s+)?let\\s+me\\s+know\\s+if\\s+(?:you\\s+(?:need|want|have|'d\\s+like)\\s+(?:anything(?:\\s+else)?|something\\s+else|more(?:\\s+help)?|(?:any\\s+)?(?:more\\s+|other\\s+|further\\s+)?(?:questions|help))|there(?:'s|\\s+is)\\s+anything\\s+else(?:\\s+i\\s+can\\s+(?:do|help\\s+with)(?:\\s+for\\s+you)?)?)|(?:i\\s+)?hope\\s+(?:this|that|it)\\s+helps(?:\\s+(?:you|a\\s+bit|a\\s+little))?|feel\\s+free\\s+to\\s+(?:ask|reach\\s+out|let\\s+me\\s+know)(?:\\s+(?:if\\s+(?:you\\s+(?:need|want|have|'d\\s+like)\\s+(?:anything(?:\\s+else)?|something\\s+else|more(?:\\s+help)?|(?:any\\s+)?(?:more\\s+|other\\s+|further\\s+)?(?:questions|help))|there(?:'s|\\s+is)\\s+anything\\s+else(?:\\s+i\\s+can\\s+(?:do|help\\s+with)(?:\\s+for\\s+you)?)?)|any\\s*time|again|me\\s+anything))?|(?:is\\s+there\\s+)?anything\\s+else(?:\\s+(?:i\\s+can\\s+(?:do|help\\s+with)(?:\\s+for\\s+you)?|you\\s+(?:need|want|'d\\s+like)|for\\s+you))?|(?:if\\s+)?(?:you\\s+)?need\\s+anything\\s+else,?(?:\\s+(?:just\\s+)?(?:let\\s+me\\s+know|ask))?|if\\s+(?:you\\s+meant\\s+something\\s+else|that(?:'s|\\s+is)\\s+not\\s+(?:it|the\\s+one|what\\s+you\\s+meant)|that\\s+isn't\\s+(?:it|the\\s+one|what\\s+you\\s+meant)),?\\s+(?:just\\s+)?(?:tell\\s+me|let\\s+me\\s+know|say\\s+so)(?:\\s+and\\s+i'?ll\\s+(?:look|check|search|try)(?:\\s+again)?)?|(?:i'?m\\s+)?(?:always\\s+)?happy\\s+to\\s+help(?:\\s+(?:with\\s+anything\\s+else|any\\s*time|further|more))?|enjoy\\b[^.!?]{0,20}",
   "program_state": "\\b(?:is|are|'s|'re)(?: still| now| currently)? (?:already (?:open|running)\\b(?P<then> (?:for|to)\\b)?|(?:already )?(?:open|running) (?:on workspace|in the background)\\b)",
   "asked_meant": "\\b(?:did|do) you mean\\b",
-  "failed_call": ["Refused", "Failed", "Not run", "Uncertain", "Stopped"]
+  "failed_call": ["Refused", "Failed", "Not run", "Uncertain", "Stopped"],
+  "uncertain_call": {
+    "reason": "it may or may not have gone through",
+    "what": "do that",
+    "step": "Don't try it again; tell the owner it may not have worked."
+  }
 }

@@ -15,6 +15,7 @@ use std::{
 use bytes::{Buf as _, Bytes, BytesMut};
 use http::{Method, StatusCode};
 use jarvis_contracts::{Json, LIMITS};
+use jarvis_model::server::{Model, Reply, Trouble};
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Value, json, value::RawValue};
 use tokio::{
@@ -23,12 +24,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::{
-    NO_CALL, TEXTS, failure,
-    messages::put_messages,
-    model::{Model, Reply, Trouble},
-    words::request_words,
-};
+use super::{NO_CALL, TEXTS, failure, messages::put_messages, words::request_words};
 use crate::{
     api::{
         Answer, Api, Content, Halt, LARGEST_BODY, Pieces, Said,

@@ -181,7 +181,7 @@ async fn job(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble>
     });
     let file = what.into.join(JOB_FILE);
     write_new(&file, &job.to_string()).map_err(failed)?;
-    let unit = media.unit("download");
+    let unit = Media::unit("download");
     let sandbox = in_sandbox(what.into, bridged.path(), &unit, what.limit);
     let ran = media.runner.run(
         Job {

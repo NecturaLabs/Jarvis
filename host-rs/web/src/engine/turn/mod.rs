@@ -4,10 +4,10 @@
 //! The caller owns the line for the model, keeps what is told and saves the end. This owns the engine,
 //! its tools, the transcript, the audit log and the files of the workspace, and leaves nothing running.
 
-mod actions;
 mod allowed;
 mod beside;
 mod checks;
+mod download;
 mod events;
 mod heard;
 mod kept;
@@ -30,7 +30,11 @@ use std::{
 use anyhow::Context as _;
 use jarvis_gate::web::check::Message;
 use jarvis_program::log::{Event as Log, Level};
-use jarvis_tools_web::wire::{Later, Wire};
+use jarvis_records::actions;
+use jarvis_tools_web::{
+    client,
+    wire::{Later, Wire},
+};
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::{mpsc, watch},
@@ -46,6 +50,7 @@ use self::{
     allowed::{Allowed, Given},
     beside::Beside,
     checks::{Checks, Decides},
+    download::{Done, Downloading, Downloads},
     events::Events,
     heard::Outside,
     kept::Kept,
@@ -103,6 +108,8 @@ pub struct TurnAsked {
     /// The folder of the profile, and its workspace as it is mounted.
     pub profile: PathBuf,
     pub workspace: PathBuf,
+    /// What keeps the workspace mounted. A file that is being saved holds it, too.
+    pub held: Arc<dyn Send + Sync>,
     /// The request's own number, and its name in the log.
     pub request: String,
     pub logged: String,
@@ -459,8 +466,12 @@ impl<'a> Run<'a> {
     }
 
     fn settings(&self) -> anyhow::Result<Map<String, Value>> {
-        let file = self.asked.profile.join("config/jarvis/config.toml");
-        let read = jarvis_settings::load(&file, &self.server.folders);
+        let read = reads::small(&self.asked.profile, "config/jarvis", "config.toml");
+        let read = match read {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            read => read?,
+        };
+        let read = jarvis_settings::parse(&String::from_utf8(read)?, &self.server.folders);
         // What is wrong with them may quote them.
         Ok(read.ok().context("the settings cannot be read")?.values)
     }
@@ -557,9 +568,9 @@ impl<'a> Run<'a> {
         let (asked, server) = (self.asked, self.server);
         let settings = self.settings().map_err(|error| workspace(&error))?;
         let deny = settings["files"]["deny"].as_array().into_iter().flatten();
-        let deny = deny
-            .filter_map(|it| Some(it.as_str()?.to_owned()))
-            .collect();
+        let deny = deny.filter_map(|it| Some(it.as_str()?.to_owned()));
+        let deny: Vec<_> = deny.collect();
+        let boundary = download::boundary(deny.clone());
         let kept = Kept::of(asked, &settings["privacy"]).await;
         let (kept, records) = kept.map_err(|error| workspace(&error.into()))?;
         let prepared = server.programs.engine(asked, deny).await;
@@ -617,6 +628,19 @@ impl<'a> Run<'a> {
         let engine = engine.map_err(|error| workspace(&error.into()))?;
         let window = start::window(asked.window);
         let started = self.began();
+        let client = client::Client::new(server.wire.clone(), &*server.networks);
+        let downloads = Downloads {
+            operation: Downloads::tool(),
+            kept: kept.clone(),
+            allowed: allowed.clone(),
+            outside: outside.clone(),
+            judge: judge.clone(),
+            client: client.keeping(&client::Kept::default()), // With no other request.
+            boundary,
+            workspace: asked.workspace.clone(),
+            held: asked.held.clone(),
+        };
+        let downloads = Downloading::new(downloads);
         let answers = Asked {
             allowed,
             calls: calls.clone(),
@@ -625,7 +649,15 @@ impl<'a> Run<'a> {
         };
         let starts = server.programs.tools(asked, tools_say);
         let (tools, tools_said) = self.tools(window, started, starts, answers);
-        let beside = Beside::new(tools, tools_said, judge, lookups, actions, kept.clone());
+        let beside = Beside::new(
+            tools,
+            tools_said,
+            judge,
+            downloads,
+            lookups,
+            actions,
+            kept.clone(),
+        );
         let events = self.events.take().ok_or(Ends::Stopped)?;
         let events = Events::new(events, server.shown.clone());
         let with = With {
@@ -635,6 +667,7 @@ impl<'a> Run<'a> {
             outside,
             beside,
             videos: Watched::new(server.videos.clone(), asked.workspace.clone()),
+            calls: start::Budgets::of(&server.limits).whole("max_tool_calls"),
             stop: self.stop.clone(),
         };
         let reads = Reads::new(asked, &self.steers(), started, with);
@@ -653,8 +686,10 @@ impl<'a> Run<'a> {
             leaves: None,
         };
         let said = self.talk(&mut talk, &prepared, window).await;
+        talk.reads.checks.shut();
         calls.close().await;
         talk.reads.videos.end().await;
+        talk.reads.beside.downloads.end().await;
         talk.reads.beside.tools.close().await;
         let Talk {
             engine, mut reads, ..
@@ -765,6 +800,7 @@ enum Heard {
     Judged(String, Option<Refusal>),
     Watched(Value),
     Tools(Said),
+    Fetched(Done),
 }
 
 /// The next of them. Whoever stops waiting for it loses nothing.
@@ -780,6 +816,7 @@ async fn hears(
         Some((question, answer)) = reads.checks.next() => Heard::Check(question, answer),
         Some(said) = reads.beside.said.recv() => Heard::Tools(said),
         Some((number, refused)) = reads.beside.answers.recv() => Heard::Judged(number, refused),
+        done = reads.beside.downloads.next() => Heard::Fetched(done),
         answer = reads.videos.next() => Heard::Watched(answer),
     }
 }
@@ -879,6 +916,7 @@ impl Talk<'_> {
             Heard::Judged(number, refused) => self.reads.judged(&number, refused).await?,
             Heard::Watched(answer) => self.reads.beside.tools.watched(answer),
             Heard::Tools(said) => finished = self.reads.tools_said(said).await?,
+            Heard::Fetched(done) => self.reads.fetched(done).await?,
         }
         self.says().await;
         Ok(finished)
@@ -927,7 +965,8 @@ impl Talk<'_> {
 
     /// Has the engine end its commands, and takes what it says was done.
     async fn last_words(&mut self) {
-        self.reads.beside.tools.stop();
+        self.reads.checks.shut();
+        self.reads.beside.stop();
         let stop = json!({"type": "stop", "request": self.reads.request});
         self.engine.output.until(Instant::now() + LAST_WORDS);
         self.write(&stop).await;

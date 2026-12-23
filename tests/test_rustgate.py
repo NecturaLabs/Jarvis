@@ -144,7 +144,8 @@ def rig() -> Iterator[Callable[[Path], Rig]]:
     for one in made:
         one.rust.close()
     for thread in set(threading.enumerate()) - before:
-        thread.join(10)  # a start that fails late would log into the next test
+        if thread.name == rustgate.NAME:  # what another test left running may start more
+            thread.join(10)  # a start that fails late would log into the next test
 
 
 def _long() -> Request:
