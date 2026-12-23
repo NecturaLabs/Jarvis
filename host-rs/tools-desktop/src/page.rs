@@ -50,12 +50,15 @@ pub fn open(
     asked_now(setting.caller.as_ref(), &say("page", "action", &[]))?;
     may_open(&asked.url)?;
     let unreadable = |about| Failed::new(say(about, "unreadable", &[]));
+    // The windows last, so that they are as fresh as can be when the page is given over.
+    let programs = Programs::new(entries);
+    programs.read();
+    let showing = desktop.showing();
     let windows = desktop.placed().ok_or_else(|| unreadable("open"))?;
-    let showing = desktop.showing().ok_or_else(|| unreadable("open"))?;
+    let showing = showing.ok_or_else(|| unreadable("open"))?;
     if showing.is_empty() {
         return Err(unreadable("page"));
     }
-    let programs = Programs::new(entries);
     let outcome = say("page", "not_opened_there", &[]);
     for shown in &showing {
         spare_game(&windows, shown, &programs, &outcome, true)?;

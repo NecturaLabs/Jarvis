@@ -216,6 +216,7 @@ class _Media(BaseModel):
     text: str
     outside: bool  # it names a player, by the player's own word
     acted: bool
+    ok: bool
 
 
 class _MayPower(BaseModel):
@@ -677,7 +678,8 @@ class RustMedia(MediaOps):
             return super().run(args)
         done = _found(done)
         origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
-        return Result(done.text, origin, spoken=done.text, acted=done.acted)
+        spoken = done.text if done.ok else ""
+        return Result(done.text, origin, ok=done.ok, spoken=spoken, acted=done.acted)
 
 
 class RustPower(PowerOps):

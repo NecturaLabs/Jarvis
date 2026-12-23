@@ -3,7 +3,7 @@
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
 import pytest
 
@@ -235,6 +235,69 @@ def test_a_fullscreen_window_that_does_not_leave_it_yet_is_uncertain(desktop: Fa
     assert refused.text.startswith("Failed: ")
     assert (refused.ok, refused.acted) == (False, False)
     assert len(desktop.ran) == 2
+
+
+def test_a_window_that_took_the_place_of_a_moving_one_may_have_been_changed(
+    desktop: FakeDesktop,
+) -> None:
+    class Swaps(FakeDesktop):
+        """Another window has the address once the game was seen out of fullscreen."""
+
+        @override
+        def windows(self) -> list[Win]:
+            now = super().windows()
+            if len(self.ran) == 1:
+                self.open = [
+                    make_window("0xb1", "bank", "6", stable="ee") if w.address == "0xb1" else w
+                    for w in self.open
+                ]
+            return now
+
+    swaps = Swaps(open=desktop.open)
+    with request_scope(foreign=False):
+        result = _act(_ops(swaps), program="a_game", action="move", workspace="5")
+
+    assert next(w for w in swaps.open if w.address == "0xb1").workspace == "5"  # it was
+    assert result.text == (
+        "Uncertain: the a_game window closed before its move on workspace 5 was done, and another "
+        "window that took its place may have been changed."
+    )
+    assert (result.ok, result.acted) == (False, True)
+
+
+@pytest.mark.parametrize("program", ["discord", "a_game"])
+def test_the_windows_are_the_last_thing_looked_at_before_a_change(
+    desktop: FakeDesktop, program: str
+) -> None:
+    class Notes(FakeDesktop):
+        did: ClassVar[list[str]] = []
+
+        @override
+        def windows(self) -> list[Win]:
+            self.did.append("windows")
+            return super().windows()
+
+        @override
+        def monitors(self) -> list[Monitor]:
+            self.did.append("monitors")
+            return super().monitors()
+
+        @override
+        def run(self, lua: str) -> bool:
+            self.did.append("run")
+            return super().run(lua)
+
+    notes = Notes(open=desktop.open)
+    notes.did.clear()
+    with request_scope(foreign=False):
+        result = _act(_ops(notes), program=program, action="move", workspace="background")
+
+    assert result.ok
+    steps = " ".join(notes.did).split("run")
+    assert len(steps) == (5 if program == "a_game" else 3) - 1
+    for looked in steps[:-1]:
+        assert "monitors" in looked
+        assert looked.split()[-1] == "windows"
 
 
 @pytest.mark.parametrize("program", ["discord", "a_game"])

@@ -117,3 +117,20 @@ always spared. A window whose program is not known still counts as a game,
 so a missing or odd entry refuses as before. A native game that Omarchy does not tag, whose entry lacks the `Game`
 category and that neither Wine nor Steam starts, is no longer taken for a game, so it is not protected. Stopping a program while Hyprland does not answer
 is still refused.
+
+## Amendment (2026-12-23): a window is the call's only when it is known to be
+
+The second of the two races of the logic audit (2026-11-30) is closed: which window `open_app` opened is no longer
+judged by its program alone.
+
+- A program opened for a request heard in PC audio is started with a random mark in its environment
+  (`JARVIS_OPENED`), which all that it starts inherits. A window is the call's only when its process has that mark
+  (`pc.spawned.carries`, read from `/proc`).
+- It must also be the only window of the program that shows. Of two, nobody can tell which one is the call's.
+- Otherwise the window is neither moved nor recorded, so the call cannot close what it opened itself. That is the
+  smaller harm. It is always so for a program that was running already and only shows another window: a web page of
+  a running browser, a game that a running Steam starts.
+
+For the owner's own requests too, a window is moved only when it is the only one that shows. The first of the two
+races stays: a window may be replaced between the last look and Hyprland's dispatch by address. The windows are now
+the last thing that is read before a command.
