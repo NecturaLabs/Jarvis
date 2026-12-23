@@ -22,6 +22,8 @@ use jarvis_program::{
 };
 use serde_json::{Map, Value, json};
 
+use jarvis_services::Place;
+
 use crate::{
     agent, archive, change, control, doctor, forget, help, journal,
     line::{Asked, LINE, is_agent},
@@ -143,7 +145,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
 
 /// The overview, which is the answer without a command.
 fn all(python: &Path) -> Option<Answer> {
-    let place = &profile::place(python)?;
+    let place = &Place::chosen(python)?;
     let Settings { values, notes } = status::settings(place)?;
     let answer = overview::answer(&values, place)?;
     Some(noted(notes, answer, false))
@@ -174,7 +176,7 @@ fn page(environment: &Path, words: &[&str]) -> Option<String> {
 
 /// What a command answers.
 fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
-    let place = &profile::place(python)?;
+    let place = &Place::chosen(python)?;
     let state = Path::new(&place.state);
     let reads_records = asked.command == "logs" && !asked.is_bare() && !asked.has("--follow");
     match asked.command {

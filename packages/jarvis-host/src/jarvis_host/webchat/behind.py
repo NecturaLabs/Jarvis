@@ -11,8 +11,11 @@ import contextlib
 import json
 import os
 import socket
+import sys
 from typing import TYPE_CHECKING, Self
 
+from jarvis import profiles
+from jarvis_host import paths as host_paths
 from jarvis_host.webchat import front
 from jarvis_host.webchat.program_line import ProgramLine
 from jarvis_host.webchat.server import Server
@@ -22,6 +25,13 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     from jarvis_host.webchat.server import Site
+
+
+def choose_folders() -> None:
+    """Use the host's folders and the profile the owner chose, as `jarvisctl` does for a command."""
+    host_paths.activate()
+    if left := profiles.start_process():
+        print(f"jarvisctl: {left}", file=sys.stderr)
 
 
 def link_of_program() -> socket.socket | None:
@@ -51,6 +61,8 @@ class Behind(front.Relay):
         if secure:
             backend.alt_svc = alt_svc(port)
         super().__init__(backend)
+        # Before anyone asks: HTML that comes to the artifacts from now on is no page (ADR 0085).
+        site.artifact_store().prepare()
         self._link = link
         # From before its first request on, so that no moment has two that may start one.
         site.chat.keeper = None if site.auth_store is None else ProgramLine(link)

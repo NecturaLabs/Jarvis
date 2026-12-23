@@ -11,6 +11,7 @@ use std::{
 use jarvis_settings::{
     Settings,
     folders::{Folders, pure},
+    words::strip,
 };
 
 use crate::{Refused, contract::CONTRACT};
@@ -77,6 +78,21 @@ impl Place {
             save_wait: Duration::from_secs(5),
             folders: folders.clone(),
         })
+    }
+
+    /// The place of the profile the user chose. `None` without a home folder, when a path is no text,
+    /// and for a sandbox that holds a link: Python leaves that one, and says so.
+    pub fn chosen(python: &Path) -> Option<Self> {
+        let folders = Folders::of_user()?;
+        let live = Self::new(&folders, false, python)?;
+        let chosen = fs::read_to_string(format!("{}/profile", live.state));
+        if !chosen.is_ok_and(|chosen| strip(&chosen) == SANDBOX) {
+            return Some(live);
+        }
+        let sandbox = Self::new(&folders, true, python)?;
+        let own = [&sandbox.config, &sandbox.state];
+        let is_apart = own.iter().all(|folder| !holds_a_link(Path::new(folder)));
+        is_apart.then_some(sandbox)
     }
 
     /// Reads the settings as they are now.
@@ -154,6 +170,25 @@ fn counted(ranges: &str) -> Option<usize> {
         Some(last.checked_sub(first)? + 1)
     };
     ranges.split(',').map(count).sum()
+}
+
+/// Whether a folder is a link or holds one: what is written through it lands elsewhere, maybe in
+/// live's folders. One that cannot be read holds nothing to follow.
+fn holds_a_link(folder: &Path) -> bool {
+    if folder.is_symlink() {
+        return true;
+    }
+    let mut ahead = vec![folder.to_owned()];
+    while let Some(folder) = ahead.pop() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => return true,
+                Ok(kind) if kind.is_dir() => ahead.push(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]

@@ -1,0 +1,149 @@
+//! What Jarvis Web needs before it serves (ADR 0070): `jarvis-web serve` reads its options, the
+//! settings and the credentials here, makes the tables and the certificate, and binds its address.
+//!
+//! What is wrong is said in one line, and nothing is served then: a site that starts with less than it
+//! was asked for could be open to people it should turn away.
+
+mod certificate;
+pub mod options;
+mod told;
+
+use std::{
+    net::{Ipv4Addr, TcpListener, UdpSocket},
+    os::fd::OwnedFd,
+    path::Path,
+};
+
+use jarvis_line::{LINE, filled};
+use jarvis_services::{Mode, Place, Strata, keys};
+use jarvis_settings::folders::Folders;
+use serde_json::Value;
+
+use crate::{
+    options::{Certificate, Options},
+    told::Known,
+};
+pub use told::AUTHORITIES;
+
+/// A sentence of `webchat` in `contracts/jarvisctl.json`.
+pub fn said(name: &str, about: &[(&str, &str)]) -> String {
+    filled(&LINE.webchat[name], about)
+}
+
+/// Why nothing is served: what is said, and the exit code.
+#[derive(Debug, PartialEq)]
+pub struct Stop {
+    pub said: String,
+    /// 2 for what stays wrong until the user changes it, 1 for the rest.
+    pub code: u8,
+}
+
+impl Stop {
+    fn new(why: &str, code: u8) -> Self {
+        Self {
+            said: said("wrong", &[("why", why)]),
+            code,
+        }
+    }
+
+    fn wrong(why: &str) -> Self {
+        Self::new(why, 2)
+    }
+
+    fn failed(name: &str, file: &Path, why: &str) -> Self {
+        let file = file.display().to_string();
+        Self::new(&said(name, &[("file", &file), ("why", why)]), 1)
+    }
+}
+
+/// A site that is ready to serve.
+pub struct Site {
+    /// What the server knows of it, with the secrets of its providers and of the model server.
+    pub hello: Value,
+    /// Its address: TCP, and UDP with a certificate.
+    pub sockets: Vec<OwnedFd>,
+    /// What is said once it serves.
+    pub listening: String,
+}
+
+/// Reads what a site is served with. Nothing is made and nothing bound yet.
+///
+/// # Errors
+///
+/// What is asked for cannot be served.
+pub fn read(options: &Options, python: &Path) -> Result<Value, Stop> {
+    let tls = match &options.certificate {
+        Certificate::None => None,
+        Certificate::Files { chain, key } => Some((chain.clone(), key.clone())),
+        Certificate::Own => {
+            let folder = options.state.join("tls");
+            Some((folder.join("cert.pem"), folder.join("key.pem")))
+        }
+    };
+    let place = Place::chosen(python).ok_or_else(|| Stop::wrong(&said("no_place", &[])))?;
+    let settings = place
+        .settings()
+        .map_err(|refused| Stop::wrong(&refused.0))?;
+    let values = settings.values;
+    let defaults = Folders::of_user().and_then(|folders| jarvis_settings::parse("", &folders).ok());
+    let defaults = defaults.ok_or_else(|| Stop::wrong(&said("no_place", &[])))?;
+    let client = values["spotify"]["client_id"].as_str().unwrap_or_default();
+    if options.spotify && (client.is_empty() || !options.has_accounts()) {
+        return Err(Stop::wrong(&said("spotify", &[])));
+    }
+    let strata = Strata::of(&values, Mode::Normal);
+    let key = keys::read(&strata, &place).ok().flatten();
+    let key = key.ok_or_else(|| Stop::wrong(&said("no_key", &[])))?;
+    let known = Known {
+        options,
+        place: &place,
+        values: &values,
+        defaults: &defaults.values,
+        key: &key,
+    };
+    known.told(tls.as_ref())
+}
+
+/// Makes what a site keeps and binds its address.
+///
+/// # Errors
+///
+/// What is asked for cannot be served, or a file or the address cannot be had.
+pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
+    let hello = read(options, python)?;
+    // The address first: while another server has it, that one also has the files.
+    let sockets = bind(options)?;
+    if options.certificate == Certificate::Own {
+        let folder = options.state.join("tls");
+        certificate::own(&folder, told::site_host(options))
+            .map_err(|why| Stop::failed("no_certificate", &folder, &why.to_string()))?;
+    }
+    if options.has_accounts() {
+        jarvis_accounts::prepare(&options.state)
+            .map_err(|(file, why)| Stop::failed("no_tables", &file, &format!("{why:#}")))?;
+    }
+    let protocols = match options.certificate {
+        Certificate::None => String::new(),
+        _ => said("protocols", &[]),
+    };
+    let about = [("origin", &*options.origin), ("protocols", &protocols)];
+    Ok(Site {
+        hello,
+        sockets,
+        listening: said("listening", &about),
+    })
+}
+
+/// Only this PC reaches the address: a tunnel or a proxy brings the rest.
+fn bind(options: &Options) -> Result<Vec<OwnedFd>, Stop> {
+    let address = (Ipv4Addr::LOCALHOST, options.port);
+    let taken = |why: std::io::Error| {
+        let about = [("address", &*options.loopback), ("why", &why.to_string())];
+        Stop::new(&said("no_address", &about), 1)
+    };
+    let mut sockets = vec![TcpListener::bind(address).map_err(taken)?.into()];
+    if options.certificate != Certificate::None {
+        sockets.push(UdpSocket::bind(address).map_err(taken)?.into());
+    }
+    Ok(sockets)
+}

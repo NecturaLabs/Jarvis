@@ -436,6 +436,8 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
     link = behind.link_of_program() if args.behind else None
     if args.behind and link is None:
         parser.error("--behind is for the program jarvis-web, which starts this.")
+    if link is not None:
+        behind.choose_folders()
     setup_logging("web")
     stratalog.move_when_full()
     made = _made(parser, args, store)

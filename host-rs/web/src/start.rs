@@ -1,0 +1,123 @@
+//! `jarvis-web serve <Python> <options of jarvisctl webchat serve>`: this program is first.
+//!
+//! It reads the settings and credentials, makes the tables, binds the address (`jarvis_serving`) and
+//! starts the Python server behind it for what only that one does yet. When either ends, so does the
+//! other.
+
+use std::{
+    ffi::OsString,
+    io::Write as _,
+    path::Path,
+    process::{Child, Command, ExitCode},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use anyhow::Context as _;
+use jarvis_serving::{Site, Stop, options::Options};
+use rustix::process::{Pid, Signal, kill_process};
+use tokio::signal::unix::{SignalKind, signal};
+
+use crate::{
+    THREADS, hold,
+    link::{Hello, Link},
+};
+
+/// What is made is for this user alone.
+const PRIVATE: rustix::fs::Mode = rustix::fs::Mode::from_bits_truncate(0o077);
+/// `LAST_S` in `hostprogram.py`: the Python server may be setting running requests aside.
+const LAST: Duration = Duration::from_secs(30);
+const AGAIN: Duration = Duration::from_millis(20);
+
+/// Serves until the Python server ends, or says why not.
+pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
+    // Before anything is made: what the Python server starts later has it from here.
+    rustix::process::umask(PRIVATE);
+    let words: Option<Vec<String>> = words
+        .iter()
+        .map(|word| word.to_str().map(str::to_owned))
+        .collect();
+    let words = words.unwrap_or_else(|| vec![String::new()]); // which is no option
+    let opened = Options::read(&words).and_then(|options| jarvis_serving::open(&options, python));
+    let site = match opened {
+        Ok(site) => site,
+        Err(Stop { said, code }) => {
+            eprintln!("{said}");
+            return ExitCode::from(code);
+        }
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(THREADS)
+        .enable_all()
+        .build();
+    let served = runtime
+        .context("could not start")
+        .and_then(|runtime| runtime.block_on(run(site, python, &words)));
+    match served {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => jarvis_program::failed("the Python server behind it ended"),
+        Err(error) => {
+            let why = error.downcast_ref::<&'static str>();
+            jarvis_program::failed(why.copied().unwrap_or("something unexpected"))
+        }
+    }
+}
+
+/// Whether it ended because it was asked to.
+async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool> {
+    let mut stops = [
+        signal(SignalKind::terminate())?,
+        signal(SignalKind::interrupt())?,
+        signal(SignalKind::hangup())?,
+    ];
+    let hello: Hello = serde_json::from_value(site.hello).context("unreadable settings")?;
+    let mut command = Command::new(python);
+    command.args(["-P", "-m", "jarvis_host.webchat", "--behind"]);
+    command.args(words);
+    let (link, child) = Link::before(&mut command)
+        .await
+        .map_err(|_| anyhow::Error::msg("the Python server behind it did not start"))?;
+    let is_asked = Arc::new(AtomicBool::new(false));
+    let pid = Pid::from_child(&child);
+    let asked = Arc::clone(&is_asked);
+    // A stop may reach this program alone. The Python server sets the running requests aside, tells
+    // their pages through here and ends; this program goes on until then.
+    let passes_on = tokio::spawn(async move {
+        let [term, int, hup] = &mut stops;
+        loop {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = int.recv() => {}
+                _ = hup.recv() => {}
+            }
+            asked.store(true, Ordering::Relaxed);
+            let _ = kill_process(pid, Signal::TERM);
+        }
+    });
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{}", site.listening).and_then(|()| out.flush());
+    let served = hold(hello, site.sockets, Arc::new(link), false).await;
+    passes_on.abort(); // once it was waited for, its number may be another process's
+    let ended = tokio::task::spawn_blocking(move || end(child)).await?;
+    served?;
+    Ok(is_asked.load(Ordering::Relaxed) && ended)
+}
+
+/// Waits for the Python server, whose socket is closed, and ends it when it does not. Whether it ended
+/// well.
+fn end(mut child: Child) -> bool {
+    let until = Instant::now() + LAST;
+    while Instant::now() < until {
+        match child.try_wait() {
+            Ok(None) => std::thread::sleep(AGAIN),
+            Ok(Some(status)) => return status.success(),
+            Err(_) => return false,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}

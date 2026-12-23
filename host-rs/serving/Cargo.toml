@@ -1,0 +1,28 @@
+[package]
+name = "jarvis-serving"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What Jarvis Web needs before it serves: options, settings, tables, certificate and address"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "=1.0.105"
+aws-lc-rs = "=1.20.0"
+base64 = "=0.23.1"
+jarvis-accounts = { path = "../accounts" }
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+jarvis-line = { path = "../line" }
+jarvis-services = { path = "../services" }
+jarvis-settings = { path = "../settings" }
+jarvis-system = { path = "../system" }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs"] }
+regex-lite = "=0.1.9"
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+time = { version = "=0.3.55", default-features = false }

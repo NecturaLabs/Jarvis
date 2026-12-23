@@ -1357,6 +1357,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-serving"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64",
+ "jarvis-accounts",
+ "jarvis-contracts",
+ "jarvis-line",
+ "jarvis-services",
+ "jarvis-settings",
+ "jarvis-system",
+ "rcgen",
+ "regex-lite",
+ "rustls",
+ "rustls-webpki",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "jarvis-settings"
 version = "0.1.0"
 dependencies = [
@@ -1657,6 +1678,7 @@ dependencies = [
  "jarvis-records",
  "jarvis-reports",
  "jarvis-secrets",
+ "jarvis-serving",
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-memory",

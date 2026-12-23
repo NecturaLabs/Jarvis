@@ -126,6 +126,8 @@ pub struct Argument {
     /// The name of its value, when that is not its first option.
     pub to: Option<String>,
     pub takes: Option<Takes>,
+    /// Its value when it is not given.
+    pub default: Option<Value>,
     #[serde(default)]
     pub choices: Vec<String>,
     /// What the help calls its value.
@@ -343,6 +345,16 @@ impl<'a> Asked<'a> {
     pub fn value(&self, option: &str) -> Option<&'a str> {
         let mut given = self.given.iter().rev();
         given.find(|(name, _)| *name == option)?.1
+    }
+
+    /// The whole number an option has, given or not. `None` when it is no number.
+    pub fn number(&self, option: &str) -> Option<i64> {
+        if let Some(given) = self.value(option) {
+            return given.parse().ok();
+        }
+        let mut arguments = self.of.arguments.iter();
+        let known = arguments.find(|one| one.options.iter().any(|name| name == option))?;
+        known.default.as_ref()?.as_i64()
     }
 
     /// Whether all it needs is given.
