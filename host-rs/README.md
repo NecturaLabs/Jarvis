@@ -337,6 +337,8 @@ so far it writes what the model reads before a request.
 | `agent/src/notes.rs` | What follows it and may change with each request: the day, the voice, the style, the user's details and their notes |
 | `agent/src/limits.rs`, `mode.rs` | What a request may use, and the settings as coding mode has them |
 | `agent/src/start.rs`, `room.rs` | What the engine is given for a request, and how much of the window the conversation may take |
+| `agent/src/tool.rs` | What a call of a tool brings or how it fails, and the `Group` that a kind of tools is |
+| `agent/src/groups/` | The groups of tools, a file for each: what the toolbox must know, what it asks back, and what it answers |
 
 ## `model`, `records`, `pictures`: what every request needs
 

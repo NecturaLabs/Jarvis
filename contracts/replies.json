@@ -26,6 +26,10 @@
   "program_state": "\\b(?:is|are|'s|'re)(?: still| now| currently)? (?:already (?:open|running)\\b(?P<then> (?:for|to)\\b)?|(?:already )?(?:open|running) (?:on workspace|in the background)\\b)",
   "asked_meant": "\\b(?:did|do) you mean\\b",
   "failed_call": ["Refused", "Failed", "Not run", "Uncertain", "Stopped"],
+  "defect": {
+    "reason": "an internal error stopped it",
+    "step": "Tell the owner in a few words."
+  },
   "uncertain_call": {
     "reason": "it may or may not have gone through",
     "what": "do that",
