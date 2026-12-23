@@ -411,13 +411,13 @@ mod tests {
                 least: 10
             })
         );
-        put(&mut answer, 8 + 16, SPECIFIC as u32 + 16);
-        assert_ne!(logged(&answer), Some(health));
         for (at, wrong) in [(8 + 16, 8), (8 + 16, u32::MAX), (8 + 20, 100)] {
             let mut answer = answer.clone();
             put(&mut answer, at, wrong);
             assert_eq!(logged(&answer), None, "{at} {wrong}");
         }
+        put(&mut answer, 8 + 16, SPECIFIC as u32 + 16);
+        assert_ne!(logged(&answer), Some(health));
         assert_eq!(logged(&[0; 40]), None);
     }
 

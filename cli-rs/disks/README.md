@@ -23,7 +23,7 @@ No source needs an administrator or asks for one. What each system tells any use
 What is not told is said to be unknown. `read` never takes a silent drive for a healthy one. On another system it
 says that it cannot tell.
 
-The answers of all three systems are read in tests on every system, from made-up ones. [`tests/here.rs`](tests/here.rs) asks the real
+The answers of all three systems are read in tests on every system, from made-up ones. [One test](tests/here.rs) asks the real
 computer that runs it and prints nothing of it.
 
 No serial number may leave a source: not in an answer, an error, a log line or a test. The tests' drives are
