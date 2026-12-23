@@ -347,6 +347,7 @@ so far it writes what the model reads before a request.
 | `agent/src/start.rs`, `room.rs` | What the engine is given for a request, and how much of the window the conversation may take |
 | `agent/src/tool.rs` | What a call of a tool brings or how it fails, and the `Group` that a kind of tools is |
 | `agent/src/groups/` | The groups of tools, a file for each: what the toolbox must know, what it asks back, and what it answers |
+| `agent/src/request.rs` | A request from the user's words to the reply, with its audit log and transcript, what long-term memory has on it, and a change of mode in the middle |
 | `agent/src/run.rs` | A request worked out by the engine in this process: its questions reach the model and the tools, its words the front, and a stop reaches all of them |
 | `agent/src/calls.rs`, `gate.rs` | A call of the model from the check of its arguments, through `jarvis-gate`, to what the model reads of it |
 | `agent/src/turn.rs` | What a request did so far, and what decides how it goes on |

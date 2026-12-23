@@ -75,6 +75,8 @@ pub struct Turn {
     pub has_tried: bool,
     pub has_succeeded: bool,
     pub is_uncertain: bool,
+    /// A call that changes something did not go well, whatever came after it.
+    pub is_spoiled: bool,
     /// What the actions say that they did.
     pub done: Vec<String>,
     pub won: HashSet<String>,
@@ -90,6 +92,10 @@ pub struct Turn {
     pub is_stopped: bool,
     pub has_failed: bool,
     pub thought: String,
+    /// How fast the model wrote last, in tokens a second. 0 where nobody looked.
+    pub rate: f64,
+    /// Calls of the request before it went on in another mode.
+    pub earlier: Vec<String>,
 }
 
 impl Turn {
@@ -128,6 +134,7 @@ impl Turn {
             has_tried: false,
             has_succeeded: false,
             is_uncertain: false,
+            is_spoiled: false,
             done: Vec::new(),
             won: HashSet::new(),
             lost: Vec::new(),
@@ -139,7 +146,19 @@ impl Turn {
             is_stopped: false,
             has_failed: false,
             thought: String::new(),
+            rate: 0.0,
+            earlier: Vec::new(),
         }
+    }
+
+    /// Goes on from what a request was before it changed its mode. What it read stays read, and the new
+    /// model starts its calls afresh.
+    pub fn go_on_from(&mut self, before: Self) {
+        self.request = before.request;
+        self.outside = before.outside;
+        self.looked = before.looked;
+        self.earlier = before.earlier;
+        self.earlier.extend(before.actions);
     }
 
     /// The request, to note something in it. Calls that run keep it as it was.
@@ -190,6 +209,7 @@ impl Turn {
         if changes {
             self.has_tried = true;
             self.is_uncertain |= done.is_uncertain;
+            self.is_spoiled |= !done.is_ok;
             if done.is_ok || done.has_acted {
                 self.has_succeeded = true;
                 self.won.insert(name.into());

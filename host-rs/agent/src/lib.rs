@@ -11,6 +11,7 @@ pub mod mode;
 pub mod model;
 pub mod notes;
 pub mod prompt;
+pub mod request;
 pub mod room;
 pub mod run;
 mod said;

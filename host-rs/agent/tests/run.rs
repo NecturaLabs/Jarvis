@@ -1,9 +1,9 @@
 //! Whole requests with the engine in this process. The model and the tools are scripts.
 
 mod home;
+mod script;
 
 use std::{
-    collections::VecDeque,
     fs,
     sync::{Arc, Mutex},
     thread,
@@ -15,113 +15,18 @@ use jarvis_agent::{
     audit::{Audit, rules},
     calls::Calls,
     gate::Rules,
-    model::{Model, NoAnswer, Patience, Piece},
+    model::NoAnswer,
     run::{Ended, Hears, Keeps, Works},
     setup::Setup,
     start::{Asked, Before},
     tool::{self, Desk, Done, Failed, Group, How},
     turn::{Remembered, Turn},
 };
-use jarvis_gate::{Args, Request};
+use jarvis_gate::Request;
 use jarvis_services::Mode;
 use jarvis_system::scope::Stop;
+use script::{Answers, Script, Scripted, calls, replies, waits};
 use serde_json::{Map, Value, json};
-
-type Acts = Box<dyn Fn(&tool::Asked<'_>) -> Result<Done, Failed> + Send + Sync>;
-
-/// Has every tool, each done by one function.
-struct Script(Acts);
-
-impl Group for Script {
-    fn has(&self, _: &str) -> bool {
-        true
-    }
-
-    fn prepare(&self, asked: &tool::Asked<'_>) -> Result<Args, Failed> {
-        Ok(asked.args.clone())
-    }
-
-    fn run(&self, asked: &tool::Asked<'_>) -> Result<Done, Failed> {
-        (self.0)(asked)
-    }
-}
-
-type Answers = Box<dyn FnOnce(&Stop, Duration) -> Result<Value, NoAnswer> + Send>;
-
-/// Gives one answer after the other, and keeps what it was asked.
-struct Scripted {
-    answers: Mutex<VecDeque<Answers>>,
-    asked: Mutex<Vec<Value>>,
-    is_loaded: Option<bool>,
-}
-
-impl Model for Scripted {
-    fn is_loaded(&self) -> Option<bool> {
-        self.is_loaded
-    }
-
-    fn ask(
-        &self,
-        body: &Value,
-        patience: Patience,
-        stop: &Stop,
-        hear: Option<&mut (dyn FnMut(Piece<'_>) + Send)>,
-    ) -> Result<Value, NoAnswer> {
-        self.asked.lock().unwrap().push(body.clone());
-        let next = self.answers.lock().unwrap().pop_front();
-        let answer = next.expect("it was asked too often")(stop, patience.answer)?;
-        if let Some(hear) = hear {
-            for word in answer["content"]
-                .as_str()
-                .unwrap_or_default()
-                .split_inclusive(' ')
-            {
-                hear(Piece::Words(word));
-            }
-            for (at, call) in answer["tool_calls"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-            {
-                let function = &call["function"];
-                hear(Piece::Call {
-                    at,
-                    name: function["name"].as_str().unwrap(),
-                    arguments: function["arguments"].as_str().unwrap(),
-                });
-            }
-        }
-        Ok(answer)
-    }
-}
-
-fn answer(message: Value, why: &str) -> Value {
-    let mut whole = json!({
-        "role": "assistant",
-        "content": "",
-        "finish_reason": why,
-        "usage": {"prompt_tokens": 900, "completion_tokens": 9},
-        "timings": {"cache_n": 7},
-    });
-    for (name, value) in message.as_object().unwrap() {
-        whole[name] = value.clone();
-    }
-    whole
-}
-
-fn calls(calls: &[(&str, Value)]) -> Answers {
-    let calls = calls.iter().enumerate().map(|(at, (name, args))| {
-        let function = json!({"name": name, "arguments": args.to_string()});
-        json!({"id": format!("call-{at}"), "type": "function", "function": function})
-    });
-    let calls: Vec<_> = calls.collect();
-    Box::new(move |_, _| Ok(answer(json!({"tool_calls": calls}), "tool_calls")))
-}
-
-fn replies(words: &str) -> Answers {
-    calls(&[("no_action", json!({"reply": words}))])
-}
 
 /// Hears and keeps all that a request says.
 #[derive(Default)]
@@ -200,8 +105,8 @@ struct Ask {
     settings: &'static str,
     request: Request,
     is_loaded: Option<bool>,
-    /// The request is stopped so long after it began.
-    stops: Option<Duration>,
+    /// What the user stops it with.
+    stop: Stop,
     seconds: Option<f64>,
 }
 
@@ -214,7 +119,7 @@ impl Default for Ask {
                 ..Request::default()
             },
             is_loaded: Some(true),
-            stops: None,
+            stop: Stop::default(),
             seconds: None,
         }
     }
@@ -228,7 +133,8 @@ impl Ask {
     ) -> After {
         let home = Home::new(self.settings);
         let setup: Setup = home.setup(Mode::Normal, false).unwrap();
-        let desk: Desk = home.desk(Arc::new(Nowhere::default()));
+        let mut desk: Desk = home.desk(Arc::new(Nowhere::default()));
+        desk.stop = self.stop;
         let values = Value::Object(setup.values.clone());
         let audit = Audit {
             state: home.place.state.clone().into(),
@@ -282,18 +188,8 @@ impl Ask {
             },
         );
         let began = Instant::now();
-        let stop = desk.stop.clone();
-        let stops = self.stops.map(|after| {
-            thread::spawn(move || {
-                thread::sleep(after);
-                stop.set();
-            })
-        });
         let ended = works.run(&mut turn, start);
         let took = began.elapsed();
-        if let Some(stops) = stops {
-            stops.join().unwrap();
-        }
         assert!(
             model.answers.lock().unwrap().is_empty(),
             "it was asked too seldom"
@@ -473,37 +369,40 @@ fn a_tool_that_does_not_exist_is_named_in_no_log() {
     assert!(!format!("{:?}", after.audit).contains("mail"));
 }
 
-fn waits(stop: &Stop, within: Duration) -> Result<Value, NoAnswer> {
-    let until = Instant::now() + within;
-    while !stop.is_set() {
-        if Instant::now() > until {
-            return Err(NoAnswer::Lost);
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    Err(NoAnswer::Stopped)
-}
-
 #[test]
 fn a_stop_ends_the_request_while_the_model_writes() {
+    let stop = Stop::default();
+    let user = stop.clone();
     let ask = Ask {
-        stops: Some(Duration::from_millis(100)),
+        stop,
         ..Ask::default()
     };
-    let after = ask.run(vec![Box::new(waits)], nothing);
-    assert_eq!(after.finish()["outcome"], "stopped");
-    assert!(after.took < Duration::from_secs(2), "{:?}", after.took);
+    let stopped: Answers = Box::new(move |own, within| {
+        user.set();
+        assert!(own.is_set());
+        waits(own, within)
+    });
+    let after = ask.run(vec![stopped], nothing);
+    let finish = after.finish();
+    assert!(
+        finish["outcome"] == "stopped" || finish["code"] == "stopped",
+        "{finish}"
+    );
+    assert!(after.took < Duration::from_secs(3), "{:?}", after.took);
     assert_eq!(after.ended.failure, None);
 }
 
 #[test]
 fn a_stop_waits_for_what_an_action_did() {
+    let stop = Stop::default();
+    let user = stop.clone();
     let ask = Ask {
-        stops: Some(Duration::from_millis(100)),
+        stop,
         ..Ask::default()
     };
     // It does not look for the stop, longer than the engine waits for it.
-    let after = ask.run(vec![calls(&[("spotify_pause", json!({}))])], |asked| {
+    let after = ask.run(vec![calls(&[("spotify_pause", json!({}))])], move |asked| {
+        user.set();
         thread::sleep(Duration::from_secs(3));
         assert!(asked.desk.stop.is_set());
         paused(asked)

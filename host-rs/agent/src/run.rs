@@ -69,6 +69,8 @@ pub struct Progress {
     pub doing: String,
     pub tokens: u64,
     pub seconds: f64,
+    /// Tokens a second, once it writes for one.
+    pub rate: f64,
     /// Which answer of the request it is.
     pub step: u64,
     /// What the last action said that it did.
@@ -82,6 +84,10 @@ pub trait Hears: Sync {
     fn still_waiting(&self) {}
     /// Whether an answer is shown before it is whole.
     fn shows(&self) -> bool {
+        false
+    }
+    /// Whether it shows the reply as it grows, and so also what a stopped request did.
+    fn drafts(&self) -> bool {
         false
     }
     fn progress(&self, _now: &Progress) {}
@@ -141,6 +147,7 @@ struct Written {
     words: String,
     arguments: String,
     replies: bool,
+    rate: f64,
 }
 
 impl Written {
@@ -358,6 +365,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         loop {
             match said.recv_timeout(LOOK) {
                 Ok(Said::Finished(finish)) => {
+                    if let Some(finish) = finish.as_ref().filter(|it| it["outcome"] == "completed")
+                    {
+                        // What was said before and is not in the reply was no answer.
+                        self.said
+                            .retain(|line| !text(finish, "reply").contains(line));
+                        self.no_answer();
+                    }
                     self.ended.finish = finish;
                     return;
                 }
@@ -741,10 +755,21 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 if shown.is_none_or(|shown| shown.elapsed() >= PACE) {
                     shown = Some(Instant::now());
                     let tokens = letters as f64 / INDEX.answer.token_characters as f64;
+                    let tokens = tokens.round_ties_even();
+                    let seconds = (began.elapsed() - first).as_secs_f64();
+                    let rate = if seconds >= 1.0 {
+                        tokens / seconds
+                    } else {
+                        0.0
+                    };
+                    if rate > 0.0 {
+                        raw.lock().unwrap_or_else(PoisonError::into_inner).rate = rate;
+                    }
                     works.hears.progress(&Progress {
                         doing: doing.clone(),
-                        tokens: tokens.round_ties_even() as u64,
-                        seconds: (began.elapsed() - first).as_secs_f64(),
+                        tokens: tokens as u64,
+                        seconds,
+                        rate,
                         step,
                         last: last.clone(),
                     });
@@ -769,6 +794,10 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         };
         self.cues.settle();
         self.is_cold = false;
+        let rate = self.raw.lock().unwrap_or_else(PoisonError::into_inner).rate;
+        if rate > 0.0 {
+            self.turn.rate = rate;
+        }
         let (request, id) = (self.request.clone(), id.to_owned());
         let mut message = match answer {
             Ok(message) => message,

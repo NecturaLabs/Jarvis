@@ -1,0 +1,329 @@
+//! Requests from the words of the user to the reply, with all that is kept of them.
+
+mod home;
+mod script;
+
+use std::{
+    fs, io,
+    path::Path,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use home::{Home, Nowhere};
+use jarvis_agent::{
+    model::{Model, NoAnswer, Patience, Piece},
+    request::{Jarvis, Modes, Reply},
+    run::Hears,
+    tool::{Done, Group},
+};
+use jarvis_operations::Front;
+use jarvis_services::{Mode, Place, mode};
+use jarvis_system::scope::Stop;
+use jarvis_toolbox::Toolbox;
+use script::{Answers, Script, Scripted, answer, calls, replies, waits};
+use serde_json::{Map, Value, json};
+
+const SETTINGS: &str = "[agent]\ntools = \"all\"\n[coding.voice]\nauto = true\n[spotify]\n\
+                        client_id = \"0123456789abcdef0123456789abcdef\"\n";
+
+fn tools(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+    vec![Box::new(Script(Box::new(|asked| {
+        Ok(match &*asked.tool.name {
+            "switch_model" => Done {
+                mode: asked.args["mode"].as_str().unwrap().into(),
+                ..Done::of("Switching.")
+            },
+            "weather" => Done {
+                origin: "web".into(),
+                ..Done::of("3 degrees")
+            },
+            _ => Done {
+                spoken: "I paused it.".into(),
+                ..Done::of("Paused.")
+            },
+        })
+    })))]
+}
+
+struct Lent(Arc<Scripted>);
+
+impl Model for Lent {
+    fn is_loaded(&self) -> Option<bool> {
+        self.0.is_loaded()
+    }
+
+    fn ask(
+        &self,
+        body: &Value,
+        patience: Patience,
+        stop: &Stop,
+        hear: Option<&mut (dyn FnMut(Piece<'_>) + Send)>,
+    ) -> Result<Value, NoAnswer> {
+        self.0.ask(body, patience, stop, hear)
+    }
+}
+
+struct Quiet;
+
+impl Hears for Quiet {}
+
+/// Changes the mode only while no request holds its mark, as the real switch does.
+struct Changes<'a>(&'a Place, Mutex<Mode>);
+
+impl Modes for Changes<'_> {
+    fn current(&self) -> Mode {
+        *self.1.lock().unwrap()
+    }
+
+    fn switch(&self, to: Mode, held: &dyn Fn()) -> Result<(), String> {
+        let nobody = mode::nobody_answering(self.0).unwrap();
+        drop(nobody.expect("the request kept its mark"));
+        *self.1.lock().unwrap() = to;
+        held();
+        assert!(mode::nobody_answering(self.0).unwrap().is_none());
+        Ok(())
+    }
+}
+
+struct After {
+    reply: Reply,
+    asked: Vec<Value>,
+    audit: Vec<Value>,
+    transcript: Vec<Value>,
+}
+
+impl After {
+    fn events(&self) -> Vec<&str> {
+        self.audit
+            .iter()
+            .map(|line| line["event"].as_str().unwrap())
+            .collect()
+    }
+}
+
+fn lines(folder: &Path) -> io::Result<Vec<Value>> {
+    let files = fs::read_dir(folder)?.map(|entry| entry.unwrap().path());
+    let files = files.filter(|path| path.extension().is_some_and(|it| it == "jsonl"));
+    let text: String = files
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    Ok(text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect())
+}
+
+fn ask(home: &Home, words: &str, answers: Vec<Answers>, stop: &Stop) -> After {
+    let model = Arc::new(Scripted {
+        answers: Mutex::new(answers.into()),
+        asked: Mutex::default(),
+        is_loaded: Some(true),
+    });
+    let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+    let settings = home.place.settings().unwrap().values;
+    let lent = model.clone();
+    let jarvis = Jarvis {
+        front: Front::Ask,
+        place: &home.place,
+        settings: &settings,
+        version: "1",
+        part: "part".into(),
+        toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
+        groups: tools,
+        models: &move |_| Ok(Box::new(Lent(lent.clone()))),
+        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        files: None,
+    };
+    let setup = jarvis.setup(Mode::Normal).unwrap();
+    let reply = jarvis.answer(words, setup, &Quiet, stop).unwrap();
+    // The mark is gone with the request.
+    assert!(mode::nobody_answering(&home.place).unwrap().is_some());
+    let state = Path::new(&home.place.state);
+    After {
+        reply,
+        asked: std::mem::take(&mut *model.asked.lock().unwrap()),
+        audit: lines(state).unwrap(),
+        transcript: lines(&state.join("transcripts")).unwrap_or_default(),
+    }
+}
+
+#[test]
+fn a_request_is_answered_and_kept() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        replies("It is 3 degrees."),
+    ];
+    let after = ask(&home, "How cold is it?", answers, &Stop::default());
+    assert_eq!(
+        (&*after.reply.text, after.reply.outcome),
+        ("It is 3 degrees.", "completed")
+    );
+    let events = [
+        "request",
+        "model_call",
+        "tool_call",
+        "tool_result",
+        "model_call",
+        "reply",
+    ];
+    assert_eq!(after.events(), events);
+    let request = &after.audit[0];
+    assert_eq!(request["text"], "How cold is it?");
+    assert_eq!(
+        [&request["via"], &request["session"], &request["origin"]],
+        ["ask", "part", "owner_speech"]
+    );
+    assert_eq!(request["request_id"].as_str().unwrap().len(), 8);
+    let kinds: Vec<_> = after
+        .transcript
+        .iter()
+        .map(|line| {
+            let inner = &line["message"]["content"][0]["type"];
+            (
+                line["type"].as_str().unwrap(),
+                inner.as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("user", "text"),
+            ("assistant", "tool_use"),
+            ("user", "tool_result"),
+            ("assistant", "tool_use"),
+            ("system", "")
+        ]
+    );
+    assert!(after.transcript.iter().all(|line| line["channel"] == "ask"));
+    assert_eq!(after.transcript[1]["mode"], "normal");
+    assert_eq!(after.transcript[4]["content"], "It is 3 degrees.");
+}
+
+#[test]
+fn a_request_goes_on_in_the_mode_it_asked_for() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        replies("Coded."),
+    ];
+    let after = ask(&home, "Write a game.", answers, &Stop::default());
+    assert_eq!(after.reply.text, "Coded.");
+    // It begins anew there, and is one request in the transcript.
+    assert_eq!(
+        after
+            .events()
+            .iter()
+            .filter(|event| **event == "request")
+            .count(),
+        2
+    );
+    let modes = after
+        .transcript
+        .iter()
+        .filter_map(|line| line["mode"].as_str());
+    assert_eq!(modes.collect::<Vec<_>>(), ["normal", "normal", "coding"]);
+    assert_eq!(
+        after
+            .transcript
+            .iter()
+            .filter(|line| !line["words"].is_null())
+            .count(),
+        1
+    );
+    let offered = |body: &Value| body["tools"].to_string().contains("\"coding\"");
+    assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
+}
+
+#[test]
+fn what_was_read_before_a_change_of_mode_stays_read() {
+    let home = Home::new(SETTINGS);
+    let shuffle = (
+        "spotify_library",
+        json!({"change": "add_to_playlist", "playlist": "Tea"}),
+    );
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        calls(&[shuffle]),
+        replies("No."),
+    ];
+    let after = ask(&home, "Go on.", answers, &Stop::default());
+    let call = after
+        .audit
+        .iter()
+        .rfind(|line| line["event"] == "tool_call" || line["event"] == "tool_rejected")
+        .unwrap();
+    // The page may have named what is not among the user's words.
+    assert!(
+        call["event"] == "tool_rejected" || call["not_run"] == true,
+        "{call}"
+    );
+}
+
+#[test]
+fn nothing_is_kept_where_the_user_wants_no_transcripts() {
+    let home = Home::new("[privacy]\ntranscripts = false\n");
+    let after = ask(&home, "Hello.", vec![replies("Hello.")], &Stop::default());
+    assert_eq!(after.reply.text, "Hello.");
+    assert!(after.transcript.is_empty());
+}
+
+#[test]
+fn a_stopped_request_says_nothing_in_a_terminal_and_is_kept_as_stopped() {
+    let home = Home::new(SETTINGS);
+    let stop = Stop::default();
+    let user = stop.clone();
+    let stopped: Answers = Box::new(move |own, within| {
+        user.set();
+        waits(own, within)
+    });
+    let after = ask(&home, "Wait.", vec![stopped], &stop);
+    assert_eq!((&*after.reply.text, after.reply.outcome), ("", "stopped"));
+    assert_eq!(after.audit.last().unwrap()["stopped"], true);
+    assert_eq!(after.transcript.last().unwrap()["stopped"], true);
+}
+
+#[test]
+fn a_request_without_an_answer_says_why() {
+    let said = |answers: Vec<Answers>| {
+        ask(&Home::new(SETTINGS), "Pause.", answers, &Stop::default()).reply
+    };
+    let fails = |why: NoAnswer| -> Answers { Box::new(|_, _| Err(why)) };
+    let off = said(vec![fails(NoAnswer::Off)]);
+    assert!(
+        off.text.starts_with("My model is turned off") && off.outcome == "failed",
+        "{off:?}"
+    );
+    let pause = || calls(&[("spotify_pause", json!({}))]);
+    let lost = said(vec![pause(), fails(NoAnswer::Lost)]);
+    assert_eq!(
+        lost.text,
+        "I paused it. My model isn't answering right now."
+    );
+    let long = said(vec![fails(NoAnswer::TooLong(Some(9_000_000)))]);
+    assert!(long.text.starts_with("That's too long"), "{long:?}");
+    let empty = |_: &Stop, _: Duration| Ok(answer(json!({}), "stop"));
+    let silent = said(vec![pause(), Box::new(empty), Box::new(empty)]);
+    assert_eq!((&*silent.text, silent.outcome), ("Done.", "completed"));
+}
+
+#[test]
+fn a_reply_is_said_as_often_as_the_user_asked_and_as_fits() {
+    let times = |reply: &str, repeat: u64| {
+        let answer = calls(&[("no_action", json!({"reply": reply, "repeat": repeat}))]);
+        ask(
+            &Home::new(SETTINGS),
+            "Say it.",
+            vec![answer],
+            &Stop::default(),
+        )
+        .reply
+        .text
+    };
+    assert_eq!(times("Hey.", 3), "Hey. Hey. Hey.");
+    assert_eq!(times(&"a".repeat(900), 5).len(), 1801);
+}

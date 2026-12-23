@@ -59,16 +59,20 @@ pub fn cost(message: &Value) -> u64 {
         + pictures.map(picture).sum::<u64>()
 }
 
+/// The tokens of the window that a question may have.
+pub fn window(limits: &Limits) -> u64 {
+    limits
+        .context_tokens
+        .saturating_sub(MARGIN + limits.answer_tokens())
+}
+
 /// The tokens for the conversation beside these `instructions` and `tools`, when the server counts
 /// `ratio` for each that is counted here.
 pub fn for_memory(limits: &Limits, instructions: &str, tools: &[Operation], ratio: f64) -> u64 {
     let schemas: Value = tools.iter().map(Operation::schema).collect();
     let fixed = tokens(instructions) + tokens(&dumps(&schemas));
-    let window = limits
-        .context_tokens
-        .saturating_sub(MARGIN + limits.answer_tokens());
     let counted = |tokens: u64| (tokens as f64 / ratio) as u64;
-    let room = counted(window).saturating_sub(fixed + RESULTS * of(limits.tool_text_chars));
+    let room = counted(window(limits)).saturating_sub(fixed + RESULTS * of(limits.tool_text_chars));
     limits
         .memory_tokens
         .map_or(room, |wanted| counted(wanted).min(room))

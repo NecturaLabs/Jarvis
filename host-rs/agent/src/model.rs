@@ -35,6 +35,19 @@ pub enum NoAnswer {
 }
 
 impl NoAnswer {
+    /// For the audit log.
+    pub fn words(&self) -> &'static str {
+        match self {
+            Self::Stopped => "the request ended",
+            Self::TooLong(_) => "the question does not fit into the window",
+            Self::Off => "the model server is off",
+            Self::Missing => "the model's file is missing",
+            Self::NoRoom => "too little memory is free for the model",
+            Self::Far => "the remote model server does not answer",
+            Self::Lost => "the model server does not answer",
+        }
+    }
+
     /// Whether asking again helps nothing.
     pub fn lasts(&self) -> bool {
         matches!(self, Self::Off | Self::Missing | Self::NoRoom)
