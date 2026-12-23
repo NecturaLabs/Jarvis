@@ -1,5 +1,12 @@
 {
+  "prompt": {
+    "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
+  },
+  "transcript": {
+    "cut": "[... cut: the rest was longer than a transcript keeps]"
+  },
   "service": {
+    "interrupted": "This run was interrupted. I couldn't reconcile the last action with its checkpoint. I stopped without repeating it. Inspect the workspace before continuing.",
     "maintenance": "Jarvis is temporarily under maintenance. Please try again later.",
     "terms_first": "Accept the terms of use first."
   },
@@ -99,6 +106,12 @@
     "reddit": "Reddit archive is unavailable. Use indexed results and note any missing comments.",
     "reddit_thread": "Reddit thread is not archived yet. Check indexed results for this post."
   },
+  "filter": {
+    "unchecked": "This web request could not be checked, so nothing was sent. It can be tried again.",
+    "no_web": "The web cannot be used right now, so nothing was sent. Tell the user so in one sentence.",
+    "too_long": "This is too long to be checked, so nothing was sent. Send it in shorter parts.",
+    "too_many": "This request has already contacted as many new sites as it may, so nothing was sent. Go on with what is there, or ask the user to go on in a new message."
+  },
   "web_note": {
     "unknown_url": "Note: that URL was not in the search results. Open a returned URL from web_search with web_read instead of guessing links.",
     "same_results": "Note: this search returned the same results as before. Open an unread URL from the search results with web_read instead of repeating web_search."
@@ -177,6 +190,40 @@
     "revoked": "This account no longer has access. Ask the owner.",
     "terms": "The terms of use changed. Open the web chat and accept them, then try again.",
     "paused": "The owner paused this account. Ask the owner."
+  },
+  "receipt": {
+    "label": "**Verification** ",
+    "known": {
+      "no_edits": "No file edits were recorded for this request.",
+      "edit_failed": "A file edit failed. Check Steps for details.",
+      "command_refused_before": "A command did not start. See Steps for the reason.",
+      "command_failed_before": "A command failed or stopped. See Steps for details.",
+      "operation_failed_alone": "A file change was refused; the operation failed only on its own.",
+      "capture_only": "A screenshot records a capture only.",
+      "manifest_alone": "An output manifest alone cannot verify a build from current sources.",
+      "ask_explicitly": "Ask for the command or workspace change explicitly if you want it run.",
+      "changes_saved": "Changes saved. Behavior remains unverified.",
+      "checks_dropped": "Earlier checks remain unresolved because their details exceeded the record limit.",
+      "commands_recorded": "Earlier unresolved commands are still recorded.",
+      "check_unfinished": "Jarvis could not finish checking the request. Try the request again.",
+      "name_the_command": "Name what you want Bash to do in your next message.",
+      "other_unverified": "Other behavior remains unverified.",
+      "rendered_unverified": "Rendered behavior remains unverified.",
+      "review_pending": "Replacement review is pending. Commands have read-only workspace access.",
+      "checks_unresolved": "Some checks from this request remain unresolved. See Steps.",
+      "exited_well": "The command exited successfully.",
+      "uncertain": "The last action has an uncertain outcome. Inspect it before continuing.",
+      "unverified": "The result remains unverified.",
+      "read_only": "The workspace was read-only for this command."
+    },
+    "edits_not_run": "An edit did not run ({why}).",
+    "edit_refused": "A file change was refused. Check Steps for the reason.",
+    "command_failed": "A command failed or stopped.",
+    "exit_status": "Exit status {code}.",
+    "timed_out": "Command timed out.",
+    "command_refused": "A command did not start.",
+    "no_commands": "You asked for no commands.",
+    "nothing_more": "No further result was available."
   },
   "client_uninstall": {
     "no_purge": "There is no --purge-state any more: uninstalling never deletes your chats, settings or models, so delete them by hand. Nothing was removed.",

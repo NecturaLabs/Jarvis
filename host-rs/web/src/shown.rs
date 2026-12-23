@@ -269,6 +269,16 @@ impl Shown {
 
     /// A reply without the receipts the model wrote itself. The server's own is the first line.
     pub fn reply(&self, reply: &str) -> anyhow::Result<String> {
+        self.without_receipts(reply, true)
+    }
+
+    /// The same for words that are the model's alone, their first line too.
+    #[cfg(test)] // the engine's end uses it, once a request runs here
+    pub fn without_echoes(&self, reply: &str) -> anyhow::Result<String> {
+        self.without_receipts(reply, false)
+    }
+
+    fn without_receipts(&self, reply: &str, keeps_first: bool) -> anyhow::Result<String> {
         if !reply.contains(&self.receipt_label) {
             return Ok(reply.to_owned());
         }
@@ -281,7 +291,7 @@ impl Shown {
                 } else if marker.starts_with(fence) && strip(rest).is_empty() {
                     fence = "";
                 }
-            } else if fence.is_empty() && at > 0 {
+            } else if fence.is_empty() && !(keeps_first && at == 0) {
                 cleaned.push_str(self.without_receipt(line)?);
                 continue;
             }

@@ -16,6 +16,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -1860,20 +1861,38 @@ def test_what_cannot_be_deleted_is_named_and_the_rest_still_goes(
     assert not capsys.readouterr().out
 
 
-def test_nothing_is_deleted_when_the_list_cannot_be_shown(
-    environment: Path, state: Path, units: Units
+@pytest.mark.parametrize("answers", ["rust", "python"])
+@pytest.mark.parametrize("fault", ["closed", "no reader", "full", "only to read"])
+def test_nothing_is_deleted_when_the_question_cannot_be_written(
+    environment: Path, state: Path, units: Units, answers: str, fault: str
 ) -> None:
-    units("inactive", "inactive")
+    """Python answers when systemd does not. It then gets what the program made of the output."""
+    units("inactive" if answers == "rust" else "", "inactive")
+    if answers == "python":
+        python = environment / "bin" / "python"
+        python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n', encoding="utf-8")
     _remember(state)
     before = _left(state)
-    read, write = os.pipe()
-    os.close(read)
+    reader, unread = os.pipe()
+    os.close(reader)
+    full = os.open("/dev/full", os.O_WRONLY)
+    read = os.open(_keep(state.parent / "a file", ""), os.O_RDONLY)
 
-    done = _forget(environment, "forget everything\n", "--everything", to=write)
+    done = subprocess.run(
+        [NAMED, "command", environment, "forget", "--everything"],
+        input="forget everything\n",
+        stdout={"no reader": unread, "full": full, "only to read": read}.get(fault),
+        stderr=subprocess.PIPE,
+        text=True,
+        preexec_fn=(lambda: os.close(1)) if fault == "closed" else None,
+        check=False,
+        timeout=30,
+    )
 
-    os.close(write)
-    assert (done.returncode, done.stderr) == (1, "")
+    for end in (unread, full, read):
+        os.close(end)
     assert _left(state) == before
+    assert (done.returncode, done.stderr) == (2, privacy.SAID["not_shown"] + "\n")
 
 
 def test_a_copy_the_user_made_of_the_memory_is_left(

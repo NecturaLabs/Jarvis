@@ -19,7 +19,7 @@ use std::{
 
 use jarvis_system::{
     folder::{self, Private},
-    scope::{Job, Ran, Stop, Trouble},
+    scope::{Job, Live, Ran, Stop, Trouble},
 };
 use jarvis_tools_web::{facts::seconds, proxy::Proxy};
 use serde_json::json;
@@ -185,11 +185,14 @@ async fn job(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble>
     let sandbox = in_sandbox(what.into, bridged.path(), &unit, what.limit);
     let ran = media.runner.run(
         Job {
-            command: sandbox,
+            command: sandbox.into_iter().map(Into::into).collect(),
             unit,
             limit: what.limit,
+            until: None,
             keep: FACTS.limits.kept_output,
             input: Some(File::open(&*media.program).map_err(failed)?),
+            given: Vec::new(),
+            live: Live::default(),
             holds: Box::new((proxy, Arc::new(bridged), what.holds)),
         },
         stop,

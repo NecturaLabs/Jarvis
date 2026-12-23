@@ -1,16 +1,7 @@
 //! Text of other programs, as it may be shown.
 
-use jarvis_tools_web::text::{is_space, one_line};
+use jarvis_tools_web::text::{is_printable, is_space, one_line};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
-
-/// `str.isprintable`, for one character.
-fn is_printable(c: char) -> bool {
-    c == ' '
-        || !matches!(
-            c.general_category_group(),
-            GeneralCategoryGroup::Other | GeneralCategoryGroup::Separator
-        )
-}
 
 /// One line without control characters, cut to `limit` characters.
 pub fn printable(text: &str, limit: usize) -> String {
@@ -31,4 +22,15 @@ pub fn strip(text: &str) -> &str {
 /// `str.casefold`.
 pub fn folded(text: &str) -> String {
     caseless::default_case_fold_str(text)
+}
+
+/// Lower case, letters and digits alone, run together.
+pub fn letters(text: &str) -> String {
+    let kept = |c: &char| {
+        matches!(
+            c.general_category_group(),
+            GeneralCategoryGroup::Letter | GeneralCategoryGroup::Number
+        )
+    };
+    folded(text).chars().filter(kept).collect()
 }

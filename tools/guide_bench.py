@@ -30,8 +30,9 @@ from jarvis import config, operations
 from jarvis.config_testers import TestersConfig
 from jarvis.model import StrataModel
 from jarvis.secretfile import read_api_key
-from jarvis_host.webchat import gateway, worker
+from jarvis_host.webchat import gateway, webconfig, worker
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.gateway_filter import Asker
 from jarvis_host.webchat.proof import Proof
 from jarvis_host.webchat.store import Message
 
@@ -396,7 +397,7 @@ def web(trial: Trial, project: Path, case: Row, effort: str) -> tuple[str, list[
     with (
         patch.dict(os.environ, env, clear=True),
         patch.object(config, "load", return_value=cfg),
-        patch.object(worker, "web_files", return_value=files),
+        patch.object(webconfig, "web_files", return_value=files),
         patch.object(Proof, "registry", isolated),
     ):
         stats: Row = {}
@@ -465,7 +466,8 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
                     ),
                     answer=lambda status, data: self.reply(httpx.Response(status, json=data)),
                 )
-                bridge.research.serve(cast("Any", exchange))
+                owner = Asker("", "", owner=True, chat=bridge.chat, gone=lambda: False)
+                bridge.research.serve(cast("Any", exchange), owner)
                 return
             if (
                 self.path != gateway.COMPLETIONS

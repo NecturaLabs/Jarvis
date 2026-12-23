@@ -74,6 +74,7 @@ from jarvis_host.app import (
     write_part_chars,
 )
 from jarvis_host.notes import NotesStore
+from jarvis_host.pc import soundcontrol
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.screenshot import ScreenshotOps
 from jarvis_host.pc.watch import ScreenWatch
@@ -921,7 +922,7 @@ def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
     monkeypatch.setattr(audio, "playerctl", timed_out)
 
     with pytest.raises(UncertainOutcomeError):
-        app_module._playerctl(["-p", "vlc", "next"])  # the wrapper itself
+        soundcontrol.playerctl(["-p", "vlc", "next"])  # the wrapper itself
 
 
 def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
@@ -1218,6 +1219,7 @@ def test_the_built_voice_agent_names_its_pc_audio_source(
         spotify=SpotifyConfig(client_id="id"),
         audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
         boundaries=BoundariesConfig(),
+        agent=PYTHON,
     )
     agent = build(cfg).agent
 
@@ -1612,7 +1614,7 @@ def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
 
 
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    from jarvis_host.webchat.worker import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
+    from jarvis_host.webchat.webconfig import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
 
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.

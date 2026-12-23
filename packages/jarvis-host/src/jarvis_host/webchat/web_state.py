@@ -140,7 +140,9 @@ class WebTurn:
     run_id: str = ""
     recovering: bool = False
     current: str | None = None
-    web_owner: bool = False  # wording only; never part of the persisted link state
+    # The profile is the owner's: what it sends to the web is not judged (ADR 0079). Never part of
+    # the persisted link state.
+    web_owner: bool = False
     mode: str = "normal"  # Read legacy mode records without switching.
     images: list[Picture] = field(default_factory=list[Picture])
     steps: StepTrace = field(default_factory=StepTrace)

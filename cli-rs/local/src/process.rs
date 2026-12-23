@@ -2,6 +2,7 @@
 use crate::Local;
 #[cfg(target_os = "linux")]
 use crate::confined;
+use jarvis_contracts::TEXTS;
 use serde_json::{Value, json};
 use std::io::{self, Read};
 #[cfg(unix)]
@@ -263,7 +264,7 @@ struct Exit {
 impl Exit {
     fn stopped(reason: &'static str, started: bool) -> Self {
         let text = match reason {
-            "timeout" => "Command timed out.",
+            "timeout" => const { TEXTS.at("receipt").at("timed_out").words() },
             "cancelled" => "Command cancelled.",
             "launch_failed" => "Executable or working directory not found.",
             _ => "Could not collect command output.",

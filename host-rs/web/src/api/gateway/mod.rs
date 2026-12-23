@@ -8,6 +8,7 @@ pub mod chat;
 mod messages;
 pub mod model;
 mod trust;
+mod words;
 
 use std::{sync::atomic::AtomicBool, time::Duration};
 

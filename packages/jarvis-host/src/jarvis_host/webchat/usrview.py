@@ -12,71 +12,29 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Final
 
-_TOOL_NAMES = """
-    sh bash dash cat ls cp mv rm mkdir rmdir touch ln chmod chown stat head tail wc sort uniq
-    cut tr tee paste join comm split fold fmt nl od hexdump base64 base32 md5sum sha1sum
-    sha256sum sha512sum cksum date sleep timeout env printenv echo printf true false test [ expr
-    seq yes basename dirname realpath readlink pwd id whoami uname nproc du df find xargs grep
-    egrep fgrep sed awk gawk diff cmp patch tar gzip gunzip zcat bzip2 bunzip2 xz unxz zstd
-    unzstd unzip zip 7z 7za file less more ps kill tree which python python3 python3.14 pip pip3
-    ruff ty node npm npx corepack tsc biome eslint dotnet rustc cargo rustfmt clippy-driver go
-    gofmt gcc g++ cc c++ cpp clang clang++ clang-format clang-tidy as ld ld.bfd ar nm objdump
-    strip ranlib make cmake shellcheck shfmt jq curl git sqlite3 chromium bwrap prlimit
-    pdftotext pdftoppm pdfimages
-"""
-TOOLS = frozenset(_TOOL_NAMES.split())
-_LIBRARY_NAMES = """
-    7zip awk bash bfd-plugins chromium clang cmake coreutils gawk gcc gconv getconf git-core go icu
-    krb5 ldscripts locale node_modules openssl-3 ossl-modules p11-kit pkcs11 pkgconfig
-    python3.14 rustlib sasl2 tar terminfo
-"""
-LIBRARY_FOLDERS = frozenset(_LIBRARY_NAMES.split())
+from jarvis import contract
+
+_SHOWN: Final[dict[str, list[str]]] = contract.VIEW
+TOOLS = frozenset(_SHOWN["programs"])
+LIBRARY_FOLDERS = frozenset(_SHOWN["libraries"])
 # Inside the folders above: packages the owner added, emptied again. npm and the packages the
 # system ships it with stay.
-ADDED_PACKAGES = ("python3.14/site-packages", "node_modules")
-KEPT_PACKAGES = tuple(
-    f"node_modules/{name}" for name in ("npm", "corepack", "semver", "nopt", "node-gyp")
-)
+ADDED_PACKAGES = tuple(_SHOWN["emptied"])
+KEPT_PACKAGES = tuple(_SHOWN["kept"])
 # What the compilers link a program against, named in no library's own list of needs.
-_LINKED_NAMES = """
-    crt1.o crti.o crtn.o gcrt1.o rcrt1.o Scrt1.o libc.so libc.a libc_nonshared.a libm.so libm.a
-    libmvec.so libmvec.a libdl.a libpthread.a librt.a libutil.a libresolv.so libresolv.a
-    libanl.so libanl.a libstdc++.so libatomic.so libz.so libnss_files.so.2 libnss_dns.so.2
-"""
-LINKED = frozenset(_LINKED_NAMES.split())
+LINKED = frozenset(_SHOWN["linked"])
 # Libraries a program opens by name while it runs, also named in no list of needs: NSS's own
 # modules, without which Chromium stops as it starts.
-_OPENED_NAMES = "libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so"
-OPENED = frozenset(_OPENED_NAMES.split())
-_SHARED_NAMES = """
-    aclocal autoconf awk bison ca-certificates cmake dotnet file fontconfig fonts gcc-16 git-core
-    i18n iana-etc icu libtool locale mime misc pkgconfig poppler readline terminfo zoneinfo
-"""
-SHARED_FOLDERS = frozenset(_SHARED_NAMES.split())
+OPENED = frozenset(_SHOWN["opened"])
+SHARED_FOLDERS = frozenset(_SHOWN["shared"])
 # The packages whose headers the compilers need: the C library, the kernel's and the compilers'.
-HEADER_PACKAGES = ("glibc", "linux-api-headers", "gcc", "python", "zlib", "libxcrypt")
+HEADER_PACKAGES = tuple(_SHOWN["headers"])
 REA_PACKAGE = Path(sys.prefix).parent / "tools/rea/node_modules/rea-agents"
 PACKAGE_RECORDS = Path("/var/lib/pacman/local")
 # Files that describe the PC's hardware and kernel rather than the sandbox: unreadable.
-HOST_PROC = (
-    "cpuinfo",
-    "meminfo",
-    "version",
-    "cmdline",
-    "partitions",
-    "swaps",
-    "devices",
-    "diskstats",
-    "modules",
-    "zoneinfo",
-    "buddyinfo",
-    "interrupts",
-    "iomem",
-    "ioports",
-    "misc",
-    "consoles",
-)
+HOST_PROC = tuple(_SHOWN["unreadable"])
 # Links in /usr to its own folders, kept so programs find them by either name.
 USR_LINKS = ("sbin", "lib64")
 _LDD_BATCH = 200
