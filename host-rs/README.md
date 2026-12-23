@@ -239,6 +239,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
+| `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent`. Python still answers it unless `JARVIS_ASK_RUST=1` is set |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
 | `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`, whatever `[tools] memory` says; a change once begun is never left to Python |
@@ -350,6 +351,15 @@ so far it writes what the model reads before a request.
 | `agent/src/notes.rs` | What follows it and may change with each request: the day, the voice, the style, the user's details and their notes |
 | `agent/src/limits.rs`, `mode.rs` | What a request may use, and the settings as coding mode has them |
 | `agent/src/start.rs`, `room.rs` | What the engine is given for a request, and how much of the window the conversation may take |
+| `agent/src/tool.rs` | What a call of a tool brings or how it fails, and the `Group` that a kind of tools is |
+| `agent/src/groups/` | The groups of tools, a file for each: what the toolbox must know, what it asks back, and what it answers |
+| `agent/src/request.rs` | A request from the user's words to the reply, with its audit log and transcript, what long-term memory has on it, and a change of mode in the middle |
+| `agent/src/run.rs` | A request worked out by the engine in this process: its questions reach the model and the tools, its words the front, and a stop reaches all of them |
+| `agent/src/calls.rs`, `gate.rs` | A call of the model from the check of its arguments, through `jarvis-gate`, to what the model reads of it |
+| `agent/src/turn.rs` | What a request did so far, and what decides how it goes on |
+| `agent/src/model.rs`, `server.rs` | What a request needs of the model, and the model server of the settings, with a client for each mode |
+| `agent/src/expire.rs` | Deletes what was kept longer than `[privacy] keep_days` |
+| `agent/src/audit.rs`, `endings.rs` | What the audit log and the log keep of a request, and what the user hears of one without an answer |
 
 ## `logs`: the log files
 

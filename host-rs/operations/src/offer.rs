@@ -30,6 +30,17 @@ pub enum Front {
 }
 
 impl Front {
+    /// As the contracts and the records name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Voice => "voice",
+            Self::Ask => "ask",
+            Self::SpeechTest => "speech-test",
+            Self::Acp => "acp",
+            Self::Web => "web",
+        }
+    }
+
     pub fn channel(self) -> Channel {
         INDEX.fronts[&self]
     }

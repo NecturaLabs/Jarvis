@@ -118,6 +118,8 @@ CALLERS: Final[dict[str, Any]] = _read("callers")
 SPOTIFY: Final[dict[str, Any]] = _read("spotify")
 # What a line of the logs holds, the same from every program (`jarvis.logline`).
 LOGS: Final[dict[str, Any]] = _read("logs")
+# The messages of the engine, and which of its own decisions the audit log keeps.
+ENGINE: Final[dict[str, Any]] = _read("engine")
 # Which shell commands are serious, the same in Python and in Rust.
 SERIOUS: Final[dict[str, Any]] = _read("serious")
 # What the video tools know and say, the same in Python and in Rust.

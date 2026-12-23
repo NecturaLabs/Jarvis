@@ -75,6 +75,7 @@ MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
 CUT = f" {contract.TEXTS['transcript']['cut']}"
 UNREAD = contract.TEXTS["transcript"]["unread"]
 OVERHEARD = contract.TEXTS["transcript"]["heard"]
+AFTER_HEARD = contract.TEXTS["transcript"]["after_heard"]
 MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line cannot be read again
 LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
@@ -148,7 +149,7 @@ def _input(arguments: object) -> object:
 
 
 def _unkept(text: str) -> str:
-    return f"[written after PC audio was heard, not kept: {len(text)} characters]"
+    return AFTER_HEARD.format(length=len(text))
 
 
 def assistant_content(message: Mapping[str, Any], *, heard: bool = False) -> list[dict[str, Any]]:

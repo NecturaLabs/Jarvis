@@ -55,6 +55,7 @@ use replies::{
     joined, looped_at, measured_completion, part_of_reply, picture_message, second_try, typed_call,
 };
 use speech::Speech;
+pub use speech::partial_reply;
 use state::Turn;
 use steps::{Answered, Limits, More, Silence};
 use summary::{Heard, cut, has_calls};

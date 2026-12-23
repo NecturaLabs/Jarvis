@@ -1499,6 +1499,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
+  action did not finish cleanly.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.

@@ -22,5 +22,5 @@ pub use listing::{printed_paths, read_path, unprinted};
 pub use owner::OwnerOnly;
 pub use refusal::Refusal;
 pub use request::{Args, Heard, Place, Reference, Request};
-pub use shown::digested;
+pub use shown::{digest, digested, kept};
 pub use workspace::source as names_a_file;
