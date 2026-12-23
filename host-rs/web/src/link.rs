@@ -40,6 +40,7 @@ use tokio::{
 
 use crate::{
     api::{
+        Checked, Settled,
         gateway::{model, research},
         sites, spotify,
     },
@@ -49,7 +50,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it with `PROTOCOL` in `webchat/front.py`.
-pub const PROTOCOL: u32 = 15;
+pub const PROTOCOL: u32 = 16;
 const READY: &[u8] = b"ready";
 const REQUEST: &[u8] = b"request";
 /// The Python server bounds each of its own waits well below this.
@@ -102,6 +103,10 @@ pub struct Accounts {
     pub shown: Told,
     pub limits: Limits,
     pub settings: Choices,
+    /// What an account sets on its profile.
+    pub profile: Settled,
+    /// What the page may ask about the services.
+    pub diagnostics: Checked,
     pub patterns: Written,
     pub discord: Option<Provider>,
     pub google: Option<Provider>,
@@ -195,6 +200,9 @@ pub enum Question<'a> {
     WakeInfo,
     /// Why nothing can be spoken here, or nothing.
     Voice,
+    /// Whether there is speech here and works now, and whether the model takes pictures. `hears` asks
+    /// for the word of a speech server, too.
+    Speech { hears: bool },
     /// The model that finds speech, asked with a socket as the three below are (`Link::talk`).
     VadModel { request: &'a str, profile: &'a str },
     /// A text spoken in the voice the account chose.

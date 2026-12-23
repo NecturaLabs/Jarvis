@@ -34,6 +34,10 @@ Holds Jarvis Web's address in front of the Python server
 | `api/chats.rs` | The list of chats, one chat as the page opens it, and changes to them |
 | `api/artifacts.rs` | The saved artifacts in a workspace: their owner lists, reads, makes, edits, deletes and shares them |
 | `api/files.rs` | The workspace's files as the page lists, reads, changes and downloads them, and how much an hour allows |
+| `api/profile.rs` | An account's personality and voices, in its own `config.toml` |
+| `api/memories.rs` | An account's memories and instructions: listed, searched and forgotten |
+| `api/image.rs`, `pictures.rs` | A picture for a message: who may send one now, and what is kept of it |
+| `api/diagnostics.rs`, `hardware.rs` | Which services work now, and what this PC is |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
 | `api/gateway/` | What a signed-in computer may ask with its access token, and why it is refused |

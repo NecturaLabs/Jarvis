@@ -4,10 +4,8 @@
 
 use std::{
     collections::HashMap,
-    fs::DirBuilder,
     io,
     net::{IpAddr, SocketAddr},
-    os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -41,7 +39,7 @@ use crate::{
     link::Question,
     store::{
         access::{FLOW_SECONDS, Identity},
-        base64url, hashed, random, sha256, token,
+        base64url, hashed, inside, random, sha256, token,
     },
 };
 
@@ -216,23 +214,6 @@ impl Music {
     }
 }
 
-/// The file with an account's login, in no linked folder. Both servers and what uses the login
-/// follow no link at the file.
-fn login_file(profile: &Path) -> io::Result<PathBuf> {
-    let mut folder = profile.to_owned();
-    for part in ["state", "jarvis", ""] {
-        match DirBuilder::new().mode(0o700).create(&folder) {
-            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-            _ => {}
-        }
-        if !folder.symlink_metadata()?.is_dir() {
-            return Err(io::ErrorKind::NotADirectory.into());
-        }
-        folder.push(part);
-    }
-    Ok(folder.join("spotify-token.json"))
-}
-
 fn words(name: &str) -> String {
     say("account", name, &[])
 }
@@ -298,11 +279,18 @@ impl Api {
     }
 
     fn spotify_file(&self, profile: &str) -> io::Result<PathBuf> {
-        login_file(&self.chats.profiles.join(profile))
+        let state = inside::state_folder(&self.chats.profiles.join(profile))?;
+        // Both servers and what uses the login follow no link at the file.
+        Ok(state.join("spotify-token.json"))
+    }
+
+    /// Whether accounts can link Spotify here, whichever server does it.
+    pub(super) fn offers_spotify(&self) -> bool {
+        self.music.is_some() || self.music_in_python
     }
 
     /// Whether an account has a login of its own. A link is none.
-    fn has_spotify(&self, profile: &str) -> bool {
+    pub(super) fn has_spotify(&self, profile: &str) -> bool {
         self.spotify_file(profile)
             .is_ok_and(|file| tokens::has_login(&file))
     }

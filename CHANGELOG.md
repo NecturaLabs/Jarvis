@@ -81,7 +81,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
-  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
+  model server off, a look-up that must be checked first is refused at once. It answers for an account's
+  profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a

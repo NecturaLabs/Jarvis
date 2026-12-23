@@ -61,6 +61,9 @@
     "bluetts_own": "a local BlueTTS voice",
     "pockettts_own": "a local Pocket TTS voice",
     "rvc_own": "an RVC voice",
+    "own_group": "Custom voices",
+    "languages": "English",
+    "bluetts_languages": "Hebrew & English",
     "blend": "a blend of {shares}",
     "share": "{percent}% {name}"
   }
