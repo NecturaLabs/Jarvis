@@ -50,12 +50,16 @@ const PART: u64 = 64 * 1024;
 /// Bytes of the longest line that is ours. The tools' program can put any other in the folder.
 const LONGEST_LINE: u64 = 64 * 1024 * 1024;
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The transcripts below Jarvis's own folder.
+const ON_PC: &str = "transcripts";
 pub const PICTURES: &str = "pictures";
 const PRIVATE: Mode = Mode::RUSR.union(Mode::WUSR);
 /// Whose words a request is: in this chat always the user's own.
 pub const OWN: &str = "owner_speech";
-/// What wrote a line.
-const CHANNEL: &str = "web";
+/// What writes the lines of Jarvis Web.
+const WEB: &str = "web";
+/// Letters of a thought or of a call's arguments that were written after PC audio was heard.
+const UNHEARD: &str = TEXTS.at("transcript").at("after_heard").words();
 
 /// A picture sent with a request.
 pub struct Picture {
@@ -67,6 +71,8 @@ pub struct Picture {
 pub struct Transcript {
     folder: Inside,
     session: String,
+    /// What writes: a front, by its name.
+    channel: String,
     /// An answer that types into a page, and the line for it. It is written before what comes next,
     /// once it is known whether that is a password.
     waiting: Mutex<Option<(Value, Value)>>,
@@ -81,11 +87,23 @@ pub fn folder(profile: &Path) -> io::Result<Inside> {
 }
 
 impl Transcript {
+    /// The one of a chat of Jarvis Web.
     pub fn of(profile: &Path, session: &str) -> anyhow::Result<Self> {
+        Self::within(folder(profile)?, session, WEB)
+    }
+
+    /// The one of a session on the user's own PC. `state` is Jarvis's folder there.
+    pub fn on_pc(state: &Path, session: &str, channel: &str) -> anyhow::Result<Self> {
+        let folder = Inside::root(state)?.folder(ON_PC)?;
+        Self::within(folder, session, channel)
+    }
+
+    fn within(folder: Inside, session: &str, channel: &str) -> anyhow::Result<Self> {
         ensure!(is_session(session), "no name of a transcript");
         Ok(Self {
-            folder: folder(profile)?,
+            folder,
             session: session.to_owned(),
+            channel: channel.to_owned(),
             waiting: Mutex::default(),
             patience: PATIENCE,
         })
@@ -105,6 +123,12 @@ impl Transcript {
         }))
     }
 
+    /// Names a recording that is kept beside the transcript, a spoken `request` or `reply`, by its path
+    /// below the state folder.
+    pub fn speech(&self, kind: &str, file: &str) -> anyhow::Result<()> {
+        self.write(json!({"type": "system", "subtype": "speech", "kind": kind, "file": file}))
+    }
+
     /// Keeps words that were added while the request ran.
     pub fn added(&self, words: &str) -> anyhow::Result<()> {
         self.write(json!({
@@ -118,15 +142,28 @@ impl Transcript {
 
     /// Keeps an answer of the model whole: what it thought, its words and the tools it called.
     pub fn answer(&self, answer: &Value, step: u64, took: Duration) -> anyhow::Result<()> {
+        self.answer_in("normal", answer, step, took, false)
+    }
+
+    /// The same of an answer in a mode. After PC audio `is_heard` only the length is kept of what may
+    /// repeat it.
+    pub fn answer_in(
+        &self,
+        mode: &str,
+        answer: &Value,
+        step: u64,
+        took: Duration,
+        is_heard: bool,
+    ) -> anyhow::Result<()> {
         let why = answer["finish_reason"].as_str().unwrap_or_default();
         let line = json!({
             "type": "assistant",
-            "mode": "normal",
+            "mode": mode,
             "step": step,
             "seconds": seconds(took),
             "message": {
                 "role": "assistant",
-                "content": blocks(answer),
+                "content": blocks(answer, is_heard),
                 "stop_reason": why,
                 "usage": {
                     "input_tokens": answer["usage"]["prompt_tokens"],
@@ -135,7 +172,7 @@ impl Transcript {
                 },
             },
         });
-        if typed::has_typed(answer) {
+        if typed::has_typed(answer) && !is_heard {
             return self.file_waiting(Some((line, answer.clone())));
         }
         self.write(line)
@@ -169,12 +206,21 @@ impl Transcript {
 
     /// Keeps what the user was given.
     pub fn reply(&self, text: &str, took: Duration) -> anyhow::Result<()> {
-        self.write(json!({
+        self.reply_of(text, took, false)
+    }
+
+    /// The same of a request that the user may have stopped.
+    pub fn reply_of(&self, text: &str, took: Duration, is_stopped: bool) -> anyhow::Result<()> {
+        let mut line = json!({
             "type": "system",
             "subtype": "reply",
             "content": cut(text),
             "seconds": seconds(took),
-        }))
+        });
+        if is_stopped {
+            line["stopped"] = true.into();
+        }
+        self.write(line)
     }
 
     /// Keeps a picture, and says where. One that cannot be kept is named all the same.
@@ -225,7 +271,7 @@ impl Transcript {
         let Some((mut line, answer)) = before else {
             return Ok(());
         };
-        line["message"]["content"] = blocks(&answer).into();
+        line["message"]["content"] = blocks(&answer, false).into();
         self.file(&line)
     }
 
@@ -253,7 +299,7 @@ impl Transcript {
         line.insert("uuid".into(), uuid()?.into());
         line.insert("timestamp".into(), now().into());
         line.insert("sessionId".into(), session.as_str().into());
-        line.insert("channel".into(), CHANNEL.into());
+        line.insert("channel".into(), self.channel.as_str().into());
         // A line that a crash cut short is ended first, so that it does not swallow this one.
         let mut whole = if last.is_ended {
             Vec::new()
@@ -364,10 +410,18 @@ fn last_line(file: &File, longest: u64) -> io::Result<Last> {
     Ok(Last { uuid, is_ended })
 }
 
-fn blocks(answer: &Value) -> Vec<Value> {
+fn blocks(answer: &Value, is_heard: bool) -> Vec<Value> {
+    let length = |text: &str| UNHEARD.replace("{length}", &text.chars().count().to_string());
     let said = |name: &str| answer[name].as_str().filter(|text| !text.is_empty());
     let thought = said("reasoning_content")
-        .map(|thought| json!({"type": "thinking", "thinking": cut(thought)}));
+        .map(|thought| {
+            if is_heard {
+                length(thought)
+            } else {
+                cut(thought)
+            }
+        })
+        .map(|thought| json!({"type": "thinking", "thinking": thought}));
     let text = said("content").map(|text| json!({"type": "text", "text": cut(text)}));
     let calls = answer["tool_calls"].as_array().into_iter().flatten();
     let calls = calls.filter(|call| call.is_object()).map(|call| {
@@ -377,7 +431,11 @@ fn blocks(answer: &Value) -> Vec<Value> {
             "type": "tool_use",
             "id": word(&call["id"]),
             "name": word(&function["name"]),
-            "input": input(typed::arguments(function)),
+            "input": if is_heard {
+                length(function["arguments"].as_str().unwrap_or_default()).into()
+            } else {
+                input(typed::arguments(function))
+            },
         })
     });
     thought.into_iter().chain(text).chain(calls).collect()

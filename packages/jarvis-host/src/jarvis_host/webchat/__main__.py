@@ -452,8 +452,9 @@ def _serve(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Aut
             bound = listener(args.port, made.site, made.tls, made.cfg.webchat)
         else:
             bound = behind.Behind(made.site, link, port=args.port, secure=made.tls is not None)
-        with speech_wanted(made.cfg), bound as server:
-            if made.site.chat.speech is not None:
+        with speech_wanted(), bound as server:
+            # The Rust program has the voices loaded itself, where it has the accounts.
+            if made.site.chat.speech is not None and made.site.chat.keeper is None:
                 made.site.chat.speech.warm()
             if link is None:  # else the program says it
                 protocols = _SAID["protocols"] if made.tls is not None else ""

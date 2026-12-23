@@ -39,9 +39,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
-- The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
-  and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
-  listening models. It is off by default.
+- The voice service and Jarvis Web share one copy of the speech models: `jarvis-speech.service` holds the voices, the
+  noise removal and the web's listening models. Setup and every update install it, and it runs only while the voice
+  service or Jarvis Web does. `audio.speech_process` is gone and can be deleted from your settings. `jarvisctl doctor` says
+  when the service does not answer ([ADR 0069](docs/adr/0069-one-speech-process.md)).
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
   Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
@@ -1505,6 +1506,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl webchat serve` says which setting is wrong when `config.toml` is refused, or that others can read the file
   with the key of the model server, and ends with 2.
 - One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
+- After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
+  action did not finish cleanly.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.

@@ -27,7 +27,7 @@ REFUSED, FAILED, NOT_RUN, UNCERTAIN, STOPPED = PREFIXES
 QUIET = "Quiet"  # not a failure: the request ends in silence (`stay_quiet`)
 
 # The next steps a failed result may end with, one at a time.
-TELL_OWNER = "Tell the owner in a few words."
+TELL_OWNER: Final[str] = contract.REPLIES["calls"]["tell_owner"]
 ASK_WHICH = "Ask the owner which one they mean."
 NO_RETRY = "Don't try it again in this request."
 GO_ON = "Go on without it, and tell the owner what is left."

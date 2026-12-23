@@ -105,9 +105,14 @@ request_timeout_s = 1
 
 
 @pytest.fixture
-def site(host_namespace: None, tmp_path: Path) -> Path:
-    """The folder of a site, with credentials beside it and a key for the model server."""
+def site(host_namespace: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder of a site, with credentials beside it and a key for the model server.
+
+    Its servers find no systemd of the user, which they would have start the speech service.
+    """
     del host_namespace
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "no systemd"))
+    monkeypatch.delenv("DBUS_SESSION_BUS_ADDRESS", raising=False)
     folder = tmp_path / "a site"
     folder.mkdir(mode=0o700)
     _private(tmp_path / "google.json", {"web": {"client_id": CLIENT, "client_secret": "s"}})
@@ -773,6 +778,8 @@ def test_the_settings_say_which_program_is_first(
         found = []
         for pid in (started.pid, *_children(started.pid)):
             words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            if words[0] in {b"", b"/usr/bin/systemd-run"}:  # it found no systemd, and ends
+                continue
             found.append(Path(words[0].decode()).name)
             # What either makes is for the user alone.
             assert "Umask:\t0077" in Path(f"/proc/{pid}/status").read_text("utf-8")

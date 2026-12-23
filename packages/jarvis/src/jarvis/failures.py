@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 # Characters the audit log keeps of a reason, an error or a result.
 MAX_AUDIT_TEXT: Final[int] = contract.GATE["compared"]["audited"]
 _UNCERTAIN: Final[dict[str, str]] = contract.REPLIES["uncertain_call"]
+_DEFECT: Final[dict[str, str]] = contract.REPLIES["defect"]
 
 
 def audit_args(op: Operation | None, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -96,7 +97,7 @@ def failure(exc: Exception, op: Operation, args: dict[str, Any], *, web: bool) -
         return Failure(result, "tool_stopped", {"reason": str(exc)[:MAX_AUDIT_TEXT]})
     if not isinstance(exc, OperationError):
         log.error("%s raised an unexpected error", op.name, exc_info=exc)
-        said = wording.line(wording.FAILED, "an internal error stopped it", wording.TELL_OWNER)
+        said = wording.line(wording.FAILED, _DEFECT["reason"], _DEFECT["step"])
         result = Result(said, ok=False, category="failed")
         return Failure(result, "tool_failed", {"error": type(exc).__name__})
     log.warning("%s failed: %s", op.name, exc)

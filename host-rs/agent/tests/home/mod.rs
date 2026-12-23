@@ -1,0 +1,110 @@
+//! A home that was made up for a test, with nobody to reach outside of it.
+#![allow(dead_code, reason = "no test needs all of it")]
+
+use std::{
+    fs, io,
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use jarvis_agent::{
+    setup::Setup,
+    start::{Asked, Before},
+    tool::Desk,
+};
+use jarvis_operations::Front;
+use jarvis_services::{Mode, Place};
+use jarvis_settings::folders::Folders;
+use jarvis_system::scope::{Runner, Stop, Systemd};
+use jarvis_toolbox::Toolbox;
+use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// Reaches nobody, and counts who was to be reached.
+#[derive(Default)]
+pub struct Nowhere(pub AtomicUsize);
+
+impl Wire for Nowhere {
+    fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+    }
+
+    fn open<'a>(&'a self, _: SocketAddr, _: Option<Secure<'a>>) -> Later<'a, io::Result<Opened>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+    }
+}
+
+pub struct Home {
+    pub place: Place,
+    pub folder: TempDir,
+}
+
+impl Home {
+    pub fn new(settings: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let folders = Folders {
+            home: folder.path().into(),
+            config: folder.path().join("config"),
+            state: folder.path().join("state"),
+            data: folder.path().join("data"),
+        };
+        let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).unwrap();
+        fs::create_dir_all(&place.config).unwrap();
+        fs::create_dir_all(&place.state).unwrap();
+        fs::write(Path::new(&place.config).join("config.toml"), settings).unwrap();
+        Self { place, folder }
+    }
+
+    pub fn setup(&self, mode: Mode, stays: bool) -> Result<Setup, String> {
+        let settings = self.place.settings().unwrap().values;
+        Setup::of(Front::Ask, mode, stays, &settings, &self.place, "1.2.3")
+    }
+
+    pub fn start(&self, language: &str) -> Value {
+        let setup = self.setup(Mode::Normal, false).unwrap();
+        let before = Before {
+            groups: vec!["music".into()],
+            budget: 500,
+            cost: 700,
+            ratio: 1.5,
+            ..Before::default()
+        };
+        let asked = Asked {
+            request: "a",
+            session: None,
+            parts: vec![json!({"text": "When is high tide?", "origin": "user"})],
+            pictures: Vec::new(),
+            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap(), "/a<b"),
+            language,
+            is_heard: false,
+            seconds: 0.2,
+        };
+        setup.start(&before, asked)
+    }
+
+    pub fn desk(&self, wire: Arc<Nowhere>) -> Desk {
+        self.desk_with(wire, Arc::new(Systemd))
+    }
+
+    /// The same with what runs commands in the place of systemd.
+    pub fn desk_with(&self, wire: Arc<Nowhere>, runner: Arc<dyn Runner>) -> Desk {
+        let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+        let here = jarvis_toolbox::Place { runner, ..here };
+        let setup = self.setup(Mode::Normal, false).unwrap();
+        Desk {
+            toolbox: Arc::new(Toolbox::new(here, wire).unwrap()),
+            place: self.place.clone(),
+            values: setup.values,
+            limits: setup.limits,
+            request: "a".into(),
+            stop: Stop::default(),
+        }
+    }
+}

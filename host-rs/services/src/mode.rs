@@ -28,6 +28,8 @@ use crate::{
 const VERSION: u64 = 1;
 /// Larger, and it is not Jarvis's file.
 const LARGEST: u64 = 32 << 20;
+/// How often a lock is tried that is waited for.
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The mode Jarvis is in. Without a file that can be used it is the normal one. Such a file stays
 /// where it is: what writes the mode next sets it aside.
@@ -112,6 +114,24 @@ impl From<NotHeld> for Trouble {
 /// The lock's file cannot be opened.
 pub fn nobody_answering(place: &Place) -> io::Result<Option<Held>> {
     only_one(place, "mode-answering.lock")
+}
+
+/// Marks that a request is answered, so that no switch of modes cuts it off. One that begins during a
+/// switch waits for that. `None` once `enough` says that nobody waits for the answer any more.
+///
+/// # Errors
+///
+/// The lock's file cannot be opened.
+pub fn answering(place: &Place, enough: &dyn Fn() -> bool) -> io::Result<Option<Held>> {
+    let file = opened(place, "mode-answering.lock")?;
+    loop {
+        match flock(&file, FlockOperation::NonBlockingLockShared) {
+            Ok(()) => return Ok(Some(Held { _file: file })),
+            Err(rustix::io::Errno::WOULDBLOCK) if enough() => return Ok(None),
+            Err(rustix::io::Errno::WOULDBLOCK) => std::thread::sleep(AGAIN),
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Takes a lock, or `None` when another program holds it.

@@ -9,11 +9,12 @@ import threading
 from contextlib import closing
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import MagicMock
 
 import pytest
 
 from jarvis import config
-from jarvis.config import AudioConfig, Config
+from jarvis.config import Config
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis_host import hostprogram, services
@@ -26,6 +27,8 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from jarvis_host.webchat.server import Site
 
 
 @pytest.mark.parametrize("seconds", ["0", "3601", "-5"])
@@ -268,21 +271,15 @@ class _Scope:
         monkeypatch.setattr(sandbox.subprocess, "Popen", start)
 
 
-def _speech(*, process: bool) -> Config:
-    return Config(audio=AudioConfig(speech_process=process))
-
-
 def test_the_server_wants_the_speech_process_for_as_long_as_it_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scope = _Scope(monkeypatch)
-    with sandbox.speech_wanted(_speech(process=True)):
+    with sandbox.speech_wanted():
         (held,), (argv,) = scope.held, scope.asked
         assert f"Wants={services.SPEECH_UNIT}" in argv
         assert held.poll() is None
     assert held.poll() == 0
-    with sandbox.speech_wanted(_speech(process=False)):
-        assert len(scope.asked) == 1
 
 
 def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -290,7 +287,7 @@ def test_the_server_goes_on_without_systemd(monkeypatch: pytest.MonkeyPatch) -> 
         raise FileNotFoundError
 
     monkeypatch.setattr(sandbox.subprocess, "Popen", missing)
-    with sandbox.speech_wanted(_speech(process=True)):
+    with sandbox.speech_wanted():
         pass
 
 
@@ -298,7 +295,7 @@ def test_a_started_server_asks_for_the_speech_process(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     alone = config.WebchatConfig(server="python")  # the server that is stood in for below
-    config.save(_speech(process=True).model_copy(update={"webchat": alone}))
+    config.save(Config(webchat=alone))
     scope = _Scope(monkeypatch)
     running: list[bool] = []
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
@@ -312,3 +309,30 @@ def test_a_started_server_asks_for_the_speech_process(
     run_admin(monkeypatch, tmp_path, "--local")
     assert running == [True, True]  # before its voices are loaded, and while it serves
     assert scope.held[0].poll() == 0
+
+
+@pytest.mark.parametrize("has_accounts", [True, False])
+def test_the_voices_are_loaded_by_whichever_server_speaks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, has_accounts: bool
+) -> None:
+    """The Rust program does where it has the accounts; a preview without any speaks from Python."""
+    config.save(Config())
+    warmed: list[bool] = []
+    _Scope(monkeypatch)
+    monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
+    monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
+    monkeypatch.setattr(entry, "start_sweeper", lambda *_: None)
+    monkeypatch.setattr(entry.Speech, "warm", lambda _self: warmed.append(True))
+    monkeypatch.setattr(entry, "drain_on_term", lambda *_: None)
+    monkeypatch.setattr(entry.front, "resume", lambda _site: None)
+    server = MagicMock(spec=entry.front.FrontServer)
+    server.__enter__.return_value = server
+
+    def listener(_port: int, site: Site, *_: object) -> MagicMock:
+        site.chat.keeper = MagicMock() if has_accounts else None
+        return server
+
+    monkeypatch.setattr(entry, "listener", listener)
+    run_admin(monkeypatch, tmp_path, "--local")
+    server.serve_forever.assert_called_once()
+    assert warmed == ([] if has_accounts else [True])

@@ -16,6 +16,7 @@ use jarvis_settings::{
     voices::{Engine, kokoro, of_engines},
     words::strip,
 };
+use jarvis_system::service;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -300,6 +301,11 @@ impl Known<'_> {
                 "wait_s": self.place.save_wait.as_secs_f64(),
             },
             "diagnostics": {"search": search},
+            "speech": {
+                "socket": path(&service::socket("speech.sock")),
+                "models": values["data_dir"],
+                "audio": values["audio"],
+            },
             "patterns": &*PATTERNS,
             "discord": provider(discord, options.discord.as_deref())?,
             "google": provider(google, options.google.as_deref())?,

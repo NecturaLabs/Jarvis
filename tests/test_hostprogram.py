@@ -31,6 +31,7 @@ def checkout(tmp_path: Path) -> Path:
         "serving/a",
         "accounts/a",
         "settings/a",
+        "speech/a",
         "tools/src/lib.rs",
         "toolbox/a",
         "system/a",

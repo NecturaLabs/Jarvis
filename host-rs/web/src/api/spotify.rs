@@ -31,12 +31,9 @@ use super::{
     places::Kind,
     sign_in::{MOST_FIELDS, is_code, only, redirect},
 };
-use crate::{
-    link::Question,
-    store::{
-        access::{FLOW_SECONDS, Identity},
-        hashed, inside, token,
-    },
+use crate::store::{
+    access::{FLOW_SECONDS, Identity},
+    hashed, inside, token,
 };
 
 const COOKIE: &str = "jarvis-spotify";
@@ -51,9 +48,6 @@ pub const LARGEST_BODY: usize = 32_768;
 /// that it may have run; a renewal of the login that began goes on to its end.
 const LONGEST_CALL: Duration = Duration::from_secs(180);
 const LONGEST_COMMAND: Duration = Duration::from_secs(90);
-/// Names the Python server is asked to say at once, and characters of each: it reads no more.
-const NAMES_AT_ONCE: usize = 50;
-const LONGEST_NAME: usize = 200;
 
 /// The app people sign in to, and how the operations behave.
 #[derive(Deserialize)]
@@ -108,17 +102,10 @@ struct Account<'a> {
 impl Caller for Account<'_> {
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move {
-            let mut all = Vec::with_capacity(names.len());
-            for some in names.chunks(NAMES_AT_ONCE) {
-                let cut = |name: &String| name.chars().take(LONGEST_NAME).collect();
-                let names: Vec<String> = some.iter().map(cut).collect();
-                let said = self.api.link.ask(Question::Sounds { names: &names }).await;
-                let said = said.and_then(|said| serde_json::from_slice(&said).ok());
-                let mut said: Vec<Option<String>> = said.unwrap_or_default();
-                said.resize(some.len(), None);
-                all.append(&mut said);
+            match &self.api.speech {
+                Some(speech) => speech.sounds(&names).await,
+                None => vec![None; names.len()],
             }
-            all
         })
     }
 

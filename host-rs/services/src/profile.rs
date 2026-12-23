@@ -131,6 +131,11 @@ fn vision(strata: &Strata, run: &RunConfig, place: &Place) -> Result<Option<Valu
     Ok(Some(vision.into()))
 }
 
+/// The most tokens of the model's window that one picture takes.
+pub fn picture_tokens() -> u64 {
+    CONTRACT.profile.picture_tokens
+}
+
 /// The run config that Jarvis serves: the model's own, with Jarvis's part on top. That is one
 /// request at a time, a model loaded when it is asked for, a limit on thinking, and the limits on
 /// context and memory.

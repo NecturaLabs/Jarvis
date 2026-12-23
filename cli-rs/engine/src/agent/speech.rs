@@ -336,7 +336,7 @@ fn shared(words: &str, heard: &str) -> (usize, bool) {
 
 /// The `reply` in the arguments of a `no_action` call as far as they are written. Empty while it
 /// may still come, and None once it cannot, so the words are only known when the call is whole.
-pub(super) fn partial_reply(arguments: &str) -> Option<String> {
+pub fn partial_reply(arguments: &str) -> Option<String> {
     static START: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"\A\s*\{\s*"reply"\s*:\s*""#).expect("fixed pattern")
     });

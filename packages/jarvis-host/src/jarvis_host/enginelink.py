@@ -173,21 +173,10 @@ def failure(exc: ModelError) -> dict[str, object]:
 
 # What the engine decides by itself, for the audit log
 
-_CALLS: Final = """version attempt op environment phase source outcome reason mode changes
-incomplete started exit_code certain elapsed_ms truncated"""
 # Each decision the engine may have kept, with what of it. Everything else in the audit log is
 # written by the program around the engine, about what it did itself: no engine may write that.
 DECISIONS: Final[Mapping[str, tuple[str, ...]]] = {
-    "answer_replaced": (),
-    "answer_sent_back": ("why",),
-    "answer_went_on": ("part",),
-    "lookups_capped": ("lookups",),
-    "narration_dropped": ("op", "reason"),
-    "no_progress": ("calls", "made"),
-    "quiet_overruled": (),
-    "reply_trimmed": (),
-    "steer_refused": ("origin",),
-    "tool_outcome": tuple(_CALLS.split()),
+    name: tuple(fields) for name, fields in contract.ENGINE["decisions"].items()
 }
 
 

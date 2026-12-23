@@ -8,6 +8,12 @@
   "description": "Jarvis shell command",
   "headroom": 250,
   "said": {
+    "action": "run a shell command",
+    "summary": "run the shell command {command} in {folder}",
+    "home": "your home folder",
+    "workspace": "your workspace folder",
+    "below_home": "the folder ~/{path}",
+    "elsewhere": "the folder {path}",
     "moved": "the folder the command would start in changed after it was bound, so nothing was run.",
     "not_started": "the command could not be started.",
     "done": "Exit status 0.",

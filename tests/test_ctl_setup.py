@@ -149,6 +149,7 @@ def _both_sides(
     return found[0], found[1]
 
 
+SETTING_GONE = "config: audio.speech_process is no longer read; remove it\n"
 # A name is looked up by the system, which no test may do. Who waits for whom is the library's test.
 ASKED = [case for case in SETUPS["cases"] if not {"names", "locked"} & case.keys()]
 
@@ -178,6 +179,10 @@ def test_a_setup_does_and_says_what_python_does(
             patch.setattr(setup, "cmd_setup", runs)
         given = {"runs": SETUPS["runs"], "texts": []}
         answer = setup_cases.answer(home, patch, capfd, case, given)
+        if home.name == "rust" and "speech_process" in case.get("settings", ""):
+            # Python says so as it reads the settings, which it did before the part asked here.
+            assert answer["err"].startswith(SETTING_GONE), case["about"]
+            answer["err"] = answer["err"].removeprefix(SETTING_GONE)
         texts = given["texts"]
         for name, entry in answer["left"].items():
             if not name.endswith("/") and entry[0] != "link":

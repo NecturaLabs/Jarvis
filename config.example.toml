@@ -282,9 +282,6 @@ speech_server = ""
 speech_server_model = ""
 # Turn background noise down before transcribing, when its model is installed (docs/models.md).
 clean_speech = true
-# Load the speech models once, in `jarvisctl speech`, for voice and Jarvis Web together. Run
-# `jarvisctl setup` after a change.
-speech_process = false
 transcribe_engine = "whisper"
 transcribe_model = "large-v3-turbo"
 transcribe_threads = 8
