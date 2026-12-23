@@ -15,6 +15,7 @@ use jarvis_memory::{
     Error, Memory, New, Read, Saved, Store,
     rules::{KEPT, SEARCH_DEPTH},
 };
+use jarvis_services::Place;
 use jarvis_settings::words::strip;
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Map, Value, json};
@@ -28,9 +29,8 @@ use crate::{
     status::{self, Settings},
 };
 
-/// Does it, or leaves it to Python before anything is said. `state` is the folder of the profile
-/// that is live.
-pub fn answer(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
+/// Does it, or leaves it to Python before anything is said.
+pub fn answer(asked: &Asked, agent: bool, place: &Place) -> Option<Answer> {
     let words = asked.values("values");
     let days: Vec<u32> = asked
         .values("--unused")
@@ -70,10 +70,11 @@ pub fn answer(asked: &Asked, agent: bool, state: &Path) -> Option<Answer> {
     };
     let changes = matches!(work, Work::Forget(..) | Work::Correct(..));
     let (audit, notes) = if changes {
-        rules()?
+        rules(place)?
     } else {
         Default::default()
     };
+    let state = Path::new(&place.state);
     let file = state.join("memory.sqlite");
     // The user's own folders may be reached by a link, as when they lie on another drive. Where they
     // are is looked up once, for the memories and the audit log.
@@ -138,8 +139,8 @@ fn numbers(words: &[&str]) -> Option<Option<Vec<i64>>> {
 
 /// How the audit log is kept, and what there is to say about the settings. `None` when Python has to
 /// say it.
-fn rules() -> Option<(Rules, Vec<String>)> {
-    let Settings { values, notes } = status::settings()?;
+fn rules(place: &Place) -> Option<(Rules, Vec<String>)> {
+    let Settings { values, notes } = status::settings(place)?;
     let privacy = values.get("privacy")?;
     let rules = Rules {
         keep_days: privacy["keep_days"].as_u64()?.try_into().ok()?,

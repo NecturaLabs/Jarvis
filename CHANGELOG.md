@@ -271,6 +271,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
+  All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.
@@ -1432,6 +1433,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis moves no window to the background while the background is shown over a fullscreen game, and makes none there
   fullscreen or floating.
 - When you open a second window of a program that Jarvis is just opening, yours is no longer moved along.
+  Jarvis now knows which window came from its own start.
+- A program is stopped from PC audio only while all its windows were opened from there.
+- "Pause everything" stops when you cancel it, and Jarvis names the players that it paused when another one refuses.
+- When a fullscreen window closes while it is moved, Jarvis says that another window may have been changed instead. It
+  said that none was.
 - A change of a window that you named by its program is not made to another window that got its place in Hyprland's list
   meanwhile.
 - A fullscreen window that is told to leave fullscreen and does not show it yet is no longer said to have stayed as it

@@ -103,8 +103,11 @@ three steps: out of fullscreen, to its place, and fullscreen again there. Betwee
 - **A request that ends between the steps does not stop them.** A window left half-way is worse than a move that nobody
   waits for any more. No step is begun 25 seconds after the first, as the PC may have slept.
 - **What could harm does stop them:** a game that is fullscreen by then where the window is or goes, or below it. So does a
-  window that closed, as Hyprland may give its address to the next one. Jarvis then says how far it got.
+  window that closed, as Hyprland may give its address to the next one. Jarvis then says how far it got, and that the
+  next one may have been changed: the window may have closed just before the last step was sent.
 - Each step is judged by the same list of windows that showed the step before as done, so nothing is looked at twice.
+  The programs and screens it is judged with are read before that list, so that no time is lost between it and the
+  step.
 
 ## Related
 

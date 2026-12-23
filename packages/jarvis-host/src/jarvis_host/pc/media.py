@@ -25,6 +25,8 @@ from jarvis.policy import Origin
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from jarvis.operations import Request
+
 ACTIONS = ("status", "play", "pause", "next", "previous")
 _OWN_TOOLS = frozenset({"spotify"})  # players Jarvis drives through their own tools
 _NO_PLAYERS = "No players found"
@@ -37,6 +39,11 @@ def _said(name: str) -> str:
     """Return a player's bus name as said: its plain leading word ("firefox"), or "a player"."""
     match = _PLAIN.fullmatch(name.split(".", 1)[0])
     return match.group() if match else _SAID["a_player"]
+
+
+def _names(players: list[str]) -> str:
+    """Return how the players are said together, each name once."""
+    return " and ".join(dict.fromkeys(_said(name) for name in players))
 
 
 class MediaOps:
@@ -106,9 +113,7 @@ class MediaOps:
         """Say what plays, or play, pause or skip, and say the outcome.
 
         Raises:
-            OperationError: a player refused, or did not answer a play or pause in time.
             OperationStoppedError: the request ended before a player was told.
-            UncertainOutcomeError: a skip was sent and not answered in time, so it may have run.
         """
         action = str(args["action"])
         if action == "status":
@@ -131,21 +136,42 @@ class MediaOps:
         request = current_request()
         if request is not None and request.cancelled():
             raise OperationStoppedError(_SAID["stopped"])
-        for name in targets:
+        return self._tell(action, targets, request)
+
+    def _tell(self, action: str, targets: list[str], request: Request | None) -> Result:
+        """Send `action` to each player, and say which were told if not all were.
+
+        Raises:
+            OperationError: the first player refused, or did not answer a play or pause in time.
+            UncertainOutcomeError: a skip was sent and not answered in time, so it may have run.
+        """
+        for done, name in enumerate(targets):
+            if done and request is not None and request.cancelled():
+                return self._in_part(action, targets[:done], _SAID["ended"], targets[done:])
             try:
                 self._playerctl(["-p", name, action])
             except UncertainOutcomeError:
                 if action in {"next", "previous"}:
                     raise  # a skip may have gone through: never sent twice
-                msg = _SAID["silent"].format(name=_said(name))
-                raise OperationError(msg, origin=Origin.PROCESS) from None
+                why = _SAID["silent"].format(name=_said(name))
             except OperationError:
-                msg = _SAID["not_taken"].format(name=_said(name))  # never the player's own words
-                raise OperationError(msg, origin=Origin.PROCESS) from None
-        names = " and ".join(dict.fromkeys(_said(name) for name in targets))
+                why = _SAID["not_taken"].format(name=_said(name))  # never the player's own words
+            else:
+                continue
+            if not done:
+                raise OperationError(why, origin=Origin.PROCESS)
+            return self._in_part(action, targets[:done], why, targets[done + 1 :])
         # The command was sent and taken; what the player then did is not read back.
-        said = _SAID[action].format(names=names)
+        said = _SAID[action].format(names=_names(targets))
         return Result(said, Origin.PROCESS, spoken=said, acted=True)
+
+    @staticmethod
+    def _in_part(action: str, told: list[str], why: str, left: list[str]) -> Result:
+        """Say which players were told before something ended it, and which were not."""
+        done = _SAID[action].format(names=_names(told))
+        rest = _SAID["left"].format(names=_names(left)) if left else ""
+        text = _SAID["in_part"].format(done=done, why=why, left=rest)
+        return Result(text, Origin.PROCESS, ok=False, acted=True)
 
     @staticmethod
     def summary(args: dict[str, Any]) -> str:
@@ -154,7 +180,7 @@ class MediaOps:
         if action == "status":
             return "say what plays"
         bound = [str(name) for name in args.get("players", [])]
-        names = " and ".join(dict.fromkeys(_said(name) for name in bound)) or "no player"
+        names = _names(bound) or "no player"
         return {
             "play": f"play {names} again",
             "pause": f"pause {names}",
