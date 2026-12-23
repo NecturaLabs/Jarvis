@@ -346,6 +346,12 @@ style and memory notes can change without shifting that boundary.
 
 **Must not.** Run the text, read a name it does not list, or work out a sum without a bound.
 
+### `rustcalc.py`
+
+**Owns.** `calculator`: `calculate` as `[tools] calculate` chooses. With `rust`, `jarvis-tools` works each sum out with the calculator of the terminal client and of the engine (`cli-rs/local/src/calc.rs`). The operation, the check of the numbers and the marks between thousands stay in `calc.py`, and so does the sum itself when no answer comes. `contracts/cases/sums.json` holds both calculators to the same answers.
+
+**Must not.** Work a sum out again that the program refused.
+
 ### `sysinfo.py`
 
 **Owns.** `Sampler`: the CPU's busy share and temperature, memory, and the biggest graphics card's load, VRAM and temperature, read from `/proc` and `/sys`.

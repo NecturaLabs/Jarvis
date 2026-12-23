@@ -53,6 +53,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
+  `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
   status, signs people and computers in and out, and answers for settings, devices, usage, saved chats, workspace files
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
@@ -269,6 +271,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
+  `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
+  numbers, and a sum that cannot be worked out says why in the same words.
+- Sums are read in more of the ways people and programs write them: `202 - 1e-05`, `10 !`, `1_000%`. One with a comma
+  for its thousands, as in `1,234 * 2`, says so and is written again.
 - When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
   is due meanwhile is said or done once they are free.
 - Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
@@ -1387,6 +1394,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.
+- A logarithm beside a very small, very large or nearly equal number is right (`log(pi, 1/10**400)`), the last digit of
+  an answer is rounded once, and `965.% - 3` takes the percentage. Long sums of large fractions take a moment.
 - Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
   second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
   change. A folder that is deleted whole takes nothing with it that was moved out of it meanwhile, and is deleted to
