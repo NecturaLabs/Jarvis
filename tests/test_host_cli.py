@@ -29,6 +29,7 @@ def test_migration_previews_then_copies_only_host_state() -> None:
     assert not target.exists()
     assert host.migrate_paths().copied == preview.copied
     assert {p.name for p in target.iterdir()} == {"audit.jsonl"}
+    assert target.stat().st_mode & 0o777 == 0o700
     assert (target / "audit.jsonl").read_text() == "record"
     (target / "audit.jsonl").write_text("new")
     assert not host.migrate_paths().copied

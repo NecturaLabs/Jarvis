@@ -219,7 +219,7 @@ fn refused(why: &str, agent: bool) -> Answer {
     noted(vec![why], Answer::Said(String::new(), REFUSED), agent)
 }
 
-/// `text` without what a terminal would act on, or what begins a line of its own.
+/// `text` as it can be written on a terminal, with a mark in the place of what cannot be shown.
 pub fn printable(text: &str) -> String {
     let shown = |letter| match is_printable(letter) {
         true => letter,

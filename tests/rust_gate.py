@@ -28,7 +28,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import IO, Any, cast
 
-from test_gate_cases import CALLS, allowed, checked, instructed, operation, told_request
+from test_gate_cases import (
+    CALLS,
+    allowed,
+    checked,
+    checked_words,
+    instructed,
+    operation,
+    told_request,
+)
 
 from jarvis import callgate, gatewire, paths
 from jarvis.audit import AuditLog
@@ -398,6 +406,15 @@ class Chats(Maker):
         return case
 
 
+def holds_to_names(case: Json, root: Path, theirs: Json) -> bool:
+    """Whether Rust holds a limit that names no folder to what the user named, as only it does."""
+    again = root / "again"
+    again.mkdir()
+    task = checked_words(case, again)
+    limits = task.task.get("only_project") == "yes" and not task.project()
+    return limits and (theirs.get("reason") == "target" or theirs.get("read_only") is True)
+
+
 def chats(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]:
     """Return how often each kind was answered so, and the cases the two answered otherwise."""
     maker, found, differ = Chats(seed), Counter[str](), list[str]()
@@ -416,12 +433,15 @@ def chats(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]
             root = Path(folder, str(number))
             root.mkdir()
             ours, theirs = kinds[kind][1](case, root), json.loads(line)
+            stricter = kind == "changes" and ours != theirs and holds_to_names(case, root, theirs)
             shutil.rmtree(root)
             told = (
                 ours.get("reason") or ours.get("runs") or ours.get("found", [{}])[-1].get("label")
             )
             found[f"{kind}: {told or ours.get('text', 'runs')}"[:60]] += 1
-            if ours != theirs:
+            if stricter:
+                found["changes: held to what the user named"] += 1
+            elif ours != theirs:
                 differ.append(f"{kind} {json.dumps(case)}\n  Python {ours}\n  Rust   {theirs}")
     return found, differ
 

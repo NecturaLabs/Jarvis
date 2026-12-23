@@ -69,7 +69,8 @@ whether a model server on another computer answers, and the state of one here at
 
 ### `cli/lifecycle.py`
 
-**Owns.** `jarvisctl start`, `stop`, `restart` and `logs`; the load bar read from the model server's journal.
+**Owns.** `jarvisctl start`, `stop`, `restart` and `logs` where the Rust program (`host-rs/ctl/src/lifecycle.rs`, `journal.rs`)
+leaves them to Python; the load bar read from the model server's journal.
 
 **Must not.** Start a model that does not fit in free RAM.
 

@@ -152,6 +152,7 @@
       "mute_refused": "voice service refused the unmute",
       "authority_not_saved": "could not save PC audio authority: {why}",
       "not_audited": "the setting changed, but the audit log could not say so: {why}",
+      "audit_failed": "the audit log could not be written: {why}",
       "azure_no_file": "no Azure keyword model file found: Jarvis listens with LiveKit's until `jarvisctl wake azure --model FILE` names one",
       "tool_how": "say how to set it: on, off or default",
       "tool_set": "{name}: {label}",

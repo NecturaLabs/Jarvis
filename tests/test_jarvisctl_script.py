@@ -133,12 +133,21 @@ def test_a_process_the_program_leaves_behind_holds_nothing_up(
     assert time.monotonic() - began < 8
 
 
-@pytest.mark.parametrize("word", ["update", "restart"])
-def test_what_mends_an_install_never_starts_the_rust_program(command: Path, word: str) -> None:
+def test_an_update_never_starts_the_rust_program(command: Path) -> None:
     """It may start and yet fail in the middle of the command."""
-    pid, code, said = _run(command, word, "--apply")
+    pid, code, said = _run(command, "update", "--apply")
 
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} {word} --apply\n")
+    assert (code, said) == (6, f"python {pid} {AS_PYTHON} update --apply\n")
+
+
+def test_a_restart_needs_no_program_but_takes_one_that_is_whole(command: Path) -> None:
+    _with_sums(command)
+    pid, code, said = _run(command, "restart")
+    assert (code, said) == (5, f"rust {pid} command {command.parents[1]} restart\n")
+
+    _change(_with_sums(command), "one byte")
+    pid, code, said = _run(command, "--agent", "restart")
+    assert (code, said) == (6, f"python {pid} {AS_PYTHON} --agent restart\n")
 
 
 @pytest.mark.parametrize("program", ["rust", "python"])
