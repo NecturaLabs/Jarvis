@@ -60,10 +60,15 @@ pub fn one_line(text: &str, most: usize) -> Result<String, String> {
     Ok(line)
 }
 
+/// Whether a text says anything: signs alone do not.
+pub fn has_words(text: &str) -> bool {
+    WORD.is_match(text)
+}
+
 /// The line a memory is kept as, or why it is not kept.
 pub fn line(text: &str) -> Result<String, String> {
     let line = one_line(text, CHARACTERS)?;
-    if !WORD.is_match(&line) {
+    if !has_words(&line) {
         return Err(const { TEXT.at("no_words").words() }.to_owned());
     }
     Ok(line)

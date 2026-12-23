@@ -20,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 mod memory;
@@ -499,8 +499,13 @@ impl Program {
     }
 
     async fn answer(self: Arc<Self>, call: Call) -> Value {
-        let Ok(_turn) = self.turns.acquire().await else {
-            return Value::Null;
+        let _turn = tokio::select! {
+            turn = self.turns.acquire() => match turn {
+                Ok(turn) => Some(turn),
+                Err(_) => return Value::Null,
+            },
+            // It says itself that it changed nothing, and that needs no turn.
+            () = stopped(&call.stop), if jarvis_tools_memory::knows(&call.name) => None,
         };
         let asks = Asks {
             program: &self,
@@ -532,6 +537,13 @@ impl Program {
                 jarvis_program::request::within_here(&request, work)
             };
             // An empty one: it failed inside, and what it did until then is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if jarvis_tools_memory::knows(&call.name) {
+            let work =
+                move || jarvis_tools_memory::call(&call.name, call.args, call.setting, &call.stop);
+            // An empty one: it failed inside, and whether it changed something is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
@@ -877,6 +889,13 @@ impl jarvis_tools_spotify::Caller for Asks<'_> {
         };
         let _ = self.program.say.send(line);
         Box::pin(async move { drop(wait.await) }) // without Python there is no one to tell
+    }
+}
+
+/// Waits until `stop` is set.
+async fn stopped(stop: &Stop) {
+    while !stop.is_set() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 

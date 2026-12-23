@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Never, Protocol
 
 import httpx
 
@@ -49,6 +49,37 @@ class Network[C](Protocol):
     def answer(self, connection: C, stream: socket.socket) -> None:
         """Serve the connection."""
         ...
+
+
+class Nowhere:
+    """A network for a tool that needs none."""
+
+    @staticmethod
+    def resolve(host: str, port: int) -> list[str]:
+        """Know no name.
+
+        Raises:
+            OSError: always.
+        """
+        raise OSError(host, port)
+
+    @staticmethod
+    def connect(address: str, port: int, name: str, offered: str) -> Never:
+        """Reach nothing.
+
+        Raises:
+            OSError: always.
+        """
+        raise OSError(address, port, name, offered)
+
+    @staticmethod
+    def answer(connection: Never, stream: socket.socket) -> None:
+        """Never get here.
+
+        Raises:
+            OSError: always.
+        """
+        raise OSError(connection, stream)
 
 
 @dataclass(frozen=True, slots=True)

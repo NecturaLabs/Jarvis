@@ -12,7 +12,7 @@ jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }
 jiff = "1.1.1"
 regex = "=1.13.2"
-rusqlite = { version = "=0.44.0", features = ["bundled", "serialize"] }
+rusqlite = { version = "=0.44.0", features = ["bundled", "hooks", "serialize"] }
 serde_json = "1.0.157"
 sha2 = "=0.11.3"
 unicase = "=2.10.0"
@@ -22,7 +22,7 @@ unicode-normalization = "=0.1.26"
 rustix = { version = "1.1.6", features = ["process"] }
 
 [dev-dependencies]
-rusqlite = { version = "=0.44.0", features = ["hooks", "trace"] }
+rusqlite = { version = "=0.44.0", features = ["trace"] }
 # The shared cases hold times to the last bit.
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 tempfile = "3"
