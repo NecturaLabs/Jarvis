@@ -236,6 +236,12 @@
     "edited": "Changed {name}.",
     "where": "Its full path is {path}; as a link: {link}. For tools only: never read it out."
   },
+  "sandbox": {
+    "read_roots": ["/usr/share/omarchy"],
+    "write_roots": [],
+    "hidden_allow": [],
+    "workspace": "~/Documents/Jarvis-sandbox"
+  },
   "workspace": {
     "unused": "is not in use",
     "moved": "is not where it was when Jarvis started",

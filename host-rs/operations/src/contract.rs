@@ -17,8 +17,8 @@ const GROUPS: [(&str, &str); 15] = files!(
     "operations/": "core" "music" "sound" "screen" "apps" "system" "files" "artifacts" "everyday" "web" "browser"
     "schedule" "guides" "jarvis" "documents"
 );
-const OTHERS: [(&str, &str); 14] = files!(
-    "": "calculator" "choices" "desktop" "document" "files" "languages" "limits" "media" "memory"
+const OTHERS: [(&str, &str); 15] = files!(
+    "": "calculator" "choices" "desktop" "doctor" "document" "files" "languages" "limits" "media" "memory"
     "memory_tools" "processes" "schedule" "skills" "texts"
 );
 
