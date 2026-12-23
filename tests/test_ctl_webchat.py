@@ -24,7 +24,15 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
-from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
+from ctl_cases import (
+    NAMED,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    same_refusal,
+    state,
+)
 from front_program import needs_program
 from front_sides import OWNER, TESTER, both, get, stand_ins
 
@@ -489,38 +497,47 @@ def test_an_agent_is_told_to_ask_for_a_terminal(
         ["webchat", "usage"],
         ["webchat", "usage", "--state-dir"],
         ["webchat", "usage", "--state-dir", "x", "more"],
-        ["webchat", "usage", "--state", "x"],
-        ["webchat", "usage", "--state-dir", "x", "--agent"],
         ["webchat", "--state-dir", "x", "usage"],
         ["webchat", "allow", "--state-dir", "x"],
         ["webchat", "allow", "--state-dir", "x", "1", "2"],
-        ["webchat", "allow", "--state-dir", "x", "--", "1"],
         ["webchat", "tier", "--state-dir", "x", "T4", "1"],
         ["webchat", "tier", "--state-dir", "x", "T1"],
         ["webchat", "maintenance", "--state-dir", "x", "maybe"],
-        ["webchat", "serve", "--state-dir", "x", "--local"],
         ["webchat", "filter", "violence", "of"],
         ["webchat", "nothing"],
     ],
 )
-def test_a_line_that_is_not_right_is_pythons(
-    state: Path, environment: Path, words: list[str]
+def test_a_line_that_is_not_right_is_refused(
+    state: Path, environment: Path, capsys: pytest.CaptureFixture[str], words: list[str]
 ) -> None:
+    del state
+    assert same_refusal(environment, capsys, *words).returncode == 2
+
+
+def test_python_serves_beside_a_program_of_other_sources(state: Path, environment: Path) -> None:
+    del state
+    (environment.parent / "contracts").unlink()  # so nobody can say that the program is of them
+    words = ("webchat", "serve", "--state-dir", "x", "--local")
+    assert ask_program(environment, *words).returncode == 7
+    assert ask_program(environment, "webchat", "usage", "--state-dir", "x").returncode == 127
+
+
+def test_python_serves_when_the_settings_say_so(state: Path, environment: Path) -> None:
     del state
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
-    # The one that is right, `serve`, is Python's by this setting.
     keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
+    words = ("webchat", "serve", "--state-dir", "x", "--local")
     assert ask_program(environment, *words).returncode == 7
 
 
-def test_settings_that_are_refused_are_pythons_to_tell(environment: Path, two: Two) -> None:
+def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None:
     config = two.work.parent / "none"  # no file of the site is made before that is known
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
     file = keep_file(paths.config_file(), "schema_version = 99999\n[testers]\nwarn_at = 7\n")
     for action, words in (("usage", []), ("tier", ["T1", "1"])):
-        assert ask_program(environment, *_words(action, config, *words)).returncode == 7
+        assert ask_program(environment, *_words(action, config, *words)).returncode == 2
     assert not config.exists()
     file.write_text("[testers.t1]\nfive_hours = 1234567\n[testers.t2]\nweek = 5\n")
     two.start.mkdir()

@@ -1,7 +1,7 @@
 //! `jarvisctl update`. The work itself is in `jarvis_services::update`.
 //!
-//! Nothing is left to Python once it began. The newer Jarvis is Python's still: its own code checks
-//! it, writes its units and waits for its services (`finish_update`).
+//! The code of the newer Jarvis checks it, writes its units and waits for its services
+//! (`finish_update`).
 
 use std::env;
 

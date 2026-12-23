@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     agent,
+    door::{Done, Undone},
     forget::marked,
     journal::takes_colour,
     line::{LINE, filled},
@@ -22,47 +23,49 @@ use crate::{
     status::Settings,
 };
 
-/// What a command says, or `None` for Python.
+/// What a command says.
 pub fn answer(
     name: &str,
     for_agent: bool,
     Settings { values, notes }: &Settings,
     place: &Place,
-) -> Option<String> {
+) -> Done<String> {
     let audio = &values["audio"];
+    let told = |fields| Ok(agent::told(name, fields, notes, 0));
     let lines = match name {
         "speed" => {
             let speed = &audio["speech_speed"];
             if for_agent {
-                let default = DEFINITION.settings.at("audio.speech_speed")?;
+                let default = DEFINITION.settings.at("audio.speech_speed");
+                let default = default.and_then(|speed| speed.default.clone());
                 let mut fields = Map::new();
                 fields.insert("speech_speed".into(), speed.clone());
-                fields.insert("default".into(), default.default.clone()?);
-                return Some(agent::told(name, fields, notes, 0));
+                fields.insert("default".into(), default.unwrap_or_default());
+                return told(fields);
             }
-            vec![said("speed", &[("speed", &general(speed.as_f64()?, 6))])]
+            vec![said(
+                "speed",
+                &[("speed", &general(speed.as_f64().unwrap_or(1.0), 6))],
+            )]
         }
         "pc-audio" => {
-            let summary = overview::audio(audio, Path::new(&place.state))?;
+            let summary = overview::audio(audio, Path::new(&place.state));
             vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
-        "wake" => wake(audio, Path::new(values["data_dir"].as_str()?))?,
-        "voice" if for_agent => {
-            return Some(agent::told(name, voice_fields(audio)?, notes, 0));
-        }
-        "voice" => voices(audio)?,
+        "wake" => wake(values),
+        "voice" if for_agent => return told(voice_fields(audio)),
+        "voice" => voices(audio),
         "language" => {
-            let engine = Engine::of(audio)?;
+            let engine = Engine::of(audio);
             if for_agent {
-                let fields = language_fields(audio, &engine);
-                return Some(agent::told(name, fields, notes, 0));
+                return told(language_fields(audio, &engine));
             }
             languages(audio, &engine)
         }
-        _ => return None,
+        _ => return Err(Undone::fault()),
     };
     let lines = lines.join("\n");
-    Some(match for_agent {
+    Ok(match for_agent {
         true => agent::lines(name, &lines, notes, 0),
         false => lines + "\n",
     })
@@ -73,8 +76,8 @@ pub fn said(name: &str, about: &[(&str, &str)]) -> String {
 }
 
 /// Every voice with what it sounds like, and a mark on the one in use.
-fn voices(audio: &Value) -> Option<Vec<String>> {
-    let current = audio["voice"].as_str()?;
+fn voices(audio: &Value) -> Vec<String> {
+    let current = audio["voice"].as_str().unwrap_or_default();
     let bare = |voice: &str| {
         let kokoro = voices::Engine::Kokoro.prefix();
         voice.strip_prefix(kokoro).unwrap_or(voice).to_owned()
@@ -102,7 +105,8 @@ fn voices(audio: &Value) -> Option<Vec<String>> {
     let engines = voices::of_engines(audio);
     lines.extend(engines.iter().map(|voice| line("voice_of_engine", voice)));
     for mut voice in voices::rvc(audio) {
-        let base = bare(audio["rvc"]["voices"][&voice.id]["base"].as_str()?);
+        let base = &audio["rvc"]["voices"][&voice.id]["base"];
+        let base = bare(base.as_str().unwrap_or_default());
         let about = match &*voice.about {
             "" => String::new(),
             about => said("voice_rvc_about", &[("about", about)]),
@@ -113,13 +117,15 @@ fn voices(audio: &Value) -> Option<Vec<String>> {
         lines.push(line("voice_listed", &voice));
     }
     lines.push(said("voice_grades", &[]));
-    Some(lines)
+    lines
 }
 
 /// The same for an agent.
-pub fn voice_fields(audio: &Value) -> Option<Map<String, Value>> {
+pub fn voice_fields(audio: &Value) -> Map<String, Value> {
     let current = &audio["voice"];
-    let usual = DEFINITION.settings.at("audio.voice")?.default.clone()?;
+    let usual = DEFINITION.settings.at("audio.voice");
+    let usual = usual.and_then(|voice| voice.default.clone());
+    let usual = usual.unwrap_or_default();
     let all = voices::all(audio);
     let all = all.iter().map(|voice| {
         json!({
@@ -134,9 +140,7 @@ pub fn voice_fields(audio: &Value) -> Option<Map<String, Value>> {
         })
     });
     let fields = [("voice", current.clone()), ("voices", all.collect())];
-    Some(Map::from_iter(
-        fields.map(|(name, value)| (name.to_owned(), value)),
-    ))
+    Map::from_iter(fields.map(|(name, value)| (name.to_owned(), value)))
 }
 
 /// The languages speech is heard in.
@@ -212,15 +216,15 @@ pub fn language_fields(audio: &Value, engine: &Engine) -> Map<String, Value> {
 }
 
 /// Which engine hears the wake word, and each model: on or off, and one that is on without a file.
-pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
-    let on: Vec<&str> = audio["wake_words"]
-        .as_array()?
-        .iter()
-        .map(Value::as_str)
-        .collect::<Option<_>>()?;
+pub fn wake(values: &Map<String, Value>) -> Vec<String> {
+    let audio = &values["audio"];
+    let data = Path::new(values["data_dir"].as_str().unwrap_or_default());
+    let on = audio["wake_words"].as_array().into_iter().flatten();
+    let on: Vec<&str> = on.filter_map(Value::as_str).collect();
     let own = |name: &str| audio["wake_thresholds"].get(name).and_then(Value::as_f64);
     let summary = if audio["wake_engine"] == "azure" {
-        let model = Some(audio["azure_keyword_model"].as_str()?).filter(|model| !model.is_empty());
+        let model = audio["azure_keyword_model"].as_str();
+        let model = model.filter(|model| !model.is_empty());
         said(
             "azure",
             &[("model", model.unwrap_or(&said("azure_not_set", &[])))],
@@ -234,7 +238,7 @@ pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
             ))
         };
         let own: String = on.iter().filter_map(own).collect();
-        let threshold = pyjson::repr(audio["wake_threshold"].as_f64()?);
+        let threshold = pyjson::repr(audio["wake_threshold"].as_f64().unwrap_or_default());
         let about = [
             ("words", &*on.join(", ")),
             ("threshold", &threshold),
@@ -243,7 +247,7 @@ pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
         said("livekit", &about)
     };
     let folder = data.join(&LINE.shown.wake_folder);
-    let found = models(&folder)?;
+    let found = models(&folder).unwrap_or_default();
     let mut lines = vec![said("wake", &[("summary", &summary)])];
     for name in found
         .iter()
@@ -257,7 +261,7 @@ pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
         let file = folder.join(format!("{name}{}", LINE.shown.wake_suffix));
         let missing = match found.contains(name) {
             true => String::new(),
-            false => said("wake_no_file", &[("file", file.to_str()?)]),
+            false => said("wake_no_file", &[("file", &file.to_string_lossy())]),
         };
         let state = if on.contains(&name) {
             "wake_on"
@@ -273,10 +277,10 @@ pub fn wake(audio: &Value, data: &Path) -> Option<Vec<String>> {
             ],
         ));
     }
-    Some(lines)
+    lines
 }
 
-/// The names of the wake word models in a folder.
+/// The names of the wake word models in a folder. `None` when nobody knows how one is called.
 fn models(folder: &Path) -> Option<BTreeSet<String>> {
     let Kind::List { of } = &DEFINITION.settings.at("audio.wake_words")?.kind else {
         return None;

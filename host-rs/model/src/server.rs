@@ -36,7 +36,7 @@ const IDLE: Duration = Duration::from_secs(5);
 const MOST_IDLE: usize = 4;
 
 /// Where it is, from the Python server. It has no `Debug`, which would show the key.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Told {
     /// As `http://127.0.0.1:8080/v1`.
     pub address: String,

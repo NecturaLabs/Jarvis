@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -626,23 +627,29 @@ def test_without_a_client_id_both_say_what_to_do(
 
 
 @pytest.mark.usefixtures("state")
-@pytest.mark.parametrize("trusted", [None, "", "no certificate"])
-def test_python_signs_in_when_the_authorities_are_not_there(
-    environment: Path, trusted: str | None
-) -> None:
+@pytest.mark.parametrize("trusted", ["", "no certificate"])
+def test_nobody_signs_in_with_authorities_that_are_none(environment: Path, trusted: str) -> None:
     keep_file(paths.config_dir() / "config.toml", SETTINGS)
-    if trusted is not None:
-        folder = environment / "lib" / "python3.14" / "site-packages" / "certifi"
-        folder.mkdir()
-        (folder / "cacert.pem").write_text(trusted, encoding="ascii")
+    folder = environment / "lib" / "python3.14" / "site-packages" / "certifi"
+    folder.mkdir()
+    (folder / "cacert.pem").write_text(trusted, encoding="ascii")
 
-    assert ask_program(environment, "spotify-login", "--no-browser").returncode == 7
+    done = ask_program(environment, "spotify-login", "--no-browser")
+
+    assert (done.stdout, done.returncode) == ("", 1)
+    assert "no certificate authorities" in done.stderr
 
 
-def test_python_signs_in_when_it_is_not_clear_which_authorities_it_trusts(stage: Stage) -> None:
-    packages = stage.authorities.parent.parent
-    other = packages.parent.parent / "python3.99" / "site-packages"
-    shutil.copytree(packages, other)
+@pytest.mark.usefixtures("state")
+def test_without_a_list_of_pythons_those_of_the_pc_are_trusted(environment: Path) -> None:
+    """The port is not free, which is found out only after the authorities were read."""
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        keep_file(
+            paths.config_dir() / "config.toml",
+            f'[spotify]\nclient_id = "client"\nredirect_port = {port}\n',
+        )
+        done = ask_program(environment, "spotify-login", "--no-browser")
 
-    # What stands in for Python here ends with 7.
-    assert ask_program(stage.environment, "spotify-login", "--no-browser").returncode == 7
+    assert done.returncode == 1
+    assert str(port) in done.stderr

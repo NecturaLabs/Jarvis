@@ -268,17 +268,17 @@ def test_it_says_all_the_rest_when_python_does_not_run(state: Path, environment:
 
 
 @pytest.mark.parametrize("runs", [True, False])
-def test_a_program_of_other_sources_answers_only_when_python_cannot(
-    state: Path, environment: Path, runs: bool
-) -> None:
+def test_a_program_of_other_sources_answers_too(state: Path, environment: Path, runs: bool) -> None:
+    """What is wrong with an install is asked when its program is an old one, too."""
     del state
     (environment.parent / "contracts").unlink()  # so nobody can say that the program is of them
     python = environment / "bin" / "python"
-    python.write_text(f"#!/bin/sh\necho python\nexit {0 if runs else 1}\n", encoding="utf-8")
+    answer = "#!/bin/sh\necho {}\n" if runs else "#!/bin/sh\nexit 1\n"
+    python.write_text(answer, encoding="utf-8")
 
     done = ask_program(environment, "doctor", "--quick", "--no-service")
 
-    assert (done.stdout == "python\n") is runs
+    assert len(done.stdout.splitlines()) > 5
     assert bool(said_of(done, "the Python part of Jarvis did not answer")) is not runs
 
 

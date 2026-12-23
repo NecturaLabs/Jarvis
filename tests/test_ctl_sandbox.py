@@ -162,10 +162,9 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
 
 @pytest.mark.parametrize("words", [[], ["status"], ["unload"], ["logs", "--files"]])
 @pytest.mark.parametrize("where", ["config", "state", "deep", "folder"])
-def test_a_sandbox_that_holds_a_link_is_left_by_python(
+def test_a_sandbox_that_holds_a_link_is_left(
     environment: Path, sandbox: Path, units: Units, words: list[str], where: str
 ) -> None:
-    """Python goes back to live then and says so, which this program must not do in silence."""
     units("inactive", "inactive")
     link = {
         "config": paths.sandbox_config_dir() / "link",
@@ -179,8 +178,12 @@ def test_a_sandbox_that_holds_a_link_is_left_by_python(
 
     done = ask_program(environment, *words)
 
-    assert (done.stderr, done.returncode) == ("", 7)
-    assert (paths.live_state_dir() / "profile").read_text(encoding="utf-8") == "sandbox\n"
+    assert "the sandbox was left, and this runs in live: " in done.stderr
+    assert done.returncode in {0, 1}
+    assert (paths.live_state_dir() / "profile").read_text(encoding="utf-8") == "live\n"
+    noted = (paths.live_state_dir() / "audit.jsonl").read_text(encoding="utf-8")
+    event = json.loads(noted.splitlines()[-1])
+    assert (event["event"], event["to"], event["source"]) == ("profile_switched", "live", "link")
 
 
 @pytest.mark.parametrize("chosen", ["", "live", "other", "SANDBOX", "sandbox now"])

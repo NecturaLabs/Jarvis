@@ -1,7 +1,4 @@
 //! `jarvisctl start`, `stop` and `restart`. The work itself is in `jarvis_services::lifecycle`.
-//!
-//! What they need to know is known before systemd is asked for anything, and from then on nothing is
-//! left to Python.
 
 use std::{
     cell::RefCell,
@@ -14,11 +11,10 @@ use jarvis_services::{
     Strata,
     lifecycle::{Audit, Lifecycle, Talk as _, Waiting},
     mode,
-    server::Server,
 };
 use serde_json::{Map, Value};
 
-use crate::{change::Call, door::Answer, line::Asked, shown::said};
+use crate::{change::Call, door::Answer, line::Asked, server::Server, shown::said};
 
 /// The settings, as far as a command reads them.
 type Values = Map<String, Value>;
@@ -30,34 +26,30 @@ enum Action {
     Restart,
 }
 
-/// Does it. `None` for Python, before anything is said or done.
-pub fn answer(call: Call, asked: &Asked, values: &Values) -> Option<Answer> {
-    if !asked.is_bare() {
-        return None;
-    }
+/// Does it. Without settings, as when they are refused, nothing is waited for.
+pub fn answer(call: Call, asked: &Asked, values: &Values) -> Answer {
     let action = match asked.command {
         "start" => Action::Start,
         "stop" => Action::Stop,
-        "restart" => Action::Restart,
-        _ => return None,
+        _ => Action::Restart,
     };
-    // The one that is waited for on a terminal, which has to be one that this program can ask.
+    // The one that is waited for on a terminal.
     let watches = action == Action::Start && !call.agent && io::stderr().is_terminal();
-    let server = match watches && values["strata"]["mode"] == "local" {
-        true => {
-            let strata = Strata::of(values, mode::current(&call.place));
-            Some(Server::of(values, &strata, &call.place)?)
-        }
-        false => None,
-    };
-    Some(call.goes(move |call| call.apart(|call| done(call, action, server.as_ref()))))
+    let is_local = values
+        .get("strata")
+        .is_some_and(|strata| strata["mode"] == "local");
+    let server = (watches && is_local).then(|| {
+        let strata = Strata::of(values, mode::current(&call.place));
+        Server::of(values, &strata, &call.place)
+    });
+    call.goes(move |call| call.apart(|call| done(call, action, server.as_ref())))
 }
 
 /// Does it and returns the exit code.
 fn done(call: &mut Call, action: Action, server: Option<&Server>) -> u8 {
     let place = call.place.clone();
     let loaded = |_: &Strata| {
-        let state = server.and_then(Server::state).flatten();
+        let state = server.and_then(Server::state);
         state.as_deref() == Some("loaded")
     };
     audited(call, |call, audit| {

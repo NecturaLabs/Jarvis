@@ -17,6 +17,8 @@ pub const BREAKS: [char; 10] = [
 pub fn lines(command: impl Into<Value>, said: &str, errors: &[String], code: u8) -> String {
     let lines = said.split(BREAKS).filter(|line| !strip(line).is_empty());
     let lines: Vec<_> = lines.map(|line| COLOUR.replace_all(line, "")).collect();
+    let errors = errors.iter().flat_map(|error| error.split(BREAKS));
+    let errors: Vec<_> = errors.filter(|line| !strip(line).is_empty()).collect();
     let after = [("output", lines.into()), ("errors", errors.into())];
     let after = after.map(|(name, value)| (name.to_owned(), value));
     written(command.into(), Map::new(), code, Map::from_iter(after))
@@ -29,6 +31,32 @@ pub fn told(command: &str, fields: Map<String, Value>, errors: &[String], code: 
     let lines: Vec<_> = lines.filter(|line| !strip(line).is_empty()).collect();
     let after = (!lines.is_empty()).then(|| ("errors".to_owned(), lines.into()));
     written(command.into(), fields, code, after.into_iter().collect())
+}
+
+/// What gives an agent fields of its own when it is done, and no lines.
+const HAS_FIELDS: [&str; 14] = [
+    "archive",
+    "doctor",
+    "language",
+    "logs",
+    "memory",
+    "migrate-paths",
+    "plugins",
+    "profile",
+    "say",
+    "speed",
+    "status",
+    "tools",
+    "uninstall",
+    "voice",
+];
+
+/// The answer of a command that was not done. `None` for a line that names none.
+pub fn failed(command: Option<&str>, errors: &[String], code: u8) -> String {
+    match command {
+        Some(name) if HAS_FIELDS.contains(&name) => told(name, Map::new(), errors, code),
+        name => lines(name, "", errors, code),
+    }
 }
 
 fn written(

@@ -209,10 +209,14 @@ nothing, says to run `install.sh --programs` and ends with 127, for which system
 once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
 two seconds instead, and Python takes over when it does not. So does one on a PC whose `sha256sum` cannot run.
 
-- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
-  the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `plugins`, `doctor`, `spotify-login`, `setup`, `start`, `stop`, `restart`, `uninstall`, `update`, `migrate-paths` and `webchat` but for `webchat serve`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
-  that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
+- `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers every line itself, also for an
+  agent (as one line of JSON) and in the `sandbox`. The words of the command line are in
+  [`contracts/jarvisctl.json`](../contracts/jarvisctl.json), and a line is read as Python's `argparse` reads one. What it
+  cannot do it says, with an exit code that is not 0; a fault of its own ends with 1.
+  Its process becomes Python's (`python -P -m jarvis_host.cli`) only for what is written in Python still: `run`, `speech`,
+  `say`, `speech-test`, `-p`, and `webchat serve` with `start = "python"` under `[webchat]`.
+  When it was built from other sources than the checkout has, it does only `doctor` and `update`, and leaves these and `webchat serve` to Python. For the rest it
+  names the command that repairs it and ends with 127.
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
@@ -221,18 +225,19 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 
 | File | Holds |
 |---|---|
-| `ctl/src/door.rs` | Which commands it answers, and the way to Python |
+| `ctl/src/door.rs` | The answer to each command, and the few that Python does |
 | `line/src/lib.rs`, `ctl/src/help.rs`, `wrap.rs` | The command line, and its help laid out as `argparse` and `textwrap` do it |
-| `ctl/src/profile.rs` | Whether it runs in live or in the sandbox, and whose folders it uses |
+| `line/src/read.rs`, `values.rs` | A line read as `argparse` reads it, with what is wrong with it, and what each value may be |
+| `ctl/src/server.rs` | The model server, here or on another machine: its state, its name and how fast it answers |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
-| `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most, and never left to Python after that |
+| `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most |
 | `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent`. Python still answers it unless `JARVIS_ASK_RUST=1` is set |
 | `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
-| `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json`; once it asks, nothing is left to Python |
-| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory`; a change once begun is never left to Python |
-| `ctl/src/doctor/mod.rs` | `doctor`: every part on a thread of its own with a limit, and the order they are told in. It answers also when it was built from other sources, if Python cannot |
+| `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json` |
+| `ctl/src/memory.rs` | `memory`: lists, finds, corrects and forgets on the store of `cli-rs/memory` |
+| `ctl/src/doctor/mod.rs` | `doctor`: every part on a thread of its own with a limit, and the order they are told in. It answers also when it was built from other sources |
 | `ctl/src/doctor/sound.rs`, `models.rs`, `server.rs`, `programs.rs`, `around.rs` | The checks and notes, with their words from `contracts/doctor.json` |
 | `ctl/src/doctor/digests.rs` | The digests of the model files, kept in `model-digests.json`: a file is read whole again when its size, inode or times changed |
 | `ctl/src/doctor/children.rs` | Ends what the doctor started, and what that had started, when the doctor ends |
@@ -240,11 +245,11 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/plugins.rs` | `plugins`: what it prints and saves. The work is in `services/src/plugins/` |
 | `ctl/src/agent.rs` | An answer as one line of JSON for an agent |
 | `ctl/src/shown.rs` | The settings commands when they only show: the setting, and the voices and languages there are |
-| `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |
+| `ctl/src/change.rs` | The settings commands with a value. All of it is checked before anything is saved. Only a voice service that runs is restarted, and the model never |
 | `settings/src/voices.rs`, `languages.rs` | The voices and languages there are to choose from, with the user’s own from `[audio]` |
-| `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting. Python makes Jarvis's own folder for the list when it is missing; this only looks |
-| `ctl/src/lifecycle.rs`, `migrate.rs` | `start`, `stop` and `restart`, and `migrate-paths`, on the library `services`. Python gets a start it cannot watch, before systemd is asked for anything |
-| `ctl/src/setup.rs` | `setup` and `uninstall`, on the library `services`: the options, the question and the key at a terminal. Python gets a setup whose values it has other words for, before anything is written |
+| `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting |
+| `ctl/src/lifecycle.rs`, `migrate.rs` | `start`, `stop` and `restart`, and `migrate-paths`, on the library `services` |
+| `ctl/src/setup.rs` | `setup` and `uninstall`, on the library `services`: the options, the question and the key at a terminal |
 | `ctl/src/update.rs` | `update` with all its options, for the timer's job too, on the library `services`. It goes on when the checkout, or the program itself, is replaced meanwhile. The new version checks itself, still in Python (`finish_update`) |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/webchat.rs` | `webchat`: who may enter Jarvis Web, tiers, use, maintenance and the web filters, by the rules in `accounts`; `serve` is Python's |

@@ -55,7 +55,7 @@ Every answer has:
 |---|---|
 | `command` | the command that ran (`status` when none was named; `null` when argparse could not tell) |
 | `ok` | `true` when `exit` is 0 |
-| `exit` | the exit code, also the process's: 0 done, 1 failed (a failed check, a crash), 2 refused (bad arguments, an interactive command, a setting that needs a value) |
+| `exit` | the exit code, also the process's: 0 done, 1 failed (a failed check, a crash), 2 refused (bad arguments, an interactive command, a setting that needs a value), 127 (no JSON then: the program is damaged or of other sources, and the error names the repair) |
 
 and then either the command's own keys or, for a command without them, `output` and `errors`: its
 stdout and stderr lines, colour removed. A crash puts its traceback in `errors`.

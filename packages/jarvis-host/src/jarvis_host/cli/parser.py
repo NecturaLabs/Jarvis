@@ -38,16 +38,14 @@ HELP_WIDTH = 80
 def _app_names(value: str) -> list[str]:
     names = [name.strip() for name in value.split(",")]
     if not all(names):
-        msg = "name at least one app and no empty names (to hear all PC audio use --all-output)"
-        raise argparse.ArgumentTypeError(msg)
+        raise argparse.ArgumentTypeError(_LINE["said"]["app_names"])
     return names
 
 
 def _wake_names(value: str) -> list[str]:
     names = [name.strip().removesuffix(WAKE_SUFFIX) for name in value.split(",")]
     if not all(names):
-        msg = "name at least one wake word model and no empty names"
-        raise argparse.ArgumentTypeError(msg)
+        raise argparse.ArgumentTypeError(_LINE["said"]["wake_names"])
     return names
 
 

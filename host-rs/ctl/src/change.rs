@@ -1,10 +1,8 @@
 //! The settings commands with a value: `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`.
 //!
-//! What is asked for is checked in full before anything is saved, and what is not certain then is
-//! left to Python. Once something was saved, nothing is: it would be done twice.
+//! What is asked for is checked in full before anything is saved.
 
 use std::{
-    env,
     fs::File,
     io::{self, Read as _, Seek as _, Write as _},
     os::fd::{AsFd as _, OwnedFd},
@@ -20,11 +18,12 @@ use jarvis_services::{
     Place, general, holds,
     lifecycle::{Talk, restart_running_voice},
     saving::NotSaved,
+    setup::here,
     text_of, trouble,
 };
 use jarvis_settings::{
     definition::DEFINITION,
-    folders::{Folders, expanded, real},
+    folders::{expanded, real},
     languages::{self, Engine, name_of},
     voices,
     words::{quoted, strip},
@@ -39,10 +38,10 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     agent, control,
-    door::Answer,
+    door::{Answer, Done, Undone},
     forget::marked,
     journal::is_coloured,
-    line::{Asked, LINE, filled},
+    line::{Asked, filled},
     memory::kept_by,
     overview, plugins, private,
     shown::{self, said},
@@ -64,22 +63,37 @@ const HEARD: [&str; 2] = ["audio", "transcribe_languages"];
 
 pub type Values = Map<String, Value>;
 
-/// Does it, or leaves it to Python before anything is said.
-pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
+/// Does it, or says why it cannot be.
+pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Done {
     let Settings { values, notes } = settings;
-    let call = Call::new(asked, agent, notes, place)?;
+    let call = Call::new(asked, agent, notes, place);
     match asked.command {
-        "speed" => speed(call, asked.value("value")?),
-        "voice" => voice(call, asked.value("name")?, &values["audio"]),
+        "speed" => speed(call, asked.value("value").unwrap_or_default()),
+        "voice" => voice(
+            call,
+            asked.value("name").unwrap_or_default(),
+            &values["audio"],
+        ),
         "language" => {
-            let (action, code) = (asked.value("action")?, asked.value("code"));
-            language(call, action == "add", code, &values["audio"])
+            let adds = asked.value("action") == Some("add");
+            language(call, adds, asked.value("code"), &values["audio"])
         }
         "pc-audio" => pc_audio(call, asked),
         "wake" => wake(call, asked),
         "plugins" => plugins::answer(call, asked, values),
-        _ => None,
+        _ => Err(Undone::fault()),
     }
+}
+
+/// The settings as they would be with these changes, or why they would not be right.
+pub fn planned(place: &Place, changes: &[Change<'_>]) -> Done<Values> {
+    place.planned(changes).map_err(|why| match why {
+        NotSaved::Refused(why) => Undone::wrong(&why.0),
+        NotSaved::File(why) => {
+            let why = trouble(&why, &place.settings_file());
+            Undone::failed(&said("not_saved", &[("why", &why)]))
+        }
+    })
 }
 
 /// One command that changes something.
@@ -135,9 +149,9 @@ impl Talk for Call {
 
 impl Call {
     /// `notes` are what is said of the settings.
-    pub fn new(asked: &Asked, agent: bool, notes: &[String], place: &Place) -> Option<Self> {
-        Some(Self {
-            command: LINE.command_name(asked.command)?,
+    pub fn new(asked: &Asked, agent: bool, notes: &[String], place: &Place) -> Self {
+        Self {
+            command: asked.command,
             place: place.clone(),
             agent,
             // People read them before the answer.
@@ -145,7 +159,7 @@ impl Call {
             lines: Vec::new(),
             fields: Map::new(),
             unheard: false,
-        })
+        }
     }
 
     /// The word that a line begins with, in colour on a terminal.
@@ -240,7 +254,7 @@ impl Call {
         let state = Path::new(&self.place.state);
         Log {
             state: state.canonicalize().unwrap_or_else(|_| state.to_owned()),
-            rules: kept_by(values).unwrap_or_default(),
+            rules: kept_by(values),
         }
     }
 
@@ -343,21 +357,14 @@ impl Kept {
     }
 }
 
-fn speed(call: Call, given: &str) -> Option<Answer> {
-    // Python reads more kinds of numbers, and says what is wrong with others.
-    let is_plain = given.bytes().all(|one| one.is_ascii_digit() || one == b'.');
-    let speed: f64 = given.parse().ok().filter(|_| is_plain)?;
-    let limits = &DEFINITION.settings.at("audio.speech_speed")?.limits;
-    if speed < limits.min? || speed > limits.max? {
-        return None;
-    }
-    let usual = DEFINITION
-        .settings
-        .at("audio.speech_speed")?
-        .default
-        .clone()?;
-    call.place.planned(&[(&SPEED, speed.into())]).ok()?;
-    Some(call.goes(move |call| {
+fn speed(call: Call, given: &str) -> Done {
+    // The line takes no other number.
+    let speed: f64 = given.parse().map_err(|_| Undone::fault())?;
+    planned(&call.place, &[(&SPEED, speed.into())])?;
+    let usual = DEFINITION.settings.at("audio.speech_speed");
+    let usual = usual.and_then(|speed| speed.default.clone());
+    let usual = usual.unwrap_or_default();
+    Ok(call.goes(move |call| {
         if let Err(code) = call.save(&[(&SPEED, speed.into())]) {
             return code;
         }
@@ -368,41 +375,32 @@ fn speed(call: Call, given: &str) -> Option<Answer> {
     }))
 }
 
-fn voice(call: Call, name: &str, audio: &Value) -> Option<Answer> {
-    // Python makes other letters small, and reads other digits, in a way of its own.
-    if !name.is_ascii() {
-        return None;
-    }
+fn voice(call: Call, name: &str, audio: &Value) -> Done {
     let Some(chosen) = voices::find(name, audio) else {
         let name = quoted(name);
-        return Some(call.refused(said("voice_unknown", &[("name", &name)])));
+        return Ok(call.refused(said("voice_unknown", &[("name", &name)])));
     };
     let setting = chosen.setting();
-    let planned = call.place.planned(&[(&VOICE, setting.clone().into())]);
-    let planned = shown::voice_fields(&planned.ok()?["audio"])?;
-    Some(call.goes(move |call| {
+    planned(&call.place, &[(&VOICE, setting.clone().into())])?;
+    Ok(call.goes(move |call| {
         let values = match call.save(&[(&VOICE, setting.into())]) {
             Ok(values) => values,
             Err(code) => return code,
         };
         let about = [("name", &*chosen.choice()), ("summary", &chosen.summary())];
         call.line(&said("voice_chosen", &about));
-        call.fields = shown::voice_fields(&values["audio"]).unwrap_or(planned);
+        call.fields = shown::voice_fields(&values["audio"]);
         u8::from(!call.apply("reload_speech", "speech_changed", SPEECH))
     }))
 }
 
-fn language(call: Call, adds: bool, code: Option<&str>, audio: &Value) -> Option<Answer> {
+fn language(call: Call, adds: bool, code: Option<&str>, audio: &Value) -> Done {
     let action = if adds { "add" } else { "remove" };
     let Some(code) = code.filter(|code| !code.is_empty()) else {
-        return Some(call.refused(said("language_which", &[("action", action)])));
+        return Ok(call.refused(said("language_which", &[("action", action)])));
     };
-    // Python makes other letters small in a way of its own.
-    if !code.is_ascii() {
-        return None;
-    }
     let code = languages::heard_code(code);
-    let engine = Engine::of(audio)?;
+    let engine = Engine::of(audio);
     let after = move |audio: &Value, engine: &Engine, code: &str| {
         let heard = shown::heard(audio);
         match adds {
@@ -411,15 +409,15 @@ fn language(call: Call, adds: bool, code: Option<&str>, audio: &Value) -> Option
         }
     };
     let heard = match after(audio, &engine, &code) {
-        Err(why) => return Some(call.refused(why)),
+        Err(why) => return Ok(call.refused(why)),
         Ok(heard) => heard,
     };
     let mut changed = heard != shown::heard(audio);
     if changed {
-        call.place.planned(&[(&HEARD, heard.into())]).ok()?;
+        planned(&call.place, &[(&HEARD, heard.into())])?;
     }
     let mut audio = audio.clone();
-    Some(call.goes(move |call| {
+    Ok(call.goes(move |call| {
         let mut noted = true;
         if changed {
             let mut was = Vec::new();
@@ -483,28 +481,21 @@ pub fn tool_how(call: Call) -> Answer {
     })
 }
 
-/// Switches one of the tools `all` on or off. `values` are the settings.
-pub fn tool(
-    call: Call,
-    name: &str,
-    setting: &str,
-    all: Vec<Tool>,
-    values: &Values,
-) -> Option<Answer> {
+/// Switches one of the tools `all` on or off.
+pub fn tool(call: Call, name: &str, setting: &str, all: Vec<Tool>) -> Done {
     let Some(mut tool) = all.into_iter().find(|tool| tool.name == name) else {
         let name = quoted(name);
-        return Some(call.refused(said("tool_unknown", &[("name", &name)])));
+        return Ok(call.refused(said("tool_unknown", &[("name", &name)])));
     };
-    let name = jarvis_operations::names().find(|one| *one == name)?;
+    let name = jarvis_operations::names().find(|one| *one == name);
+    let name = name.ok_or_else(Undone::fault)?;
     let way = ["boundaries", "classes", name];
     tool.is_on = setting != "off";
     let (is_on, to) = (tool.is_on, tools::class(tool.is_on));
     // Every tool ships switched on, and what is as it ships is no entry.
     let new = move || if is_on { Value::Null } else { to.into() };
-    if call.place.planned(&[(&way, new())]).ok()?.is_empty() || kept_by(values).is_none() {
-        return None;
-    }
-    Some(call.goes(move |call| {
+    planned(&call.place, &[(&way, new())])?;
+    Ok(call.goes(move |call| {
         let mut was = to;
         let saved = call.save_what(|now| {
             was = tools::class(tools::is_on(now, name));
@@ -526,39 +517,25 @@ pub fn tool(
     }))
 }
 
-/// The names in a list with commas. `None` when one is empty, which Python explains.
-fn listed(names: &str) -> Option<Vec<String>> {
-    let names = names.split(',').map(|name| strip(name).to_owned());
-    let names: Vec<_> = names.collect();
-    names.iter().all(|name| !name.is_empty()).then_some(names)
+/// The names in a list with commas.
+fn listed(names: &str) -> Vec<String> {
+    names.split(',').map(str::to_owned).collect()
 }
 
-fn pc_audio(call: Call, asked: &Asked) -> Option<Answer> {
+fn pc_audio(call: Call, asked: &Asked) -> Done {
     let state = asked.value("state").map(|state| state == "on");
     let authority = asked
         .value("--authority")
         .map(|authority| authority == "on");
-    let named = match asked.value("--apps").map(listed) {
-        Some(apps) => Some(apps?),
-        None => asked.has("--all-output").then(Vec::new),
-    };
+    let named = asked.value("--apps").map(listed);
+    let named = named.or_else(|| asked.has("--all-output").then(Vec::new));
     let restarts = named.is_some() || authority.is_some();
     let mut changes: Vec<Change<'static>> = Vec::new();
     changes.extend(state.map(|on| (&["audio", "listen_to_pc"][..], on.into())));
     changes.extend(named.map(|apps| (&["audio", "pc_audio_apps"][..], apps.into())));
-    let planned = call.place.planned(&changes).ok()?;
+    let planned = planned(&call.place, &changes)?;
     let folder = Path::new(&call.place.state).to_owned();
-    // Python knows what to do about a file that is not as Jarvis writes it.
-    overview::audio(&planned["audio"], &folder)?;
-    if state == Some(true) {
-        muted(&folder)?;
-    }
-    kept_by(&planned)?;
-    // Python makes other letters small in a way of its own.
-    if authority.is_some() && !apps(&planned["audio"]).all(str::is_ascii) {
-        return None;
-    }
-    Some(call.goes(move |call| {
+    Ok(call.goes(move |call| {
         let mut values = planned;
         if !changes.is_empty() {
             values = match call.save(&changes) {
@@ -587,9 +564,8 @@ fn pc_audio(call: Call, asked: &Asked) -> Option<Answer> {
             });
             noted = call.audit(&values, &event);
         }
-        if let Some(summary) = overview::audio(audio, &folder) {
-            call.line(&overview::said("pc_audio", &[("summary", &summary)]));
-        }
+        let summary = overview::audio(audio, &folder);
+        call.line(&overview::said("pc_audio", &[("summary", &summary)]));
         let taken = match restarts {
             true => call.restart(),
             false => call.apply("reload_pc_audio", "pc_audio_changed", WAIT),
@@ -638,7 +614,7 @@ fn keep(path: &Path, state: &Value) -> Result<(), String> {
 }
 
 /// Which inputs the user muted, the microphone and the PC. `None` for a file that is not as Jarvis
-/// writes it.
+/// writes it, which is no mute.
 fn muted(folder: &Path) -> Option<[bool; 2]> {
     let Some(text) = private::text(&folder.join("mutes.json"), private::SHORT)? else {
         return Some([false; 2]);
@@ -666,42 +642,28 @@ fn unmute(folder: &Path) -> Result<(), String> {
     }
 }
 
-fn wake(call: Call, asked: &Asked) -> Option<Answer> {
+fn wake(call: Call, asked: &Asked) -> Done {
     let mut changes: Vec<Change<'static>> = Vec::new();
     if let Some(engine) = asked.value("engine") {
         changes.push((&["audio", "wake_engine"], engine.into()));
     }
     if let Some(model) = asked.value("--model") {
-        let home = Folders::of_user()?.home;
-        let model = expanded(Some(model).filter(|model| !model.is_empty())?, &home)?;
-        let model = real(&env::current_dir().ok()?.join(model));
-        changes.push((&["audio", "azure_keyword_model"], model.to_str()?.into()));
+        let whole = expanded(model, call.place.home());
+        let whole = whole.ok_or_else(|| Undone::wrong(&said("no_user", &[("path", model)])))?;
+        let whole = real(&Path::new(&here()).join(whole));
+        let whole = whole.to_string_lossy().into_owned();
+        changes.push((&["audio", "azure_keyword_model"], whole.into()));
     }
     if let Some(words) = asked.value("--words") {
-        let suffix = &LINE.shown.wake_suffix;
-        let words: Option<Vec<_>> = words
-            .split(',')
-            .map(|name| {
-                let name = strip(name);
-                let name = name.strip_suffix(suffix.as_str()).unwrap_or(name);
-                (!name.is_empty()).then(|| name.to_owned())
-            })
-            .collect();
-        changes.push((&["audio", "wake_words"], words?.into()));
+        changes.push((&["audio", "wake_words"], listed(words).into()));
     }
-    // Python says what is wrong with a value.
-    let planned = call.place.planned(&changes).ok()?;
-    let listed = |values: &Values| {
-        let data = values["data_dir"].as_str()?;
-        shown::wake(&values["audio"], Path::new(data))
-    };
-    let before = listed(&planned)?;
-    Some(call.goes(move |call| {
+    planned(&call.place, &changes)?;
+    Ok(call.goes(move |call| {
         let values = match call.save(&changes) {
             Ok(values) => values,
             Err(code) => return code,
         };
-        for line in listed(&values).unwrap_or(before) {
+        for line in shown::wake(&values) {
             call.line(&line);
         }
         let audio = &values["audio"];

@@ -1,8 +1,7 @@
 //! `jarvisctl pause`, `resume` and `hush`: one word to the running voice service. And `unload`: one
 //! request to the model server.
 //!
-//! They act, so the word goes out once at most: from then on nothing is left to Python, which would
-//! say it again.
+//! They act, so the word goes out once at most.
 
 use std::{
     io::{self, ErrorKind, Write as _},
@@ -11,13 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use jarvis_services::{Mode, Place, Strata, holds, server::Server, text_of};
+use jarvis_services::{Place, holds, text_of};
 use serde_json::{Map, Value};
 
 use crate::{
     agent,
     door::Answer,
     line::{LINE, filled},
+    server::Server,
     status::{self, Settings},
 };
 
@@ -40,21 +40,21 @@ pub fn answer(command: &str, agent: bool) -> Answer {
     }))
 }
 
-/// Asks the model server of this computer to free the model, when the answer is asked for. `None`
-/// for Python.
-pub fn unload(agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
+/// Asks the model server of this computer to free the model, when the answer is asked for.
+pub fn unload(agent: bool, settings: &Settings, place: &Place) -> Answer {
     let Settings { values, notes } = settings;
-    if values["strata"]["mode"] != "local" {
-        return None;
-    }
-    let strata = Strata::of(values, Mode::Normal);
-    let server = Server::of(values, &strata, place)?;
+    let is_remote = values["strata"]["mode"] == "remote";
+    let server = Server::usual(values, place);
     let notes = notes.clone();
-    Some(Answer::Goes(Box::new(move || {
-        let freed = server.unload();
-        let text = &LINE.unload[if freed { "done" } else { "failed" }];
+    Answer::Goes(Box::new(move || {
+        let freed = !is_remote && server.unload();
+        let text = &LINE.unload[match freed {
+            true => "done",
+            false if is_remote => "remote",
+            false => "failed",
+        }];
         print("unload", text, &notes, u8::from(!freed), agent)
-    })))
+    }))
 }
 
 /// Says what came of a command. An agent also gets the notes, which people read before it.
@@ -73,22 +73,32 @@ fn print(command: &str, text: &str, notes: &[String], code: u8, agent: bool) -> 
 /// answer in time, or none that can be read, is one that says so. So is no room for one more who
 /// asks: that service runs, and was not told.
 pub fn send(command: &str, wait: Duration) -> Option<Map<String, Value>> {
-    let line = match status::reached() {
-        Ok(service) => asked(service, command, wait),
-        Err(full) if full.kind() == ErrorKind::WouldBlock => Err(full),
-        Err(_) => return None,
-    };
+    match status::reached() {
+        Ok(service) => Some(heard(asked(service, command, wait))),
+        Err(full) if full.kind() == ErrorKind::WouldBlock => Some(heard(Err(full))),
+        Err(_) => None,
+    }
+}
+
+/// What the service says of itself, or `None` when none runs that has room for one more who asks.
+pub fn state() -> Option<Map<String, Value>> {
+    let service = status::service()?;
+    Some(heard(asked(service, "status", WAIT)))
+}
+
+/// An answer, or one that says why there is none.
+fn heard(line: io::Result<Vec<u8>>) -> Map<String, Value> {
     let read = line.map(|line| serde_json::from_slice::<Value>(&line).ok());
     let why = match read {
-        Ok(Some(Value::Object(answer))) => return Some(answer),
-        Ok(Some(_)) => return Some(Map::new()),
+        Ok(Some(Value::Object(answer))) => return answer,
+        Ok(Some(_)) => return Map::new(),
         Ok(None) => "unreadable",
         Err(_) => "no_answer",
     };
-    Some(Map::from_iter([
+    Map::from_iter([
         ("ok".to_owned(), false.into()),
         ("error".to_owned(), said(why).into()),
-    ]))
+    ])
 }
 
 /// The line the service answers.

@@ -197,11 +197,6 @@ impl Setup<'_> {
         }
     }
 
-    /// Whether every setting that is asked for would be right. It only looks.
-    pub fn is_right(&self, asked: &Asked) -> bool {
-        asked.has_run_config || !matches!(self.planned(asked), Err(Stop::Settings(_)))
-    }
-
     fn go(&mut self, asked: &Asked) -> Result<i32, Stop> {
         if asked.has_run_config {
             let old = Strata::of(&self.place.settings()?.values, Mode::Normal);

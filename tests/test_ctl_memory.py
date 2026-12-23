@@ -353,12 +353,8 @@ def test_a_file_that_stays_locked_is_told_as_in_python(
 @pytest.mark.parametrize(
     "words",
     [
-        ["--yes", "forget", "1"],  # what these words are, Python's parser decides
-        ["forget", "1", "--yes", "2"],
-        ["forget", "-1"],
         ["forget", "99999999999999999999"],
         ["frobnicate"],
-        ["search", "--", "-x"],
         ["--unused", "0"],
         ["--unused", "-3"],
         ["--unused", "soon"],
@@ -366,22 +362,21 @@ def test_a_file_that_stays_locked_is_told_as_in_python(
         ["--unused", "soon", "--unused", "3"],
         ["--unused"],
         ["correct", "1", "words", "--topics", "-x"],
-        ["--al"],
     ],
 )
-def test_python_reads_what_is_written_otherwise(
-    environment: Path, state: Path, words: list[str]
-) -> None:
+def test_a_wrong_call_changes_nothing(environment: Path, state: Path, words: list[str]) -> None:
     before = (state / "memory.sqlite").read_bytes()
-    assert _rust(environment, words, "y\n") == ("", "", 7)
+    out, err, code = _rust(environment, words, "y\n")
+    assert (out, bool(err)) == ("", True)
+    assert code == (1 if words[0] == "forget" else 2)
     assert (state / "memory.sqlite").read_bytes() == before
 
 
-def test_settings_python_has_to_speak_of_stop_a_change_before_it_begins(
+def test_settings_that_are_wrong_stop_a_change_before_it_begins(
     environment: Path, state: Path
 ) -> None:
     paths.config_file().write_text("[privacy]\nkeep_days = -4\n", encoding="utf-8")
-    assert _rust(environment, ["forget", "1", "--yes"], "")[2] == 7
+    assert _rust(environment, ["forget", "1", "--yes"], "")[2] == 2
     assert _rust(environment, [], "")[2] == 0
     assert len(_left("", "", 0, state).rows) == 5
 

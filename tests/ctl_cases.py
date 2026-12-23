@@ -4,6 +4,7 @@ They run with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/ja
 """
 
 import contextlib
+import json
 import os
 import re
 import socket
@@ -100,6 +101,33 @@ def same_answer(
             patch.setenv(name, value)
         code = start.main(words)
     assert (got.stdout, got.returncode) == (capsys.readouterr().out, code), words
+    return got
+
+
+def _why(errors: list[str]) -> str:
+    """Return the last line of what was said, from its reason on."""
+    return errors[-1].rpartition(": error: ")[2]
+
+
+def same_refusal(
+    environment: Path, capsys: pytest.CaptureFixture[str], *words: str
+) -> subprocess.CompletedProcess[str]:
+    """Ask both for what neither takes, and return the answer. They give the same reason."""
+    got = ask_program(environment, *words)
+    try:
+        code: object = start.main(words)
+    except SystemExit as ended:
+        code = ended.code
+    out, err = capsys.readouterr()
+    if out.startswith("{"):  # for an agent
+        mine, told = json.loads(got.stdout), json.loads(out)
+        errors = mine.pop("errors"), told.pop("errors")
+        assert mine == told, words
+    else:
+        assert got.stdout == out, words
+        errors = got.stderr.splitlines(), err.splitlines()
+    assert (_why(errors[0]), got.returncode) == (_why(errors[1]), code), words
+    assert code, words
     return got
 
 

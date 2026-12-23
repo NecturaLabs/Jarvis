@@ -8,6 +8,7 @@ pub mod address;
 mod check;
 pub mod definition;
 pub mod folders;
+mod gguf;
 pub mod known;
 pub mod languages;
 mod migrate;

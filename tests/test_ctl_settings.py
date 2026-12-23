@@ -12,6 +12,7 @@ import os
 import random
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import tomllib
@@ -20,7 +21,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pytest
-from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
+from ctl_cases import (
+    NAMED,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    same_answer,
+    state,
+)
 from kept_tools import PROGRAM as TOOLS
 
 from jarvis import config, config_migrate, offers, paths
@@ -356,14 +365,29 @@ def test_what_there_is_to_choose_from_is_listed_as_in_python(
     assert left.files == two.files()
 
 
-def test_a_model_that_only_its_file_tells_of_is_left_to_python(two: Two) -> None:
-    audio = '[audio]\ntranscribe_engine = "gguf"\ntranscribe_model = "/m/own.gguf"\n'
-    keep_file(paths.config_file(), audio)
-    two.keep()
+@pytest.mark.parametrize("kind", ["gigaam", "sensevoice", "other", ""])
+def test_a_model_that_only_its_file_tells_of_is_read(
+    environment: Path, two: Two, tmp_path: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    del two
+    model = tmp_path / "own.gguf"
+    if kind:
+        key = b"general.architecture"
+        model.write_bytes(
+            b"GGUF"
+            + struct.pack("<IQQ", 3, 0, 1)
+            + struct.pack("<Q", len(key))
+            + key
+            + struct.pack("<IQ", 8, len(kind))
+            + kind.encode()
+        )
+    keep_file(
+        paths.config_file(),
+        f'[audio]\ntranscribe_engine = "gguf"\ntranscribe_model = "{model}"\n',
+    )
 
-    for words in (["language"], ["language", "add", "fr"]):
-        assert two.program(*words).code == 7
-    assert paths.config_file().read_text() == audio
+    for words in (["language"], ["language", "--agent"], ["language", "add", "xx"]):
+        same_answer(environment, capsys, *words)
 
 
 @pytest.mark.parametrize(
@@ -445,46 +469,41 @@ def test_only_a_running_service_is_restarted_and_never_the_model(
         ["speed", "9"],
         ["speed", "fast"],
         ["speed", "nan"],
-        ["speed", "1_0"],
         ["speed", "1", "2"],
         ["tools", "weather", "ask"],
         ["pc-audio", "--apps", "a,,b"],
         ["pc-audio", "--apps", "a", "--all-output"],
         ["pc-audio", "--all-output", "--apps=a"],
-        ["pc-audio", "--apps", "\u05e9", "--authority", "on"],
         ["wake", "--words", ""],
         ["wake", "--words", "a b"],
         ["wake", "--words", "a,a"],
-        ["wake", "azure", "--model", ""],
         ["wake", "whisper"],
         ["language", "add", "\u05e2"],
     ],
     ids=ascii,
 )
-def test_what_is_wrong_or_not_certain_is_left_to_python_with_nothing_done(
-    two: Two, words: list[str]
-) -> None:
+def test_what_is_wrong_is_refused_with_nothing_done(two: Two, words: list[str]) -> None:
     keep_file(paths.config_file(), OWN)
     two.keep()
 
     left = two.program(*words)
 
-    assert (left.code, left.asked) == (7, [])
+    assert (left.code, left.asked) == (2, [])
     assert left.files == {CONFIG: (OWN, 0o600)}
 
 
-def test_a_file_that_is_wrong_is_left_to_python(two: Two) -> None:
+def test_a_file_that_is_wrong_is_refused(two: Two) -> None:
     keep_file(paths.config_file(), "[audio]\nspeech_speed = 9\n")
     two.keep()
 
     for words in CHANGES:
-        assert two.program(*words).code == 7, words
+        assert two.program(*words).code == 2, words
 
 
 @pytest.mark.parametrize(
     "words", [["pc-audio", "on"], ["pc-audio", "--authority", "on"]], ids=" ".join
 )
-def test_a_private_file_that_is_not_as_written_is_left_to_python(
+def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(
     two: Two, words: list[str]
 ) -> None:
     name = "mutes.json" if words[-2] == "pc-audio" else "pc-audio-authority.json"
@@ -493,8 +512,8 @@ def test_a_private_file_that_is_not_as_written_is_left_to_python(
 
     left = two.program(*words)
 
-    assert left.code == 7
-    assert left.files == {f"state/{name}": ({"version": 2}, 0o600)}
+    assert left.code == 0
+    assert CONFIG in left.files or "--authority" in words
 
 
 def test_a_file_that_somebody_holds_is_not_changed(

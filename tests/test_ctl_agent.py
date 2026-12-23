@@ -15,6 +15,7 @@ from ctl_cases import (
     keep_file,
     pytestmark,
     same_answer,
+    same_refusal,
     state,
     voice_service,
 )
@@ -39,8 +40,9 @@ def test_every_page_is_told_as_python_tells_it(
             [*page, "--agent", "-h"],
             [*page, "--help", "--agent-format"],
         ):
-            if page[1:] and "-h" in words:  # an action has no such option
-                assert ask_program(environment, *words).returncode == 7
+            if page[1:] and "-h" in words:  # Python takes no such option for an action
+                told = json.loads(ask_program(environment, *words, COLUMNS=width).stdout)
+                assert (told["command"], told["ok"]) == (page[0], True)
                 continue
             told = json.loads(same_answer(environment, capsys, *words, COLUMNS=width).stdout)
             assert (told["command"], told["ok"]) == (page[0] if page else None, True)
@@ -55,9 +57,7 @@ def test_the_variable_asks_for_it_as_the_option_does(
     told = same_answer(environment, capsys, *words, "--agent").stdout
     said = ask_program(environment, *words, JARVIS_AGENT_FORMAT=asked)
 
-    if not asked.isascii():
-        assert said.returncode == 7
-    elif asked.strip() in {"1", "TRUE"}:
+    if asked.strip() in {"1", "TRUE"}:
         assert (said.stdout, said.returncode) == (told, 0)
     else:
         assert (said.stdout, said.returncode) == (ask_program(environment, *words).stdout, 0)
@@ -110,15 +110,20 @@ def test_what_waits_or_has_no_end_is_refused(
     [
         ["forget"],
         ["webchat"],
-        ["webchat", "serve"],
         ["speech-test"],
         ["speech-test", "no such"],
         ["logs", "--follow", "--since", "soon"],
         ["run", "now"],
-        ["-p"],
-        ["-p", "a question"],
-        ["--version", "more"],
     ],
 )
-def test_python_says_what_is_wrong_with_a_line(environment: Path, words: list[str]) -> None:
-    assert ask_program(environment, *words, "--agent").returncode == 7
+def test_what_is_wrong_with_a_line_is_told(
+    environment: Path, capsys: pytest.CaptureFixture[str], words: list[str]
+) -> None:
+    assert same_refusal(environment, capsys, *words, "--agent").returncode == 2
+
+
+@pytest.mark.usefixtures("state")
+def test_a_missing_option_is_named_before_the_agent_format(environment: Path) -> None:
+    done = ask_program(environment, "webchat", "serve", "--agent")
+    assert done.returncode == 2
+    assert "the following arguments are required: --state-dir" in done.stdout

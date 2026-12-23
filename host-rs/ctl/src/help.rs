@@ -40,8 +40,30 @@ pub fn columns() -> usize {
     })
 }
 
+/// The page of `jarvisctl`, of a command, or of one of its actions.
+pub fn page(of: &[&str], columns: usize) -> String {
+    match of {
+        [name] => LINE
+            .command(name)
+            .map(|command| of_command(name, command, columns)),
+        [name, action] => LINE
+            .command(name)
+            .and_then(|command| command.action(action))
+            .map(|of| of_action(&format!("{name} {action}"), of, columns)),
+        _ => None,
+    }
+    .unwrap_or_else(|| all(columns))
+}
+
+/// The first part of that page: how the line is written.
+pub fn usage(of: &[&str], columns: usize) -> String {
+    let page = page(of, columns);
+    let usage = page.split_once("\n\n").map_or(&*page, |(usage, _)| usage);
+    format!("{usage}\n")
+}
+
 /// The page of `jarvisctl` itself, with every command.
-pub fn all(columns: usize) -> String {
+fn all(columns: usize) -> String {
     let page = Page::new("jarvisctl", columns.min(WIDEST), 30);
     let options: Vec<_> = LINE.arguments.iter().chain([&LINE.agent]).collect();
     page.laid_out(
@@ -53,7 +75,7 @@ pub fn all(columns: usize) -> String {
 }
 
 /// The page of a command.
-pub fn of_command(name: &str, command: &Command, columns: usize) -> String {
+fn of_command(name: &str, command: &Command, columns: usize) -> String {
     let page = Page::new(&format!("jarvisctl {name}"), columns.min(WIDEST), 30);
     let arguments: Vec<_> = iter::once(&LINE.agent).chain(&command.arguments).collect();
     let mut says = String::new();
@@ -73,7 +95,7 @@ pub fn of_command(name: &str, command: &Command, columns: usize) -> String {
 }
 
 /// The page of an action of a command that has some.
-pub fn of_action(name: &str, action: &Command, columns: usize) -> String {
+fn of_action(name: &str, action: &Command, columns: usize) -> String {
     let page = Page::new(&format!("jarvisctl {name}"), columns.saturating_sub(2), 24);
     let arguments: Vec<_> = action.arguments.iter().collect();
     page.laid_out(

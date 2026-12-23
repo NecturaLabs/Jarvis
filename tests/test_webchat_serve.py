@@ -908,7 +908,7 @@ def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
 
 
 @needs_ctl
-def test_python_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
+def test_jarvisctl_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
     _starts_with("rust", WEB)
     short = _by_jarvisctl("--port=8765")
     done = subprocess.run(short, capture_output=True, text=True, check=False, timeout=60)

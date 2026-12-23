@@ -344,7 +344,13 @@ def _made_up(chance: random.Random) -> tuple[Case, list[str]]:
     return case, words
 
 
+def _any_reader(left: Left) -> Left:
+    """What is wrong with a line of TOML, each reader says in words of its own."""
+    return left._replace(out=re.sub(r"(config\.toml: ).*?( \(at line )", r"\1…\2", left.out))
+
+
 def test_homes_nobody_thought_of(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+    both.settle = _any_reader
     for at in range(COUNT):
         chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up homes
         case, words = _made_up(chance)
@@ -516,12 +522,13 @@ def test_ctrl_c_ends_the_wait_and_not_the_load(both: Both) -> None:
         ]
 
 
-def test_a_server_the_program_cannot_ask_is_pythons_before_the_start(both: Both) -> None:
-    with _on_a_terminal(both, 0, "https://127.0.0.1:1/v1") as (_, started, _screen):
+def test_a_server_that_does_not_answer_does_not_end_the_start(both: Both) -> None:
+    with _on_a_terminal(both, 0, "https://127.0.0.1:1/v1") as (_, started, screen):
+        assert "Starting the engine" in os.read(screen, 1 << 16).decode()
+        os.write(screen, b"\x03")
         out, _ = started.communicate(timeout=20)
-        assert started.returncode == 7
-        assert out.rstrip().endswith("-P -m jarvis_host.cli start")
-        assert not (both.home / "stand-in/calls").exists()
+        assert started.returncode == 0
+        assert out.splitlines()[-1] == "jarvis: active, model server: active"
 
 
 def _older(both: Both, chance: random.Random) -> None:

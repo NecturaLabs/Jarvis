@@ -1,4 +1,4 @@
-//! The program behind `jarvisctl`. It answers what it can and leaves the rest to Python (`door`).
+//! The program behind `jarvisctl`. It answers each line (`door`).
 //! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
 
 mod agent;
@@ -20,7 +20,7 @@ mod pace;
 mod performance;
 mod plugins;
 mod private;
-mod profile;
+mod server;
 mod setup;
 mod shown;
 mod spotify;

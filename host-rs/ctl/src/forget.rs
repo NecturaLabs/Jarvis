@@ -1,7 +1,6 @@
 //! `jarvisctl forget --everything`: deletes what Jarvis kept about its user.
 //!
-//! What goes is in `contracts/kept.json`, which Python reads too. Until the question is asked, a
-//! case this program is not sure of is left to Python. From then on nothing is.
+//! What goes is in `contracts/kept.json`, which Python reads too.
 
 use std::{
     collections::HashMap,
@@ -14,7 +13,12 @@ use std::{
     sync::LazyLock,
 };
 
-use jarvis_services::{Place, systemd::Systemd, trouble};
+use jarvis_services::{
+    Place, profiles,
+    systemd::Systemd,
+    trouble,
+    units::{JARVIS, STRATA},
+};
 use jarvis_settings::words::strip;
 use rustix::{
     fs::{
@@ -25,12 +29,7 @@ use rustix::{
 };
 use serde::Deserialize;
 
-use crate::{
-    door::Answer,
-    journal::{self, is_coloured},
-    line::filled,
-    profile,
-};
+use crate::{door::Answer, journal::is_coloured, line::filled};
 
 /// `contracts/kept.json`.
 #[derive(Deserialize)]
@@ -68,34 +67,43 @@ fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&KEPT.said[name], about)
 }
 
-/// Asks and then deletes, or says why not now. `None` for Python.
-pub fn answer(place: &Place) -> Option<Answer> {
+/// Asks and then deletes, or says why not now.
+pub fn answer(place: &Place) -> Answer {
+    match wait(place) {
+        Err(why) => Answer::Goes(Box::new(move || {
+            eprintln!("{why}");
+            ExitCode::from(2)
+        })),
+        Ok(voice) => {
+            let place = place.clone();
+            Answer::Goes(Box::new(move || {
+                // No voice service starts until this is over.
+                let _voice = voice;
+                asked(&place).unwrap_or(ExitCode::FAILURE)
+            }))
+        }
+    }
+}
+
+/// Holds the voice service off. Says why nothing can be deleted now.
+fn wait(place: &Place) -> Result<File, String> {
     let state = Path::new(&place.state);
-    let voice = lock(&state.join("voice-service.lock")).ok()?;
+    let free = |name: &str| {
+        let path = state.join(name);
+        lock(&path).map_err(|error| said("cannot_check", &[("why", &told(error, &path))]))
+    };
+    let voice = free("voice-service.lock")?;
     let systemd = Systemd { place };
-    // Python knows what to do when systemd does not answer.
-    let runs = |unit| match &*systemd.state(unit) {
-        "unknown" => None,
-        state => Some(matches!(state, "active" | "activating" | "reloading")),
-    };
-    let why = if voice.is_none() || runs(journal::JARVIS)? {
-        "voice_runs"
-    } else if runs(journal::STRATA)? {
-        "model_runs"
-    } else if lock(&state.join(ANSWERING)).ok()?.is_none() {
-        "answering"
-    } else {
-        let place = place.clone();
-        return Some(Answer::Goes(Box::new(move || {
-            // No voice service starts until this is over.
-            let _voice = voice;
-            asked(&place).unwrap_or(ExitCode::FAILURE)
-        })));
-    };
-    Some(Answer::Goes(Box::new(move || {
-        eprintln!("{}", said(why, &[]));
-        ExitCode::from(2)
-    })))
+    let runs = |unit| matches!(&*systemd.state(unit), "active" | "activating" | "reloading");
+    let voice = voice.filter(|_| !runs(JARVIS));
+    let voice = voice.ok_or_else(|| said("voice_runs", &[]))?;
+    if runs(STRATA) {
+        return Err(said("model_runs", &[]));
+    }
+    match free(ANSWERING)? {
+        Some(_) => Ok(voice),
+        None => Err(said("answering", &[])),
+    }
 }
 
 /// Takes a lock. `None` when another program holds it.
@@ -203,7 +211,7 @@ pub fn marked(word: &str, colour: &str, coloured: bool) -> String {
 /// What there is of each kind that the profile deletes: the state folder that holds it, and its
 /// places there with the copies set aside.
 fn present(place: &Place) -> Vec<(&'static str, PathBuf, Vec<PathBuf>)> {
-    let profile = profile::name(place);
+    let profile = profiles::name(place);
     let goes = KEPT.goes.iter();
     let goes = goes.filter(|kind| kind.r#in.as_deref().is_none_or(|only| only == profile));
     let kinds = goes.map(|kind| {

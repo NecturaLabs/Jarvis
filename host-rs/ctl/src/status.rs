@@ -2,71 +2,46 @@
 //! the model when it does not run.
 
 use std::{
-    fs,
-    io::{self, ErrorKind, Read as _, Write as _},
+    io::{self, ErrorKind, Read as _},
     os::unix::net::UnixStream,
     thread,
     time::{Duration, Instant},
 };
 
 use jarvis_program::pyjson;
-use jarvis_services::{Mode, Place, Strata, server::Server};
-use jarvis_settings::{folders::Folders, parse};
+use jarvis_services::{
+    Mode, Place, Role, Strata, holds, profiles,
+    systemd::Systemd,
+    text_of,
+    units::{JARVIS, STRATA},
+};
 use jarvis_system::service;
 use serde_json::{Map, Value};
 
 use crate::{
+    control,
+    door::{Done, Undone},
     line::{Asked, LINE},
-    performance, profile,
+    performance,
+    server::{self, Server},
 };
 
-/// How long the whole answer may take here. It takes milliseconds. Python then asks once more, and
-/// says what is wrong after its own wait, so this one is short.
-const ANSWER: Duration = Duration::from_millis(500);
+type Values = Map<String, Value>;
+
 /// More than any answer.
 const LONGEST: usize = 1 << 20;
 
-/// The answer and the exit code, or `None` for Python.
-pub fn answer(
-    asked: &Asked,
-    agent: bool,
-    Settings { values, notes }: &Settings,
-    place: &Place,
-) -> Option<(String, u8)> {
-    if values["strata"]["mode"] != "local" {
-        return None;
-    }
-    let strata = Strata::of(values, Mode::Normal);
-    let server = || Server::of(values, &strata, place);
-    let (mut shown, runs) = match ask()? {
-        Some(mut reply) => {
-            if reply.shift_remove("ok")? != true {
-                return None;
-            }
-            (reply, true)
-        }
-        None => {
-            let mut shown = Map::new();
-            shown.insert("state".into(), "unavailable".into());
-            shown.insert("paused".into(), false.into());
-            let server = server()?;
-            let model = server.state()?.unwrap_or_else(|| server.gone().into());
-            shown.insert("model".into(), model.into());
-            (shown, false)
-        }
+/// The answer and the exit code.
+pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> (String, u8) {
+    let is_local = settings.values["strata"]["mode"] == "local";
+    let (mut shown, said, code) = match is_local {
+        true => local(&settings.values, place),
+        false => split(&settings.values, place),
     };
-    shown.insert("running".into(), runs.into());
-    // A service in the other profile is being moved.
-    let chosen = profile::name(place);
-    let profile = shown.get("profile").and_then(Value::as_str);
-    let profile = profile.unwrap_or(chosen).to_owned();
-    shown.insert("profile".into(), profile.clone().into());
-    if profile != chosen {
-        shown.insert("switching_to".into(), chosen.into());
-    }
     let mut lines = String::new();
-    if asked.has("--performance") {
-        let measured = performance::snapshot(&server()?.measured().filter(performance::is_plain)?);
+    if is_local && asked.has("--performance") {
+        let measured = Server::usual(&settings.values, place).measured();
+        let measured = performance::snapshot(&measured);
         lines = performance::lines(&measured);
         shown.insert("performance".into(), measured.into());
     }
@@ -76,28 +51,123 @@ pub fn answer(
         whole.insert("ok".into(), true.into());
         whole.insert("exit".into(), 0.into());
         whole.extend(shown);
-        if !notes.is_empty() {
-            whole.insert("errors".into(), notes.as_slice().into());
+        if !settings.notes.is_empty() {
+            whole.insert("errors".into(), settings.notes.as_slice().into());
         }
-        return Some((pyjson::dumps_letters(&Value::Object(whole)) + "\n", 0));
+        return (pyjson::dumps_letters(&Value::Object(whole)) + "\n", 0);
     }
     if asked.has("--json") {
-        return Some((pyjson::dumps(&Value::Object(shown)) + "\n", 0));
+        return (pyjson::dumps(&Value::Object(shown)) + "\n", 0);
     }
-    if shown.contains_key("error") {
-        return None;
-    }
-    let state = shown.get("state")?.as_str()?;
-    let model = shown.get("model")?.as_str()?;
-    let gone = LINE.no_model.get(model);
-    let model = gone.map_or(model, String::as_str);
-    let said = match (runs, state) {
-        (true, "model loading") => state.to_owned(),
-        (true, _) => format!("{state}, model: {model}"),
-        (false, _) => format!("not running, model: {model}"),
+    (format!("{lines}{said}\n"), code)
+}
+
+/// What a Jarvis says of itself whose model server is on another computer, or that is one for others.
+/// Also the line and the exit code for people.
+pub fn split(values: &Values, place: &Place) -> (Values, String, u8) {
+    let strata = Strata::of(values, Mode::Normal);
+    let is_remote = strata.mode == Role::Remote;
+    let reply = is_remote.then(control::state).flatten();
+    let reply = reply.filter(|reply| !reply.is_empty());
+    let state = reply.as_ref().and_then(|reply| reply.get("state"));
+    let state = state.map_or_else(|| "unavailable".into(), text_of);
+    let paused = reply.as_ref().and_then(|reply| reply.get("paused"));
+    let paused = paused.is_some_and(holds);
+    let knows = reply.filter(|reply| {
+        let is_well = reply.get("ok").is_some_and(holds);
+        is_well && reply.contains_key("model_reachable")
+    });
+    let mut shown = match knows {
+        Some(mut reply) => {
+            reply.shift_remove("ok");
+            reply
+        }
+        None => {
+            let looked = Server::of(values, &strata, place).look();
+            let mut shown = looked.fields();
+            shown.insert("state".into(), state.into());
+            shown.insert("paused".into(), paused.into());
+            shown
+        }
     };
-    let code = u8::from(!runs && gone.is_some());
-    Some((format!("{lines}jarvis: {said}, profile: {profile}\n"), code))
+    let unit = if is_remote { JARVIS } else { STRATA };
+    let runs = matches!(&*Systemd { place }.state(unit), "active" | "activating");
+    shown.insert("running".into(), runs.into());
+    profiled(&mut shown, place);
+    let label = &LINE.server[if is_remote { "remote" } else { "backend" }];
+    let mut said = server::shown(label, &shown);
+    if is_remote {
+        let state = shown.get("state").filter(|_| runs);
+        let state = state.map_or_else(|| "not running".into(), text_of);
+        said = format!("jarvis: {state}, {said}");
+    }
+    let is_there = shown.get("model_reachable").is_some_and(holds);
+    (shown, said, u8::from(!is_there))
+}
+
+/// The same of a Jarvis with a model server of its own.
+fn local(values: &Values, place: &Place) -> (Values, String, u8) {
+    let mut reply = control::state();
+    let is_well = |reply: &mut Values| reply.shift_remove("ok").is_some_and(|ok| holds(&ok));
+    let runs = reply.is_some();
+    let mut shown = match reply.take_if(is_well) {
+        Some(shown) => shown,
+        None => {
+            let server = Server::usual(values, place);
+            let model = server.state().unwrap_or_else(|| server.gone().into());
+            let mut shown = Map::new();
+            shown.insert("state".into(), "unavailable".into());
+            shown.insert("paused".into(), false.into());
+            shown.insert("model".into(), model.into());
+            if let Some(reply) = reply {
+                let why = reply.get("error").map(text_of);
+                let why = why.unwrap_or_else(|| "no answer".into());
+                shown.insert("error".into(), why.into());
+            }
+            shown
+        }
+    };
+    shown.insert("running".into(), runs.into());
+    let profile = profiled(&mut shown, place);
+    let field = |name: &str| shown.get(name).map_or_else(|| "None".into(), text_of);
+    let model = field("model");
+    let gone = LINE.no_model.get(&model);
+    let (said, code) = match (shown.get("error"), runs) {
+        (Some(why), _) => {
+            let why = text_of(why);
+            (
+                format!("running but not answering ({why}), model: {model}"),
+                1,
+            )
+        }
+        (None, true) => {
+            let state = field("state");
+            let model = gone.unwrap_or(&model);
+            match &*state {
+                "model loading" => (state, 0),
+                _ => (format!("{state}, model: {model}"), 0),
+            }
+        }
+        (None, false) => (
+            format!("not running, model: {}", gone.unwrap_or(&model)),
+            u8::from(gone.is_some()),
+        ),
+    };
+    let said = format!("jarvis: {said}, profile: {profile}");
+    (shown, said, code)
+}
+
+/// Adds the profile of the service, or the one the user chose, and which one it is moving to.
+fn profiled(shown: &mut Values, place: &Place) -> String {
+    // A service in the other profile is being moved.
+    let chosen = profiles::name(place);
+    let profile = shown.get("profile").and_then(Value::as_str);
+    let profile = profile.unwrap_or(chosen).to_owned();
+    shown.insert("profile".into(), profile.clone().into());
+    if profile != chosen {
+        shown.insert("switching_to".into(), chosen.into());
+    }
+    profile
 }
 
 /// The settings, and what every command says of them.
@@ -116,31 +186,19 @@ impl Settings {
     }
 }
 
-/// The settings. `None` when they are wrong: Python says what is.
-pub fn settings(place: &Place) -> Option<Settings> {
-    let folders = Folders::of_user()?;
-    let text = match fs::read_to_string(place.settings_file()) {
-        Err(missing) if missing.kind() == ErrorKind::NotFound => String::new(),
-        read => read.ok()?,
-    };
-    let read = parse(&text, &folders).ok()?;
+/// The settings, as they are read by every command that needs them.
+pub fn settings(place: &Place) -> Done<Settings> {
+    read_settings(place).map_err(|why| Undone::wrong(&why))
+}
+
+/// The settings, or why they are refused.
+pub fn read_settings(place: &Place) -> Result<Settings, String> {
+    let read = place.settings().map_err(|why| why.0)?;
     let notes = read.migration.retired.iter();
-    Some(Settings {
+    Ok(Settings {
         values: read.values,
         notes: notes.map(|note| format!("config: {note}")).collect(),
     })
-}
-
-/// Asks the service for its status. `Some(None)` when none runs, `None` when Python has to ask.
-fn ask() -> Option<Option<Map<String, Value>>> {
-    let Some(mut service) = service() else {
-        return Some(None);
-    };
-    let end = Instant::now() + ANSWER;
-    service.set_write_timeout(Some(ANSWER)).ok()?;
-    service.write_all(b"{\"command\": \"status\"}\n").ok()?;
-    let line = first_line(&mut service, end).ok()?;
-    serde_json::from_slice(&line).ok().map(Some)
 }
 
 /// What `asked` gives, asked again until it gives something or `most` is over.

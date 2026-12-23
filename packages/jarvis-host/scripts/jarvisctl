@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts `jarvisctl`: the Rust program of this checkout, which leaves to Python what it does not do.
+# Starts `jarvisctl`: the Rust program of this checkout, which starts Python for the voice.
 # Without one that runs, Python does all of it. One that is damaged is not started, and nothing in
 # its place: what to run is said, and the exit code is 127.
 #

@@ -517,8 +517,8 @@ def test_the_old_program_finishes_what_it_began(
     calls = tmp_path / "calls"
     assert "-m jarvis_host.cli" not in calls.read_text(encoding="utf-8")
     assert killed.found()["environment"] == "new\n"
-    killed.runs("update")  # from then on it is the new version's to answer
-    assert "-m jarvis_host.cli" in calls.read_text(encoding="utf-8")
+    assert killed.runs("update")["code"] == 0
+    assert "-m jarvis_host.cli" not in calls.read_text(encoding="utf-8")
 
 
 def test_the_plugins_come_first_and_never_stop_an_update(
