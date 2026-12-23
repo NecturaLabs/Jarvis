@@ -97,6 +97,8 @@ class _Strata(ThreadingHTTPServer):
         self.asked: list[bytes] = []
         self.missing = 0
         self.judges: Callable[[str], dict[str, Any]] | None = None
+        # The answer to each question of what the user's words allow. None: it is one of `answers`.
+        self.scope: dict[str, Any] | None = None
         # What the user adds while a question waits for its answer, by the question's number.
         self.adds: dict[int, str] = {}
         self.steering = Steering()
@@ -122,8 +124,8 @@ class _Strata(ThreadingHTTPServer):
         return StrataModel(cfg, "a-key", logit_bias=BIAS)
 
 
-def _is_judged(asked: dict[str, Any]) -> bool:
-    return [tool["function"]["name"] for tool in asked.get("tools", ())] == ["verdict"]
+def _asks_for(asked: dict[str, Any], name: str) -> bool:
+    return [tool["function"]["name"] for tool in asked.get("tools", ())] == [name]
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -134,10 +136,13 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         strata = cast("_Strata", self.server)
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        if strata.judges is not None and _is_judged(json.loads(body)):
+        if strata.judges is not None and _asks_for(json.loads(body), "verdict"):
             # How many calls are asked about at once is chance, so this counts nowhere.
             nothing = {"prompt_tokens": 0, "completion_tokens": 0}
             answer = {**strata.judges(body.decode()), "usage": nothing}
+        elif strata.scope is not None and _asks_for(json.loads(body), "workspace_intent"):
+            strata.asked.append(body)
+            answer = strata.scope
         else:
             strata.asked.append(body)
             strata.comes(len(strata.asked))
@@ -511,6 +516,7 @@ def _answered(  # ruff: ignore[too-many-positional-parameters] - all that one si
     loose, is_rust = given.pop("loose", False), reply is turn_program.reply
     with _Strata() as strata, logfiles.request_labels(**LABELS):
         strata.answers, strata.judges = list(answers), given.pop("judges", None)
+        strata.scope = given.pop("scope", None)
         strata.adds, stops = given.pop("adds", {}), given.pop("stops", None)
         strata.stops_at = stops if isinstance(stops, int) else None
         by, says = given.pop("by", "stop"), given.pop("says", None)

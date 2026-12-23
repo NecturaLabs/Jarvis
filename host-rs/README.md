@@ -94,7 +94,6 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-spotify/src/api.rs`, `net.rs` | Requests to Spotify: what is sent again and what never is, limits, the library |
 | `tools-spotify/src/consent.rs` | The page at Spotify that asks the user, with `state` and PKCE, for every sign-in |
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
-| `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
 | `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
@@ -219,7 +218,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
-  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `pc-audio` and `wake` with a value and without, `tools NAME on|off|default` for a tool that is always there, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `doctor` and `spotify-login`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
+  journal and the log files, `status` with a model server on this computer, and there also `jarvisctl` without a command, `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake` with a value and without, `pause`, `resume` and `hush`, `archive`, `forget`, `memory`, `unload`, `doctor` and `spotify-login`, in the profile `live` and in the `sandbox`. For every other line, for a log line, setting or answer
   that Python may read otherwise, and when it was built from other sources than the checkout has, its process becomes Python's (`python -P -m jarvis_host.cli`).
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
@@ -247,6 +246,7 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/shown.rs` | The settings commands when they only show: the setting, and the voices and languages there are |
 | `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |
 | `settings/src/voices.rs`, `languages.rs` | The voices and languages there are to choose from, with the user’s own from `[audio]` |
+| `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting. Python makes Jarvis's own folder for the list when it is missing; this only looks |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
 | `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
@@ -316,9 +316,10 @@ answers.
 | `operations/src/contract.rs` | The files, who has a tool, and the order |
 | `operations/src/reading.rs`, `given.rs` | A definition with its places filled in, and what fills them |
 | `operations/src/operation.rs`, `check.rs` | One tool as the model gets it, and the check of a call's arguments |
+| `operations/src/pc.rs` | What there is on the PC: `There::of_pc`, `boundary` for where files are open, and Jarvis's own files. For `jarvisctl tools`, and for whoever runs the tools here |
 | `operations/src/groups.rs` | The groups that `use_tools` opens |
 | `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
-| `operations/examples/told.rs` | Says what the library makes of a case, for a comparison with Python |
+| `operations/examples/told.rs`, `looked.rs` | Say what the library makes of a case, and compare what it finds on a PC, for a comparison with Python |
 
 ## `engine`: `jarvis-engine`
 

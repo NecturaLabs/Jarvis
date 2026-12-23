@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from webchat_engine import REFUSED, ListModel, called, engine_sandbox, said
+from webchat_engine import REFUSED, ListModel, called, engine_sandbox, judged, said
 
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
@@ -70,7 +70,9 @@ def _served(model: ListModel) -> Generator[str]:
                 model.missing.append(asked["messages"][-1])
                 model.answers.append(said("There is no more."))
             answer = dict(
-                model.chat(
+                judged(model.chat, asked)
+                if wanted == "verdict"
+                else model.chat(
                     asked["messages"],
                     asked.get("tools", []),
                     require_tool=wanted,
