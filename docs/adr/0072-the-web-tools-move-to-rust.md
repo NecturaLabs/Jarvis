@@ -83,6 +83,18 @@ reach the program's address check. That sandbox holds the program read-only and 
   The Python worker's pause between two calls to the Reddit archive held for one request only, too.
 - The engine's own sandbox has neither the program nor a network.
 
+## Amendment (2026-12-23): the guides the model reads
+
+`jarvis-tools` can also read the guides of `read_skill` and `os_skill` and write their list for the prompt
+(`[tools] guides`, off by default).
+
+- All of it is one group, since the list and the texts must be of one reading. Python keeps what was read, so a
+  program that starts again changes neither.
+- The rules of [ADR 0024](0024-owner-skills.md) and [ADR 0027](0027-skill-plugins.md) stay as they are. A plugin's
+  code is not read there either.
+- The terminal client keeps its own guides. They are built into it and chosen by name, with no folder, owner or
+  plugin, so there is nothing for the two to share but the security guide's text.
+
 ## Related
 
 - [ADR 0075](0075-spotify-moves-to-rust.md) and [ADR 0076](0076-videos-move-to-rust.md): the next groups, Spotify and
