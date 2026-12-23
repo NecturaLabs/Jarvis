@@ -1244,6 +1244,39 @@ def test_settings_no_longer_read_are_named_and_the_program_goes_on(
 
 
 @pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"], ["speed"], ["wake", "--agent"], ["logs"]])
+@pytest.mark.parametrize("fault", ["no_such_key = 1\n", "[strata]\nmode = 5\n", "[chat\n"])
+def test_settings_no_longer_read_beside_wrong_ones_are_named_by_python_alone(
+    environment: Path, units: Units, words: list[str], fault: str
+) -> None:
+    """Python names them when it reads the file, so a word of this program would be the second."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    (paths.config_dir() / "config.toml").write_text(OLD_SETTINGS + fault, encoding="utf-8")
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("words", [[], ["status"]])
+def test_settings_no_longer_read_are_named_once_when_python_has_to_answer(
+    environment: Path, units: Units, words: list[str]
+) -> None:
+    """The settings are right here, and what comes after them is for Python."""
+    units("inactive", "inactive")
+    paths.config_dir().mkdir(parents=True, exist_ok=True)
+    settings = OLD_SETTINGS + '[strata]\nmode = "remote"\n[audio]\n'
+    settings = settings.replace("[model]\n", '[model]\nbase_url = "https://x.example/v1"\n')
+    (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
+
+    done = _ask(environment, *words)
+
+    assert (done.returncode, done.stderr) == (7, "")
+
+
+@pytest.mark.usefixtures("state")
 def test_settings_no_longer_read_are_named_before_the_journal(
     environment: Path, stub_program: Callable[..., Path]
 ) -> None:
