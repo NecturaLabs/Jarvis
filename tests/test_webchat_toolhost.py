@@ -583,12 +583,12 @@ def test_a_file_of_the_chat_gives_an_address_until_a_page_was_read(
 def test_the_server_is_told_whether_a_password_was_typed(
     serve: Callable[..., Host], monkeypatch: pytest.MonkeyPatch, *, password: bool
 ) -> None:
-    def types(_host: object, name: str, args: dict[str, Any]) -> dict[str, object]:
+    def types(_host: object, name: str, args: dict[str, Any], _read: str) -> toolhost.Refused:
         if name == "browser_act":
             typed(args["text"], password=password)
-        return {"ok": True, "text": "Welcome.", "origin": "web"}
+        return toolhost.Refused(None, Result("Welcome.", Origin.WEB))
 
-    monkeypatch.setattr(toolhost.ToolHost, "call", types)
+    monkeypatch.setattr(toolhost.ToolHost, "decide", types)
     host = serve()
     host.next("ready")
     words = f"herons {password}"
