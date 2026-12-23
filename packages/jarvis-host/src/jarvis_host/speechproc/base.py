@@ -95,8 +95,13 @@ class Engine(Protocol):
         """Return the words of a piece of a video's sound, in any language."""
         ...
 
-    def dictation(self, *, request: bool) -> AbstractContextManager[Listening]:
-        """Listen while something is said; a `request` ends by itself after a pause."""
+    def dictation(
+        self, *, request: bool, stopped: Callable[[], bool] | None = None
+    ) -> AbstractContextManager[Listening]:
+        """Listen while something is said; a `request` ends by itself after a pause.
+
+        Once `stopped()` is true, nothing of it is transcribed that still waits for its turn.
+        """
         ...
 
     def wake(self) -> AbstractContextManager[WakeEar]:

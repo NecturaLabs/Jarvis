@@ -24,16 +24,15 @@ use tokio::{
 };
 
 use super::{
-    COMPLETIONS, LARGEST_CALL, TEXTS,
+    COMPLETIONS, Guest, LARGEST_CALL, TEXTS,
     calls::{Call, Caller, Exchange, Line, no_call},
 };
 use crate::{
     api::{
-        Api, Content, Halt, LARGEST_BODY, Said,
+        Content, LARGEST_BODY, Said,
         known::Known,
         room::{Place, Room},
     },
-    door::Wanted,
     socket::{Gone, NO_TEXT, NORMAL, Piece, Socket},
     told,
 };
@@ -126,11 +125,8 @@ impl Drop for Seat {
 
 /// A chat socket that is let in.
 pub struct Chat {
-    api: Arc<Api>,
-    bearer: String,
-    request: String,
+    guest: Guest,
     abilities: Abilities,
-    is_owner: bool,
     seat: Seat,
     /// Whether the log tells of a message that was no call: one line, however many there are.
     told_of_no_call: AtomicBool,
@@ -152,49 +148,21 @@ impl From<Gone> for Stop {
     }
 }
 
-impl Api {
-    /// Lets a computer have a chat socket, or says why not, or leaves it to the Python server. With
-    /// the account.
-    pub async fn open_chat(
-        self: &Arc<Self>,
-        wanted: &Wanted,
-        request: String,
-    ) -> (Result<Chat, Result<Said, Halt>>, String) {
-        let Some(call) = wanted.call.as_ref().filter(|_| self.model.is_some()) else {
-            return (Err(Err(Halt::HandOn)), String::new());
-        };
-        let (api, bearer) = (Arc::clone(self), call.bearer.clone());
-        let named = request.clone();
-        let known = spawn_blocking(move || {
-            let known = api.known(&bearer, &named)?;
-            let is_owner = match &known {
-                Ok(computer) => api.access.is_owner(&computer.profile)?,
-                Err(_) => false,
-            };
-            anyhow::Ok(known.map(|computer| (computer.profile, is_owner)))
-        });
-        let (account, is_owner) = match known.await {
-            Ok(Ok(Ok(known))) => known,
-            Ok(Ok(Err((said, account)))) => return (Err(Ok(said)), account),
-            _ => return (Err(Err(Halt::HandOn)), String::new()),
-        };
-        let Some(seat) = self.chats_open.enter(&account) else {
-            told::refused(&request, Some(&account), "gateway-call", "busy");
+impl Guest {
+    /// One of the chat sockets, or what is said when there is none.
+    pub(super) fn chat(self, abilities: Abilities) -> Result<Chat, Said> {
+        let Some(seat) = self.api.chats_open.enter(&self.account) else {
+            told::refused(&self.request, Some(&self.account), "gateway-call", "busy");
             let words = TEXTS.at("no_socket").words();
             let error = json!({"error": {"message": words, "type": "busy"}});
-            let said = Said::json(http::StatusCode::SERVICE_UNAVAILABLE, &error);
-            return (Err(Ok(said)), account);
+            return Err(Said::json(http::StatusCode::SERVICE_UNAVAILABLE, &error));
         };
-        let chat = Chat {
-            api: Arc::clone(self),
-            bearer: call.bearer.clone(),
-            request,
-            abilities: call.abilities,
-            is_owner,
+        Ok(Chat {
+            guest: self,
+            abilities,
             seat,
             told_of_no_call: AtomicBool::new(false),
-        };
-        (Ok(chat), account)
+        })
     }
 }
 
@@ -207,10 +175,10 @@ impl Chat {
         let mut link = Link {
             client,
             abilities: self.abilities,
-            room: Arc::clone(&self.api.room.calls),
+            room: Arc::clone(&self.guest.api.room.calls),
             account: self.seat.account.clone(),
-            is_owner: self.is_owner,
-            request: self.request.clone(),
+            is_owner: self.guest.is_owner,
+            request: self.guest.request.clone(),
             heard: BytesMut::new(),
         };
         match self.converse(&mut link, requests).await {
@@ -244,8 +212,8 @@ impl Chat {
             let id = words("id").and_then(|id| id.parse::<usize>().ok());
             match (kind.as_deref(), id, frame.get("body")) {
                 (Some("ping"), None, None) if !frame.more => {
-                    let (api, bearer) = (Arc::clone(&self.api), self.bearer.clone());
-                    let request = self.request.clone();
+                    let (api, bearer) = (Arc::clone(&self.guest.api), self.guest.bearer.clone());
+                    let request = self.guest.request.clone();
                     match spawn_blocking(move || api.known(&bearer, &request)).await {
                         Ok(Ok(Ok(_))) => link.client.say(r#"{"type":"pong"}"#),
                         Ok(Ok(Err(_))) => return Stop::Because("sign-in changed"),
@@ -295,7 +263,11 @@ impl Chat {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        let admitted = self.api.admitted(&self.bearer, &self.request).await?;
+        let admitted = self
+            .guest
+            .api
+            .admitted(&self.guest.bearer, &self.guest.request)
+            .await?;
         let (caller, warned): (Caller, _) = match admitted {
             Ok(admitted) => admitted,
             Err((said, _)) => {
@@ -303,10 +275,10 @@ impl Chat {
                 return Some(());
             }
         };
-        let call = Call::read(&message[body], self.api.usage.limits.reply_tokens);
+        let call = Call::read(&message[body], self.guest.api.usage.limits.reply_tokens);
         drop(message); // what goes on is a copy, and its place is free for another
         match call {
-            Ok(Some(call)) => self.api.complete(&caller, &call, warned, turn).await,
+            Ok(Some(call)) => self.guest.api.complete(&caller, &call, warned, turn).await,
             _ if self.told_of_no_call.swap(true, Ordering::Relaxed) => {
                 turn.whole(super::no_call()).await;
             }

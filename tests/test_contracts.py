@@ -205,6 +205,33 @@ def test_the_server_runs_every_spotify_tool_the_client_offers(tmp_path: Path) ->
     assert offered <= served
 
 
+def test_the_contract_has_every_spotify_operation_as_python_offers_it(tmp_path: Path) -> None:
+    """The Rust web server checks a call by the contract: a new argument must be in both."""
+    api = SpotifyApi(TokenStore("id", tmp_path / "token.json"))
+    here: dict[str, dict[str, Any]] = {}
+    for operation in SpotifyOps(api, config.SpotifyConfig()).operations():
+        fields = operation.parameters["properties"]
+        amounts = {name for name, field in fields.items() if field["type"] == "integer"}
+        assert operation.clamped == amounts  # Rust brings each number into its range
+        assert not operation.verbatim | operation.agent_args()
+        here[operation.name] = {
+            "arguments": {
+                name: {key: value for key, value in field.items() if key != "description"}
+                for name, field in fields.items()
+            },
+            "required": operation.parameters.get("required", []),
+            "prepares": operation.prepare is not None,
+            "reads": not operation.side_effect,
+        }
+
+    there = contract.SPOTIFY["operations"]
+
+    unsaid = {"required": [], "prepares": False, "reads": False}
+    assert {name: unsaid | one for name, one in there.items()} == here
+    for name, one in there.items():  # an unknown argument is told in their order
+        assert list(one["arguments"]) == list(here[name]["arguments"])
+
+
 @pytest.mark.parametrize(
     ("kind", "message", "wrong"),
     [

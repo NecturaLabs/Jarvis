@@ -20,6 +20,8 @@
   {"address": ["https://a.example/"], "why": "", "given": [["https://a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0"]]},
   {"address": ["https://a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0"], "why": "secret", "given": [["https://a.example/?k=", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0"]], "cleared": true},
   {"address": ["https://a.example/#", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0"], "why": "secret"},
+  {"address": ["https://a.example/#", "4111 1111 ", "1111 1111"], "why": "secret"},
+  {"address": ["https://a.example/pay#card=", "41111111", "11111111"], "why": "secret"},
   {"address": ["https://", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0", ".a.example/"], "why": "secret"},
   {"address": ["https://", "a8f5f167f44f4964e6c998de", ".", "e827110c3e57b5b4f1f2a9d0", ".a.example/"], "why": "secret"},
   {"address": ["https://a.example/", "a8f5f167f44f4964e6c998de", "e827110c3e57b5b4f1f2a9d0", "/x"], "why": "secret"},

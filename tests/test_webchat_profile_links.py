@@ -287,6 +287,7 @@ def test_a_new_spotify_login_is_not_saved_through_a_link(
             browser=state,
             state=state,
             code="code",
+            may_link=lambda _profile: True,
         )
     place.untouched()
 

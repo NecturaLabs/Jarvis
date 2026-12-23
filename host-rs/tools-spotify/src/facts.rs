@@ -6,6 +6,8 @@ use jarvis_tools_web::facts::fill;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
+use crate::offered::Operation;
+
 pub static FACTS: LazyLock<Facts> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../contracts/spotify.json"))
         .expect("contracts/spotify.json holds every fact")
@@ -15,9 +17,12 @@ pub static FACTS: LazyLock<Facts> = LazyLock::new(|| {
 pub struct Facts {
     pub api: String,
     pub token: String,
+    pub authorize: String,
+    pub scopes: Vec<String>,
     pub playlist_scopes: Vec<String>,
     pub limits: Limits,
     pub library: Vec<Part>,
+    pub operations: HashMap<String, Operation>,
     said: HashMap<String, HashMap<String, String>>,
 }
 

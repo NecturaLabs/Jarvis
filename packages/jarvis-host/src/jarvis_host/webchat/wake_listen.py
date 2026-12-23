@@ -22,7 +22,9 @@ from typing import TYPE_CHECKING, Final, override
 from jarvis import contract
 from jarvis_host.audioerror import HearingError
 from jarvis_host.webchat.listen import (
+    BUSY,
     CHECK_S,
+    DOWN,
     MAX_TEXT,
     GoneError,
     Link,
@@ -43,13 +45,23 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-FRAME_BYTES: Final = 1280 * 2  # `audio.base.FRAME` int16 samples = 80 ms @ 16 kHz
-KEEPALIVE_S: Final = 30.0
-BURST_CAP_S: Final[int] = contract.LIMITS["wake_listen"]["burst_s"]
+LIMITS: Final = contract.LIMITS["wake_listen"]
+FRAME_BYTES: Final[int] = LIMITS["frame_samples"] * 2  # `audio.base.FRAME`, 80 ms at 16 kHz
+KEEPALIVE_S: Final[float] = LIMITS["alive_s"]
+BURST_CAP_S: Final[int] = LIMITS["burst_s"]
 BURST_CAP_BYTES: Final = BURST_CAP_S * RATE * 2
-DICTATE_IDLE_S: Final = 10.0
-DICTATE_LATE_S: Final = 60.0
-WAKE_IDLE_S: Final = 180.0  # client sends ping or audio within 3 min, else disconnect
+DICTATE_IDLE_S: Final[float] = contract.LIMITS["listen"]["idle_s"]
+DICTATE_LATE_S: Final[float] = contract.LIMITS["listen"]["late_s"]
+WAKE_IDLE_S: Final[float] = LIMITS[
+    "idle_s"
+]  # client sends ping or audio within 3 min, else disconnect
+# What a client is told that gets no wake word listened for, and one whose detector fails for good.
+WAKE_BUSY: Final = HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening for a wake word."
+WAKE_DOWN: Final = (
+    HTTPStatus.SERVICE_UNAVAILABLE,
+    "Wake-word listening is not available here.",
+)
+WAKE_LOST: Final = "Jarvis stopped listening for its wake word."
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,9 +87,9 @@ def serve(
         ):
             _listen(_WakeLink(sock, token), ear, listener)
     except SpeechBusyError:
-        return HTTPStatus.TOO_MANY_REQUESTS, "Jarvis is already listening for a wake word."
+        return WAKE_BUSY
     except SpeechError:
-        return HTTPStatus.SERVICE_UNAVAILABLE, "Wake-word listening is not available here."
+        return WAKE_DOWN
     return None
 
 
@@ -87,7 +99,7 @@ def _listen(link: _WakeLink, ear: WakeEar, listener: WakeListener) -> None:
         _loop(link, ear, listener)
     except HearingError as exc:
         log.warning("wake-word listening ended: %s", exc)
-        link.send("error", error="Jarvis stopped listening for its wake word.")
+        link.send("error", error=WAKE_LOST)
         link.close("stopped listening")
 
 
@@ -221,9 +233,9 @@ def _dictate_turn(link: Link, listener: WakeListener, initial_pcm: bytes) -> Non
     except HearingError as exc:
         could_not_hear(link, listener, exc)
     except SpeechBusyError:
-        link.send("error", error="Jarvis is already listening to you.")
+        link.send("error", error=BUSY[1])
     except SpeechError:
-        link.send("error", error="Jarvis can't listen live here.")
+        link.send("error", error=DOWN[1])
 
 
 def _consume(link: Link, dictation: Listening, pieces: list[bytes | str]) -> str:

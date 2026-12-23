@@ -10,6 +10,7 @@ use jarvis_system::until::Until;
 use jarvis_tools_web::{
     client::{Client, text_of},
     service, text,
+    wire::Later,
 };
 use jiff::{Timestamp, fmt::rfc2822, tz::TimeZone};
 use serde_json::{Map, Value};
@@ -137,9 +138,8 @@ impl Api {
     }
 
     /// Saves the login that a finished consent page grants, as `Tokens::exchange` does.
-    pub async fn sign_in(&self, code: &str, callback: &str, verifier: &str) -> Done<()> {
-        let login = self.tokens.exchange(code, callback, verifier, self.until);
-        login.await
+    pub async fn sign_in(&self, code: [&str; 3], may_save: Later<'_, bool>) -> Done<()> {
+        self.tokens.exchange(code, self.until, may_save).await
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
