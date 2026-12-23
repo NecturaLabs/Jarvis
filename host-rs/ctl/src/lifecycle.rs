@@ -12,7 +12,7 @@ use std::{
 use jarvis_local::auditlog::{AuditLog, Rules};
 use jarvis_services::{
     Strata,
-    lifecycle::{Lifecycle, Talk as _, Waiting},
+    lifecycle::{Audit, Lifecycle, Talk as _, Waiting},
     mode,
 };
 use serde_json::{Map, Value};
@@ -55,6 +55,27 @@ pub fn answer(call: Call, asked: &Asked, values: &Values) -> Option<Answer> {
 /// Does it and returns the exit code.
 fn done(call: &mut Call, action: Action, server: Option<&Server>) -> u8 {
     let place = call.place.clone();
+    let loaded = |_: &Strata| {
+        let state = server.and_then(Server::state).flatten();
+        state.as_deref() == Some("loaded")
+    };
+    audited(call, |call, audit| {
+        let mut lifecycle = Lifecycle::new(&place, call, audit);
+        if server.is_some() {
+            lifecycle = lifecycle.waiting(Waiting::on_terminal(&loaded));
+        }
+        match action {
+            Action::Start => lifecycle.start(),
+            Action::Stop => lifecycle.stop(),
+            Action::Restart => lifecycle.restart(),
+        }
+    })
+}
+
+/// Does work that writes down what it did, and returns its exit code. What could not be written down
+/// is said at the end.
+pub fn audited(call: &mut Call, work: impl FnOnce(&mut Call, Audit<'_>) -> i32) -> u8 {
+    let place = call.place.clone();
     let unnoted = RefCell::new(None);
     let audit = |name: &str, about: Values| {
         let mut event = Map::from_iter([("event".to_owned(), name.into())]);
@@ -67,19 +88,7 @@ fn done(call: &mut Call, action: Action, server: Option<&Server>) -> u8 {
             unnoted.borrow_mut().get_or_insert(why.to_string());
         }
     };
-    let loaded = |_: &Strata| {
-        let state = server.and_then(Server::state).flatten();
-        state.as_deref() == Some("loaded")
-    };
-    let mut lifecycle = Lifecycle::new(&place, call, &audit);
-    if server.is_some() {
-        lifecycle = lifecycle.waiting(Waiting::on_terminal(&loaded));
-    }
-    let code = match action {
-        Action::Start => lifecycle.start(),
-        Action::Stop => lifecycle.stop(),
-        Action::Restart => lifecycle.restart(),
-    };
+    let code = work(call, &audit);
     if let Some(why) = unnoted.take() {
         call.warn(&said("audit_failed", &[("why", &why)]));
     }

@@ -11,6 +11,7 @@ use crate::{
     mode,
     steps::{State, Steps, Trouble},
     systemd::voice_job,
+    unfinished::Unfinished,
     units::{JARVIS, STRATA},
 };
 
@@ -44,6 +45,22 @@ impl Ran {
 
     pub fn voice(&self) -> bool {
         self.ran[1]
+    }
+
+    /// Goes by the note of an update that was cut short: what it stopped is owed, unless the
+    /// computer started since, which starts what is to run by itself.
+    pub fn go_by(&mut self, left: &Unfinished) {
+        self.ran = these(|at| left.ran.iter().any(|name| name == UNITS[at].1));
+        if left.is_of_this_start() {
+            self.owe_all();
+        }
+    }
+
+    /// The services that ran, by the names the note has for them.
+    pub fn names(&self) -> Vec<&'static str> {
+        let ran = UNITS.iter().zip(self.ran);
+        ran.filter_map(|((_, name, _), ran)| ran.then_some(*name))
+            .collect()
     }
 
     /// Notes what runs, before a step stops it.

@@ -46,6 +46,8 @@ pub const SPEECH: &str = "jarvis-speech.service";
 /// They update Jarvis each day while nobody uses it.
 pub const UPDATE_TIMER: &str = "jarvis-update.timer";
 pub const UPDATE_JOB: &str = "jarvis-update.service";
+/// What tells an update that the job makes it, with `1`.
+pub const UPDATE_BY_TIMER: &str = "JARVIS_UPDATE_TIMER";
 /// What tells the job's update where `uv` is.
 pub const UPDATE_UV: &str = "JARVIS_UPDATE_UV";
 /// Written by whoever serves the web chat, not here.
