@@ -9,29 +9,43 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
-from jarvis.model import ModelError
-from jarvis.operations import Heard
+import httpx
+
+from jarvis.config import ModelConfig
+from jarvis.efforts import LEVELS, Routing
+from jarvis.jsonutil import obj, unbroken_json
+from jarvis.model import ModelError, StrataModel
+from jarvis.operations import Heard, request_scope
 from jarvis.policy import Origin
+from jarvis.redact import typed_there
 from jarvis.transcript import Transcript, index_note
-from jarvis_host.webchat import engine_sandbox, seccomp, usrview
+from jarvis_host.enginelink import ask_model, completion, failure
+from jarvis_host.webchat import engine_sandbox, sandbox, seccomp, usrview
 from jarvis_host.webchat.engine_chat import chat_data, kept_summary, kept_turn, marks
 from jarvis_host.webchat.engine_receipts import Receipts
 from jarvis_host.webchat.engine_shut import Shut
+from jarvis_host.webchat.engine_tools import fingerprint
 from jarvis_host.webchat.engine_turn import (
     cut_short,
     how_it_ended,
     read_by_engine,
     without_reply,
 )
+from jarvis_host.webchat.outside_host import named_outside
+from jarvis_host.webchat.taskcheck import site_complete
 from jarvis_host.webchat.turn_memory import clean_summary
+from jarvis_host.webchat.webfilter import known, leaving
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
 
+    from jarvis.model import Delta
     from jarvis_host.webchat.store import Message
 
 CASES = json.loads(
@@ -220,6 +234,9 @@ def _kept(transcript: Transcript, how: str, what: dict[str, Any]) -> None:
             key, name, text = what["key"], what["name"], what["text"]
             shown = {"ok": what["ok"], "origin": what["origin"]}
             transcript.tool_result(SESSION, key, name, text, **shown)
+        case "typed":
+            how = "password" if what["password"] else "words"
+            typed_there(what["name"], what["args"], how)
         case _:
             transcript.reply(SESSION, what["text"], seconds=what["seconds"])
 
@@ -233,8 +250,9 @@ def _transcript(case: dict[str, Any]) -> str:
             file.write_text(case["before"], encoding="utf-8")
         if case["cold"]:
             cold.write_bytes(bytes.fromhex(case["cold"]))
+        transcript = Transcript(Path(folder), "web")
         for how, what in case["writes"]:
-            _kept(Transcript(Path(folder), "web"), how, what)
+            _kept(transcript, how, what)
         assert not cold.exists()
         text = file.read_text(encoding="utf-8")
     for number, line in enumerate(text.rstrip("\n").split("\n")):
@@ -262,3 +280,186 @@ def _earlier(case: dict[str, Any]) -> str:
 def test_earlier_chats_are_named_as_the_shared_cases_say() -> None:
     for case in CASES["earlier"]:
         assert _earlier(case) == case["told"], case
+
+
+def _leaves(case: dict[str, Any]) -> dict[str, str] | None:
+    found = leaving(case["name"], case["args"], known(case["web_state"]))
+    return {"about_to": found.about_to, "sends": found.sends} if found is not None else None
+
+
+def test_a_tool_sends_what_the_shared_cases_say() -> None:
+    for case in CASES["leaving"]:
+        assert _leaves(case) == case["leaves"], case
+
+
+def _named_outside(case: dict[str, str]) -> str | None:
+    with request_scope(foreign=False, words=case["user"]) as request:
+        request.saw(Origin.WEB.value, case["outside"])
+        return named_outside(case["host"], request) or None
+
+
+def test_a_host_only_outside_text_named_is_told_as_the_shared_cases_say() -> None:
+    for case in CASES["named_outside"]:
+        assert _named_outside(case) == case["told"], case
+
+
+def _toolbox(monkeypatch: pytest.MonkeyPatch, *, whole: bool) -> list[str]:
+    """Return the command that starts a request's other tools, for places that are the same
+    everywhere.
+    """
+    monkeypatch.setattr(sandbox, "view", lambda: ("--tmpfs", "/usr", "--remount-ro", "/usr"))
+    monkeypatch.setattr(sandbox, "SOURCE", Path("/packages/jarvis-host/src"))
+    monkeypatch.setattr(sandbox.contract, "FOLDER", Path("/contracts"))
+    monkeypatch.setattr("jarvis.__file__", "/packages/jarvis/src/jarvis/__init__.py")
+    monkeypatch.setattr(sandbox.sys, "prefix", "/venv")
+    with TemporaryDirectory() as folder:
+        (profile := Path(folder, "profile")).mkdir()
+        command = sandbox.worker_command(
+            profile,
+            Path("/files"),
+            agent_browser=Path("/agent-browser") if whole else None,
+            tool_program=Path("/jarvis-tools") if whole else None,
+        )
+    resolver = str(Path("/etc/resolv.conf").resolve())
+    parts = [part.replace(folder, "") for part in command]
+    # The first place is this computer's own.
+    return [
+        "/resolv.conf" if part == resolver and parts[at - 1] == "--ro-bind-try" else part
+        for at, part in enumerate(parts)
+    ]
+
+
+def test_the_tools_sandbox_holds_what_the_shared_cases_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    for case in CASES["toolbox"]:
+        assert _toolbox(monkeypatch, whole=case["all"]) == case["command"]
+
+
+def _marked_after(step: list[str], profile: Path, setup: dict[str, object]) -> str:
+    """Change something of a profile or its set-up, and return the mark it has then."""
+    how, *what = step
+    place = profile / (what[0] if what else "")
+    if how in {"write", "folder"}:
+        place.parent.mkdir(parents=True, exist_ok=True)
+    match how:
+        case "write":
+            place.write_text(what[1], encoding="utf-8")
+        case "folder":
+            place.mkdir()
+        case "link":
+            place.symlink_to(profile)
+        case "remove":
+            place.unlink()
+        case "setup":
+            setup[what[0]] = "changed"
+        case _:
+            pass
+    return fingerprint(profile, setup)
+
+
+def test_a_profile_is_described_again_when_the_shared_cases_say(tmp_path: Path) -> None:
+    setup: dict[str, object] = {"window": 1}
+    before = fingerprint(tmp_path, setup)
+    for step, is_new in CASES["described"]:
+        mark = _marked_after(step, tmp_path, setup)
+        assert (mark != before) is is_new, step
+        before = mark
+
+
+def _served(case: dict[str, Any], answer: Callable[[httpx.Request], httpx.Response]) -> StrataModel:
+    """Return the model as a case has it, with `answer` in place of the server."""
+    config = ModelConfig(
+        base_url="http://127.0.0.1:1/v1",
+        model="served",
+        temperature=case.get("temperature"),
+        thinking_temperature=case.get("thinking_temperature", "model"),
+    )
+    return StrataModel(
+        config,
+        "k",
+        httpx.MockTransport(answer),
+        logit_bias=case.get("logit_bias", {}),
+        efforts=Routing(tuple(case.get("efforts", LEVELS))),
+        pin_prefix=False,
+    )
+
+
+def _sent(case: dict[str, Any]) -> dict[str, Any]:
+    """Return what the model server is sent for a case."""
+    seen: list[dict[str, Any]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(500)
+
+    with contextlib.suppress(ModelError):
+        ask_model(
+            _served(case, answer),
+            json.loads(json.dumps(case["body"])),
+            seconds=5,
+            cancelled=lambda: False,
+            on_delta=(lambda _piece: None) if case["body"].get("stream") is True else None,
+        )
+    return seen[0]
+
+
+def test_the_model_is_asked_as_the_shared_cases_say() -> None:
+    for case in CASES["asked"]:
+        assert _sent(case) == case["sent"], case
+
+
+def _answered(case: dict[str, Any]) -> dict[str, Any]:
+    """Return what comes of an answer of the model server, and what the engine is told of it."""
+    heard: list[list[object]] = []
+
+    def hear(piece: Delta) -> None:
+        doing = "thinking" if piece.thinking else piece.name or ("reply" if piece.text else None)
+        parts = (piece.text, piece.name, piece.arguments)
+        heard.append([doing, piece.thought + sum(map(len, parts))])
+
+    model = _served(case, lambda _: httpx.Response(case["status"], content=case["said"].encode()))
+    try:
+        answer = ask_model(
+            model,
+            {"messages": []},
+            seconds=5,
+            cancelled=lambda: False,
+            on_delta=hear if case["streams"] else None,
+        )
+    except ModelError as exc:
+        return {"heard": heard, "failed": failure(exc)}
+    answer = obj(unbroken_json(answer))
+    return {"heard": heard, "answer": answer, "told": completion(json.loads(json.dumps(answer)))}
+
+
+def test_an_answer_of_the_model_is_read_as_the_shared_cases_say() -> None:
+    for case in CASES["answered"]:
+        assert _answered(case) == case["comes"], case
+
+
+class _Answers:
+    """A model that answers a check with one message."""
+
+    config = ModelConfig()
+
+    def __init__(self, message: dict[str, Any]) -> None:
+        self.message = message
+        self.asked: list[Any] = []
+
+    def with_mode_settings(self, config: ModelConfig) -> _Answers:
+        assert config.temperature == 0
+        return self
+
+    def chat(self, messages: list[Any], tools: list[Any], **beside: object) -> dict[str, Any]:
+        self.asked = [messages, tools, beside["max_tokens"], beside["require_tool"]]
+        return self.message
+
+
+def _complete(case: dict[str, Any]) -> dict[str, Any]:
+    model = _Answers(case["said"])
+    complete = site_complete(cast("Any", model), None, case["words"], case["reply"])
+    return {"asked": model.asked, "complete": complete}
+
+
+def test_a_site_is_complete_as_the_shared_cases_say() -> None:
+    for case in CASES["site_checks"]:
+        assert _complete(case) == case["comes"], case

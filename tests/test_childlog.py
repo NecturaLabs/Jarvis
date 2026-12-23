@@ -177,12 +177,13 @@ def test_a_sandboxed_program_cannot_hide_words_in_names_numbers_or_codes(root: P
         "program": "my_secret_plan",
         "reason": "203.0.113.9",
         "error": "my_secret_plan" * 4,
+        "what": f"ghp_{'my1Secret' * 4}",
     }
     run(say(LINE | hidden), ChildLog("web-tools", trusted=False))
 
     (entry,) = logread.read(root)
     assert (
-        not {"logger", "thread", "chars", "file", "tool", "program", "reason", "error"}
+        not {"logger", "thread", "chars", "file", "tool", "program", "reason", "error", "what"}
         & entry.keys()
     )
     assert "secret" not in json.dumps(entry)

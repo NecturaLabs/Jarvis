@@ -18,6 +18,7 @@ from jarvis.artifacts import (
     validate_artifact_path,
 )
 from jarvis.client import document_tools, documents, office, pdf
+from jarvis.files import FolderBusyError
 from jarvis.grounding import workspace_source
 from jarvis.operations import (
     OperationError,
@@ -290,6 +291,9 @@ class Edits:
             raise OperationRefusedError(STALE, category="stale") from exc
         except (ValueError, workspaces.WorkspaceTooLargeError) as exc:
             msg = "The file could not be changed. Check its path, encoding, size and permissions."
+            raise OperationRefusedError(msg) from exc
+        except FolderBusyError as exc:
+            msg = "Another change is at work in this folder. The file was not changed. Try again."
             raise OperationRefusedError(msg) from exc
         except OSError as exc:
             msg = "The write could not be confirmed. Inspect the workspace before continuing."

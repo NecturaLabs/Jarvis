@@ -271,6 +271,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - When another program holds the saved reminders for more than five seconds, Jarvis says so and changes nothing. What
   is due meanwhile is said or done once they are free.
+- Session transcripts keep a tool call's arguments as the model wrote them only when they are readable JSON. Of any
+  others they keep the length.
+- What looks like a token is left out of the log lines of a sandboxed program, whichever field it is in. A session
+  transcript whose last line is longer than any that Jarvis writes goes on without that line being read.
 - Jarvis opens an address that holds a key, a token, a password or a card number only when the conversation gave it, exactly
   so: you wrote it, also in an earlier message, a search returned it, or a page showed it. A preview, a file or a command
   counts too while no text of the web is in the conversation. Links with a signature or a token open as before, and so do
@@ -1376,6 +1380,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Changes to one file come one after the other, whether a tool, the terminal client or the web page makes them: the
+  second looks again and says that the file changed. When a folder stays in use, Jarvis Web says to wait for the other
+  change. A folder that is deleted whole takes nothing with it that was moved out of it meanwhile, and is deleted to
+  the end when others delete files in it. A folder of artifacts that Jarvis may not read is no longer called empty,
+  and two first artifacts can be saved at the same time.
+- A report that the terminal client reads counts for the hour's downloads only when it is sent.
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
 - When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
