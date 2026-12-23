@@ -186,7 +186,9 @@ struct Printed {
 }
 
 impl Printed {
-    fn of(mut from: impl Read + Send + 'static) -> Self {
+    /// With `only_start` nobody listens any more once all that is kept was said. That ends most
+    /// programs.
+    fn of(mut from: impl Read + Send + 'static, only_start: bool) -> Self {
         let held = Arc::new(Mutex::new(Vec::new()));
         let (done, whole) = mpsc::channel();
         let to = Arc::clone(&held);
@@ -196,7 +198,11 @@ impl Printed {
                 let mut held = to.lock().unwrap_or_else(PoisonError::into_inner);
                 let room = MOST - held.len();
                 held.extend_from_slice(&some[..read.min(room)]);
+                if only_start && held.len() == MOST {
+                    break;
+                }
             }
+            drop(from);
             let _ = done.send(());
         });
         Self { held, whole }
@@ -222,8 +228,9 @@ impl Ways for Runner<'_> {
         let mut command = self.command(call);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|why| named(&why, call))?;
-        let out = child.stdout.take().map(Printed::of);
-        let err = child.stderr.take().map(Printed::of);
+        let start = call.only_start;
+        let out = child.stdout.take().map(|out| Printed::of(out, start));
+        let err = child.stderr.take().map(|err| Printed::of(err, start));
         let status = self.ended(child, call)?;
         Ok(Ended {
             code: code(status),
@@ -341,6 +348,20 @@ mod tests {
         let does = "head -c 20000000 /dev/zero; echo end >&2";
         let done = shell(home.path(), does, LONG, &mut runner(&place));
         assert_eq!((done.code, done.out.len(), &*done.err), (0, MOST, "end\n"));
+    }
+
+    #[test]
+    fn one_whose_start_is_enough_ends_once_that_was_said() {
+        let home = tempfile::tempdir().unwrap();
+        let place = place(home.path());
+        let args = ["/usr/bin/yes".to_owned()];
+        let call = Call {
+            only_start: true,
+            ..Call::of(&args, home.path(), LONG)
+        };
+        let done = runner(&place).run(&call).unwrap();
+        assert_ne!(done.code, 0);
+        assert_eq!(done.out.len(), MOST);
     }
 
     #[test]

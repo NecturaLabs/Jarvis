@@ -11,7 +11,6 @@
     ],
     "inherited": [
       "PATH",
-      "HOME",
       "TMPDIR",
       "LANG",
       "HTTPS_PROXY",
@@ -26,6 +25,7 @@
       "SSL_CERT_DIR"
     ],
     "environment": {
+      "HOME": "/dev/null",
       "GIT_TERMINAL_PROMPT": "0",
       "GIT_CONFIG_GLOBAL": "/dev/null",
       "GIT_CONFIG_NOSYSTEM": "1",
@@ -36,6 +36,7 @@
     },
     "local": { "GIT_NO_LAZY_FETCH": "1" },
     "attributes_of": "GIT_ATTR_SOURCE",
+    "not_above": "GIT_CEILING_DIRECTORIES",
     "clone": [
       "--filter=blob:limit=1m",
       "--no-recurse-submodules",
@@ -45,6 +46,7 @@
       "--quiet"
     ],
     "deepen": ["--no-tags", "--no-recurse-submodules", "--quiet"],
+    "files": ["ls-tree", "-r", "-t", "--format=."],
     "text_diff": [
       "--text",
       "--no-ext-diff",
@@ -65,6 +67,7 @@
     "most_history": 1000,
     "clone_bytes": 52428800,
     "nested_folders": 100,
+    "files": 100000,
     "record_bytes": 262144,
     "heads": 20,
     "repositories": 64,
@@ -87,13 +90,17 @@
     "settings.json"
   ],
   "blank": [
+    ["034f", "034f"],
     ["115f", "1160"],
     ["17b4", "17b5"],
+    ["180b", "180f"],
+    ["2065", "2065"],
     ["2800", "2800"],
     ["3164", "3164"],
     ["fe00", "fe0f"],
     ["ffa0", "ffa0"],
-    ["e0100", "e01ef"]
+    ["fff0", "fff8"],
+    ["e0000", "e0fff"]
   ],
   "said": {
     "no_git": "git is not installed (sudo pacman -S git)",
@@ -106,6 +113,7 @@
     "off_branch": "{commit} is not on the branch",
     "merge_base": "git merge-base failed for {commit} (exit {code})",
     "too_big": "the repository is bigger than {limit} MB and is not used",
+    "too_many": "the repository holds more than {limit} files and folders and is not used",
     "too_deep": "the repository nests folders more than {limit} deep and is not used",
     "rewritten": "upstream no longer builds on {commit} (rewritten, or over {limit} commits ahead); delete {folder} and update again",
     "no_head": "the remote did not name its newest commit",

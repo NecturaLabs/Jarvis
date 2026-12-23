@@ -38,6 +38,17 @@ struct Seen {
     held: Option<At>,
 }
 
+impl Seen {
+    /// Those that were seen after the commit that is used. A run that was killed before it could
+    /// write down that it moved on leaves the others.
+    fn newer(&self, installed: &str) -> impl Iterator<Item = &At> {
+        let at = |commit: &str| self.seen.iter().find(|(known, _)| known == commit);
+        let from = at(installed).map(|(_, at)| *at);
+        let seen = self.seen.iter();
+        seen.filter(move |(_, at)| from.is_none_or(|from| *at > from))
+    }
+}
+
 /// A `null` is not what Jarvis writes for none.
 fn some<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<At>, D::Error> {
     At::deserialize(from).map(Some)
@@ -144,10 +155,8 @@ impl Heads {
         let Some(about) = self.of.get(address) else {
             return Vec::new();
         };
-        let is_ready = |(commit, at): &&At| {
-            commit != installed && (about.accepted.contains(commit) || now - at >= wait)
-        };
-        let mut ready: Vec<&At> = about.seen.iter().filter(is_ready).collect();
+        let is_ready = |(commit, at): &&At| about.accepted.contains(commit) || now - at >= wait;
+        let mut ready: Vec<&At> = about.newer(installed).filter(is_ready).collect();
         ready.sort_by(|one, other| (other.1.total_cmp(&one.1)).then_with(|| other.0.cmp(&one.0)));
         ready
             .into_iter()
@@ -157,12 +166,8 @@ impl Heads {
 
     /// When the first of those that wait has waited long enough.
     pub fn next(&self, address: &str, installed: &str, now: f64, wait: f64) -> f64 {
-        let seen = self
-            .of
-            .get(address)
-            .into_iter()
-            .flat_map(|about| &about.seen);
-        let waiting = seen.filter(|(commit, _)| commit != installed);
+        let about = self.of.get(address).into_iter();
+        let waiting = about.flat_map(|about| about.newer(installed));
         let first = waiting.map(|(_, at)| *at).reduce(f64::min);
         first.unwrap_or(now) + wait
     }

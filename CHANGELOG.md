@@ -1476,6 +1476,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Plugins: every file is checked out as it is in the repository, so the skill text that is read is the one `jarvisctl
   plugins review` shows. A repository with file names that are no text, or with folders nested without end, no longer
   ends an update of the others. `jarvisctl plugins install` puts back a marketplace that an update lost half-way.
+- `jarvisctl plugins review` shows each line end and invisible letter inside a line as `?`, and takes a change as whole
+  only when all of it was read. Plugins: Git gets no saved login and no settings of the user, also when the data folder
+  lies in a repository. A repository with more than 100,000 files and folders is refused before any is written.
 - When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
 - A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.

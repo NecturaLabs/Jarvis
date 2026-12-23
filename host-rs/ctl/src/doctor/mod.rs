@@ -1,9 +1,9 @@
 //! `jarvisctl doctor`: looks at every part of Jarvis and says what is wrong and how to mend it.
 //!
-//! It starts nothing, loads no model and changes nothing but its own record of digests and
-//! what an ended update of the plugins left behind. Every part is looked at beside the others, each with a limit of its own, so that a service, a driver or a
-//! drive that hangs costs its limit and no more. What was found is told in Python's order
-//! (`cli/doctor.py`).
+//! It starts nothing, loads no model and changes nothing but its own record of digests and what an
+//! ended update of the plugins left behind. Every part is looked at beside the others, each with a
+//! limit of its own, so that a service, a driver or a drive that hangs costs its limit and no more.
+//! What was found is told in Python's order (`cli/doctor.py`).
 
 mod around;
 mod children;

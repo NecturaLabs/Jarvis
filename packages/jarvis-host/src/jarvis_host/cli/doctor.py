@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import selectors
 import shlex
 import shutil
 import subprocess
@@ -10,7 +11,7 @@ import time
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from jarvis import (
@@ -946,6 +947,10 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
         raise update.UpdateError(msg) from exc
 
 
+MOST_OUTPUT: Final = 16 * 2**20  # bytes that a watched program may say
+TO_ASK_S: Final = 0.5  # how often it is asked whether that program is to be stopped
+
+
 def _launch_watched(
     args: tuple[str, ...],
     *,
@@ -954,35 +959,63 @@ def _launch_watched(
     env: Mapping[str, str],
     abort_when: Callable[[], bool],
 ) -> subprocess.CompletedProcess[str]:
-    """Run a program, asking `abort_when` twice a second and stopping it once it says yes.
+    r"""Run a program, asking `abort_when` twice a second and stopping it once it says yes.
+
+    Its lines end with `\n`, or with `\r\n`, which is read as that. A `\r` alone stays.
 
     Raises:
         update.UpdateError: it ran past `timeout` or `abort_when` said yes, and it was stopped.
+        update.EndlessError: it said more than `MOST_OUTPUT` bytes, and it was stopped.
     """
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(
-        args,
-        cwd=cwd,
-        env=dict(env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
-    ) as proc:
-        while True:
-            try:
-                out, err = proc.communicate(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                reason = "was stopped" if abort_when() else ""
-                if not reason and time.monotonic() > deadline:
-                    reason = f"ran past {timeout:g} s and was stopped"
-                if reason:
-                    proc.kill()
-                    proc.communicate()
-                    msg = f"{Path(args[0]).name} {reason}"
-                    raise update.UpdateError(msg) from None
-            else:
-                return subprocess.CompletedProcess(args, proc.returncode, out, err)
+    name = Path(args[0]).name
+    too_slow = f"{name} ran past {timeout:g} s and was stopped"
+    said = out, err = bytearray(), bytearray()
+    with (
+        subprocess.Popen(
+            args,
+            cwd=cwd,
+            env=dict(env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        ) as proc,
+        selectors.DefaultSelector() as pipes,
+    ):
+        for pipe, kept in zip((proc.stdout, proc.stderr), said, strict=True):
+            if pipe is not None:
+                pipes.register(pipe, selectors.EVENT_READ, kept)
+        asked = time.monotonic()
+        while pipes.get_map():
+            for key, _ in pipes.select(TO_ASK_S):
+                some = os.read(key.fd, 65536)
+                key.data.extend(some)
+                if not some:
+                    pipes.unregister(key.fileobj)
+            if max(map(len, said)) > MOST_OUTPUT:
+                proc.kill()
+                msg = f"{name} said too much and was stopped"
+                raise update.EndlessError(msg, _text(out))
+            if time.monotonic() - asked >= TO_ASK_S:
+                asked = time.monotonic()
+                _stop_if(proc, f"{name} was stopped", needed=abort_when())
+            _stop_if(proc, too_slow, needed=time.monotonic() > deadline)
+        try:
+            code = proc.wait(max(deadline - time.monotonic(), 1))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise update.UpdateError(too_slow) from None
+    return subprocess.CompletedProcess(args, code, _text(out), _text(err))
+
+
+def _stop_if(proc: subprocess.Popen[bytes], why: str, *, needed: bool) -> None:
+    if needed:
+        proc.kill()
+        raise update.UpdateError(why)
+
+
+def _text(said: bytearray) -> str:
+    return said.decode(errors="replace").replace("\r\n", "\n")
 
 
 def _write_service_files(cfg: config.Config) -> None:

@@ -152,8 +152,15 @@ instructions at the next update without a delay or a look.
 - **What is reviewed is what is read.** A repository is cloned without its files. They are written once a commit is
   chosen, and Git takes their attributes from the empty tree, so each file is byte for byte the one in the
   repository, whatever its `.gitattributes` say.
-- **Names and depth.** A file name that is no text is shown with a replacement character. A repository that nests
-  more than 100 folders is refused, and neither keeps the other repositories from their update.
+- **What a review shows.** Every letter that is invisible or that ends a line, but for the line end itself, is shown
+  as `?`, so new text always stands on a line of its own that begins with `+`. A change is only whole, and can only be
+  accepted, when all that Git said of it was read.
+- **Names, depth and number.** A file name that is no text is shown with a replacement character. A repository that
+  nests more than 100 folders, or that holds more than 100,000 files and folders, is refused. The files are counted
+  before Git writes any. Neither keeps the other repositories from their update.
+- **What Git gets.** It has no home folder, so it finds no saved login (`~/.netrc`), and it looks for no repository
+  above the plugins' folder. So a repository that asks for a login cannot be used. What a review fetches counts for
+  the 50 MB, too.
 - **Rust.** `jarvisctl plugins` and the doctor's notes are Rust (`host-rs/services/src/plugins/`), with the rules
   above and the folders, lock and record of the Python version, which still updates plugins in
   `jarvisctl update --apply`. What both say and allow is in `contracts/plugins.json`.

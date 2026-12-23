@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -29,7 +30,7 @@ from jarvis_host import app, cli, osskills, pluginheads, plugins, pluginsync, sk
 from jarvis_host.app import no_action_operation
 from jarvis_host.cli import entry as cli_entry
 from jarvis_host.pc.files import FileRefusalError
-from jarvis_host.update import UpdateError
+from jarvis_host.update import EndlessError, UpdateError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -837,6 +838,8 @@ class FakeGit:
             self.check_out(cwd, url, words[-2])
         elif words[0] == "diff":
             out = self.fake_diff(url, words)
+        elif words[0] == "ls-tree":
+            out = ".\n" * len(self.snapshots[url, words[-1]])
         else:
             raise AssertionError(words)
         return self.done(args, out, code)
@@ -987,10 +990,13 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
     assert env["GIT_ALLOW_PROTOCOL"] == "https"
     assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["HOME"] == "/dev/null"  # Git would send a login of `~/.netrc` to any host
     assert (
         not set(env)
         - set(pluginsync.INHERITED)
         - {
+            "HOME",
+            "GIT_CEILING_DIRECTORIES",
             "GIT_TERMINAL_PROMPT",
             "GIT_CONFIG_GLOBAL",
             "GIT_CONFIG_NOSYSTEM",
@@ -1771,6 +1777,28 @@ def test_the_cli_launcher_stops_a_program_the_watcher_calls_too_big(tmp_path: Pa
         abort_when=lambda: False,
     )
     assert (done.returncode, done.stdout.strip()) == (0, "ok")
+
+
+def test_the_cli_launcher_stops_a_watched_program_that_says_too_much(tmp_path: Path) -> None:
+    how = {"cwd": tmp_path, "env": {"PATH": os.environ["PATH"]}, "show": False}
+    says = (sys.executable, "-IS", "-c")
+
+    with pytest.raises(EndlessError) as stopped:
+        cli.launch_for_update(
+            (*says, "while True: print('y')"), timeout=60, abort_when=lambda: False, **how
+        )
+
+    assert stopped.value.said.startswith("y\ny\n")
+    assert len(stopped.value.said) < 17 * 2**20
+    with pytest.raises(UpdateError, match="ran past 1 s"):
+        cli.launch_for_update(("sleep", "30"), timeout=1, abort_when=lambda: False, **how)
+    done = cli.launch_for_update(
+        (*says, r"import sys; sys.stdout.buffer.write(b'a\r\nb\rc\n\xff')"),
+        timeout=60,
+        abort_when=lambda: False,
+        **how,
+    )
+    assert done.stdout == "a\nb\rc\n\ufffd"  # a review shows a `\r` that ends no line
 
 
 def test_a_crash_between_the_two_renames_of_a_swap_is_recovered_at_the_next_load(

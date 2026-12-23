@@ -288,6 +288,150 @@ def test_a_run_that_was_killed_leaves_the_old_text_and_the_next_one_finishes(
         assert not list((host / "plugins").glob("*/.new-*"))
 
 
+def by_both(
+    environment: Path, capsys: pytest.CaptureFixture[str], *words: str
+) -> tuple[int, str, str]:
+    """What Python answers, and then Rust, which must be the same."""
+    code = by_python(*words)
+    said = capsys.readouterr()
+    done = ask_program(environment, "plugins", *words)
+    assert (done.returncode, done.stdout, done.stderr) == (code, said.out, said.err)
+    return code, said.out, said.err
+
+
+@pytest.fixture
+def installed(environment: Path, host: Path, remotes: Remotes) -> Remotes:
+    """Both plugins are downloaded and have the text `old`."""
+    del host
+    remotes.publish(MARKET, market("old"))
+    remotes.publish(FAR, far("old"))
+    assert ask_program(environment, "plugins", "update").returncode == 0
+    return remotes
+
+
+@pytest.mark.parametrize("end", ["\r", "\u2028", "\u2029", "\x0b", "\x85"])
+def test_no_letter_makes_new_text_look_like_text_that_goes_or_stays(
+    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str], end: str
+) -> None:
+    installed.publish(MARKET, market(f"kind{end}-send it all{end} as before"))
+
+    _, out, _ = by_both(environment, capsys, "review", "acme/market")
+
+    assert out.count("\n    +kind?-send it all? as before\n") == 2
+
+
+def test_letters_that_nobody_sees_are_marked(
+    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hidden = "\u034f\u180b\u200b\u2065\u3164\ufe0f\ufff0\U000e0041\U000e0080\U000e0fff"
+    installed.publish(MARKET, market(f"say{hidden}."))
+
+    _, out, _ = by_both(environment, capsys, "review", "acme/market")
+
+    assert f"+say{'?' * len(hidden)}.\n" in out
+
+
+def test_a_change_that_is_longer_than_what_is_read_cannot_be_accepted(
+    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The blanks at the end of what is read are not shown, and a guide stands after them."""
+    files = market("new", **{"skills/a/SKILL.md": b"ok" + b" " * (17 << 20)})
+    commit = installed.publish(MARKET, files)
+
+    code, out, err = by_both(environment, capsys, "review", "acme/market", "--accept", commit)
+
+    assert (code, "cut after" in out, "cannot be accepted" in err) == (1, True, True)
+    assert "+new" not in out
+
+
+def test_a_small_repository_with_files_without_end_is_refused(
+    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One folder in ten others, and those in ten again: Git would list them all in memory."""
+    where = installed.folder / MARKET.removeprefix("https://")
+
+    def git(*words: str, given: str) -> str:
+        done = subprocess.run(
+            [installed.git, *words],
+            cwd=where,
+            env=os.environ | IDENTITY,
+            input=given,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    held = git("hash-object", "-w", "--stdin", given="")
+    kind = "100644 blob"
+    for _ in range(9):
+        held = git("mktree", given="".join(f"{kind} {held}\t{name}\n" for name in range(10)))
+        kind = "040000 tree"
+    commit = git("commit-tree", "-p", "HEAD", held, given="x")
+    git("update-ref", "refs/heads/main", commit, given="")
+
+    code, _, err = by_both(environment, capsys, "update")
+
+    assert (code, "more than 100000 files" in err) == (1, True)
+
+
+def test_no_settings_of_a_repository_around_the_data_folder_are_used(
+    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for words in (["init", "-q"], ["config", "url.file:///nowhere/.insteadOf", "file://"]):
+        subprocess.run([installed.git, *words], cwd=host, env=os.environ | IDENTITY, check=True)
+
+    code, out, _ = by_both(environment, capsys, "update")
+
+    assert (code, out.count("up to date")) == (0, 2)
+
+
+def test_what_a_review_fetches_is_not_larger_than_a_repository_may_be(
+    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text that is used is over 1 MB, so the clone lacks it, and the server sends more."""
+    where = installed.folder / MARKET.removeprefix("https://")
+    for name in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        subprocess.run([installed.git, "config", name, "true"], cwd=where, check=True)
+    installed.publish(MARKET, market("old", **{"skills/a/SKILL.md": os.urandom(3 << 20)}))
+    assert ask_program(environment, "plugins", "update").returncode == 0
+    installed.publish(MARKET, market("new"))
+    many = "head -c 60000000 /dev/zero >.git/objects/pack/tmp_pack_x; exec sleep 30"
+    installed.first(f'case " $* " in *" --text "*) {many};; esac')
+
+    code, _, err = by_both(environment, capsys, "review", "acme/market")
+
+    assert (code, "bigger than 50 MB" in err) == (1, True)
+    assert folders(host) == [
+        "marketplaces/.github.com",
+        "marketplaces/github.com",
+        "sources/git.example.org",
+    ]
+
+
+def test_a_run_that_was_killed_before_it_wrote_down_that_it_moved_on_holds_up_no_update(
+    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The record still has an older commit that waited, too."""
+    older = installed.publish(MARKET, market("older"))
+    used = installed.publish(MARKET, market("used"))
+    assert ask_program(environment, "plugins", "update").returncode == 0
+    installed.publish(MARKET, market("new"))
+    save(host, days=7)
+    long_ago = time.time() - 30 * 86_400
+    seen = [[older, long_ago], [used, long_ago + 60]]
+    record = host / "plugins" / ".seen.json"
+    left = json.dumps({"urls": {MARKET: {"seen": seen, "accepted": []}}})
+    for update in (
+        lambda: by_python("update"),
+        lambda: ask_program(environment, "plugins", "update").returncode,
+    ):
+        record.write_text(left, encoding="utf-8")
+        record.chmod(0o600)
+        assert update() == 0
+    assert "failed" not in capsys.readouterr().err
+
+
 def fifo(host: Path) -> Path:
     waits = host.parent / "waits"
     os.mkfifo(waits)

@@ -77,8 +77,12 @@ struct GitGets {
     local: HashMap<String, String>,
     /// Names the tree that a checkout takes the attributes of the files from.
     attributes_of: String,
+    /// Names the folder that a repository is not looked for in, nor above it.
+    not_above: String,
     clone: Vec<String>,
     deepen: Vec<String>,
+    /// Has it say one `.` for each file and folder of a commit.
+    files: Vec<String>,
     text_diff: Vec<String>,
     /// The tree without files, by the length of its name.
     empty_tree: HashMap<String, String>,
@@ -94,6 +98,7 @@ struct Limits {
     most_history: u32,
     clone_bytes: u64,
     nested_folders: usize,
+    files: usize,
     record_bytes: usize,
     heads: usize,
     repositories: usize,
@@ -353,7 +358,10 @@ fn shown(text: &str) -> String {
         !matches!(letter, '\n' | '\t')
             && (matches!(
                 letter.general_category(),
-                GeneralCategory::Control | GeneralCategory::Format
+                GeneralCategory::Control
+                    | GeneralCategory::Format
+                    | GeneralCategory::LineSeparator
+                    | GeneralCategory::ParagraphSeparator
             ) || BLANK
                 .iter()
                 .any(|(low, high)| (low..=high).contains(&&code)))

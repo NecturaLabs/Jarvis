@@ -16,6 +16,8 @@ pub struct Call<'a> {
     pub alone: bool,
     /// Asked twice a second while it runs. It is stopped once this says so.
     pub too_much: Option<&'a dyn Fn() -> bool>,
+    /// Whether it may end once it has said more than is kept.
+    pub only_start: bool,
 }
 
 impl<'a> Call<'a> {
@@ -28,6 +30,7 @@ impl<'a> Call<'a> {
             with: &[],
             alone: false,
             too_much: None,
+            only_start: false,
         }
     }
 }

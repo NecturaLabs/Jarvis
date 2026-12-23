@@ -165,6 +165,14 @@ class Heads:
             del rows[:-MAX_PER_URL]
             self.changed = True
 
+    def _newer(self, url: str, installed: str) -> list[tuple[str, float]]:
+        """Return the heads seen after the installed one.
+
+        A run that was killed before it could record that it moved on leaves the others behind.
+        """
+        after = self.first_seen(url, installed)
+        return [(c, t) for c, t in self.seen.get(url, []) if after is None or t > after]
+
     def ready(self, url: str, installed: str, now: float, wait_s: float) -> list[str]:
         """Return the commits an update may move to, the newest seen first.
 
@@ -174,14 +182,14 @@ class Heads:
         accepted = set(self.accepted.get(url, []))
         found = [
             (when, c)
-            for c, when in self.seen.get(url, [])
-            if c != installed and (c in accepted or now - when >= wait_s)
+            for c, when in self._newer(url, installed)
+            if c in accepted or now - when >= wait_s
         ]
         return [c for _, c in sorted(found, reverse=True)]
 
     def next_allowed(self, url: str, installed: str, now: float, wait_s: float) -> float:
         """Return when the oldest head seen, other than the installed one, has waited enough."""
-        pending = [when for c, when in self.seen.get(url, []) if c != installed]
+        pending = [when for _, when in self._newer(url, installed)]
         return min(pending, default=now) + wait_s
 
     def announce(self, url: str, commit: str, until: float) -> bool:

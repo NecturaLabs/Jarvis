@@ -209,7 +209,7 @@ impl Downloads<'_> {
             Ready::Fresh(fresh) => fresh,
         };
         fetch::builds_on(&mut self.git, &mut fresh, folder, &before, self.most_bytes)?;
-        let delta = fetch::delta(&mut self.git, &fresh, folder, &before)?;
+        let delta = fetch::delta(&mut self.git, &fresh, folder, &before, self.most_bytes)?;
         fetch::swap(folder, &fresh)?;
         self.heads.moved(address, &fresh.commit);
         Ok(Change {

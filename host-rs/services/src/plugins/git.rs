@@ -61,6 +61,9 @@ impl Git<'_> {
             with.extend(gets.local.iter().map(|(name, value)| (&**name, &**value)));
         }
         with.extend(how.attributes.map(|tree| (&*gets.attributes_of, tree)));
+        // The plugins' folder can lie in a repository of the user's, which has settings, too.
+        let above = within.parent().unwrap_or(within).to_string_lossy();
+        with.push((&gets.not_above, &above));
         let seconds = match how.far {
             true => KNOWS.limits.clone_s,
             false => KNOWS.limits.git_s,
@@ -69,6 +72,7 @@ impl Git<'_> {
             with: &with,
             alone: true,
             too_much: how.too_big,
+            only_start: true,
             ..Call::of(&all, within, Duration::from_secs(seconds))
         };
         let ended = self.ways.run(&call).map_err(|why| {
@@ -81,12 +85,13 @@ impl Git<'_> {
                 false => Trouble::Because(short(&why)),
             }
         })?;
-        let answer = lines(&ended.out);
+        // A `\r` alone ends no line. A guide could make one look like another in a review.
+        let answer = strip(&ended.out.replace("\r\n", "\n")).to_owned();
         Ok(Said {
             code: ended.code,
             is_whole: ended.out.len() < MOST,
             text: match answer.is_empty() {
-                true => lines(&ended.err),
+                true => strip(&ended.err.replace('\r', "\n")).to_owned(),
                 false => answer,
             },
         })
@@ -109,7 +114,7 @@ impl Git<'_> {
         how: How<'_>,
     ) -> Result<Said, Trouble> {
         let said = self.run(within, args, how)?;
-        if said.code == 0 {
+        if said.code == 0 || !said.is_whole {
             return Ok(said);
         }
         let about = [("command", args[0]), ("why", &*short(&shown(&said.text)))];
@@ -134,12 +139,6 @@ impl Git<'_> {
             false => Err(because("no_head", &[])),
         }
     }
-}
-
-/// What a program printed as Python reads it: each line ends with `\n`, and no blanks stand around.
-fn lines(said: &str) -> String {
-    let said = said.replace("\r\n", "\n").replace('\r', "\n");
-    strip(&said).to_owned()
 }
 
 /// Whether a text is the whole name of a commit, which Git can be given as such.

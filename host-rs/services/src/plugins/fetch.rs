@@ -26,7 +26,7 @@ use rustix::{
 use super::{
     KNOWS, NEW, Trouble, because,
     change::Delta,
-    git::{Git, How, empty_tree},
+    git::{Git, How, Said, empty_tree},
     is_folder, say, start_of,
 };
 use crate::python::{reason, trouble};
@@ -144,16 +144,10 @@ pub fn fetch(git: &mut Git<'_>, wants: &Wants<'_>, commits: &[String]) -> Result
     prepare(wants.within)?;
     let beside = Private::new(wants.within, NEW).map_err(|why| of(&why, wants.within))?;
     let folder = new_in(&beside);
-    // Git takes away what it made when it is stopped, so that it was too large is kept.
-    let was_big = Cell::new(false);
-    let too_big = || {
-        was_big.set(was_big.get() || bytes(&folder) > wants.most_bytes);
-        was_big.get()
-    };
+    let too_big = watch(&folder, wants.most_bytes);
     let made = brought(git, wants, commits, &folder, &too_big);
     if !matches!(made, Err(Trouble::Stopped)) && too_big() {
-        let limit = (wants.most_bytes >> 20).to_string();
-        return Err(because("too_big", &[("limit", &limit)]));
+        return Err(big(wants.most_bytes));
     }
     let (chosen, history, off) = made?;
     let Some(commit) = chosen else {
@@ -207,6 +201,7 @@ fn brought(
         _ => pick(git, folder, commits, &mut history, too_big)?,
     };
     if let Some(commit) = &chosen {
+        count(git, folder, commit, too_big)?;
         let how = How {
             attributes: Some(empty_tree(commit)),
             ..far
@@ -218,6 +213,28 @@ fn brought(
         )?;
     }
     Ok((chosen, history, off))
+}
+
+/// Checks that a commit does not hold too many files, before Git lists them all in memory: a small
+/// repository can name one folder in others again and again.
+fn count(
+    git: &mut Git<'_>,
+    folder: &Path,
+    commit: &str,
+    too_big: &dyn Fn() -> bool,
+) -> Result<(), Trouble> {
+    let mut args: Vec<_> = KNOWS.git.files.iter().map(String::as_str).collect();
+    args.push(commit);
+    let how = How {
+        too_big: Some(too_big),
+        ..How::default()
+    };
+    let said = git.read_start(folder, &args, how)?;
+    let limit = KNOWS.limits.files;
+    match said.text.lines().count() > limit {
+        true => Err(because("too_many", &[("limit", &limit.to_string())])),
+        false => Ok(()),
+    }
 }
 
 /// The first of `commits` that is on the branch, and those that are not. One that cannot be told
@@ -282,6 +299,7 @@ pub fn delta(
     fresh: &Fresh,
     folder: &Path,
     before: &str,
+    most_bytes: u64,
 ) -> Result<Delta, Trouble> {
     let base = base(before, &fresh.commit);
     let args = [
@@ -293,8 +311,11 @@ pub fn delta(
         &fresh.commit,
         "--",
     ];
-    let said = git.read(&fresh.path(), &args, How::default())?;
-    let names = said.split('\0').filter(|name| !name.is_empty());
+    let said = compared(git, fresh, &args, most_bytes)?;
+    if !said.is_whole {
+        return Err(because("git_endless", &[("command", args[0])]));
+    }
+    let names = said.text.split('\0').filter(|name| !name.is_empty());
     let mut files: Vec<_> = names.map(str::to_owned).collect();
     files.sort_unstable();
     let guides = files
@@ -313,6 +334,41 @@ pub fn delta(
         guides,
         sources,
     })
+}
+
+/// What Git says of the difference between two commits, or the start of it. It fetches what it needs
+/// and the clone left out, until that is too large.
+pub fn compared(
+    git: &mut Git<'_>,
+    fresh: &Fresh,
+    args: &[&str],
+    most_bytes: u64,
+) -> Result<Said, Trouble> {
+    let path = fresh.path();
+    let too_big = watch(&path, most_bytes);
+    let how = How {
+        too_big: Some(&too_big),
+        ..How::default()
+    };
+    let said = git.read_start(&path, args, how);
+    if !matches!(said, Err(Trouble::Stopped)) && too_big() {
+        return Err(big(most_bytes));
+    }
+    said
+}
+
+/// Says whether a folder is or was larger than `most_bytes`. Git takes away what it made when it is
+/// stopped.
+fn watch(folder: &Path, most_bytes: u64) -> impl Fn() -> bool {
+    let was_big = Cell::new(false);
+    move || {
+        was_big.set(was_big.get() || bytes(folder) > most_bytes);
+        was_big.get()
+    }
+}
+
+fn big(most_bytes: u64) -> Trouble {
+    because("too_big", &[("limit", &(most_bytes >> 20).to_string())])
 }
 
 /// What a commit is compared with.

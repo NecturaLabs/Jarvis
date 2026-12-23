@@ -6,7 +6,7 @@ use super::{
     Downloads, KNOWS, Trouble, because,
     change::{Delta, when},
     fetch, fields,
-    git::{How, is_start},
+    git::is_start,
     is_folder, say, short, shown, start_of,
     sync::{Wanted, apart, markets},
 };
@@ -150,7 +150,7 @@ impl Downloads<'_> {
             return Ok(None);
         }
         self.heads.see(address, &newest, now);
-        let (delta, diff, market_diff) = self.compared(wanted, installed, &newest)?;
+        let (delta, [diff, market_diff], is_whole) = self.compared(wanted, installed, &newest)?;
         let most = KNOWS.limits.review;
         let first = self.heads.first_seen(address, &newest).unwrap_or(now);
         let shown_all = |all: &[String]| all.iter().map(|one| shown(one)).collect();
@@ -162,7 +162,7 @@ impl Downloads<'_> {
             files: shown_all(&delta.files),
             guides: shown_all(&delta.guides),
             sources: shown_all(&delta.sources),
-            diff_cut: is_cut(&diff) || is_cut(&market_diff),
+            diff_cut: !is_whole || is_cut(&diff) || is_cut(&market_diff),
             diff: start(&diff),
             market_diff: start(&market_diff),
             accepted: false,
@@ -179,14 +179,14 @@ impl Downloads<'_> {
         Ok(Some(waiting))
     }
 
-    /// What a commit changes: which files, the text of the guides, and the marketplace's file. It is
-    /// brought beside what is used and removed again.
+    /// What a commit changes: which files, the text of the guides and of the marketplace's file, and
+    /// whether those are whole. It is brought beside what is used and removed again.
     fn compared(
         &mut self,
         wanted: &Wanted,
         installed: &str,
         newest: &str,
-    ) -> Result<(Delta, String, String), Trouble> {
+    ) -> Result<(Delta, [String; 2], bool), Trouble> {
         let wants = fetch::Wants {
             address: &wanted.address,
             within: wanted.folder.parent().unwrap_or(&wanted.folder),
@@ -209,20 +209,20 @@ impl Downloads<'_> {
                 self.most_bytes,
             )?;
         }
-        let delta = fetch::delta(&mut self.git, &fresh, folder, installed)?;
+        let delta = fetch::delta(&mut self.git, &fresh, folder, installed, self.most_bytes)?;
         let base = fetch::base(installed, newest);
         let market = jarvis_tools_guides::market::FILE.join("/");
+        let mut is_whole = true;
         let mut diff = |path: &str| {
             let mut args = vec!["diff"];
             args.extend(KNOWS.git.text_diff.iter().map(String::as_str));
             args.extend([base, newest, "--", path]);
-            // The start of one that never ends is longer than what is shown, and so cannot be
-            // accepted either.
-            let said = self.git.read_start(&fresh.path(), &args, How::default());
-            said.map(|said| shown(&said.text))
+            let said = fetch::compared(&mut self.git, &fresh, &args, self.most_bytes)?;
+            is_whole &= said.is_whole;
+            Ok::<_, Trouble>(shown(&said.text))
         };
-        let guides = diff(":(glob)**/skills/*/SKILL.md")?;
-        Ok((delta, guides, diff(&market)?))
+        let diffs = [diff(":(glob)**/skills/*/SKILL.md")?, diff(&market)?];
+        Ok((delta, diffs, is_whole))
     }
 }
 

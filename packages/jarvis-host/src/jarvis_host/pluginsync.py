@@ -27,7 +27,7 @@ from jarvis import config, contract, paths
 from jarvis.audit import AuditLog, last_event
 from jarvis_host import pluginchange, pluginheads, plugins
 from jarvis_host.pluginchange import Change, _when
-from jarvis_host.update import UpdateError
+from jarvis_host.update import EndlessError, UpdateError
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -49,6 +49,7 @@ MAX_DEPTH: Final = _LIMITS["most_history"]
 # Commits added to a clone's history at a time, after the first FETCH_DEPTH.
 DEEPEN_STEP: Final = _LIMITS["more_history"]
 MAX_FOLDERS: Final = _LIMITS["nested_folders"]  # one in another, in a repository
+MAX_FILES: Final = _LIMITS["files"]  # with the folders, in one commit
 MAX_AUDITED_FILES = pluginchange.MAX_AUDITED_FILES
 # Of skill text changes `jarvisctl plugins review` shows for one repository.
 MAX_REVIEW_CHARS: Final = _LIMITS["review"]
@@ -60,8 +61,8 @@ _FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_C
 SAFE: Final[tuple[str, ...]] = tuple(
     word for setting in _GIT["settings"] for word in ("-c", setting)
 )
-# What Git may inherit: where it is, its home, the network settings. Nothing else of the
-# owner's environment (their Git configuration, credentials and `GIT_*` settings stay out).
+# What Git may inherit: where it is and the network settings. Nothing else of the owner's
+# environment: their home, Git configuration, credentials and `GIT_*` settings stay out.
 INHERITED: Final[tuple[str, ...]] = tuple(_GIT["inherited"])
 # Letters that print as nothing: fillers, a blank braille cell, variation selectors.
 _BLANKS: Final = tuple((int(low, 16), int(high, 16)) for low, high in contract.PLUGINS["blank"])
@@ -85,6 +86,15 @@ class OffBranchError(PluginError):
     """A commit that is no longer on the repository's branch, or not shown to be."""
 
 
+class TooMuchSaidError(PluginError):
+    """Git said more than is read. `said` has the start of it."""
+
+    def __init__(self, message: str, said: str) -> None:
+        """Keep what was said by then."""
+        super().__init__(message)
+        self.said = said
+
+
 @dataclass(slots=True)
 class Follow:
     """What moving a repository to a newer commit needs: the heads seen, the wait and the clock."""
@@ -95,8 +105,10 @@ class Follow:
     audit: AuditLog
 
 
-def _env(*, local: bool = False, attributes: str = "") -> dict[str, str]:
+def _env(cwd: Path, *, local: bool = False, attributes: str = "") -> dict[str, str]:
     env = {name: os.environ[name] for name in INHERITED if name in os.environ}
+    # The plugins folder can lie in a repository of the owner's, which has settings, too.
+    env[_GIT["not_above"]] = str(cwd.parent)
     if local:
         env.update(_GIT["local"])  # a partial clone must not fetch what it is asked about
     if attributes:
@@ -133,6 +145,7 @@ class Git:
 
         Raises:
             PluginError: Git is missing, ran past `timeout` or was stopped by `abort_when`.
+            TooMuchSaidError: a watched Git (`abort_when`) said more than is read.
         """
         watch = {} if abort_when is None else {"abort_when": abort_when}
         try:
@@ -140,12 +153,15 @@ class Git:
                 ("git", *SAFE, *args),
                 cwd=cwd,
                 timeout=timeout,
-                env=_env(local=local, attributes=attributes),
+                env=_env(cwd, local=local, attributes=attributes),
                 show=False,
                 **watch,
             )
         except FileNotFoundError as error:
             raise PluginError(_NOT_FOUND) from error
+        except EndlessError as error:
+            msg = _said("git_endless", command=args[0])
+            raise TooMuchSaidError(msg, error.said.strip()) from error
         except (OSError, UpdateError) as error:
             raise PluginError(plugins.tidy(str(error), _REASON)) from error
         return done.returncode, (done.stdout or "").strip() or (done.stderr or "").strip()
@@ -381,13 +397,7 @@ def _fill(
         tip = git.head(partial)[0]
         chosen, dropped = _pick(git, partial, commits, tip, too_big) if commits else (tip, [])
         if chosen:
-            git.read(
-                partial,
-                *("checkout", "--quiet", "--detach", chosen, "--"),
-                timeout=CLONE_S,
-                abort_when=too_big,
-                attributes=_EMPTY_TREE[len(chosen)],
-            )
+            _check_out(git, partial, chosen, too_big)
     except PluginError:
         if too_big():
             raise PluginError(msg) from None
@@ -400,6 +410,34 @@ def _fill(
     if check is not None:
         check(partial)
     return Fetched(git.head(partial)[0], tuple(dropped))
+
+
+def _check_out(git: Git, partial: Path, commit: str, too_big: Callable[[], bool]) -> None:
+    """Write the files of `commit`, unless there are too many, each as it is in the repository."""
+    _count(git, partial, commit, too_big)
+    git.read(
+        partial,
+        *("checkout", "--quiet", "--detach", commit, "--"),
+        timeout=CLONE_S,
+        abort_when=too_big,
+        attributes=_EMPTY_TREE[len(commit)],
+    )
+
+
+def _count(git: Git, partial: Path, commit: str, too_big: Callable[[], bool]) -> None:
+    """Check that `commit` does not hold too many files, before Git lists them all in memory.
+
+    A small repository can name one folder in others again and again.
+
+    Raises:
+        PluginError: it holds more than `MAX_FILES`.
+    """
+    try:
+        found = git.read(partial, *_GIT["files"], commit, abort_when=too_big)
+    except TooMuchSaidError as error:
+        found = error.said
+    if found.count(".") > MAX_FILES:
+        raise PluginError(_said("too_many", limit=MAX_FILES))
 
 
 def _git_clone(git: Git, url: str, partial: Path, depth: int, too_big: Callable[[], bool]) -> None:
@@ -502,6 +540,26 @@ def _sources(folder: Path) -> set[tuple[str, str]]:
     return {(entry.name, entry.source.url) for entry in market.entries if entry.source.url}
 
 
+def _compared(git: Git, folder: Path, *words: str) -> str:
+    """Return what Git says of the difference between two commits in `folder`.
+
+    It fetches what it needs and the clone left out, until that is too big.
+
+    Raises:
+        PluginError: Git failed, said too much, or the folder became too big.
+    """
+
+    def too_big() -> bool:
+        return _tree_bytes(folder) > MAX_CLONE_BYTES
+
+    try:
+        return git.read(folder, "diff", *words, abort_when=too_big)
+    except PluginError:
+        if too_big():
+            raise PluginError(_said("too_big", limit=MAX_CLONE_BYTES // 2**20)) from None
+        raise
+
+
 def _changed(git: Git, folder: Path, partial: Path, before: str, after: str) -> Delta:
     """Return what changed from the installed `folder` at `before` (none) to `after` in `partial`.
 
@@ -509,7 +567,7 @@ def _changed(git: Git, folder: Path, partial: Path, before: str, after: str) -> 
     installed one did not.
     """
     base = before or _EMPTY_TREE[len(after)]  # nothing installed: everything is new
-    out = git.read(partial, "diff", "--name-only", "-z", "--no-renames", base, after, "--")
+    out = _compared(git, partial, "--name-only", "-z", "--no-renames", base, after, "--")
     names = tuple(sorted(name for name in out.split("\0") if name))
     return Delta(
         names,
@@ -945,13 +1003,15 @@ def _update(cfg: config.Config, launch: Launch) -> int:
 def _hidden(char: str) -> bool:
     """Return whether `char` is a control, format or blank-looking character a person cannot see."""
     return char not in "\n\t" and (
-        unicodedata.category(char) in {"Cc", "Cf"}
+        unicodedata.category(char) in {"Cc", "Cf", "Zl", "Zp"}
         or any(low <= ord(char) <= high for low, high in _BLANKS)
     )
 
 
 def shown(text: str) -> str:
-    """Return `text` with every control, invisible and blank-looking character shown as `?`.
+    r"""Return `text` with every control, invisible and blank-looking character shown as `?`.
+
+    So is each that ends a line but `\n`: a skill could make a line look like another one with it.
 
     What a repository's text and file names say reaches only the owner's terminal, and a terminal
     obeys escape sequences, so none is passed on. Characters that print as nothing (a Hangul
@@ -964,13 +1024,10 @@ def text_diff(git: Git, folder: Path, before: str, after: str, *paths: str) -> s
     """Return the text changes between two commits in `paths` (Git path filters).
 
     `--text` makes every file text, so a NUL byte or a `diff` attribute in the repository cannot
-    turn a change into "Binary files differ"; no external diff or text conversion runs.
+    turn a change into "Binary files differ"; no external diff or text conversion runs. What the
+    clone left out is fetched, until that is too big.
     """
-    return git.read(
-        folder,
-        *("diff", *_GIT["text_diff"]),
-        *(before, after, "--", *paths),
-    )
+    return _compared(git, folder, *_GIT["text_diff"], before, after, "--", *paths)
 
 
 @dataclass(frozen=True, slots=True)
@@ -980,6 +1037,7 @@ class _Waiting:
     delta: Delta
     diff: str
     market_diff: str
+    whole: bool  # whether that is all of the text
 
 
 def _compare(git: Git, folder: Path, url: str, before: str, head: str) -> _Waiting:
@@ -1000,10 +1058,18 @@ def _compare(git: Git, folder: Path, url: str, before: str, head: str) -> _Waiti
         base = before or _EMPTY_TREE[len(head)]
         if before:
             _builds_on(git, partial, folder, before, head)
+        texts: list[str] = []
+        whole = True
+        for path in (plugins.SKILL_PATHSPEC, "/".join(plugins.MARKETPLACE_FILE)):
+            try:
+                texts.append(text_diff(git, partial, base, head, path))
+            except TooMuchSaidError as error:
+                texts.append(error.said)
+                whole = False
         return _Waiting(
             _changed(git, folder, partial, before, head),
-            text_diff(git, partial, base, head, plugins.SKILL_PATHSPEC),
-            text_diff(git, partial, base, head, "/".join(plugins.MARKETPLACE_FILE)),
+            *texts,
+            whole=whole,
         )
     finally:
         shutil.rmtree(partial, ignore_errors=True)
@@ -1052,7 +1118,7 @@ def _review_one(  # ruff: ignore[too-many-parameters] - one repository: what it 
         "new_sources": [shown(source) for source in waiting.delta.new_sources],
         "diff": diff[:MAX_REVIEW_CHARS],
         "market_diff": market_diff[:MAX_REVIEW_CHARS],
-        "diff_cut": max(len(diff), len(market_diff)) > MAX_REVIEW_CHARS,
+        "diff_cut": not waiting.whole or max(len(diff), len(market_diff)) > MAX_REVIEW_CHARS,
         "accepted": False,
     }
     why = _verdict(row, accept) if accept else ""
