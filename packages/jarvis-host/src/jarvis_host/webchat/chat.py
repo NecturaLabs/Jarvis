@@ -1467,7 +1467,7 @@ class ChatService:
                 resume=resume.checkpoint if resume is not None else None,
                 window=self.model_status().context,
             )
-            if hosting and web_turn.site_change:
+            if hosting and (web_turn.site_change or web_turn.site_begun):
                 return hosting.finish(web_turn, profile, reply, cancelled, steering=steering)
             return reply
 

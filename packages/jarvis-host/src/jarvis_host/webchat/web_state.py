@@ -160,6 +160,7 @@ class WebTurn:
     sites: list[dict[str, object]] = field(default_factory=list)
     site: dict[str, object] = field(default_factory=dict)
     site_change: dict[str, object] = field(default_factory=dict)
+    site_begun: bool = False  # it had begun to change a site when a restart cut it
     partial: str = ""  # the reply as far as it was written: kept when the request is stopped
     # The run's last checkpoint, and the last step it covers: what a stopped request had read.
     checkpoint: dict[str, object] | None = None

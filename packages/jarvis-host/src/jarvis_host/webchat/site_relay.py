@@ -29,7 +29,9 @@ class SiteRelay:
         rows = [] if turn and turn.recovering else site_api.inventory(site, profile)
         if not turn or not turn.run_id:
             return rows
-        return site.site_store().start(profile, turn.run_id, rows, recovering=turn.recovering)
+        store = site.site_store()
+        turn.site_begun = turn.recovering and store.claimed(profile, turn.run_id)
+        return store.start(profile, turn.run_id, rows, recovering=turn.recovering)
 
     def finish(
         self,
@@ -43,6 +45,8 @@ class SiteRelay:
         """Apply only a complete turn, preserving independent work in its reply."""
         from jarvis_host.webchat import site_api  # ruff: ignore[import-outside-top-level] - server cycle
 
+        if turn.site_begun:
+            return reply + "\n\n" + SAID["unconfirmed"]
         if steering:
             steering.close()
             if steering.left():
