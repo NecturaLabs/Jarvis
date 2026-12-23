@@ -246,6 +246,24 @@ def test_python_hears_what_the_program_cut(tmp_path: Path, program: Make, *, fai
     assert script.told[2]["words"] == (None if fails else "hello there")
 
 
+def test_words_the_program_cannot_read_are_not_heard(tmp_path: Path, program: Make) -> None:
+    sound = tmp_path / "sound.pcm"
+    sound.write_bytes(bytes(20))
+    piece = {"file": str(sound), "first": 0, "end": 5, "limit": 60.0}
+    script = program(f"""
+        call = hear()
+        say(type="hear", request=call["request"], id=call["id"], piece={piece!r})
+        hear()
+        answer(call, seen={_SEEN!r})
+        hear()
+    """)
+    watcher, _ = _watcher(script, tmp_path, words="half \ud800")
+
+    assert watcher.watch_admitted(URL, None, {}).origin is Origin.WEB
+
+    assert script.told[2]["words"] is None
+
+
 @pytest.mark.parametrize("left", ["pipe", "folder", "link", "nothing"])
 def test_only_a_file_is_heard(tmp_path: Path, program: Make, left: str) -> None:
     sound = tmp_path / "sound.pcm"
