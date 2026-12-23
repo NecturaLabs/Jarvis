@@ -62,7 +62,7 @@ How each side reads them:
   `LIMITS.at("message").at("characters").whole()` is read while the client is compiled, so a name that is missing is a build error.
   Of `host-rs/`, `web` reads `web.json`, `limits.json` and `texts.json` among others, `tools-web` `web.json`, `tools-spotify` `spotify.json` and `texts.json`, `tools-media` `media.json` and
   `files.json`, `tools-pc` `files.json`, `serious.json`, `shell.json` and `coding.json`, `tools-about` `about.json`, `tools-desktop` `desktop.json`, `tools` through `cli-rs/documents` `document.json`, `tools-processes` `processes.json`, `tools-memory` `memory_tools.json`, `languages.json` and `session_search.json`, `tools-guides` `skills.json` and `guides/`, `gate` `gate.json`, `schedule` `schedule.json`, `settings` `settings.json`, `voices.json` and `languages.json`,
-  `ctl` `jarvisctl.json`, `kept.json`, `doctor.json` and `models.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json` and `updates.json`. The programs of `host-rs/` carry
+  `ctl` `jarvisctl.json`, `kept.json`, `doctor.json` and `models.json`, `filter` the folder `filters/`, `reports` and `tools-artifacts` `limits.json`, `choices.json` and `texts.json`, and `services` `services.json`, `updates.json` and `plugins.json`. The programs of `host-rs/` carry
   a digest of this folder without `cases/` and this file, so any other change here asks for a new build of them.
 - **Python:** `jarvis/contract.py` reads them once at import: `contract.LIMITS["message"]["characters"]`.
   The folder `contracts` beside it holds a link to each JSON file that `contract.py` reads. A new one needs its
