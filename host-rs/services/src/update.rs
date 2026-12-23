@@ -6,17 +6,19 @@ use std::path::Path;
 
 use crate::{
     apply::Apply,
-    builds::Wanted,
+    builds::{self, Supply, Wanted},
     checkout::{Checkout, root, start_of},
     contract::of_updates,
     files, mode, newer,
     place::Place,
     ran::Ran,
+    runner::Runner,
     steps::{Steps, Trouble, failed, uv},
     strata::{Mode, Role, Strata},
     strataupdate::Installed,
     timer,
     units::UPDATE_TIMER,
+    ways::{Call, Ended, Ways},
 };
 
 /// The exit code of an update that waits: another is made, or a request is answered.
@@ -69,6 +71,45 @@ pub fn run(steps: &mut Steps<'_>, asked: &Asked) -> i32 {
             steps.note("update", &[("result", "stopped")]);
             INTERRUPTED
         }
+    }
+}
+
+/// `install.sh --programs`, for as far as a program can do it: a whole build that is kept beside a
+/// damaged one gets the published programs of the commit `root` is at. Building them is left to
+/// `install.sh`. Returns the exit code.
+pub fn repair(place: &Place, root: &Path) -> i32 {
+    let made = alone(place).and_then(|_held| {
+        let mut ways = Alone(Runner::new(place)?);
+        let mut wanted = Wanted::new(place);
+        wanted.compiles = false;
+        builds::repair(root, &wanted, &mut ways).map_err(Trouble::from)
+    });
+    let Err(why) = made else {
+        return 0;
+    };
+    eprintln!("jarvis: {why}");
+    match why {
+        Trouble::Busy(_) => BUSY,
+        _ => 1,
+    }
+}
+
+/// A repair has no more to it than the programs it runs and what it prints.
+struct Alone<'a>(Runner<'a>);
+
+impl Ways for Alone<'_> {
+    fn run(&mut self, call: &Call<'_>) -> Result<Ended, String> {
+        self.0.run(call)
+    }
+}
+
+impl Supply for Alone<'_> {
+    fn say(&mut self, line: &str) {
+        println!("jarvis: {line}");
+    }
+
+    fn warn(&mut self, line: &str) {
+        eprintln!("jarvis: {line}");
     }
 }
 

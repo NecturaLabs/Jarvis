@@ -226,7 +226,7 @@ Environment=XDG_DATA_HOME=<home>/data
 Environment=XDG_STATE_HOME=<home>/state
 ExecStart=<bin>/jarvisctl run
 Restart=on-failure
-RestartPreventExitStatus=2
+RestartPreventExitStatus=2 127
 RestartSec=5
 RestartSteps=5
 RestartMaxDelaySec=120

@@ -220,7 +220,7 @@ def test_the_model_condition_is_omitted_when_no_run_config_is_set(tmp_path: Path
 def test_a_setup_error_is_not_restarted() -> None:
     lines = _lines(services.jarvis_unit())
 
-    assert "RestartPreventExitStatus=2" in lines
+    assert "RestartPreventExitStatus=2 127" in lines
     assert "Restart=on-failure" in lines
 
 

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Starts `jarvisctl`: the Rust program of this checkout, which leaves to Python what it does not do.
-# Without one that runs, Python does all of it.
+# Without one that runs, Python does all of it. One that is damaged is not started, and nothing in
+# its place: what to run is said, and the exit code is 127.
 #
-# Everything ends in `exec`, so the process that was started is the command itself: its ID, its
+# Everything else ends in `exec`, so the process that was started is the command itself: its ID, its
 # signals, its exit code and what it tells systemd are the command's.
 
 unset -f command # one that someone exported to this shell
@@ -18,11 +19,10 @@ esac
 bin=${here%/*}
 environment=${bin%/*}
 checkout=${environment%/*}
-# The build itself and not the link to it, which an update may turn to another at any moment.
-program=$(command -p readlink -f -- "${checkout}/host-rs/target/release/jarvis-ctl")
 
 # Whether the checkout, the program and each folder between them are the user's, and no one else may
-# write there. An environment in a shared folder has only a stranger's program beside it.
+# write there. An environment in a shared folder has only a stranger's program beside it. Notes what
+# the program and its sums are now, for `is_whole`.
 is_own() {
   [ "${environment##*/}" = .venv ] || return 1
   path=${program}
@@ -35,16 +35,49 @@ is_own() {
     set -- "$@" "${path}"
   done
   user=
-  for found in $(command -p stat -c %u:%a -- /proc/self/ "$@" 2>/dev/null); do
-    user=${user:-${found%:*}} # of the process itself, which comes first
-    case ${found} in
+  # In every language with a point in the times: `is_whole` counts with them.
+  for found in $(LC_ALL=C command -p stat -c %u:%a:%d:%i:%s:%.9Y:%.9Z -- /proc/self/ "$@" 2>/dev/null); do
+    if [ -z "${user}" ]; then # of the process itself, which comes first and is as old as this look
+      user=${found%%:*}
+      time=${found##*:}
+      is_now=
+      continue
+    fi
+    is_now=${is_now:-${found}} # of the program, which comes next
+    mode=${found#*:}
+    case ${mode%%:*} in
       *[2367]? | *[2367]) return 1 ;;
-      "${user}":*) ;;
-      *) return 1 ;;
+      *) ;;
     esac
+    [ "${found%%:*}" = "${user}" ] || return 1
   done
+  [ -n "${user}" ]
 }
 
+# Whether the program is the one that was put there, by the sums beside it. It is read again when it
+# or the sums changed since it was last found whole, and once after each start of the PC: a drive
+# that loses a byte changes nothing else of a file. 0: it is. 1: it is damaged. 2: nobody can say.
+is_whole() {
+  [ -x "${program}" ] || return 1
+  boot='' sum=''
+  { read -r boot </proc/sys/kernel/random/boot_id; } 2>/dev/null
+  while read -r word name || [ -n "${name}" ]; do # the last line may lack its end
+    [ "${name}" = jarvis-ctl ] && sum=${word}
+  done <"${sums}"
+  is_now="${boot} ${sum} ${is_now}"
+  { read -r was <"${program%/*}/.whole"; } 2>/dev/null && [ "${was}" = "${is_now}" ] && return
+  found=$(command -p sha256sum <"${program}")
+  [ $? -lt 126 ] || return 2 # it did not run, or was killed: that says nothing of the program
+  [ "${found%% *}" = "${sum}" ] || return 1
+  # One that changed this very second could change again and look the same.
+  changed=${is_now##*:}
+  if [ -n "${boot}" ] && [ "${changed%.*}" -lt "$((${time%.*} - 1))" ]; then
+    { echo "${is_now}" >"${program%/*}/.whole"; } 2>/dev/null
+  fi
+  return 0
+}
+
+# 0: the program is started. 1: Python is. 2: neither, for the program is damaged.
 runs() {
   for word in "$@"; do
     case ${word} in
@@ -53,7 +86,19 @@ runs() {
       *) ;;
     esac
   done
+  # The build itself and not the link to it, which an update may turn to another at any moment.
+  program=$(command -p readlink -f -- "${checkout}/host-rs/target/release/jarvis-ctl")
+  sums=${program%/*}/SHA256SUMS
   is_own || return 1
+  if [ -f "${sums}" ]; then
+    is_whole
+    case $? in
+      0) return 0 ;;
+      1) return 2 ;;
+      *) ;;
+    esac
+  fi
+  # One that cannot be compared, of a build from before the sums or from Cargo, says what it is.
   # One for another processor, or cut short, fails here and not in the middle of a command. One
   # that hangs is ended. An empty one ends well, so what it says counts. One line of it is enough: a
   # process it left behind could keep the rest open. The braces keep what the shell says of a crash
@@ -68,8 +113,31 @@ runs() {
   esac
 }
 
-if runs "$@"; then
-  exec "${program}" command "${environment}" "$@"
+# The text $1 as one word for a shell, whatever is in it.
+quoted() {
+  rest=$1 word=
+  while [ "${rest#*\'}" != "${rest}" ]; do
+    word="${word}${rest%%\'*}'\\''"
+    rest=${rest#*\'}
+  done
+  printf "'%s'" "${word}${rest}"
+}
+
+program=
+runs "$@"
+how=$?
+# Or an update or a repair has just put another one there, even after this one was found whole.
+if [ "${how}" = 2 ] || ! [ -x "${program}" ]; then
+  runs "$@"
+  how=$?
 fi
+case ${how} in
+  0) exec "${program}" command "${environment}" "$@" ;;
+  2)
+    printf 'jarvisctl: its program is damaged. Repair it with: bash %s --programs\n' "$(quoted "${checkout}/install.sh")" >&2
+    exit 127
+    ;;
+  *) ;;
+esac
 # `-P`: the folder a command is run in holds none of Jarvis's code.
 exec "${bin}/python" -P -m jarvis_host.cli "$@"
