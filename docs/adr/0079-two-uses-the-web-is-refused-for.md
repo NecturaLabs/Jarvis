@@ -85,7 +85,9 @@ and a preview of a site reaches only that site, so they are not checked.
 - **Good:** the words decide nothing by themselves, and the two purposes are refused in any language the model knows.
 - **Good:** a filter can be added, changed or switched off without touching a tool.
 - **Bad:** each check is a model call. On 2026-12-22 the first wording took 0.93 s at the median on a
-  busy PC and judged all 68 cases right (`tools/filter_bench.py`).
+  busy PC and judged all 68 cases right (`tools/filter_bench.py`). On 2026-12-23 the two looks took 0.78 s at the median and
+  3.2 s at the 90th percentile, also on a busy PC. They judged 168 of 175 cases right, most of them far harder: every allowed
+  request passed, and everything about minors was refused.
 - **Bad:** the model can be wrong in both directions, and somebody who hides the purpose well gets through.
 - **Bad:** over HTTPS the server sees which site a command contacts, not what it asks for there. For a script, the filter
   has the command, the site and the user's words. Which other site answers behind an allowed one, and where that sends a command on to
