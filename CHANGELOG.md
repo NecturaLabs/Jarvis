@@ -1272,6 +1272,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
+- A scheduled request runs once, even when it is given out twice or the clock is set back meanwhile.
 - Jarvis Web shows nothing that a removed account shared: its public documents and sites answer like links that do not
   exist. They are back when the account is approved again.
 - A shared document can no longer fill the memory of the web server (a small table with many columns and empty rows) or

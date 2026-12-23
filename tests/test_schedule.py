@@ -1004,3 +1004,69 @@ def test_a_job_that_began_is_not_cancelled_as_held(tmp_path: Path) -> None:
     refused = _run(ops, "schedule_cancel", id="1")
 
     assert refused.spoken == "I don't have a reminder or request numbered 1."
+
+
+@pytest.mark.parametrize("ended", ["started", "completed", "missed"])
+def test_a_job_that_two_hold_is_run_once(tmp_path: Path, ended: Outcome) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "in_minutes": 30})
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+    other = JobStore(tmp_path / "state" / "schedule.json", clock)
+
+    assert store.begin(due.job)
+    if ended != "started":
+        store.note(due.job, ended)
+
+    assert other.begin(due.job) is False
+
+
+def test_a_clock_set_back_does_not_let_a_job_run_again(tmp_path: Path) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "in_minutes": 30})
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+
+    clock.now -= 3600  # by the network, say
+    assert store.begin(due.job)
+
+    assert store.begin(due.job) is False
+
+
+@pytest.mark.parametrize("gone", ["pushed out", "a day old"])
+def test_a_job_whose_note_is_gone_is_not_run(tmp_path: Path, gone: str) -> None:
+    store, clock = _store(tmp_path)
+    store.add({"text": "stretch", "in_minutes": 30})
+    clock.now += 30 * 60
+    (due,) = store.take_due()
+    if gone == "a day old":
+        clock.now += RESULT_KEEP_S
+        store.add({"text": "tea", "in_minutes": 5})  # what is too old goes with the next write
+    else:
+        for n in range(MAX_RESULTS):
+            clock.now += 1
+            store.note(Job(n + 100, "remind", "x", "none", "", (), 0, clock.now), "completed")
+
+    assert store.begin(due.job) is None  # nobody knows whether it ran
+    assert store.begin(due.job) is False  # and that is told once
+
+    assert [ran.outcome for ran in store.listing()[1] if ran.job.id == 1] == ["missed"]
+
+
+@pytest.mark.parametrize("why", ["not private", "newer"])
+def test_reminders_that_cannot_be_read_are_not_said_to_be_none(tmp_path: Path, why: str) -> None:
+    ops, store = _ops(tmp_path)
+    store.add({"text": "tea", "in_minutes": 5})
+    path = tmp_path / "state" / "schedule.json"
+    if why == "newer":
+        path.write_text('{"version": 2, "jobs": []}', encoding="utf-8")
+    else:
+        path.chmod(0o644)
+    kept = path.read_text(encoding="utf-8")
+
+    for name, args in (("schedule_list", {}), ("schedule_cancel", {"id": "1"})):
+        with pytest.raises(OperationError, match="it is not known which there are") as caught:
+            _run(ops, name, **args)
+        assert "Tell the owner" in str(caught.value)
+    assert ops.cancel_summary({"id": "1"}) == "cancel job number 1"
+    assert path.read_text(encoding="utf-8") == kept

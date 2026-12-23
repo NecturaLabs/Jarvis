@@ -50,6 +50,7 @@ log = logging.getLogger(__name__)
 FILE_VERSION = 1
 _LIMITS: Final[dict[str, int]] = contract.SCHEDULE["limits"]
 _WRONG: Final[dict[str, str]] = contract.SCHEDULE["wrong"]
+_UNREAD: Final[dict[str, str]] = contract.SCHEDULE["unread"]
 _DUE: Final[dict[str, str]] = contract.SCHEDULE["due"]
 _WHEN: Final[dict[str, str]] = contract.SCHEDULE["when"]
 MAX_JOBS: Final[int] = _LIMITS["jobs"]
@@ -418,16 +419,11 @@ class JobStore:
             data = self._file.read_strict() or {}
         except OSError as exc:
             log.warning("the jobs file could not be read: %s", exc)
-            self._hands_off = (
-                "the saved reminders could not be read, so none can be changed now. Tell the owner."
-            )
+            self._hands_off = f"{_UNREAD['unreadable']}."
             return 1, []
         except NewerStateError as exc:
             log.warning("the jobs file is from a newer Jarvis: %s", exc)
-            self._hands_off = (
-                "the saved reminders are from a newer version, so none can be changed now. "
-                "Tell the owner to update."
-            )
+            self._hands_off = f"{_UNREAD['newer']}."
             return 1, []
         jobs: list[Job] = []
         for item in objs(data.get("jobs")):
@@ -439,6 +435,11 @@ class JobStore:
         free = data.get("next_id")
         start = free if isinstance(free, int) else 1
         return max([start, *(job.id + 1 for job in jobs)]), jobs
+
+    @property
+    def unread(self) -> str:
+        """Why the last look could not tell which jobs there are, or ""."""
+        return self._hands_off or ""
 
     def _write(self, free: int, jobs: list[Job]) -> None:
         """Save the jobs, unless that would lose the jobs of a file this store could not read.
@@ -483,8 +484,17 @@ class JobStore:
         A file written by a newer version of Jarvis is left alone, as `_write` says.
         """
         with self._locked() as (free, jobs):
-            self._results = [Ran(job, outcome, self._clock()), *self._results]
+            self._told([job], outcome)
             self._write(free, jobs)
+
+    def _told(self, jobs: list[Job], outcome: Outcome) -> None:
+        """Add `outcome` as each job's latest result, also when the clock was set back since."""
+        now, latest = self._clock(), self._latest()
+        new = [
+            Ran(job, outcome, max(now, latest[job.id].at) if job.id in latest else now)
+            for job in jobs
+        ]
+        self._results = [*new, *self._results]
 
     def add(
         self, args: dict[str, Any], *, foreign: bool = False, outside: Iterable[str] = ()
@@ -527,25 +537,31 @@ class JobStore:
             ]
             cancelled = {job.id for job in gone}
             if gone or held:
-                now = self._clock()
-                kept = [ran for ran in self._results if ran.job.id not in cancelled]
-                self._results = [*(Ran(job, "cancelled", now) for job in held), *kept]
+                self._told(held, "cancelled")
+                self._results = [
+                    ran
+                    for ran in self._results
+                    if ran.outcome == "cancelled" or ran.job.id not in cancelled
+                ]
                 self._write(free, [job for job in jobs if job not in gone])
             return [*gone, *(job for job in held if job.id not in cancelled)]
 
-    def begin(self, job: Job) -> bool:
-        """Note a taken job as started and return True, or return False if it was cancelled.
+    def begin(self, job: Job) -> bool | None:
+        """Note a taken job as started and return True, or return False if it may not run.
 
-        Both in one step under the lock, so a cancel lands either before (the job is not run) or
+        It may only while its latest result is `due`: it was not cancelled, and nobody began it,
+        whoever else holds it. None says that nothing is known of it any more, as its result was
+        kept too long ago or newer ones took its place. It may have run, so it is noted as missed.
+        All in one step under the lock, so a cancel lands either before (the job is not run) or
         after (it finds the job started and leaves it: there is nothing left to cancel).
         """
         with self._locked() as (free, jobs):
             latest = self._latest().get(job.id)
-            if latest is not None and latest.outcome == "cancelled":
+            if latest is not None and latest.outcome != "due":
                 return False
-            self._results = [Ran(job, "started", self._clock()), *self._results]
+            self._told([job], "started" if latest else "missed")
             self._write(free, jobs)
-        return True
+        return True if latest else None
 
     def _latest(self) -> dict[int, Ran]:
         """Return each job's latest result, as the file held them at the last read."""
@@ -585,8 +601,7 @@ class JobStore:
                 # Each is noted as due in the write that takes it, so a one-off job Jarvis is
                 # stopped before saying still tells of itself in the list, and one held back
                 # until the owner stops dictating can still be cancelled.
-                taken = [Ran(item.job, "due", now) for item in due]
-                self._results = [*taken, *self._results]
+                self._told([item.job for item in due], "due")
                 self._write(free, kept)
             self._soonest = min((job.next for job in kept), default=None)
             self._seen = self._stamp()
@@ -768,8 +783,13 @@ class ScheduleOps:
         """List the reminders and scheduled requests, the soonest first, with how each last ran.
 
         A job that is no longer listed (a one-off that ran) is still told for a while after it ran.
+
+        Raises:
+            OperationError: the saved jobs could not be read, so nobody knows which there are.
         """
         jobs, results = self._store.listing()
+        if why := self._store.unread:
+            raise OperationError(why)
         if not jobs and not results:
             return Result(
                 "The owner has no reminders or scheduled requests.",
@@ -796,7 +816,8 @@ class ScheduleOps:
         """Cancel one job by its number, or every job.
 
         Raises:
-            OperationError: `id` is neither a number nor `all` (the model is told so).
+            OperationError: `id` is neither a number nor `all` (the model is told so), or the saved
+                jobs could not be read.
         """
         which = str(args["id"]).strip().lower()
         if which != "all" and not (which.isascii() and which.isdigit()):
@@ -804,6 +825,8 @@ class ScheduleOps:
             raise OperationError(msg)
         gone = self._store.cancel(None if which == "all" else int(which))
         if not gone:
+            if why := self._store.unread:
+                raise OperationError(why)
             if which == "all":
                 reason, spoken = "there was nothing to cancel", "There was nothing to cancel."
             else:

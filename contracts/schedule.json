@@ -24,6 +24,10 @@
     "when": "say when: in_seconds, in_minutes, or at a time of day",
     "passed": "{at} has already passed today, so the day cannot be today"
   },
+  "unread": {
+    "unreadable": "the saved reminders could not be read, so it is not known which there are, and none can be changed now. They are kept. Tell the owner that schedule.json in the state folder must be a file of their own that only they can read (chmod 600)",
+    "newer": "the saved reminders are from a newer version, so it is not known which there are, and none can be changed now. Tell the owner to update"
+  },
   "due": {
     "late": "This reminder was due {ago} ago: {text}",
     "minutes": "{count} minutes",

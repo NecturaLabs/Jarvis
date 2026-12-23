@@ -103,15 +103,15 @@ class VoiceDue(VoicePc):
         self._play(sound)
         self._end_speaking()
 
-    def _wanted(self, job: Job) -> bool:
-        """Note a job taken to run as started, unless it was cancelled since (then False).
+    def _wanted(self, job: Job) -> bool | None:
+        """Note a job taken to run as started, unless it may not run (`JobStore.begin`).
 
         A store that cannot say lets it run.
         """
         try:
             return self._begin(job)
         except Exception:
-            log.exception("could not read whether job %d was cancelled", job.id)
+            log.exception("could not read whether job %d may run", job.id)
             return True
 
     def _note_run(self, job: Job, outcome: Outcome) -> None:
@@ -155,8 +155,9 @@ class VoiceDue(VoicePc):
         """
         due = replace(due, late_s=due.late_s + self._clock() - taken_at)
         job = due.job
-        if not self._wanted(job):
-            log.info("job %d was cancelled after it came due: not done", job.id)
+        wanted = self._wanted(job)
+        if wanted is False:
+            log.info("job %d was cancelled or begun after it came due: not done", job.id)
             return
         fields = {
             "id": job.id,
@@ -165,8 +166,8 @@ class VoiceDue(VoicePc):
             "foreign": job.foreign,  # where it was asked for, so the audit shows why it asks
             "outside": list(job.outside),
         }
-        if due.missed:
-            log.info("job %d is %.0f s late: not done", job.id, due.late_s)
+        if due.missed or wanted is None:
+            log.info("job %d is %.0f s late, or may have run: not done", job.id, due.late_s)
             if self._audit is not None:
                 self._audit.record("schedule_missed", **fields)
             self._note_run(job, "missed")

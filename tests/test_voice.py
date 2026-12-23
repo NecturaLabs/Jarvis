@@ -37,7 +37,7 @@ from jarvis_host.audio import stt as audio_stt
 from jarvis_host.audio.speechserver import SpeechServerError
 from jarvis_host.mutes import PcMute
 from jarvis_host.pc.hearing import PcHearing
-from jarvis_host.schedule import LATE_S, Due, Job, Outcome
+from jarvis_host.schedule import LATE_S, Due, Job, Outcome, missed_words
 from jarvis_host.session import Session
 from jarvis_host.sing import soulx
 from jarvis_host.sing.handover import SongQueue
@@ -395,7 +395,7 @@ def _loop(
     after_sleep: Callable[[], None] = lambda: None,
     due: Callable[[], Sequence[Due]] = tuple,
     ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
-    begin: Callable[[Job], bool] = lambda _job: True,
+    begin: Callable[[Job], bool | None] = lambda _job: True,
     hearing: Hearing | PcHearing | None = None,
     watching: voice.Watching | None = None,
     notices: Callable[[], list[str]] = list,
@@ -5013,6 +5013,43 @@ def test_a_reminder_due_as_jarvis_stops_is_kept_as_stopped(monkeypatch: pytest.M
     loop.run(stop.is_set)
 
     assert runs.kept == [(3, "started"), (3, "stopped")]
+
+
+def test_a_job_given_again_while_it_is_held_is_missed_once() -> None:
+    # The answer with a job was lost, so it is asked for again; dictation holds both.
+    clock = Clock()
+    speaker = Speaker()
+    audit = AuditLog(None)
+    dictating = threading.Event()
+    dictating.set()
+    request = _job(6, "do", "pause the music")
+    takes = [[Due(request, 0.0)], [Due(request, 1.0)]]
+
+    def due() -> list[Due]:
+        return takes.pop(0) if takes else []
+
+    mic = Mic(*[SILENCE] * 3, clock.advance(LATE_S + 1), dictating.clear, *[SILENCE] * 3)
+
+    _run(
+        _loop(Agent(), mic, speaker, clock=clock, dictating=dictating.is_set, audit=audit, due=due)
+    )
+
+    assert takes == []
+    assert [e["event"] for e in audit.events if e["event"] != "voice_state"] == ["schedule_missed"]
+    assert len(speaker.said) == 1
+
+
+def test_a_request_that_may_have_run_is_not_run_but_said_to_be_missed() -> None:
+    agent = Agent()
+    speaker = Speaker()
+    runs = Runs()
+    due = DueJobs([Due(_job(6, "do", "pause the music"), 0.0)])
+
+    _run(_loop(agent, Mic(SILENCE), speaker, due=due, begin=lambda _j: None, ran=runs))
+
+    assert agent.calls == []
+    assert speaker.said == [missed_words(_job(6, "do", "pause the music"))]
+    assert runs.kept == [(6, "missed")]
 
 
 def test_a_held_job_cancelled_meanwhile_is_not_given() -> None:

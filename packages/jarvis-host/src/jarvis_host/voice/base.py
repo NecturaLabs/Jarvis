@@ -157,7 +157,7 @@ class VoiceBase:
         after_sleep: Callable[[], None] = lambda: None,
         due: Callable[[], Sequence[Due]] = tuple,
         ran: Callable[[Job, Outcome], None] = lambda _job, _outcome: None,
-        begin: Callable[[Job], bool] = lambda _job: True,
+        begin: Callable[[Job], bool | None] = lambda _job: True,
         schedule_ready: Callable[[], bool] = lambda: True,
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
@@ -196,8 +196,8 @@ class VoiceBase:
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
         it is asked between every two frames, so it must be cheap. What it gives waits while the
         owner dictates or a meeting runs, and `ran` keeps how each one went (`JobStore.note`); one
-        that `begin` says was cancelled meanwhile is not run (`JobStore.begin`, which also notes
-        the others started).
+        that `begin` refuses, as it was cancelled or begun meanwhile, is not run (`JobStore.begin`,
+        which also notes the others started), and one it knows nothing of counts as too late.
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
