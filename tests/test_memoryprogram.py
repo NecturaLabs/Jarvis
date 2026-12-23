@@ -4,10 +4,11 @@ A stand-in takes the program's place here. `tests/test_memory_program.py` asks t
 it is built.
 """
 
+import json
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 
@@ -17,16 +18,18 @@ from jarvis.longterm.ops import MemoryOps
 from jarvis.longterm.store import (
     ChangedError,
     FullError,
+    Memory,
     MemoryStore,
     SecretError,
     StoreError,
     UnknownError,
 )
 from jarvis.operations import request_scope
-from jarvis_host import memoryprogram
+from jarvis_host import memoryprogram, toolprogram
 from jarvis_host.memoryprogram import ProgramStore
 from jarvis_host.webchat import memories
 from jarvis_host.webchat.profilefiles import LinkError
+from jarvis_host.webchat.runs import state_folder
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -242,16 +245,65 @@ def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
 ) -> None:
     """The user's own folders may be reached by a link; those of an account may not (ADR 0084)."""
     mine, other = tmp_path / "mine", tmp_path / "other"
-    memories.memory_store(other).save("The bike of Ann is red.")
+    memories.memory_store(other, ToolsConfig()).save("The bike of Ann is red.")
     link = mine / linked
     link.parent.mkdir(parents=True)
     link.symlink_to(other / linked)
     program = Program(lambda: {"memories": [ROW]})
     monkeypatch.setattr("jarvis_host.toolprogram.shared", lambda _chosen: program)
-    with pytest.raises(LinkError):
-        memories.memory_store(mine)
     for kind in ("python", "rust"):
+        with pytest.raises(LinkError):
+            memories.memory_store(mine, ToolsConfig(memory=kind))
         with pytest.raises(LinkError):
             memories.recalled(mine, "What colour is the bike of Ann?", ToolsConfig(memory=kind))
     assert not program.asked
-    assert memories.memory_store(other).count() == 1
+    assert memories.memory_store(other, ToolsConfig()).count() == 1
+
+
+def test_the_memories_page_asks_the_store_the_setting_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    memory = memories.memory_store(tmp_path, ToolsConfig()).save("The bike is red.").memory
+    assert memory is not None
+    program = Program(lambda: {"memories": [ROW], "count": 1})
+    monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
+    rust = ToolsConfig(memory="rust")
+
+    assert memories.list_reply(tmp_path, "", rust).data["count"] == 1
+    assert [asked["do"] for asked in program.asked] == ["newest", "count"]
+    assert program.asked[0]["path"] == str(state_folder(tmp_path) / "memory.sqlite")
+
+    program.answer = _hangs
+    item = {"id": memory.id, "stamp": memory.stamp}
+    said = memories.forget_reply(tmp_path, {"memories": [item]}, rust)
+    assert (said.status, said.error) == (
+        500,
+        "Jarvis doesn't know if those memories are forgotten. Open the list again.",
+    )
+    assert memories.memory_store(tmp_path, ToolsConfig()).count() == 1
+
+
+@pytest.mark.parametrize(
+    ("fault", "unknown"), [(StoreError, []), (UnknownError, [("memory_forget_unknown", [2])])]
+)
+def test_what_is_forgotten_before_one_fails_is_in_the_audit_log(
+    tmp_path: Path, fault: type[StoreError], unknown: list[tuple[str, list[int]]]
+) -> None:
+    class Fails(MemoryStore):
+        @override
+        def forget(
+            self, number: int, *, revision: int | None = None, stamp: str | None = None
+        ) -> Memory:
+            if number == 2:
+                raise fault
+            return super().forget(number, revision=revision, stamp=stamp)
+
+    log = state_folder(tmp_path) / "audit.jsonl"
+    store = Fails(log.with_name("memory.sqlite"))
+    kept = [store.save(f"The bike number {n} is red.", separate=True).memory for n in (1, 2)]
+    items = [memories.Held(memory.id, memory.stamp) for memory in kept if memory is not None]
+    with pytest.raises(StoreError):
+        memories.forget(store, tmp_path, items)
+    said = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    events = [(event["event"], event["ids"]) for event in said]
+    assert events == [*unknown, ("memory_forgotten", [1])]
