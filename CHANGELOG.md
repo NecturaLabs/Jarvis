@@ -272,6 +272,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
+  is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
+  its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
+  of a second longer. It needs `bwrap` (the `bubblewrap` package)
+  ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
 - The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
   `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
   numbers, and a sum that cannot be worked out says why in the same words.

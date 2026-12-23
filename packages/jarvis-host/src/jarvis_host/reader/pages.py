@@ -30,7 +30,7 @@ from jarvis.web.page import (
 )
 from jarvis_host.reader.apart import MOST_SAID, WALL_S, BrokenError, hear, say
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.shell import BWRAP, SYSTEM
+from jarvis_host.webchat.shell import BWRAP
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,9 +61,10 @@ def command(filter_fd: int) -> list[str]:
         *(Path(one.__file__).resolve().parents[1] for one in (jarvis, jarvis_host)),
         contract.FOLDER,
     }
-    if not (base := Path(sys.base_prefix).resolve()).is_relative_to("/usr"):
-        shown.add(base)
+    if not (base := Path(sys.base_prefix)).resolve().is_relative_to("/usr"):
+        shown |= {base, base.resolve()}  # the environment names it by a link
     binds = (part for path in sorted(shown) for part in ("--ro-bind", str(path), str(path)))
+    links = (one for one in map(Path, ("/bin", "/lib", "/lib64")) if one.is_symlink())
     return [
         BWRAP,
         "--unshare-all",  # the network, too
@@ -71,7 +72,10 @@ def command(filter_fd: int) -> list[str]:
         "--clearenv",
         "--cap-drop",
         "ALL",
-        *SYSTEM,
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        *(part for one in links for part in ("--symlink", str(one.readlink()), str(one))),
         *binds,
         "--dev",
         "/dev",

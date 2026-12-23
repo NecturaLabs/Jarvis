@@ -125,7 +125,8 @@ See [The time, weather, web and Reddit](reference/web-tools.md).
 |---|---|---|
 | `web/zones.py`, `web/zonetimes.py` | Clocks, and web times on yours. | Send anything off the PC. |
 | `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
-| `web/ops.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
+| `reader/` | `jarvis-reader` (ADR 0087). | Hold keys. |
+| `web/ops.py`, `web/online.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
 | `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
@@ -231,7 +232,7 @@ See [Support, threads and state](reference/support-and-state.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_research.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |

@@ -68,6 +68,7 @@
 /packages/jarvis-host/src/jarvis_host/sing/handover.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/services.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/spotify/               @Nectura
+/packages/jarvis-host/src/jarvis_host/reader/                @Nectura
 /packages/jarvis-host/src/jarvis_host/web/                   @Nectura
 /packages/jarvis-host/src/jarvis_host/web/proxy.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/web/browser.py         @Nectura

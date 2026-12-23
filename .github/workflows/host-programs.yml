@@ -26,6 +26,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
@@ -79,7 +80,10 @@ on:
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/reader_plugin.py"
       - "tests/rust_*.py"
+      - "tests/stand_in_web.py"
+      - "tests/test_reader.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
@@ -112,6 +116,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/besidegate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
+      - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
@@ -162,7 +167,10 @@ on:
       - "tests/*schedule*.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/reader_plugin.py"
       - "tests/rust_*.py"
+      - "tests/stand_in_web.py"
+      - "tests/test_reader.py"
       - "tests/on_engine*"
       - "tests/scripted_program.py"
       - "tests/test_agent*.py"
@@ -237,6 +245,9 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
+          # The pages of look-ups are read in a sandbox (ADR 0087).
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_front.py \
             tests/test_webchat_artifact_document.py \
@@ -434,6 +445,9 @@ jobs:
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
+          uv run --no-sync pytest -q tests/test_reader.py
+          PYTHONPATH=tests uv run --no-sync pytest -q -p reader_plugin -m "not local" tests/test_web.py \
+            tests/test_web_browser.py tests/test_web_fallbacks.py tests/test_browser_ops.py tests/test_web_ops.py
           wait "$coding" || { cat coding.txt; exit 1; }
           tail -n 1 coding.txt
           uv run --no-sync python tools/engine_tests.py

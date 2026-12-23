@@ -20,6 +20,22 @@ if TYPE_CHECKING:
     from jarvis.web.page import Body, Hidden, Page
 
 USED: list[str] = []
+# These change a limit or a library in the test's own process, where no page is read then.
+ELSEWHERE = {
+    "test_a_page_with_too_many_elements_is_read_from_its_start",
+    "test_a_listing_page_is_read_when_no_one_main_text_stands_out",
+    "test_a_page_with_too_many_elements_to_check_is_withheld_and_says_so",
+    "test_a_block_over_the_cap_is_not_parsed",
+    "test_the_work_on_a_block_stops_at_the_node_limit",
+    "test_a_page_too_big_to_check_tells_the_model_why_nothing_is_shown",
+}
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Skip the tests of `ELSEWHERE`."""
+    for item in items:
+        if item.name in ELSEWHERE:
+            item.add_marker(pytest.mark.skip(reason="changes the test's own process"))
 
 
 def _never() -> bool:
