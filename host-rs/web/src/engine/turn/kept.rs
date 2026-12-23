@@ -1,7 +1,14 @@
 //! Where a request is recorded, as the Python agent records it in the profile: its transcript and the
 //! audit log. A record that cannot be written ends no request.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use jarvis_contracts::Json;
 use jarvis_local::auditlog::{AuditLog, Rules};
@@ -32,6 +39,8 @@ const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate.jso
     .at("compared")
     .at("audited")
     .whole();
+/// Bytes that the decisions of one request's engine may fill of the audit log: one of the files it keeps.
+const MOST_DECIDED: usize = jarvis_contracts::AUDIT.at("log_bytes").whole();
 /// The engine's own decisions, with the fields that are kept of each. Everything else in the log is
 /// written by this server, about what it did itself: no engine may write that.
 const DECISIONS: [(&str, &[&str]); 10] = [
@@ -79,6 +88,8 @@ struct Records {
     transcript: Option<Transcript>,
     /// The name of the request in the log.
     request: String,
+    /// The bytes that the engine's decisions fill.
+    decided: AtomicUsize,
 }
 
 /// The fields to keep of an `audit` event of the engine, or None if it is not its own to say. A list
@@ -164,6 +175,7 @@ impl Kept {
                 rules,
                 transcript: Transcript::of(&profile, &session).ok(),
                 request,
+                decided: AtomicUsize::default(),
             }));
             Ok((kept, checks))
         });
@@ -178,9 +190,17 @@ impl Kept {
 
     /// Keeps a decision of the engine's own, marked as its word. No other event is one.
     pub async fn decided(&self, event: &Object) {
-        if let Some(mut kept) = decision(event) {
-            kept.insert("by".to_owned(), ENGINE.into());
+        let Some(mut kept) = decision(event) else {
+            return;
+        };
+        kept.insert("by".to_owned(), ENGINE.into());
+        let size = Value::from(kept.clone()).to_string().len();
+        let before = self.0.decided.fetch_add(size, Ordering::Relaxed);
+        if before + size <= MOST_DECIDED {
             self.on(move |records| records.note(kept)).await;
+        } else if before <= MOST_DECIDED {
+            let words = "The engine of a request decided more than the audit log keeps of one";
+            Event::new(Level::Warning, "web.audit.overrun", words).write();
         }
     }
 
@@ -311,5 +331,33 @@ mod tests {
         );
         let long = json!({"event": "answer_sent_back", "why": "é".repeat(LONGEST + 9)});
         assert_eq!(kept(long).unwrap()["why"], "é".repeat(LONGEST));
+    }
+
+    #[tokio::test]
+    async fn an_engine_fills_only_a_part_of_the_log() {
+        let folder = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-");
+        let folder = folder.unwrap();
+        let kept = Kept(Arc::new(Records {
+            state: Inside::root(folder.path()).unwrap(),
+            rules: Rules {
+                keep_days: 9,
+                digest: false,
+            },
+            transcript: None,
+            request: String::new(),
+            decided: AtomicUsize::new(MOST_DECIDED - 1000),
+        }));
+        let event = object(json!({"event": "answer_sent_back", "why": "x".repeat(300)}));
+        for _ in 0..20 {
+            kept.decided(&event).await;
+        }
+        kept.lost("run_command", "c1").await;
+        let log = std::fs::read_to_string(folder.path().join("audit.jsonl")).unwrap();
+        let rows: Vec<_> = log.lines().collect();
+        assert!((2..6).contains(&rows.len()), "{}", rows.len());
+        assert!(
+            rows.last().unwrap().contains("uncertain"),
+            "this server's own words stay"
+        );
     }
 }
