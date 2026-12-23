@@ -658,14 +658,21 @@ class Proof:
             raise OperationRefusedError(_REFUSED["full"])
         return op.run(args)
 
-    def _candidate_digest(self) -> str:
-        """Return the digest of the page's files, and note what a look at it leaves open."""
-        folder = (
+    def _preview_folder(self) -> str:
+        return (
             self.preview_path.removeprefix("/workspace/")
             .removeprefix("./")
             .rstrip("/")
             .removesuffix("/index.html")
         )
+
+    def looked_beside(self, path: str) -> bool:
+        """Whether the page that this request looked at last is another than the one in `path`."""
+        return bool(self.preview_path) and self._preview_folder() != path
+
+    def _candidate_digest(self) -> str:
+        """Return the digest of the page's files, and note what a look at it leaves open."""
+        folder = self._preview_folder()
         self._has_sources |= has_sources(self.edits.root, folder)
         try:
             files = collect(self.edits.root, folder)
@@ -772,6 +779,7 @@ class Proof:
                 diagnostics = {}
             if isinstance(diagnostics, dict) and diagnostics.get("errors"):
                 self.preview_content = ""
+                self._has_more = True
         if isinstance(page, Observation) and page.build in self.record.stale_builds:
             msg = "This is the old build. Rebuild and retest before finishing."
             raise OperationRefusedError(msg)

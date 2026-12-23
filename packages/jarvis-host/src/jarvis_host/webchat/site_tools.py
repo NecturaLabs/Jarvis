@@ -13,7 +13,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis_host.webchat.proof import UNFINISHED, asks_back
+from jarvis_host.webchat.proof import UNFINISHED, asks_back, instruction_text
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import (
     VISIBILITY,
@@ -30,23 +30,32 @@ if TYPE_CHECKING:
 _SAID = contract.TEXTS["site_check"]
 _NOT_ASKED = _SAID["not_asked"]
 INCOMPLETE = "\n\n" + _SAID["incomplete"]
-# How the check says that the user's words only point at a site.
-_POINTS = contract.GATE["web"]["tool"]["function"]["parameters"]["properties"]["site_meant"][
-    "enum"
-][0]
+# How the check says that the user's words only point at a site, name one, or want another made.
+_POINTS, _, _NEW = contract.GATE["web"]["tool"]["function"]["parameters"]["properties"][
+    "site_meant"
+]["enum"]
 
 
 class SiteTools:
     """One profile snapshot and at most one staged change per turn."""
 
-    def __init__(self, proof: Proof, rows: list[dict[str, Any]], chat_site: str = "") -> None:
+    def __init__(
+        self,
+        proof: Proof,
+        rows: list[dict[str, Any]],
+        chat_site: str = "",
+        *,
+        went_on: bool = False,
+    ) -> None:
         """Keep only this turn's account inventory.
 
-        `chat_site` is the address of the site that the chat's latest replies delivered.
+        `chat_site` is the address of the site that the chat's latest replies delivered, and
+        `went_on` whether the chat has worked on something since.
         """
         self.proof = proof
         self.rows = rows
         self.chat_site = chat_site
+        self.went_on = went_on
         self.asks_which = False
         self.proposal: dict[str, object] = {}
         self.sequence = -1
@@ -180,8 +189,11 @@ class SiteTools:
         proof = self.proof
         words = proof.task.get("words", "")
         named = self._named_in(words)
-        meant = named or (self._meant(str(plan["action"])) if row else [])
-        if (row and meant != [row]) or (not row and named):
+        if row:
+            is_meant = self._meant(str(plan["action"]), named) == [row]
+        else:
+            is_meant = not named or proof.task.get("site_meant") == _NEW
+        if not is_meant:
             self.asks_which = True
             raise OperationRefusedError(_SAID["which"])
         if (
@@ -201,18 +213,32 @@ class SiteTools:
             if any(_named(words, str(r[key])) for key in ("id", "path", "title"))
         ]
 
-    def _meant(self, action: str) -> list[dict[str, Any]]:
-        """Return the site that words mean which name none of the account's."""
+    def _meant(self, action: str, named: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return the site of the account that the words mean; `named` are those they name."""
         task = self.proof.task
-        if task.get("site_meant") != _POINTS:  # they name another, or nobody can say
+        meant = task.get("site_meant")
+        if meant == _NEW and action != "build":
             return []
+        if meant != _POINTS or (named and task.get("constraints")):  # an answer may be a name alone
+            return named
+        # Where words only point, a name in them is an ordinary word, like that of a folder "site".
+        pointed = self._pointed(action)
+        return pointed if named in ([], pointed) else []
+
+    def _pointed(self, action: str) -> list[dict[str, Any]]:
+        task = self.proof.task
         # Without a word of the user's for it, the check did not find how they mean it.
         said = task.get("site_words", "").strip("\"'“”„«» ")
-        if not said or said not in task.get("words", ""):
+        if not said or said not in instruction_text(task.get("words", "")):
             return []
         site = self._named_in(task.get("constraints", ""))  # what the request goes on with
         if not site and self.chat_site:
             site = [r for r in self.rows if r.get("url") == self.chat_site]
+            # What was made since, here or in the chat, may be what everybody is to see.
+            if action == "public" and (
+                self.went_on or any(self.proof.looked_beside(str(r["path"])) for r in site)
+            ):
+                return []
         # "It" may also be something the chat has not hosted, which must not open another site.
         elif not site and action != "public" and len(self.rows) == 1:
             site = self.rows
@@ -224,10 +250,12 @@ class SiteTools:
         """Send at most one matching proposal when the model actually completed its turn."""
         proof = self.proof
         intent = proof.task.get("site")
-        if not self.proposal and (
-            intent not in {"build", "public"} or (self.asks_which and asks_back(reply))
-        ):
-            return reply
+        if not self.proposal:
+            wants_a_site = intent in {"build", "public"}
+            if self.asks_which and (asks_back(reply) or not wants_a_site):
+                return f"{_SAID['unchanged']}\n\n{reply}"  # whatever the reply claims
+            if not wants_a_site:
+                return reply
         if proof.complete and intent and (proposal := self.finish()):
             if proposal["action"] == "build" and (not verify or not verify()):
                 return reply + "\n\nSites made no change. Completion was not verified."

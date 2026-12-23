@@ -220,8 +220,9 @@ def _bind_task(  # ruff: ignore[too-many-parameters] - the check's claims and al
 ) -> str:
     if candidate.get("site") == "public":
         quote = candidate.get("public_request", "").strip()
-        # The answer to a question belongs to the request that it is about.
-        goes_on = answers and candidate.get("continuation") == "yes"
+        # The answer to a question belongs to the request that it is about. Of a request that was
+        # cut nobody can say what it only quotes.
+        goes_on = answers and candidate.get("continuation") == "yes" and len(unfinished) < _EARLIER
         if not _shares(quote, words) and not (goes_on and _shares(quote, unfinished)):
             candidate["site"] = "none"
     if candidate.get("continuation") == "yes":

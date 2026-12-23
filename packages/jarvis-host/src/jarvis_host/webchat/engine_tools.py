@@ -48,7 +48,10 @@ END_S: Final = 1.0
 DESCRIBED: Final = 64  # profiles whose tools and instructions are remembered
 LONGEST: Final = 16 * 1024 * 1024
 REQUEST_ONLY: Final = frozenset(
-    {"words", "run_id", "session", "sites", "chat_site", "web_state", "describe", "began"}
+    {
+        *("words", "run_id", "session", "sites", "chat_site", "chat_went_on", "web_state"),
+        *("describe", "began"),
+    }
 )
 MOST_WAITING: Final = 8  # calls of one request
 FINISH_S: Final = 60.0  # to compare a finished site and ask the model once whether it is done

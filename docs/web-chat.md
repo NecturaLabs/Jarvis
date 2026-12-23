@@ -332,7 +332,8 @@ it back.
 
 Ask for changes in your own words, in any language: the title or folder of a site, or just "take it offline" for
 the site whose link the chat last gave you. If the chat has given you none, words without a name mean your only
-site, but never open it to everyone. If Jarvis cannot tell which site you mean, it changes nothing and asks. You can answer
+site, but never open it to everyone. "Make it public" also needs the site's name once the chat has changed files or run
+commands after it gave you the link. If Jarvis cannot tell which site you mean, it changes nothing, says so and asks. You can answer
 with the title alone. Visitors keep the last release while Jarvis works.
 A completed, verified build replaces it at the same address and keeps its audience.
 Ask for a draft if you want to decide when to update the link. To host a folder yourself,
@@ -400,7 +401,8 @@ for partial results and refusals.
 
 A correction to one file leaves
 unresolved attempts on other files visible. The workspace permission check
-requests a quote for public sharing, and of what the request calls the site it wants changed.
+requests a quote for public sharing, and of what the request calls the site it wants changed. A request that is not
+about a site gets neither question.
 
 A verification screen can arrive with a successful HTTP status. If Jarvis
 recognizes one, it marks the page unreadable for that conversation and can

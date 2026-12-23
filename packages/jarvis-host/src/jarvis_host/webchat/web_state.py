@@ -159,6 +159,7 @@ class WebTurn:
     summary: dict[str, Any] | None = None  # updated cross-turn summary from the worker
     sites: list[dict[str, object]] = field(default_factory=list)
     chat_site: str = ""  # the address of the site that the chat's latest replies delivered
+    chat_went_on: bool = False  # it changed something after that
     site: dict[str, object] = field(default_factory=dict)
     site_change: dict[str, object] = field(default_factory=dict)
     site_begun: bool = False  # it had begun to change a site when a restart cut it

@@ -79,6 +79,8 @@ pub struct Asked {
     sites: Value,
     #[serde(default)]
     chat_site: String,
+    #[serde(default)]
+    chat_went_on: bool,
     is_owner: bool,
     /// Whether the worker watches videos.
     watches: bool,
@@ -277,6 +279,7 @@ impl Asked {
             web_state: self.web_state,
             sites: self.sites,
             chat_site: self.chat_site,
+            chat_went_on: self.chat_went_on,
             has_changed_a_site: false,
             is_owner: self.is_owner,
             videos: self.watches.then_some(videos),

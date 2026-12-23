@@ -205,6 +205,7 @@ impl Place {
             web_state: String::new(),
             sites: json!([]),
             chat_site: "/s/bay/".to_owned(),
+            chat_went_on: true,
             has_changed_a_site: false,
             is_owner: false,
             videos: None,
@@ -963,6 +964,7 @@ async fn the_tools_are_told_which_site_the_chat_delivered() {
         .map(|line| serde_json::from_str::<Value>(line).unwrap());
     let begins = told.find(|line| line.get("sites").is_some()).unwrap();
     assert_eq!(begins["chat_site"], "/s/bay/");
+    assert_eq!(begins["chat_went_on"], true);
 }
 
 #[tokio::test]

@@ -38,7 +38,18 @@ def _scripts(source: str) -> list[str]:
 # What a page does something with, besides showing its text and pictures.
 _ACTING = frozenset(
     {
-        *("audio", "button", "details", "dialog", "embed", "form", "iframe", "input", "object"),
+        *(
+            "area",
+            "audio",
+            "button",
+            "details",
+            "dialog",
+            "embed",
+            "form",
+            "iframe",
+            "input",
+            "object",
+        ),
         *("script", "select", "textarea", "video"),
     }
 )

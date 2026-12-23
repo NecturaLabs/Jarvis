@@ -119,6 +119,7 @@ class FrontTurn:
             "web_state": web_turn.previous,
             "sites": [],  # it has them itself
             "chat_site": web_turn.chat_site,
+            "chat_went_on": web_turn.chat_went_on,
             "is_owner": web_turn.web_owner,
             "watches": setup.videos is not None,
             "todos": web_turn.todos,

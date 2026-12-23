@@ -363,7 +363,7 @@ class Chats(Maker):
             fields["site"] = self.random.choice(("none", "public", "build"))
             fields["public_request"] = self.random.choice(("Publish it", "'Publish it'", "", "in"))
             if self.often(0.5):
-                fields["site_meant"] = self.random.choice(("plain", "specific", "it"))
+                fields["site_meant"] = self.random.choice(("unnamed", "named", "new", "it"))
             if self.often(0.5):
                 fields["site_words"] = self.random.choice(("", " the shop page ", "it"))
         if self.often(0.05):

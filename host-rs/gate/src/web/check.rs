@@ -548,8 +548,10 @@ fn bind(
 ) -> String {
     if candidate.get("site") == "public" {
         let quote = strip(candidate.get("public_request"));
-        // The answer to a question belongs to the request that it is about.
-        let goes_on = is_answer && candidate.is("continuation");
+        // The answer to a question belongs to the request that it is about. Of a request that was cut
+        // nobody can say what it only quotes.
+        let is_whole = unfinished.chars().count() < FACTS.web.earlier_characters;
+        let goes_on = is_answer && candidate.is("continuation") && is_whole;
         if !shares(quote, said) && !(goes_on && shares(quote, unfinished)) {
             candidate.set("site", "none");
         }

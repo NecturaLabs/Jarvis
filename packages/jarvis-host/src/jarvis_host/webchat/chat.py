@@ -1035,7 +1035,7 @@ class ChatService:
         history = as_read(saved)
         session = chats.session(key) if key else (session_id or new_session_id())
         web_turn = self._web_turn(chats, key, web_owner=web_owner, resume=resume)
-        web_turn.chat_site = latest_site(saved)
+        web_turn.chat_site, web_turn.chat_went_on = latest_site(saved)
 
         def checkpointed(snapshot: dict[str, object]) -> None:
             web_turn.checkpointed(snapshot)
