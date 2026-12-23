@@ -51,6 +51,7 @@ ASKS = (
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><META charset=utf-8>'
     '<meta name="viewport" content="a" http-equiv="refresh"><meta\nhttp-equiv=refresh content=1>'
     '<LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <links></p>'
+    "<l\u0131nk><l\u0130nk><lin\u212a><"  # letters that only look like it are no tag
     '<iframe srcdoc="&lt;link rel=dns-prefetch href=//a.example&gt;"></iframe>'
     "<iFrame/srcdoc=a><frame src=a><object data=a></object><embed src=a><svg><link><"
 )
@@ -58,6 +59,7 @@ ASKS_NOTHING = (
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width"><!META charset=utf-8>'
     '<!meta name="viewport" content="a" http-equiv="refresh"><!meta\nhttp-equiv=refresh content=1>'
     '<!LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <!links></p>'
+    "<l\u0131nk><l\u0130nk><lin\u212a><"
     '<!iframe srcdoc="&lt;link rel=dns-prefetch href=//a.example&gt;"></iframe>'
     "<!iFrame/srcdoc=a><!frame src=a><!object data=a></object><!embed src=a><svg><!link><"
 )
@@ -164,6 +166,14 @@ def test_a_document_asks_nothing_of_others(side: Side) -> None:
         content = (templates / name).read_bytes()
         (files_of(side) / path).write_bytes(content)
         assert _see(side, _preview("private"), "tester")[::2] == (200, content)
+
+
+@pytest.mark.parametrize("piece", ["<", "<meta", '<meta name="viewport" content="', "<link>"])
+def test_the_largest_document_is_sent_whatever_it_repeats(side: Side, piece: str) -> None:
+    words = piece * (MAX_ARTIFACT_BYTES // len(piece))
+    (files_of(side) / FILES["private"][0]).write_text(words, "utf-8")
+    sent = words if piece == "<" else words.replace("<", "<!")
+    assert _see(side, _preview("private"), "tester")[::2] == (200, sent.encode())
 
 
 def test_a_document_is_shown_to_whoever_sees_its_page(side: Side) -> None:

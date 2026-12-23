@@ -30,7 +30,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
         "assets": {}, "connections": 8, "largest_body": 1, "tls": null, "log_level": "INFO",
         "accounts": {
             "profiles": folder, "access": file("a"), "consent": file("c"), "devices": file("d"),
-            "usage": file("u"), "maintenance": file("m"), "artifacts": file("s"), "terms": "",
+            "usage": file("u"), "maintenance": file("m"), "artifacts": file("s"), "terms": "", "slots": 1,
             "shown": {"private": [], "receipt_label": "", "receipt": ""},
             "limits": {
                 "t1": tier, "t2": tier, "t3": tier, "upload_bytes_per_hour": 1,
@@ -61,7 +61,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
         }
     });
     let listening = Arc::clone(&link);
-    tokio::spawn(async move { listening.listen().await });
+    tokio::spawn(async move { listening.listen(drop).await });
     let Hello { accounts, .. } = hello;
     Arc::new(Api::new(accounts.unwrap(), String::new(), String::new(), 8, link).unwrap())
 }

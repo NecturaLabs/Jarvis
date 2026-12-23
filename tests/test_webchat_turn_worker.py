@@ -1,0 +1,361 @@
+"""The work of one request as the Rust program asks for it (`turn_worker.py`, ADR 0070).
+
+`contracts/cases/turn.json` has one conversation. Each side plays the other's lines from it, here
+and in `host-rs/web/src/runs/turn.rs`.
+"""
+
+import json
+import socket
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+
+import httpx
+import pytest
+from waiting import wait_until
+
+from jarvis.config import ModelConfig
+from jarvis.model import ModelCancelledError, ModelError, StrataModel
+from jarvis_host.webchat import turn_worker
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.server import Site
+from jarvis_host.webchat.store import Chats
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
+    from jarvis_host.webchat.sandbox import Sandbox
+
+PROFILE, CHAT, REQUEST = "a" * 32, "c" * 32, "e" * 32
+FILE = Path(__file__).parent.parent / "contracts" / "cases" / "turn.json"
+CASES = json.loads(FILE.read_text(encoding="utf-8"))
+
+
+@dataclass
+class _Engine:
+    """Stands in for the engine: does what the test says with what a request gets."""
+
+    does: Callable[[SimpleNamespace], str]
+    workspaces: None = None
+    videos: None = None
+
+    def reply(self, *_given: object, **more: object) -> str:
+        return self.does(SimpleNamespace(**more))
+
+
+@dataclass
+class _Program:
+    """The Rust program's end of the socket, and the service at the other end."""
+
+    root: Path
+    service: ChatService
+    open: list[_Work] = field(default_factory=list["_Work"])
+
+    @property
+    def chats(self) -> Chats:
+        return Chats(self.root / "profiles" / PROFILE / "chat.sqlite3")
+
+    def begin(self, asked: dict[str, object]) -> _Work:
+        ours, theirs = socket.socketpair()
+        ours.settimeout(10)
+        site = Site("", self.root, self.service)
+        thread = threading.Thread(target=turn_worker.work, args=(site, {}, theirs), daemon=True)
+        work = _Work(ours, thread)
+        self.open.append(work)
+        thread.start()
+        work.tell(asked)
+        return work
+
+    def engine(self, does: Callable[[SimpleNamespace], str]) -> None:
+        self.service.sandbox = cast("Sandbox", _Engine(does))
+
+
+class _Work:
+    def __init__(self, ours: socket.socket, thread: threading.Thread) -> None:
+        self.socket, self.thread = ours, thread
+        self.lines = ours.makefile("rb")
+
+    def tell(self, said: dict[str, object]) -> None:
+        self.socket.sendall(json.dumps(said).encode() + b"\n")
+
+    def hear(self) -> dict[str, Any]:
+        line = self.lines.readline()
+        assert line, "the other side ended"
+        return json.loads(line)
+
+    def until(self, what: str) -> dict[str, Any]:
+        while (said := self.hear())["say"] != what:
+            pass
+        return said
+
+    def rest(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.lines]
+
+    def leave(self) -> None:
+        self.lines.close()
+        self.socket.close()
+
+
+@pytest.fixture
+def program(tmp_path: Path) -> Generator[_Program]:
+    def answer(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
+
+    config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
+    model = StrataModel(config, "k", transport=httpx.MockTransport(answer))
+    (tmp_path / "profiles" / PROFILE).mkdir(parents=True)
+    program = _Program(tmp_path, ChatService(model))
+    yield program
+    for work in program.open:
+        work.leave()
+        work.thread.join(10)
+        assert not work.thread.is_alive()
+
+
+def _message(**changes: object) -> dict[str, Any]:
+    asked = json.loads(json.dumps(CASES["reply"][0][1]))
+    meta = asked["meta"]
+    for name, value in changes.items():
+        (meta if name in meta else asked)[name] = value
+    return asked
+
+
+def _steady(said: dict[str, Any]) -> dict[str, Any]:
+    """Return a line without what differs from one time to the next."""
+    if "timings" in said:
+        said["timings"] = {"waited_s": said["timings"]["waited_s"]}
+    if "until" in said:
+        said["until"] = 1
+    if values := said.get("values"):
+        said["values"] = _steady(values)
+        values.update({"sent": 1} if "sent" in values else {})
+    return said
+
+
+def test_both_sides_hold_to_one_conversation(program: _Program) -> None:
+    def does(turn: SimpleNamespace) -> str:
+        turns, steering = turn.turns, turn.steering
+        turns.want()
+        assert wait_until(turns.poll)
+        turn.step({"kind": "tool", "step_id": 1, "op": "read_file", "detail": "notes.md"})
+        turns.done()
+        turn.checkpoint({"version": 1, "words": "The first half."})
+        turn.step({"kind": "tool_done", "step_id": 1, "outcome": "ok"})
+        words: list[str] = []
+        assert wait_until(lambda: words.extend(steering.pending()) or words)
+        turn.steered(steering.took(1))
+        turns.want()
+        for ahead in (1, 0):
+            assert wait_until(lambda ahead=ahead: turns.ahead() == ahead)
+            turn.model_wait(turns.ahead())
+        assert wait_until(turns.poll)
+        turn.model_wait(None)
+        turns.done()
+        turns.close()
+        return f"I read it. {words[0]}"
+
+    program.engine(does)
+    [_, asked], *lines = CASES["reply"]
+    work = program.begin(asked)
+    for who, line in lines:
+        if who == "rust":
+            work.tell(line)
+        else:
+            assert _steady(work.hear()) == line
+    assert not work.rest()
+    title, messages = program.chats.get(asked["meta"]["chat"]) or ("", [])
+    assert title == "Read my notes"
+    assert [m["content"] for m in messages] == [
+        "Read my notes\n\nShortly.",
+        "I read it. Shortly.",
+    ]
+
+
+def _until_stopped(turn: SimpleNamespace) -> str:
+    turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+    assert wait_until(turn.cancelled)
+    raise ModelCancelledError
+
+
+def _stop(**how: bool) -> dict[str, object]:
+    told = dict.fromkeys(("asked", "replaced", "signed_out", "cut"), False)
+    return {"say": "stop", **told, **how}
+
+
+def test_a_stopped_request_keeps_what_it_did_and_says_so(program: _Program) -> None:
+    program.engine(_until_stopped)
+    work = program.begin(_message())
+    assert work.until("event")["kind"] == "started"
+    work.until("event")
+    work.tell(_stop(asked=True))
+    said = work.rest()
+    assert [line["say"] for line in said] == ["ending", "event", "over", "end"]
+    assert (said[1]["kind"], said[1]["values"]) == ("stopped", {"saved": True})
+    assert program.chats.get(CHAT) is not None
+
+
+def test_a_request_that_a_restart_cuts_is_not_saved_here(program: _Program) -> None:
+    program.engine(_until_stopped)
+    work = program.begin(_message())
+    assert [work.hear()["say"] for _ in range(2)] == ["event", "event"]
+    work.tell(_stop(cut=True))
+    assert work.rest()[1]["values"] == {}
+    assert program.chats.get(CHAT) is None
+
+
+def _cut_short(program: _Program) -> Path:
+    file = program.root / "runs" / PROFILE / f"{CHAT}.{REQUEST}.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(json.dumps(_message()["meta"]))
+    return file
+
+
+def test_a_request_goes_on_only_once_the_work_before_a_crash_has_ended(program: _Program) -> None:
+    file = _cut_short(program)
+    lets_go = threading.Event()
+
+    def does(turn: SimpleNamespace) -> str:
+        turn.checkpoint({"version": 1})  # nobody answers any more: the program is gone
+        assert lets_go.wait(10)
+        raise ModelCancelledError
+
+    program.engine(does)
+    work = program.begin(_message())
+    work.until("checkpoint")
+    work.leave()
+    after = program.begin({"do": "recover", "profile": PROFILE, "file": str(file)})
+    after.socket.settimeout(0.3)
+    with pytest.raises(TimeoutError):
+        after.socket.recv(1, socket.MSG_PEEK)
+    after.socket.settimeout(10)
+    lets_go.set()
+    kept = after.until("answer")["value"]
+    assert (kept["request"], kept["resumes"]) == (REQUEST, 1)
+    assert program.chats.get(CHAT) is None
+
+
+def test_a_reply_that_was_saved_as_the_program_crashed_is_not_made_again(
+    program: _Program,
+) -> None:
+    file = _cut_short(program)
+    program.engine(lambda _turn: "Here.")
+    program.begin(_message()).until("title")  # it is saved, and then the program is gone
+    after = program.begin({"do": "recover", "profile": PROFILE, "file": str(file)})
+    assert after.until("answer")["value"] == CHAT
+
+
+def test_a_request_goes_on_with_its_steps_and_words(program: _Program) -> None:
+    file = _cut_short(program)
+    events = file.with_suffix(".ndjson")
+    step = {"kind": "tool", "step_id": 1, "op": "read_file", "detail": "notes.md"}
+    events.write_text(json.dumps({"type": "step", "seq": 1, **step}) + "\n")
+    program.engine(lambda turn: f"On from {turn.resume}")
+    asked = _message(events=str(events), seq=1, goes_on=True, words="", file=str(file))
+    work = program.begin(asked)
+    assert not work.until("over")["failed"]
+    _, messages = program.chats.get(CHAT, with_images=True) or ("", [])
+    assert messages[0]["content"] == "Read my notes"
+    assert messages[1]["content"] == "On from None"
+    assert "notes.md" in json.dumps(messages[1])
+
+
+def test_a_reply_that_cannot_be_saved_is_told(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_given: object, **_more: object) -> None:
+        raise sqlite3.OperationalError
+
+    program.engine(lambda _turn: "Here.")
+    monkeypatch.setattr(Chats, "add", full)
+    said = program.begin(_message()).rest()
+    assert said[-3]["values"] == {"error": "Could not save this reply. Try again."}
+    assert said[-2]["failed"] == "OperationalError"
+
+
+def test_neither_side_is_held_up_when_both_say_much_at_once(program: _Program) -> None:
+    size, count = 50_000, 400  # far more than a socket holds, each way
+
+    def does(turn: SimpleNamespace) -> str:
+        for at in range(count):
+            turn.todos([{"text": "x" * size, "status": str(at)}])
+        assert wait_until(lambda: turn.turns.ahead() == count)
+        return "Done."
+
+    program.engine(does)
+    work = program.begin(_message())
+    for at in range(count):  # the program reads nothing meanwhile
+        work.tell({"say": "ahead", "count": at + 1, "more": "x" * size})
+    said = work.rest()
+    assert sum(line.get("kind") == "todos" for line in said) == count
+    assert said[-1] == {"say": "end"}
+
+
+def _long_chat(program: _Program) -> None:
+    program.chats.add(CHAT, "Title", "Early " * 800, "Response", 1)
+    program.chats.add(CHAT, "Title", "Latest", "Still here", 2)
+
+
+def test_a_chat_is_summed_up_for_the_button_and_for_a_message(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = iter(["Checked summary.", ModelError("away"), ModelError("away")])
+
+    def chat(*_given: object, **_more: object) -> dict[str, object]:
+        if isinstance(words := next(said), ModelError):
+            raise words
+        return {"content": words}
+
+    monkeypatch.setattr(StrataModel, "chat", chat)
+    _long_chat(program)
+    button: dict[str, object] = {"do": "compact", "profile": PROFILE, "chat": CHAT, "focus": ""}
+    answer, end = program.begin(button).rest()
+    assert (answer["value"]["status"], answer["value"]["body"]["compacted"]) == (200, True)
+    assert end == {"say": "end"}
+    for turn in range(3, 6):
+        program.chats.add(CHAT, "Title", "Later " * 800, "Response", turn)
+    answer, _ = program.begin(button).rest()
+    assert answer["value"]["status"] == 503
+    asked = _message(do="command", known=True, words="/compact")
+    kinds = [line.get("kind", line["say"]) for line in program.begin(asked).rest()]
+    assert kinds == ["started", "progress", "ending", "error", "over", "end"]
+
+
+def test_a_title_gives_way_and_is_given_up_when_told(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asks = threading.Event()
+
+    def chat(*_given: object, **more: object) -> dict[str, object]:
+        asks.set()
+        cancelled = cast("Callable[[], bool]", more["cancelled"])
+        assert wait_until(cancelled)
+        raise ModelCancelledError
+
+    monkeypatch.setattr(StrataModel, "chat", chat)
+    until = time.time_ns() + 20 * 10**9
+    program.chats.add(CHAT, "First words", "First words", "Reply", 1, title_until=until)
+    asked = {"do": "title", "profile": PROFILE, "chat": CHAT, "request": REQUEST, "until": until}
+    asked |= {"words": "First words", "reply": "Reply"}
+    work = program.begin({**asked, "infers": True})
+    assert asks.wait(10)
+    work.tell(_stop())
+    assert work.until("answer")["value"] is False
+    assert program.chats.wants_title(CHAT, until)
+    assert program.begin({**asked, "infers": False}).until("answer")["value"] is True
+    assert not program.chats.wants_title(CHAT, until)
+    assert (program.chats.get(CHAT) or ("",))[0] == "First words"
+
+
+def test_a_message_stopped_in_the_line_is_kept_when_another_took_its_place(
+    program: _Program,
+) -> None:
+    asked = _message(do="keep", replaced=False)
+    assert program.begin(asked).until("answer")["value"] is False
+    assert program.chats.get(CHAT) is None
+    assert program.begin({**asked, "replaced": True}).until("answer")["value"] is True
+    _, messages = program.chats.get(CHAT) or ("", [])
+    assert messages[0]["content"] == "Read my notes"

@@ -21,6 +21,7 @@ from front_program import program
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
+from jarvis_host.webchat import front
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pytest
+
+    from jarvis_host.webchat.sandbox import Sandbox
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -140,7 +143,8 @@ class Side:
         return self.site.auth_store
 
 
-def _identity(email: str, principal: str) -> Identity:
+def identity(email: str, principal: str) -> Identity:
+    """Return who a provider says signs in with this address."""
     if not principal.isdigit():
         principal = "google:" + hashlib.sha256(f"google:{principal}".encode()).hexdigest()
     return Identity(principal, principal[-6:], email=email)
@@ -160,7 +164,7 @@ def _seed(side: Side) -> None:
     ):
         if name not in {"owner", "discord"}:
             store.allow(email, permitted=True)
-        user = _identity(email, principal)
+        user = identity(email, principal)
         token = store.grant(user)
         assert token is not None
         side.kept[name] = token
@@ -179,15 +183,25 @@ def _seed(side: Side) -> None:
 
 
 @contextmanager
-def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Generator[Side]:
-    """Run one server on accounts of its own, behind the Rust program or not."""
+def serving(
+    root: Path,
+    *,
+    rust: bool,
+    model: StrataModel | None = None,
+    before: Side | None = None,
+    sandbox: Sandbox | None = None,
+) -> Generator[Side]:
+    """Run one server on accounts of its own, behind the Rust program or not.
+
+    One that comes `before` it left its accounts in `root`, and what a restart goes on with.
+    """
 
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
 
     config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
     mocked = StrataModel(config, "k", transport=httpx.MockTransport(respond))
-    chat = ChatService(model or mocked)
+    chat = ChatService(model or mocked, sandbox=sandbox)
     store = AuthStore(root / "access.sqlite3")
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
@@ -204,12 +218,16 @@ def serving(root: Path, *, rust: bool, model: StrataModel | None = None) -> Gene
 
     if rust:
         backend.process_request = counted  # ty: ignore[invalid-assignment] - for this test alone
-    _seed(side)
+    if before is None:
+        _seed(side)
+    else:
+        side.kept = before.kept
     running = FrontServer(program(), backend, [backend.socket]) if rust else backend
     side.front = running if isinstance(running, FrontServer) else None
     with running:
         thread = threading.Thread(target=running.serve_forever, daemon=True)
         thread.start()
+        front.resume(side.site)
         try:
             yield side
         finally:

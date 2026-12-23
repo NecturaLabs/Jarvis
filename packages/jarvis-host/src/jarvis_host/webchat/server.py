@@ -418,8 +418,8 @@ class Handler(HttpHandler):
             payload["spotify"] = self._site.spotify is not None
             if store := self._site.auth_store:
                 payload["linked_signins"] = store.providers(user)
-            if run := self._site.chat.run_of(self._profile(user)):
-                payload["run"] = run.info()
+            if run := run_control.running(self._site.chat, self._profile(user)):
+                payload["run"] = run
         try:
             params = parse_qs(query, max_num_fields=4) if query else {}
         except ValueError:
@@ -1020,8 +1020,7 @@ class Handler(HttpHandler):
         reply, profiles = admin.revoke_access(self._site.auth_store, user, body, self._providers())
         for affected in profiles:  # the queue first, as at sign-out
             self._site.computers().revoke_profile(affected)
-            self._site.chat.queues.clear(self._history(affected).file.parent)
-            self._site.chat.stop_profile(affected)
+            run_control.end_profile(self._site.chat, self._history(affected).file.parent)
         self._json(*reply)
 
     def _link_signin(self, user: Identity, provider: object) -> None:
@@ -1216,7 +1215,7 @@ class Handler(HttpHandler):
             weblog.refused("message", "busy")
             self._finished(
                 "error",
-                error="You already have a request in line, or the line is full. Try again shortly.",
+                error=contract.TEXTS["run"]["busy"],
             )
         except ChatDrainingError:
             weblog.refused("message", "restarting")
@@ -1225,7 +1224,7 @@ class Handler(HttpHandler):
             self._finished("stopped")
         except sqlite3.Error:
             LOG.exception("Could not read or update a chat database.")
-            self._finished("error", error="Could not save this reply. Try again.")
+            self._finished("error", error=contract.TEXTS["run"]["unsaved"])
         else:
             self._pump(
                 followed[0] if followed else run.subscribe(0),

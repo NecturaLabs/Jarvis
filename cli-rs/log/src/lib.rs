@@ -316,7 +316,7 @@ fn in_a_code(byte: u8) -> bool {
 }
 
 /// `at` in UTC, to the millisecond.
-fn stamp(at: SystemTime) -> String {
+pub fn stamp(at: SystemTime) -> String {
     let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (days, second) = (since.as_secs() / 86_400, since.as_secs() % 86_400);
     // The calendar in eras of 400 years that begin in March, after Howard Hinnant's `civil_from_days`.

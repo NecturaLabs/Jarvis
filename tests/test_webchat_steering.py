@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import threading
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -217,7 +218,7 @@ class _SteeredSandbox:
 
     def __init__(self) -> None:
         self.running = threading.Event()
-        self.steered = threading.Event()
+        self.steered = 0  # how many words to wait for: they may still be on their way
         self.efforts: list[str] = []
 
     def reply(
@@ -230,9 +231,13 @@ class _SteeredSandbox:
     ) -> str:
         self.efforts.append(effort)
         self.running.set()
-        assert self.steered.wait(5)
         events = WorkerEvents(lambda _d: None, None, None, steering=steering, steered=steered)
-        sent = steering.pending()
+        sent: list[str] = []
+        end = time.monotonic() + 5
+        while not self.steered or len(sent) < self.steered:
+            assert time.monotonic() < end
+            time.sleep(0.01)
+            sent += steering.pending()
         events.accept(json.dumps({"steered": len(sent)}).encode())
         return "Short and in French."
 
@@ -279,7 +284,7 @@ def test_words_steered_into_a_running_reply_join_its_request(tmp_path: Path) -> 
             assert _post(origin, "/api/steer", {"request": request, "message": words}).json() == {
                 "steered": True
             }
-        sandbox.steered.set()
+        sandbox.steered = 2
         sending.join(10)
         events = [json.loads(line) for line in replies[0].content.splitlines()]
         assert {"type": "steered", "seq": 2, "count": 2} in events

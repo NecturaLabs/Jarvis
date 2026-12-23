@@ -6,14 +6,14 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use jarvis_contracts::LIMITS;
 use rusqlite::{OptionalExtension as _, Row, Transaction, params, types::ValueRef};
 use serde_json::{Map, Value, json};
 
-use super::{Db, inside::Inside, limit, nanos};
+use super::{Db, hex, inside::Inside, limit, nanos, random};
 use crate::shown::Shown;
 
 /// The most chats listed, and the most deleted at once.
@@ -180,6 +180,86 @@ impl Chats {
         }))
     }
 
+    /// What a kept chat is called, and the transcript its requests go into. An older chat gets one.
+    /// An account that never had a chat has no file yet.
+    pub fn begins(&self, key: &str) -> anyhow::Result<Option<(String, String)>> {
+        if !self.has_file() {
+            return Ok(None);
+        }
+        let title: Option<String> = self.db.read(|db| {
+            db.prepare_cached("SELECT title FROM chat WHERE id = ?")?
+                .query_row([key], |row| row.get(0))
+                .optional()
+        })?;
+        let Some(title) = title else {
+            return Ok(None);
+        };
+        let new = new_session()?;
+        let session = self.db.change(|db| {
+            let kept = "INSERT INTO chat_session VALUES (?, ?) ON CONFLICT(chat) DO NOTHING";
+            db.execute(kept, [key, &new])?;
+            let session = "SELECT session FROM chat_session WHERE chat = ?";
+            db.query_row(session, [key], |row| row.get(0))
+        })?;
+        Ok(Some((title, session)))
+    }
+
+    pub fn has(&self, key: &str) -> anyhow::Result<bool> {
+        if !self.has_file() {
+            return Ok(false);
+        }
+        self.db.read(|db| {
+            db.prepare_cached("SELECT 1 FROM chat WHERE id = ?")?
+                .exists([key])
+        })
+    }
+
+    fn has_file(&self) -> bool {
+        self.folder.join("chat.sqlite3").symlink_metadata().is_ok()
+    }
+
+    /// The end of a request whose reply was kept, as its page would have heard it.
+    pub fn committed(
+        &self,
+        key: &str,
+        request: &str,
+        shown: &Shown,
+    ) -> anyhow::Result<Option<Value>> {
+        if !self.has_file() {
+            return Ok(None);
+        }
+        let kept = self.db.read(|db| {
+            let kept = "SELECT t.reply, s.turn IS NOT NULL, \
+                (SELECT COUNT(*) FROM turn WHERE chat = t.chat AND seq < t.seq), \
+                c.at, c.reply_s, c.tps \
+                FROM turn t JOIN turn_link l ON l.turn = t.seq \
+                LEFT JOIN turn_completion c ON c.turn = t.seq \
+                LEFT JOIN turn_stopped s ON s.turn = t.seq \
+                WHERE t.chat = ? AND l.request = ?";
+            let read = |row: &Row<'_>| {
+                let event = completed(row.get_ref(3)?, row.get_ref(4)?, row.get_ref(5)?);
+                let (reply, is_stopped, turn) = (row.get(0)?, row.get(1)?, row.get(2)?);
+                Ok((event, reply, is_stopped, turn))
+            };
+            let kept = db.query_row(kept, [key, request], read);
+            kept.optional()
+        })?;
+        let Some((mut event, reply, is_stopped, turn)): Option<(_, String, bool, i64)> = kept
+        else {
+            return Ok(None);
+        };
+        let kind = if is_stopped { "stopped" } else { "done" };
+        event.extend([
+            ("text".to_owned(), shown.reply(&reply)?.into()),
+            ("turn".to_owned(), turn.into()),
+            ("request".to_owned(), request.into()),
+            ("recovered".to_owned(), true.into()),
+            ("saved".to_owned(), true.into()),
+            ("type".to_owned(), kind.into()),
+        ]);
+        Ok(Some(event.into()))
+    }
+
     /// Deletes these chats and returns the ones that were there. What was said stays on the disk,
     /// in a folder Jarvis does not read.
     pub fn delete(&self, keys: &[String]) -> anyhow::Result<Vec<String>> {
@@ -207,6 +287,14 @@ impl Chats {
         }
         Ok(deleted.into_iter().map(|(key, _)| key).collect())
     }
+}
+
+/// The name of a new transcript: when it began, in UTC, and six hex digits.
+pub fn new_session() -> anyhow::Result<String> {
+    let at = jarvis_program::log::stamp(SystemTime::now());
+    let digits: String = at.chars().filter(char::is_ascii_digit).take(14).collect();
+    let (day, time) = digits.split_at(8);
+    Ok(format!("{day}-{time}-{}", hex(&random::<3>()?)))
 }
 
 /// Whether `name` is the name of a transcript: a day, a time and six hex digits.
