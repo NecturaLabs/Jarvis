@@ -646,6 +646,35 @@ fn a_guide_of_the_users_own_is_of_the_time_its_list_was_made() {
 }
 
 #[test]
+fn a_plugin_that_an_update_left_half_done_still_gives_its_guides() {
+    let data = tempfile::tempdir().unwrap();
+    let settings = format!(
+        "data_dir = {:?}\n[plugins]\nmarketplaces = [\"tea-people/pots\"]\nenabled = [\"brew@pots\"]\n",
+        data.path()
+    );
+    let kept = data.path().join("plugins/marketplaces");
+    // An update puts the old folder aside, and then the new one in its place.
+    let aside = kept.join(".github.com-tea-people-pots.git-3d10b0cb0beb.old");
+    let guide = aside.join("brew/skills/warm");
+    fs::create_dir_all(&guide).unwrap();
+    fs::create_dir_all(aside.join(".claude-plugin")).unwrap();
+    let market = json!({
+        "name": "pots",
+        "owner": {"name": "a"},
+        "plugins": [{"name": "brew", "source": "./brew", "description": "Tea"}],
+    });
+    let market = market.to_string();
+    fs::write(aside.join(".claude-plugin/marketplace.json"), market).unwrap();
+    let text = "---\nname: warm\ndescription: How to warm a pot.\n---\nWarm the pot.\n";
+    fs::write(guide.join("SKILL.md"), text).unwrap();
+    let chat = Chat::new(&settings);
+    let warm = json!({"name": "brew:warm"});
+    let read = chat.call("read_skill", warm, &users()).unwrap();
+    assert_eq!(read.origin, "plugin_skill");
+    assert!(read.text.contains("Warm the pot."), "{}", read.text);
+}
+
+#[test]
 fn jarvis_tells_what_it_goes_by_and_reads_its_own_settings_as_data() {
     let session = "20260102-030405-abcdef";
     let settings = "[persona]\nname = \"Friday\"\n[owner]\nname = \"Robin\"\n";

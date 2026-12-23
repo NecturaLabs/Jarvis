@@ -4,7 +4,9 @@
 use jarvis_operations::{
     Ask, Channel, Front, Operation, There, always_offered, offered, pc, unknown_classes,
 };
-use jarvis_services::{Mode, Place, Role, Strata, keys, reads_pictures, said, said_of, workspace};
+use jarvis_services::{
+    Mode, Place, Role, Strata, keys, plugins, reads_pictures, said, said_of, workspace,
+};
 use jarvis_tools_pc::boundary::{Boundary, Opened};
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
@@ -89,6 +91,7 @@ impl Setup {
         let lacks = |what: &str| format!("the settings of {what} cannot be used");
         let strata = Strata::read(settings, served).ok_or_else(|| lacks("[strata]"))?;
         let boundary = pc::boundary(&values, place, true).ok_or_else(|| lacks("[files]"))?;
+        plugins::mend(place, &values);
         let there = There::of_pc(&values, place, &boundary).ok_or_else(|| lacks("the tools"))?;
         let there = There {
             // The second profile shares the model server and never changes what it serves.
