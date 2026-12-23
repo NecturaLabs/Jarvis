@@ -1375,6 +1375,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- A computer that cancels a call while it waits in line can make its next call at once. It could read that another call
+  was still running.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
 - `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
