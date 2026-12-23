@@ -1474,6 +1474,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- T3 Code shows an announcement of more than 500 characters also when it is cut at a space. Jarvis had refused such a
+  message of its own as a forgery.
+- In T3 Code, a `/clear` that waits for a stopped request is always answered, and at most three prompts wait, `/clear`
+  among them.
+- Only files that Jarvis itself left half written are swept from the folder of T3 Code's sessions, never a link or a folder.
 - When a site sends a download in Jarvis Web on to an address that cannot be read, Jarvis says that the download failed.
 - A site that holds a report or plan of Jarvis no longer carries what the report was made from in a hidden comment.
 - Keys of GitLab, Hugging Face, npm, Google and Stripe are masked wherever Jarvis hides secrets.

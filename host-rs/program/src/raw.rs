@@ -1,10 +1,9 @@
-//! One line of a transcript, read as Python's `json.loads` reads it.
+//! One line of JSON, such as a transcript's or an editor's, read as Python's `json.loads` reads it.
 //!
 //! A line may be a program's that is not Jarvis's, so all of it is checked first, with no call into
 //! itself for what is nested. Values are then read where they lie, and only those that are asked for.
 
-use jarvis_settings::words::quoted;
-use jarvis_tools_web::text::number;
+use crate::pyjson::{quoted, repr as number};
 
 /// More lists and objects in one another make a line unreadable. Python gives up near here, too.
 const DEEPEST: usize = 50_000;
@@ -66,6 +65,24 @@ impl<'a> Raw<'a> {
                 at = blank(bytes, at + 1);
             }
         }
+    }
+
+    pub fn is_object(self) -> bool {
+        self.first() == b'{'
+    }
+
+    pub fn is_list(self) -> bool {
+        self.first() == b'['
+    }
+
+    /// The text it is, with U+FFFD for half a character, or `None` when it is something else.
+    pub fn words(self) -> Option<String> {
+        (self.first() == b'"').then(|| self.unescaped().replace(HALF, "\u{fffd}"))
+    }
+
+    /// The value as it is written.
+    pub fn written(self) -> &'a str {
+        self.0
     }
 
     fn first(self) -> u8 {

@@ -5,7 +5,6 @@ use std::{fs, io::ErrorKind, path::Path, time::Duration};
 use crate::{
     doctor::{
         Known, Wants, python,
-        ran::Ran,
         sound::text,
         words::{Check, KNOWS, Part, say},
     },
@@ -17,6 +16,7 @@ use jarvis_services::{
     read_run_config, strata_profile, trouble, units::STRATA, version_key,
 };
 use jarvis_settings::is_this_computer;
+use jarvis_system::ran::Ran;
 
 /// How long the server may take to start, with `--wait`.
 pub const STARTS: Duration = Duration::from_secs(30);

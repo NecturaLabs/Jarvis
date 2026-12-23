@@ -11,7 +11,6 @@ mod digests;
 mod models;
 mod programs;
 mod python;
-mod ran;
 mod server;
 mod sound;
 mod words;
@@ -27,6 +26,7 @@ use std::{
 use jarvis_program::pyjson::is_printable;
 use jarvis_services::{Mode, Place, Role, Strata, builds, systemd::Systemd};
 use jarvis_settings::{Migration, folders::pure};
+use jarvis_system::ran::Ran;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -205,7 +205,7 @@ pub fn answer(asked: &Asked, agent: bool, place: Place) -> Option<Answer> {
 pub fn has_python(python: &Path) -> bool {
     let mut command = Command::new(python);
     command.args(["-P", "-c", "import jarvis_host.cli.doctor"]);
-    ran::Ran::of(&mut command, MOST).is_ok_and(|ran| ran.succeeded())
+    Ran::of(&mut command, MOST).is_ok_and(|ran| ran.succeeded())
 }
 
 /// Says that the settings cannot be used, and nothing else: every part goes by them.

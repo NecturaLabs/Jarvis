@@ -185,3 +185,20 @@ a channel to every running `jarvis acp`, and the check at the start of a request
 ## Amendment (2026-12-02): nothing asks before an action
 
 ACP no longer sends `session/request_permission` and takes no yes in a reply: nothing asks before an action (ADR 0041).
+
+## Amendment (2026-12-23): the protocol in Rust
+
+`jarvisctl acp` is to run without Python. The first part is the crate `host-rs/acp`: the protocol, sessions, stops, limits, the
+announcements and the push into T3 Code. No command uses it as a server yet: `acp.py` still serves, and the agent that
+answers follows. The crate asks for one through traits, so that the protocol can be tested without a model.
+
+- **The same lines as Python.** Both read their limits and words from `contracts/acp.json`. Python's own tests run against
+  the crate too (`tests/rust_acp_plugin.py`), and `tests/test_acp_program.py` gives both the same random conversations.
+  One difference is meant: a request's ID comes back as the app wrote it, so an escape in it stays.
+- **No library for the protocol.** The official one, `agent-client-protocol` 5.10.0 (Apache-2.0), was read for this. It
+  reads a line of any length, refuses a `session/new` without `cwd` or `mcpServers`, which Jarvis takes, and has no place in its
+  answer for `models`, where T3 Code finds the efforts of each mode.
+- **Not the terminal client's server.** `cli-rs/src/acp.rs` asks before it acts, takes no pictures and words its errors
+  otherwise. The two share too little for one server.
+- **`hmac` 0.13.0** (MIT or Apache-2.0) makes and checks the tag of a pushed announcement. It is from the authors of `sha2`, which
+  the programs have already.
