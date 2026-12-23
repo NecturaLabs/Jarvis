@@ -1,18 +1,21 @@
 """Which build of the Rust programs an update takes and refuses, and the way back (ADR 0077)."""
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from program_site import NAMES, Site, write_programs, write_sources
+from program_site import NAMES, Site, damage, write_programs, write_sources
 
 from jarvis_host import hostprogram, programbuilds
 from jarvis_host.programbuilds import BuildError, Ways
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+SHA256SUM = shutil.which("sha256sum") or "sha256sum"  # before a test takes the PATH away
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -335,8 +338,77 @@ def test_a_broken_build_on_this_pc_is_replaced(computer: Computer) -> None:
     write_programs(computer.target / "programs" / computer.new, computer.new, NAMES[:1])
     (computer.target / "update-left").mkdir()
     assert computer.obtain(computer.second) == computer.new
-    assert {one.name for one in (computer.target / "programs" / computer.new).iterdir()} == {*NAMES}
+    build = computer.target / "programs" / computer.new
+    assert {one.name for one in build.iterdir()} == {*NAMES, "SHA256SUMS"}
     assert not (computer.target / "update-left").exists()
+
+
+def test_a_build_has_the_sums_that_sha256sum_checks(computer: Computer) -> None:
+    computer.obtain(computer.second)
+    build = computer.target / "programs" / computer.new
+
+    def right() -> bool:
+        check = [SHA256SUM, "--check", "--status", "--strict", "SHA256SUMS"]
+        return not subprocess.run(check, cwd=build, check=False, timeout=10).returncode
+
+    assert right()
+    assert [line.split()[1] for line in (build / "SHA256SUMS").read_text().splitlines()] == [*NAMES]
+    damage(build / NAMES[1])
+    assert not right()
+
+
+def test_a_build_with_one_wrong_byte_is_had_again(computer: Computer) -> None:
+    computer.obtain(computer.second)
+    computer.at(computer.second)
+    programbuilds.use(computer.root, computer.new, programbuilds.save(computer.root))
+    computer.site.calls.clear()
+    damage(computer.target / "release" / NAMES[1])
+
+    assert programbuilds.damaged(computer.root)
+    assert not programbuilds.in_use(computer.root)
+    with pytest.raises(BuildError, match="is not there"):
+        programbuilds.use(computer.root, computer.new, computer.old)
+    assert computer.obtain(computer.second) == computer.new
+
+    assert "gh" in computer.site.names()
+    assert not programbuilds.damaged(computer.root)
+    assert programbuilds.in_use(computer.root) == computer.new
+
+
+def test_a_build_from_before_the_sums_is_whole_and_gets_them(computer: Computer) -> None:
+    computer.obtain(computer.second)
+    computer.at(computer.second)
+    sums = computer.target / "programs" / computer.new / "SHA256SUMS"
+    whole = sums.read_text()
+    sums.unlink()
+    programbuilds.use(computer.root, computer.new, computer.old)
+
+    assert not programbuilds.damaged(computer.root)
+    programbuilds.note_sums(computer.root)
+
+    assert sums.read_text() == whole
+    damage(computer.target / "release" / NAMES[0])
+    programbuilds.note_sums(computer.root)
+    assert programbuilds.damaged(computer.root)
+
+
+@pytest.mark.parametrize("said", ["", "x", "\xff", "0" * 64 + "  jarvis-engine\n"])
+def test_sums_that_do_not_name_each_program_vouch_for_none(computer: Computer, said: str) -> None:
+    computer.obtain(computer.second)
+    sums = computer.target / "programs" / computer.new / "SHA256SUMS"
+    sums.write_text(said, encoding="latin-1")
+    computer.at(computer.second)
+    with pytest.raises(BuildError, match="is not there"):
+        programbuilds.use(computer.root, computer.new, computer.old)
+
+
+def test_what_cargo_built_in_the_checkout_has_no_sums(computer: Computer, tools: set[str]) -> None:
+    del tools
+    computer.at(computer.first)
+    write_programs(computer.target / "release", computer.old)
+    programbuilds.note_sums(computer.root)
+    assert not programbuilds.damaged(computer.root)
+    assert not (computer.target / "release" / "SHA256SUMS").exists()
 
 
 def test_a_build_that_is_not_there_is_not_used(computer: Computer) -> None:

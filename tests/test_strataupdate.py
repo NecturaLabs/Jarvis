@@ -399,6 +399,20 @@ def test_an_old_version_that_cannot_be_looked_through_is_not_removed(
     assert "kept control 0.1.66: it cannot be read" in capsys.readouterr().err
 
 
+def test_an_old_control_that_is_a_link_of_the_user_stays_and_stops_nothing(
+    cfg: config.Config, tmp_path: Path
+) -> None:
+    control = services.strata_components(cfg) / "control"
+    (tmp_path / "elsewhere").mkdir()
+    (control / "0.1.65").symlink_to(tmp_path / "elsewhere")
+    (control / "0.1.66").mkdir()
+
+    removed = strataupdate.remove_old(cfg, FakeStrata({"components engines": {"ok": True}}))
+
+    assert removed == ["Control 0.1.66"]
+    assert (control / "0.1.65").is_symlink()
+
+
 def test_an_old_engine_that_a_run_config_still_names_is_not_removed(
     cfg: config.Config, tmp_path: Path
 ) -> None:

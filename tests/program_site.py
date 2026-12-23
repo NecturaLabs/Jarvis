@@ -53,6 +53,12 @@ def write_programs(folder: Path, digest: str, names: tuple[str, ...] = NAMES) ->
         path.chmod(0o755)
 
 
+def damage(program: Path) -> None:
+    """Change one byte that the program does not notice."""
+    with program.open("ab") as opened:
+        opened.write(b"#")
+
+
 def _expect(right: bool, args: tuple[str, ...]) -> None:  # ruff: ignore[boolean-annotated-positional-parameter] - reads as a sentence
     if not right:
         raise AssertionError(args)

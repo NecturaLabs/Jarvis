@@ -1749,31 +1749,41 @@ def test_the_wait_before_the_status_command_is_tried_again_doubles_up_to_a_limit
     assert next_retry_wait(wait, ran_s=ran_s, first=1.0, longest=30.0) == next_wait
 
 
+class _Waits(threading.Event):
+    """The stop of a watch: notes each wait it is asked for, and stops at the last one."""
+
+    def __init__(self, last: int) -> None:
+        super().__init__()
+        self.asked: list[float | None] = []
+        self._last = last
+
+    @override
+    def wait(self, timeout: float | None = None) -> bool:
+        self.asked.append(timeout)
+        if len(self.asked) == self._last:
+            self.set()
+        return self.is_set()
+
+
 def test_a_status_command_is_started_again_at_once_after_a_healthy_run_ends(
-    watches: Callable[..., VoxtypeWatch], tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Eight quick failures raise the wait to its 2 s limit; a run that lasted that long was
-    # healthy, so the next one starts after the first wait (0.01 s), not the raised one. The gap
-    # measured holds the next run's interpreter start too, which took 0.385 s under coverage on
-    # CI (2026-12-09): the limits sit far enough apart that this cannot pass for the raised wait.
-    runs, ended, started = tmp_path / "runs", tmp_path / "ended", tmp_path / "started"
-    script = (
-        "import pathlib, signal, sys, time\n"
-        f"runs = pathlib.Path({str(runs)!r})\n"
-        "n = len(runs.read_text()) if runs.exists() else 0\n"
-        "runs.write_text('x' * (n + 1))\n"
-        "if n < 8: sys.exit(1)\n"
-        "if n == 8:\n"
-        "    time.sleep(2.1)\n"  # a run that really lasts longer than the raised wait
-        f"    pathlib.Path({str(ended)!r}).write_text(repr(time.time())); sys.exit(1)\n"
-        f"pathlib.Path({str(started)!r}).write_text(repr(time.time()))\n"
-        f"print({_status_line('recording')!r}, flush=True); signal.pause()\n"
-    )
+    # Nine quick failures raise the wait to its 2 s limit; a run that lasted that long was healthy,
+    # so the watch asks for the first wait again. The clock is the test's own: a real one would
+    # also hold the start of each process, which a slow computer stretches.
+    ran_s = [0.0] * 9 + [2.0]
+    clock = itertools.accumulate(step for ran in ran_s for step in (0.0, ran))
+    monkeypatch.setattr(audio_stt, "time", SimpleNamespace(monotonic=clock.__next__))
+    waits = _Waits(last=len(ran_s))
+    watch = VoxtypeWatch(["true"], retry_s=0.01, max_retry_s=2.0)
+    monkeypatch.setattr(watch, "_stop", waits)
 
-    watch = watches([sys.executable, "-I", "-c", script], retry_s=0.01, max_retry_s=2.0)
+    watch.start()
 
-    assert wait_until(lambda: watch.dictating() is True, timeout_s=15.0)
-    assert float(started.read_text()) - float(ended.read_text()) < 1.0
+    assert wait_until(lambda: len(waits.asked) == len(ran_s), timeout_s=30.0)
+    watch.stop()
+    raised = [0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.0]
+    assert waits.asked == pytest.approx([*raised, 0.01])
 
 
 def test_a_status_command_that_prints_once_and_dies_is_not_restarted_every_second() -> None:
