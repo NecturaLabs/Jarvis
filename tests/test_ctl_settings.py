@@ -16,19 +16,17 @@ import subprocess
 import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
 
-from jarvis import config, config_migrate, contract, offers, paths
-from jarvis_host import app, osskills
+from jarvis import config, config_migrate, offers, paths
 from jarvis_host.cli import start
-from jarvis_host.cli.settings import all_tool_settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
 __all__ = ["environment", "pytestmark", "state"]
 
@@ -111,6 +109,13 @@ CHANGES: list[list[str]] = [
     ["tools", "web_search", "default"],
     ["tools", "web_search"],
     ["tools", "web_search", "--agent"],
+    ["tools", "weather", "on", "--agent"],
+    ["tools", "weather", "off", "--agent"],
+    ["tools", "sing", "off", "--agent"],
+    ["tools", "no_such_tool", "off"],
+    ["tools", "it's", "on", "--agent"],
+    ["tools", "spotify_play", "off"],
+    ["tools", "no_action", "off"],
     ["pc-audio", "on"],
     ["pc-audio", "off", "--agent"],
     ["pc-audio", "--apps", "firefox, Discord"],
@@ -167,12 +172,12 @@ class Two:
         shutil.rmtree(self.kept, ignore_errors=True)
         for name, folder in self.home.items():
             folder.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(folder, self.kept / name)
+            shutil.copytree(folder, self.kept / name, symlinks=True)
 
     def _again(self) -> None:
         for name, folder in self.home.items():
             shutil.rmtree(folder)
-            shutil.copytree(self.kept / name, folder)
+            shutil.copytree(self.kept / name, folder, symlinks=True)
         self.calls.unlink(missing_ok=True)
         self.told.clear()
 
@@ -218,7 +223,6 @@ class Two:
             # As in a process of its own: it said nothing before, and no one but it has the log.
             patch.setattr(config_migrate, "_WARNED", set[str]())
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
-            patch.setattr(osskills, "catalog", lambda *_args, **_how: ())  # this PC's own guides
             code = start.main(words)
         said = capfd.readouterr()
         return self._left(code, said.out, said.err)
@@ -274,7 +278,10 @@ def _read(left: Left) -> Left:
 def _same(two: Two, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
     rust = two.program(*words)
     assert rust.code != 7, words  # the stand-in for Python was not asked
-    assert _read(rust) == _read(two.python(capfd, *words)), words
+    python = two.python(capfd, *words)
+    if words[0] == "tools":
+        python = _said_once(python)
+    assert _read(rust) == _read(python), words
     return rust
 
 
@@ -438,11 +445,7 @@ def test_only_a_running_service_is_restarted_and_never_the_model(
         ["speed", "nan"],
         ["speed", "1_0"],
         ["speed", "1", "2"],
-        ["tools", "no_such_tool", "off"],
-        ["tools", "spotify_play", "off"],
         ["tools", "weather", "ask"],
-        ["tools", "weather", "off", "--agent"],
-        ["tools"],
         ["pc-audio", "--apps", "a,,b"],
         ["pc-audio", "--apps", "a", "--all-output"],
         ["pc-audio", "--all-output", "--apps=a"],
@@ -573,31 +576,124 @@ def test_a_sandbox_changes_only_its_own_settings(two: Two) -> None:
     assert tomllib.loads(own.read_text())["audio"] == {"speech_speed": 2.0}
 
 
-def test_the_tools_that_can_be_switched_by_name_are_there_whatever_is_set(
-    monkeypatch: pytest.MonkeyPatch,
+def _own_folder(chance: random.Random) -> Path:
+    """Make up what lies where Jarvis's own folder is to be."""
+    folder = Path.home() / "Documents" / "Jarvis"
+    match chance.choice(["missing", "there", "link", "open to all", "a file"]):
+        case "there":
+            folder.mkdir(parents=True, mode=0o700)
+        case "link":
+            folder.parent.mkdir()
+            (Path.home() / "elsewhere").mkdir()
+            folder.symlink_to(Path.home() / "elsewhere")
+        case "open to all":
+            folder.mkdir(parents=True)
+            folder.chmod(0o777)
+        case "a file":
+            folder.parent.mkdir()
+            folder.write_text("")
+        case _:
+            pass
+    return folder
+
+
+def _tools_there(chance: random.Random, two: Two) -> str:
+    """Make up what there is on a PC for the tools, and return a settings file for it."""
+    home = Path.home()
+    if chance.random() < 0.5:
+        two.stub("agent-browser")
+    run = home / "run.json"
+    run.write_text(json.dumps({"model_name": chance.choice(["a-coder-7B-Q4_K_M", "x" * 80])}))
+    if chance.random() < 0.5:
+        skill = paths.config_dir() / "skills" / "bread"
+        skill.mkdir(parents=True, mode=0o700)
+        keep_file(skill / "SKILL.md", "---\nname: bread\ndescription: How to bake.\n---\nBake.\n")
+    folder = _own_folder(chance)
+    for name in ("voxtype.toml", "strata-profile.json"):
+        if chance.random() < 0.3:
+            kept = chance.choice([home / "kept.toml", home / "a.token", paths.state_dir() / name])
+            keep_file(kept, "{}")
+            (paths.config_dir() / name).symlink_to(kept)
+    if chance.random() < 0.2:
+        (paths.state_dir() / "profile").write_text("sandbox")
+
+    def some(*lines: str) -> list[str]:
+        return [line for line in lines if chance.random() < 0.5]
+
+    limits = [f"browser = {chance.choice(['true', 'false'])}", 'tools = "routed"']
+    limits += ["tool_text_chars = 3000", "reply_tokens = 300", 'thinking_max = "none"']
+    names = ["weather", "sing", "run_command", "spotify_play", "set_voice", "use_tools", "gone"]
+    sections = {
+        "audio": some(
+            "listen_to_pc = true",
+            chance.choice(['pc_audio_apps = ["mpv"]', 'pc_audio_apps = ["mpv", "discord", "a"]']),
+            'voice = "kokoro:bf_emma"',
+        ),
+        "strata": chance.choice(
+            [
+                [f'coding_run_config = "{run}"'],
+                ['mode = "remote"', 'url = "https://192.168.1.9:8080"'],
+                [],
+            ]
+        ),
+        "agent": some(*limits),
+        "chat": some(*limits),
+        "apps": some("installed = false", "programs = {}"),
+        "shell": some("enabled = true"),
+        "spotify": some(f'client_id = "{"0a" * 16}"', "playlist_changes = false", "queue_max = 7"),
+        "coding.shell": some("enabled = false", "timeout_s = 12.5", "max_background = 0"),
+        "coding.chat": some("auto = false", "reply_tokens = 900", "tool_text_chars = 900"),
+        "coding.voice": some("auto = false"),
+        "files": some(
+            chance.choice(['deny = ["*.toml"]', 'deny = ["~/kept*", "/[a]b"]', 'deny = ["conf*"]']),
+            f'read_roots = ["{folder}"]\nwrite_roots = ["~/Documents/Jarvis"]',
+            chance.choice(['workspace = "~/Own"', f'workspace = "{home}/a b/c"']),
+        ),
+        "privacy": some("transcripts = false"),
+        "format": some('thousands_separator = ","'),
+        "tools": some('processes = "python"'),
+        "boundaries.classes": [
+            f'{name} = "{chance.choice(["deny", "safe"])}"' for name in names if some(name)
+        ],
+    }
+    return "\n".join(line for name, lines in sections.items() for line in (f"[{name}]", *lines, ""))
+
+
+def _said_once(left: Left) -> Left:
+    """The same without the log of Python's readers, which say a thing each time they meet it."""
+
+    def once(lines: list[str]) -> list[str]:
+        return [line for line in dict.fromkeys(lines) if "left out" not in line]
+
+    out = left.out
+    if out.startswith("{"):
+        said = json.loads(out)
+        if errors := once(said.pop("errors", [])):
+            said["errors"] = errors
+        out = json.dumps(said, ensure_ascii=False) + "\n"
+    return left._replace(out=out, err="".join(f"{line}\n" for line in once(left.err.splitlines())))
+
+
+@pytest.mark.parametrize("seed", range(int(os.environ.get("JARVIS_CTL_SEEDS", "20"))))
+def test_every_tool_is_listed_and_switched_as_in_python(
+    two: Two, capfd: pytest.CaptureFixture[str], seed: int
 ) -> None:
-    listed = contract.jarvisctl()["shown"]["tools"]
-    whole = config.Config()
+    chance = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up setups, the same each time
+    text = _tools_there(chance, two)
+    keep_file(paths.config_file(), text)
+    if (paths.state_dir() / "profile").exists():
+        (paths.config_dir() / "sandbox").mkdir(exist_ok=True)
+        keep_file(paths.config_dir() / "sandbox" / "config.toml", text)
+    two.keep()
 
-    def off(values: dict[str, object]) -> dict[str, object]:
-        """The same settings with every switch off."""
-        return {
-            key: False
-            if isinstance(value, bool)
-            else off(value)
-            if isinstance(value, dict) and key not in {"programs", "voices", "classes"}
-            else value
-            for key, value in values.items()
-        }
-
-    assert set(listed) <= {tool.name for tool in all_tool_settings(whole)}
-    monkeypatch.setattr(shutil, "which", lambda *_args, **_how: None)
-    monkeypatch.setattr(osskills, "catalog", lambda *_args, **_how: ())
-    bare = config.Config.model_validate(off(whole.model_dump()))
-    assert listed == [tool.name for tool in all_tool_settings(bare)]
-    assert not set(listed) & offers.ALWAYS
-    everywhere = set(listed) | app.SOMETIMES
-    assert {tool.name for tool in all_tool_settings(whole)} <= everywhere | {"search_transcripts"}
+    agent = _same(two, capfd, "tools", "--agent")
+    people = _same(two, capfd, "tools")
+    listed = [tool["name"] for tool in json.loads(agent.out)["tools"]]
+    assert [line.split()[0] for line in people.out.splitlines()[:-1]] == listed
+    assert set(listed) <= set(offers.RULES) - offers.ALWAYS
+    name = chance.choice([*listed, "run_command", "web_fetch"])
+    left = _same(two, capfd, "tools", name, chance.choice(["on", "off", "default"]), "--agent")
+    assert left.code == (0 if name in listed else 2), text
 
 
 def _made_up(chance: random.Random) -> tuple[str, list[str]]:

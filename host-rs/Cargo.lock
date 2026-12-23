@@ -967,6 +967,7 @@ dependencies = [
  "jarvis-filter",
  "jarvis-local",
  "jarvis-memory",
+ "jarvis-operations",
  "jarvis-program",
  "jarvis-services",
  "jarvis-settings",
@@ -1137,11 +1138,15 @@ version = "0.1.0"
 dependencies = [
  "jarvis-program",
  "jarvis-secrets",
+ "jarvis-services",
  "jarvis-settings",
+ "jarvis-tools-about",
  "jarvis-tools-guides",
+ "jarvis-tools-pc",
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
