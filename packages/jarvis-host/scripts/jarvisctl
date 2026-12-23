@@ -35,7 +35,8 @@ is_own() {
     set -- "$@" "${path}"
   done
   user=
-  for found in $(command -p stat -c %u:%a:%d:%i:%s:%.9Y:%.9Z -- /proc/self/ "$@" 2>/dev/null); do
+  # In every language with a point in the times: `is_whole` counts with them.
+  for found in $(LC_ALL=C command -p stat -c %u:%a:%d:%i:%s:%.9Y:%.9Z -- /proc/self/ "$@" 2>/dev/null); do
     if [ -z "${user}" ]; then # of the process itself, which comes first and is as old as this look
       user=${found%%:*}
       time=${found##*:}
@@ -55,17 +56,18 @@ is_own() {
 
 # Whether the program is the one that was put there, by the sums beside it. It is read again when it
 # or the sums changed since it was last found whole, and once after each start of the PC: a drive
-# that loses a byte changes nothing else of a file.
+# that loses a byte changes nothing else of a file. 0: it is. 1: it is damaged. 2: nobody can say.
 is_whole() {
   [ -x "${program}" ] || return 1
   boot='' sum=''
   { read -r boot </proc/sys/kernel/random/boot_id; } 2>/dev/null
-  while read -r word name; do
+  while read -r word name || [ -n "${name}" ]; do # the last line may lack its end
     [ "${name}" = jarvis-ctl ] && sum=${word}
   done <"${sums}"
   is_now="${boot} ${sum} ${is_now}"
   { read -r was <"${program%/*}/.whole"; } 2>/dev/null && [ "${was}" = "${is_now}" ] && return
   found=$(command -p sha256sum <"${program}")
+  [ $? -lt 126 ] || return 2 # it did not run, or was killed: that says nothing of the program
   [ "${found%% *}" = "${sum}" ] || return 1
   # One that changed this very second could change again and look the same.
   changed=${is_now##*:}
@@ -89,10 +91,14 @@ runs() {
   sums=${program%/*}/SHA256SUMS
   is_own || return 1
   if [ -f "${sums}" ]; then
-    is_whole || return 2
-    return
+    is_whole
+    case $? in
+      0) return 0 ;;
+      1) return 2 ;;
+      *) ;;
+    esac
   fi
-  # A build from before the sums, or one that Cargo made in the checkout, says itself what it is.
+  # One that cannot be compared, of a build from before the sums or from Cargo, says what it is.
   # One for another processor, or cut short, fails here and not in the middle of a command. One
   # that hangs is ended. An empty one ends well, so what it says counts. One line of it is enough: a
   # process it left behind could keep the rest open. The braces keep what the shell says of a crash
@@ -107,6 +113,16 @@ runs() {
   esac
 }
 
+# The text $1 as one word for a shell, whatever is in it.
+quoted() {
+  rest=$1 word=
+  while [ "${rest#*\'}" != "${rest}" ]; do
+    word="${word}${rest%%\'*}'\\''"
+    rest=${rest#*\'}
+  done
+  printf "'%s'" "${word}${rest}"
+}
+
 runs "$@"
 how=$?
 if [ "${how}" = 2 ]; then # or an update has just put another one there
@@ -116,7 +132,7 @@ fi
 case ${how} in
   0) exec "${program}" command "${environment}" "$@" ;;
   2)
-    echo "jarvisctl: its program is damaged. Repair it with: bash \"${checkout}/install.sh\" --programs" >&2
+    printf 'jarvisctl: its program is damaged. Repair it with: bash %s --programs\n' "$(quoted "${checkout}/install.sh")" >&2
     exit 127
     ;;
   *) ;;

@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from jarvis_host import hostprogram
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "packages" / "jarvis-host" / "scripts" / "jarvisctl"
 # Each stand-in says who it is, its process and its words, then ends in a way of its own.
@@ -296,7 +298,7 @@ def test_a_damaged_program_is_not_started_and_nothing_is_in_its_place(
     for words in (["run"], ["--agent", "status"], ["doctor"], []):
         code, said, wrong = _refusal(command, *words)
         assert (code, said) == (127, "")
-        assert wrong == f'{SAID}"{command.parents[2]}/install.sh" --programs\n'
+        assert wrong == f"{SAID}'{command.parents[2]}/install.sh' --programs\n"
     # What mends it is Python's, as long as that is there.
     for word in ("update", "restart"):
         assert _refusal(command, word)[0] == 6
@@ -305,9 +307,16 @@ def test_a_damaged_program_is_not_started_and_nothing_is_in_its_place(
     assert _run(command, "logs")[1] == 5
 
 
-def test_what_the_repair_line_says_can_be_run_as_it_is(command: Path) -> None:
+@pytest.mark.parametrize(
+    "name", ["a check out", "it's", 'a "b"', "$(touch ran)", "`touch ran`", "back\\nslash", "a\nb"]
+)
+def test_what_the_repair_line_says_can_be_run_as_it_is(
+    command: Path, tmp_path: Path, name: str
+) -> None:
+    checkout = command.parents[2].rename(tmp_path / name)
+    command = checkout / ".venv" / "bin" / "jarvisctl"
     _change(_with_sums(command), "one byte")
-    (command.parents[2] / "install.sh").write_text('echo "mended $*"\n', encoding="utf-8")
+    (checkout / "install.sh").write_text('echo "mended $*"\n', encoding="utf-8")
 
     _, _, wrong = _refusal(command, "logs")
 
@@ -319,8 +328,67 @@ def test_what_the_repair_line_says_can_be_run_as_it_is(command: Path) -> None:
         check=False,
         timeout=20,
         env={"PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
     )
     assert done.stdout == "mended --programs\n"
+    assert not (tmp_path / "ran").exists()
+
+
+def test_sums_without_their_last_line_break_still_say_it(command: Path) -> None:
+    """`install.sh --programs` finds such a build whole, so nothing would mend a refusal."""
+    program = _with_sums(command)
+    (program.parent / "SHA256SUMS").write_text(hostprogram.sum_of(program).rstrip("\n"), "ascii")
+
+    assert _run(command, "logs")[1] == 5
+
+
+@pytest.fixture(scope="module")
+def comma(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """The environment of a language that writes a comma in 1,5."""
+    folder = tmp_path_factory.mktemp("locales")
+    made = subprocess.run(
+        ["/usr/bin/localedef", "-c", "-i", "de_DE", "-f", "UTF-8", folder / "de_DE.UTF-8"],
+        capture_output=True,
+        check=False,
+    )
+    env = {"LOCPATH": str(folder), "LC_ALL": "de_DE.UTF-8"}
+    said = subprocess.run(["printf", "%.1f", "1,5"], capture_output=True, check=False, env=env)
+    if said.stdout != b"1,5":
+        pytest.skip(f"no such language can be made here: {made.stderr.decode()}")
+    return env
+
+
+def test_it_reads_times_in_every_language(command: Path, comma: dict[str, str]) -> None:
+    program = _with_sums(command)
+    time.sleep(2.1)
+
+    assert _run(command, "logs", **comma)[1] == 5  # and says nothing else
+
+    assert (program.parent / ".whole").exists()
+
+
+@pytest.mark.parametrize("does", ["exit 127", "kill -KILL $$"])
+def test_a_whole_program_starts_when_nothing_can_compare_it(
+    command: Path, tmp_path: Path, does: str
+) -> None:
+    """Such a program says itself what it is, as one without sums does."""
+    program = _with_sums(command)
+    other = _program(tmp_path / "sha256sum", f"#!/bin/sh\n{does}\n")
+    over = ["--ro-bind", str(other), str(Path("/usr/bin/sha256sum").resolve())]
+    bare = ["/usr/bin/bwrap", "--dev-bind", "/", "/", *over]
+    if not Path(bare[0]).exists() or subprocess.run([*bare, "/bin/true"], check=False).returncode:
+        pytest.skip("no namespace of its own can be had here")
+
+    def started() -> tuple[int, str]:
+        done = subprocess.run(
+            [*bare, str(command), "logs"], capture_output=True, text=True, check=False, timeout=20
+        )
+        return done.returncode, done.stdout.split()[0] if done.stdout else ""
+
+    assert started() == (5, "rust")
+    assert not (program.parent / ".whole").exists()
+    _change(program, "empty")
+    assert started() == (6, "python")
 
 
 def _noted(program: Path) -> bool:

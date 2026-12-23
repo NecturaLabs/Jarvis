@@ -186,7 +186,7 @@ The program must also be the one that was put there, by the `SHA256SUMS` beside 
 nothing, says to run `install.sh --programs` and ends with 127, for which systemd does not start a service again. A program
 that was found whole is noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again
 once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
-two seconds instead, and Python takes over when it does not.
+two seconds instead, and Python takes over when it does not. So does one on a PC whose `sha256sum` cannot run.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers these itself, also for an agent:
   the help pages and the version from [`contracts/jarvisctl.json`](../contracts/jarvisctl.json) (for an agent as one line of JSON), `logs` of the
