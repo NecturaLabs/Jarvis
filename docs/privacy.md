@@ -295,7 +295,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
 
 - **Weather and the time abroad**: `api.open-meteo.com` gets your home's coordinates (`[weather]`) or the
   place you name; `geocoding-api.open-meteo.com` gets a place name to look up (your home's name once per
-  run when no coordinates are set). The time here is read from this PC's clock and sends nothing.
+  run when no coordinates are set). A place that holds a password or a key is never sent, and after Jarvis read text
+  from outside none with an e-mail address, a phone number or a private address. The time here is read from this PC's
+  clock and sends nothing.
 - **Web search**: your search goes to the SearXNG container on this PC, which passes it on, with no cookies
   or account, to the public search engines its settings turn on (`deploy/searxng/settings.yml`: DuckDuckGo,
   Yahoo, Yandex and SearXNG's other defaults, Google's programmable search among them). They see the search

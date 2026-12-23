@@ -96,7 +96,9 @@ Three gaps of the check above are closed, in `jarvis_host.web.outgoing`:
 - **Private addresses.** After outside text a search is refused for every IP address that is not a public one by
   the rule for connections (`jarvis.web.guard.is_public`): also Tailscale's `100.64.0.0/10`, a private IPv4 address
   inside an IPv6 one (`64:ff9b::a00:1`), a private IPv4 address at the end of a sentence ("open 10.0.0.1.") and
-  an IPv6 address with eight colons. A bare `::` is no address, so a question about C++ goes through.
+  an IPv6 address with eight colons. One is also found behind a word and a colon (`ip:fe80::1`), before a colon,
+  and with zeros in front (`010.0.0.1`). What begins with `::` is no address but for `::1`, and one that ends as an IPv4
+  address: `::` and `::add` are C++, so a question about them goes through.
 - **PC audio.** A request that was itself heard in PC audio counts as outside text. Before, only text that
   came into the request later did.
 - **Place names.** Besides the limit of 80 characters, the place that `time_now` and `weather` look up is refused
