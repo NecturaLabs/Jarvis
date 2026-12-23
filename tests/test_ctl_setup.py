@@ -31,7 +31,7 @@ from ctl_cases import NAMED, PYTHON, environment, pytestmark
 from test_ctl_lifecycle import COUNT, SEED, Both, Left, both, case_of
 
 from jarvis import contract
-from jarvis_host import services
+from jarvis_host import services, update
 from jarvis_host.cli import setup, uninstall
 
 if TYPE_CHECKING:
@@ -295,6 +295,79 @@ def test_only_a_typed_yes_uninstalls(both: Both, typed: bytes) -> None:
     assert asked.changes == []
     if typed != b"\x03":
         assert said == "Nothing was removed.\n"
+
+
+def test_an_uninstall_waits_for_no_update_that_runs(both: Both) -> None:
+    """The update would make again what goes, and start it."""
+    case: Case = {"files": {UNIT: services.jarvis_unit()}, "units": {"jarvis.service": "active"}}
+    with both.ready(case):
+        state = both.home / "state/jarvis-host"
+        state.mkdir(parents=True, exist_ok=True)
+        words = [NAMED, "command", str(both.environment), "uninstall", "--yes"]
+        with (state / "update.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            ended = subprocess.run(
+                words, env=both.env(), capture_output=True, text=True, check=False
+            )
+        assert (ended.returncode, (both.home / UNIT).exists()) == (update.BUSY, True)
+        assert "another update is in progress" in ended.stderr
+        calls = (both.home / "stand-in/calls").read_text(encoding="utf-8")
+        assert "stop" not in calls
+        assert "disable" not in calls
+        ended = subprocess.run(words, env=both.env(), capture_output=True, check=False)
+        assert (ended.returncode, (both.home / UNIT).exists()) == (0, False)
+
+
+def test_a_unit_that_somebody_puts_there_at_the_question_stays(both: Both) -> None:
+    """Without a record only its text says whose it is."""
+    asked = _Asked(both)
+    (both.home / UNIT).write_text("[Unit]\nDescription=my own\n", encoding="utf-8")
+
+    code, said = asked.ends(b"yes\n")
+
+    assert (code, asked.is_there, asked.changes) == (1, True, [])
+    assert "is not a unit Jarvis wrote: left alone" in said
+
+
+@pytest.mark.parametrize("command", ["uninstall", "stop"])
+def test_the_note_of_an_update_that_was_cut_short_goes(both: Both, command: str) -> None:
+    """Jarvis stays off after both, whatever that update had stopped."""
+    note = "state/jarvis-host/update-unfinished.json"
+    holds = json.dumps({"version": 1, "boot": "a", "ran": ["voice"], "moves": None})
+    case: Case = {
+        "files": {UNIT: services.jarvis_unit(), note: holds},
+        "units": {"jarvis.service": "active"},
+    }
+    with both.ready(case):
+        (both.home / note).chmod(0o600)
+        words = [command, *(["--yes"] if command == "uninstall" else [])]
+        line = [NAMED, "command", str(both.environment), *words]
+        ended = subprocess.run(line, env=both.env(), capture_output=True, text=True, check=False)
+        assert ended.returncode == 0, ended
+        assert not (both.home / note).exists()
+        assert ("cut short" in ended.stdout) == (command == "uninstall")
+
+
+def test_an_agent_at_a_terminal_is_not_asked_for_the_key(both: Both) -> None:
+    both.lay_out(case_of("setup"))
+    keyboard, terminal = os.openpty()
+    words = [SETSID, "--ctty", NAMED, "command", str(both.environment), "--agent", "setup"]
+    try:
+        ended = subprocess.run(
+            [*words, "--remote", "http://127.0.0.1:1"],
+            env=both.env(),
+            stdin=terminal,
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        assert not select.select([keyboard], [], [], 0)[0]  # nothing was shown there
+    finally:
+        os.close(keyboard)
+        os.close(terminal)
+    told = json.loads(ended.stdout)
+    assert (ended.returncode, told["ok"]) == (2, False)
+    assert "supply it on stdin" in told["errors"][0]
 
 
 def _files(left: Left) -> dict[str, object]:

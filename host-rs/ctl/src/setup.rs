@@ -7,7 +7,7 @@ use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 
 use jarvis_services::{
     setup::{self, Setup, here, resolved},
-    terminal::given_key,
+    terminal::{NoKey, given_key},
     uninstall::{self, Uninstall},
 };
 use serde_json::{Map, Value};
@@ -22,11 +22,16 @@ use crate::{
 pub fn answer(mut call: Call, asked: &Asked) -> Option<Answer> {
     let asked = options(asked)?;
     let place = call.place.clone();
+    // Only a person types a key. An agent gives it on the standard input.
+    let mut key = match call.agent && io::stdin().is_terminal() {
+        true => || Err(NoKey::Shown),
+        false => given_key,
+    };
     let is_right = Setup {
         place: &place,
         talk: &mut call,
         here: here(),
-        key: &mut given_key,
+        key: &mut key,
         resolve: &resolved,
     }
     .is_right(&asked);
@@ -39,7 +44,7 @@ pub fn answer(mut call: Call, asked: &Asked) -> Option<Answer> {
                 place: &place,
                 talk: call,
                 here: here(),
-                key: &mut given_key,
+                key: &mut key,
                 resolve: &resolved,
             };
             as_code(setup.run(&asked))
