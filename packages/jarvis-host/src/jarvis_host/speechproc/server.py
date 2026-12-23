@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
     from jarvis_host.speechproc.base import Lane
+    from jarvis_host.speechproc.wire import Message
 
 log = logging.getLogger(__name__)
 
@@ -196,8 +197,13 @@ def _asked(hello: Mapping[str, object]) -> tuple[Lane, Config]:
         GarbledError: they are no settings.
     """
     lane, data_dir = hello.get("as"), Path(wire.text_of(hello, "data_dir"))
+    said = hello.get("audio")
+    if isinstance(said, dict):
+        # A web server that an update left running may still name a setting that is gone since.
+        known = AudioConfig.model_fields
+        said = {key: value for key, value in cast("Message", said).items() if key in known}
     try:
-        audio = AudioConfig.model_validate(hello.get("audio"))
+        audio = AudioConfig.model_validate(said)
     except ValueError as exc:
         raise wire.GarbledError from exc
     if lane not in LANES or not data_dir.is_absolute():
