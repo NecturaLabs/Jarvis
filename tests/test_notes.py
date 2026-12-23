@@ -497,7 +497,9 @@ def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
         path.chmod(0o600)
     op = NotesStore(path).operation()
     known = {"owner_asked": True, "foreign": False, "scheduled": False} | case.get("request", {})
-    request: Any = SimpleNamespace(outside=set(), told=set(), cancelled=lambda: False, **known)
+    request: Any = SimpleNamespace(
+        outside=set(), told=set(), pc_overlap=False, cancelled=lambda: False, **known
+    )
     said: object = "refused"
     assert op.prepare is not None
     with handling(request):

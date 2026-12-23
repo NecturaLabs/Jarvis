@@ -241,7 +241,7 @@ def test_a_recall_in_time_notes_the_use(
 def _full(path: Path, program: ToolProgram) -> Generator[None]:
     """Have as many calls wait for the busy file as the program works on at once."""
     setting = {"file": str(path), "language": ""}
-    known = dict.fromkeys(("heard", "scheduled", "outside", "told_empty"), False)
+    known = dict.fromkeys(("heard", "scheduled", "outside", "overlap", "told_empty"), False)
     asked = {
         "step": "run",
         "args": {},
