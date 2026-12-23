@@ -1524,6 +1524,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - One unreadable certificate among those your system trusts no longer keeps Jarvis from making secure connections.
 - After an action that worked and an answer without words, Jarvis on the Rust engine says "Done." again. It said that the
   action did not finish cleanly.
+- In Jarvis Web, "make it public" or "take it offline", in any words and language, changes the site whose link the chat
+  last gave you. You had to name the site each time. If it is unclear which site you mean, nothing changes and Jarvis
+  asks; the title is enough as an answer. A folder that is just called `site` no longer counts as that site's name when you
+  say "my recipe site". "Make it public" also needs the name once the chat has worked on something else.
+- A reply of Jarvis Web about a plain page that it looked at no longer opens with "Rendered behavior remains unverified"
+  and a doubt about its sources. Both stay where they are true: for a page with scripts, controls or further pages, and
+  for one that was built from other files.
 - Jarvis Web makes a new site when you ask for a private one in the same words. It said that you had not asked for a site.
 - A request in coding mode, or one from a coding app, is told at once that the model server was turned off, and what
   starts it again. Before, only a request in normal mode was.

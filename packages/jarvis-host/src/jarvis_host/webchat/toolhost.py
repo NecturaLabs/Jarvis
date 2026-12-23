@@ -439,7 +439,12 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof.change_check = _scope(proof, inbox)
     began = first.get("began")
     proof.began = began if type(began) is int else None
-    sites = SiteTools(proof, objs(first.get("sites")))
+    sites = SiteTools(
+        proof,
+        objs(first.get("sites")),
+        str(first.get("chat_site", "")),
+        went_on=first.get("chat_went_on") is not False,
+    )
     found = restore_web_state(first.get("web_state", ""))
     found.leaves = lambda addresses: leaves(inbox, addresses)
     # It is never asked: the engine speaks with the model, through the server.
