@@ -40,9 +40,10 @@ page's files and `/api/status`. It signs people and their computers in and out, 
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
 for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
-see them, and the pages others see of them. It passes the events of a running request to every page that follows it.
-Every other request goes to the
-Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+see them, and the pages others see of them. It takes messages in, keeps their line for the model, what waits in each
+chat and the events of a request, and passes those to every page that follows it. The Python server still does the
+work of a request: history, the engine, speech, titles and compacting. Every other request goes to the Python server,
+and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
 ~~~sh

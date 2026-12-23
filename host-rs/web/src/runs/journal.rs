@@ -22,31 +22,6 @@ struct Head {
     kind: Value,
     seq: Value,
     accepted: Value,
-    title: Value,
-}
-
-/// An event with its number. One without is heard now or never.
-pub struct Event {
-    pub seq: Option<u64>,
-    /// The name of the chat, which it may tell.
-    pub title: Option<String>,
-    pub line: Bytes,
-}
-
-impl Event {
-    /// An event as it was made.
-    pub fn made(line: Bytes) -> Self {
-        let head: Head = serde_json::from_slice(&line).unwrap_or_default();
-        let is_live = head.kind.as_str().is_some_and(|kind| LIVE.contains(&kind));
-        Self {
-            seq: head.seq.as_u64().filter(|seq| *seq > 0 && !is_live),
-            title: match head.title {
-                Value::String(title) if head.kind == "started" => Some(title),
-                _ => None,
-            },
-            line,
-        }
-    }
 }
 
 /// The numbered events of a run's file, in order. Damaged lines are left out, and so is one that a

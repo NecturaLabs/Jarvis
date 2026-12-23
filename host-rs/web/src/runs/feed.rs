@@ -1,30 +1,26 @@
-//! One run's events, taken once from the Python server and passed on to the pages that follow it.
+//! One run's events, as the pages get them that follow it.
 
 use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
-use anyhow::Context as _;
 use bytes::Bytes;
 use jarvis_contracts::LIMITS;
 use jarvis_program::pyjson;
-use serde::Deserialize;
-use serde_json::{Number, json};
+use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
-    net::UnixStream,
-    sync::{mpsc, oneshot},
+    sync::mpsc,
     task::spawn_blocking,
     time::{Instant, timeout},
 };
 
-use super::journal::{Event, Journal};
+use super::{journal::Journal, log::Made};
 
 /// The newest events that are kept here. Older ones are in the run's file.
 const KEPT: usize = LIMITS.at("run").at("memory_bytes").whole();
@@ -35,108 +31,23 @@ const PING: Duration = Duration::from_secs(5);
 const CHECK: Duration = Duration::from_secs(1);
 /// How much of a run's file is read at once.
 const BATCH: usize = 256 * 1024;
-/// How long the Python server may take to say what runs: it waits for a message on its way.
-const LONGEST: Duration = Duration::from_secs(30);
 
 /// What names a run.
-#[derive(Deserialize)]
-pub struct Run {
-    chat: String,
-    title: String,
-    started_at: Number,
+pub struct Named {
+    pub chat: String,
+    pub title: String,
+    pub started_at: f64,
     pub request: String,
-    message: String,
-    file: Option<PathBuf>,
-}
-
-/// What the Python server said first.
-pub enum Said {
-    Over(Bytes),
-    Runs(Line),
-}
-
-/// The events of a run that were not asked for yet.
-pub struct Line {
-    pub run: Run,
-    lines: BufReader<UnixStream>,
-}
-
-impl Line {
-    pub async fn open(socket: UnixStream) -> anyhow::Result<Said> {
-        let mut lines = BufReader::new(socket);
-        let first = timeout(LONGEST, next(&mut lines)).await??;
-        let first = first.context("no answer from the Python server")?;
-        if first.starts_with(b"end ") {
-            return Ok(Said::Over(first.slice(4..)));
-        }
-        let run = first.strip_prefix(b"run ").context("an unknown answer")?;
-        let run = serde_json::from_slice(run)?;
-        Ok(Said::Runs(Self { run, lines }))
-    }
-
-    /// Asks for the events and takes those that are in the Python server's memory.
-    pub async fn begin(mut self) -> anyhow::Result<Arc<Feed>> {
-        self.lines.get_mut().write_all(b"\n").await?;
-        let mut kept = Kept {
-            title: std::mem::take(&mut self.run.title),
-            ..Kept::default()
-        };
-        loop {
-            let line = timeout(LONGEST, next(&mut self.lines)).await??;
-            let line = line.context("the events ended too early")?;
-            if line == "\n" {
-                break;
-            }
-            kept.keep(&Event::made(line));
-        }
-        let (left, gone) = oneshot::channel();
-        let feed = Arc::new(Feed {
-            run: self.run,
-            kept: Mutex::new(kept),
-            _left: left,
-        });
-        tokio::spawn(take(self.lines, Arc::downgrade(&feed), gone));
-        Ok(feed)
-    }
-}
-
-/// The next line with its line feed, `None` at the end.
-async fn next(lines: &mut BufReader<UnixStream>) -> std::io::Result<Option<Bytes>> {
-    let mut line = Vec::new();
-    lines.read_until(b'\n', &mut line).await?;
-    Ok(line.ends_with(b"\n").then(|| line.into()))
-}
-
-/// Takes each event as it is made, until the run is over or no page follows it any more. An empty
-/// line says that it is over. An end without one is a broken link, which the pages hear as that.
-async fn take(mut lines: BufReader<UnixStream>, feed: Weak<Feed>, mut gone: oneshot::Receiver<()>) {
-    loop {
-        let line = tokio::select! {
-            _ = &mut gone => return,
-            line = next(&mut lines) => line,
-        };
-        let Some(feed) = feed.upgrade() else {
-            return;
-        };
-        let mut kept = feed.lock();
-        match line {
-            Ok(Some(line)) if line != "\n" => kept.pass(&Event::made(line)),
-            ended => {
-                kept.is_over = true;
-                kept.is_broken = !matches!(ended, Ok(Some(_)));
-                kept.pages.clear();
-                return;
-            }
-        }
-    }
+    /// What it said, for a page that did not send it.
+    pub words: String,
+    /// Where its events are kept.
+    pub file: Option<PathBuf>,
 }
 
 /// A run that pages follow.
 pub struct Feed {
-    run: Run,
+    run: Named,
     kept: Mutex<Kept>,
-    /// Tells `take` that the last page left.
-    _left: oneshot::Sender<()>,
 }
 
 #[derive(Default)]
@@ -149,8 +60,6 @@ struct Kept {
     pages: Vec<Reader>,
     /// No event comes any more.
     is_over: bool,
-    /// The Python server did not say that it is.
-    is_broken: bool,
 }
 
 /// Where the events for one page go, and how many bytes of them it has not taken yet.
@@ -160,30 +69,14 @@ struct Reader {
 }
 
 impl Kept {
-    fn keep(&mut self, event: &Event) {
-        if let Some(title) = &event.title {
-            self.title.clone_from(title);
-        }
-        let Some(seq) = event.seq else {
-            return;
-        };
+    fn keep(&mut self, seq: u64, line: Bytes) {
         self.seq = seq;
-        self.bytes += event.line.len();
-        self.events.push_back((seq, event.line.clone()));
+        self.bytes += line.len();
+        self.events.push_back((seq, line));
         while self.bytes > KEPT && self.events.len() > 1 {
             let oldest = self.events.pop_front();
             self.bytes -= oldest.map_or(0, |(_, line)| line.len());
         }
-    }
-
-    /// Keeps an event and gives it to every page. One that is too far behind is let go.
-    fn pass(&mut self, event: &Event) {
-        self.keep(event);
-        let length = event.line.len();
-        self.pages.retain(|page| {
-            page.behind.fetch_add(length, Ordering::Relaxed) + length <= MOST_BEHIND
-                && page.events.send(event.line.clone()).is_ok()
-        });
     }
 }
 
@@ -203,11 +96,68 @@ impl Feed {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn goes_on(&self) -> bool {
-        !self.lock().is_over
+    pub fn new(mut run: Named) -> Arc<Self> {
+        let kept = Kept {
+            title: std::mem::take(&mut run.title),
+            ..Kept::default()
+        };
+        Arc::new(Self {
+            run,
+            kept: Mutex::new(kept),
+        })
     }
 
-    /// The first event a page gets: which request this is.
+    /// Takes back an event from before a restart.
+    pub fn keep(&self, seq: u64, line: Bytes) {
+        self.lock().keep(seq, line);
+    }
+
+    /// Keeps an event and gives it to every page. One that is too far behind is let go.
+    pub fn pass(&self, made: &Made) {
+        let mut kept = self.lock();
+        if let Some(seq) = made.seq {
+            kept.keep(seq, made.line.clone());
+        }
+        let length = made.line.len();
+        kept.pages.retain(|page| {
+            page.behind.fetch_add(length, Ordering::Relaxed) + length <= MOST_BEHIND
+                && page.events.send(made.line.clone()).is_ok()
+        });
+    }
+
+    /// No event comes any more: each page ends once it has what there is.
+    pub fn end(&self) {
+        let mut kept = self.lock();
+        kept.is_over = true;
+        kept.pages.clear();
+    }
+
+    pub fn title(&self) -> String {
+        self.lock().title.clone()
+    }
+
+    pub fn words(&self) -> &str {
+        &self.run.words
+    }
+
+    pub fn call(&self, title: &str) {
+        title.clone_into(&mut self.lock().title);
+    }
+
+    /// What the run is, for a page that was closed to follow it again.
+    pub fn info(&self) -> Value {
+        let (run, kept) = (&self.run, self.lock());
+        json!({
+            "started_at": run.started_at,
+            "seq": kept.seq,
+            "request": run.request,
+            "message": run.words,
+            "chat": run.chat,
+            "title": kept.title,
+        })
+    }
+
+    /// The first event a page gets, unless it sent the request: which one this is.
     fn announced(&self) -> Bytes {
         let run = &self.run;
         let title = self.lock().title.clone();
@@ -217,7 +167,7 @@ impl Feed {
             "title": title,
             "started_at": run.started_at,
             "request": run.request,
-            "message": run.message,
+            "message": run.words,
         });
         (pyjson::dumps_letters(&event) + "\n").into()
     }
@@ -281,9 +231,10 @@ where
 }
 
 impl Page {
-    /// Sends the page all of it on `out`, while `may_follow` says that it still may. An empty piece
+    /// Sends the page all of it on `out`, while `may_follow` says that it still may. It `is_told` first
+    /// which request this is, unless it sent that. An empty piece
     /// ends it well: without one the page knows that something is missing.
-    pub async fn send<F>(self, out: mpsc::Sender<Bytes>, may_follow: impl Fn() -> F)
+    pub async fn send<F>(self, out: mpsc::Sender<Bytes>, is_told: bool, may_follow: impl Fn() -> F)
     where
         F: Future<Output = Option<bool>>,
     {
@@ -292,17 +243,19 @@ impl Page {
             may_follow,
             checked: Instant::now(),
         };
-        if !matches!(self.pass_on(&mut reply).await, Err(End::Cut)) {
+        if !matches!(self.pass_on(&mut reply, is_told).await, Err(End::Cut)) {
             let _ = reply.out.send(Bytes::new()).await;
         }
     }
 
-    async fn pass_on<M, F>(mut self, reply: &mut Reply<M>) -> Result<(), End>
+    async fn pass_on<M, F>(mut self, reply: &mut Reply<M>, is_told: bool) -> Result<(), End>
     where
         M: Fn() -> F,
         F: Future<Output = Option<bool>>,
     {
-        reply.give(self.feed.announced()).await?;
+        if is_told {
+            reply.give(self.feed.announced()).await?;
+        }
         if self.first > self.after + 1 {
             self.older(reply).await?;
         }
@@ -315,7 +268,6 @@ impl Page {
                 event = timeout(PING, self.events.recv()) => event,
             };
             let line = match event {
-                Ok(None) if self.feed.lock().is_broken => return Err(End::Cut),
                 Ok(None) => return Ok(()),
                 Ok(Some(line)) => {
                     self.behind.fetch_sub(line.len(), Ordering::Relaxed);
@@ -382,16 +334,23 @@ mod tests {
         Some(true)
     }
 
-    /// A run as the Python server tells it, and the end on which it goes on to tell.
-    async fn followed(missed: &str) -> (Arc<Feed>, UnixStream) {
-        let (ours, mut theirs) = UnixStream::pair().unwrap();
-        let run = r#"run {"chat":"c","title":"Old","started_at":1.5,"request":"r","message":"m","file":null}"#;
-        let words = format!("{run}\n{missed}\n");
-        theirs.write_all(words.as_bytes()).await.unwrap();
-        let Said::Runs(line) = Line::open(ours).await.unwrap() else {
-            panic!("it runs");
-        };
-        (line.begin().await.unwrap(), theirs)
+    fn feed() -> Arc<Feed> {
+        Feed::new(Named {
+            chat: "c".to_owned(),
+            title: "Old".to_owned(),
+            started_at: 1.5,
+            request: "r".to_owned(),
+            words: "m".to_owned(),
+            file: None,
+        })
+    }
+
+    fn made(seq: u64, words: &str) -> Made {
+        let line = format!("{{\"type\": \"todos\", \"seq\": {seq}, \"words\": \"{words}\"}}\n");
+        Made {
+            seq: Some(seq),
+            line: line.into(),
+        }
     }
 
     async fn all(mut from: mpsc::Receiver<Bytes>) -> String {
@@ -403,76 +362,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_page_hears_what_the_chat_is_called_now() {
-        let started = "{\"type\": \"started\", \"title\": \"New\", \"seq\": 1}\n";
-        let (feed, mut theirs) = followed(started).await;
-        theirs.write_all(b"\n").await.unwrap();
-        let (out, taken) = mpsc::channel(16);
-        feed.follow(0).send(out, || stands(())).await;
-        let said = all(taken).await;
-        assert!(said.starts_with("{\"type\": \"run\", \"chat\": \"c\", \"title\": \"New\", "));
-        assert!(said.ends_with(started));
-    }
-
-    #[tokio::test]
-    async fn a_page_hears_that_the_link_to_the_python_server_broke() {
-        let event = "{\"type\": \"todos\", \"seq\": 1}\n";
-        for (sent, ends_well) in [
-            (event.to_owned() + "\n", true),
-            (event.to_owned(), false),
-            (event.to_owned() + "{\"type\": \"to", false),
-        ] {
-            let (feed, mut theirs) = followed("").await;
-            let (out, mut taken) = mpsc::channel(16);
-            let page = feed.follow(0);
-            theirs.write_all(sent.as_bytes()).await.unwrap();
-            drop(theirs);
-            page.send(out, || stands(())).await;
-            let mut pieces = Vec::new();
-            while let Some(piece) = taken.recv().await {
-                pieces.push(piece);
-            }
-            assert_eq!(pieces[1], event);
-            assert_eq!(pieces.len(), 2 + usize::from(ends_well));
-            assert_eq!(pieces.last().unwrap().is_empty(), ends_well);
-            assert!(!feed.goes_on());
+    async fn a_page_hears_what_the_chat_is_called_now_and_then_what_it_missed() {
+        let feed = feed();
+        feed.pass(&made(1, "one"));
+        feed.call("New");
+        feed.pass(&made(2, "two"));
+        feed.end();
+        for (is_told, after) in [(true, 0), (false, 1)] {
+            let (out, taken) = mpsc::channel(16);
+            feed.follow(after).send(out, is_told, || stands(())).await;
+            let said = all(taken).await;
+            let first = "{\"type\": \"run\", \"chat\": \"c\", \"title\": \"New\", ";
+            assert_eq!(said.starts_with(first), is_told);
+            assert_eq!(said.contains("one"), after == 0);
+            assert!(said.ends_with("\"two\"}\n"));
         }
+        assert_eq!(feed.info()["seq"], 2);
     }
 
     #[tokio::test]
     async fn a_page_that_takes_nothing_is_let_go_and_the_others_go_on() {
-        let (feed, mut theirs) = followed("").await;
+        let feed = feed();
         let slow = feed.follow(0);
         let (out, mut taken) = mpsc::channel(1);
-        let quick = tokio::spawn(feed.follow(0).send(out, || stands(())));
+        let quick = tokio::spawn(feed.follow(0).send(out, true, || stands(())));
         taken.recv().await.unwrap();
         let (each, words) = (1024 * 1024, "x".repeat(1024 * 1024));
         for seq in 1..=10 {
-            let line = format!("{{\"type\": \"todos\", \"seq\": {seq}, \"words\": \"{words}\"}}\n");
-            theirs.write_all(line.as_bytes()).await.unwrap();
-            assert_eq!(taken.recv().await.unwrap(), line);
+            let made = made(seq, &words);
+            feed.pass(&made);
+            assert_eq!(taken.recv().await.unwrap(), made.line);
         }
         assert_eq!(feed.lock().pages.len(), 1);
         assert!(slow.behind.load(Ordering::Relaxed) <= MOST_BEHIND + each + 100);
         assert!(feed.lock().bytes <= KEPT);
         assert_eq!(slow.events.len(), 7); // it still gets these, and then its answer ends
-        theirs.write_all(b"\n").await.unwrap();
+        feed.end();
         assert_eq!(taken.recv().await.unwrap(), Bytes::new());
         quick.await.unwrap();
-        assert!(!feed.goes_on());
-    }
-
-    #[tokio::test]
-    async fn the_python_server_hears_that_the_last_page_left() {
-        let (feed, mut theirs) = followed("").await;
-        let (one, two) = (feed.follow(0), feed.follow(0));
-        drop((feed, one));
-        theirs.write_all(b"{\"type\": \"audio\"}\n").await.unwrap();
-        drop(two);
-        let mut asked = Vec::new();
-        let ended = tokio::io::AsyncReadExt::read_to_end(&mut theirs, &mut asked);
-        let ended = timeout(Duration::from_secs(5), ended).await.unwrap();
-        assert!(ended.is_ok() || ended.is_err_and(|error| error.raw_os_error() == Some(104)));
-        assert!(asked.is_empty() || asked == b"\n");
     }
 }

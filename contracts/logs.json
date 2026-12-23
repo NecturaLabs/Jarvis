@@ -87,6 +87,8 @@
     "engine.request.ended": "The engine ended a request: how, how long, and its model and tool calls",
     "web.refused": "A limit or a rule refused something: what and why",
     "web.signin.ended": "A sign-in ended: with which provider and how",
+    "web.run.not_started": "A message could not be taken in: what kind of error stopped it",
+    "web.chats.not_deleted": "Chats could not be deleted: what kind of error stopped it",
     "web.run.started": "A message left the line and its answer begins: how long it waited",
     "web.run.ended": "The answer to a message ended: how, how long, and how long it waited for the model",
     "web.queue.unsaved": "Messages that wait could not be saved: a restart loses what changed",

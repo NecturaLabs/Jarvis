@@ -4,14 +4,15 @@ import sqlite3
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
+from jarvis import contract
 from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.webchat.weblog import run_failed
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from jarvis_host.webchat.chat import _Ticket
     from jarvis_host.webchat.runs import Run
+    from jarvis_host.webchat.tickets import _Ticket
 
 
 class ChatBusyError(Exception):
@@ -44,7 +45,7 @@ def end_told(run: Run, ticket: _Ticket) -> Generator[None]:
         run.emit("stopped", **({"saved": True} if ticket.kept else {}))
     except sqlite3.Error as exc:
         run_failed(run, exc)
-        run.emit("error", error="Could not save this reply. Try again.")
+        run.emit("error", error=contract.TEXTS["run"]["unsaved"])
     except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logged and told
         run_failed(run, exc)
         run.emit("error", error=MAINTENANCE)

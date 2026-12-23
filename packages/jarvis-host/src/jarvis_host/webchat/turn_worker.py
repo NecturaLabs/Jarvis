@@ -31,13 +31,14 @@ from typing import TYPE_CHECKING, Any, Final, override
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import stratalog
 from jarvis_host.webchat import run_meta
-from jarvis_host.webchat.chat import ChatStoppedError, _Job, _Request, _Ticket
+from jarvis_host.webchat.chat import ChatStoppedError, _Job, _Request
 from jarvis_host.webchat.chaterrors import end_told
 from jarvis_host.webchat.compact import CANCELLED, compact_held, compact_run
 from jarvis_host.webchat.runs import Run, event_line
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import keep_waiting
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.tickets import _Ticket
 from jarvis_host.webchat.titles import infer_title
 from jarvis_host.webchat.weblog import run_labels, title_labels
 

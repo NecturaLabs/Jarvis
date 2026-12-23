@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use jarvis_contracts::LIMITS;
 use serde::Serialize;
 use tokio::{
     sync::Notify,
@@ -23,8 +24,9 @@ const LONGEST_LINE: usize = 24;
 /// How long the next request of an account waits for a finished one to let go.
 const LET_GO: Duration = Duration::from_secs(5);
 /// How long a stop waits for a request that was not seen yet, and how many an account keeps.
-const STOP_KEPT: Duration = Duration::from_secs(60);
-const STOPS_KEPT: usize = 32;
+const STOP_KEPT: Duration =
+    Duration::from_secs(LIMITS.at("early_stop").at("seconds").whole() as u64);
+const STOPS_KEPT: usize = LIMITS.at("early_stop").at("account").whole();
 /// How often a waiting request hears its place.
 const PLACE_TOLD: Duration = Duration::from_secs(1);
 
@@ -360,6 +362,14 @@ impl Line {
             }
             stopped
         })
+    }
+
+    /// Whether a request of an account is here that nobody stopped.
+    pub fn goes_on(&self, profile: &str, request: &str) -> bool {
+        let state = self.lock();
+        let is_it = |seat: &&Seat| seat.asked.request == request;
+        let seat = state.of(profile).find(is_it);
+        seat.is_some_and(|seat| !seat.told.asked && !seat.stop.is_set())
     }
 
     /// Ends an account's request: it was revoked, or something that the request uses is gone.

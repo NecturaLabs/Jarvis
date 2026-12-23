@@ -21,7 +21,7 @@ from PIL import Image
 from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
-from jarvis_host.webchat import chat, run_control
+from jarvis_host.webchat import chat, run_control, turn_worker
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatDrainingError, ChatService
 from jarvis_host.webchat.queue import MAX_QUEUED, Queued, Queues, queue_file
@@ -139,6 +139,16 @@ def _start(origin: str, words: str, request: str, chat: str | None = None, token
 def _chat(origin: str, chat: str) -> dict[str, Any]:
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         return client.get(f"/api/chat?chat={chat}").json()
+
+
+def _hold(origin: str, worker: _Worker, chat: str, words: str) -> None:
+    """Have a message wait in a held queue: its reply fails before anything of it is kept."""
+    worker.fail.add(words)
+    _post(origin, "/api/queue/add", {"chat": chat, "message": words})
+    # Until it is back, the Python server knows no such chat.
+    _until(lambda: _chat(origin, chat).get("queue", {}).get("held"), "the failed message")
+    worker.fail.remove(words)
+    assert worker.words.pop() == words
 
 
 def _saved(tmp_path: Path, chat: str) -> list[str]:
@@ -282,7 +292,8 @@ def test_steers_a_signed_out_run_left_unread_are_not_kept(
     other = _start(origin, "Other.", "b" * 32, token=ids["owner_b"])
     worker.gate("Other.").set()
     _until(lambda: _saved_of(tmp_path, profile, other)[-1:] == ["Answered: Other."])
-    assert _texts(service.queues.view(tmp_path / "profiles" / profile, chat)) == []
+    # Nothing of the chat was kept, so it would be there for its queue alone.
+    assert _get(origin, f"/api/chat?chat={chat}", ids["owner_b"]).status_code == 404
     assert worker.words == ["Long.", "Other."]
 
 
@@ -401,18 +412,16 @@ def test_a_queue_belongs_to_its_profile_is_kept_privately_and_goes_with_its_chat
     assert not file.exists()
 
 
-def test_deleting_a_chat_deletes_its_queue(
-    tmp_path: Path, site: tuple[ChatService, _Worker, str]
-) -> None:
+def test_deleting_a_chat_deletes_its_queue(site: tuple[ChatService, _Worker, str]) -> None:
     service, worker, origin = site
     worker.gate("Saved.").set()
     chat = _start(origin, "Saved.", "a" * 32)
     _until(lambda: service.run_of("local") is None)
-    root = tmp_path / "profiles" / "local"
-    service.queues.add(root, chat, Queued("Waits."))
-    service.queues.hold(root, chat, held=True)  # held, so it waits for the delete
+    _hold(origin, worker, chat, "Waits.")
+    _until(lambda: not service.holds("local"))
     assert _post(origin, "/api/chats/delete", {"chat": chat}).status_code == 200
-    assert service.queues.view(root, chat)["items"] == []
+    again = _post(origin, "/api/queue/add", {"chat": chat, "message": "New."}).json()
+    assert again["queue"]["items"] == []  # the new one runs, and nothing else waits
 
 
 def _listed(origin: str) -> list[dict[str, Any]]:
@@ -460,18 +469,18 @@ def test_a_new_chat_whose_first_reply_still_runs_is_listed(
 
 
 def test_a_chat_that_only_holds_a_queue_can_be_deleted_from_the_list(
-    tmp_path: Path, site: tuple[ChatService, _Worker, str]
+    site: tuple[ChatService, _Worker, str],
 ) -> None:
-    service, _worker, origin = site
-    root, held = tmp_path / "profiles" / "local", "d" * 32
-    service.queues.add(root, held, Queued("Held."))
-    service.queues.hold(root, held, held=True)  # held, so nothing starts it
+    service, worker, origin = site
+    held = "d" * 32
+    _hold(origin, worker, held, "Held.")
+    _until(lambda: not service.holds("local"))
     assert held in {row["id"] for row in _listed(origin)}
     assert _post(origin, "/api/chats/delete", {"chat": held}).status_code == 200
     assert held not in {row["id"] for row in _listed(origin)}
     assert _post(origin, "/api/chats/delete", {"chat": held}).status_code == 404
-    service.queues.add(root, held, Queued("Again."))
-    service.queues.hold(root, held, held=True)
+    _hold(origin, worker, held, "Again.")
+    _until(lambda: not service.holds("local"))
     many = _post(origin, "/api/chats/delete-many", {"chats": [held]})
     assert many.json() == {"deleted": [held]}
     assert held not in {row["id"] for row in _listed(origin)}
@@ -785,7 +794,7 @@ def test_steers_the_request_never_read_are_not_queued_in_a_chat_deleted_meanwhil
     _until(lambda: service.run_of("local") is None)
     time.sleep(0.3)
     assert "Unread." not in worker.words
-    assert service.queues.view(tmp_path / "profiles" / "local", chat)["items"] == []
+    assert _chat(origin, chat) == {"error": contract.TEXTS["chats"]["missing"]}
 
 
 def test_a_queued_message_whose_run_fails_is_first_in_its_held_queue_again(
@@ -1000,7 +1009,7 @@ def test_promoting_a_steer_from_another_browser_keeps_the_issuing_session(
     selected = {"chat": chat, "id": key}
     assert _post(origin, "/api/queue/send", selected, ids["owner_b"]).status_code == 200
     _until(lambda: len(worker.words) == 2)
-    assert checked == [True]
+    assert checked == ([True] if service.keeper is None else [])  # the program checks by itself
     assert _post(origin, "/auth/logout", {}, ids["owner_a"]).status_code == 204
     _until(lambda: service.run_of(ids["owner_profile"]) is None)
 
@@ -1071,8 +1080,7 @@ def test_a_message_another_interrupts_stays_in_the_chat_though_nothing_came_of_i
         _until(lambda: not service.holds("local"))
     with contextlib.ExitStack() as held:
         if in_line:  # another account's request has the only model turn
-            seat = service.seated(service.admit("another", "c" * 32, threading.Event()))
-            held.enter_context(seat)
+            held.enter_context(service.claim("another", "c" * 32, threading.Event()))
         first = {"chat": chat, "message": "First."}
         run = _post(origin, "/api/queue/add", first).json()["run"]
         chat, request = run["chat"], run["request"]
@@ -1151,7 +1159,8 @@ def test_a_chat_whose_first_message_was_interrupted_still_gets_a_title(
     site: tuple[ChatService, _Worker, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, worker, origin = site
-    monkeypatch.setattr(chat, "infer_title", lambda _model, words, *_: f"About {words}")
+    for module in (chat, turn_worker):
+        monkeypatch.setattr(module, "infer_title", lambda _model, words, *_: f"About {words}")
     worker.gate("Second.").set()
     worker.gate("Third.").set()
     key = _start(origin, "First.", "a" * 32)

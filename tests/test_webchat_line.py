@@ -73,12 +73,14 @@ class _Worker(Box):
 
     ends: dict[str, threading.Event] = field(default_factory=dict[str, threading.Event])
     began: list[str] = field(default_factory=list[str])
+    closing: bool = False  # the test is over: also a request that has not begun yet ends at once
 
     def reply(
         self, _state: object, _model: object, _history: object, words: str, **_more: object
     ) -> str:
         self.began.append(words)
-        assert self.ends.setdefault(words, threading.Event()).wait(20)
+        ends = self.ends.setdefault(words, threading.Event())
+        assert wait_until(lambda: ends.is_set() or self.closing, 20)
         return f"Answer to {words}"
 
     def end(self, words: str) -> None:
@@ -91,6 +93,7 @@ class _Line:
     side: Side
     model: _Calls
     worker: _Worker
+    pages: list[threading.Thread] = field(default_factory=list[threading.Thread])
 
     def ask(self, path: str, body: object, who: str = "tester") -> httpx.Response:
         head, _, words = post(path, body, who)(self.side).partition("\r\n\r\n")
@@ -104,6 +107,7 @@ class _Line:
         body = {"message": words, "request": f"{len(self.side.kept):032x}"}
         page = threading.Thread(target=self.ask, args=("/api/send", body, who), daemon=True)
         page.start()
+        self.pages.append(page)
         assert wait_until(lambda: self.side.site.chat.holds(profile))
         return page
 
@@ -123,10 +127,12 @@ def line(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[_Line]:
         worker = _Worker(Workspaces(tmp_path / "files"))
         side.site.chat.sandbox = cast("Sandbox", worker)
         side.site.terms().accept(side.kept["owner profile"], TERMS_VERSION)
-        yield _Line(side, model.asked, worker)
+        line = _Line(side, model.asked, worker)
+        yield line
         model.asked.goes_on.set()
-        for ends in worker.ends.values():
-            ends.set()
+        worker.closing = True
+        for page in line.pages:
+            page.join(10)
 
 
 def test_a_title_is_made_only_when_nobody_waits_for_the_model(line: _Line) -> None:

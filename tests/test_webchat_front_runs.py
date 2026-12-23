@@ -1,9 +1,10 @@
 """Following a request that runs, for people who are signed in, on both servers (ADR 0055, 0070)."""
 
 import json
+import queue
 import sqlite3
 import threading
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, suppress
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Self, cast
@@ -15,13 +16,13 @@ from front_program import needs_program
 from front_sides import Side, post, serving
 from waiting import settle, wait_until
 
+from jarvis.model import ModelCancelledError
 from jarvis_host.webchat import runs
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
-    from jarvis_host.webchat.runs import Run
     from jarvis_host.webchat.sandbox import Sandbox
 
 FOLLOW = "/api/run/follow"
@@ -30,12 +31,23 @@ REQUEST = "a" * 32
 
 @dataclass
 class _Worker(Box):
-    """A sandbox whose request ends when the test says so. The test makes its events itself."""
+    """A sandbox whose request tells what the test puts in, and ends when the test says so."""
 
     ends: threading.Event = field(default_factory=threading.Event)
+    rows: queue.Queue[str] = field(default_factory=queue.Queue[str])
 
-    def reply(self, *_request: object, **_callbacks: object) -> str:
-        assert self.ends.wait(20)
+    def reply(
+        self,
+        *_request: object,
+        cancelled: Callable[[], bool],
+        todos: Callable[[list[dict[str, str]]], None],
+        **_callbacks: object,
+    ) -> str:
+        while not self.ends.is_set() or not self.rows.empty():
+            if cancelled():
+                raise ModelCancelledError
+            with suppress(queue.Empty):
+                todos([{"content": self.rows.get(timeout=0.01), "status": "pending"}])
         return "It will rain."
 
 
@@ -77,54 +89,64 @@ class _Running:
     """A server on which a request of the tester runs."""
 
     side: Side
-    run: Run
     worker: _Worker
+    run: dict[str, Any]  # what its page was told first
 
     def page(self, after: int = 0, **more: object) -> _Page:
-        return _Page(self.side, {"chat": self.run.chat, "after": after, **more})
+        return _Page(self.side, {"chat": self.run["chat"], "after": after, **more})
+
+    def tell(self, words: str) -> None:
+        self.worker.rows.put(words)
+
+    def goes_on(self) -> bool:
+        return self.side.site.chat.holds(self.side.kept["tester profile"])
+
+    def change_sessions(self, change: str, *given: str) -> None:
+        """Change every session of the tester, as another browser or the owner may."""
+        whose = "WHERE principal IN (SELECT principal FROM email_account WHERE profile = ?)"
+        with closing(sqlite3.connect(self.side.store.file)) as db, db:
+            db.execute(f"{change} {whose}", (*given, self.side.kept["tester profile"]))
 
     def sign_out(self) -> None:
-        """End every session of the tester, as another browser or the owner may."""
-        with closing(sqlite3.connect(self.side.store.file)) as db, db:
-            db.execute(
-                "DELETE FROM email_session WHERE principal IN "
-                "(SELECT principal FROM email_account WHERE profile = ?)",
-                (self.side.kept["tester profile"],),
-            )
+        self.change_sessions("DELETE FROM email_session")
 
 
 @pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
 def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
-    with serving(tmp_path / "state", rust=request.param == "rust") as server:
-        worker = _Worker(Workspaces(tmp_path / "files"))
-        server.site.chat.sandbox = cast("Sandbox", worker)
+    worker = _Worker(Workspaces(tmp_path / "files"))
+    sandbox = cast("Sandbox", worker)
+    with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as server:
         yield server
         worker.ends.set()
 
 
 @pytest.fixture
 def running(side: Side) -> _Running:
-    with _Page(side, {"message": "Will it rain?", "request": REQUEST}, path="/api/send") as page:
+    body = {"message": "Will it rain?", "request": REQUEST, "announce": True}
+    with _Page(side, body, path="/api/send") as page:
         first = page.next()
     assert first is not None
-    chat = side.site.chat
-    run = chat.run_of(side.kept["tester profile"])
-    assert run is not None
     side.handed_on.clear()
-    return _Running(side, run, cast("_Worker", chat.sandbox))
-
-
-def _todo(run: Run, words: str) -> None:
-    run.emit("todos", todos=[{"content": words, "status": "pending"}])
+    return _Running(side, cast("_Worker", side.site.chat.sandbox), first)
 
 
 def _words(events: list[dict[str, Any]]) -> list[str]:
     return [event["todos"][0]["content"] for event in events if event["type"] == "todos"]
 
 
+def _until(page: _Page, words: str) -> list[dict[str, Any]]:
+    """Read a page's events up to the one that holds these words."""
+    events: list[dict[str, Any]] = []
+    while words not in _words(events[-1:]):
+        event = page.next()
+        assert event is not None, "the page ended"
+        events.append(event)
+    return events
+
+
 def test_every_page_gets_all_of_a_run_until_it_is_over(running: _Running) -> None:
     run = running.run
-    _todo(run, "Schirm ☂")
+    running.tell("Schirm ☂")
     with ExitStack() as opened:
         pages = [opened.enter_context(running.page()) for _ in range(5)]
         for page in pages:
@@ -133,18 +155,14 @@ def test_every_page_gets_all_of_a_run_until_it_is_over(running: _Running) -> Non
             assert page.reply.headers["Cache-Control"] == "no-store, no-transform"
             assert page.next() == {
                 "type": "run",
-                "chat": run.chat,
-                "title": run.title,
-                "started_at": run.started_at,
+                "chat": run["chat"],
+                "title": run["title"],
+                "started_at": run["started_at"],
                 "request": REQUEST,
                 "message": "Will it rain?",
             }
-            while (event := page.next()) is not None and event["type"] != "todos":
-                pass
-        run.emit("audio", seq=1, data="AAAA")
-        _todo(run, "Later")
-        for page in pages:
-            assert page.next() == {"type": "audio", "seq": 1, "data": "AAAA"}
+            _until(page, "Schirm ☂")
+        running.tell("Later")
         running.worker.ends.set()
         ends = [page.rest() for page in pages]
     assert all(end == ends[0] for end in ends)
@@ -159,28 +177,26 @@ def test_every_page_gets_all_of_a_run_until_it_is_over(running: _Running) -> Non
 
 def test_a_page_goes_on_from_the_last_event_it_read(running: _Running) -> None:
     for number in range(4):
-        _todo(running.run, str(number))
-    seen = running.run.seq - 2
-    with running.page() as first, running.page(seen, request=REQUEST) as page:
-        assert first.next() is not None  # it shares the events of a run that is followed already
-        event = page.next()
-        assert event is not None
-        assert event["type"] == "run"
-        _todo(running.run, "new")
-        assert _words([page.next() or {} for _ in range(3)]) == ["2", "3", "new"]
+        running.tell(str(number))
+    with running.page() as first:
+        seen = next(event["seq"] for event in _until(first, "3") if _words([event]) == ["1"])
+        with running.page(seen, request=REQUEST) as page:
+            event = page.next()
+            assert event is not None
+            assert event["type"] == "run"
+            running.tell("new")
+            assert _words([page.next() or {} for _ in range(3)]) == ["2", "3", "new"]
 
 
-def test_events_that_left_the_memory_come_from_the_file(
-    running: _Running, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(runs, "MEMORY_BYTES", 600)
+def test_events_that_left_the_memory_come_from_the_file(running: _Running) -> None:
     for number in range(30):
-        _todo(running.run, f"{number} {'x' * 50}")
+        running.tell(f"{number} {'x' * (runs.MEMORY_BYTES // 20)}")
+    running.tell("last")
     for _ in range(2):  # the second finds the events that the first asked for
         with running.page() as page:
-            events = [page.next() or {} for _ in range(running.run.seq + 1)]
-        assert [event["seq"] for event in events[1:]] == list(range(1, running.run.seq + 1))
-        assert [words.split()[0] for words in _words(events)] == [str(n) for n in range(30)]
+            events = _until(page, "last")
+        assert [event["seq"] for event in events[1:]] == list(range(1, len(events)))
+        assert [words.split()[0] for words in _words(events)] == [*map(str, range(30)), "last"]
 
 
 def test_a_page_whose_session_ended_gets_no_more(running: _Running) -> None:
@@ -188,19 +204,31 @@ def test_a_page_whose_session_ended_gets_no_more(running: _Running) -> None:
         assert page.next() is not None
         running.sign_out()
         settle(1.1)
-        _todo(running.run, "last")
-        _todo(running.run, "too late")
+        running.tell("last")
+        running.tell("too late")
         for told in (page, other):
             assert "too late" not in _words(told.rest())
-    assert running.run.going()
+    assert running.goes_on()
 
 
-def test_a_session_that_ended_gets_no_more_of_what_it_missed(
-    running: _Running, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(runs, "MEMORY_BYTES", 600)  # so the page reads the file
-    for number in range(48):
-        _todo(running.run, f"{number} {'x' * 1024 * 1024}")
+def test_a_session_that_is_another_accounts_now_gets_no_more(running: _Running) -> None:
+    with running.page() as page:
+        assert page.next() is not None
+        running.change_sessions(
+            "UPDATE email_session SET principal = "
+            "(SELECT principal FROM email_account WHERE profile = ?)",
+            running.side.kept["owner profile"],
+        )
+        settle(1.1)
+        running.tell("last")
+        running.tell("too late")
+        assert "too late" not in _words(page.rest())
+
+
+def test_a_session_that_ended_gets_no_more_of_what_it_missed(running: _Running) -> None:
+    for number in range(48):  # more than the memory holds, so the page reads the file
+        running.tell(f"{number} {'x' * 700 * 1024}")
+    assert wait_until(running.worker.rows.empty)
     with running.page() as page:
         assert page.next() is not None
         settle(0.3)  # what the page does not take yet waits on the way to it
@@ -210,7 +238,7 @@ def test_a_session_that_ended_gets_no_more_of_what_it_missed(
 
 
 def test_nobody_else_follows_a_run(running: _Running) -> None:
-    body = {"chat": running.run.chat, "after": 0}
+    body = {"chat": running.run["chat"], "after": 0}
     none = [{"type": "error", "error": runs.NO_RUN}]
     with _Page(running.side, body, "owner") as page:
         assert page.rest() == none
@@ -223,7 +251,7 @@ def test_nobody_else_follows_a_run(running: _Running) -> None:
 
 def test_a_request_that_is_over_says_how_it_ended(running: _Running) -> None:
     running.worker.ends.set()
-    assert wait_until(lambda: not running.run.going())
+    assert wait_until(lambda: not running.goes_on())
     with running.page(request=REQUEST) as page:
         (event,) = page.rest()
     assert event["type"] == "done"
@@ -252,28 +280,13 @@ def test_what_names_no_run_is_refused(side: Side, body: dict[str, object]) -> No
         assert json.loads(page.reply.read()) == {"error": "Invalid request."}
 
 
-@needs_program
-def test_pages_cost_the_python_server_one_thread_for_a_run(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=True) as server, ExitStack() as opened:
-        worker = _Worker(Workspaces(tmp_path / "files"))
-        server.site.chat.sandbox = cast("Sandbox", worker)
-        opened.callback(worker.ends.set)
-        send = {"message": "Will it rain?", "request": REQUEST}
-        with _Page(server, send, path="/api/send") as page:
-            assert page.next() is not None
-        run = server.site.chat.run_of(server.kept["tester profile"])
-        assert run is not None
-        running = _Running(server, run, worker)
-
-        def leaves(before: int) -> bool:
-            _todo(run, "anyone there?")
-            return wait_until(lambda: threading.active_count() <= before, 0.2)
-
-        assert wait_until(lambda: leaves(threading.active_count() - 1), 3)  # the sender's
-        before = threading.active_count()
-        pages = [opened.enter_context(running.page()) for _ in range(12)]
-        assert all(page.next() is not None for page in pages)
-        assert threading.active_count() <= before + 1
-        for page in pages:
-            page.leave()
-        assert wait_until(lambda: leaves(before))
+@pytest.mark.parametrize("side", [pytest.param("rust", marks=needs_program)], indirect=True)
+def test_pages_cost_the_python_server_no_thread(running: _Running) -> None:
+    before = threading.active_count()
+    with ExitStack() as opened:
+        for _ in range(12):
+            assert opened.enter_context(running.page()).next() is not None
+        for _ in range(20):  # nothing happens in the run while these come and go
+            with running.page() as page:
+                assert page.next() is not None
+        assert wait_until(lambda: threading.active_count() <= before)  # with twelve still open

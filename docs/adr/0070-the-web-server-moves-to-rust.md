@@ -235,6 +235,23 @@ request's socket closes. The Python server stops that work and saves nothing of 
 each request. The answer comes only after the old work has ended and says whether its reply was saved in the last moment.
 So no request runs twice, and none is lost.
 
+## Amendment (2026-12-23): the Rust program starts, stops and resumes requests
+
+`host-rs/web/src/runs/life.rs` now has all of a request's life but its work: it takes a message in, gives it its place
+in the line, keeps its events, starts what waits in the chat, and sets everything aside for a restart. The addresses for
+sending, following, stopping, steering, queueing and compacting are answered there alone.
+
+- **One place.** While the program runs, the Python server starts no request. Where it still answers someone itself, it
+  asks the program on a socket of its own (`webchat/program_line.py`, `runs/asked.rs`). An account counts as busy while
+  the program cannot be asked.
+- **After a restart** the program takes the account's place in the line first, and asks what is left of the request
+  then, so no new message comes between. Accounts do not wait for each other.
+- **A stop that came before its message** is also kept as a file beside the runs, for a minute. Both servers read it.
+- **The way back** stays: both servers read the same files. After five crashes the Python server waits for the work under
+  way to end, and goes on with what is left.
+
+`tests/test_webchat_changeover.py` runs each server after the other, for an update and for a crash.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

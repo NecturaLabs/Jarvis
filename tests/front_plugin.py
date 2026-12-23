@@ -5,18 +5,25 @@
 
 Each `Server` a test starts then listens through `jarvis-web`: what the test asks reaches the
 program first, as in the live service with `webchat.server = "rust"`.
+
+A server without accounts is Python's alone. The tests of requests start such ones, so theirs get
+the account `local`, which every page is signed in to.
 """
 
 import os
 import signal
 import threading
 import time
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 from front_program import program
 
 from jarvis_host.webchat import front
+from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.server import Server, Site
 
@@ -26,6 +33,68 @@ if TYPE_CHECKING:
 _fronts: dict[Server, FrontServer] = {}
 _starting = threading.Lock()
 _close = Server.server_close
+_send = httpx.Client.send
+_run_of = ChatService.run_of
+
+ABOUT_REQUESTS = ("test_webchat_queue.py", "test_webchat_runs.py", "test_webchat_steering.py")
+# They change the Python server from within, so it answers them by itself.
+# `test_webchat_front_queue.py` checks the same on both.
+PYTHONS_OWN = (
+    "test_a_refused_send_leaves_a_held_queue_held",
+    "test_a_message_whose_run_fails_to_start_unexpectedly_is_put_back",
+    "test_a_send_now_that_cannot_start_says_so_and_not_that_another_chat_is_busy",
+    "test_a_page_does_not_wait_for_a_run_that_cannot_start_yet",
+    "test_a_new_chat_is_found_while_its_next_message_starts",
+)
+LOCAL = Identity("1", "Owner", email="owner@example.com", linked_profile="local")
+_pages: dict[Server, str] = {}  # the sessions of the servers that got an account here
+
+
+def _with_account(server: Server, site: Site) -> Site:
+    test = os.environ.get("PYTEST_CURRENT_TEST", "")
+    is_ours = any(name in test for name in ABOUT_REQUESTS)
+    if site.auth_store is not None or not is_ours or any(name in test for name in PYTHONS_OWN):
+        return site
+    store = AuthStore(site.root / "access.sqlite3")
+    store.allow_discord(LOCAL.principal, permitted=True, owner=True)
+    _pages[server] = store.grant(LOCAL) or ""
+    return replace(site, auth=DiscordAuth("2000", "a secret", "http://127.0.0.1/x", store))
+
+
+def _signed_in(self: httpx.Client, request: httpx.Request, **how: object) -> httpx.Response:
+    for server, token in _pages.items():
+        if server.server_address[1] == request.url.port:
+            request.headers.setdefault("Cookie", f"{SESSION_COOKIE}={token}")
+    return _send(self, request, **how)  # ty: ignore[invalid-argument-type] - as they came
+
+
+@dataclass(frozen=True)
+class _Elsewhere:
+    """A request that the program runs, as far as a test asks its server for it."""
+
+    service: ChatService
+    profile: str
+    request: str
+    chat: str
+    started_at: float
+
+    def going(self) -> bool:
+        now = _program_runs(self.service, self.profile)
+        return now is not None and now.request == self.request
+
+    @property
+    def finished(self) -> bool:
+        return not self.going()
+
+
+def _program_runs(service: ChatService, profile: str, chat: str | None = None) -> _Elsewhere | None:
+    if service.keeper is None:
+        return _run_of(service, profile, chat)  # ty: ignore[invalid-explicit-return] - Python's own
+    run = service.keeper.run(profile)
+    if run is None or chat not in {None, run["chat"]}:
+        return None
+    names = (str(run[name]) for name in ("request", "chat"))
+    return _Elsewhere(service, profile, *names, float(str(run["started_at"])))
 
 
 def _serve_forever(self: Server, _poll_interval: float = 0.5) -> None:
@@ -39,6 +108,7 @@ def _shutdown(self: Server) -> None:
     while self not in _fronts and time.monotonic() < deadline:
         time.sleep(0.01)
     _fronts[self].shutdown()
+    _pages.pop(self, None)
 
 
 def _server_close(self: Server) -> None:
@@ -54,6 +124,7 @@ def _set(self: Server, name: str, value: object) -> None:
     The service does both before anyone connects.
     """
     if isinstance(value, Site):
+        value = _with_account(self, value)
         front.prepare(value)
     with _starting:
         self.__dict__[name] = value
@@ -72,11 +143,22 @@ MOVES_THE_CLOCK = {
 }
 
 
+# These look at the order in which the Python server lets go of its line and queues.
+WATCHES_THE_LINE = {
+    "test_a_sign_out_or_revoke_drops_the_queue_before_it_stops_the_run",
+    "test_a_browser_is_signed_out_before_its_messages_are_dropped",
+    "test_logout_cancels_only_its_own_session_request",
+}
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Leave out the tests above. `test_webchat_front_accounts.py` checks their rules on both."""
+    """Leave out the tests above. `test_webchat_front_{accounts,queue}.py` check their rules."""
     for item in items:
-        if item.name.partition("[")[0] in MOVES_THE_CLOCK:
+        name = item.name.partition("[")[0]
+        if name in MOVES_THE_CLOCK:
             item.add_marker(pytest.mark.skip(reason="it moves the clock of the Python server"))
+        elif name in WATCHES_THE_LINE:
+            item.add_marker(pytest.mark.skip(reason="it watches the line of the Python server"))
 
 
 def pytest_configure() -> None:
@@ -99,3 +181,5 @@ def pytest_configure() -> None:
         ("__setattr__", _set),
     ):
         setattr(Server, name, change)
+    setattr(httpx.Client, "send", _signed_in)  # ruff: ignore[setattr-with-constant] - as above
+    setattr(ChatService, "run_of", _program_runs)  # ruff: ignore[setattr-with-constant] - as above

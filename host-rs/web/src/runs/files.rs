@@ -41,3 +41,24 @@ pub fn remove(file: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// A folder for one test, deleted after it.
+#[cfg(test)]
+pub struct Scratch(pub std::path::PathBuf);
+
+#[cfg(test)]
+impl Scratch {
+    pub fn new() -> Self {
+        let name = crate::store::hex(&crate::store::random::<8>().unwrap());
+        let folder = std::env::temp_dir().join(format!("jarvis-web-{name}"));
+        make(&folder).unwrap();
+        Self(folder)
+    }
+}
+
+#[cfg(test)]
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

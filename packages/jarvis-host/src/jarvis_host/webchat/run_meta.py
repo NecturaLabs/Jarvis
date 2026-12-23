@@ -3,6 +3,7 @@
 import contextlib
 import json
 import math
+import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -18,7 +19,43 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.store import Chats
 
+_STOPS: dict[str, int] = contract.LIMITS["early_stop"]
 MAX_INPUT: int = contract.LIMITS["message"]["characters"]
+
+
+def _stop_file(folder: Path, request: str) -> Path:
+    return folder / f"{request}.stop"
+
+
+def _is_fresh(stop: Path) -> bool:
+    try:
+        return time.time() - stop.lstat().st_mtime < _STOPS["seconds"]
+    except OSError:
+        return False
+
+
+def keep_stop(folder: Path, request: str) -> None:
+    """Keep a stop that came before its request, over a slow line, also for after a restart.
+
+    `host-rs/web/src/runs/early.rs` reads and writes the same files.
+    """
+    with contextlib.suppress(OSError):  # it still holds until a restart
+        kept = [stop for stop in folder.glob("*.stop") if _is_fresh(stop)]
+        kept = sorted(kept, key=lambda stop: stop.lstat().st_mtime)[1 - _STOPS["account"] :]
+        for stop in folder.glob("*.stop"):
+            if stop not in kept:
+                stop.unlink(missing_ok=True)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _stop_file(folder, request).touch(0o600)
+
+
+def take_stop(folder: Path, request: str) -> bool:
+    """Return whether the request was stopped before it came. That stop is used up."""
+    stop = _stop_file(folder, request)
+    if not _is_fresh(stop):
+        return False
+    stop.unlink(missing_ok=True)
+    return True
 
 
 def read_meta(file: Path) -> dict[str, object] | None:

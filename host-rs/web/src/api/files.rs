@@ -26,6 +26,7 @@ use super::{AfterChange as _, Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
     link::{Held, Question},
     query::Query,
+    runs::Editing,
     store::{clock, inside::Inside, usage::Way},
     workspace::{
         self, LARGEST_PREVIEW, Wrong, change,
@@ -76,7 +77,7 @@ pub(super) type Changed = Result<Result<Map<String, Value>, Said>, Halt>;
 
 /// Files that another process or request may change now are the caller's alone while this lives.
 pub(super) enum Access {
-    Folder(Inside, Option<Held>),
+    Folder(Inside, Option<Editing>),
     Refused((u16, &'static str)),
 }
 
@@ -272,8 +273,14 @@ impl Api {
 
     /// The account's workspace to change, for this one request alone.
     fn hold(&self, profile: &str) -> anyhow::Result<Access> {
-        let (told, held) = self.link.hold(Question::WorkspaceChange { profile })?;
-        access(&told, Some(held))
+        let Ok(kept) = self.life.line.edit(profile) else {
+            return Ok(Access::Refused(BUSY));
+        };
+        let told = self.ask(Question::Workspace {
+            profile,
+            counts: false,
+        })?;
+        access(&told, Some(kept))
     }
 
     /// Notes that the account changed its files on the page.
@@ -649,11 +656,10 @@ impl Api {
 }
 
 /// Where a workspace is, as the Python server says it.
-fn access(told: &Value, held: Option<Held>) -> anyhow::Result<Access> {
+fn access(told: &Value, kept: Option<Editing>) -> anyhow::Result<Access> {
     Ok(match (told["folder"].as_str(), told["why"].as_str()) {
-        (Some(folder), _) => Access::Folder(Inside::root(Path::new(folder))?, held),
+        (Some(folder), _) => Access::Folder(Inside::root(Path::new(folder))?, kept),
         (None, Some("none")) => Access::Refused(UNAVAILABLE),
-        (None, Some("busy")) => Access::Refused(BUSY),
         (None, Some("not-mounted")) => Access::Refused(NOT_MOUNTED),
         _ => anyhow::bail!("the Python server did not say where a workspace is"),
     })

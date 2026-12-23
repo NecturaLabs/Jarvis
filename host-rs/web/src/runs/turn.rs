@@ -7,6 +7,7 @@
 
 use std::{io, path::Path};
 
+use jarvis_contracts::CHOICES;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
 use tokio::{
@@ -21,6 +22,8 @@ use super::{
     inbox::{Inbox, Steer},
     line::{Stop, Ticket, Told},
 };
+
+const ENDS: [&str; 3] = CHOICES.at("run_end").names();
 
 /// What is asked for.
 #[derive(Serialize)]
@@ -138,7 +141,7 @@ enum Tells<'a> {
 pub trait Hears {
     fn event(&mut self, kind: &str, values: Map<String, Value>);
     /// Returns once it is on disk, or cannot be: the worker waits for that.
-    fn checkpoint(&mut self, state: &RawValue) -> impl Future<Output = ()> + Send;
+    fn checkpoint(&mut self, state: Box<RawValue>) -> impl Future<Output = ()> + Send;
     fn title(&mut self, title: Title);
 }
 
@@ -210,7 +213,11 @@ impl Work {
                 said = self.hear() => match said? {
                     Said::Event(event) => {
                         note(&event, ticket, inbox);
+                        let is_end = ENDS.contains(&event.kind.as_str());
                         hears.event(&event.kind, event.values);
+                        if is_end {
+                            ticket.over();
+                        }
                     }
                     Said::Want => {
                         ticket.want();
@@ -222,7 +229,7 @@ impl Work {
                         wants = false;
                     }
                     Said::Checkpoint(Checkpoint { at, state }) => {
-                        hears.checkpoint(&state).await;
+                        hears.checkpoint(state).await;
                         self.write(&Tells::Kept { at }).await?;
                     }
                     Said::Reads => inbox.read(),
@@ -342,7 +349,7 @@ mod tests {
             self.events.push((kind.to_owned(), values));
         }
 
-        async fn checkpoint(&mut self, state: &RawValue) {
+        async fn checkpoint(&mut self, state: Box<RawValue>) {
             self.checkpoints.push(state.get().to_owned());
         }
 

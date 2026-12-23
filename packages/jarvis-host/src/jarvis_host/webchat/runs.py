@@ -39,9 +39,8 @@ TERMINAL = frozenset(contract.CHOICES["run_end"])
 LIVE_ONLY = frozenset(contract.CHOICES["run_live"])  # not numbered, not kept: heard now or never
 ESSENTIAL = frozenset({*TERMINAL, *contract.CHOICES["run_essential"]})
 PING_S = 5.0
-BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
-NO_RUN: str = contract.TEXTS["run"]["none"]
-RESTARTING = "Jarvis is restarting. Try again in a moment."
+_TEXTS: dict[str, str] = contract.TEXTS["run"]
+BUSY_ELSEWHERE, NO_RUN, RESTARTING = _TEXTS["elsewhere"], _TEXTS["none"], _TEXTS["restarting"]
 
 
 class ProfileLease:

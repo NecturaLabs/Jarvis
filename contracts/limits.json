@@ -17,6 +17,10 @@
     "page_bytes": 8388608,
     "steers": 8
   },
+  "early_stop": {
+    "seconds": 60,
+    "account": 32
+  },
   "personality": {
     "characters": 4000
   },

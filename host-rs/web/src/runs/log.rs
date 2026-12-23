@@ -4,7 +4,7 @@
 use std::{
     fs::File,
     io::{self, Write as _},
-    os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -12,7 +12,7 @@ use bytes::Bytes;
 use jarvis_contracts::{CHOICES, Json, LIMITS};
 use jarvis_program::pyjson;
 use rustix::fs::OFlags;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
     files,
@@ -239,6 +239,10 @@ fn cut_short(file: &Path) -> io::Result<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use serde_json::json;
+
     use super::*;
 
     struct Folder(PathBuf);

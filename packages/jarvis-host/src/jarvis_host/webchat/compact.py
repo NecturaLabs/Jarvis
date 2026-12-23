@@ -42,8 +42,9 @@ MIN_SAVINGS = 256
 MAX_FOCUS_CHARS: int = contract.LIMITS["compaction"]["focus_characters"]
 SUMMARY_TIMEOUT_S = 90.0
 DEFAULT_WINDOW = 24576
+_TEXTS: dict[str, str] = contract.TEXTS["compaction"]
 CANCELLED: tuple[dict[str, object], HTTPStatus] = (
-    {"error": "Compaction was cancelled."},
+    {"error": _TEXTS["cancelled"]},
     HTTPStatus.CONFLICT,
 )
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
@@ -349,11 +350,11 @@ def _acquire_slot(
         ticket = service.admit(profile, uuid4().hex, stop, session=session, chat=key)
     except ChatBusyError, ChatElsewhereError:
         return {
-            "error": "Wait for the current reply to finish before compacting.",
+            "error": _TEXTS["busy"],
         }, HTTPStatus.CONFLICT
     except ChatDrainingError:
         return {
-            "error": "Jarvis is restarting. Try compacting again in a moment.",
+            "error": _TEXTS["restarting"],
         }, HTTPStatus.SERVICE_UNAVAILABLE
     except ChatStoppedError:
         return CANCELLED
@@ -363,7 +364,7 @@ def _acquire_slot(
     except BlockingIOError:
         service._leave(ticket)  # ruff: ignore[private-member-access] - matching ChatService cleanup path
         return {
-            "error": "Wait for the current reply to finish before compacting.",
+            "error": _TEXTS["busy"],
         }, HTTPStatus.CONFLICT
     except BaseException:
         service._leave(ticket)  # ruff: ignore[private-member-access] - never strand ticket in queue
