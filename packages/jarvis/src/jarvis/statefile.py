@@ -18,6 +18,7 @@ A file set aside is deleted with the file it was: `set_aside_copies` finds it fo
 forgets or expires Jarvis's state.
 """
 
+import contextlib
 import errno
 import glob
 import json
@@ -30,16 +31,23 @@ from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import contract
 from jarvis.jsonutil import obj
-from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
+from jarvis.posixutil import (
+    O_CLOEXEC,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    fchmod_if_supported,
+    flock_exclusive,
+)
 from jarvis.secretfile import read_private, write_private
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
 log = logging.getLogger(__name__)
 
 MAX_BYTES = 32 * 1024 * 1024  # a state file larger than this is not Jarvis's own
+_LOOK_S = 0.02  # between two tries for a lock
 KEPT_BAD = 3  # the set-aside copies kept for each file, newest first
 # What is added to the name of a file that is set aside, now and by releases before.
 MARKS: tuple[str, ...] = tuple(contract.kept()["set_aside"])
@@ -112,6 +120,34 @@ class StateFile:
             msg = f"{self.path.name}: {needed} steps needed, {len(self.steps)} given"
             raise ValueError(msg)
 
+    @contextlib.contextmanager
+    def locked(self, wait_s: float) -> Generator[None]:
+        """Hold the file's lock, from what a change reads to what it writes.
+
+        Every program takes it to change the file, the Rust ones too (`State::lock`). It is on a
+        file of its own, `<name>.lock`, which nobody removes while Jarvis runs.
+
+        Raises:
+            OSError: another program held it for `wait_s` seconds.
+        """
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = self.path.with_name(f"{self.path.name}.lock")
+        fd = os.open(lock, os.O_RDWR | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        try:
+            deadline = time.monotonic() + wait_s
+            while True:
+                try:
+                    flock_exclusive(fd, nonblocking=True)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        msg = f"another program is changing {self.what}"
+                        raise OSError(errno.EWOULDBLOCK, msg) from None
+                    time.sleep(_LOOK_S)
+            yield
+        finally:
+            os.close(fd)
+
     def read(self) -> dict[str, Any] | None:
         """Return the file's object at the current version, or None to start from the default.
 
@@ -150,6 +186,21 @@ class StateFile:
                 exc,
             )
         return None
+
+    def begin(self) -> dict[str, Any] | None:
+        """Return the object that a change starts from; the caller holds the lock.
+
+        One that cannot be used is looked at again, as a reading may fail for a moment, and then
+        set aside at once. So nothing that a change did not see is written over. An `OSError`
+        passes when it can be neither read nor set aside.
+        """
+        try:
+            text = self._text()
+            return None if text is None else self.parse(text)
+        except OSError, StateFileError, NewerStateError:
+            self._keep_unread()
+        text = self._text()
+        return None if text is None else self.parse(text)
 
     def read_strict(self) -> dict[str, Any] | None:
         """Return the file's object at the current version; None when missing or damaged.

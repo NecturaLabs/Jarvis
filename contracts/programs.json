@@ -32,6 +32,7 @@
     "cli-rs/Cargo.toml",
     "cli-rs/contracts",
     "cli-rs/disks",
+    "cli-rs/documents",
     "cli-rs/engine",
     "cli-rs/grounding",
     "cli-rs/local",

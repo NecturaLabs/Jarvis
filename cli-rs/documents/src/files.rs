@@ -1,19 +1,25 @@
 //! Keep directory handles across approval. Re-open from the root to verify
 //! identities again before publishing a newly linked, byte-checked file.
-use crate::{MAX_BYTES, Result, active, require, valid};
+use crate::{MAX_BYTES, Over, Result, active, require, valid};
 use std::{
     env,
     fs::File,
     io::{ErrorKind, Read, Seek, Write},
     path::{Component, Path, PathBuf},
-    sync::atomic::AtomicBool,
+};
+#[cfg(unix)]
+use std::{
+    fs::TryLockError,
+    thread,
+    time::{Duration, Instant},
 };
 
 pub(super) fn relative(path: &str) -> Result<&Path> {
     require(
         valid(path, 1, 512)
             && path.trim() == path
-            && !path.contains(['\\', ':', '\r', '\t', '\n'])
+            && !path.contains(['\\', '\r', '\t', '\n'])
+            && !(cfg!(windows) && path.contains(':'))
             && !path.ends_with('/'),
     )?;
     let path = Path::new(path);
@@ -139,14 +145,14 @@ impl Parent {
         self.chain.last().expect("root handle")
     }
 
-    fn open(root: &Path, rel: &Path, create: bool) -> Result<Self> {
+    fn open(root: &Path, rel: &Path, create: Option<u32>) -> Result<Self> {
         let mut path = root.to_owned();
-        let mut chain = vec![platform::directory(None, &path, false)?];
+        let mut chain = vec![platform::directory(None, &path, None)?];
         for part in rel.parent().ok_or("missing parent")? {
             path.push(part);
             match platform::directory(chain.last(), &path, create) {
                 Ok(file) => chain.push(file),
-                Err(e) if !create && e.kind() == ErrorKind::NotFound => break,
+                Err(e) if create.is_none() && e.kind() == ErrorKind::NotFound => break,
                 Err(e) => return Err(e.into()),
             }
         }
@@ -185,10 +191,10 @@ impl<'a> Copy<'a> {
         require(!root.symlink_metadata()?.is_symlink())?;
         let root = root.canonicalize()?;
         require(!protected(&root.join(dest)) && source.is_none_or(|s| !protected(&root.join(s))))?;
-        let parent = Parent::open(&root, dest, false)?;
+        let parent = Parent::open(&root, dest, None)?;
         parent.absent(&root, dest)?;
         let source = if let Some(rel) = source {
-            let parent = Parent::open(&root, rel, false)?;
+            let parent = Parent::open(&root, rel, None)?;
             require(parent.full(&root, rel))?;
             let image = read(platform::open(&parent, rel)?, 1)?;
             Some(Source { rel, parent, image })
@@ -208,13 +214,13 @@ impl<'a> Copy<'a> {
     }
 
     pub(super) fn check(&self) -> Result<()> {
-        let parent = Parent::open(&self.root, self.dest, false)?;
+        let parent = Parent::open(&self.root, self.dest, None)?;
         require(
             parent.ids.starts_with(&self.parent.ids) && !protected(&self.root.join(self.dest)),
         )?;
         parent.absent(&self.root, self.dest)?;
         if let Some(src) = &self.source {
-            let now = Parent::open(&self.root, src.rel, false)?;
+            let now = Parent::open(&self.root, src.rel, None)?;
             require(
                 now.ids == src.parent.ids
                     && !protected(&self.root.join(src.rel))
@@ -224,15 +230,16 @@ impl<'a> Copy<'a> {
         Ok(())
     }
 
-    pub(super) fn publish(&self, data: &[u8], cancel: &AtomicBool) -> Result<()> {
-        active(cancel)?;
+    pub(super) fn publish(&self, data: &[u8], over: Over<'_>, folders: u32) -> Result<()> {
+        active(over)?;
         require(!data.is_empty() && data.len() <= MAX_BYTES)?;
-        #[cfg(unix)]
-        self.parent.chain[0].try_lock()?;
         self.check()?;
-        active(cancel)?;
-        let parent = Parent::open(&self.root, self.dest, true)?;
+        active(over)?;
+        let parent = Parent::open(&self.root, self.dest, Some(folders))?;
         require(parent.ids.starts_with(&self.parent.ids))?;
+        #[cfg(unix)]
+        alone(parent.dir(), over)?;
+        self.check()?;
         platform::stage(&parent, self.dest, |file, links| {
             file.write_all(data)?;
             file.sync_all()?;
@@ -240,11 +247,24 @@ impl<'a> Copy<'a> {
             let written = read(file.try_clone()?, links)?;
             require(written.data == data)?;
             self.check()?;
-            require(Parent::open(&self.root, self.dest, false)?.ids == parent.ids)?;
-            active(cancel)?;
+            require(Parent::open(&self.root, self.dest, None)?.ids == parent.ids)?;
+            active(over)?;
             Ok(written.id)
         })
     }
+}
+
+/// Hold the folder while a file is added to it, as each program of Jarvis does. Another holds it only
+/// for a moment, so wait for it. One without locks is worked in as it is.
+#[cfg(unix)]
+fn alone(folder: &File, over: Over<'_>) -> Result<()> {
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Err(TryLockError::WouldBlock) = folder.try_lock() {
+        active(over)?;
+        require(Instant::now() < until)?;
+        thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -267,15 +287,15 @@ mod platform {
     pub(super) fn directory(
         parent: Option<&File>,
         path: &Path,
-        create: bool,
+        create: Option<u32>,
     ) -> std::io::Result<File> {
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
         let Some(dir) = parent else {
             return Ok(at::open(path, flags, Mode::empty())?.into());
         };
         let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
-        if create
-            && let Err(err) = at::mkdirat(dir, name, Mode::from_raw_mode(0o755))
+        if let Some(mode) = create
+            && let Err(err) = at::mkdirat(dir, name, Mode::from_raw_mode(mode))
             && err != rustix::io::Errno::EXIST
         {
             return Err(err.into());
@@ -378,8 +398,12 @@ mod platform {
         Ok(f)
     }
 
-    pub(super) fn directory(_: Option<&File>, path: &Path, create: bool) -> std::io::Result<File> {
-        if create
+    pub(super) fn directory(
+        _: Option<&File>,
+        path: &Path,
+        create: Option<u32>,
+    ) -> std::io::Result<File> {
+        if create.is_some()
             && let Err(e) = std::fs::create_dir(path)
             && e.kind() != ErrorKind::AlreadyExists
         {

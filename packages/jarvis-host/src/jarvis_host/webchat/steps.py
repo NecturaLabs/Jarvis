@@ -48,70 +48,16 @@ _LABELS: dict[str, tuple[str, str]] = {
     op: (action, label) for op, (action, label) in contract.CHOICES["step_label"].items()
 }
 # The short name shown for a call, as a coding agent's log names its tools.
-_NAMES = {
-    "web_search": "Search",
-    "reddit_search": "Reddit search",
-    "image_search": "Image search",
-    "search_files": "Find",
-    "web_read": "Fetch",
-    "see_pictures": "Look",
-    "watch_video": "Watch",
-    "reddit_read": "Reddit",
-    "browser_open": "Open",
-    "browser_preview": "Preview",
-    "browser_act": "Interact",
-    "browser_screenshot": "Capture",
-    "create_document": "Create document",
-    "edit_document": "Edit document",
-    "redact_pdf": "Redact PDF",
-    "redact_docx": "Redact Word",
-    "redact_xlsx": "Redact Excel",
-    "artifact_create": "Create",
-    "artifact_update": "Edit",
-    "artifact_delete": "Delete",
-    "list_dir": "List",
-    "read_file": "Read",
-    "write_file": "Write",
-    "run_command": "Bash",
-    "weather": "Weather",
-    "time_now": "Time",
-    "memory_save": "Memory",
-    "memory_search": "Memory search",
-    "memory_forget": "Forget",
-    "remember": "Remember",
-    "switch_model": "Mode",
-}
+_NAMES: dict[str, str] = contract.CHOICES["step_name"]
 # What a search's result lists, one match for each result, and what a result is called.
 _COUNTED = {
-    "web_search": (
-        re.compile(r"^[0-9]{1,5}\. .*\n {3}https?://", re.MULTILINE),
-        ("result", "results"),
-    ),
-    "image_search": (
-        re.compile(r"^[0-9]{1,5}\. .*\[image_id i[0-9]+\]", re.MULTILINE),
-        ("picture", "pictures"),
-    ),
-    "reddit_search": (
-        re.compile(r"^[0-9]{1,5}\. .*\[post_id [a-z0-9]+\]", re.MULTILINE),
-        ("thread", "threads"),
-    ),
+    op: (re.compile(listed), (one, many))
+    for op, (listed, one, many) in contract.CHOICES["step_counted"].items()
 }
 _PAGE_ADDRESS = re.compile(r":(?: +https?://\S*)?\Z")  # how a page's first line ends
 # The argument that says what a call is about, in the order looked for; quoted when it is words.
-_MAIN = (
-    "command",
-    "url",
-    "source",
-    "path",
-    "query",
-    "pattern",
-    "glob",
-    "find",
-    "location",
-    "name",
-    "text",
-)
-_QUOTED = frozenset({"query", "pattern", "find", "text"})
+_MAIN: list[str] = contract.CHOICES["step_about"]
+_QUOTED = frozenset(contract.CHOICES["step_quoted"])
 _OTHER = ("other", "Using a tool")
 # `todo_write` too: the page shows the list itself, docked above the message box.
 _HIDDEN = frozenset({"no_action", "think_harder", "stay_quiet", "todo_write"})

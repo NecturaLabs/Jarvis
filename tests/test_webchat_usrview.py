@@ -357,7 +357,7 @@ def test_rea_exposes_only_the_installed_package_read_only(
 
 def test_profile_includes_pdf_readers_but_excludes_unrelated_programs(tmp_path: Path) -> None:
     usr, records = _usr(tmp_path)
-    programs = {"pdftoppm", "pdftotext", "pdfimages"}
+    programs = {"pdffonts", "pdftoppm", "pdftotext", "pdfimages"}
     for name in programs | {"pdfunite"}:
         (usr / "bin" / name).write_text("reader")
     shown = _shown(usrview.build(usr, records))

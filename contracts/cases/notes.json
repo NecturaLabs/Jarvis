@@ -416,5 +416,18 @@
     ],
     "said": "refused",
     "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "a damaged file goes aside though no note is removed",
+    "before": "{cut short",
+    "args": {
+      "remove": 1
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: there are no notes.",
+      "ok": false
+    },
+    "after": null
   }
 ]

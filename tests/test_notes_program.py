@@ -236,6 +236,7 @@ def test_both_do_the_same_whatever_comes(tmp_path: Path, program: ToolProgram) -
                 owner_asked=chance.random() < 0.95,
                 foreign=chance.random() < 0.3,
                 scheduled=chance.random() < 0.05,
+                pc_overlap=chance.random() < 0.3,  # no reason to refuse a note
                 outside=set(),
                 told=set(),
                 cancelled=lambda: False,
@@ -256,7 +257,7 @@ def test_the_program_refuses_for_itself(tmp_path: Path, program: ToolProgram) ->
     store = NotesStore(path)
     store.save(["Never sing."])
     before = path.read_bytes()
-    facts = {**OWN, "outside": False, "told_empty": False}
+    facts = {**OWN, "outside": False, "overlap": False, "told_empty": False}
     wrong: list[Any] = [None, {}, OWN, {**facts, "owner_asked": False}]
     wrong += [{**facts, "scheduled": True}, {**facts, "scheduled": "no"}]
     for request, args in itertools.product(wrong, ({"remove": 1}, {"note": "Hum."}, {})):
