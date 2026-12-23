@@ -1151,6 +1151,22 @@ def test_python_answers_while_the_engines_program_is_gone(
     assert ask() == "engine"
 
 
+def test_what_the_engine_began_is_taken_up_by_nobody_else(line: Line) -> None:
+    asked: list[object] = []
+    python = SimpleNamespace(reply=lambda *_a, **_k: asked.append("worker") or "Again.")
+    sandbox = EngineSandbox(cast("Any", python), line.root / "no-engine")
+    resume: dict[str, object] = {"version": engine_turn.ENGINE_CHECKPOINT, "run": RUN}
+    model = ListModel([])
+    said = sandbox.reply(
+        line.root / "p1", with_model(line.monkeypatch, model), [], "When?",
+        cancelled=lambda: False, draft=lambda _text: None, resume=resume,
+        web_turn=WebTurn(run_id=RUN, recovering=True),
+    )  # fmt: skip
+    assert said == INTERRUPTED
+    assert not asked
+    assert not model.asked
+
+
 def test_added_words_reach_the_engine_and_the_tools(line: Line) -> None:
     steering = Steering()
     steering.add("Only today.")

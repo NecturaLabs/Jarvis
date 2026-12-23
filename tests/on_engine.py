@@ -31,6 +31,7 @@ from webchat_engine import PROGRAM
 import jarvis.agent
 import jarvis_host.engineprogram
 from jarvis.model import ModelCancelledError
+from jarvis_host import enginechoice
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.engineprogram import NAME, Line
 
@@ -248,6 +249,7 @@ class OnEngine(EngineAgent):
 
 
 jarvis.agent.Agent = OnEngine  # type: ignore[misc]  # ty: ignore[invalid-assignment] - before any test imports it
+enginechoice.Agent = OnEngine  # type: ignore[misc]  # ty: ignore[invalid-assignment] - what `app.build` makes
 
 
 def differences() -> dict[str, str]:

@@ -1,8 +1,10 @@
 """The Azure keyword wake word: a helper process with no network, switchable with LiveKit's."""
 
+import fcntl
 import io
 import os
 import sys
+import termios
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +43,7 @@ WAIT_S = 5.0
 # A stand-in for the helper: "ready", then, after its fourth frame, a keyword that ended there.
 FAKE_HELPER = """
 import sys
+import termios
 out = sys.stdout
 out.write("ready\\n"); out.flush()
 frames = 0
@@ -57,6 +60,24 @@ def _fake(script: str) -> list[str]:
 
 def _until(check: Callable[[], bool], timeout: float = WAIT_S) -> bool:
     return wait_until(check, timeout)
+
+
+def _reported(wake: AzureWake) -> bool:
+    return _until(lambda: bool(wake._wakes))  # the wakes the reader thread has queued
+
+
+def _all_read(wake: AzureWake) -> bool:
+    """Wait until the helper has read every frame sent so far.
+
+    Jarvis drops a frame that does not fit in the pipe. With very many pipes open, Linux gives
+    a new one room for a single frame, so sending faster than the helper reads would lose one.
+    """
+
+    def empty() -> bool:
+        left = fcntl.ioctl(wake._stdin, termios.FIONREAD, bytes(4))
+        return int.from_bytes(left, sys.byteorder) == 0
+
+    return _until(empty)
 
 
 def test_the_helper_runs_only_in_a_namespace_with_no_network() -> None:
@@ -81,10 +102,11 @@ def test_reset_forgets_a_wake_not_yet_reported() -> None:
     try:
         for _ in range(3):
             assert not wake.heard(QUIET)
+            assert _all_read(wake)
         # The fourth frame goes straight to the helper: through heard() its report could be
         # taken by that same call, and then there would be nothing left to forget.
         os.write(wake._stdin, QUIET.tobytes())  # the pipe to the stub helper's stdin
-        assert _until(lambda: bool(wake._wakes))  # the wakes the reader thread has queued
+        assert _reported(wake)
         wake.reset()
         assert not wake.heard(QUIET)
         assert wake.after_wake() == []
@@ -99,13 +121,15 @@ def test_the_words_right_after_the_keyword_are_handed_to_the_request() -> None:
         sent = 0
         for _ in range(3):  # the fake helper reports the keyword after its fourth frame
             assert not wake.heard(numbered[sent * FRAME : (sent + 1) * FRAME])
+            assert _all_read(wake)
             sent += 1
         # The report may come back within the fourth call or after it; wait for it, never on
         # how fast the helper answers (a slow runner lagged it, a fast one beat the call).
         heard = wake.heard(numbered[sent * FRAME : (sent + 1) * FRAME])
         sent += 1
         if not heard:
-            assert _until(lambda: bool(wake._wakes))  # the wakes the reader thread has queued
+            assert _reported(wake)
+            assert _all_read(wake)
             assert wake.heard(numbered[sent * FRAME : (sent + 1) * FRAME])
             sent += 1
         lead = np.concatenate(wake.after_wake())

@@ -3,6 +3,7 @@
 use crate::{
     Frame, RATE, SAMPLES, Sound,
     audio::Frames,
+    followup::{Direct, Said},
     set,
     vad::{Burst, Detector, Gate},
 };
@@ -17,12 +18,13 @@ use std::{
 const AUDIO: Json = LIMITS.at("audio");
 const POLL: Duration = Duration::from_millis(20);
 const MIC_TIMEOUT: Duration = Duration::from_secs(5);
-const FINAL_TIMEOUT: Duration = Duration::from_secs(AUDIO.at("words_wait_s").whole() as u64);
+pub(crate) const FINAL_TIMEOUT: Duration =
+    Duration::from_secs(AUDIO.at("words_wait_s").whole() as u64);
 const WAKE: Json = LIMITS.at("wake_listen");
 const PING: Duration = Duration::from_secs(WAKE.at("ping_s").whole() as u64);
 // A wake word is heard within this of the speech it was in.
 const AFTER_BURST: Duration = Duration::from_secs(WAKE.at("after_burst_s").whole() as u64);
-const MAX_TURN: Duration = Duration::from_secs(AUDIO.at("recording_s").whole() as u64);
+pub(crate) const MAX_TURN: Duration = Duration::from_secs(AUDIO.at("recording_s").whole() as u64);
 // The host discards what is longer. Split on a common boundary
 // between 512-sample input windows and the detector's 1280-sample frames.
 const BURST_FRAMES: usize = (WAKE.at("burst_s").whole() * RATE / SAMPLES) / 5 * 5;
@@ -53,7 +55,7 @@ impl Socket for VoiceSocket {
     }
 }
 
-fn field(event: &Value, name: &str) -> String {
+pub(crate) fn field(event: &Value, name: &str) -> String {
     event[name]
         .as_str()
         .unwrap_or_default()
@@ -70,7 +72,7 @@ fn field(event: &Value, name: &str) -> String {
         .to_owned()
 }
 
-fn error(event: &Value) -> String {
+pub(crate) fn error(event: &Value) -> String {
     let message = field(event, "error");
     if message.is_empty() {
         "Voice request failed.".into()
@@ -161,13 +163,16 @@ impl<D: Detector> Wake<D> {
         }
     }
 
-    pub(crate) fn listen(
+    /// With `direct`, a request may also come without the wake word for a while.
+    pub(crate) fn listen<S: Socket>(
         &mut self,
-        socket: &mut impl Socket,
+        socket: &mut S,
         frames: &Frames,
+        mut direct: Option<Direct<'_, S>>,
         cancel: &AtomicBool,
         notify: &mut dyn FnMut(Value),
     ) -> Result<(), String> {
+        let mut said: Option<Said<S>> = None;
         let mut last_ping = Instant::now();
         let mut last_audio = last_ping;
         while !set(cancel) {
@@ -175,6 +180,21 @@ impl<D: Detector> Wake<D> {
                 && !set(cancel)
             {
                 self.event(&event, notify)?;
+            }
+            if self.turn.is_some() {
+                said = None; // The wake word was said after all.
+            } else if let Some(over) = said.as_mut().and_then(|said| said.poll(cancel)) {
+                said = None;
+                self.start_over();
+                if let Some(event) = over {
+                    // One answer, one request. What is still being said is not another.
+                    if let Some(direct) = &direct
+                        && event["type"] == "final"
+                    {
+                        direct.when.end();
+                    }
+                    notify(event);
+                }
             }
             if set(cancel) {
                 break;
@@ -189,8 +209,28 @@ impl<D: Detector> Wake<D> {
             for _ in 0..8 {
                 match frames.try_recv() {
                     Ok(frame) => {
-                        self.frame(&frame, socket, cancel)?;
                         last_audio = Instant::now();
+                        if let Some(said) = &mut said {
+                            said.hear(&frame, cancel);
+                            continue;
+                        }
+                        let speech = self.gated(&frame)?;
+                        if let Some(Burst::Start(recent)) = &speech
+                            && let Some(direct) = &mut direct
+                            && direct.when.allowed()
+                        {
+                            let begun = (direct.connect)()
+                                .and_then(|new| Said::begin(new, recent.iter().copied(), cancel));
+                            match begun {
+                                Ok(new) => said = Some(new),
+                                Err(why) => {
+                                    self.start_over();
+                                    notify(json!({"type":"error", "error":why}));
+                                }
+                            }
+                            continue;
+                        }
+                        self.pass(speech, &frame, socket, cancel)?;
                     }
                     Err(TryRecvError::Empty)
                         if self.quiet.is_none_or(|limit| last_audio.elapsed() < limit) =>
@@ -226,10 +266,7 @@ impl<D: Detector> Wake<D> {
             }
             Some(kind @ ("final" | "cancelled" | "error")) => {
                 let heard = self.turn.take().is_some();
-                self.last_burst = None;
-                self.sent = 0;
-                self.detector.reset();
-                self.gate.reset();
+                self.start_over();
                 if kind == "error" {
                     notify(json!({"type":"error", "error":error(event)}));
                 } else if kind == "final" && heard {
@@ -244,17 +281,34 @@ impl<D: Detector> Wake<D> {
         Ok(())
     }
 
-    fn frame(
+    fn start_over(&mut self) {
+        self.last_burst = None;
+        self.sent = 0;
+        self.detector.reset();
+        self.gate.reset();
+    }
+
+    /// What this frame is to a burst of speech. Nothing while a request is said after the wake
+    /// word, when everything is sent.
+    fn gated(&mut self, frame: &Frame) -> Result<Option<Burst>, String> {
+        if self.turn.is_some() {
+            return Ok(None);
+        }
+        let score = self.detector.score(frame)?;
+        self.gate.feed(frame, score).map(Some)
+    }
+
+    fn pass(
         &mut self,
+        speech: Option<Burst>,
         frame: &Frame,
         socket: &mut impl Socket,
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        if self.turn.is_some() {
+        let Some(speech) = speech else {
             return socket.send(Packet::Audio(frame), cancel);
-        }
-        let score = self.detector.score(frame)?;
-        match self.gate.feed(frame, score)? {
+        };
+        match speech {
             Burst::Silence => return Ok(()),
             Burst::Start(recent) => {
                 socket.send(Packet::Control("burst_start"), cancel)?;
@@ -339,6 +393,16 @@ mod tests {
     fn wake() -> Wake<Scores> {
         let gate = Gate::new(&json!({"pre_roll_s":0.064, "hangover_s":0.064})).unwrap();
         Wake::new(Scores::default(), gate, Sound::Microphone)
+    }
+
+    fn frame(
+        wake: &mut Wake<Scores>,
+        frame: &Frame,
+        socket: &mut Script,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let speech = wake.gated(frame)?;
+        wake.pass(speech, frame, socket, cancel)
     }
 
     #[test]
@@ -427,7 +491,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut events = vec![];
         for i in [1, 2, 3, 100, 4, 5, 6, 7] {
-            wake.frame(&[i; 1024], &mut socket, &cancel).unwrap();
+            frame(&mut wake, &[i; 1024], &mut socket, &cancel).unwrap();
         }
         assert_eq!(socket.commands, [("burst_start", 0), ("burst_end", 4)]);
         assert_eq!(socket.frames, [3, 100, 4, 5]);
@@ -437,17 +501,17 @@ mod tests {
             json!({"type":"final","text":"   "}),
             json!({"type":"final","text":"  result  ","clip":"ignored"}),
         ] {
-            wake.frame(&[101; 1024], &mut socket, &cancel).unwrap();
+            frame(&mut wake, &[101; 1024], &mut socket, &cancel).unwrap();
             wake.event(&json!({"type":"wake","phrase":"hello"}), &mut |e| {
                 events.push(e)
             })
             .unwrap();
             let calls = wake.detector.scored;
-            wake.frame(&[9; 1024], &mut socket, &cancel).unwrap();
+            frame(&mut wake, &[9; 1024], &mut socket, &cancel).unwrap();
             assert_eq!(wake.detector.scored, calls);
             assert_eq!(socket.frames.last(), Some(&9));
             wake.event(&event, &mut |e| events.push(e)).unwrap();
-            wake.frame(&[10; 1024], &mut socket, &cancel).unwrap();
+            frame(&mut wake, &[10; 1024], &mut socket, &cancel).unwrap();
             assert_eq!(wake.detector.scored, calls + 1);
             assert_eq!(socket.frames.last(), Some(&9));
         }
@@ -477,7 +541,7 @@ mod tests {
         let long = &cases["long"];
         let chunks = long["chunks"].as_u64().unwrap() as usize;
         for _ in 0..chunks {
-            wake.frame(&[120; 1024], &mut socket, &flag).unwrap();
+            frame(&mut wake, &[120; 1024], &mut socket, &flag).unwrap();
         }
         assert_eq!(socket.frames, vec![120; chunks]);
         assert_eq!(json!(socket.commands), long["sent"]);
@@ -498,7 +562,7 @@ mod tests {
         let mut events = vec![];
         let mut wake = wake();
         for i in [100, 1, 2, 3] {
-            wake.frame(&[i; 1024], &mut socket, &flag).unwrap();
+            frame(&mut wake, &[i; 1024], &mut socket, &flag).unwrap();
         }
         for kind in [
             "ready",
@@ -541,12 +605,12 @@ mod tests {
             let mut socket = Script::default();
             let cancel = AtomicBool::new(false);
             let (tx, rx) = mpsc::channel();
-            wake.frame(&[120; 1024], &mut socket, &cancel).unwrap();
+            frame(&mut wake, &[120; 1024], &mut socket, &cancel).unwrap();
             tx.send([121; 1024]).unwrap();
             if !disconnect {
                 socket.replies.push_back(json!("cancel"));
             }
-            let result = wake.listen(&mut socket, &rx, &cancel, &mut |_| {
+            let result = wake.listen(&mut socket, &rx, None, &cancel, &mut |_| {
                 panic!("unexpected turn")
             });
             if disconnect {
@@ -572,7 +636,7 @@ mod tests {
             json!({"type":"wake","phrase":"hello"}),
         ]);
         let cancel = AtomicBool::new(false);
-        wake.listen(&mut socket, &rx, &cancel, &mut |event| {
+        wake.listen(&mut socket, &rx, None, &cancel, &mut |event| {
             assert_eq!(event, json!({"type":"wake","phrase":"hello"}));
             tx.send([121; 1024]).unwrap();
             cancel.store(true, Ordering::Release);
@@ -593,7 +657,7 @@ mod tests {
                 .replies
                 .extend([json!({"type":"ready"}), json!("cancel")]);
             let cancel = AtomicBool::new(false);
-            wake.listen(&mut socket, frames, &cancel, &mut |_| {})
+            wake.listen(&mut socket, frames, None, &cancel, &mut |_| {})
         };
         let apps = ["call".to_owned()];
         let (tx, rx) = mpsc::channel();
@@ -620,7 +684,7 @@ mod tests {
             json!({"type":"wake"}),
         ]);
         assert!(
-            wake.listen(&mut socket, &rx, &flag, &mut |_| panic!(
+            wake.listen(&mut socket, &rx, None, &flag, &mut |_| panic!(
                 "unsolicited event"
             ))
             .is_err()

@@ -55,8 +55,8 @@ pub struct Asked {
     named: Named,
     action: Action,
     workspace: Option<String>,
-    /// The address of the window that this was looked at for. None while it is only looked at.
-    bound: Option<String>,
+    /// The window that this was looked at for. None while it is only looked at.
+    bound: Option<Bound>,
 }
 
 #[derive(Deserialize)]
@@ -101,6 +101,17 @@ impl Bound {
             app: window.app(),
             title: printable(&window.title, FACTS.limits.title),
         }
+    }
+
+    /// Whether the window has its address and Hyprland's own number.
+    fn is(&self, now: &Self) -> bool {
+        (&self.address, &self.stable) == (&now.address, &now.stable)
+    }
+
+    /// Hyprland's own number says that it is the same window, whose title may change. Without one a
+    /// changed title is the only sign that another window took the address.
+    fn is_titled(&self, now: &Self) -> bool {
+        !now.stable.is_empty() || now.title == self.title
     }
 }
 
@@ -189,7 +200,9 @@ pub fn change(
         desktop,
     };
     let (mut changed, open) = looker.look(&asked.named, |window, windows| {
-        if asked.bound.as_ref() != Some(&window.address) {
+        let now = Bound::new(window);
+        let is_bound = |bound: &Bound| bound.is(&now) && bound.is_titled(&now);
+        if !asked.bound.as_ref().is_some_and(is_bound) {
             return Err(Failed::new(say("window", "other", &[])));
         }
         looker.may_change(window, windows, asked.action, target, "became_fullscreen")?;
@@ -237,13 +250,10 @@ pub fn close(
     };
     let (mut changed, open) = looker.closing(&asked.named, |window| {
         let now = Bound::new(window);
-        let same = |bound: &&Bound| (&bound.address, &bound.stable) == (&now.address, &now.stable);
-        let Some(bound) = asked.bound.as_ref().filter(same) else {
+        let Some(bound) = asked.bound.as_ref().filter(|bound| bound.is(&now)) else {
             return Err(Failed::new(say("close", "other", &[])));
         };
-        // Hyprland's own number says that it is the same window, whose title may change. Without one a
-        // changed title is the only sign that another window took the address.
-        if now.stable.is_empty() && now.title != bound.title {
+        if !bound.is_titled(&now) {
             return Err(Failed::new(say("close", "title_changed", &[])));
         }
         let app = [("app", &*bound.app)];
@@ -255,7 +265,8 @@ pub fn close(
             return Err(Failed::new(say("close", "not_taken", &app)).outside(""));
         }
         let limit = FACTS.limits.close();
-        if looker.shows(&bound.address, limit, |window| window.is_none()) {
+        let is_gone = |windows: &[Window]| at_address(windows, &bound.address).is_none();
+        if looker.once(limit, is_gone).is_some() {
             return Ok(Changed::done(say("close", "closed", &app)));
         }
         let seconds = limit.as_secs().to_string();
@@ -477,19 +488,44 @@ impl Looker<'_> {
             let with = [("place", &*capital(&place)), ("app", &*game.app())];
             return Err(spared("window", "joins", &with));
         }
-        if action == Action::Focus && window.workspace.starts_with("special:") {
-            let monitors = self.desktop.monitors()?;
-            let mut below = windows.iter().filter(|window| {
-                monitors
-                    .iter()
-                    .any(|monitor| monitor.has(&window.workspace))
-            });
-            if let Some(game) = below.find(|window| window.is_game(self.programs)) {
-                let with = [("app", &*app), ("covered", &*game.app())];
-                return Err(spared("window", "covers", &with));
-            }
+        if let Some(game) = self.covered(window, windows, action, target)? {
+            let with = [("app", &*app), ("covered", &*game.app())];
+            return Err(spared("window", "covers", &with));
         }
         Ok(())
+    }
+
+    /// The game that the window would be laid over, as special workspaces are. Showing a window opens
+    /// its special workspace over a monitor. The others lay it over a game only where that workspace is on
+    /// screen already.
+    fn covered<'a>(
+        &self,
+        window: &Window,
+        windows: &'a [Window],
+        action: Action,
+        target: Option<&str>,
+    ) -> Result<Option<&'a Window>, Failed> {
+        let laid = target.unwrap_or(&window.workspace);
+        let covers = match action {
+            Action::Focus => true,
+            Action::Move | Action::FullscreenOn | Action::FloatOn => {
+                !action.is_done(window, target)
+            }
+            Action::FullscreenOff | Action::FloatOff => false,
+        };
+        if !covers || !laid.starts_with("special:") {
+            return Ok(None);
+        }
+        let monitors = self.desktop.monitors()?;
+        let is_below = |workspace: &str| {
+            let mut over = monitors
+                .iter()
+                .filter(|monitor| action == Action::Focus || monitor.is_covered_by(laid));
+            over.any(|monitor| monitor.has(workspace))
+        };
+        Ok(windows
+            .iter()
+            .find(|window| is_below(&window.workspace) && window.is_game(self.programs)))
     }
 
     fn change(
@@ -513,7 +549,7 @@ impl Looker<'_> {
         if !self.desktop.run(&action.lua(&window.address, target)) {
             return Err(Failed::new(say("window", "not_taken", &with)).outside(""));
         }
-        if self.shows_done(window, action, target) {
+        if let Some((Some(_), _)) = self.seen(window, action, target) {
             return Ok(Changed::done(of("done")));
         }
         let with = [("what", &*of("asked"))];
@@ -521,7 +557,10 @@ impl Looker<'_> {
     }
 
     /// Moves a fullscreen window: out of fullscreen, to its place, and fullscreen again there. Each step
-    /// is seen before the next, and one that is not ends it. None is begun after `carrying`.
+    /// is seen before the next, and one that is not ends it. So does a window that closed, whose address
+    /// another may have by then, and a game that became fullscreen meanwhile where the window is or goes.
+    /// A request that ended does not: a window left half-way is worse (ADR 0080). None is begun after
+    /// `carrying`.
     fn carry(
         &self,
         window: &Window,
@@ -529,14 +568,32 @@ impl Looker<'_> {
         with: &[(&str, &str)],
         carrying: Until,
     ) -> Changed {
-        for (action, stays) in [
-            (Action::FullscreenOff, "stays"),
-            (Action::Move, "stays_small"),
-            (Action::FullscreenOn, "stays_small_there"),
+        let mut before: Option<(Window, Vec<Window>)> = None;
+        for (action, stays, stopped) in [
+            (Action::FullscreenOff, "stays", ""),
+            (Action::Move, "stays_small", "stopped_small"),
+            (
+                Action::FullscreenOn,
+                "stays_small_there",
+                "stopped_small_there",
+            ),
         ] {
+            let target = target.filter(|_| action == Action::Move);
+            // `change` looked at all this before the first step.
+            if let Some((now, windows)) = &before {
+                if action.is_done(now, target) {
+                    continue;
+                }
+                let may = self.may_change(now, windows, action, target, "became_fullscreen");
+                if let Err(failed) = may {
+                    let with = [with, &[("why", &*failed.text)]].concat();
+                    return Changed::unsure(say("window", stopped, &with), true);
+                }
+            }
             let is_told =
                 !carrying.is_over() && self.desktop.run(&action.lua(&window.address, target));
-            if !is_told || !self.shows_done(window, action, target) {
+            let seen = is_told.then(|| self.seen(window, action, target)).flatten();
+            let Some((now, windows)) = seen else {
                 // Hyprland may still do what it was told.
                 let is_first = action == Action::FullscreenOff;
                 let stays = if is_first && is_told {
@@ -545,37 +602,53 @@ impl Looker<'_> {
                     stays
                 };
                 return Changed::unsure(say("window", stays, with), is_told || !is_first);
-            }
+            };
+            let Some(now) = now else {
+                return Changed::unsure(say("window", "closed_moving", with), true);
+            };
+            before = Some((now, windows));
         }
         Changed::done(say("window", "carried", with))
     }
 
-    fn shows_done(&self, window: &Window, action: Action, target: Option<&str>) -> bool {
-        self.shows(&window.address, FACTS.limits.verify(), |now| {
-            now.is_some_and(|now| action.is_done(now, target))
-        })
+    /// The window once it shows what was done, with every window then. Nothing in its place when another
+    /// has its address by now: it closed.
+    fn seen(
+        &self,
+        window: &Window,
+        action: Action,
+        target: Option<&str>,
+    ) -> Option<(Option<Window>, Vec<Window>)> {
+        let is_it = |now: &&Window| now.identity() == window.identity();
+        let is_over = |windows: &[Window]| {
+            at_address(windows, &window.address)
+                .is_some_and(|now| !is_it(&now) || action.is_done(now, target))
+        };
+        let windows = self.once(FACTS.limits.verify(), is_over)?;
+        let now = at_address(&windows, &window.address).filter(is_it);
+        Some((now.cloned(), windows))
     }
 
-    /// Reads the window until it is as it should be. A list that Hyprland does not give says nothing.
-    fn shows(
-        &self,
-        address: &str,
-        wait: Duration,
-        is_so: impl Fn(Option<&Window>) -> bool,
-    ) -> bool {
+    /// Reads the windows until they are as they should be, and gives them, or nothing when that took too
+    /// long. A list that Hyprland does not give says nothing.
+    fn once(&self, wait: Duration, is_so: impl Fn(&[Window]) -> bool) -> Option<Vec<Window>> {
         let until = Instant::now() + wait;
         loop {
             if let Ok(windows) = self.desktop.windows()
-                && is_so(windows.iter().find(|window| window.address == address))
+                && is_so(&windows)
             {
-                return true;
+                return Some(windows);
             }
             if Instant::now() >= until {
-                return false;
+                return None;
             }
             thread::sleep(FACTS.limits.look());
         }
     }
+}
+
+fn at_address<'a>(windows: &'a [Window], address: &str) -> Option<&'a Window> {
+    windows.iter().find(|window| window.address == address)
 }
 
 /// With a capital first letter.

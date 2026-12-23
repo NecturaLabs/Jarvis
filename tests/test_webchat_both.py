@@ -367,6 +367,29 @@ def test_what_the_user_shut_stays_shut(web: Program) -> None:
         assert text.count("Permission denied") == 4
 
 
+def test_a_shut_name_holds_however_its_accents_are_stored(web: Program) -> None:
+    settings = web.profile() / "config" / "jarvis"
+    settings.mkdir(parents=True, exist_ok=True)
+    one, two = "caf\u00e9", "cafe\u0301"  # one sign, and a letter with its accent apart
+    deny = f'["{one}*", "/workspace/r\u00e9sum\u00e9", "n\u0303u*"]'
+    (settings / "config.toml").write_text(f"[files]\ndeny = {deny}\n", encoding="utf-8")
+    files = web.files()
+    names = (f"{two}.txt", "re\u0301sume\u0301/a.txt", "\u00f1u.txt")
+    for name in names:
+        (files / name).parent.mkdir(exist_ok=True)
+        (files / name).write_text("The tide code is 4711.\n")
+    reads = [web.called("read_file", f"r{n}", path=name) for n, name in enumerate(names)]
+    web.ask(model := ListModel([*reads, said("None can be read.")]), "Read all files.")
+    results = _results(model)
+    assert len(results) == len(names)
+    assert "4711" not in "".join(results)
+    if web.name == "rust":
+        web.ask(
+            model := ListModel([web.called("run_command", command="cat *"), said("No.")]), "Go."
+        )
+        assert "4711" not in _results(model)[0]
+
+
 def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:
     model = ListModel(
         [

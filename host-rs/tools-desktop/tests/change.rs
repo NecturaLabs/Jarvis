@@ -170,11 +170,7 @@ fn changes_as_said(folders: &[PathBuf], case: &Case) -> Result<(), String> {
     if case.done.is_null() {
         return Ok(());
     }
-    args["bound"] = if case.close {
-        bound
-    } else {
-        bound["address"].clone()
-    };
+    args["bound"] = bound;
     let (done, ran) = ask(act, args, &setting, &case.then, case.told.clone(), false);
     let done = plain(done, &case.done);
     if done != case.done {
@@ -258,11 +254,15 @@ fn setting() -> Value {
 }
 
 fn moving(place: &str) -> Value {
-    json!({"named": {"program": "editor"}, "action": "move", "workspace": place, "bound": "0xa1"})
+    json!({"named": {"program": "editor"}, "action": "move", "workspace": place, "bound": bound()})
 }
 
 fn closing() -> Value {
-    json!({"named": {"program": "editor"}, "bound": {"address": "0xa1", "stable": "1a", "app": "org.omarchy.editor", "title": "Notes"}})
+    json!({"named": {"program": "editor"}, "bound": bound()})
+}
+
+fn bound() -> Value {
+    json!({"address": "0xa1", "stable": "1a", "app": "org.omarchy.editor", "title": "Notes"})
 }
 
 /// It is put into what Hyprland runs, so nothing else than a place is, whatever Python let through.
@@ -405,7 +405,7 @@ fn a_game_is_moved_only_on_the_users_own_words() {
         game(json!({"workspace": there})),
         game(json!({"workspace": there, "fullscreen": 2})),
     ];
-    let args = json!({"named": {"program": "editor.exe"}, "action": "move", "workspace": "3", "bound": "0xa1"});
+    let args = json!({"named": {"program": "editor.exe"}, "action": "move", "workspace": "3", "bound": bound()});
     for (name, value, may) in [
         ("overlap", json!(false), true),
         ("overlap", json!(true), false),
@@ -449,21 +449,29 @@ fn a_window_beside_a_game_is_neither_changed_nor_closed() {
 fn nothing_is_done_to_another_window_than_the_one_that_was_asked_about() {
     let open = listed(&[window(&json!({}))]);
     let without_number = listed(&[window(&json!({"stableId": "", "title": "Other"}))]);
-    let bound = |name: &str, value: &str| {
-        let mut args = closing();
+    let bound = |mut args: Value, name: &str, value: &str| {
         args["bound"][name] = json!(value);
         args
     };
-    let mut moves = moving("3");
-    moves["bound"] = json!("0xa2");
+    let moves = || moving("3");
     let mut unbound = moving("3");
     unbound.as_object_mut().unwrap().remove("bound");
     for (name, args, open) in [
-        ("pc_window", moves, &open),
+        ("pc_window", bound(moves(), "address", "0xa2"), &open),
+        ("pc_window", bound(moves(), "stable", "1b"), &open),
+        ("pc_window", bound(moves(), "stable", ""), &without_number),
         ("pc_window", unbound, &open),
-        ("pc_window_close", bound("address", "0xa2"), &open),
-        ("pc_window_close", bound("stable", "1b"), &open),
-        ("pc_window_close", bound("stable", ""), &without_number),
+        (
+            "pc_window_close",
+            bound(closing(), "address", "0xa2"),
+            &open,
+        ),
+        ("pc_window_close", bound(closing(), "stable", "1b"), &open),
+        (
+            "pc_window_close",
+            bound(closing(), "stable", ""),
+            &without_number,
+        ),
         (
             "pc_window_close",
             json!({"named": {"program": "editor"}}),

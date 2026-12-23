@@ -122,8 +122,7 @@ def private_rules(text: str) -> list[Rule]:
     return rules
 
 
-def machine_rules() -> list[Rule]:
-    """The rules about this machine and its Git identity, read now."""
+def _machine_rules() -> list[Rule]:
     rules: list[Rule] = []
     host = socket.gethostname().split(".")[0]
     if len(host) >= SHORTEST_TERM and host.casefold() not in {"localhost", "runner"}:
@@ -240,7 +239,7 @@ def pushed(refs: str, rules: Sequence[Rule]) -> Iterator[Finding]:
 def main(argv: Sequence[str]) -> int:
     """Run the check `argv` names; the exit status the module docstring gives."""
     path = terms_file()
-    rules = machine_rules()
+    rules = _machine_rules()
     if path.is_file():
         rules += private_rules(path.read_text(encoding="utf-8"))
     else:

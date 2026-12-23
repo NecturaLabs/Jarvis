@@ -16,7 +16,7 @@ from scripted_program import VERSION, scripts
 
 from jarvis import logfiles, logline
 from jarvis.config import Config, ToolsConfig, WeatherConfig
-from jarvis.operations import OperationError
+from jarvis.operations import OperationError, OperationRefusedError, request_scope
 from jarvis.web.page import READ_LIMIT_S, REFUSED_EARLIER, PageError, PageReader
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.cli import doctor
@@ -29,7 +29,7 @@ from jarvis_host.web.arctic import (
     RedditUnavailableError,
 )
 from jarvis_host.web.openmeteo import OpenMeteo
-from jarvis_host.web.ops import Clients
+from jarvis_host.web.ops import Clients, WebOps
 from jarvis_host.web.rustclients import (
     RustArchive,
     RustPages,
@@ -91,8 +91,9 @@ def _ask(
     *,
     within: float = 5.0,
     setting: dict[str, Any] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> dict[str, Any] | None:
-    return link.call(name, {"a": 1}, session="s", within=within, setting=setting)
+    return link.call(name, {"a": 1}, session="s", within=within, setting=setting, stopped=stopped)
 
 
 # --- the program ----------------------------------------------------------------------------------
@@ -114,6 +115,19 @@ def test_a_call_is_answered_and_the_program_starts_once(program: Make) -> None:
     assert Path(hello["certificates"]).is_file()
     assert second["args"] == {"a": 1}
     assert (second["session"], second["setting"]) == ("s", {"b": 2})
+
+
+def test_a_call_says_that_its_request_has_ended_already(program: Make) -> None:
+    # A `stop` that follows the call can come after a fast program has closed the window.
+    script = program(
+        "while True:\n    call = hear()\n    if 'name' in call: answer(call, ok=True)\n"
+    )
+
+    for stopped in (None, lambda: False, lambda: True):
+        assert _ask(script.link, stopped=stopped) == {"ok": True}
+
+    calls = [said for said in script.told if said["type"] == "tool_call"]
+    assert [call["stopped"] for call in calls] == [False, False, True]
 
 
 def test_the_program_gets_nothing_of_this_process_but_the_way_to_systemd(
@@ -293,8 +307,11 @@ def test_a_line_longer_than_the_program_reads_is_not_sent(program: Make) -> None
     assert script.starts == 1
 
 
-def test_an_unreadable_answer_ends_the_program(program: Make) -> None:
-    script = program("hear()\nlink.sendall(b'what\\n')\nhear()\n")
+@pytest.mark.parametrize(
+    "said", ["what", '{"type": "tool_result", "id": "1"}', '{"id": "1"}', "[]"]
+)
+def test_an_unreadable_answer_ends_the_program(program: Make, said: str) -> None:
+    script = program(f"hear()\nlink.sendall({said.encode()!r} + b'\\n')\nhear()\n")
 
     assert _ask(script.link) == {}
 
@@ -589,6 +606,22 @@ def test_cookies_go_with_the_conversation(program: Make) -> None:
 
     assert not client.cookies
     assert script.told[-1] == {"type": "forget", "session": script.told[1]["session"]}
+
+
+@pytest.mark.parametrize("name", ["time_now", "weather"])
+def test_the_program_is_not_told_a_place_that_may_not_leave(program: Make, name: str) -> None:
+    script = program("answer(hear(), ok=True, text='Sunny.', spoken=None, note=None)\n")
+    nothing: Any = None
+    tools = RustTools(script.link)
+    ops = WebOps(Config(), Clients(nothing, nothing, nothing, nothing, tools=tools))
+    run = next(op.run for op in ops.operations() if op.name == name)
+
+    with request_scope(foreign=True), pytest.raises(OperationRefusedError, match="e-mail address"):
+        run({"place": "someone@mail.example"})
+    assert script.told == []
+
+    with request_scope(foreign=True):
+        assert run({"place": "Little Harrow"}).text == "Sunny."
 
 
 def test_what_is_told_of_the_owners_settings_is_what_the_tool_needs(program: Make) -> None:
