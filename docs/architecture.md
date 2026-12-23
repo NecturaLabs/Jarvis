@@ -51,7 +51,7 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, PC audio, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
 | `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, app capture, wake words, VAD, denoising, speech-to-text | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
-| `echo.py` | Whether a microphone request is PC audio the speakers played; last 10 s in RAM (#86). | Write or transcribe audio. |
+| `echo.py` | Whether a microphone request is PC audio the speakers played; last 10 s in RAM. | Write or transcribe audio. |
 | `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop; clip PC audio. |
 | `espeak.py` | espeak-ng: phonemes for Kokoro, how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | Synthesis, voice EQ, sayable words. | Play audio; download. |
@@ -93,13 +93,13 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
-| `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated, locked across processes. | Fail or stall the caller on a write. |
+| `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
-| `pluginsync.py`, `pluginchange.py` | `services/src/plugins/` in Python, for `update`: clone, hold, review. | Run downloaded code; fetch with no plugin enabled. |
+| `pluginsync.py`, `pluginchange.py` | `services/src/plugins/` in Python, for `update`: hold, review. | Run downloaded code; fetch with no plugin enabled. |
 | `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `toolgroups.py`, `router.py` | What each operation is, its group; groups opened on request (ADR 0022). | Match the owner's words; run a tool. |
 | `osskills.py`, `rustguides.py` | Omarchy's guides: listed, read safely. | Follow a link; run a guide's commands. |
@@ -124,15 +124,16 @@ See [Web tools](reference/web-tools.md).
 |---|---|---|
 | `web/zones.py`, `web/zonetimes.py` | Clocks, and web times on yours. | Send anything off the PC. |
 | `web/regions.py` | States and provinces, their main city and zone. | Send anything off the PC. |
-| `web/ops.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
-| `web/guard.py` | `public_client`: only public addresses on ports 80 and 443. | Follow redirects itself; use an environment proxy. |
+| `web/ops.py`, `web/online.py`, `web/found.py`, `web/forecast.py`, `web/seeing.py` | `WebOps`: time, weather, web, Reddit, pics | Open unlisted addresses; obey outside data |
+| `web/guard.py` | `public_client`: public addresses, ports 80 and 443. | Follow redirects itself; use an environment proxy. |
 | `web/page.py`, `web/structured.py` | `PageReader`: checked hops, capped and timed. | Read past cap or deadline. |
+| `reader/`: `apart.py`, `browsing.py`, `lookups.py`, `pages.py`, `sites.py` | Pages, apart (0087). | |
 | `web/proxy.py` | `EgressProxy`: the browser's only way out, public hosts only. | Reach this PC or the home network. |
-| `web/browser.py` | `Browser`: one headless agent-browser session. | Run page scripts or download. |
+| `web/browser.py` | `Browser`: one agent-browser session. | Run page scripts or download. |
 | `web/browserops.py` | The `browser_*` tools: open, act, screenshot, preview. | Open an address `web_read` would not. |
-| `web/preview.py`, `web/inspection.py` | `FolderServer`: one project folder served on loopback. | Serve outside the folder. |
+| `web/preview.py`, `web/inspection.py` | `FolderServer`: a project folder on loopback. | Serve outside the folder. |
 | `web/searxng.py`, `web/outgoing.py`, `web/passages.py` | SearXNG; what goes out; best parts of a page. | Reach beyond `research.searxng_url`. |
-| `web/openmeteo.py` | Open-Meteo lookups, numbers and fixed fields only. | Return free text. |
+| `web/openmeteo.py` | Open-Meteo: numbers and fixed fields. | Return free text. |
 | `web/reddit.py`, `web/arctic.py` | Thread URLs, archived posts and top comments. | Request invalid post IDs. |
 | `media/`: `download.py`, `watch.py`, `rustmedia.py` | Videos: yt-dlp proxied, FFmpeg offline | Reach what it may not |
 
@@ -230,7 +231,7 @@ See [PC operations](reference/pc-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_research.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
+| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_speech.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `taskcheck.py`, `webconfig.py`, `edits.py`, `proof.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `outside_host.py`, `seccomp.py`, `usrview.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `engine_sandbox.py`, `engine_network.py`, `engine_model.py`, `engine_turn.py`, `engine_chat.py`, `engine_scope.py`, `engine_tools.py`, `engine_receipts.py`, `engine_shut.py`, `toolhost.py`, `webfilter.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
@@ -240,7 +241,7 @@ See [PC operations](reference/pc-tools.md).
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
 | `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
-| `statefile.py` | `StateFile`: JSON state files with a version; bad ones set aside. | |
+| `statefile.py` | `StateFile`: versioned JSON; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |
 | `contract.py` | Reads `contracts/` once (0068). | Hold a value of its own. |
 | `jsonutil.py` | `obj` and `objs`: typed JSON from outside. | |

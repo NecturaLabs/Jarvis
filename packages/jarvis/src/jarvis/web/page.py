@@ -74,6 +74,7 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # What a read says when it is refused because its site answered 403 earlier; Jarvis's own words,
 # never the site's name (that is outside text).
 REFUSED_EARLIER: str = _SAID["refused_earlier"]
+NO_TEXT = "the page has no readable text"
 
 
 class PageError(Exception):
@@ -653,6 +654,25 @@ def _extract(html: str, url: str) -> tuple[str, str, str, tuple[tuple[str, str],
     return " ".join(title.split())[:MAX_TITLE], text or "", own, images
 
 
+def page_of(body: Body) -> Page:
+    """Return what a page says, from the bytes its site answered with.
+
+    Raises:
+        NoTextError: the page has no readable text.
+    """
+    text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
+    if body.kind == "text/plain" or body.kind in _JSON_TYPES:
+        return Page(body.url, "", " ".join(text.split()))
+    if body.kind in _MARKDOWN_TYPES:
+        title, main = _markdown(text)
+        image, images = "", ()
+    else:
+        title, main, image, images = _extract(text, body.url)
+    if not main.strip():
+        raise NoTextError(NO_TEXT)
+    return Page(body.url, title, main, image, images)
+
+
 class PageReader:
     """Fetches pages through a client that reaches only public addresses."""
 
@@ -673,6 +693,7 @@ class PageReader:
         self._max_picture_bytes = max_picture_bytes
         self._clock = clock
         self._lock = threading.Lock()
+        self.turn: Callable[[Body], Page] = page_of  # `jarvis_host.reader` does it in a process
 
     def read(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> Page:
         """Return the page at `url`, following at most `MAX_REDIRECTS` redirects.
@@ -680,26 +701,10 @@ class PageReader:
         A redirect to an address `refuse` is true for is not followed: nothing is sent to it, and
         the error is a 403 from that address (`REFUSED_EARLIER`).
 
-        A `PageError` says the address or a redirect is refused, the page failed, or is not text.
-
-        Raises:
-            NoTextError: the page has no readable text (a `PageError`).
+        A `PageError` says the address or a redirect is refused, the page failed, or is not text,
+        and a `NoTextError` that it has no readable text.
         """
-        body = self.fetch(url, picture=False, limit=self._max_bytes, refuse=refuse)
-        text = _decoded(body.data, _charset(body.data, body.kind, body.encoding))
-        if body.kind == "text/plain" or body.kind in _JSON_TYPES:
-            return Page(body.url, "", " ".join(text.split()))
-        if body.kind in _MARKDOWN_TYPES:
-            title, main = _markdown(text)
-            if not main:
-                msg = "the page has no readable text"
-                raise NoTextError(msg)
-            return Page(body.url, title, main)
-        title, main, image, images = _extract(text, body.url)
-        if not main.strip():
-            msg = "the page has no readable text"
-            raise NoTextError(msg)
-        return Page(body.url, title, main, image, images)
+        return self.turn(self.fetch(url, picture=False, limit=self._max_bytes, refuse=refuse))
 
     def picture(self, url: str, *, refuse: Callable[[str], bool] | None = None) -> bytes:
         """Return the bytes of the picture at `url`, following redirects as `read` does.

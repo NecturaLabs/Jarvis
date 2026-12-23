@@ -311,6 +311,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl plugins` is written in Rust and starts without Python. It says and does the same, with these differences:
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
+- Jarvis Web reads the pages that the terminal client looks up in a small process of its own, `jarvis-reader`. Each page
+  is read in a sandbox without a network or your files, within limits of time and memory, so a page that hangs or crashes
+  its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
+  of a second longer. It needs `bwrap` (the `bubblewrap` package)
+  ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
 - What looks like a secret is left out of the settings files Jarvis reads about itself, whatever its key is called. A
   secret in quotes is left out to its last word, and so is all under a heading such as `[credentials]`, a value on the
   line after its key, and what is called `pass`, `cookie` or `password2`. A folder in the place of such a file is said
@@ -395,6 +400,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
+- `jarvisctl spotify-login` is answered by the Rust program too, with the same words, exit codes and permissions. The page in
+  the browser says that Jarvis is connected only once the login is saved, and a login that cannot be saved is told as such.
+  Only a browser that runs as the same user of the PC can bring the login back.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.

@@ -39,6 +39,7 @@ _IN_PYTHON = (
     "test_pdf_filter_uses",
     "test_a_pdf_copy_needs",
     "test_values_are_found",
+    "test_a_page_that_no_search_reads",
     "test_a_pdf_value_over_two_lines",
     "test_excel_rejects_formula_literals",  # it goes by how Python writes the XML
 )

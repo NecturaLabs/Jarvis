@@ -958,6 +958,7 @@ name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "form_urlencoded",
  "http",
  "http-body-util",
  "hyper",
@@ -971,6 +972,8 @@ dependencies = [
  "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-guides",
+ "jarvis-tools-spotify",
+ "jarvis-tools-web",
  "jiff",
  "regex",
  "rustix",
@@ -978,6 +981,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "subtle",
  "tempfile",
  "tokio",
  "zip",
@@ -1268,7 +1272,6 @@ dependencies = [
  "jarvis-tools-spotify",
  "jarvis-tools-web",
  "jiff",
- "rustls",
  "serde",
  "serde_json",
  "tokio",
@@ -1408,6 +1411,7 @@ dependencies = [
 name = "jarvis-tools-spotify"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bytes",
  "caseless",
  "getrandom 0.4.4",
@@ -1422,6 +1426,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "unicode-properties",
  "url",

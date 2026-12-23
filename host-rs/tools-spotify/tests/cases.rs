@@ -541,6 +541,57 @@ async fn what_a_renewal_writes_is_private() {
     );
 }
 
+/// A program that was killed while it saved a login leaves one beside it.
+#[tokio::test]
+async fn a_login_left_beside_the_file_goes_with_the_next_change() {
+    for renews in [true, false] {
+        let (net, folder) = (answering(&new_tokens()), Folder::new());
+        folder.write(&old_login());
+        let left = [".token.json.0123456789abcdef.tmp", ".token.json.k3_x9a.tmp"];
+        let others = [
+            ".token.json.tmp.txt",
+            ".other.json.1.tmp",
+            "token.json.1.tmp",
+        ];
+        for name in left.iter().chain(&others) {
+            fs::write(folder.0.join(name), "a login").unwrap();
+        }
+
+        if renews {
+            let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
+            tokens.access(false).await.unwrap();
+        } else {
+            forget(&folder.login().file).await.unwrap();
+        }
+
+        assert!(!left.iter().any(|name| folder.0.join(name).exists()));
+        assert!(others.iter().all(|name| folder.0.join(name).exists()));
+        assert_eq!(folder.login().file.exists(), renews);
+    }
+}
+
+#[tokio::test]
+async fn a_new_login_that_the_disk_does_not_take_is_told_and_the_older_one_stays() {
+    let (net, folder) = (answering(&new_tokens()), Folder::new());
+    folder.write(&old_login());
+    let tokens = tokens(&net, &folder, Arc::new(Start), &Refreshing::default());
+    // The folder takes no new file. The lock is there already.
+    fs::write(folder.0.join("token.json.lock"), "").unwrap();
+    let rights = |mode| fs::set_permissions(&folder.0, fs::Permissions::from_mode(mode)).unwrap();
+    rights(0o500);
+
+    let done = tokens.exchange(CODE, Until::after(MINUTE), Box::pin(async { true }));
+    let done = done.await;
+
+    rights(0o700);
+    let words = done.unwrap_err().words;
+    assert!(
+        words.contains("could not be saved (Permission denied"),
+        "{words}"
+    );
+    assert_eq!(folder.read(), old_login());
+}
+
 /// A file others can read may have been written by them, and a link leads anywhere.
 #[tokio::test]
 async fn a_login_that_is_not_private_is_not_used() {
