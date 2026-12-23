@@ -393,6 +393,7 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
 
     Every `{name}` in a shipped skill is a key here (a test keeps them so).
     """
+    said = _SAID["values"]
     base = home or Path.home()
     files_ = files_in_use(config.files)
     shut = paths.protected_dirs()
@@ -408,8 +409,8 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
         ]
         names = [f"`{'~/' if root == '~' else root}`" for root in outer]
         if not names:
-            return "nowhere"
-        return ", ".join(names[:-1]) + (" and " if len(names) > 1 else "") + names[-1]
+            return said["nowhere"]
+        return ", ".join(names[:-1]) + (said["and"] if len(names) > 1 else "") + names[-1]
 
     in_use = workspace_in_use(files_, base)
     read = [*files_.read_roots, *([files_.workspace] if in_use else [])]
@@ -425,17 +426,12 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
         if not any((base / entry).is_relative_to(folder) for folder in shut)
     ]
     workspace_rule = (
-        f"A bare name (no `~/`) is in your workspace, `{files_.workspace}`, which you can "
-        "always write: a write to `Documents/notes.md` lands there, not in `~/Documents`."
-        if in_use
-        else "Never write a bare name: it has no place to go."
+        said["workspace"].format(folder=files_.workspace) if in_use else said["no_workspace"]
     )
     path_rule = (
-        f"Every path lives in `{files_.workspace}`: pass `{files_.workspace}` for the root, "
-        "or a bare name like `notes.md` or `app/index.html` inside it. Never start paths "
-        "with `~/`."
+        said["only_workspace"].format(folder=files_.workspace)
         if workspace_only
-        else f"Start every path with `~/`: `~/Documents/notes.md`. {workspace_rule}"
+        else said["paths"].format(workspace=workspace_rule)
     )
     return {
         "read_folders": shown(read),
@@ -443,21 +439,12 @@ def values_for(config: Config, *, part_chars: int, home: Path | None = None) -> 
         "workspace_rule": workspace_rule,
         "path_rule": path_rule,
         "settings_rule": (
-            "Hidden folders are shut except the desktop settings you may read, never write: "
-            + ", ".join(opened)
-            + "."
-            if opened
-            else "Hidden files and folders are shut."
+            said["hidden"].format(opened=", ".join(opened)) if opened else said["no_hidden"]
         ),
         "part_chars": str(part_chars),
         "hot_c": str(stats.HOT_C),
         "full_percent": str(round(stats.NEARLY_FULL * 100)),
-        "model_vram": (
-            "4. The local model that runs you lives in the graphics card's memory, so VRAM is "
-            "never near empty; say so when the owner asks why it is high."
-            if config.strata.mode == "local"
-            else ""
-        ),
+        "model_vram": said["model"] if config.strata.mode == "local" else "",
     }
 
 

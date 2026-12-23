@@ -1,5 +1,6 @@
 //! Calls of the groups of tools, done by a toolbox that reaches no network.
 
+mod desk;
 mod home;
 
 use std::{
@@ -197,6 +198,7 @@ impl Tools {
         let (front, mode) = (Front::Acp, Mode::Normal);
         let setup = Setup::of(front, mode, false, &settings, &home.home.place, "1");
         home.tools = setup.unwrap().tools;
+        home.desk.channel = front.channel();
         home
     }
 

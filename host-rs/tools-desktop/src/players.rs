@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    control::{Trouble, run},
+    control::{Trouble, ask, run},
     facts::say,
     failed::{Failed, Kind},
     going::Going,
@@ -141,7 +141,7 @@ impl Players<'_> {
         told.map(drop).map_err(|trouble| match trouble {
             // A skip may have been done, and is never sent twice.
             Trouble::Late if matches!(action, Action::Next | Action::Previous) => {
-                trouble.failed(&who(), true)
+                trouble.failed("media", true)
             }
             Trouble::Late => Failed::new(say("media", "silent", &with)).outside(""),
             _ => Failed::new(say("media", "not_taken", &with)).outside(""),
@@ -173,29 +173,31 @@ impl Players<'_> {
 
     /// Every player that is open, with what it says that it does. One that does not answer is left out.
     fn open(&self) -> Result<Vec<(String, String)>, Failed> {
-        let listed = match run("playerctl", &["-l"], self.environment) {
+        let ask = |args: &[&str]| ask("playerctl", args, self.environment, self.going);
+        let listed = match ask(&["-l"]) {
             Err(Trouble::NoPlayers) => return Ok(Vec::new()),
             Err(Trouble::Late) => return Err(Failed::new(say("media", "unlisted", &[]))),
-            listed => listed.map_err(|trouble| trouble.failed(&who(), false))?,
+            listed => listed.map_err(|trouble| trouble.failed("media", false))?,
         };
         let names = listed.lines().map(strip).filter(|name| !name.is_empty());
         let asked = names.filter_map(|name| {
-            let status = run("playerctl", &["-p", name, "status"], self.environment).ok()?;
+            let status = match ask(&["-p", name, "status"]) {
+                Err(trouble @ Trouble::Stopped) => {
+                    return Some(Err(trouble.failed("media", false)));
+                }
+                status => status.ok()?,
+            };
             let status = strip(&status);
             let known = ["Playing", "Paused", "Stopped"].contains(&status);
             let status = if known { status } else { UNKNOWN };
-            Some((name.to_owned(), status.to_owned()))
+            Some(Ok((name.to_owned(), status.to_owned())))
         });
-        Ok(asked.collect())
+        asked.collect()
     }
 }
 
 /// What a player does that says something else than it may.
 const UNKNOWN: &str = "Unknown";
-
-fn who() -> String {
-    say("control", "players", &[])
-}
 
 impl Action {
     fn name(self) -> &'static str {
@@ -235,7 +237,7 @@ fn in_part(action: Action, before: &[String], why: &str, left: &[String]) -> Sai
 }
 
 /// How the players are said together, each name once.
-fn names(players: &[String]) -> String {
+pub fn names(players: &[String]) -> String {
     let mut names: Vec<_> = players.iter().map(|name| plain(name)).collect();
     let mut had = std::collections::BTreeSet::new();
     names.retain(|name| had.insert(name.clone()));

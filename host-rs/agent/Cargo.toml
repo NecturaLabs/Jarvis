@@ -19,6 +19,7 @@ jarvis-engine-process = { path = "../../cli-rs/process" }
 jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
 jarvis-logs = { path = "../logs" }
+jarvis-memory = { path = "../../cli-rs/memory" }
 jarvis-model = { path = "../model" }
 jarvis-operations = { path = "../operations" }
 jarvis-outgoing = { path = "../../cli-rs/outgoing" }
@@ -26,12 +27,14 @@ jarvis-pictures = { path = "../pictures" }
 jarvis-program = { path = "../program" }
 jarvis-reader = { path = "../reader" }
 jarvis-records = { path = "../records" }
+jarvis-schedule = { path = "../schedule" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
 jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
+jarvis-tools-about = { path = "../tools-about" }
 jarvis-tools-desktop = { path = "../tools-desktop" }
 jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-media = { path = "../tools-media" }

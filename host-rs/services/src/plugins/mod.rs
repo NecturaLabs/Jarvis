@@ -341,6 +341,13 @@ fn sweep(root: &Path) {
     }
 }
 
+/// Puts back what an update lost that was cut short, before the guides of enabled plugins are read.
+pub fn mend(place: &Place, values: &Map<String, Value>) {
+    if Downloads::is_used(values) {
+        recover_alone(place, &root(values));
+    }
+}
+
 /// Puts back what was lost, unless another program is at work on the plugins.
 fn recover_alone(place: &Place, root: &Path) {
     if let Ok(Some(_alone)) = alone(place) {

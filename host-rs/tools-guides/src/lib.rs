@@ -128,6 +128,13 @@ impl Library {
         })
     }
 
+    /// A guide as `read_skill` takes it, when the model `has` every tool that it needs.
+    pub fn guide(&self, name: &str, has: impl Fn(&str) -> bool) -> Option<Value> {
+        let guide = self.guides.iter().find(|guide| guide.name == name)?;
+        let is_usable = guide.requires.iter().all(|tool| has(tool));
+        is_usable.then(|| json!({"name": guide.name, "body": guide.body, "kind": guide.kind}))
+    }
+
     /// The list in the prompt, and the whole text of the guides that are always on there.
     pub fn prompt(&self, of: Listed<'_>) -> (String, String) {
         let slot = if of.coding { "coding" } else { of.channel };

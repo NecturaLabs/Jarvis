@@ -103,7 +103,19 @@
       "unknown": "There is no skill with that name.",
       "parts": "{name} has only {count} parts.",
       "part": "(Part {part} of {count}{more}.)",
-      "more": "; read on with part {next}"
+      "more": "; read on with part {next}",
+      "no_answer": "it could not be read just now. Go on without it"
+    },
+    "values": {
+      "nowhere": "nowhere",
+      "and": " and ",
+      "workspace": "A bare name (no `~/`) is in your workspace, `{folder}`, which you can always write: a write to `Documents/notes.md` lands there, not in `~/Documents`.",
+      "no_workspace": "Never write a bare name: it has no place to go.",
+      "only_workspace": "Every path lives in `{folder}`: pass `{folder}` for the root, or a bare name like `notes.md` or `app/index.html` inside it. Never start paths with `~/`.",
+      "paths": "Start every path with `~/`: `~/Documents/notes.md`. {workspace}",
+      "hidden": "Hidden folders are shut except the desktop settings you may read, never write: {opened}.",
+      "no_hidden": "Hidden files and folders are shut.",
+      "model": "4. The local model that runs you lives in the graphics card's memory, so VRAM is never near empty; say so when the owner asks why it is high."
     },
     "omarchy": {
       "headings": "Headings: ",

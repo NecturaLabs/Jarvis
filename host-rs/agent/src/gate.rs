@@ -257,7 +257,13 @@ impl Rules {
         digest: &str,
         audit: &Audit<'_>,
     ) -> Done {
-        let told = reported(failed, &group.summary(asked));
+        // It may have to be asked for, and only what may have been done is told with what it was.
+        let what = if failed.how == How::Uncertain {
+            group.summary(asked)
+        } else {
+            String::new()
+        };
+        let told = reported(failed, &what);
         let (field, words) = told.field;
         let line = json!({"op": asked.tool.name, "action": digest, field: words});
         audit.record(told.event, line);

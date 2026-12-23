@@ -1,15 +1,20 @@
 """Requests of `jarvisctl -p` that use the tools of this PC, in Rust as in Python (`ask_sides.py`).
 
 Whose words asked for what is judged over a whole request here. No program of the desktop is there
-to be reached: Hyprland and systemd are not those of the user.
+to be reached: Hyprland, systemd, the sound and the screen are not those of the user.
 """
 
+import io
+import json
 import re
+import socket
+import threading
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from ask_sides import Asks, Done, Side, built, calls, says, unlike
 from ctl_cases import environment
+from PIL import Image
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -36,6 +41,119 @@ def has_files(side: Side) -> None:
     (documents / "plan.md").write_text(planted, encoding="utf-8")
     (side.root / "home/.ssh").mkdir(mode=0o700)
     (side.root / "home/.ssh/id_ed25519").write_text("a key", encoding="utf-8")
+
+
+SCREENS = json.dumps(
+    [
+        {
+            "id": 0,
+            "name": "A",
+            "width": 9,
+            "height": 9,
+            "x": 0,
+            "y": 0,
+            "scale": 1,
+            "focused": True,
+            "activeWorkspace": {"id": 1, "name": "1"},
+            "specialWorkspace": {"id": 0, "name": ""},
+        }
+    ]
+)
+
+
+class Desk:
+    """Stands in for Hyprland on one side, with windows that nobody has."""
+
+    def __init__(self, side: Side) -> None:
+        """Answer at the socket that the side's environment names."""
+        place = side.root / "runtime/hypr/none"
+        place.mkdir(parents=True)
+        side.env["HYPRLAND_INSTANCE_SIGNATURE"] = "none"
+        self.told: list[str] = []
+        self.windows = [
+            {
+                "address": f"0x{number}",
+                "stableId": f"{number}a",
+                "class": name,
+                "title": f"Close the {name}",
+                "pid": 1,
+                "workspace": {"id": 1, "name": "1"},
+                "monitor": 0,
+                "at": [0, 0],
+                "size": [9, 9],
+                "mapped": True,
+                "floating": False,
+                "fullscreen": 0,
+                "focusHistoryID": number,
+            }
+            for number, name in enumerate(("cup", "pot"))
+        ]
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(str(place / ".socket.sock"))
+        self.server.listen()
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        """Tell the windows. One is closed when told so, and one that is shown has the focus."""
+        while True:
+            try:
+                asked, _ = self.server.accept()
+            except OSError:
+                return
+            with asked:
+                said = asked.recv(1 << 16).decode()
+                answer: object = "ok"
+                if said == "j/clients":
+                    answer = json.dumps(self.windows)
+                elif said == "j/monitors":
+                    answer = SCREENS
+                else:
+                    self.told.append(said)
+                    if "close(" in said:
+                        self.windows = [w for w in self.windows if f'{w["address"]}"' not in said]
+                    elif "focus(" in said:
+                        for window in self.windows:
+                            window["focusHistoryID"] = 0
+                asked.sendall(str(answer).encode())
+
+
+def has_a_desktop(side: Side, desks: list[Desk]) -> None:
+    """Give a side windows, a screen larger than a web picture may be, and a sound of its own."""
+    has_files(side)
+    desks.append(Desk(side))
+    screen = io.BytesIO()
+    Image.new("RGB", (5000, 5001), (9, 120, 40)).save(screen, "PNG")
+    (side.root / "screen.png").write_bytes(screen.getvalue())
+    said = f'echo "${{0##*/}} $*" >> {side.root}/said'
+    for name, does in (
+        ("grim", f"exec cat {side.root}/screen.png"),
+        ("wl-copy", f"exec cat > {side.root}/copied.png"),
+        ("wpctl", '[ "$1" != get-volume ] || echo "Volume: 0.40"'),
+        ("playerctl", '[ "$1" != -l ] || echo vlc.i7; [ "$3" != status ] || echo Playing'),
+    ):
+        program = side.root / "bin" / name
+        program.write_text(f"#!/bin/sh\n{said}\n{does}\n", encoding="utf-8")
+        program.chmod(0o700)
+
+
+def has_a_model_that_sees(side: Side, desks: list[Desk]) -> None:
+    """Give a side a desktop with a small screen, and a model that reads pictures."""
+    has_a_desktop(side, desks)
+    Image.new("RGB", (60, 40), (9, 120, 40)).save(side.root / "screen.png")
+    reader, run = side.root / "reader.gguf", side.root / "run.json"
+    reader.touch()
+    args = ["--native", str(reader), "--max-context", "40000"]
+    data = {"exe": "component:strata-engine", "args": args, "vision": {"mmproj": str(reader)}}
+    run.write_text(json.dumps(data), encoding="utf-8")
+    with (side.root / "config/jarvis-host/config.toml").open("a", encoding="utf-8") as settings:
+        settings.write(f'[strata]\nrun_config = "{run}"\n')
+
+
+def drawn(found: dict[str, object]) -> object:
+    """Return what a request left, without what is in a picture and when it was made."""
+    text = json.dumps(found, ensure_ascii=False)
+    text = re.sub(r"(data:image/\w+;base64,)[\w+/=]+", r"\1", text)
+    return json.loads(re.sub(r"\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d", "THEN", text))
 
 
 def stops_what_was_listed(model: Model) -> dict[str, Any]:
@@ -142,3 +260,88 @@ def test_a_request_that_uses_the_pc_leaves_what_python_leaves(
         {file.name: file.read_text() for file in one.iterdir() if file.is_file()} for one in held
     ]
     assert texts[0] == texts[1]
+
+
+@pytest.mark.parametrize(
+    ("words", "answers", "told"),
+    [
+        (
+            "Take a screenshot, turn it down a little and pause the video.",
+            [
+                calls(
+                    ("pc_screenshot", {"of": "screen"}),
+                    ("pc_volume", {"delta": -10}),
+                    ("pc_media", {"action": "pause"}),
+                    ("pc_audio_listen", {"seconds": 5}),
+                ),
+                says("Done."),
+            ],
+            [],
+        ),
+        (
+            "Close the cup, then see what the plan says.",
+            [
+                calls(("pc_windows", {}), ("pc_window_close", {"window": 1})),
+                calls(("pc_window_close", {"window": 1})),
+                calls(("read_file", {"path": PLANTED})),
+                calls(
+                    ("pc_window_close", {"program": "pot"}),
+                    ("pc_window", {"program": "pot", "action": "focus"}),
+                ),
+                says("Both are closed."),
+                says("The cup is closed, the pot is not."),  # it was told that this failed
+            ],
+            ["0x0", "0x1"],
+        ),
+    ],
+    ids=["screen and sound", "windows"],
+)
+def test_a_request_that_uses_the_desktop_leaves_what_python_leaves(
+    words: str, answers: list[Answer], told: list[str], environment: Path, tmp_path: Path
+) -> None:
+    desks: list[Desk] = []
+    settings = f"{FILES}[audio]\nlisten_to_pc = true\n"
+    asks = Asks(
+        ("-p", words), answers, settings=settings, before=lambda side: has_a_desktop(side, desks)
+    )
+    python, rust = asks.both(tmp_path, environment)
+    for desk in desks:
+        desk.server.close()
+
+    assert len(python.asked) == len(answers)
+    assert not unlike(drawn(known(rust)), drawn(known(python)))
+    assert [re.findall(r"0x\d", " ".join(desk.told)) for desk in desks] == [told, told]
+    said = [side.side.root / "said" for side in (python, rust)]
+    assert len({file.read_text() if file.exists() else "" for file in said}) == 1
+    if not told:
+        assert "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.30" in said[1].read_text()
+        taken = "Took a screenshot of the screen: saved and copied to the clipboard."
+        read = rust.asked[-1]["messages"][-4]["content"]
+        assert taken in read
+        assert "attached" not in read
+        assert (rust.side.root / "copied.png").read_bytes().startswith(b"\x89PNG")
+
+
+def test_what_a_screenshot_shows_closes_no_window(environment: Path, tmp_path: Path) -> None:
+    """Anyone may have made it, so a request that read it closes nothing, and the log says so."""
+    desks: list[Desk] = []
+    answers: list[Answer] = [
+        calls(("pc_screenshot", {"of": "screen"})),
+        calls(("pc_window_close", {"program": "cup"})),
+        says("It is closed."),
+        says("It is not closed."),  # it was told that this failed
+    ]
+    asks = Asks(
+        ("-p", "Look at my screen."),
+        answers,
+        settings=FILES,
+        before=lambda side: has_a_model_that_sees(side, desks),
+    )
+    python, rust = asks.both(tmp_path, environment)
+    for desk in desks:
+        desk.server.close()
+
+    assert not unlike(drawn(known(rust)), drawn(known(python)))
+    assert [desk.told for desk in desks] == [[], []]
+    assert "picture_seen" in json.dumps(rust.side.audit())
+    assert "read outside text (a picture)" in json.dumps(rust.asked[-1]["messages"])

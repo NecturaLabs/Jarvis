@@ -13,7 +13,7 @@ use jarvis_system::{file::open_folder, names::folded};
 use jarvis_tools_pc::boundary::Boundary;
 use regex::Regex;
 use rustix::fs::{Mode, OFlags, openat};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     hide,
@@ -30,7 +30,7 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Where the files lie, and which of them the user keeps shut.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Files {
     /// The folder of the settings in use.

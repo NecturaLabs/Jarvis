@@ -1,5 +1,5 @@
-//! Which processes a request was shown (`pc/processes.py`): only such a one is stopped or watched, and
-//! only once the model has read its line.
+//! Which processes and windows a request was shown under numbers (`pc/processes.py`, `pc/windows.py`): only
+//! such a one is stopped or changed, and only once the model has read its line.
 
 use std::{
     collections::HashMap,
@@ -32,24 +32,48 @@ pub struct Shown {
     pub title: String,
 }
 
-/// Those that one request was shown, for the groups of a conversation.
-#[derive(Default)]
-pub struct Listed(Mutex<Known>);
+/// What one request was shown under numbers, for the groups of a conversation.
+pub struct Listed<T = Shown>(Mutex<Known<T>>);
 
-#[derive(Default)]
-struct Known {
+struct Known<T> {
     /// Tells one request from another.
     request: Option<Arc<Once>>,
-    shown: HashMap<u64, Shown>,
+    shown: HashMap<u64, T>,
     /// The message whose call listed some last.
     message: u64,
     /// The lines of each call that the model has not got yet, by its arguments.
     lines: Vec<(Value, Vec<(u64, String)>)>,
 }
 
-impl Listed {
+/// Why a number stands for nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// The request was not shown it.
+    Unlisted,
+    /// The model wrote the call before it read the list.
+    Unread,
+}
+
+impl<T> Default for Known<T> {
+    fn default() -> Self {
+        Self {
+            request: None,
+            shown: HashMap::new(),
+            message: 0,
+            lines: Vec::new(),
+        }
+    }
+}
+
+impl<T> Default for Listed<T> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<T: Clone> Listed<T> {
     /// What is known, of this request alone.
-    fn of(&self, moment: &Moment) -> MutexGuard<'_, Known> {
+    fn of(&self, moment: &Moment) -> MutexGuard<'_, Known<T>> {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let is_same = known
             .request
@@ -64,23 +88,24 @@ impl Listed {
         known
     }
 
-    /// Keeps what a call found.
-    pub fn add(&self, asked: &Asked<'_>, found: &Value) {
+    /// Keeps what a call found: each with its number and its line in the list. With `is_all` the
+    /// numbers of a list before it mean nothing any more.
+    pub fn keep(
+        &self,
+        asked: &Asked<'_>,
+        found: impl Iterator<Item = (u64, T, String)>,
+        is_all: bool,
+    ) {
         let mut known = self.of(asked.moment);
         known.message = asked.moment.message;
+        if is_all {
+            known.shown.clear();
+            known.lines.iter_mut().for_each(|(_, lines)| lines.clear());
+        }
         let mut lines = Vec::new();
-        for one in found.as_array().into_iter().flatten() {
-            let text = |name: &str| one[name].as_str().unwrap_or_default();
-            let (Some(pid), Some(started)) = (one["pid"].as_u64(), one["started"].as_u64()) else {
-                continue;
-            };
-            let shown = Shown {
-                program: text("program").into(),
-                started,
-                title: text("title").into(),
-            };
-            known.shown.insert(pid, shown);
-            lines.push((pid, format!("\n{}", inert(text("row")))));
+        for (number, shown, line) in found {
+            known.shown.insert(number, shown);
+            lines.push((number, format!("\n{}", inert(&line))));
         }
         known.lines.push((json!(asked.args), lines));
     }
@@ -92,28 +117,53 @@ impl Listed {
         let Some(at) = known.lines.iter().position(|(of, _)| *of == args) else {
             return;
         };
-        for (pid, line) in known.lines.remove(at).1 {
+        for (number, line) in known.lines.remove(at).1 {
             if !read.contains(&line) {
-                known.shown.remove(&pid);
+                known.shown.remove(&number);
             }
         }
     }
 
-    /// The process with this number as this request was shown it. One that was not, or whose list the
-    /// model wrote this call beside, is a guess. `verb` is what is to be done with it.
-    pub fn get(&self, moment: &Moment, pid: u64, verb: &str) -> Result<Shown, Failed> {
+    /// What this request was shown under a number. One that it was not, or whose list the model wrote
+    /// this call beside, is a guess.
+    pub fn seen(&self, moment: &Moment, number: u64) -> Result<T, Unseen> {
         let known = self.of(moment);
-        let Some(shown) = known.shown.get(&pid) else {
-            let with = [("pid", &*pid.to_string()), ("verb", verb)];
-            return Err(Failed::new(How::Failed, say("unlisted", &with)));
-        };
+        let shown = known.shown.get(&number).ok_or(Unseen::Unlisted)?;
         let has_unread = known
             .lines
             .iter()
-            .any(|(_, lines)| lines.iter().any(|(of, _)| *of == pid));
+            .any(|(_, lines)| lines.iter().any(|(of, _)| *of == number));
         if has_unread || moment.message <= known.message {
-            return Err(Failed::new(How::Failed, say("unread", &[])));
+            return Err(Unseen::Unread);
         }
         Ok(shown.clone())
+    }
+}
+
+impl Listed {
+    /// Keeps the processes that a call found.
+    pub fn add(&self, asked: &Asked<'_>, found: &Value) {
+        let found = found.as_array().into_iter().flatten().filter_map(|one| {
+            let text = |name: &str| one[name].as_str().unwrap_or_default().to_owned();
+            let shown = Shown {
+                program: text("program"),
+                started: one["started"].as_u64()?,
+                title: text("title"),
+            };
+            Some((one["pid"].as_u64()?, shown, text("row")))
+        });
+        self.keep(asked, found, false);
+    }
+
+    /// The process with this number as this request was shown it. `verb` is what is to be done with it.
+    pub fn get(&self, moment: &Moment, pid: u64, verb: &str) -> Result<Shown, Failed> {
+        self.seen(moment, pid).map_err(|unseen| {
+            let with = [("pid", &*pid.to_string()), ("verb", verb)];
+            let what = match unseen {
+                Unseen::Unlisted => "unlisted",
+                Unseen::Unread => "unread",
+            };
+            Failed::new(How::Failed, say(what, &with))
+        })
     }
 }
