@@ -156,11 +156,11 @@ def _no_client() -> httpx.Client:
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - every test runs through it
 def _rust_web(
-    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    request: pytest.FixtureRequest,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[None]:
-    folder = tmp_path / "rust"
-    folder.mkdir()
-    swap = _Swap(folder)
+    swap = _Swap(tmp_path_factory.mktemp("rust"))  # a test may look at all of its own folder
     for name, made in (
         ("Searxng", swap.search),
         ("ArcticShift", swap.archive),

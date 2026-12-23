@@ -1382,6 +1382,7 @@ dependencies = [
 name = "jarvis-toolbox"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",

@@ -166,6 +166,17 @@ pub async fn time_now(
 
 /// The zone a time is in, for the model to set a time given in another zone against.
 fn zone_note(clock: &Clock<'_>, ahead: i32) -> String {
+    let utc = clock.at(0).time();
+    let utc = format!("{:02}:{:02}", utc.hour(), utc.minute());
+    say(
+        "time",
+        "note",
+        &[("offset", &utc_offset(ahead)), ("utc", &utc)],
+    )
+}
+
+/// How far a clock is ahead of UTC, in words: "UTC+2", "UTC-3:30", "UTC+0".
+pub fn utc_offset(ahead: i32) -> String {
     let minutes = (f64::from(ahead) / 60.0).round_ties_even();
     let sign = if minutes < 0.0 { '-' } else { '+' };
     let (hours, rest) = ((minutes.abs() / 60.0).floor(), minutes.abs() % 60.0);
@@ -173,9 +184,7 @@ fn zone_note(clock: &Clock<'_>, ahead: i32) -> String {
     if rest != 0.0 {
         offset.push_str(&format!(":{rest:02}"));
     }
-    let utc = clock.at(0).time();
-    let utc = format!("{:02}:{:02}", utc.hour(), utc.minute());
-    say("time", "note", &[("offset", &offset), ("utc", &utc)])
+    offset
 }
 
 /// The time or date in the region a plain name may also mean, when it is another one.
