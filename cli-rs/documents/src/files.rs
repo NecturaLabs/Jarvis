@@ -18,7 +18,8 @@ pub(super) fn relative(path: &str) -> Result<&Path> {
     require(
         valid(path, 1, 512)
             && path.trim() == path
-            && !path.contains(['\\', ':', '\r', '\t', '\n'])
+            && !path.contains(['\\', '\r', '\t', '\n'])
+            && !(cfg!(windows) && path.contains(':'))
             && !path.ends_with('/'),
     )?;
     let path = Path::new(path);

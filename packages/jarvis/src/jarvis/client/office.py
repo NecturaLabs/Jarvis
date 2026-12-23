@@ -32,6 +32,7 @@ _MAX_SPAN = 32768
 _FORM_COLUMNS = 2
 _MAX_ROWS = 1048576
 _TALLEST = 1000
+_MAX_MERGED = 100_000
 _EXACT = 1e15
 _PHRASE = 3
 _COMMON = r"\[Content_Types\]\.xml|_rels/\.rels|docProps/(?:core|app|custom)\.xml"
@@ -195,7 +196,7 @@ def _phrase(target: str) -> _Hidden:
     """Return the search for a phrase, only where people write."""
 
     def find(text: str, *, written: bool) -> list[sought.Span]:
-        return [m.span() for m in re.finditer(re.escape(target), text)] if written else []
+        return sought.phrase(text, target) if written else []
 
     return find
 
@@ -236,6 +237,8 @@ def _conceal(parts: Parts, ext: str, hidden: _Hidden, *, formulas: bool = False)
     """
     changed = False
     for path, root in parts.items():
+        if hidden(path, written=False):
+            raise ValueError("A part is called so.")
         fixed = path.endswith(".rels") or path == "[Content_Types].xml"
         shown = {_X + "v", _W + "t"} if re.fullmatch(_STORY, path) else {_X + "v"}
         for node in root.iter():
@@ -299,6 +302,22 @@ def _named(root: Any) -> dict[Any, str]:  # ruff: ignore[any-type] - lxml gives 
     return named
 
 
+def _unshown(root: Any, fields: Sought) -> None:  # ruff: ignore[any-type] - lxml gives its nodes no type
+    """Take out the date behind a date picker, written otherwise than the one it shows.
+
+    Raises:
+        ValueError: a digit or `@` is written as the number of its sign in a font.
+    """
+    if "date_of_birth" in fields.counts:
+        for node in root.iter(_W + "date"):
+            node.attrib.pop(_W + "fullDate", None)
+    for node in root.iter(_W + "sym"):
+        font, code = node.get(_W + "font", "").lower(), node.get(_W + "char", "")
+        # The fonts of pictures have others in these places.
+        if re.fullmatch(r"(?i)[0-9a-f]*(?:3[0-9]|40)", code) and not re.search(r"dings|bats", font):
+            raise ValueError("A sign that no search reads.")
+
+
 def _word_parts(parts: Parts, fields: Sought, *, labels: bool = False) -> int:
     """Take the fields out of what a reader sees.
 
@@ -316,6 +335,8 @@ def _word_parts(parts: Parts, fields: Sought, *, labels: bool = False) -> int:
         named = _named(root) if labels else {}
         for p in root.iter(_W + "p"):
             _mask(_pieces(p), fields, named.get(p, ""))
+        if fields.counts:
+            _unshown(root, fields)
         # Whoever made a change or a comment is told by name.
         for node in root.iter():
             if _W + "author" in node.attrib:
@@ -425,7 +446,8 @@ def _number(column: str) -> int:
 
 def _said(cell: etree._Element, nodes: list[Any]) -> str:
     text = "".join(n.text or "" for n in nodes)
-    if cell.get("t", "n") == "n" and "E" in text.upper():  # a long number may have an exponent
+    # A long number may be written with an exponent or a point.
+    if cell.get("t", "n") == "n" and {*text.upper()} & {"E", "."}:
         value = float(text)
         if value.is_integer() and abs(value) < _EXACT:
             return str(int(value))
@@ -433,7 +455,11 @@ def _said(cell: etree._Element, nodes: list[Any]) -> str:
 
 
 def _sheet_labels(root: etree._Element, cells: dict[str, Any]) -> dict[str, sought.Told]:
-    """Return what the labels of a sheet tell of its cells."""
+    """Return what the labels of a sheet tell of its cells.
+
+    Raises:
+        ValueError: they are merged over too many rows.
+    """
     merges = {}
     for merge in root.iter(_X + "mergeCell"):
         first, _, last = merge.get("ref", "").partition(":")
@@ -447,6 +473,8 @@ def _sheet_labels(root: etree._Element, cells: dict[str, Any]) -> dict[str, soug
         bottom, end = merges.get(addr, (row, start + 1))
         listed.append(sought.Cell(row, start, end, text))
         if bottom > row and sought.label(text):  # it stands beside each of its rows
+            if len(more) > _MAX_MERGED:
+                raise ValueError("Table too large.")
             lines = range(row + 1, min(bottom, row + _TALLEST) + 1)
             more.extend(sought.Cell(line, start, end, text) for line in lines)
     told = sought.told([*listed, *more], serial=True)
@@ -462,9 +490,24 @@ def _formula(
         raise ValueError("Formula literal or external reference.")
     if near and near.below and near.name in fields.counts:
         raise ValueError("Computed sensitive column.")
-    if cell.get("t") == "str" or fields.unseen(_said(cell, nodes), written=True):
+    said = _said(cell, nodes)
+    if cell.get("t") == "str" or fields.is_day(said) or fields.unseen(said, written=True):
         for node in nodes:
             cell.remove(node)
+
+
+def _headers(root: etree._Element, fields: Sought) -> None:
+    for tag in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
+        for node in root.iter(_X + tag):
+            said, start = "", 0
+            text = node.text or ""
+            for begin, end in [*(m.span() for m in _CODES.finditer(text)), (len(text),) * 2]:
+                words = etree.Element("value")
+                words.text = text[start:begin]
+                _mask([_Piece(words)], fields)
+                said += (words.text or "") + text[begin:end]
+                start = end
+            node.text = said
 
 
 def _sheet(root: etree._Element, shared: list[Any], fields: Sought, *, labels: bool) -> None:
@@ -479,6 +522,8 @@ def _sheet(root: etree._Element, shared: list[Any], fields: Sought, *, labels: b
         if not text:
             continue
         numeric = cell.get("t", "n") in {"n", "b", "e"}
+        if near is None and numeric and fields.is_day(text):
+            near = sought.Told("date_of_birth", below=True)
         name = near.name if near and near.name in fields.counts else ""
         if near and name and (near.below or numeric or beside_label(name, text)[0]):
             fields.cleared(name, text)
@@ -489,17 +534,7 @@ def _sheet(root: etree._Element, shared: list[Any], fields: Sought, *, labels: b
             copy.text = text
             if _mask([_Piece(copy)], fields, name):
                 _inline(cell, copy.text or "")
-    for tag in ("oddHeader", "oddFooter", "evenHeader", "evenFooter", "firstHeader", "firstFooter"):
-        for node in root.iter(_X + tag):
-            said, start = "", 0
-            text = node.text or ""
-            for begin, end in [*(m.span() for m in _CODES.finditer(text)), (len(text),) * 2]:
-                words = etree.Element("value")
-                words.text = text[start:begin]
-                _mask([_Piece(words)], fields)
-                said += (words.text or "") + text[begin:end]
-                start = end
-            node.text = said
+    _headers(root, fields)
 
 
 def _excel_parts(parts: Parts, fields: Sought, *, labels: bool = False) -> int:
@@ -576,6 +611,12 @@ def _replace_word(parts: Parts, target: str, value: str) -> None:
         raise ValueError("Need one exact text match.")
 
 
+def _still(parts: Parts, target: str) -> bool:
+    """Tell whether it stands there once more, with other spaces or marks without width."""
+    paragraphs = (p for root in parts.values() for p in root.iter(_W + "p"))
+    return any(sought.phrase(_text(p), target) for p in paragraphs)
+
+
 def _field(root: etree._Element, action: str, target: str, value: str) -> None:
     rows = [row for row in root.iter(_W + "tr") if len(row.findall(_W + "tc")) == _FORM_COLUMNS]
     found = [row for row in rows if _text(row.findall(_W + "tc")[0]).strip() == target]
@@ -614,6 +655,8 @@ def edit_word(data: bytes, changes: list[dict[str, Any]]) -> bytes:
         if action in {"replace", "redact"}:
             _replace_word(parts, target, MARKER if action == "redact" else value)
             if action == "redact":
+                if _still(parts, target):
+                    raise ValueError("Need one exact text match.")
                 _conceal(parts, "docx", _phrase(target), formulas=True)
         else:
             _field(parts["word/document.xml"], action, target, value)

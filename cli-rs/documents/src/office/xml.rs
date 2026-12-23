@@ -55,7 +55,12 @@ impl Node {
             .to_owned();
         let mut attrs = Vec::new();
         let mut bindings = 0;
-        for n in src.namespaces() {
+        // Most elements bind no name of their own. Asking for each would take the square of their number.
+        let head = src
+            .first_child()
+            .map_or(src.range().end, |n| n.range().start);
+        let binds = depth == 0 || xml[src.range().start..head].contains("xmlns");
+        for n in src.namespaces().filter(|_| binds) {
             bindings += 1;
             require(bindings <= 128)?;
             if src

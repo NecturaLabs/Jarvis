@@ -125,6 +125,19 @@ fn pieces(node: &mut Node) -> Vec<Piece<'_>> {
     out
 }
 
+/// Whether it is a digit or an `@` by the number of its sign in a font, which no search reads. The fonts
+/// of pictures have others in these places.
+fn drawn_digit(node: &Node) -> bool {
+    node.is(Word, "sym")
+        && node.local_attr("char").is_some_and(|code| {
+            u32::from_str_radix(code, 16).is_ok_and(|n| matches!(n & 0xff, 0x30..=0x39 | 0x40))
+        })
+        && !node.local_attr("font").is_some_and(|font| {
+            let font = font.to_lowercase();
+            font.contains("dings") || font.contains("bats")
+        })
+}
+
 /// The cells of a row, also those inside a content control.
 fn within<'a>(node: &'a Node, name: &str, out: &mut Vec<&'a Node>) {
     for child in &node.children {
@@ -193,6 +206,13 @@ fn walk(
             node.set("xmlns:w", W);
         }
         node.set(&format!("{prefix}:author"), "Reviewer");
+    }
+    if !sought.counts.is_empty() {
+        // The date behind a date picker, written otherwise than the one it shows.
+        if node.is(Word, "date") && sought.counts.contains_key(&Field::DateOfBirth) {
+            node.remove_local("fullDate");
+        }
+        require(!drawn_digit(node))?;
     }
     if node.is(Word, "p") {
         mask(pieces(node), sought, label)?;
@@ -343,6 +363,10 @@ pub(super) fn edit(parts: &mut Parts, changes: &[Change]) -> Result<()> {
             }
             require(found)?;
             if change.action == Action::Redact {
+                // It may stand there once more, written with other spaces or marks without width.
+                for p in parts.values().flat_map(|root| root.all(Word, "p")) {
+                    require(matches::phrase(&text(p), &change.target).is_empty())?;
+                }
                 conceal(parts, "docx", &Phrase(&change.target))?;
             }
         } else {

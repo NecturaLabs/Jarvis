@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from io import BytesIO
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import unquote
 
 # Load filters with configuration so both resolve helpers on the same PATH.
 import pypdf.filters
@@ -22,6 +23,13 @@ from pypdf.generic import (
     StreamObject,
     TextStringObject,
 )
+
+from jarvis.client import sought
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from pypdf.generic import EncodedStreamObject
 
 MARKER = "[REDACTED]"
 
@@ -76,26 +84,60 @@ def _text(writer: PdfWriter, target: str, value: str, *, optional: bool = False)
         raise ValueError("Need one simple text match.")
 
 
+_SHOWS = frozenset({b"Tj", b"TJ", b"'", b'"'})
+
+
+def _is_part(one: PdfObject) -> bool:
+    """Tell whether it draws something: a part of a page, a note, a pattern."""
+    return isinstance(one, StreamObject) and (
+        one.get("/Subtype") == "/Form" or "/PatternType" in one
+    )
+
+
 def _drawn(content: ContentStream) -> str:
     """Return all the text that a page or a part of one draws, without its spaces."""
     shown = []
     for operands, operator in content.operations:
-        if operator in {b"Tj", b"TJ", b"'", b'"'}:
+        if operator in _SHOWS:
             parts = operands[-1] if isinstance(operands[-1], ArrayObject) else operands
             shown.extend(str(part) for part in parts if isinstance(part, TextStringObject))
-    return "".join("".join(shown).split())
+    return sought.bare("".join(shown))
+
+
+def _free(names: Iterable[object], target: str) -> None:
+    """Refuse names with the phrase: others may go by them. A plain word may be one of PDF's own.
+
+    Raises:
+        ValueError: a name holds it.
+    """
+    if not (target.isascii() and target.isalpha()) and any(
+        isinstance(name, NameObject) and sought.phrase(name, target) for name in names
+    ):
+        raise ValueError("It cannot be taken out of a name.")
 
 
 def _scrub(value: Any, target: str) -> bool:  # ruff: ignore[any-type] - any object of a PDF
     """Take a phrase out of the strings below an object that lie in the object itself."""
     found = False
+    _free([*value, *(value.values() if isinstance(value, dict) else ())], target)
     items = value.items() if isinstance(value, dict) else enumerate(value)
     for key, raw in list(items):
         if isinstance(raw, TextStringObject | ByteStringObject):
             text = raw if isinstance(raw, str) else raw.decode("cp1252", "replace")
-            if target in text:
-                value[key] = TextStringObject(text.replace(target, MARKER))
-                found = True
+            plain = (raw if isinstance(raw, bytes) else raw.original_bytes).decode(
+                "utf-8", "replace"
+            )
+            for said in (
+                text,
+                plain,
+                unquote(plain),
+            ):  # some write UTF-8; a link has `%20` for a space
+                if spans := sought.phrase(said, target):
+                    for start, end in reversed(spans):
+                        said = said[:start] + MARKER + said[end:]  # ruff: ignore[redefined-for-or-with-target] - masked from its end
+                    value[key] = TextStringObject(said)
+                    found = True
+                    break
         elif isinstance(raw, DictionaryObject | ArrayObject):
             found |= _scrub(raw, target)
     return found
@@ -121,7 +163,7 @@ def _hide(writer: PdfWriter, target: str) -> None:
     Raises:
         ValueError: it may still be shown, or be in a file inside this one.
     """
-    bare = "".join(target.split())
+    bare = sought.bare(target)
     contents = set()
     for page in writer.pages:
         raw = page.get("/Contents")
@@ -136,7 +178,7 @@ def _hide(writer: PdfWriter, target: str) -> None:
         if bare in _drawn(content):
             raise ValueError("The phrase is still shown.")
         operations = content.operations
-        said = [o for o, operator in operations if operator in {b"BDC", b"DP"}]
+        said = [o for o, operator in operations if operator not in _SHOWS]
         if sum(_scrub(operands, target) for operands in said):
             content.operations = operations
             page.replace_contents(content)
@@ -146,8 +188,32 @@ def _hide(writer: PdfWriter, target: str) -> None:
             continue
         if one.get("/Type") == "/EmbeddedFile":
             raise ValueError("A file inside the PDF.")
-        if one.get("/Subtype") == "/Form" and bare in _drawn(ContentStream(one, writer)):
+        if _is_part(one) and bare in _drawn(ContentStream(one, writer)):
             raise ValueError("The phrase is still shown.")
+
+
+def _unread(reader: pypdf.PdfReader, target: str) -> None:
+    """Refuse text in the fonts' own codes that still shows the phrase, or that nobody can read.
+
+    Raises:
+        ValueError: there is such text.
+    """
+    bare = sought.bare(target)
+    objects = _objects(reader.root_object)
+    for one in objects:
+        if (
+            isinstance(one, DictionaryObject)
+            and one.get("/Subtype") == "/Type0"
+            and str(one.get("/Encoding")).startswith("/Identity")
+            and "/ToUnicode" not in one
+        ):
+            raise ValueError("Text without letters.")
+    first = reader.pages[0]
+    shown = [page.extract_text() for page in reader.pages]
+    parts = [cast("EncodedStreamObject", one) for one in objects if _is_part(one)]
+    shown += [first.extract_xform_text(part) for part in parts]
+    if any(bare in sought.bare(text) for text in shown):
+        raise ValueError("The phrase is still shown.")
 
 
 def _strip(root: DictionaryObject) -> None:
@@ -261,7 +327,5 @@ def _rewrite(data: bytes, changes: list[dict[str, Any]]) -> bytes:
         ):
             raise ValueError("Field not saved.")
         if change["action"] == "redact":
-            text = "".join("".join(page.extract_text().split()) for page in check.pages)
-            if "".join(key.split()) in text:
-                raise ValueError("The phrase is still shown.")
+            _unread(check, key)
     return out.getvalue()

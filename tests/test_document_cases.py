@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from io import BytesIO
 from operator import itemgetter
 from pathlib import Path
@@ -20,6 +21,7 @@ from pypdf.generic import (
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
+    NumberObject,
     PdfObject,
     RectangleObject,
     StreamObject,
@@ -157,6 +159,84 @@ def test_a_phrase_is_taken_out_of_what_a_pdf_says_beside_its_pages(
     everything = f"{objects}{held}"
     assert "Bluebird" not in everything
     assert "The secret is [REDACTED]" in result.pages[0].extract_text()
+
+
+def coded(*, known: bool) -> DictionaryObject:
+    """Return a font that writes its glyphs by number, and with `known` what they say."""
+    font = dictionary(
+        Type=NameObject("/Font"), Subtype=NameObject("/Type0"), Encoding=NameObject("/Identity-H")
+    )
+    if known:
+        letters = "".join(f"<{n:04x}> <{ord(c):04x}>\n" for n, c in enumerate("Mira Stern", 1))
+        says = DecodedStreamObject()
+        says.set_data(
+            b"begincmap\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n"
+            + f"10 beginbfchar\n{letters}endbfchar\nendcmap".encode()
+        )
+        font[NameObject("/ToUnicode")] = says
+    return font
+
+
+CODED: Final = f"BT /G 12 Tf 54 600 Td <{''.join(f'{n:04x}' for n in range(1, 11))}> Tj ET"
+
+
+@pytest.mark.parametrize(
+    ("more", "known", "place", "refused"),
+    [
+        (CODED, True, "", True),
+        (CODED, False, "", True),
+        ("BT /G 12 Tf 9 9 Td <00010002> Tj ET", True, "", False),
+        ("", True, "/Subtype /Form", True),
+        ("", True, "/PatternType 1", True),
+        ("/Mira#20Stern BMC EMC", True, "", True),
+        ("/Span <</Alt (Mira\\302\\240Stern)>> BDC EMC", True, "", False),
+        ("/Span <</Alt (x?q=Mira%20Stern)>> BDC EMC", True, "", False),
+    ],
+)
+def test_a_phrase_in_the_numbers_of_a_font_or_in_a_name_is_not_passed_over(
+    more: str, place: str, *, known: bool, refused: bool
+) -> None:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = coded(known=known)
+    if known:
+        letters = font["/ToUnicode"]
+        assert isinstance(letters, StreamObject)
+        kept = _kept(letters, writer)
+        assert kept is not None
+        font[NameObject("/ToUnicode")] = kept
+    resources = dictionary(Font=dictionary(Helv=forms.font(), G=font))
+    page[NameObject("/Resources")] = resources
+    content = DecodedStreamObject()
+    content.set_data(f"BT /Helv 12 Tf 54 700 Td (Here is Mira Stern) Tj ET {more}".encode())
+    page[NameObject("/Contents")] = _kept(content, writer)
+    if place:
+        key, value = place.split()
+        part = DecodedStreamObject()
+        part.set_data(CODED.encode())
+        part[NameObject(key)] = NameObject(value) if value.startswith("/") else NumberObject(value)
+        part[NameObject("/Resources")] = resources
+        page[NameObject("/Some")] = _kept(part, writer)
+    source = BytesIO()
+    writer.write(source)
+    change = [{"action": "redact", "target": "Mira Stern"}]
+    if refused:
+        with pytest.raises(ValueError, match=r"."):
+            forms.edit(source.getvalue(), change)
+        return
+    result = PdfReader(BytesIO(forms.edit(source.getvalue(), change)))
+    left = result.pages[0].get_contents()
+    assert left is not None
+    assert b"Stern" not in left.get_data()
+
+
+def test_a_long_text_without_a_space_takes_no_time_of_its_square() -> None:
+    begun = time.process_time()
+    fields = Sought(dict.fromkeys(("email", "record_number"), 0), {("record_number", "ab-72612")})
+    for text in ("a" * 200_000, "a." * 100_000, "1" * 200_000, "a" * 199_990 + " AB-72612"):
+        fields.spans(text)
+        fields.spans(text, "record_number")
+    assert time.process_time() - begun < 10  # of about 1; the square of it would be an hour
 
 
 def covered(rows: list[tuple[int, int, str]], name: str) -> list[str]:

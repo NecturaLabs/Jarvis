@@ -1,6 +1,6 @@
 use super::{
-    Action, Change, Create, MAX_BYTES, MAX_SPAN, Node, Parts, Phrase, Result, Sought, X, conceal,
-    escape, mask, require, runs, xml::Ns::Excel,
+    Action, Change, Create, Field, MAX_BYTES, MAX_SPAN, Node, Parts, Phrase, Result, Sought, X,
+    conceal, escape, mask, require, runs, xml::Ns::Excel,
 };
 use crate::matches::{self, Told};
 use regex::Regex;
@@ -211,6 +211,9 @@ fn number(column: &str) -> u32 {
         .fold(0, |n, b| n * 26 + u32::from(b - b'A') + 1)
 }
 
+/// How many more rows the merged labels of a sheet may stand beside.
+const MAX_MERGED: usize = 100_000;
+
 /// What the labels of a sheet tell of its cells, in the order they come.
 fn labels(sheet: &Node, strings: &[String]) -> Result<Vec<Option<Told>>> {
     let merges = merges(sheet)?;
@@ -230,6 +233,7 @@ fn labels(sheet: &Node, strings: &[String]) -> Result<Vec<Option<Told>>> {
             .unwrap_or((row, column + 1));
         if bottom > row && matches::label(&text).is_some() {
             // It stands beside each of its rows.
+            require(merged.len() <= MAX_MERGED)?;
             merged.extend((row + 1..=bottom.min(row + 1000)).map(|row| matches::Cell {
                 row,
                 columns: column..end,
@@ -264,9 +268,9 @@ fn redact_sheet(
     for cell in sheet.many(Excel, "c") {
         let numeric = matches!(cell.attr("t"), None | Some("n" | "b" | "e"));
         let mut v = value(cell, strings)?;
-        // A long number may be written with an exponent.
+        // A long number may be written with an exponent or a point.
         if numeric
-            && v.contains(['E', 'e'])
+            && v.contains(['E', 'e', '.'])
             && let Ok(n) = v.parse::<f64>()
             && n.fract() == 0.
             && n.abs() < 1e15
@@ -281,7 +285,8 @@ fn redact_sheet(
             require(
                 !matches!(told, Some(Told::Below(_))) && sought.unseen(&f.text, true).is_empty(),
             )?;
-            if cell.attr("t") == Some("str") || !sought.unseen(&v, true).is_empty() {
+            let stored = cell.attr("t") == Some("str") || sought.is_day(&v);
+            if stored || !sought.unseen(&v, true).is_empty() {
                 cell.children.retain(|c| !c.is(Excel, "v"));
             }
             continue;
@@ -297,6 +302,11 @@ fn redact_sheet(
             }
             Some(Told::Beside(field)) if numeric || field.beside_label(&v).0 => {
                 sought.cleared(field, &v);
+                clear(cell);
+                continue;
+            }
+            None if numeric && sought.is_day(&v) => {
+                sought.cleared(Field::DateOfBirth, &v);
                 clear(cell);
                 continue;
             }

@@ -1,12 +1,13 @@
 //! Plain AcroForm text widgets and exact, unique Tj edits. Serialize a fresh
 //! object graph so prior revisions and superseded appearances cannot survive.
-use crate::{Action, Change, Create, MARKER, MAX_BYTES, Result, require};
+use crate::{Action, Change, Create, MAX_BYTES, Result, matches, require};
 use encoding_rs::WINDOWS_1252;
 use lopdf::{
-    Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat,
+    Dictionary, Document, Encoding, LoadOptions, Object, ObjectId, Stream, StringFormat,
     content::{Content, Operation},
     decode_text_string, dictionary, text_string,
 };
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn font() -> Dictionary {
     dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica","Encoding"=>"WinAnsiEncoding"}
@@ -291,24 +292,39 @@ fn set(doc: &mut Document, id: ObjectId, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// What a page or a part of one draws. A few packed bytes can hold any number of operations, and each
+/// takes a hundred times its size.
+const MAX_DRAWN: usize = 8 * 1024 * 1024;
+
+fn drawn(
+    doc: &Document,
+    streams: &[ObjectId],
+    budget: &mut usize,
+) -> Result<Content<Vec<Operation>>> {
+    let mut data = vec![];
+    for id in streams {
+        let stream = doc.get_object(*id)?.as_stream()?;
+        let bytes = stream.decompressed_content_with_limit(*budget)?;
+        *budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
+        data.extend(bytes);
+        data.push(b'\n');
+        require(data.len() <= MAX_DRAWN)?;
+    }
+    Ok(Content::decode_strict(&data)?)
+}
+
+fn draw(doc: &mut Document, page: ObjectId, content: &Content<Vec<Operation>>) -> Result<()> {
+    let stream = doc.try_add_object(Stream::new(dictionary! {}, content.encode()?))?;
+    doc.get_dictionary_mut(page)?.set("Contents", stream);
+    Ok(())
+}
+
 fn edit_text(doc: &mut Document, target: &str, value: &str, optional: bool) -> Result<()> {
     let mut seen = false;
     let mut budget = MAX_BYTES;
     for page in doc.get_pages().into_values() {
-        let mut data = vec![];
-        for id in doc.get_page_contents(page) {
-            let bytes = doc
-                .get_object(id)?
-                .as_stream()?
-                .decompressed_content_with_limit(budget)?;
-            budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
-            data.extend(bytes);
-            data.push(b'\n');
-        }
-        if data.is_empty() {
-            continue;
-        }
-        let mut content = Content::decode_strict(&data)?;
+        let streams = doc.get_page_contents(page);
+        let mut content = drawn(doc, &streams, &mut budget)?;
         let mut changed = false;
         for op in &mut content.operations {
             if op.operator != "Tj" {
@@ -317,7 +333,7 @@ fn edit_text(doc: &mut Document, target: &str, value: &str, optional: bool) -> R
             let [operand] = op.operands.as_mut_slice() else {
                 return Err("text operands".into());
             };
-            let (old, _, bad) = WINDOWS_1252.decode(operand.as_str()?);
+            let (old, bad) = WINDOWS_1252.decode_without_bom_handling(operand.as_str()?);
             require(!bad)?;
             if old.contains(target) && (!optional || old.trim() == target) {
                 require(!seen && old.find(target) == old.rfind(target))?;
@@ -327,119 +343,149 @@ fn edit_text(doc: &mut Document, target: &str, value: &str, optional: bool) -> R
             }
         }
         if changed {
-            let stream = doc.try_add_object(Stream::new(dictionary! {}, content.encode()?))?;
-            doc.get_dictionary_mut(page)?.set("Contents", stream);
+            draw(doc, page, &content)?;
         }
     }
     require(optional || seen)
 }
 
-/// Take a phrase out of what a string of the file says, and out of all that is in `object`.
-fn scrub(object: &mut Object, target: &str) -> bool {
+/// `%20` and the like as a link has them.
+fn unescaped(text: &str) -> String {
+    let mut bytes = vec![];
+    let mut rest = text.as_bytes();
+    while let Some((first, more)) = rest.split_first() {
+        let code = more.get(..2).filter(|_| *first == b'%');
+        let code = code.and_then(|two| u8::from_str_radix(std::str::from_utf8(two).ok()?, 16).ok());
+        bytes.push(code.unwrap_or(*first));
+        rest = if code.is_some() { &more[2..] } else { more };
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Take a phrase out of what a string of the file says, and out of all that is in `object`. A name
+/// cannot be changed, as others may go by it. A plain word may be one of PDF's own.
+fn scrub(object: &mut Object, target: &str) -> Result<bool> {
+    let word = target.bytes().all(|b| b.is_ascii_alphabetic());
+    let free = |name: &[u8]| {
+        let said = [
+            String::from_utf8_lossy(name),
+            WINDOWS_1252.decode_without_bom_handling(name).0,
+        ];
+        require(word || said.iter().all(|s| matches::phrase(s, target).is_empty()))
+    };
     let within = |dict: &mut Dictionary| {
-        dict.iter_mut()
-            .fold(false, |any, (_, value)| scrub(value, target) | any)
+        dict.iter_mut().try_fold(false, |any, (key, value)| {
+            free(key)?;
+            Ok(scrub(value, target)? | any)
+        })
     };
     match object {
         Object::String(bytes, _) => {
-            let said = decode_text_string(&Object::string_literal(bytes.clone()));
+            let said =
+                decode_text_string(&Object::string_literal(bytes.clone())).unwrap_or_default();
             let bare = WINDOWS_1252
                 .decode_without_bom_handling(bytes)
                 .0
                 .into_owned();
-            let Some(said) = [said.unwrap_or_default(), bare]
-                .into_iter()
-                .find(|s| s.contains(target))
-            else {
-                return false;
-            };
-            *object = text_string(&said.replace(target, MARKER));
-            true
+            // Some programs write UTF-8, which the format does not foresee.
+            let plain = String::from_utf8(bytes.clone()).unwrap_or_default();
+            let link = unescaped(if plain.is_empty() { &bare } else { &plain });
+            for text in [said, plain, bare, link] {
+                let spans = matches::phrase(&text, target);
+                if !spans.is_empty() {
+                    *object = text_string(&matches::masked(&text, &spans));
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         }
+        Object::Name(name) => free(name).map(|()| false),
         Object::Array(all) => all
             .iter_mut()
-            .fold(false, |any, one| scrub(one, target) | any),
+            .try_fold(false, |any, one| Ok(scrub(one, target)? | any)),
         Object::Dictionary(dict) => within(dict),
         Object::Stream(stream) => within(&mut stream.dict),
-        _ => false,
+        _ => Ok(false),
     }
 }
 
-fn without_space(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+/// The strings that an operation shows.
+fn shows(op: &Operation) -> impl Iterator<Item = &[u8]> {
+    let text = matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"");
+    let parts = op
+        .operands
+        .iter()
+        .filter(move |_| text)
+        .flat_map(|one| match one {
+            Object::Array(parts) => parts.as_slice(),
+            one => std::slice::from_ref(one),
+        });
+    parts.filter_map(|part| part.as_str().ok())
 }
 
 /// Whether what these operations draw may still show the phrase, and take it out of what they say
 /// beside that, such as the text for a screen reader.
-fn draws(content: &mut Content<Vec<Operation>>, target: &str, changed: &mut bool) -> bool {
+fn draws(content: &mut Content<Vec<Operation>>, target: &str, changed: &mut bool) -> Result<bool> {
     let mut shown = String::new();
     for op in &mut content.operations {
-        let text = matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\"");
-        for operand in &mut op.operands {
-            if !text {
-                *changed |= scrub(operand, target);
-                continue;
-            }
-            let parts = match operand {
-                Object::Array(parts) => parts.as_slice(),
-                one => std::slice::from_ref(one),
-            };
-            for bytes in parts.iter().filter_map(|part| part.as_str().ok()) {
-                shown.push_str(&WINDOWS_1252.decode_without_bom_handling(bytes).0);
+        let before = shown.len();
+        for bytes in shows(op) {
+            shown.push_str(&WINDOWS_1252.decode_without_bom_handling(bytes).0);
+        }
+        if shown.len() == before {
+            for operand in &mut op.operands {
+                *changed |= scrub(operand, target)?;
             }
         }
     }
-    without_space(&shown).contains(&without_space(target))
+    Ok(matches::bare(&shown).contains(&matches::bare(target)))
+}
+
+/// Whether a stream draws something: a part of a page, a note, a pattern.
+fn is_part(stream: &Stream) -> bool {
+    stream.dict.has(b"PatternType") || is_named(&stream.dict, b"Subtype", b"Form")
+}
+
+fn is_named(dict: &Dictionary, key: &[u8], name: &[u8]) -> bool {
+    dict.get(key)
+        .and_then(Object::as_name)
+        .is_ok_and(|n| n == name)
 }
 
 /// After a phrase was taken out of the page: also out of outlines, notes, field values and what the
 /// file says for a screen reader. Fail where it may still be shown or held.
 fn hide(doc: &mut Document, target: &str) -> Result<()> {
     let mut budget = MAX_BYTES;
-    let pages: Vec<_> = doc.get_pages().into_values().collect();
-    let contents: Vec<_> = pages
-        .iter()
-        .flat_map(|page| doc.get_page_contents(*page))
-        .collect();
-    for page in pages {
-        let mut all = vec![];
-        for id in doc.get_page_contents(page) {
-            let stream = doc.get_object(id)?.as_stream()?;
-            let bytes = stream.decompressed_content_with_limit(budget)?;
-            budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
-            all.extend(bytes);
-            all.push(b'\n');
-        }
-        let mut content = Content::decode_strict(&all)?;
+    let mut contents = HashSet::new();
+    for page in doc.get_pages().into_values() {
+        let streams = doc.get_page_contents(page);
+        let mut content = drawn(doc, &streams, &mut budget)?;
         let mut changed = false;
-        require(!draws(&mut content, target, &mut changed))?;
+        require(!draws(&mut content, target, &mut changed)?)?;
         if changed {
-            let stream = doc.try_add_object(Stream::new(dictionary! {}, content.encode()?))?;
-            doc.get_dictionary_mut(page)?.set("Contents", stream);
+            draw(doc, page, &content)?;
         }
+        contents.extend(streams);
     }
     for (id, object) in &mut doc.objects {
-        scrub(object, target);
+        scrub(object, target)?;
         let Object::Stream(stream) = object else {
             continue;
         };
         if contents.contains(id) {
             continue; // looked at above; one that was replaced goes with the unused objects
         }
-        let named = |key: &[u8], name: &[u8]| {
-            let is = stream.dict.get(key).and_then(Object::as_name);
-            is.is_ok_and(|n| n == name)
-        };
-        require(!named(b"Type", b"EmbeddedFile"))?;
-        if named(b"Subtype", b"Image") {
+        require(!is_named(&stream.dict, b"Type", b"EmbeddedFile"))?;
+        if is_named(&stream.dict, b"Subtype", b"Image") {
             continue;
         }
         let bytes = stream.decompressed_content_with_limit(budget)?;
         budget = budget.checked_sub(bytes.len() + 1).ok_or("content size")?;
-        if named(b"Subtype", b"Form") || stream.dict.has(b"PatternType") {
+        if is_part(stream) {
+            require(bytes.len() <= MAX_DRAWN)?;
             let mut content = Content::decode_strict(&bytes)?;
             let mut changed = false;
-            require(!draws(&mut content, target, &mut changed))?;
+            require(!draws(&mut content, target, &mut changed)?)?;
             if changed {
                 stream.set_plain_content(content.encode()?);
             }
@@ -454,11 +500,84 @@ fn hide(doc: &mut Document, target: &str) -> Result<()> {
     Ok(())
 }
 
-/// Text in the fonts' own codes is only seen by reading the pages as a viewer does.
+/// What the numbers of a font mean, for each font that was met.
+type Codes<'a> = HashMap<*const Dictionary, Encoding<'a>>;
+
+fn is_composite(font: &Dictionary) -> bool {
+    is_named(font, b"Subtype", b"Type0")
+}
+
+/// Fail where text in the fonts' own codes still shows the phrase, or where nobody can tell.
 fn unread(doc: &Document, target: &str) -> Result<()> {
-    let pages: Vec<_> = doc.get_pages().into_keys().collect();
-    let text = without_space(&doc.extract_text(&pages)?);
-    require(!text.contains(&without_space(target)))
+    let mut codes = Codes::new();
+    let mut budget = MAX_BYTES;
+    let target = matches::bare(target);
+    for (_, page) in doc.get_pages() {
+        let content = drawn(doc, &doc.get_page_contents(page), &mut budget)?;
+        let fonts = doc.get_page_fonts(page)?;
+        let shown = said(doc, &content, &fonts, &mut codes)?;
+        require(!matches::bare(&shown).contains(&target))?;
+    }
+    let form = form_dict(doc, doc.catalog()?, b"AcroForm")?;
+    let usual = form_dict(doc, &form_dict(doc, &form, b"DR")?, b"Font")?;
+    for (id, object) in &doc.objects {
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        if !is_part(stream) {
+            continue;
+        }
+        let content = drawn(doc, &[*id], &mut budget)?;
+        let own = form_dict(doc, &stream.dict, b"Resources")?;
+        let own = form_dict(doc, &own, b"Font")?;
+        let mut fonts = BTreeMap::new();
+        for (name, font) in usual.iter().chain(own.iter()) {
+            // One that lies here and is no object of its own would be gone with this copy of its list.
+            if let Ok(id) = font.as_reference() {
+                fonts.insert(name.clone(), doc.get_dictionary(id)?);
+            } else {
+                require(!is_composite(font.as_dict()?))?;
+            }
+        }
+        let shown = said(doc, &content, &fonts, &mut codes)?;
+        require(!matches::bare(&shown).contains(&target))?;
+    }
+    Ok(())
+}
+
+/// The text that is drawn, read with the fonts it is drawn in.
+fn said<'a>(
+    doc: &'a Document,
+    content: &Content<Vec<Operation>>,
+    fonts: &BTreeMap<Vec<u8>, &'a Dictionary>,
+    codes: &mut Codes<'a>,
+) -> Result<String> {
+    let mut shown = String::new();
+    let mut font: Option<&Dictionary> = None;
+    for op in &content.operations {
+        if op.operator == "Tf" {
+            let name = op.operands.first().ok_or("font")?.as_name()?;
+            font = fonts.get(name).copied();
+            if let Some(font) = font
+                && !codes.contains_key(&std::ptr::from_ref(font))
+            {
+                let code = font.get_font_encoding_with_limit(doc, MAX_DRAWN)?;
+                codes.insert(font, code);
+            }
+        }
+        for bytes in shows(op) {
+            let Some(font) = font else {
+                shown.push_str(&WINDOWS_1252.decode_without_bom_handling(bytes).0);
+                continue;
+            };
+            let code = &codes[&std::ptr::from_ref(font)];
+            let known = matches!(code, Encoding::UnicodeMapEncoding(_))
+                || matches!(code, Encoding::SimpleEncoding(name) if name.starts_with(b"Uni"));
+            require(known || !is_composite(font))?;
+            code.write_to_string(bytes, &mut shown)?;
+        }
+    }
+    Ok(shown)
 }
 
 fn form_dict(doc: &Document, dict: &Dictionary, key: &[u8]) -> Result<Dictionary> {

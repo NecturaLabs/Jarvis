@@ -3,13 +3,13 @@
   "dashes": "\u2010-\u2015\u2212\ufe58\ufe63",
   "values": {
     "phone": "(?:(?:\\+?1[ .-]?)?\\(?\\d{3}\\)?[ .-]{0,2}\\d{3}[ .-]?\\d{4}|(?:\\+|00)\\d(?:[ .()/-]{0,3}\\d){7,14}|0\\d{1,3}[ -]?\\d{3,4}[ -]?\\d{4}|0\\d(?:[ .-]\\d{2}){4})(?: *(?:ext\\.?|x) *\\d+)?",
-    "email": "[\\w.%+&'-]+@[\\w.-]+\\.\\w+",
+    "email": "[\\w\u0300-\u036f.%+&'-]+@[\\w\u0300-\u036f.-]+\\.[\\w\u0300-\u036f]+",
     "date_of_birth": "(?:\\d{4}\u5e74\\d{1,2}\u6708\\d{1,2}\u65e5|(?:\\d{1,4}(?:st|nd|rd|th)?[-/., ]{1,2}(?:of )?(?:\\d{1,2}|[^\\W\\d_]{3,12})[-/., ]{1,2}\\d{2,4}|[^\\W\\d_]{3,12}\\.? \\d{1,2}(?:st|nd|rd|th)?,? \\d{4}|\\d{1,2}[^\\W\\d_]{3,9}\\d{2,4}|\\d{8})(?:T[\\d:.]+Z?)?\\b)",
     "record_number": "(?:[A-Za-z]{1,4} )?[\\w./-]*\\d[\\w-]*(?:[/.][\\w-]+)*"
   },
   "labels": {
     "date_of_birth": "\\b(?:date of birth|birth[ -]?date|birthday|born(?: on)?|dob|d\\.o\\.b)\\b(?: ?\\([a-z/ .-]{1,20}\\))?[ .:#=()-]*(?:is |was )?",
-    "record_number": "\\b(?:(?:medical |patient |health )?record (?:number|no|num|id)|mrn(?: (?:number|no|id))?)\\b[ .:#=(]*(?:is |was )?"
+    "record_number": "\\b(?:(?:medical |patient |health )?record (?:number|no|num|id)|mrn(?: (?:number|no|id))?)\\b[ .:#=(]*(?:- )?(?:is |was )?"
   },
   "before_label": "(?:[^\\W\\d_]+(?:['\u2019]s)? ){0,2}",
   "written": {
@@ -26,7 +26,8 @@
       "bookmarkStart": ["name"],
       "hyperlink": ["tooltip", "anchor"],
       "docPart": ["val"],
-      "caption": ["name"]
+      "caption": ["name"],
+      "lvlText": ["val"]
     },
     "xlsx": {
       "filter": ["val"],

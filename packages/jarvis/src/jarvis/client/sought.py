@@ -25,6 +25,8 @@ _WHOLE_LABELS = {
     name: re.compile(_RULES["before_label"] + f"(?:{shape})", re.IGNORECASE)
     for name, shape in _RULES["labels"].items()
 }
+# An address is looked for from its `@`: a long text without one took the square of its length.
+_NAME, _HOST = (re.compile(shape) for shape in _RULES["values"]["email"].split("@"))
 # The text after a number is part of the shape: a longer one would otherwise pass for a short one.
 _PHONE = re.compile(rf"({_RULES['values']['phone']})(?:\D|\Z)", re.IGNORECASE)
 _UNSEEN = re.compile(f"[{_RULES['unseen']}]")
@@ -38,9 +40,14 @@ _TECHNICAL = re.compile(
 _UNSPACED = re.compile(
     r"[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u2e80-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]"
 )
-_TELLING = 5  # a shorter record number or date may be anything where no label stands beside it
+# Letters without a number in them, for the same reason. The last of them may belong to one.
+_LETTERS = re.compile(r"(?<![\w./-])(?:[^\W\d]|[./-]){60,}+(?!\d)")
+# A shorter record number or date may be anything where no label stands beside it.
+TELLING: Final = 5
+
 _LONGEST_LABEL = 160
 _WIDEST = 256
+_MAX_PLACES = 2_000_000  # that all cells take together; merged labels would take any number
 _FULL_WIDTH = range(0xFF01, 0xFF5F)
 _SERIAL_DAYS = (1000, 100_000)
 
@@ -77,6 +84,17 @@ def _phones(text: str) -> list[Span]:
     return spans
 
 
+def _emails(text: str) -> list[Span]:
+    spans: list[Span] = []
+    backwards, end = text[::-1], 0
+    for at in (m.start() for m in re.finditer(r"@", text)):
+        name = _NAME.match(backwards, len(text) - at, len(text) - end)
+        if at >= end and name and (host := _HOST.match(text, at + 1)):
+            spans.append(_emailed(text, (len(text) - name.end(), host.end())))
+            end = host.end()
+    return spans
+
+
 def _emailed(text: str, span: Span) -> Span:
     """Leave the words around an address that are written without spaces."""
     start, end = span
@@ -101,8 +119,33 @@ def _within(name: str, text: str, *, labeled: bool) -> list[Span]:
         ]
     if name == "phone":
         return _phones(text)
-    spans = [m.span() for m in VALUES[name].finditer(text)]
-    return [_emailed(text, span) for span in spans] if name == "email" else spans
+    if name == "email":
+        return _emails(text)
+    if name == "record_number":
+        text = _LETTERS.sub(lambda long: long[0][-4:].rjust(len(long[0])), text)
+    return [m.span() for m in VALUES[name].finditer(text)]
+
+
+def _is_day(text: str) -> bool:
+    """Tell whether a sheet may hold a date of birth as this number of days."""
+    try:
+        return _SERIAL_DAYS[0] <= float(text) < _SERIAL_DAYS[1]
+    except ValueError:
+        return False
+
+
+def bare(text: str) -> str:
+    """Return a text as a reader sees it, without its spaces: a file may have them anywhere."""
+    return _plain(text)[0].replace(" ", "")
+
+
+def phrase(text: str, target: str) -> list[Span]:
+    """Return where a phrase is in a text, both as a reader sees them."""
+    (plain, at), sought = _plain(text), _plain(target)[0]
+    if not sought:
+        return []
+    found = (m.span() for m in re.finditer(re.escape(sought), plain))
+    return [(at[start], at[end - 1] + 1) for start, end in found]
 
 
 def merged(spans: Iterable[Span]) -> list[Span]:
@@ -145,7 +188,7 @@ class Sought:
 
     def _told(self, name: str, value: str) -> None:
         value = value.strip()
-        if name in _LABELS and len(value) >= _TELLING and any(c.isnumeric() for c in value):
+        if name in _LABELS and len(value) >= TELLING and any(c.isnumeric() for c in value):
             self.known.add((name, value.lower()))
 
     def _known(self, name: str, text: str) -> list[Span]:
@@ -213,8 +256,15 @@ class Sought:
         """Count a whole cell that is taken out for the label over or beside it."""
         self.counts[name] += 1
         plain = _plain(value)[0]
+        if name == "date_of_birth" and _is_day(plain):
+            self.known.add((name, plain.strip()))
         for span in _within(name, plain, labeled=True):
             self._told(name, plain[slice(*span)])
+
+    def is_day(self, value: str) -> bool:
+        """Tell whether it is the date of birth, where a cell holds it as a bare number."""
+        name = "date_of_birth"
+        return name in self.counts and (name, value.strip()) in self.known and _is_day(value)
 
     def unseen(self, text: str, *, written: bool) -> list[Span]:
         """Return where they are in what a reader does not see at once, which is not counted.
@@ -251,19 +301,18 @@ def _fits(name: str, text: str, *, serial: bool, start: bool = False) -> bool:
     whole, spans = beside_label(name, text)
     if whole or (start and spans and (name == "date_of_birth" or spans[0][0] == 0)):
         return True
-    if not serial or name != "date_of_birth":
-        return False
-    try:
-        return _SERIAL_DAYS[0] <= float(text) < _SERIAL_DAYS[1]
-    except ValueError:
-        return False
+    return serial and name == "date_of_birth" and _is_day(text)
 
 
 def _columns(cells: list[Cell], labels: list[str], order: list[int]) -> Iterable[list[int]]:
     columns: dict[int, list[int]] = {}
+    places = 0
     for i in order:
         cell = cells[i]
         end = min(cell.end, cell.start + _WIDEST) if labels[i] else cell.start + 1
+        places += end - cell.start
+        if places > _MAX_PLACES:
+            raise ValueError("Table too large.")
         for column in range(cell.start, end):
             columns.setdefault(column, []).append(i)
     return columns.values()

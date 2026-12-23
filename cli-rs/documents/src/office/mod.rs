@@ -6,7 +6,7 @@ mod xml;
 
 use crate::{
     Action, Change, Create, MARKER, MAX_BYTES, Result,
-    matches::{Counts, Field, RULES, Sought},
+    matches::{self, Counts, Field, RULES, Sought, masked},
     require,
 };
 use jarvis_contracts::TEXTS;
@@ -240,8 +240,11 @@ struct Phrase<'a>(&'a str);
 
 impl Hidden for Phrase<'_> {
     fn hidden(&self, text: &str, written: bool) -> Vec<Range<usize>> {
-        let found = text.match_indices(self.0).filter(|_| written);
-        found.map(|(i, one)| i..i + one.len()).collect()
+        if written {
+            matches::phrase(text, self.0)
+        } else {
+            vec![]
+        }
     }
     fn part_of_formula(&self) -> bool {
         true // `SUM` is no phrase there
@@ -253,6 +256,7 @@ impl Hidden for Phrase<'_> {
 fn conceal(parts: &mut Parts, ext: &str, what: &dyn Hidden) -> Result<bool> {
     let mut any = false;
     for (path, root) in parts {
+        require(what.hidden(path, false).is_empty())?;
         if path.ends_with(".rels") || path == "[Content_Types].xml" {
             root.each(&mut |node| {
                 let mut values = node.values().map(|(_, value)| value.as_str());
@@ -298,17 +302,6 @@ fn conceal(parts: &mut Parts, ext: &str, what: &dyn Hidden) -> Result<bool> {
         })?;
     }
     Ok(any)
-}
-
-fn masked(text: &str, spans: &[Range<usize>]) -> String {
-    let mut out = String::new();
-    let mut from = 0;
-    for span in spans {
-        out.push_str(&text[from..span.start]);
-        out.push_str(MARKER);
-        from = span.end;
-    }
-    out + &text[from..]
 }
 
 /// A run's text, or what stands between two of them: a tab, a line break or a hyphen has an element

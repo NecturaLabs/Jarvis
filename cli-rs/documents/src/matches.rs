@@ -1,6 +1,6 @@
 //! What is taken out of a document. The shapes are in `contracts/document.json`, the same for Python.
 //! Text is compared as a reader sees it (`plain`); a span is a range of bytes of the text as it was.
-use crate::Result;
+use crate::{MARKER, Result};
 use jarvis_contracts::DOCUMENT;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ static TECHNICAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?|[0-9A-Fa-f]+|\{?[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}?)$").unwrap()
 });
 /// A record number or date this short may be anything where no label stands beside it.
-const TELLING: usize = 5;
+pub(crate) const TELLING: usize = 5;
 
 fn class(name: &str) -> Regex {
     Regex::new(&format!("[{}]", RULES[name].as_str().expect("characters"))).expect("characters")
@@ -342,9 +342,20 @@ impl Sought {
     pub(crate) fn cleared(&mut self, field: Field, value: &str) {
         *self.counts.entry(field).or_default() += 1;
         let plain = Plain::new(value).text;
+        if field == Field::DateOfBirth && day(&plain) {
+            self.known.insert((field, plain.trim().to_owned()));
+        }
         for span in field.within(&plain, true) {
             self.told(field, &plain[span]);
         }
+    }
+
+    /// The date of birth, where a cell holds it as a bare number.
+    pub(crate) fn is_day(&self, value: &str) -> bool {
+        self.known
+            .contains(&(Field::DateOfBirth, value.trim().to_owned()))
+            && self.counts.contains_key(&Field::DateOfBirth)
+            && day(value)
     }
 
     /// Where they are in what a reader does not see at once. That is not counted. `written` tells
@@ -363,6 +374,40 @@ impl Sought {
             .map(|span| plain.back(span, text))
             .collect()
     }
+}
+
+/// Whether a sheet may hold a date of birth as this number of days.
+fn day(text: &str) -> bool {
+    let days = text.trim().parse::<f64>();
+    days.is_ok_and(|n| (1000. ..100_000.).contains(&n))
+}
+
+/// A text as a reader sees it, and without its spaces: a file may have them anywhere.
+pub(crate) fn bare(text: &str) -> String {
+    Plain::new(text).text.replace(' ', "")
+}
+
+/// Where a phrase is in a text, both as a reader sees them.
+pub(crate) fn phrase(text: &str, target: &str) -> Vec<Range<usize>> {
+    let (plain, target) = (Plain::new(text), Plain::new(target).text);
+    if target.is_empty() {
+        return vec![];
+    }
+    let found = plain.text.match_indices(&target);
+    found
+        .map(|(i, one)| plain.back(i..i + one.len(), text))
+        .collect()
+}
+
+pub(crate) fn masked(text: &str, spans: &[Range<usize>]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for span in spans {
+        out.push_str(&text[from..span.start]);
+        out.push_str(MARKER);
+        from = span.end;
+    }
+    out + &text[from..]
 }
 
 pub(crate) fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
@@ -397,6 +442,8 @@ pub(crate) enum Told {
 }
 
 const MAX_WIDTH: u32 = 256;
+/// How many places all cells may take together. Labels merged over whole columns would take any number.
+const MAX_PLACES: usize = 2_000_000;
 
 /// Which cells a label tells the field of. A label tells of the next filled cell of its row when that
 /// holds such a value, and of its column when one of the cells below does. `serial`: a date may be a
@@ -416,19 +463,19 @@ pub(crate) fn told(cells: &[Cell], serial: bool) -> Result<Vec<Option<Told>>> {
         .map(|i| cells[*i].columns.start)
         .min()
         .unwrap_or(0);
-    let day = |field, text: &str| {
-        serial
-            && field == Field::DateOfBirth
-            && text
-                .trim()
-                .parse::<f64>()
-                .is_ok_and(|n| (1000. ..100_000.).contains(&n))
-    };
+    let day = |field, text: &str| serial && field == Field::DateOfBirth && day(text);
     let is = |field: Field, text: &str| field.beside_label(text).0 || day(field, text);
     let mut beside = HashSet::new();
     let mut columns: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+    let mut places = MAX_PLACES;
     for (n, &i) in order.iter().enumerate() {
         let wide = cells[i].columns.end.min(cells[i].columns.start + MAX_WIDTH);
+        let takes = if labels[i].is_some() {
+            wide.saturating_sub(cells[i].columns.start)
+        } else {
+            1
+        };
+        places = places.checked_sub(takes as usize).ok_or("table size")?;
         for column in cells[i].columns.start..if labels[i].is_some() {
             wide
         } else {
