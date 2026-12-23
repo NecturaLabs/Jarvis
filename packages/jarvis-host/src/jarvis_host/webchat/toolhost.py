@@ -8,7 +8,7 @@ One JSON object per line. The server sends the set-up first, then `{"call": {...
 `{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
 for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
-`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
+`leaves`, and the lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -231,10 +231,10 @@ class ToolHost:
         """
         reply, output = str(message.get("finish", "")), dict[str, object]()
         if message.get("complete") is True:
-            self.proof.event({"event": "web_answer_complete"}, 0)
-        self.proof.finish(reply)
+            self.proof.complete = True
+        self.proof.finish()
         output["notes"] = self.proof.notes()
-        output["checked"] = any(check.kind != "command" for check in self.proof.record.checks)
+        output["checked"] = bool(self.proof.record.checks)
         if message.get("site") is True and self.classes.get("site_manage") != "deny":
             if self.proof.change_check is not None:  # the words may ask for a site nobody staged
                 self.proof.change_check(self.request)
@@ -424,7 +424,7 @@ def program() -> config.ToolsConfig | None:
 
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
-    """Build the profile's operations for one request, as the Python worker does."""
+    """Build the profile's operations for one request."""
     cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
@@ -438,12 +438,9 @@ def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
     proof = Proof(
         files_boundary(cfg),
         root=Path(cfg.files.workspace),
-        session="",  # the server keeps the request's record
         run=str(first.get("run_id", "")),
         words=request.typed,
-        resume=None,
-        recovering=False,
-    )
+    )  # the server keeps what the request leaves to do
     proof.change_check = _scope(proof, inbox)
     began = first.get("began")
     proof.began = began if type(began) is int else None
@@ -616,7 +613,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
                 calls.settle()
                 if isinstance(words := message.get("words"), str):
                     request.added(words)
-                    host.proof.event({"event": "steered"}, 0)
+                    host.proof.words_added()
                 elif "finish" in message:
                     emit({"finished": host.finish(message)})
             calls.settle()
@@ -626,7 +623,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
 
 
 def main() -> None:
-    """Serve one request's tools, with a heartbeat, and log as the worker does."""
+    """Serve one request's tools, with a heartbeat, and log to the server."""
     childio.log_to_server("web-tools")
     beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):

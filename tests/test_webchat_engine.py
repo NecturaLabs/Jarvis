@@ -1,16 +1,21 @@
 """Jarvis Web's requests on the Rust engine: the real program in its real sandbox."""
 
+import html
 import io
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, override
 
 import pytest
 from PIL import Image
+from test_webchat_seccomp import PROBE as SYSTEM_CALLS
+from test_webchat_seccomp import REFUSED as REFUSED_CALLS
 from webchat_engine import (
     REFUSED,
     TOOLS,
@@ -27,6 +32,7 @@ from jarvis.config import ToolsConfig
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
 from jarvis_host.web.proxy import EgressProxy
+from jarvis_host.webchat import usrview
 from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
@@ -34,7 +40,6 @@ from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from pathlib import Path
 
     from jarvis.model import StrataModel
     from jarvis_host.webchat.engine import EngineSandbox
@@ -391,14 +396,17 @@ def test_two_searches_of_one_message_are_made_together(
 
 
 def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_its_words(
-    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    place: tuple[EngineSandbox, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
     sandbox, profile = place
     root, request = logging.getLogger(), "c3" * 16
     files = logfiles.LogFiles(tmp_path / "logs", "web", max_bytes=1 << 24, keep_days=7)
     files.setFormatter(logfiles.JsonFormatter("web"))
     monkeypatch.setattr(root, "handlers", [files])
-    monkeypatch.setattr(root, "level", logging.INFO)
+    caplog.set_level(logging.INFO)
     model = ListModel(
         [
             called("run_command", command="echo marzipan; exit 3"),
@@ -428,6 +436,8 @@ def test_what_the_engine_and_its_tools_do_is_logged_under_the_request_without_it
         ("model.call.ended", None, "ok"),
         ("engine.request.ended", None, "ok"),
     ]
+    ended = [line for line in lines if line.get("event") == "sandbox.ended"]
+    assert [(line["process"], line["exit"]) for line in ended] == [("web", 0)]
     tools = [line for line in lines if line["process"] == "web-tools"]
     assert ("tool.call.started", "memory_save") in {(x.get("event"), x.get("op")) for x in tools}
 
@@ -593,3 +603,102 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
     _ask(sandbox, profile, answers, words, turn=turn, resume=kept, **more)
     last = [m["content"] for m in model.asked[-1] if m["role"] == "tool"][-1]
     assert "refused: only a web page or other outside text named it" in last, last
+
+
+def test_a_command_gets_nothing_of_this_pc_but_the_workspace(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Asked in the sandbox itself, by a program that a command runs."""
+    sandbox, profile = place
+    workspace = sandbox.workspaces.mount("p1")
+    shutil.copy(Path(__file__).with_name("webchat_probe.py"), workspace / "probe.py")
+    (workspace / "calls.py").write_text(SYSTEM_CALLS, encoding="utf-8")
+    keep = "echo kept > /tmp/scratch; git config --global user.name Someone"
+    commands = [
+        "python3 -I probe.py",
+        "python3 -I calls.py plain < /dev/null",
+        keep,
+        "cat /tmp/scratch; git config user.name",
+    ]
+    runs = [called("run_command", f"c{n}", command=line) for n, line in enumerate(commands)]
+    model = ListModel([*runs, said("Done.")])
+    _ask(sandbox, profile, with_model(monkeypatch, model), "Run these four commands.")
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    found, calls = (
+        json.JSONDecoder().raw_decode(html.unescape(text[text.index("{") :]))[0]
+        for text in results[:2]
+    )
+    assert found["hardware"] == dict.fromkeys(("cpuinfo", "meminfo", "version", "partitions"), 0)
+    assert found["files"] == 512
+    assert 290 <= found["seconds"] <= 300  # what is left of its time
+    assert found["address_space"] == -1  # Node reserves more than it uses
+    assert set(found["hosts"][1::2]) == {"localhost"}
+    assert (found["pictures"], found["packages"]) == (True, False)
+    assert not found["direct"]
+    assert found["own_pc"] == "403"  # its way out leads to public addresses only
+    assert not found["secret_shown"]
+    assert found["branch"] == "main"
+    assert found["author"] == "Jarvis Web"
+    wanted = {
+        "CI": "1",
+        "DOTNET_CLI_HOME": "/workspace",
+        "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "MSBUILDDISABLENODEREUSE": "1",
+        "NODE_USE_ENV_PROXY": "1",
+        "PYTHONPATH": "/opt/media",
+        "TMPDIR": "/tmp",  # ruff: ignore[hardcoded-temp-file] - the workspace's own
+        "no_proxy": "localhost,127.0.0.1,::1",  # a command's own servers
+    }
+    assert {name: found["environment"].get(name) for name in wanted} == wanted
+    assert {name: calls[name] for name in REFUSED_CALLS} == REFUSED_CALLS
+    assert calls["thread"] is True
+    assert calls["child"] == 0
+    assert "kept" in results[3]
+    assert "Someone" in results[3]
+
+
+GIT = """
+set -e
+git init -q app && cd app
+echo one > a.txt && git add . && git commit -qm first
+git switch -qc topic && echo two >> a.txt && git commit -qam second
+git switch -q main && echo b > b.txt && git add . && git commit -qm third
+git merge -q topic
+echo dirty >> a.txt && git diff | grep dirty && git stash -q && git stash pop -q
+git log -1 --format="author %an"
+git config --global user.name "Someone Else"
+git commit -qam fourth && git log -1 --format="author %an"
+cd .. && git clone -q app copy && test -f copy/b.txt
+! git clone -q git@example.com:a/b.git
+! git clone -q http://127.0.0.1:9/x.git
+echo all of it
+"""
+REA = """
+set -e
+test ! -w /usr/lib/jarvis-rea/package.json
+rea inspect-artifact "$PWD/sample build" --json --filter-output subject.identity,operation
+"""
+
+
+def test_the_programs_a_command_is_told_of_work_in_its_sandbox(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = place
+    workspace = sandbox.workspaces.mount("p1")
+    shutil.copy("/usr/bin/true", workspace / "sample build")
+    commands = {GIT: ("author Jarvis Web", "author Someone Else", "all of it")}
+    if Path("/usr/bin/sqlite3").is_file():
+        line = "sqlite3 t.db 'create table t(a); insert into t values(6 * 7); select a from t;'"
+        commands[line] = ("42",)
+    if Path("/usr/bin/node").is_file():
+        commands["node -e 'console.log(7 * 7)'"] = ("49",)
+    if usrview.REA_PACKAGE.is_dir():
+        commands[REA] = ('"format":"elf"',)
+    runs = [called("run_command", f"c{n}", command=line) for n, line in enumerate(commands)]
+    model = ListModel([*runs, said("Done.")])
+    _ask(sandbox, profile, with_model(monkeypatch, model), "Run these commands.")
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    for shown, wanted in zip(map(html.unescape, results), commands.values(), strict=True):
+        assert ">exit 0\n" in shown, shown
+        assert all(words in shown for words in wanted), shown

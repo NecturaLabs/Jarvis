@@ -15,7 +15,7 @@ from front_sides import Side, Step, alike
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from jarvis_host.webchat.sandbox import Sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 STAMP = 1_766_000_001
@@ -54,7 +54,7 @@ class Box:
 def lend(side: Side, folder: Path) -> Workspaces:
     """Give a server workspaces in `folder`."""
     workspaces = Workspaces(folder)
-    side.site.chat.sandbox = cast("Sandbox", Box(workspaces))
+    side.site.chat.sandbox = cast("EngineSandbox", Box(workspaces))
     return workspaces
 
 

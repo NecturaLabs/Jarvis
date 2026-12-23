@@ -14,7 +14,6 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -33,6 +32,7 @@ from jarvis_host.webchat import engine, engine_turn, filterswitch, webfilter
 from jarvis_host.webchat.attachments import UNREAD_PICTURES
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.engine_sandbox import Prepared
+from jarvis_host.webchat.engine_scope import RequestLimits
 from jarvis_host.webchat.engine_shut import UNMASKED
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
@@ -139,7 +139,6 @@ class Line:
     todos: list[object] = field(default_factory=list)
     stats: dict[str, object] = field(default_factory=dict)
     turn: WebTurn = field(default_factory=lambda: WebTurn(run_id=RUN))
-    engine: str = "rust"
     commands: bool = True
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
     filters: FilterProgram = field(default_factory=FilterProgram)
@@ -153,6 +152,7 @@ class Line:
         """Run one request with an engine that says `plan`."""
         (self.root / "plan.json").write_text(json.dumps(plan))
         (self.root / "engine.py").write_text(ENGINE)
+        fits(self.root / "jarvis-engine")  # which is asked for its version only
         (self.root / "tools.py").write_text(TOOLS)
         profile = self.root / "profiles" / "p1"
         profile.mkdir(parents=True, exist_ok=True)
@@ -171,8 +171,7 @@ class Line:
         folders = cast("Workspaces", Folders(self.root / "workspaces"))
         return EngineSandbox(
             Sandbox(folders, limits=self.limits),
-            self.root / "engine.py",
-            self.engine,
+            self.root / "jarvis-engine",
             filters=self.filters,
         ).reply(
             profile,
@@ -194,6 +193,13 @@ class Line:
         """What the server said to the engine of this kind."""
         lines = (self.root / "heard.jsonl").read_text().splitlines()
         return [m for m in map(json.loads, lines) if m["type"] == kind]
+
+
+def fits(program: Path) -> None:
+    """Put a program there that says it is an engine for this version."""
+    says = f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n"
+    program.write_text(says, encoding="utf-8")
+    program.chmod(0o755)
 
 
 DONE = {"type": "finish", "outcome": "completed", "reply": "At noon."}
@@ -1205,6 +1211,46 @@ def test_only_calls_the_model_made_are_shown(line: Line) -> None:
     assert line.stats["outcomes"] == {"ok": 1}
 
 
+@pytest.mark.parametrize(
+    ("seen", "good"),
+    [
+        ({}, True),
+        ({"uncertain": True}, False),  # nobody knows how a command ended
+        ({"failed": [{"op": "write_file"}]}, False),
+        ({"open_tasks": ["Test it"]}, False),
+    ],
+    ids=["good", "uncertain", "failed", "open"],
+)
+def test_work_that_may_have_gone_wrong_is_not_told_as_complete(
+    line: Line, monkeypatch: pytest.MonkeyPatch, seen: dict[str, object], *, good: bool
+) -> None:
+    """Else a site is handed over as it is, and the user can no longer have the work go on."""
+    told: list[tuple[str, object]] = []
+    finish, ended = engine.HostTools.finish, RequestLimits.ended
+
+    def finishes(self: engine.HostTools, reply: str, *, complete: bool, site: bool) -> None:
+        told.append(("tools", complete))
+        finish(self, reply, complete=complete, site=site)
+
+    def ends(self: RequestLimits, *, complete: bool) -> None:
+        told.append(("limits", complete))
+        ended(self, complete=complete)
+
+    monkeypatch.setattr(engine.HostTools, "finish", finishes)
+    monkeypatch.setattr(RequestLimits, "ended", ends)
+    line.ask({**DONE, "proof": {"changed": ["a.md"], "built": True, **seen}})
+    assert told == [("tools", good), ("limits", good)]
+
+
+@pytest.mark.parametrize(("served", "planned"), [(65536, 65536), (None, 49152), (10**9, 49152)])
+def test_a_request_plans_with_the_window_the_model_server_serves(
+    line: Line, served: int | None, planned: int
+) -> None:
+    line.ask(DONE, window=served)
+    (start,) = line.told("start")
+    assert start["window"] == planned
+
+
 @pytest.mark.parametrize("trimmed", [False, True])
 def test_the_page_is_told_when_the_oldest_exchanges_were_left_out(
     line: Line, *, trimmed: bool
@@ -1216,50 +1262,64 @@ def test_the_page_is_told_when_the_oldest_exchanges_were_left_out(
     assert told == [{**kept, **({"trimmed": True} if trimmed else {})}]
 
 
-def test_python_answers_while_the_engines_program_is_gone(
+def test_nobody_is_answered_while_the_engines_program_is_gone(
     line: Line, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     program = line.root / "jarvis-engine"
-    program.write_text("one build")
-    python = SimpleNamespace(reply=lambda *_a, **_k: "The worker's.")
-    sandbox = EngineSandbox(cast("Any", python), program)
+    fits(program)
+    sandbox = EngineSandbox(cast("Any", None), program)
 
     def ask() -> str:
         profile = line.root / "profiles" / "p1"
         model = with_model(monkeypatch, ListModel([]))
         picture = Picture("A tide", "image/png", b"", 1, 1)
-        said = sandbox.reply(
+        return sandbox.reply(
             profile, model, [], "When?",
             cancelled=lambda: False, draft=lambda _text: None, pictures=[picture],
         )  # fmt: skip
-        return "engine" if said == UNREAD_PICTURES else said
 
-    assert ask() == "engine"
+    def refused() -> None:
+        with pytest.raises(ModelError, match="no usable engine"):
+            ask()
+
+    assert ask() == UNREAD_PICTURES  # the engine's side answers
     program.unlink()
-    assert [ask(), ask()] == ["The worker's."] * 2
-    told = [r.getMessage() for r in caplog.records if "does not answer" in r.getMessage()]
+    refused()
+    refused()
+    told = [r.getMessage() for r in caplog.records if "answers nobody" in r.getMessage()]
     assert len(told) == 1
     assert str(line.root) not in told[0]
     program.write_text("a build of another version")
-    assert ask() == "The worker's."
-    program.write_text(f"#!/bin/sh\necho jarvis-engine 0.1.0 protocol {PROTOCOL}\n")
-    program.chmod(0o755)
-    assert ask() == "engine"
+    refused()
+    fits(program)
+    assert ask() == UNREAD_PICTURES
 
 
-def test_what_the_engine_began_is_taken_up_by_nobody_else(line: Line) -> None:
-    asked: list[object] = []
-    python = SimpleNamespace(reply=lambda *_a, **_k: asked.append("worker") or "Again.")
-    sandbox = EngineSandbox(cast("Any", python), line.root / "no-engine")
-    resume: dict[str, object] = {"version": engine_turn.ENGINE_CHECKPOINT, "run": RUN}
+@pytest.mark.parametrize(
+    ("resume", "usable"),
+    [
+        (None, True),
+        (None, False),
+        ({"version": 1}, True),  # the Python worker's, which is gone
+        ({"version": 2}, True),
+        ({"version": 2}, False),
+        ({"version": engine_turn.ENGINE_CHECKPOINT}, False),
+    ],
+)
+def test_an_interrupted_request_is_never_done_twice(
+    line: Line, resume: dict[str, object] | None, *, usable: bool
+) -> None:
+    """Only the engine's own checkpoint is gone on from, and only by the engine."""
+    program = line.root / "jarvis-engine"
+    if usable:
+        fits(program)
     model = ListModel([])
-    said = sandbox.reply(
+    said = EngineSandbox(cast("Any", None), program).reply(
         line.root / "p1", with_model(line.monkeypatch, model), [], "When?",
         cancelled=lambda: False, draft=lambda _text: None, resume=resume,
         web_turn=WebTurn(run_id=RUN, recovering=True),
     )  # fmt: skip
     assert said == INTERRUPTED
-    assert not asked
     assert not model.asked
 
 
@@ -1286,8 +1346,7 @@ def test_a_site_and_the_notes_come_from_the_tools(line: Line) -> None:
     assert line.turn.site_change == {"action": "build"}
 
 
-def test_a_request_goes_on_with_the_program_that_began_it(line: Line) -> None:
-    line.engine = "python"
+def test_a_request_that_was_cut_goes_on_with_what_it_knew(line: Line) -> None:
     resume = {
         "version": engine_turn.ENGINE_CHECKPOINT, "run": RUN, "state": {"at": 1}, "finished": {},
         "steers": ["Only today."],
@@ -1385,6 +1444,7 @@ def test_the_model_is_asked_with_the_servers_settings_only(line: Line) -> None:
         "tools", "require_tool", "timeout_s", "on_delta", "max_tokens", "thinking", "cancelled",
     }  # fmt: skip
     assert given["max_tokens"] <= MAX_TOKENS
+    assert model.pinned == [False]  # an idle chat gives its place in the model's memory up
 
 
 @pytest.mark.parametrize("name", ["", "checks", "transcripts", "transcripts/pictures"])

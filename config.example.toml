@@ -15,9 +15,7 @@ auto = false
 [webchat]
 server = "rust"
 program = ""
-# What answers requests there: "python", or "rust". engine_accounts get the other one.
-engine = "rust"
-engine_accounts = []
+# Another build of `jarvis-engine`, which answers the requests; empty: the checkout's.
 engine_program = ""
 
 # Skill plugins from marketplaces in the Claude Code format. Nothing is downloaded until a plugin is

@@ -1,8 +1,8 @@
 """One request's line to the Rust engine (`contracts/engine.json`), seen from this server.
 
 Whatever the sandbox writes is data. A model call or tool of its choosing is carried out here only
-after this server's own checks, and what the page and the chat get goes through `WorkerEvents`, the
-same checks as a line of the Python worker. What this server knows itself it does not ask for: the
+after this server's own checks, and what the page and the chat get goes through the checks of
+`WorkerEvents`. What this server knows itself it does not ask for: the
 arguments of a call, the thinking and the token counts come from the model's own answers, which
 pass through here.
 """
@@ -91,7 +91,7 @@ _PRIVATE: Final = frozenset(origin.value for origin in PRIVATE_ORIGINS)
 UNCHECKED: Final = "Not run: what this request may change could not be checked."
 _LAST_WORDS: Final = frozenset({"event", "audit", "steered", "alive", "cancel"})
 _BROKE: Final = frozenset({"invalid_start", "ended"})  # no reply: `without_reply` raises for these
-# What the audit log keeps of an argument only as a digest, as the Python worker's tools say.
+# What the audit log keeps of an argument only as a digest.
 HASHED: Final = frozenset({"command", "content", "find"})
 LONGEST_ARGUMENT: Final = 1000
 # The rows of its listings: what they name, and in a search the words found there.
@@ -867,7 +867,7 @@ def read_by_engine(name: str, heard: Heard, args: Mapping[str, object]) -> Heard
     """Return what a file tool of the engine printed, a listing's names apart from its text.
 
     A name a listing shows is no word of a file that names it: the user's own file may be acted
-    on by it, as with the listings of the Python worker (`grounding.workspace_source`).
+    on by it (as in `grounding.workspace_source`).
     """
     kind = name
     if name == "search_files" and args.get("mode") in {"files", "count"}:
@@ -902,7 +902,7 @@ def cut_short(turn: dict[str, Any], receipts: list[dict[str, Any]], how: str) ->
 
 
 def without_reply(code: str, error: str) -> str:
-    """Return what the user reads of a request that failed, as the Python worker words it.
+    """Return what the user reads of a request that failed.
 
     Raises:
         WorkspaceError: this server started the engine wrongly.
