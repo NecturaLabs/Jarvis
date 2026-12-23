@@ -13,6 +13,7 @@ const WINDOW: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("usage_window
 const HOUR: f64 = WINDOW.at("transfer_s").number();
 const FIVE_HOURS: f64 = WINDOW.at("five_hours_s").number();
 const WEEK: f64 = WINDOW.at("week_s").number();
+const PAUSED: &str = jarvis_contracts::TEXTS.at("gateway").at("paused").words();
 /// Who the record of changes names.
 const ACTOR: &str = "owner on Jarvis web";
 
@@ -180,6 +181,20 @@ impl Usage {
             None => "T1",
         };
         Ok(self.windows(tier, &row, clock()))
+    }
+
+    /// Why the account may ask nothing of the model now.
+    pub fn refusal(
+        &self,
+        profile: &str,
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<Option<String>> {
+        let used = self.of(profile, is_owner)?;
+        if used["paused"] == true {
+            return Ok(Some(PAUSED.to_owned()));
+        }
+        let full = blocking(&used);
+        Ok(full.map(|(window, resets)| limit_words(window, resets - clock())))
     }
 
     fn windows(&self, tier: &str, row: &Row, now: f64) -> Value {

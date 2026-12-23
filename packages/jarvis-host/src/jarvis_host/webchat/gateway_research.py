@@ -81,7 +81,7 @@ class ResearchGateway:
             exchange.answer(HTTPStatus.OK, {"ok": False, "text": why})
             return
         said, is_done = run(op, args)
-        if is_done:
+        if is_done and judge is not None:
             self.filter.lists(asker, found)
         exchange.answer(HTTPStatus.OK, said)
 

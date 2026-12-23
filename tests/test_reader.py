@@ -50,7 +50,8 @@ def answer(asked, data):
     if data == b"computes":
         while True: pass
     if data == b"eats":
-        return {"page": len(bytearray(apart.MEMORY))}
+        bytearray(apart.MEMORY)
+        return {"page": {"title": "t", "text": "x", "image": "", "images": []}}
     if data == b"dies":
         os.abort()
     if data == b"writes":
@@ -61,7 +62,7 @@ def answer(asked, data):
         return {"page": {"title": "t", "text": "x", "image": "file:///etc/passwd", "images": []}}
     return real(asked, data)
 apart.answer = answer
-apart.WALL_S = 1
+apart.WALL_S = 3
 apart.CPU_S = 1
 sys.exit(apart.main())
 """
@@ -125,6 +126,8 @@ def test_the_sandbox_has_no_network_no_files_of_the_user_and_no_environment(
     require_sandbox(engine=False)
     monkeypatch.setenv("SECRET", "token")
     (tmp_path / "file").write_text("private", encoding="utf-8")
+    (Path.home() / ".config").mkdir(parents=True, exist_ok=True)
+    assert "--unshare-all" in pages.command(3)  # the filter alone would hide that it is not
     script = f"""
 import ctypes, json, os, socket, sys
 def is_open(number):
@@ -144,8 +147,9 @@ def called(number, *args):
         raise OSError(ctypes.get_errno(), "refused")
 tried("internet", lambda: socket.socket(socket.AF_INET))
 tried("unix", lambda: socket.socket(socket.AF_UNIX))
-tried("memory", lambda: called(310, os.getppid(), 0, 0, 0, 0, 0))
-tried("trace", lambda: called(101, 16, os.getppid(), 0, 0))
+# Of itself, which only the filter refuses.
+tried("memory", lambda: called(310, os.getpid(), 0, 0, 0, 0, 0))
+tried("trace", lambda: called(101, 0, 0, 0, 0))
 tried("file", lambda: open({str(tmp_path / "file")!r}))
 tried("home", lambda: os.listdir({str(Path.home())!r} + "/.config"))
 tried("state", lambda: os.listdir("/run"))
@@ -192,7 +196,7 @@ def test_a_page_nobody_waits_for_ends_at_once_and_each_child_is_buried(faulty: P
     assert process is not None
     with pytest.raises(OperationStoppedError):
         faulty.page(_body(b"hangs"), lambda: bool(_children(process.pid)))
-    assert wait_until(lambda: not _children(process.pid))
+    assert wait_until(lambda: not _children(process.pid), 1.5)  # long before its time is over
     handles = _handles(process.pid)
     for _ in range(20):
         faulty.page(_body(), _never)
@@ -255,6 +259,7 @@ def test_sites_are_asked_about_once_and_together() -> None:
         thread.join(10)
     assert asked[0] == ["https://first.example/"]
     assert sorted(asked[1]) == [f"https://{one}.example/" for one in ("bad", "gulls", "terns")]
+    assert not sites.refuse("first.example")
     assert len(asked) == 2
     assert {host for host, why in told.items() if why} == {"bad.example"}
     assert sites.why_not([URL, "https://bad.example/x"]) == ["", "no"]

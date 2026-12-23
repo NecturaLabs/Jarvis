@@ -78,6 +78,8 @@ pub struct ToolCall {
     pub call: String,
     pub name: String,
     pub args: Object,
+    /// How many calls come after it that begin together with it.
+    pub following: u64,
 }
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -404,6 +406,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_call_says_how_many_begin_with_it() {
+        let call = |following: Value| {
+            let mut fields = json!({"id": "q1", "name": "x", "args": {}});
+            fields["following"] = following;
+            read(&said("tool_call", &fields), "r1", false)
+        };
+        let Ok(Some(Line::ToolCall(good))) = call(json!(2)) else {
+            panic!("it is one");
+        };
+        assert_eq!(good.following, 2);
+        for bad in [json!(null), json!(-1), json!(true), json!(1.5), json!("1")] {
+            assert_eq!(call(bad.clone()), Err(NotTheEngine), "{bad}");
+        }
+    }
+
+    #[test]
     fn once_it_stops_only_the_last_words_count() {
         let counts = |kind: &str, fields: Value| read(&said(kind, &fields), "r1", true);
         for (kind, fields) in [
@@ -417,7 +435,10 @@ mod tests {
         }
         for (kind, fields) in [
             ("model_call", json!({"id": "q1", "body": {}})),
-            ("tool_call", json!({"id": "q1", "name": "x", "args": {}})),
+            (
+                "tool_call",
+                json!({"id": "q1", "name": "x", "args": {}, "following": 0}),
+            ),
             ("check", json!({"id": "q1", "name": "x", "args": {}})),
             ("approve", json!({"id": "q1", "hash": "0f", "action": {}})),
             ("checkpoint", json!({"state": {}})),

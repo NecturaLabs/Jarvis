@@ -185,6 +185,14 @@ to compare the two halves in use. Option 4 adds a program to install and configu
   - Only the page itself may frame it, and that page may frame nothing else. It loads from an address rather than
     from the page's own text, because such text would run under the page's rules.
   - The preview names the version it wants, and says so when the file has changed since.
+- A page that follows a running request gets its events from the program. The Python server still makes them and
+  sends them once for each run over a socket of their own, so a page takes no thread there.
+  - The program keeps the newest 4 MiB of a run and reads what is older from the run's file. A page that falls
+    8 MiB behind is let go, and follows again from the last event it read.
+  - It looks at the page's session before it sends anything, and then each second that something is sent.
+  - Sound is passed on and never kept, as before.
+  - The Python server says when a run is over. If its socket ends without that, the pages' answers are cut off,
+    and they follow again.
 - During maintenance the program turns the same people away in the same words. It looks for the site's
   `maintenance` file at each request.
 - The program asks Google and Discord who someone is itself. It gets their addresses and each app's client
@@ -248,6 +256,88 @@ protocol number alone.
 
 The rule is in `host-rs/program/src/build.rs` and `hostprogram.py`, and `contracts/cases/sources.json` holds both to it.
 Both list the crates by name, and `tests/test_hostprogram.py` fails when one is missing.
+
+## Amendment (2026-12-23): the life of a request moves in one piece, its work stays
+
+One lock in `chat.py` decides whether a request may start: the one request of an account, the line for the model,
+what waits in a chat, a stop that came early, files that are being changed, and a restart. These move together,
+into `host-rs/web/src/runs/`. The work of a request stays in the Python server for now: history, the engine, saving,
+speech, titles and compacting. The program asks for it with a socket for each request, and `webchat/turn_worker.py`
+does it. `contracts/cases/turn.json` has one such conversation, and a test in each language plays the other side.
+
+**Who may wait for whom.** Both processes now need something from the other while a request runs, so the order is fixed:
+
+1. The program may wait for the Python server: for an answer, and for a request's work. It holds no lock then, neither
+   the line's nor the queue's.
+2. The Python server waits for the program in two places: for a turn of the model, and until a checkpoint is on disk.
+   Each request waits on a thread of its own and holds no lock.
+3. The program answers those two from its own line and its own disk. It never asks the Python server first. A turn can
+   depend on another request that has the model, and that one's work waits for nothing but the model and its own
+   checkpoints.
+4. Both sides read whatever else they do. The thread that does the work puts what it says in a list, a second one
+   writes it, and a third reads. So a full socket stops neither side.
+
+A wait therefore always ends in the program, or with the end of one of the two processes.
+
+**When one hangs.** Each side says `here` every 5 seconds while a request's socket is open. One that says nothing, or
+takes nothing, for 30 seconds is left as if it had ended (`work` in `contracts/limits.json`). This limits silence, not the
+work: a long command or a long wait for the model goes on as before. The page then hears that Jarvis is not available,
+and the account is free for its next message.
+
+**When one ends.** The program ends with the Python server, as before. When the program ends first, every
+request's socket closes. The Python server stops that work and saves nothing of it. The next program asks what is left of
+each request. The answer comes only after the old work has ended and says whether its reply was saved in the last moment.
+So no request runs twice, and none is lost.
+
+The Python server takes anything that ends the reading as that end: a closed socket, half a line, or a line it cannot
+read. Cut work ends within seconds, because its sandbox is ended. If it does not, a new message or command of the account
+waits a minute for it and then hears that the account has a request already. One that someone stops or replaces meanwhile
+is kept as it would be in the line. What a restart left goes on only once the
+old work has ended.
+
+## Amendment (2026-12-23): the Rust program starts, stops and resumes requests
+
+`host-rs/web/src/runs/life.rs` now has all of a request's life but its work: it takes a message in, gives it its place
+in the line, keeps its events, starts what waits in the chat, and sets everything aside for a restart. The addresses for
+sending, following, stopping, steering, queueing and compacting are answered there alone.
+
+- **One place.** While the program runs, the Python server starts no request. Where it still answers someone itself, it
+  asks the program on a socket of its own (`webchat/program_line.py`, `runs/asked.rs`). An account counts as busy while
+  the program cannot be asked.
+- **After a restart** the program takes a place in the line for each cut request before it answers anybody, so no new
+  message comes between. It then asks what is left of each, and asks again while the Python server cannot say. Accounts
+  do not wait for each other.
+- **Each message is in a file** at any moment. A message that leaves the queue, and words added to a request, stay in the
+  queue's file until the request's own file has them. A request that fails gives them back before its file goes. The
+  request's file names the message of the queue it came from and the added words it has, so what a crash leaves in both
+  files is sent once.
+- **What the work said counts**, also when it ends while the program still tells it something: its last words are read.
+- **A stop** of a request is noted beside its file (`.stopped`) before the page gets its answer. Either server then
+  finishes that stop after a crash. A request that a restart cuts is not told as stopped, because it goes on.
+- **What a finished request left** in its folder is deleted at the next start.
+- **An account follows** with at most 24 pages at once, so it cannot take all the places that pages have.
+- **A stop that came before its message** is also kept as a file beside the runs, for a minute. Both servers read it.
+- **The way back** stays: both servers read the same files. After five crashes the Python server waits for the work under
+  way to end, and goes on with what is left.
+
+`tests/test_webchat_changeover.py` runs each server after the other, for an update and for a crash.
+
+**What it costs,** as the median of 24 rounds on a busy PC, each server in turn. A round sends 40 short messages one after
+another, then follows one that makes 200 events. Model and engine answer at once, so only the servers are measured.
+
+| | Python, 1 page | Rust, 1 page | Python, 20 pages | Rust, 20 pages |
+|---|---|---|---|---|
+| Sent to the first event | 1.95 ms | 0.58 ms | 2.54 ms | 1.06 ms |
+| Sent to the end of the reply | 10.1 ms | 5.4 ms | 13.3 ms | 11.6 ms |
+| CPU time for a message, Python + Rust | 9.3 ms | 4.5 + 0.9 ms | 9.0 ms | 4.5 + 1.0 ms |
+| Following a run again, to the first event | 3.5 ms | 1.7 ms | 3.8 ms | 0.25 ms |
+| An event, from the work to a page | 0.11 ms | 0.17 ms | 0.89 ms | 0.59 ms |
+| CPU time for 200 events, Python + Rust | 21 ms | 13 + 10 ms | 150 ms | 14 + 55 ms |
+| Python's threads while pages follow | 5 | 6 | 24 | 6 |
+
+An event to a single page takes 0.06 ms longer than before: the work is in Python, so it crosses one socket more. All else is
+faster or the same. Before this step, when only the following was in Rust, an event took 0.18 ms to one page and 0.63 ms
+to 20, and the 200 events cost 15 ms of Python and 50 ms of Rust with 20 pages.
 
 ## Related
 

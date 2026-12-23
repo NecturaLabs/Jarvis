@@ -29,17 +29,18 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.steering import Steering
     from jarvis_host.webchat.web_state import WebTurn
 
-MEMORY_BYTES = 4 * 1024 * 1024  # the newest events kept in memory
-FILE_BYTES = 64 * 1024 * 1024  # a run's event file; past it only the events that matter go in
-ESSENTIAL_BYTES = 16 * 1024 * 1024  # what those may add, so a worker that spams them is bounded
-SUBSCRIBER_BYTES = 8 * 1024 * 1024  # what a page may lag behind before it is let go
+_LIMITS = contract.LIMITS["run"]
+MEMORY_BYTES: int = _LIMITS["memory_bytes"]  # the newest events kept in memory
+FILE_BYTES: int = _LIMITS["file_bytes"]  # a run's file; past it only the events that matter go in
+# what those may add, so a worker that spams them is bounded
+ESSENTIAL_BYTES: int = _LIMITS["essential_bytes"]
+SUBSCRIBER_BYTES: int = _LIMITS["page_bytes"]  # what a page may lag behind before it is let go
 TERMINAL = frozenset(contract.CHOICES["run_end"])
-LIVE_ONLY = frozenset({"audio", "ping"})  # not numbered, not kept: heard now or never
-ESSENTIAL = frozenset({*TERMINAL, "started", "queued", "todos", "context", "resumed"})
+LIVE_ONLY = frozenset(contract.CHOICES["run_live"])  # not numbered, not kept: heard now or never
+ESSENTIAL = frozenset({*TERMINAL, *contract.CHOICES["run_essential"]})
 PING_S = 5.0
-BUSY_ELSEWHERE = "Jarvis is working in another chat. Your message will send when it finishes."
-NO_RUN: str = contract.TEXTS["run"]["none"]
-RESTARTING = "Jarvis is restarting. Try again in a moment."
+_TEXTS: dict[str, str] = contract.TEXTS["run"]
+BUSY_ELSEWHERE, NO_RUN, RESTARTING = _TEXTS["elsewhere"], _TEXTS["none"], _TEXTS["restarting"]
 
 
 class ProfileLease:
@@ -112,18 +113,22 @@ class Subscription:
         """
         try:
             yield from self.run.backlog(self.after, self.high)
-            while True:
-                try:
-                    line = self.lines.get(timeout=ping_s)
-                except queue.Empty:
-                    yield None
-                    continue
-                if line is None:
-                    return
-                self.queued -= len(line)
-                yield line
+            yield from self.live(ping_s)
         finally:
             self.run.unsubscribe(self)
+
+    def live(self, ping_s: float) -> Generator[bytes | None]:
+        """Yield each event made since this page joined; None whenever `ping_s` passes quietly."""
+        while True:
+            try:
+                line = self.lines.get(timeout=ping_s)
+            except queue.Empty:
+                yield None
+                continue
+            if line is None:
+                return
+            self.queued -= len(line)
+            yield line
 
 
 class Run:
@@ -156,7 +161,6 @@ class Run:
         self.finished = False  # a terminal event was made: the request is over
         self.closed = False  # nothing more will come (its reply may still be spoken after `done`)
         self.outcome = ""  # the terminal event it made: "done", "stopped" or "error"
-        self.checkpoint: dict[str, object] | None = None
         self._lock = threading.Lock()
         self._events: deque[tuple[int, bytes]] = deque()
         self._memory = 0
@@ -202,16 +206,10 @@ class Run:
         """
         if kind == "error":
             values.setdefault("reference", reference(self.request))
-        said = str(values.get("text", "")).split("\n\n") if kind == "done" else []
-        if any(part.endswith(MAINTENANCE) for part in said):  # notes may stand around it
-            self.failure = "ModelError"  # no model answered: the reply only says so
+        kind, values = self.noted(kind, values)
         with self._lock:
             if self.closed or self._cut:
                 return
-            if _provisional(kind, values.get("accepted")):
-                # Keep the event number, but no payload can be replayed as prose.
-                kind = "progress"
-                values = {"phase": "generating"}
             if kind in LIVE_ONLY:
                 line = event_line({"type": kind, **values})
             else:
@@ -226,6 +224,16 @@ class Run:
                     self.outcome = kind
             for sub in self._subscribers:
                 self._offer(sub, line)
+
+    def noted(self, kind: str, values: dict[str, object]) -> tuple[str, dict[str, object]]:
+        """Return an event as it may be kept, and note when it says that no model answered."""
+        said = str(values.get("text", "")).split("\n\n") if kind == "done" else []
+        if any(part.endswith(MAINTENANCE) for part in said):  # notes may stand around it
+            self.failure = "ModelError"  # no model answered: the reply only says so
+        if _provisional(kind, values.get("accepted")):
+            # Keep the event number, but no payload can be replayed as prose.
+            return "progress", {"phase": "generating"}
+        return kind, values
 
     @staticmethod
     def _offer(sub: Subscription, line: bytes) -> None:

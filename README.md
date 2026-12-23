@@ -261,7 +261,8 @@ jarvisctl uninstall
 It lists what it stops and removes and what it keeps, then asks you to type `yes`. It stops and disables
 Jarvis's user units and removes them, the Python environment the installer made and the `jarvisctl` command
 link. Your config, your data (memory, transcripts, the audit log, keys) and the model and voice files always
-stay: no command deletes them, and it says at the end where they are. The source checkout, the workspace,
+stay: `uninstall` never deletes them, and says at the end where they are (`jarvisctl forget` deletes
+what Jarvis keeps about you, when you ask for it). The source checkout, the workspace,
 Strata and its model and Voxtype's settings are never touched; delete the checkout yourself afterwards.
 Running it again changes nothing. See [uninstall](docs/configuration.md#uninstall).
 

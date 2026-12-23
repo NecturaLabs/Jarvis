@@ -66,9 +66,6 @@ class Web:
         tools = body.get("tools") or [{}]
         if tools[0].get("function", {}).get("name") != "verdict":
             return None
-        # The Python server keeps the rules in the model server's memory for good. Here, as for a
-        # web request, they stay as long as others do.
-        body.pop("strata_prefix", None)
         self.judged.append(body)
         said = self.says(json.loads(body["messages"][1]["content"])["requests"][0]["sends"])
         if isinstance(said, int):
@@ -216,6 +213,47 @@ def test_a_refused_look_up_never_leaves(two: Two) -> None:
     assert contract.TEXTS["filter"]["unchecked"] in two.same(SEARCH, {"query": "terns"})
 
 
+def test_the_rules_stay_in_the_model_servers_memory(two: Two) -> None:
+    assert '"ok": false' in two.same(SEARCH, {"query": "bad herons"})
+    first, second = two.webs[1].judged
+    assert first["messages"][0] != second["messages"][0]
+    for judged in (first, second):
+        assert judged["strata_prefix"] == {"messages": 1}
+
+
+def test_a_model_server_that_is_off_is_not_waited_for(
+    two: Two, caplog: pytest.LogCaptureFixture
+) -> None:
+    pair, web = two.pairs[1], two.webs[1]
+    pair.strata.stop()
+    assert contract.TEXTS["filter"]["unchecked"] in two.one(1, SEARCH, {"query": "herons"})
+    assert not web.left
+    assert pair.side.site.chat.line("")["running"] == 0
+    ended = [line for line in caplog.records if "model.call.ended" in str(line.__dict__)]
+    assert ["lasting" in str(line.__dict__) for line in ended] == [True]
+    # The owner's own is not judged, so it needs no model.
+    assert '"ok": true' in two.one(1, SEARCH, {"query": "herons"}, "owner")
+
+
+def test_the_judge_says_nothing_for_the_user(two: Two) -> None:
+    side = two.pairs[1].side
+    kept = side.site.research.filter.recent
+    computer = next(iter(side.site.computers().computers(side.kept["tester profile"]))).id
+    call = {"messages": [{"role": "user", "content": "plain"}]}
+    assert " 200 " in two.one(1, COMPLETIONS, call)
+    assert kept.of(computer)[0] == "plain"
+
+    def says(_sent: str) -> str:
+        if len(two.webs[1].judged) == 1:
+            kept.said(computer, "newer")  # a call that the Python server answers itself
+        return "violence"
+
+    two.webs[1].says = says
+    assert '"ok": false' in two.one(1, SEARCH, {"query": "herons"})
+    assert len(two.webs[1].judged) == 2
+    assert kept.of(computer)[0] == "newer"
+
+
 def test_the_owners_switch_holds_from_the_next_look_up(two: Two) -> None:
     for on in (True, False, True):
         filterswitch.switch("violence", on=on)
@@ -243,6 +281,13 @@ def test_the_owner_is_judged_only_for_people_in_a_call(two: Two) -> None:
     assert two.webs[1].left[-1] == "bad herons"
     said = two.same(SEARCH, {"query": "bad herons", "callers": False})
     assert '"ok": false' in said
+
+
+def test_what_an_unjudged_search_listed_is_judged_for_people_in_a_call(two: Two) -> None:
+    two.same(SEARCH, {"query": "tides"}, "owner")
+    assert not two.webs[1].judged
+    two.same(READ, {"url": LISTED, "callers": True}, "owner")
+    assert len(two.webs[1].judged) == 1
 
 
 def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(two: Two) -> None:

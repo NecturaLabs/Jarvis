@@ -71,6 +71,8 @@ def pack(root: Path, built: Path, out: Path, third_party: str) -> None:
     with tarfile.open(archive, "w:zst", options=SMALL) as files:
         for name in build.names:
             _add(files, name, (built / name).read_bytes(), 0o755)
+        # For who unpacks it without Jarvis: an update writes the same from what it unpacked.
+        _add(files, programbuilds.SUMS, programbuilds.sums(built, build.names).encode(), 0o644)
         _add(files, "LICENSE", (root / "LICENSE").read_bytes(), 0o644)
         _add(files, "THIRD-PARTY.txt", third_party.encode(), 0o644)
     with archive.open("rb") as packed:

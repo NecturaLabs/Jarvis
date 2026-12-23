@@ -3,12 +3,14 @@
 use http::StatusCode;
 use jarvis_contracts::{CHOICES, Json, LIMITS};
 use serde_json::{Map, Value, json};
+use tokio::runtime::Handle;
 
-use super::{AfterChange as _, Answer, Api, Asked, Said};
+use super::{Answer, Api, Asked, Said};
 use crate::{
     link::Question,
     query::Query,
     store::{access::Identity, chats::MOST_CHATS},
+    told,
     words::plain_line,
 };
 
@@ -27,8 +29,9 @@ impl Api {
     /// first request runs, and whose messages all wait.
     pub(super) fn chats_of(&self, user: &Identity) -> anyhow::Result<Value> {
         let profile = &user.profile;
+        // In this order a reply that is saved meanwhile is in one of the two.
+        let mut told = self.life.unsaved(profile);
         let kept = self.chats.of(profile).recent()?;
-        let mut told = self.ask(Question::Chats { profile })?;
         let is_kept = |id: &Value| {
             kept.iter()
                 .any(|(key, _)| Some(key.as_str()) == id.as_str())
@@ -89,12 +92,16 @@ impl Api {
         let profile = &user.profile;
         let read = || self.chats.of(profile).get(key, paged, &self.shown);
         let mut kept = read()?;
-        let mut told = self.ask(Question::Chat {
-            request: asked.request,
-            profile,
-            chat: key,
-            cold: kept.as_ref().and_then(|kept| kept.cold.as_deref()),
-        })?;
+        // Opening a quiet chat gets it ready for its next request.
+        if let Some(session) = kept.as_ref().and_then(|kept| kept.cold.as_deref()) {
+            self.ask(Question::Thaw {
+                request: asked.request,
+                profile,
+                session,
+            })?;
+        }
+        let going_on = self.life.going_on(profile, key);
+        let mut told = Handle::current().block_on(going_on);
         let mut running = told["running"].take();
         let (steers, queue) = (told["steers"].take(), told["queue"].take());
         let has = |list: &Value| list.as_array().is_some_and(|list| !list.is_empty());
@@ -206,7 +213,11 @@ impl Api {
                 TEXTS.at("invalid").words(),
             ));
         };
-        Ok(match self.delete(user, &[key.to_owned()])? {
+        let gone = match self.delete(user, &[key.to_owned()]) {
+            Ok(gone) => gone,
+            Err(error) => return Ok(kept(asked, user, &error, "kept")),
+        };
+        Ok(match gone {
             None => Said::error(StatusCode::CONFLICT, TEXTS.at("busy").words()),
             Some(gone) if gone.is_empty() => {
                 Said::error(StatusCode::NOT_FOUND, TEXTS.at("missing").words())
@@ -229,7 +240,11 @@ impl Api {
                 TEXTS.at("choose").words(),
             ));
         };
-        Ok(match self.delete(user, &keys)? {
+        let gone = match self.delete(user, &keys) {
+            Ok(gone) => gone,
+            Err(error) => return Ok(kept(asked, user, &error, "all_kept")),
+        };
+        Ok(match gone {
             None => Said::error(StatusCode::CONFLICT, TEXTS.at("busy").words()),
             Some(gone) => Said::json(StatusCode::OK, &json!({"deleted": gone})),
         })
@@ -237,30 +252,29 @@ impl Api {
 
     /// Deletes chats with what waits in them. Returns the ones that were there, or `None` while a
     /// request of the account runs or waits.
-    fn delete(&self, user: &Identity, keys: &[String]) -> Result<Option<Vec<String>>, super::Halt> {
+    fn delete(&self, user: &Identity, keys: &[String]) -> anyhow::Result<Option<Vec<String>>> {
         let profile = &user.profile;
-        if self.ask(Question::Holds { profile })? != json!(false) {
+        if self.life.line.holds(profile) {
             return Ok(None);
         }
         let mut gone = self.chats.of(profile).delete(keys)?;
-        let dropped = self
-            .ask(Question::DropQueues {
-                profile,
-                chats: keys,
-            })
-            .after_change()?;
-        for key in dropped.as_array().into_iter().flatten() {
-            let key = key.as_str().unwrap_or_default();
-            if !gone.iter().any(|gone| gone == key) {
-                gone.push(key.to_owned());
+        for key in keys {
+            if self.life.queues.drop_chat(profile, key) && !gone.contains(key) {
+                gone.push(key.clone());
             }
         }
         Ok(Some(gone))
     }
 }
 
+/// Nothing was deleted. Python would not know what waits in the chats, so it is not asked.
+fn kept(asked: &Asked<'_>, user: &Identity, error: &anyhow::Error, words: &str) -> Said {
+    told::not_deleted(asked.request, &user.profile, error);
+    Said::error(StatusCode::INTERNAL_SERVER_ERROR, TEXTS.at(words).words())
+}
+
 /// Whether `words` can name a chat or a picture: 32 small hex digits.
-fn is_id(words: &str) -> bool {
+pub fn is_id(words: &str) -> bool {
     words.len() == 32
         && words
             .bytes()

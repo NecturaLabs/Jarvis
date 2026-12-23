@@ -198,7 +198,7 @@ def serve(control: socket.socket) -> None:
 def main() -> int:
     """Serve the socket given as standard input."""
     control = socket.socket(fileno=os.dup(0))
-    page_of(Body("https://tides.example/", _SAMPLE, "text/html", ""))
+    page_of(Body("http://127.0.0.1/", _SAMPLE, "text/html", ""))
     gc.collect()
     gc.freeze()  # what is there now is no garbage: a child leaves it, and with it the shared pages
     serve(control)

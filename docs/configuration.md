@@ -74,7 +74,7 @@ to disable the model’s command tool in every permission mode.
 | Jarvis's own Voxtype settings (generated) | `~/.config/jarvis-host/voxtype.toml`, `voxtype-card.toml` for Whisper on the graphics card, and `voxtype-speech-test.toml` for `jarvisctl speech-test` | `jarvisctl run`, at each start; `jarvisctl speech-test` |
 | Your own skills | `~/.config/jarvis-host/skills/<name>.md`, the folder and files yours alone ([ADR 0024](adr/0024-owner-skills.md)) | you, by hand; read at the next `jarvisctl restart` |
 | User units | `~/.config/systemd/user/jarvis.service` and `jarvis-strata.service`; `jarvis-update.timer` and `jarvis-update.service` while automatic updates are on | `jarvisctl setup`, `jarvisctl update` |
-| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made, model folders Jarvis made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists except the model folders |
+| Install record | `~/.local/state/jarvis-host/installed.json` (mode 0600): the units Jarvis wrote, the environment and `jarvisctl` link the installer made | `jarvisctl setup`, the installer, `jarvisctl update --auto`; `jarvisctl uninstall` removes what it lists |
 | The `jarvisctl` command | `~/.local/bin/jarvisctl`, a link to the checkout's `.venv/bin/jarvisctl`, made only where no file of that name is | the installer |
 | Strata API key, Spotify tokens, audit log, action count, reminders and scheduled requests, Strata log | `~/.local/state/jarvis-host/` (`$XDG_STATE_HOME/jarvis-host/`): `strata.env`, `spotify-token.json`, `audit.jsonl` (and five older `audit.jsonl.1` to `.5`), `actions.json`, `schedule.json` (and its `schedule.json.lock`), `strata.log` | Jarvis; the key, token, log, count and jobs files are mode 0600 |
 | Jarvis's workspace: what it makes without a path, exported chats | `~/Documents/Jarvis` (`files.workspace`), mode 0700; its `workspace-files.json` list of files Jarvis made is in the state folder | Jarvis makes it (when it starts, at `jarvisctl setup`); you may use it too |
@@ -227,7 +227,12 @@ audit log, with errors and applied revisions also in the timer's systemd journal
 shows availability as of the last fetch, automatic update settings and the last audit result.
 
 An update starts again only what ran before it. When the model server or the voice service ran and does not come
-back, the update tries it again, then names it and exits 1.
+back, the update tries it again, then names it and exits 1. A model server that you stop while the update runs
+stays off.
+
+`jarvisctl setup` and `jarvisctl update --auto on` never write over a service of your own that has the name of one of
+Jarvis's, such as `jarvis.service`: they name the file and change nothing until you move it away. Jarvis knows its
+own units by their `Description=` line, so change one with a drop-in (`systemctl --user edit`), not in the file.
 
 A Strata on this PC is kept current too ([ADR 0032](adr/0032-jarvis-keeps-strata-current.md)).
 `jarvisctl doctor` warns when Strata's signed update feed offers a newer engine or Control, and
@@ -256,13 +261,16 @@ changes nothing.
 The `.venv` goes only when all that is in it came with Jarvis. With one file or link of yours in it, or a folder that
 cannot be read, all of it stays, and a note names the file. Move or delete that file and run the command again. The
 environment and the link are looked at once more right before they go, so a file you put there meanwhile stays, too.
-The command then exits 1.
+The command then exits 1. Without an install record, a service of your own that has the name of one of Jarvis's stays
+and is named.
 
 Your settings and skills (`~/.config/jarvis-host`), your data (`~/.local/state/jarvis-host`: memory,
 transcripts, recordings, the audit log, keys and tokens) and the model and voice files (`data_dir`)
 always stay. The end of the command says where they are, so that you can delete them by hand. The options
 `--remove-config`, `--remove-data` and `--remove-models` of earlier releases are gone: with one of them the
-command says so, exits 2 and removes nothing.
+command says so, exits 2 and removes nothing. An environment that may hold files of yours stays, too: one with
+a folder or file that no Python environment has, one with a file that the config or a Strata run config
+names, or any while one of those cannot be read.
 
 Never touched either: the source checkout (the default one lies in the state folder), the workspace,
 Strata and its model, Voxtype's own settings and anything else Jarvis did not make. `--agent` answers with `units`,
@@ -1426,13 +1434,14 @@ After its sources change, it is not used until there is a new build.
 | `media` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` downloads and watches videos, also the ones Jarvis Web watches for its accounts. Without a usable program Python does. A download that had started when the program crashed has failed, and Jarvis says so. |
 | `pc` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, reads, searches and writes your files, within the same [`[files]`](#files-the-folders-jarvis-may-read-and-write) rules. Pictures stay on Python. Without a usable program Python does all of it. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `desktop` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists, changes and closes the open windows, takes screenshots, finds and opens programs, Steam games and web pages, and changes the PC's volume, its media players and its power. Without a usable program Python does all of it. What the program had when it crashed or stopped answering is not done again, and Jarvis says that it may have been. |
-| `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file, and answers the memory tools. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. |
+| `memory` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` keeps, finds and forgets long-term memories, in the same file, and answers the memory tools. It also answers `search_transcripts`, which finds what was said in earlier sessions. Before it first changes that file it leaves a copy beside it, `memory.sqlite.jarvis-before-first-change`, which goes with the first memory you correct or forget, or after 30 days. A file of yours at that name is not replaced: there is no copy then, and Jarvis names the file when you forget something. Only `jarvisctl forget --everything` deletes it, with everything else of that name. A request waits at most a quarter of a second for its memories and then goes on without them. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. The Memories page of Jarvis Web follows this setting too. `jarvisctl memory` works on the same file either way. With `"rust"` `jarvis-tools` also changes your notes (`remember`), in the same `notes.json`; there is no copy of that file, and Jarvis Web's agents still change notes in Python. |
 | `commands` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` runs the shell commands of [`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder of [`[coding.shell]`](#codingshell-commands-in-a-project-folder), with the same limits and the same sandbox, in a second `jarvis-tools` of their own. Whose request may run one stays with Python. Without a usable program Python runs them. When the program ends with a command, the command is ended too and not run again, and Jarvis says that what it did is not known. A command kept in the background ends with the program as well. |
 | `processes` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` lists the running programs, says which of them are never stopped, and stops one. Watching one stays on Python, and so does which of them a request was shown. Without a usable program Python does it all. A stop that got no answer is not made again. |
 | `artifacts` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. In Jarvis Web, Python still saves and deletes the files. Without a usable program Python does all of it, except the pages of reports and plans, which always need the program. A write the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been done. |
 | `calculate` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` works out sums, with the calculator of the terminal client and of Jarvis Web's engine. Whether the numbers in a sum came from anyone stays with Python. Without a usable program, or without its answer, Python works the sum out. |
 | `schedule` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` sets, lists and cancels reminders and scheduled requests, and gives those that are due to the voice service. Both sides use the same file and the same lock, so a reminder is said once, also right after a change of this setting. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. |
 | `gate` | `"python"` | `"python"`, `"compare"` | Python decides whether a tool call may run. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. What your words allow in a web chat is not compared. |
+| `guides` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` reads the guides that `read_skill` and `os_skill` give the model: Jarvis's own, yours in `~/.config/jarvis/skills/`, those of the plugins you enabled and Omarchy's, by the same rules, and writes their list for the prompt. They are read once, when Jarvis starts. Without a usable program Python does all of it. `jarvisctl doctor` and downloading plugins stay on Python. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web

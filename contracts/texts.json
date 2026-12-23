@@ -40,7 +40,10 @@
     "effort": "Choose a chat and a thinking effort.",
     "choose": "Choose the chats to delete.",
     "busy": "Wait for the reply to finish first.",
-    "no_image": "This image could not be found."
+    "kept": "Jarvis couldn't delete that chat.",
+    "all_kept": "Jarvis couldn't delete those chats.",
+    "no_image": "This image could not be found.",
+    "new": "New chat"
   },
   "sites": {
     "id": "An id is required.",
@@ -179,11 +182,35 @@
     "sign_in": "Sign in to view this artifact."
   },
   "run": {
-    "none": "No run is going on in this chat."
+    "none": "No run is going on in this chat.",
+    "elsewhere": "Jarvis is working in another chat. Your message will send when it finishes.",
+    "busy": "You already have a request in line, or the line is full. Try again shortly.",
+    "restarting": "Jarvis is restarting. Try again in a moment.",
+    "unsaved": "Could not save this reply. Try again.",
+    "session_changed": "Browser session changed. Send the message again from this session."
+  },
+  "message": {
+    "invalid": "Invalid request.",
+    "words": "Enter a message of up to {most} characters.",
+    "options": "Invalid speech or effort option.",
+    "chat": "Invalid chat or recording.",
+    "pictures": "Attach up to {most} valid images.",
+    "picture": "Invalid image attachment.",
+    "no_pictures": "Image attachments are unavailable here.",
+    "picture_gone": "An attached image expired or could not be found. Attach it again."
+  },
+  "queue": {
+    "full": "Up to {chat} messages can wait in a chat, and {account} in all.",
+    "gone": "That message is no longer waiting.",
+    "not_started": "Jarvis could not start that message. It waits first in the queue: try again."
   },
   "compaction": {
+    "running": "Compacting the conversation",
     "too_little": "There is too little conversation to save space by compacting.",
-    "failed": "Summary failed. Kept the previous context."
+    "failed": "Summary failed. Kept the previous context.",
+    "cancelled": "Compaction was cancelled.",
+    "busy": "Wait for the current reply to finish before compacting.",
+    "restarting": "Jarvis is restarting. Try compacting again in a moment."
   },
   "look_up": {
     "invalid": "Invalid web request.",
@@ -255,6 +282,8 @@
     "discord": "Enter a numeric Discord user ID."
   },
   "request": {
+    "unchecked": "Not run: what this request may change could not be checked.",
+    "unread_pictures": "The pictures sent with this message could not be read, so there is nothing to look at. Attach them again.",
     "added": "(The user adds, while you work on this request:)",
     "note": "(Jarvis's note, not the user's words, while you work on this request:)",
     "heard_more": "(More was heard in PC audio, while you work on this request:)",

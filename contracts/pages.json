@@ -95,7 +95,11 @@
       "frame",
       "object",
       "embed",
-      "meta(?!(?: charset=\"utf-8\"| name=\"(?:viewport|color-scheme)\" content=\"[^\"<>]{0,100}\")>)"
+      "meta"
+    ],
+    "open": [
+      "meta charset=\"utf-8\">",
+      "meta name=\"(?:viewport|color-scheme)\" content=\"[^\"<>]{0,100}\">"
     ],
     "policy": [
       "default-src 'none'",

@@ -55,6 +55,7 @@ ASKS = (
     '<meta name="color-scheme" content="light dark">'
     '<meta name="viewport" content="a" http-equiv="refresh"><meta\nhttp-equiv=refresh content=1>'
     '<LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <links></p>'
+    "<l\u0131nk><l\u0130nk><lin\u212a><"  # letters that only look like it are no tag
     '<iframe srcdoc="&lt;link rel=dns-prefetch href=//a.example&gt;"></iframe>'
     "<iFrame/srcdoc=a><frame src=a><object data=a></object><embed src=a><svg><link><"
 )
@@ -63,6 +64,7 @@ ASKS_NOTHING = (
     '<meta name="color-scheme" content="light dark">'
     '<!meta name="viewport" content="a" http-equiv="refresh"><!meta\nhttp-equiv=refresh content=1>'
     '<!LINK rel=preconnect href="//a.example"><p>Grüße &lt;link&gt; <!links></p>'
+    "<l\u0131nk><l\u0130nk><lin\u212a><"
     '<!iframe srcdoc="&lt;link rel=dns-prefetch href=//a.example&gt;"></iframe>'
     "<!iFrame/srcdoc=a><!frame src=a><!object data=a></object><!embed src=a><svg><!link><"
 )
@@ -304,6 +306,14 @@ def test_without_the_program_no_page_is_sent(tmp_path: Path) -> None:
         assert b"secret" not in said[1]
         listed = _json(side, "/api/artifacts", "tester")["artifacts"]
         assert [one["kind"] for one in listed] == ["html"]  # by its name
+
+
+@pytest.mark.parametrize("piece", ["<", "<meta", '<meta name="viewport" content="', "<link>"])
+def test_the_largest_document_is_sent_whatever_it_repeats(side: Side, piece: str) -> None:
+    words = piece * (MAX_ARTIFACT_BYTES // len(piece))
+    (files_of(side) / FILES["private"][0]).write_text(words, "utf-8")
+    sent = words if piece == "<" else words.replace("<", "<!")
+    assert _see(side, _preview("private"), "tester")[::2] == (200, sent.encode())
 
 
 def test_a_document_is_shown_to_whoever_sees_its_page(side: Side) -> None:

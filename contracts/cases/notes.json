@@ -1,0 +1,420 @@
+[
+  {
+    "about": "the first note makes the file",
+    "before": null,
+    "args": {
+      "note": "Keep replies short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Keep replies short.. They are now numbered: 1. Keep replies short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Keep replies short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a note goes to the end, and the mark of another stays",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Keep replies short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Keep replies short.. They are now numbered: 1. Always say the time.; 2. Speak slowly.; 3. Never sing.; 4. Keep replies short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 0}, {\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"Keep replies short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a note heard in PC audio is marked",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Keep replies short."
+    },
+    "request": {
+      "foreign": true
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Keep replies short.. They are now numbered: 1. Always say the time.; 2. Speak slowly.; 3. Never sing.; 4. Keep replies short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 0}, {\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"Keep replies short.\", \"at\": 0, \"heard\": true}], \"version\": 1}"
+  },
+  {
+    "about": "a note kept already is not kept twice, nor marked again",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Never sing."
+    },
+    "request": {
+      "foreign": true
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Never sing.. They are now numbered: 1. Always say the time.; 2. Speak slowly.; 3. Never sing.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 0}, {\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "letters count: another case is another note",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "never sing."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: never sing.. They are now numbered: 1. Always say the time.; 2. Speak slowly.; 3. Never sing.; 4. never sing.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 0}, {\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"never sing.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "one is removed and the others move up",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "remove": 1
+    },
+    "drops": [
+      "Always say the time."
+    ],
+    "said": {
+      "text": "Notes removed: Always say the time.. They are now numbered: 1. Speak slowly.; 2. Never sing.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "one takes the place of another",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Sing at noon.",
+      "remove": 3
+    },
+    "drops": [
+      "Never sing."
+    ],
+    "said": {
+      "text": "Notes removed: Never sing.; kept: Sing at noon.. They are now numbered: 1. Always say the time.; 2. Speak slowly.; 3. Sing at noon.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 0}, {\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Sing at noon.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a note that is removed and given again goes to the end, with its new mark",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Always say the time.",
+      "remove": 1
+    },
+    "request": {
+      "foreign": true
+    },
+    "drops": [
+      "Always say the time."
+    ],
+    "said": {
+      "text": "Notes removed: Always say the time.; kept: Always say the time.. They are now numbered: 1. Speak slowly.; 2. Never sing.; 3. Always say the time.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Speak slowly.\", \"at\": 0, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"Always say the time.\", \"at\": 0, \"heard\": true}], \"version\": 1}"
+  },
+  {
+    "about": "the last one leaves no file",
+    "before": "{\"notes\": [{\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "remove": 1
+    },
+    "drops": [
+      "Never sing."
+    ],
+    "said": {
+      "text": "Notes removed: Never sing.. They are now numbered: none. Say so in a few words.",
+      "ok": true
+    },
+    "after": null
+  },
+  {
+    "about": "there is no such number",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "remove": 4
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: there is no note 4.",
+      "ok": false
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "there is no such number, so the note beside it is not kept",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Keep replies short.",
+      "remove": 9
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: there is no note 9.",
+      "ok": false
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "there are none to remove",
+    "before": null,
+    "args": {
+      "remove": 1
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: there are no notes.",
+      "ok": false
+    },
+    "after": null
+  },
+  {
+    "about": "nothing is given",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {},
+    "drops": [],
+    "said": {
+      "text": "Not run: nothing was given. Give a note or a number.",
+      "ok": false
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "a note of blanks is nothing",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": " \t\n​  "
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: nothing was given. Give a note or a number.",
+      "ok": false
+    },
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "the oldest goes when there is no more room",
+    "before": "{\"notes\": [{\"text\": \"Rule 1.\", \"at\": 1}, {\"text\": \"Rule 2.\", \"at\": 1}, {\"text\": \"Rule 3.\", \"at\": 1}, {\"text\": \"Rule 4.\", \"at\": 1}, {\"text\": \"Rule 5.\", \"at\": 1}, {\"text\": \"Rule 6.\", \"at\": 1}, {\"text\": \"Rule 7.\", \"at\": 1}, {\"text\": \"Rule 8.\", \"at\": 1}, {\"text\": \"Rule 9.\", \"at\": 1}, {\"text\": \"Rule 10.\", \"at\": 1}, {\"text\": \"Rule 11.\", \"at\": 1}, {\"text\": \"Rule 12.\", \"at\": 1}, {\"text\": \"Rule 13.\", \"at\": 1}, {\"text\": \"Rule 14.\", \"at\": 1}, {\"text\": \"Rule 15.\", \"at\": 1}, {\"text\": \"Rule 16.\", \"at\": 1}, {\"text\": \"Rule 17.\", \"at\": 1}, {\"text\": \"Rule 18.\", \"at\": 1}, {\"text\": \"Rule 19.\", \"at\": 1}, {\"text\": \"Rule 20.\", \"at\": 1}, {\"text\": \"Rule 21.\", \"at\": 1}, {\"text\": \"Rule 22.\", \"at\": 1}, {\"text\": \"Rule 23.\", \"at\": 1}, {\"text\": \"Rule 24.\", \"at\": 1}, {\"text\": \"Rule 25.\", \"at\": 1}, {\"text\": \"Rule 26.\", \"at\": 1}, {\"text\": \"Rule 27.\", \"at\": 1}, {\"text\": \"Rule 28.\", \"at\": 1}, {\"text\": \"Rule 29.\", \"at\": 1}, {\"text\": \"Rule 30.\", \"at\": 1}, {\"text\": \"Rule 31.\", \"at\": 1}, {\"text\": \"Rule 32.\", \"at\": 1}, {\"text\": \"Rule 33.\", \"at\": 1}, {\"text\": \"Rule 34.\", \"at\": 1}, {\"text\": \"Rule 35.\", \"at\": 1}, {\"text\": \"Rule 36.\", \"at\": 1}, {\"text\": \"Rule 37.\", \"at\": 1}, {\"text\": \"Rule 38.\", \"at\": 1}, {\"text\": \"Rule 39.\", \"at\": 1}, {\"text\": \"Rule 40.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Rule 41."
+    },
+    "drops": [
+      "Rule 1."
+    ],
+    "said": {
+      "text": "Notes kept: Rule 41.. They are now numbered: 1. Rule 2.; 2. Rule 3.; 3. Rule 4.; 4. Rule 5.; 5. Rule 6.; 6. Rule 7.; 7. Rule 8.; 8. Rule 9.; 9. Rule 10.; 10. Rule 11.; 11. Rule 12.; 12. Rule 13.; 13. Rule 14.; 14. Rule 15.; 15. Rule 16.; 16. Rule 17.; 17. Rule 18.; 18. Rule 19.; 19. Rule 20.; 20. Rule 21.; 21. Rule 22.; 22. Rule 23.; 23. Rule 24.; 24. Rule 25.; 25. Rule 26.; 26. Rule 27.; 27. Rule 28.; 28. Rule 29.; 29. Rule 30.; 30. Rule 31.; 31. Rule 32.; 32. Rule 33.; 33. Rule 34.; 34. Rule 35.; 35. Rule 36.; 36. Rule 37.; 37. Rule 38.; 38. Rule 39.; 39. Rule 40.; 40. Rule 41.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Rule 2.\", \"at\": 0}, {\"text\": \"Rule 3.\", \"at\": 0}, {\"text\": \"Rule 4.\", \"at\": 0}, {\"text\": \"Rule 5.\", \"at\": 0}, {\"text\": \"Rule 6.\", \"at\": 0}, {\"text\": \"Rule 7.\", \"at\": 0}, {\"text\": \"Rule 8.\", \"at\": 0}, {\"text\": \"Rule 9.\", \"at\": 0}, {\"text\": \"Rule 10.\", \"at\": 0}, {\"text\": \"Rule 11.\", \"at\": 0}, {\"text\": \"Rule 12.\", \"at\": 0}, {\"text\": \"Rule 13.\", \"at\": 0}, {\"text\": \"Rule 14.\", \"at\": 0}, {\"text\": \"Rule 15.\", \"at\": 0}, {\"text\": \"Rule 16.\", \"at\": 0}, {\"text\": \"Rule 17.\", \"at\": 0}, {\"text\": \"Rule 18.\", \"at\": 0}, {\"text\": \"Rule 19.\", \"at\": 0}, {\"text\": \"Rule 20.\", \"at\": 0}, {\"text\": \"Rule 21.\", \"at\": 0}, {\"text\": \"Rule 22.\", \"at\": 0}, {\"text\": \"Rule 23.\", \"at\": 0}, {\"text\": \"Rule 24.\", \"at\": 0}, {\"text\": \"Rule 25.\", \"at\": 0}, {\"text\": \"Rule 26.\", \"at\": 0}, {\"text\": \"Rule 27.\", \"at\": 0}, {\"text\": \"Rule 28.\", \"at\": 0}, {\"text\": \"Rule 29.\", \"at\": 0}, {\"text\": \"Rule 30.\", \"at\": 0}, {\"text\": \"Rule 31.\", \"at\": 0}, {\"text\": \"Rule 32.\", \"at\": 0}, {\"text\": \"Rule 33.\", \"at\": 0}, {\"text\": \"Rule 34.\", \"at\": 0}, {\"text\": \"Rule 35.\", \"at\": 0}, {\"text\": \"Rule 36.\", \"at\": 0}, {\"text\": \"Rule 37.\", \"at\": 0}, {\"text\": \"Rule 38.\", \"at\": 0}, {\"text\": \"Rule 39.\", \"at\": 0}, {\"text\": \"Rule 40.\", \"at\": 0}, {\"text\": \"Rule 41.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "one that is removed makes the room",
+    "before": "{\"notes\": [{\"text\": \"Rule 1.\", \"at\": 1}, {\"text\": \"Rule 2.\", \"at\": 1}, {\"text\": \"Rule 3.\", \"at\": 1}, {\"text\": \"Rule 4.\", \"at\": 1}, {\"text\": \"Rule 5.\", \"at\": 1}, {\"text\": \"Rule 6.\", \"at\": 1}, {\"text\": \"Rule 7.\", \"at\": 1}, {\"text\": \"Rule 8.\", \"at\": 1}, {\"text\": \"Rule 9.\", \"at\": 1}, {\"text\": \"Rule 10.\", \"at\": 1}, {\"text\": \"Rule 11.\", \"at\": 1}, {\"text\": \"Rule 12.\", \"at\": 1}, {\"text\": \"Rule 13.\", \"at\": 1}, {\"text\": \"Rule 14.\", \"at\": 1}, {\"text\": \"Rule 15.\", \"at\": 1}, {\"text\": \"Rule 16.\", \"at\": 1}, {\"text\": \"Rule 17.\", \"at\": 1}, {\"text\": \"Rule 18.\", \"at\": 1}, {\"text\": \"Rule 19.\", \"at\": 1}, {\"text\": \"Rule 20.\", \"at\": 1}, {\"text\": \"Rule 21.\", \"at\": 1}, {\"text\": \"Rule 22.\", \"at\": 1}, {\"text\": \"Rule 23.\", \"at\": 1}, {\"text\": \"Rule 24.\", \"at\": 1}, {\"text\": \"Rule 25.\", \"at\": 1}, {\"text\": \"Rule 26.\", \"at\": 1}, {\"text\": \"Rule 27.\", \"at\": 1}, {\"text\": \"Rule 28.\", \"at\": 1}, {\"text\": \"Rule 29.\", \"at\": 1}, {\"text\": \"Rule 30.\", \"at\": 1}, {\"text\": \"Rule 31.\", \"at\": 1}, {\"text\": \"Rule 32.\", \"at\": 1}, {\"text\": \"Rule 33.\", \"at\": 1}, {\"text\": \"Rule 34.\", \"at\": 1}, {\"text\": \"Rule 35.\", \"at\": 1}, {\"text\": \"Rule 36.\", \"at\": 1}, {\"text\": \"Rule 37.\", \"at\": 1}, {\"text\": \"Rule 38.\", \"at\": 1}, {\"text\": \"Rule 39.\", \"at\": 1}, {\"text\": \"Rule 40.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Rule 41.",
+      "remove": 7
+    },
+    "drops": [
+      "Rule 7."
+    ],
+    "said": {
+      "text": "Notes removed: Rule 7.; kept: Rule 41.. They are now numbered: 1. Rule 1.; 2. Rule 2.; 3. Rule 3.; 4. Rule 4.; 5. Rule 5.; 6. Rule 6.; 7. Rule 8.; 8. Rule 9.; 9. Rule 10.; 10. Rule 11.; 11. Rule 12.; 12. Rule 13.; 13. Rule 14.; 14. Rule 15.; 15. Rule 16.; 16. Rule 17.; 17. Rule 18.; 18. Rule 19.; 19. Rule 20.; 20. Rule 21.; 21. Rule 22.; 22. Rule 23.; 23. Rule 24.; 24. Rule 25.; 25. Rule 26.; 26. Rule 27.; 27. Rule 28.; 28. Rule 29.; 29. Rule 30.; 30. Rule 31.; 31. Rule 32.; 32. Rule 33.; 33. Rule 34.; 34. Rule 35.; 35. Rule 36.; 36. Rule 37.; 37. Rule 38.; 38. Rule 39.; 39. Rule 40.; 40. Rule 41.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Rule 1.\", \"at\": 0}, {\"text\": \"Rule 2.\", \"at\": 0}, {\"text\": \"Rule 3.\", \"at\": 0}, {\"text\": \"Rule 4.\", \"at\": 0}, {\"text\": \"Rule 5.\", \"at\": 0}, {\"text\": \"Rule 6.\", \"at\": 0}, {\"text\": \"Rule 8.\", \"at\": 0}, {\"text\": \"Rule 9.\", \"at\": 0}, {\"text\": \"Rule 10.\", \"at\": 0}, {\"text\": \"Rule 11.\", \"at\": 0}, {\"text\": \"Rule 12.\", \"at\": 0}, {\"text\": \"Rule 13.\", \"at\": 0}, {\"text\": \"Rule 14.\", \"at\": 0}, {\"text\": \"Rule 15.\", \"at\": 0}, {\"text\": \"Rule 16.\", \"at\": 0}, {\"text\": \"Rule 17.\", \"at\": 0}, {\"text\": \"Rule 18.\", \"at\": 0}, {\"text\": \"Rule 19.\", \"at\": 0}, {\"text\": \"Rule 20.\", \"at\": 0}, {\"text\": \"Rule 21.\", \"at\": 0}, {\"text\": \"Rule 22.\", \"at\": 0}, {\"text\": \"Rule 23.\", \"at\": 0}, {\"text\": \"Rule 24.\", \"at\": 0}, {\"text\": \"Rule 25.\", \"at\": 0}, {\"text\": \"Rule 26.\", \"at\": 0}, {\"text\": \"Rule 27.\", \"at\": 0}, {\"text\": \"Rule 28.\", \"at\": 0}, {\"text\": \"Rule 29.\", \"at\": 0}, {\"text\": \"Rule 30.\", \"at\": 0}, {\"text\": \"Rule 31.\", \"at\": 0}, {\"text\": \"Rule 32.\", \"at\": 0}, {\"text\": \"Rule 33.\", \"at\": 0}, {\"text\": \"Rule 34.\", \"at\": 0}, {\"text\": \"Rule 35.\", \"at\": 0}, {\"text\": \"Rule 36.\", \"at\": 0}, {\"text\": \"Rule 37.\", \"at\": 0}, {\"text\": \"Rule 38.\", \"at\": 0}, {\"text\": \"Rule 39.\", \"at\": 0}, {\"text\": \"Rule 40.\", \"at\": 0}, {\"text\": \"Rule 41.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a note that is there already takes no room, though the call was held to the oldest",
+    "before": "{\"notes\": [{\"text\": \"Rule 1.\", \"at\": 1}, {\"text\": \"Rule 2.\", \"at\": 1}, {\"text\": \"Rule 3.\", \"at\": 1}, {\"text\": \"Rule 4.\", \"at\": 1}, {\"text\": \"Rule 5.\", \"at\": 1}, {\"text\": \"Rule 6.\", \"at\": 1}, {\"text\": \"Rule 7.\", \"at\": 1}, {\"text\": \"Rule 8.\", \"at\": 1}, {\"text\": \"Rule 9.\", \"at\": 1}, {\"text\": \"Rule 10.\", \"at\": 1}, {\"text\": \"Rule 11.\", \"at\": 1}, {\"text\": \"Rule 12.\", \"at\": 1}, {\"text\": \"Rule 13.\", \"at\": 1}, {\"text\": \"Rule 14.\", \"at\": 1}, {\"text\": \"Rule 15.\", \"at\": 1}, {\"text\": \"Rule 16.\", \"at\": 1}, {\"text\": \"Rule 17.\", \"at\": 1}, {\"text\": \"Rule 18.\", \"at\": 1}, {\"text\": \"Rule 19.\", \"at\": 1}, {\"text\": \"Rule 20.\", \"at\": 1}, {\"text\": \"Rule 21.\", \"at\": 1}, {\"text\": \"Rule 22.\", \"at\": 1}, {\"text\": \"Rule 23.\", \"at\": 1}, {\"text\": \"Rule 24.\", \"at\": 1}, {\"text\": \"Rule 25.\", \"at\": 1}, {\"text\": \"Rule 26.\", \"at\": 1}, {\"text\": \"Rule 27.\", \"at\": 1}, {\"text\": \"Rule 28.\", \"at\": 1}, {\"text\": \"Rule 29.\", \"at\": 1}, {\"text\": \"Rule 30.\", \"at\": 1}, {\"text\": \"Rule 31.\", \"at\": 1}, {\"text\": \"Rule 32.\", \"at\": 1}, {\"text\": \"Rule 33.\", \"at\": 1}, {\"text\": \"Rule 34.\", \"at\": 1}, {\"text\": \"Rule 35.\", \"at\": 1}, {\"text\": \"Rule 36.\", \"at\": 1}, {\"text\": \"Rule 37.\", \"at\": 1}, {\"text\": \"Rule 38.\", \"at\": 1}, {\"text\": \"Rule 39.\", \"at\": 1}, {\"text\": \"Rule 40.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Rule 9."
+    },
+    "drops": [
+      "Rule 1."
+    ],
+    "said": {
+      "text": "Notes kept: Rule 9.. They are now numbered: 1. Rule 1.; 2. Rule 2.; 3. Rule 3.; 4. Rule 4.; 5. Rule 5.; 6. Rule 6.; 7. Rule 7.; 8. Rule 8.; 9. Rule 9.; 10. Rule 10.; 11. Rule 11.; 12. Rule 12.; 13. Rule 13.; 14. Rule 14.; 15. Rule 15.; 16. Rule 16.; 17. Rule 17.; 18. Rule 18.; 19. Rule 19.; 20. Rule 20.; 21. Rule 21.; 22. Rule 22.; 23. Rule 23.; 24. Rule 24.; 25. Rule 25.; 26. Rule 26.; 27. Rule 27.; 28. Rule 28.; 29. Rule 29.; 30. Rule 30.; 31. Rule 31.; 32. Rule 32.; 33. Rule 33.; 34. Rule 34.; 35. Rule 35.; 36. Rule 36.; 37. Rule 37.; 38. Rule 38.; 39. Rule 39.; 40. Rule 40.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Rule 1.\", \"at\": 0}, {\"text\": \"Rule 2.\", \"at\": 0}, {\"text\": \"Rule 3.\", \"at\": 0}, {\"text\": \"Rule 4.\", \"at\": 0}, {\"text\": \"Rule 5.\", \"at\": 0}, {\"text\": \"Rule 6.\", \"at\": 0}, {\"text\": \"Rule 7.\", \"at\": 0}, {\"text\": \"Rule 8.\", \"at\": 0}, {\"text\": \"Rule 9.\", \"at\": 0}, {\"text\": \"Rule 10.\", \"at\": 0}, {\"text\": \"Rule 11.\", \"at\": 0}, {\"text\": \"Rule 12.\", \"at\": 0}, {\"text\": \"Rule 13.\", \"at\": 0}, {\"text\": \"Rule 14.\", \"at\": 0}, {\"text\": \"Rule 15.\", \"at\": 0}, {\"text\": \"Rule 16.\", \"at\": 0}, {\"text\": \"Rule 17.\", \"at\": 0}, {\"text\": \"Rule 18.\", \"at\": 0}, {\"text\": \"Rule 19.\", \"at\": 0}, {\"text\": \"Rule 20.\", \"at\": 0}, {\"text\": \"Rule 21.\", \"at\": 0}, {\"text\": \"Rule 22.\", \"at\": 0}, {\"text\": \"Rule 23.\", \"at\": 0}, {\"text\": \"Rule 24.\", \"at\": 0}, {\"text\": \"Rule 25.\", \"at\": 0}, {\"text\": \"Rule 26.\", \"at\": 0}, {\"text\": \"Rule 27.\", \"at\": 0}, {\"text\": \"Rule 28.\", \"at\": 0}, {\"text\": \"Rule 29.\", \"at\": 0}, {\"text\": \"Rule 30.\", \"at\": 0}, {\"text\": \"Rule 31.\", \"at\": 0}, {\"text\": \"Rule 32.\", \"at\": 0}, {\"text\": \"Rule 33.\", \"at\": 0}, {\"text\": \"Rule 34.\", \"at\": 0}, {\"text\": \"Rule 35.\", \"at\": 0}, {\"text\": \"Rule 36.\", \"at\": 0}, {\"text\": \"Rule 37.\", \"at\": 0}, {\"text\": \"Rule 38.\", \"at\": 0}, {\"text\": \"Rule 39.\", \"at\": 0}, {\"text\": \"Rule 40.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "lines become one, without what cannot be shown",
+    "before": null,
+    "args": {
+      "note": "First.\n2.  Second\u0007 third​.\r\n"
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: First. 2. Second third .. They are now numbered: 1. First. 2. Second third .. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"First. 2. Second third .\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "letters of other scripts, signs and quotes are kept as they are",
+    "before": null,
+    "args": {
+      "note": "Sag \"Grüß dich\" \\ שלום 日本 👩‍🚀 é."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Sag \"Grüß dich\" \\ שלום 日本 👩 🚀 é.. They are now numbered: 1. Sag \"Grüß dich\" \\ שלום 日本 👩 🚀 é.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Sag \\\"Grüß dich\\\" \\\\ שלום 日本 👩 🚀 é.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a longer note in the file is cut, by letters",
+    "before": "{\"notes\": [{\"text\": \"жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж; 2. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"жжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжжж\", \"at\": 0}, {\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a file with entries nobody can use loses them at the next change",
+    "before": "{\"notes\": [\"x\", 3, null, {\"text\": 5}, {\"text\": \"  \"}, {\"at\": 1}, {\"text\": \"Never\\nsing.\", \"heard\": \"yes\"}, {\"text\": \"Hum.\", \"heard\": true}], \"version\": 1}",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. Never sing.; 2. Hum.; 3. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"Hum.\", \"at\": 0, \"heard\": true}, {\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a file from before there were versions",
+    "before": "{\"notes\": [{\"text\": \"Never sing.\", \"at\": 1}]}",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. Never sing.; 2. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Never sing.\", \"at\": 0}, {\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a file that is no JSON counts as none",
+    "before": "{\"notes\": [",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a file whose notes are no list counts as none",
+    "before": "{\"notes\": {\"text\": \"x\"}, \"version\": 1}",
+    "args": {
+      "remove": 1
+    },
+    "drops": [],
+    "said": {
+      "text": "Not run: there are no notes.",
+      "ok": false
+    },
+    "after": "{\"notes\": {\"text\": \"x\"}, \"version\": 1}"
+  },
+  {
+    "about": "a file of a newer version is set aside",
+    "before": "{\"notes\": [{\"text\": \"Never sing.\", \"at\": 1}], \"version\": 2}",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "a file that is no object counts as none",
+    "before": "[1]",
+    "args": {
+      "note": "Short."
+    },
+    "drops": [],
+    "said": {
+      "text": "Notes kept: Short.. They are now numbered: 1. Short.. Say so in a few words.",
+      "ok": true
+    },
+    "after": "{\"notes\": [{\"text\": \"Short.\", \"at\": 0}], \"version\": 1}"
+  },
+  {
+    "about": "nobody asked for it",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "note": "Short."
+    },
+    "request": {
+      "owner_asked": false
+    },
+    "drops": [],
+    "said": "refused",
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "nobody asked for it, and nothing is given",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {},
+    "request": {
+      "owner_asked": false
+    },
+    "drops": [],
+    "said": "refused",
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "it was scheduled earlier",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "remove": 1
+    },
+    "request": {
+      "scheduled": true
+    },
+    "drops": [
+      "Always say the time."
+    ],
+    "said": "refused",
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  },
+  {
+    "about": "it was heard and scheduled",
+    "before": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}",
+    "args": {
+      "remove": 1
+    },
+    "request": {
+      "scheduled": true,
+      "foreign": true
+    },
+    "drops": [
+      "Always say the time."
+    ],
+    "said": "refused",
+    "after": "{\"notes\": [{\"text\": \"Always say the time.\", \"at\": 1}, {\"text\": \"Speak slowly.\", \"at\": 2, \"heard\": true}, {\"text\": \"Never sing.\", \"at\": 1}], \"version\": 1}"
+  }
+]

@@ -25,6 +25,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the user's words before anything leaves your server. News, history, prevention, help, fiction and games stay
   allowed, and so does what is unclear; what is refused is looked at a second time first. Your own requests are not judged. `jarvisctl webchat filter` lists both and
   switches the one about violence off or on; the one about minors is always on.
+- When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web can share one copy of the speech models. Turn on `audio.speech_process`
   and run `jarvisctl setup`: `jarvis-speech.service` then holds the voices, the noise removal and the web's
@@ -46,6 +47,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `desktop = "rust"` under `[tools]`.
 - `jarvis-tools` can also list your running programs and stop the one you mean. Python still watches them. It is off by
   default: set `processes = "rust"` under `[tools]`.
+- `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
+  Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
@@ -53,6 +56,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   too. Before its first
   change it leaves a private copy of the file, which goes with the first memory you correct or forget, or after 30
   days. A request waits at most a quarter of a second for its memories.
+- With the same setting `jarvis-tools` also finds what was said in earlier sessions and reads one back
+  (`search_transcripts`), with the same answers as Python. It looks only in Jarvis's own folders, reads no link,
+  answers only the user's own request and gives up after 20 seconds.
+- `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
+  `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -62,9 +70,15 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   calls to the model server, on the same PC or on your network, also those over the client's
   WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
   holds the client's voice connections, too, while the speech models stay in Python. It decides what the client may
-  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. It signs accounts in at Spotify
-  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. The Python server
-  answers the rest, and everything without the program or with `server = "python"` under `[webchat]`.
+  look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
+  model server off, a look-up that must be checked first is refused at once. It signs accounts in at Spotify
+  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
+  takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
+  restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
+  request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
+  hangs, a request that needs it ends after half a minute and your next message can go out. The
+  Python server still makes the replies. It answers the rest, and everything without the program or with
+  `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -1409,6 +1423,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   the end when others delete files in it. A folder of artifacts that Jarvis may not read is no longer called empty,
   and two first artifacts can be saved at the same time.
 - A report that the terminal client reads counts for the hour's downloads only when it is sent.
+- A plugin marketplace whose file nests too deep is left out, as any other file that cannot be read, and
+  `jarvisctl doctor` can name a plugin's folder whose name is not text.
 - Jarvis cannot stop the service of Jarvis Web on this PC any more, as it could not stop its voice service, its model
   server and its speech models before.
 - When the saved reminders cannot be read, Jarvis says so and what to do. It said that there were none.
@@ -1443,6 +1459,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A model server or a voice service that ran before an update and does not come back is tried again. When it still
   does not come back, the update names it and ends with exit code 1, also when there was nothing new for Jarvis. A
   model server that cannot start, or a speech process that cannot restart, does not keep the voice service down.
+- A model server that you stop while `jarvisctl update --apply` runs stays off. One that failed is started again.
+- `jarvisctl update --apply` names the model server or the voice service that it could not bring back also when another
+  Jarvis command holds it up.
 - An update that is told to end (`systemctl --user stop jarvis-update.service`) brings back what it had stopped, as it
   does after Ctrl+C, also when it was undoing itself already. The timer's job now has 30 minutes for that. With automatic
   updates on, the job you have is renewed by the first update after this one.
@@ -1453,6 +1472,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   server that nobody has started since login.
 - Asked something while the model server is off, Jarvis says at once that it is off and how to turn it on. Users of
   Jarvis Web and of the terminal client on another computer keep reading that Jarvis cannot answer now.
+- A computer that cancels a call while it waits in line can make its next call at once. It could read that another call
+  was still running.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
 - `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
@@ -1483,9 +1504,29 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `pc_shell` command had started may go on until its time limit.
 - A Spotify command can no longer take effect minutes after Jarvis said that it may have run, when the program that sends
   it had been frozen.
+- `jarvisctl update --apply` notices when one of Jarvis's Rust programs was damaged on the drive and gets it again, also
+  without a newer version. Such a program was taken for whole as long as it could still start.
+- `jarvisctl update --apply` leaves a link that you made among Strata's old versions alone and goes on. It stopped there,
+  so other old versions stayed.
+- `jarvisctl setup` and `uninstall` know the `jarvisctl` link in `~/.local/bin` when the checkout is reached through a
+  linked folder. They took it for somebody else's.
+- `jarvisctl setup` saves a relative path you give it, such as `--data-dir models`, as the full path. It was saved as
+  written and meant another folder wherever Jarvis ran.
+- `jarvisctl update --apply` said that Strata was not updated when it was, and only its old versions could not be
+  removed. It now says both.
+- An update that is undone gives the model server's profile back with the rights it had, for you alone.
 - `jarvisctl uninstall` no longer deletes files of yours in Jarvis's Python environment (`.venv`), such as a model, a
   voice or a script you put there. With one of them in it the whole environment stays, and a note names the file. What
   you put there, or in place of the `jarvisctl` link, while the command waits for your `yes` stays, too.
+- A service of your own that has the name of one of Jarvis's, such as `jarvis.service`, stays as it is. `jarvisctl setup`
+  and `jarvisctl update --auto` name its file and change nothing until you move it away, and `jarvisctl uninstall`
+  without an install record leaves it alone.
+- `jarvisctl setup`, stopped while it asks for the key of another computer's model server, leaves a terminal that shows
+  what you type. After a signal such as a closed session, or Ctrl+Z, the terminal hid it for good.
+- `jarvisctl setup` and `restart` give up after two minutes, and say so, when another Jarvis command changes the mode and
+  does not finish. They waited without an end.
+- `jarvisctl setup` refuses a Strata run config with values only Python reads (`NaN`, half a letter, very deep lists),
+  and says what is wrong in a sentence when its own files cannot be written. It stopped with a Python traceback.
 - Words you say over the notice that Jarvis can't work on requests, or that it lost track of one, are now a request of
   their own. While no engine started, the voice began the old request again without end; after a crash it could do
   twice what it had done already.

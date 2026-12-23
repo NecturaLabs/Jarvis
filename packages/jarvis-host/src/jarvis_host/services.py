@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 STRATA_UNIT = "jarvis-strata.service"
 JARVIS_UNIT = "jarvis.service"
 SPEECH_UNIT = "jarvis-speech.service"  # with `audio.speech_process`
+UPDATE_TIMER, UPDATE_UNIT = "jarvis-update.timer", "jarvis-update.service"
+UPDATE_UV_ENV = "JARVIS_UPDATE_UV"
 WEBCHAT_UNIT = "jarvis-webchat.service"  # written by whoever serves the web chat, not by Jarvis
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -55,6 +57,7 @@ _TITLE_CHARS: Final = _PROFILE["title_characters"]
 # wrapper lets only the check's own refusal (`RAM_SHORT_EXIT`) through: a check that is missing,
 # will not run or crashes (a moved venv exits 203) must not keep the model server from starting.
 RAM_SHORT_EXIT: Final[int] = contract.SERVICES["memory_check"]["exit"]
+DEEPEST: Final = 127  # lists in lists that a run config may have, as other readers of JSON allow
 _FAIL_OPEN: Final[str] = contract.SERVICES["memory_check"]["only_if_short"]
 
 
@@ -158,11 +161,6 @@ def _folders() -> list[str]:
         "XDG_STATE_HOME": paths.xdg_state_home(),
     }
     return [environment_line(name, str(value)) for name, value in values.items()]
-
-
-def xdg_environment() -> str:
-    """Return the lines that name the user's folders, for a unit written elsewhere."""
-    return "".join(f"{line}\n" for line in _folders())
 
 
 def _path(value: object, what: str) -> str:
@@ -311,16 +309,16 @@ def _moved_path(config: Config, value: str, gone: Path | None = None) -> str:
     return str(moved) if moved is not None and moved.exists() else value
 
 
-def _texts(value: object) -> Iterator[str]:
+def texts_in(value: object) -> Iterator[str]:
     """Yield every text in a loaded JSON value."""
     if isinstance(value, str):
         yield value
     elif isinstance(value, list):
         for item in cast("list[object]", value):
-            yield from _texts(item)
+            yield from texts_in(item)
     elif isinstance(value, dict):
         for item in cast("dict[str, object]", value).values():
-            yield from _texts(item)
+            yield from texts_in(item)
 
 
 def stranded_files(config: Config, gone: Path) -> list[str]:
@@ -332,12 +330,13 @@ def stranded_files(config: Config, gone: Path) -> list[str]:
     the removal, so the folder has to stay.
     """
     stranded: list[str] = []
-    for path in {config.strata.run_config, config.strata.coding_run_config} - {Path()}:
+    configs = {config.strata.run_config, config.strata.coding_run_config} - {Path()}
+    for path in sorted(configs, key=str):  # so that the same one is named each time
         try:
             loaded: object = json.loads(path.read_text(encoding="utf-8"))
         except OSError, ValueError, RecursionError:
             continue
-        for text in _texts(loaded):
+        for text in texts_in(loaded):
             if str(gone) in text:
                 moved = _current_path(config, text, gone)
                 if moved == str(gone) or f"{gone}/" in moved:
@@ -463,6 +462,23 @@ class RunConfig:
         return Path(value) if value else None
 
 
+def _check_plain(data: object) -> None:
+    """Refuse what Python reads as JSON and other programs do not: Jarvis writes it out again.
+
+    Raises:
+        ValueError: it holds `NaN`, a number beyond all others or half a letter, or is nested
+            deeper than `DEEPEST`.
+    """
+    level = [data] if isinstance(data, dict | list) else []
+    for _ in range(DEEPEST):
+        inner = (list(one.values()) if isinstance(one, dict) else one for one in level)
+        level = [one for ones in inner for one in ones if isinstance(one, dict | list)]
+    if level:
+        msg = f"it is nested deeper than {DEEPEST}"
+        raise ValueError(msg)
+    json.dumps(data, allow_nan=False, ensure_ascii=False).encode()
+
+
 def read_run_config(config: Config) -> RunConfig:
     """Read `strata.run_config`, without checking that the files it names are there.
 
@@ -480,6 +496,7 @@ def read_run_config(config: Config) -> RunConfig:
         raise StrataSetupError(said("no_run_config"))
     try:
         loaded: object = json.loads(path.read_text(encoding="utf-8"))
+        _check_plain(loaded)
     except (OSError, ValueError, RecursionError) as exc:  # the last: nested too deeply
         raise StrataSetupError(said("unread", path=path, why=exc)) from exc
     written = cast("dict[str, object]", loaded) if isinstance(loaded, dict) else {}
@@ -934,8 +951,44 @@ def speech_unit() -> str:
     return _unit(SPEECH_UNIT, {"folders": _folders()}, jarvisctl=_jarvisctl())
 
 
+def update_units(checkout: Path, uv: str) -> dict[str, str]:
+    """Return the texts of the daily update's timer and of its job, by unit.
+
+    The job names the `uv` to use, for the `PATH` of a user unit may lack it.
+    """
+    program = exec_program(str(checkout / ".venv" / "bin" / "jarvisctl"))
+    values = {"jarvisctl": program, "uv": environment_line(UPDATE_UV_ENV, uv)}
+    return {
+        UPDATE_UNIT: _unit(UPDATE_UNIT, {"folders": _folders()}, **values),
+        UPDATE_TIMER: _unit(UPDATE_TIMER, {}),
+    }
+
+
+def is_ours(unit: str) -> bool:
+    """Whether the file of `unit` describes itself as Jarvis's does, and did in every version."""
+    lines: list[str] = contract.SERVICES["units"][unit]
+    about = next(line for line in lines if line.startswith("Description="))
+    try:
+        return about in (unit_dir() / unit).read_text(encoding="utf-8")
+    except OSError, ValueError:
+        return False
+
+
+def require_ours(*units: str) -> None:
+    """Refuse when one of these units is there and somebody else wrote it.
+
+    Raises:
+        StrataSetupError: it names the file.
+    """
+    for unit in units:
+        path = unit_dir() / unit
+        if os.path.lexists(path) and not is_ours(unit):
+            raise StrataSetupError(said("unit_of_user", path=path))
+
+
 def write_speech_unit() -> Path:
     """Write `jarvis-speech.service` and return its path."""
+    require_ours(SPEECH_UNIT)
     path = unit_dir() / SPEECH_UNIT
     _write_if_changed(path, speech_unit())
     return path
@@ -962,6 +1015,7 @@ def unit_dir() -> Path:
 
 def write_strata_unit(config: Config, key_file: Path) -> Path:
     """Write `jarvis-strata.service` alone and return its path; a ConfigError writes nothing."""
+    require_ours(STRATA_UNIT)
     path = unit_dir() / STRATA_UNIT
     _write_if_changed(path, strata_unit(config, key_file))
     return path
@@ -969,6 +1023,7 @@ def write_strata_unit(config: Config, key_file: Path) -> Path:
 
 def write_voice_unit() -> Path:
     """Install the remote client's voice unit without a local server dependency."""
+    require_ours(JARVIS_UNIT)
     path = unit_dir() / JARVIS_UNIT
     _write_if_changed(path, jarvis_unit(remote=True))
     return path
@@ -984,6 +1039,7 @@ def write_units(config: Config, key_file: Path, pinned: int = 0) -> list[Path]:
         (STRATA_UNIT, strata_unit(config, key_file)),
         (JARVIS_UNIT, jarvis_unit(pinned=pinned)),
     )
+    require_ours(STRATA_UNIT, JARVIS_UNIT)
     directory = unit_dir()
     written: list[Path] = []
     for name, text in texts:
