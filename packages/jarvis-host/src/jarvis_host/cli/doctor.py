@@ -742,19 +742,12 @@ def web_program_check(cfg: config.Config) -> _Checks:
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:
-    """Say whom the Rust engine answers in Jarvis Web, and whether it can (ADR 0073)."""
-    listed = len(cfg.webchat.engine_accounts)
-    if cfg.webchat.engine != "rust" and not listed:
-        return [], []
-
+    """Say whether the Rust engine can answer Jarvis Web's requests (ADR 0073)."""
     from jarvis_host import enginelink  # ruff: ignore[import-outside-top-level] - as above
 
-    who = "all accounts" if cfg.webchat.engine == "rust" else f"{listed} of the accounts"
-    if cfg.webchat.engine == "rust" and listed:
-        who = f"all accounts but {listed}"
     path = enginelink.program(cfg.webchat.engine_program)
-    what = f"the Rust engine for {who} in Jarvis Web"
-    return _program_check(what, path, enginelink.problem(path))
+    why = enginelink.problem(path)
+    return _program_check("the Rust engine for Jarvis Web", path, why, needed=True)
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -1065,7 +1058,7 @@ def _finish_health(cfg: config.Config) -> int:
         "voice.loop",
         "speechproc.server",
         "webchat.server",
-        "webchat.worker",
+        "webchat.toolhost",
     ):
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)

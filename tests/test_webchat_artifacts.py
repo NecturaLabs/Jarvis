@@ -13,6 +13,7 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
+from jarvis_host import enginelink
 from jarvis_host.webchat.artifact_document import RIGHTS
 from jarvis_host.webchat.artifact_store import (
     VIEWER_COOKIE,
@@ -31,6 +32,7 @@ from jarvis_host.webchat.auth import (
     Identity,
 )
 from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -134,7 +136,7 @@ def _running(
     active_limits = limits or SMALL_LIMITS
     usage = UsageStore(tmp_path / "usage.sqlite3", active_limits, store.is_owner)
     artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
-    chat = ChatService(model, sandbox=Sandbox(workspaces))
+    chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
         tmp_path,

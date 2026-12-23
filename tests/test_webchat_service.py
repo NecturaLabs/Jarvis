@@ -56,8 +56,8 @@ from jarvis_host.webchat.terms import TERMS_VERSION
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
+    from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.runs import Run
-    from jarvis_host.webchat.sandbox import Sandbox
     from jarvis_host.webchat.web_state import WebTurn
 
 
@@ -878,7 +878,7 @@ def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
 
     server, origin, ids = discord_site
     server.site = replace(
-        server.site, chat=ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()))
+        server.site, chat=ChatService(_model(), sandbox=cast("EngineSandbox", FakeSandbox()))
     )
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         for name, claimed_owner in (("alice", False), ("bob", True)):
@@ -1250,7 +1250,7 @@ def test_sandbox_draft_relay_waits_for_checked_answer_and_turn_index(tmp_path: P
             draft("Hello!")
             return "Hello!"
 
-    service = ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()))
+    service = ChatService(_model(), sandbox=cast("EngineSandbox", FakeSandbox()))
     chats = Chats(tmp_path / "local" / "chat.sqlite3")
     events: list[tuple[str, dict[str, object]]] = []
     service.reply(chats, None, "First", lambda: False, lambda kind, **v: events.append((kind, v)))
@@ -1459,7 +1459,9 @@ def _workspace_fixture(tmp_path: Path) -> tuple[Server, str]:
         Site(
             "",
             tmp_path,
-            ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox(FakeWorkspaces(ws_root)))),
+            ChatService(
+                _model(), sandbox=cast("EngineSandbox", FakeSandbox(FakeWorkspaces(ws_root)))
+            ),
         ),
     )
     origin = f"http://127.0.0.1:{server.server_address[1]}"
@@ -1808,7 +1810,7 @@ def test_a_sandboxed_turn_gets_the_picture_bytes_and_no_file_in_its_profile(
             given.update(kwargs)
             return "A red rectangle."
 
-    service = ChatService(_model(), sandbox=cast("Sandbox", FakeSandbox()), vision=True)
+    service = ChatService(_model(), sandbox=cast("EngineSandbox", FakeSandbox()), vision=True)
     with service.images.admit("local"):
         image = str(service.images.store_pending(root, _png_bytes())["image"])
     events: list[tuple[str, dict[str, object]]] = []
@@ -2807,7 +2809,7 @@ def test_workspace_rename_is_bound_to_the_authenticated_profile(
     class FakeSandbox:
         workspaces = FakeWorkspaces()
 
-    server.site.chat.sandbox = cast("Sandbox", FakeSandbox())
+    server.site.chat.sandbox = cast("EngineSandbox", FakeSandbox())
     signed_in = {
         name: {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids[f'{name}_tok']}"}
         for name in ("alice", "bob")

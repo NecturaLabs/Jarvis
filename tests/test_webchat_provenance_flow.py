@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from jarvis_host.webchat import sandbox
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 _PAGE = "https://example.com/source"
@@ -59,7 +59,7 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
         "fixture",
         transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=loaded)),
     )
-    site = ChatService(model, sandbox=cast("sandbox.Sandbox", FakeSandbox()))
+    site = ChatService(model, sandbox=cast("EngineSandbox", FakeSandbox()))
     events: list[str] = []
     site.reply(
         chats, "fixture", "Follow up", lambda: stopped, lambda kind, **_v: events.append(kind)

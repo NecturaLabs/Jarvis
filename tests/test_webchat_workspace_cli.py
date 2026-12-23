@@ -19,10 +19,12 @@ from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
+from jarvis_host import enginelink
 from jarvis_host.webchat import workspace_api
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
+from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -131,7 +133,7 @@ def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
     usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
     chat = ChatService(
         model,
-        sandbox=Sandbox(workspaces),
+        sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT),
         on_workspace_written=lambda profile, amount: usage.record_transfer(
             profile, "upload", amount, source="agent"
         ),
@@ -328,7 +330,7 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
     renamed = "renamed.txt"
     worker_profiles: list[str] = []
 
-    def reply(sandbox: Sandbox, profile: Path, *_args: object, **_kwargs: object) -> str:
+    def reply(sandbox: EngineSandbox, profile: Path, *_args: object, **_kwargs: object) -> str:
         # Stand in for the isolated worker at its boundary, without a model or FUSE.
         worker_profiles.append(profile.name)
         folder = sandbox.workspaces.mount(profile.name)
@@ -339,7 +341,7 @@ def test_browser_chat_files_and_gateway_share_the_linked_accounts_workspace(
             assert (folder / renamed).read_text() == "from worker"
         return "Workspace checked."
 
-    monkeypatch.setattr(Sandbox, "reply", reply)
+    monkeypatch.setattr(EngineSandbox, "reply", reply)
     monkeypatch.setattr(
         StrataModel, "probe", lambda _model: ModelStatus(reachable=True, latency_ms=0)
     )

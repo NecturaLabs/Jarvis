@@ -1,9 +1,7 @@
-"""Answer Jarvis Web's requests with the Rust engine in place of the Python worker (ADR 0073).
+"""Answer Jarvis Web's requests with the Rust engine (ADR 0073).
 
-`[webchat] engine` says which of the two answers, for everyone or for one account. `EngineSandbox`
-takes the place of `Sandbox` in the chat service and decides for each request: a request a
-restart cut goes on with the program that began it, any other with the one the settings name. A
-request never changes from one to the other while it runs.
+A request that a restart cut goes on only from a checkpoint of this engine. Any other cut one ends
+as interrupted, for nobody can say what it had done. Without a usable engine no request is answered.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from jarvis_host import enginelink, hostprogram, toolprogram
 from jarvis_host.childlog import ChildLog
 from jarvis_host.enginelink import LONGEST_LINE, NAME, PROTOCOL, data_url, timezone
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import filterswitch, toolhost
+from jarvis_host.webchat import filterswitch
 from jarvis_host.webchat.attachments import UNREAD_PICTURES, attachment_note
 from jarvis_host.webchat.engine_chat import chat_data, marks
 from jarvis_host.webchat.engine_model import ModelCalls, OwnCalls
@@ -91,7 +89,7 @@ SITES: Final = "site_manage"
 
 
 def settings_of(profile: Path) -> config.Config:
-    """Return the profile's own settings, as its worker reads them.
+    """Return the profile's own settings, as its tools read them.
 
     Raises:
         WorkspaceError: they cannot be read. No request starts on settings nobody chose.
@@ -120,12 +118,10 @@ class _Program:
 
 @dataclass(frozen=True, slots=True)
 class EngineSandbox:
-    """Answers with the engine or, by the settings, with the Python worker of `python`."""
+    """Answers with the engine at `program`, in the workspaces and with the settings of `setup`."""
 
-    python: Sandbox
+    setup: Sandbox
     program: Path
-    engine: str = "rust"  # what answers a profile, or "python"
-    others: frozenset[str] = frozenset()  # the profiles the other one answers
     known: Described = field(default_factory=Described)
     tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
     filters: Asks | None = None  # what judges requests to the web; none: `jarvis-tools`
@@ -138,9 +134,9 @@ class EngineSandbox:
     @property
     def workspaces(self) -> Workspaces:
         """The workspaces of the profiles, as the chat service asks for them."""
-        return self.python.workspaces
+        return self.setup.workspaces
 
-    def reply(  # ruff: ignore[too-many-parameters] - one profile turn and its callbacks, as `Sandbox.reply`
+    def reply(  # ruff: ignore[too-many-parameters] - one profile turn and its callbacks
         self,
         profile: Path,
         model: StrataModel,
@@ -158,7 +154,6 @@ class EngineSandbox:
         effort: str = "",
         steering: Steering | None = None,
         steered: Callable[[int], None] | None = None,
-        mode: Callable[[str], None] | None = None,
         turns: Turns | None = None,
         model_wait: Callable[[int | None], None] | None = None,
         context: Callable[[dict[str, int | bool]], None] | None = None,
@@ -168,19 +163,27 @@ class EngineSandbox:
         resume: dict[str, object] | None = None,
         window: int | None = None,
     ) -> str:
-        """Run one request and return its reply. The parameters are those of `Sandbox.reply`."""
-        ours = self.takes(profile.name, web_turn, resume)
-        if ours and resume is not None and not self.usable():
-            return INTERRUPTED  # nobody else knows what was done, and could do it again
-        if not ours or not self.usable():
-            return self.python.reply(
-                profile, model, history, words,
-                cancelled=cancelled, draft=draft, session=session, vision=vision,
-                pictures=pictures, stats=stats, web_turn=web_turn, step=step, effort=effort,
-                steering=steering, steered=steered, mode=mode, turns=turns,
-                model_wait=model_wait, context=context, compacted=compacted, todos=todos,
-                checkpoint=checkpoint, resume=resume, window=window,
-            )  # fmt: skip
+        """Run one request and return its reply.
+
+        `pictures` were checked and re-encoded by the server. `effort` is the thinking effort the
+        request starts at ("" for the config's). Words added to `steering` while it runs go to the
+        engine as they come, and `steered` hears how many it has taken. The engine asks `turns` for
+        the model before each model call and gives it back after (None: it has the model whenever it
+        asks). `model_wait` hears when the request waits long for one. `context`, `compacted`,
+        `todos` and `checkpoint` hear what the engine reports of the request as it runs. A `resume`
+        snapshot is the work of a run a restart cut. `window` is the context the model server
+        serves (None: unknown).
+
+        Raises:
+            ModelError: there is no usable engine.
+        """
+        if resume is not None or (web_turn is not None and web_turn.recovering):
+            begun = resume is not None and resume.get("version") == ENGINE_CHECKPOINT
+            if not begun or not self.usable():
+                return INTERRUPTED  # nobody knows what was done, and it is not to be done twice
+        elif not self.usable():
+            msg = "There is no usable engine."
+            raise ModelError(msg)
         events = WorkerEvents(
             draft,
             stats,
@@ -188,7 +191,6 @@ class EngineSandbox:
             step=step,
             steering=steering,
             steered=steered,
-            mode=mode,
             context=context,
             compacted=compacted,
             todos=todos,
@@ -248,26 +250,16 @@ class EngineSandbox:
             why = enginelink.problem(self.program)
             if why and why != self.looked.why:
                 shown = hostprogram.nameless(why, self.program)
-                log.error("The Rust engine does not answer: %s. The Python worker does.", shown)
+                log.error("Jarvis Web answers nobody: %s.", shown)
             self.looked.file, self.looked.why = file, why
         return not self.looked.why
 
-    def takes(
-        self, profile: str, web_turn: WebTurn | None, resume: Mapping[str, object] | None
-    ) -> bool:
-        """Whether the engine answers. A cut request stays with the program that began it."""
-        if resume is not None:
-            return resume.get("version") == ENGINE_CHECKPOINT
-        if web_turn is not None and web_turn.recovering:
-            return False  # the engine leaves a checkpoint before anything else
-        return (self.engine == "rust") != (profile in self.others)
-
     def budgets(self, effort: str, *, look: bool) -> tuple[config.ChatConfig, str]:
-        """Return the budgets of a request and the effort it starts at, as its worker has them.
+        """Return the budgets of a request and the effort it starts at.
 
         `look` says that it has pictures, which are never looked at with less than the most.
         """
-        limits = self.python.limits
+        limits = self.setup.limits
         chat = workspace_limits(
             apply_limits(config.ChatConfig(), limits.chat),
             apply_limits(config.CodingChatConfig(), limits.coding),
@@ -336,7 +328,7 @@ class EngineSandbox:
                     max_seconds=budgets.max_seconds or NO_LIMIT_S,
                     compact_percent=budgets.auto_compact_percent,
                 ),
-                "command_seconds": self.python.limits.shell_s,
+                "command_seconds": self.setup.limits.shell_s,
             },
             "chat": {"data": run.chat, "meta": {}},
             "timezone": timezone(),
@@ -469,7 +461,7 @@ class _Run:
         Raises:
             WorkspaceError: the sandbox could not be made.
         """
-        workspace = self.sandbox.python.workspaces.mount(self.profile.name)
+        workspace = self.sandbox.setup.workspaces.mount(self.profile.name)
         request = Request(
             foreign=False, typed=self.words, steered=self.steers, cancelled=self.cancelled
         )
@@ -586,22 +578,21 @@ class _Run:
         checks: Checks | None,
     ) -> HostTools:
         """Return what runs the tools that need the network or the profile, not yet started."""
-        python, turn = self.sandbox.python, self.events.web_turn
-        browser = find_agent_browser(python.agent_browser)
+        setup, turn = self.sandbox.setup, self.events.web_turn
+        browser = find_agent_browser(setup.agent_browser)
         tools = HostTools(
             lambda: worker_command(
                 self.profile,
                 workspace,
                 agent_browser=browser,
-                module=toolhost.__name__,
                 tool_program=self.sandbox.tool_program(),
             ),
             {
-                "spotify": python.spotify_client_id,
-                "search_url": python.search_url,
+                "spotify": setup.spotify_client_id,
+                "search_url": setup.search_url,
                 "vision": start.get("vision"),
-                "videos": python.videos is not None and python.videos.offered(),
-                "limits": python.limits.request(),
+                "videos": setup.videos is not None and setup.videos.offered(),
+                "limits": setup.limits.request(),
                 "window": self.window,
                 "effort": self.effort,
                 "run_id": self.id,
@@ -616,9 +607,9 @@ class _Run:
         )
         if checks is not None:
             tools.follow = checks.judge.links
-        if python.videos is not None:
+        if setup.videos is not None:
             self.events.videos = TurnVideos(
-                python.videos, workspace, tools.write_line, self.cancelled
+                setup.videos, workspace, tools.write_line, self.cancelled
             )
         if turn is not None:
             self.events.web_state = clean_web_state(turn.previous)
@@ -711,7 +702,7 @@ class _Run:
             relay.tick()
 
         fd = process.stdout.fileno() if process.stdout is not None else -1
-        limit = self.sandbox.python.limits.worker_s()
+        limit = self.sandbox.setup.limits.worker_s()
         try:
             return read_reply(
                 fd,

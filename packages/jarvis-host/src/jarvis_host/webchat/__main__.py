@@ -337,31 +337,15 @@ def resume_cut_runs(site: Site, store: AuthStore, state_dir: Path) -> None:
         event(LOG, "web.runs.resumed", "Requests a restart cut go on", runs=resumed)
 
 
-def with_engine(
-    sandbox: Sandbox,
-    settings: WebchatConfig,
-    store: AuthStore,
-    tools: ToolsConfig,
-) -> Sandbox | EngineSandbox:
-    """Let the Rust engine answer whom `[webchat]` names; without a usable one, Python answers."""
-    others: set[str] = set()
-    for account in settings.engine_accounts:
-        try:
-            found = store.profiles_of(account)
-        except ValueError:
-            found = []
-        if not found:
-            LOG.warning("[webchat] engine_accounts names an account that has not signed in.")
-        others.update(found)
+def with_engine(sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig) -> EngineSandbox:
+    """Return what answers requests. Without a usable engine the server starts all the same.
+
+    The chat then says that it is under maintenance, until the program is there.
+    """
     path = enginelink.program(settings.engine_program)
-    why = enginelink.problem(path)
-    if settings.engine == "python" and not others and why:
-        return sandbox  # with a usable engine, a request it began before a restart goes on
-    if why:
-        why = hostprogram.nameless(why, path)
-        LOG.error("The Rust engine does not answer: %s. The Python worker does.", why)
-        return sandbox
-    return EngineSandbox(sandbox, path, settings.engine, frozenset(others), tools=tools)
+    if why := enginelink.problem(path):
+        LOG.error("Jarvis Web answers nobody: %s.", hostprogram.nameless(why, path))
+    return EngineSandbox(sandbox, path, tools=tools)
 
 
 def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired together here
@@ -390,7 +374,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
     spotify = cfg.spotify.client_id if args.spotify else ""
     if args.spotify and (not spotify or not (discord or google) or disks is None):
         parser.error("--spotify requires isolated profiles, sign-in and a configured Spotify app.")
-    sandbox = (
+    setup = (
         Sandbox(
             disks,
             spotify,
@@ -402,8 +386,7 @@ def _serve(  # ruff: ignore[too-many-locals] - the server's parts, wired togethe
         if disks
         else None
     )
-    if sandbox is not None:
-        sandbox = with_engine(sandbox, cfg.webchat, store, cfg.tools)
+    sandbox = with_engine(setup, cfg.webchat, cfg.tools) if setup is not None else None
     key = services.read_key(cfg)
     if not key:
         parser.error("The installed Jarvis configuration has no Strata key.")

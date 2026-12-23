@@ -17,7 +17,6 @@ from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import sandbox
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import Spent, UsageStore
-from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,26 +50,19 @@ def test_a_stop_signal_drains_the_runs_and_then_stops_the_server() -> None:
         signal.signal(signal.SIGTERM, before)
 
 
-def test_going_back_leaves_the_engine_only_what_it_had_begun(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_the_server_starts_without_a_usable_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    store = cast("Any", SimpleNamespace(profiles_of=lambda _account: ["p2"]))
-    worker = sandbox.Sandbox(cast("Any", None))
-    cut: dict[str, object] = {"version": ENGINE_CHECKPOINT}
-
-    def chosen(**settings: Any) -> Any:  # ruff: ignore[any-type] - settings, and what they choose
-        named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"), **settings)
-        return entry.with_engine(worker, named, store, config.ToolsConfig())
-
-    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "")
-    back = chosen(engine="python")
-    assert back.takes("p1", None, cut)
-    assert not back.takes("p1", None, None)
-    assert chosen(engine="python", engine_accounts=["ada"]).takes("p2", None, None)
-    assert chosen().takes("p1", None, None)
-    monkeypatch.setattr(entry.enginelink, "problem", lambda _path: "it is missing")
-    assert chosen(engine="python") is worker
-    assert chosen() is worker
+    named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"))
+    setup = sandbox.Sandbox(cast("Any", None))
+    answers = entry.with_engine(setup, named, config.ToolsConfig())
+    assert answers.setup is setup
+    assert not answers.usable()
+    assert "Jarvis Web answers nobody: there is no program at the set path." in caplog.text
+    assert str(tmp_path) not in caplog.text
+    monkeypatch.setattr("jarvis_host.enginelink.problem", lambda _path: "")
+    (tmp_path / "jarvis-engine").write_text("a build that fits")
+    assert answers.usable()  # without a new start
 
 
 def test_a_start_takes_up_the_runs_the_last_stop_set_aside(tmp_path: Path) -> None:

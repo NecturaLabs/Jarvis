@@ -283,7 +283,9 @@ def test_failure_restores_checkout_and_locked_environment(
     assert _results() == ["rolled back"]
 
 
-@pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.worker"])
+@pytest.mark.parametrize(
+    "broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.toolhost"]
+)
 def test_an_update_whose_services_do_not_load_is_not_healthy(
     monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:

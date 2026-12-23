@@ -188,19 +188,16 @@ def engine_sandbox(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    engine: bool = True,
     search_url: str = "",
     tools: ToolsConfig | None = None,
 ) -> EngineSandbox:
     """An `EngineSandbox` whose every request the engine answers.
 
-    Without `engine` none has to be built: the test has the Python worker answer.
-
     `search_url` and `tools` are the server's own settings. A small script stands for the browser
     of its tools. Its sandbox is the real one, without the systemd scope around it that only limits
     memory.
     """
-    require_sandbox(engine=engine)
+    require_sandbox()
     monkeypatch.setattr("jarvis_host.webchat.engine_sandbox.SCOPE", ())
 
     def without_scope(profile: Path, workspace: Path, **more: object) -> list[str]:

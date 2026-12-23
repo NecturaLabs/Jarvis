@@ -8,7 +8,7 @@ One JSON object per line. The server sends the set-up first, then `{"call": {...
 `{"words": ...}` for what the user added, the answers `watched`, `scoped`, `verified` and `left`,
 `{"finish": ...}` once the engine has replied, `{"cancel": id}` for one call and `{"stop": true}`
 for all. This program writes `ready`, `result`, `finished`, the questions `scope`, `verify` and
-`leaves`, and the worker's own lines `alive`, `watch` and `shown_image`.
+`leaves`, and the lines `alive`, `watch` and `shown_image`.
 
 Calls run in the order they come, one at a time. Only neighbouring look-ups run side by side, as
 they do in the Python agent.
@@ -385,7 +385,7 @@ def program() -> config.ToolsConfig | None:
 
 
 def set_up(first: dict[str, Any], request: Request, inbox: Inbox) -> ToolHost:
-    """Build the profile's operations for one request, as the Python worker does."""
+    """Build the profile's operations for one request."""
     cfg = webconfig.web_config(
         spotify=str(first.get("spotify", "")),
         search_url=str(first.get("search_url", "")),
@@ -567,7 +567,7 @@ def serve(emit: Callable[[dict[str, object]], None] = childio.emit) -> None:
 
 
 def main() -> None:
-    """Serve one request's tools, with a heartbeat, and log as the worker does."""
+    """Serve one request's tools, with a heartbeat, and log to the server."""
     childio.log_to_server("web-tools")
     beating = childio.start_heartbeat()
     with contextlib.suppress(BrokenPipeError):
