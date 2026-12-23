@@ -195,6 +195,11 @@ impl Outside {
         request.heard.last().filter(|_| has_text).map(row)
     }
 
+    /// Takes in what the user added.
+    pub fn added(&self, words: &[String]) {
+        self.request().words.extend_from_slice(words);
+    }
+
     /// What the tools beside the engine are told of it with each call.
     pub fn marks(&self) -> Value {
         let request = self.request();

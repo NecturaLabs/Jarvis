@@ -8,7 +8,7 @@ mod asked;
 mod early;
 mod feed;
 mod files;
-mod inbox;
+pub mod inbox;
 mod journal;
 mod life;
 mod line;
