@@ -10,18 +10,18 @@ changed to fit: it is reported, not repaired.
 import os
 import stat
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract, paths
-from jarvis.filedefaults import OMARCHY_SHARE
 
 if TYPE_CHECKING:
     from jarvis.config import FilesConfig
 
 FOLDER_MODE = 0o700
-# The sandbox's own workspace (ADR 0043, amended): beside live's, never inside it, and never taken
-# from the sandbox's config, so nothing there can point it at the owner's files.
-SANDBOX_WORKSPACE = "~/Documents/Jarvis-sandbox"
+# What the sandbox opens in place of its config's, so nothing there can point it at the owner's
+# files. Its own workspace (ADR 0043, amended) lies beside live's, never inside it.
+_SANDBOX: Final[dict[str, Any]] = contract.FILES["sandbox"]
+SANDBOX_WORKSPACE: Final[str] = _SANDBOX["workspace"]
 _OTHERS_WRITE = stat.S_IWGRP | stat.S_IWOTH
 
 
@@ -36,13 +36,7 @@ def sandbox_files(config: FilesConfig) -> FilesConfig:
     Omarchy's own documents to read and the sandbox's own workspace (`SANDBOX_WORKSPACE`) to read
     and write, whatever the config says; no other folder to write; no hidden file opened.
     """
-    update = {
-        "read_roots": [OMARCHY_SHARE],
-        "write_roots": [],
-        "hidden_allow": [],
-        "workspace": SANDBOX_WORKSPACE,
-    }
-    return config.model_copy(update=update)
+    return config.model_copy(update=_SANDBOX)
 
 
 def files_in_use(config: FilesConfig) -> FilesConfig:

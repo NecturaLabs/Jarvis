@@ -195,6 +195,19 @@ def test_it_says_when_the_script_never_starts_the_program_and_why(
         assert line == "ok   the Rust program for jarvisctl"
 
 
+@pytest.mark.usefixtures("state")
+def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout: Path) -> None:
+    built_in(checkout / "host-rs" / "target")
+    missing = checkout / "no-such-program"
+    keep_file(paths.config_file(), f'[tools]\ngate = "rust"\nprogram = "{missing}"\n')
+    done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
+    [line] = said_of(done, "decides about tool calls")
+    [(ready, said, fix)], _ = doctor.gate_program_check(load_config())
+    assert not ready
+    assert line == f"FAIL {said}  -> {fix}"
+    assert ", so Jarvis makes no tool call  -> " in line
+
+
 @pytest.mark.parametrize(
     ("name", "ask", "end"),
     [

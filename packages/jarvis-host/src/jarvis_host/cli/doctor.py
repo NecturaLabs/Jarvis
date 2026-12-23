@@ -1,7 +1,9 @@
 """`jarvisctl doctor`'s checks, and what `jarvisctl update` starts and ends with."""
 
 import contextlib
+import errno
 import os
+import selectors
 import shlex
 import shutil
 import subprocess
@@ -10,7 +12,7 @@ import time
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
 from jarvis import (
@@ -29,6 +31,7 @@ from jarvis_host import (
     hostprogram,
     models,
     modes,
+    plugingit,
     pluginsync,
     privacy,
     ramguard,
@@ -710,7 +713,7 @@ def _update_notes(cfg: config.Config) -> list[str]:
     """Say what is newer online, of Jarvis and Strata and of the enabled plugins."""
     return [
         *update.doctor_notes(cfg, launch_for_update),
-        *pluginsync.doctor_notes(cfg, launch_for_update),
+        *pluginsync.doctor_notes(cfg, launch_for_plugins),
     ]
 
 
@@ -746,7 +749,7 @@ def engine_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.webchat.engine_program)
     why = enginelink.problem(path)
-    return _program_check(_say("program_web_engine"), path, why, needed=True)
+    return _program_check(_say("program_web_engine"), path, why, needed="program_needed")
 
 
 def agent_program_check(cfg: config.Config) -> _Checks:
@@ -758,7 +761,7 @@ def agent_program_check(cfg: config.Config) -> _Checks:
 
     path = enginelink.program(cfg.agent.engine_program)
     why = enginelink.problem(path)
-    return _program_check(_say("program_engine"), path, why, needed=True)
+    return _program_check(_say("program_engine"), path, why, needed="program_needed")
 
 
 def tools_program_check(cfg: config.Config) -> _Checks:
@@ -772,6 +775,15 @@ def tools_program_check(cfg: config.Config) -> _Checks:
     return _program_check(what, path, toolprogram.problem(path))
 
 
+def gate_program_check(cfg: config.Config) -> _Checks:
+    """Say whether the program that decides about tool calls can (ADR 0086), if one is to."""
+    if cfg.tools.gate != "rust":
+        return [], []
+    path = toolprogram.chosen(cfg.tools)
+    why = toolprogram.problem(path)
+    return _program_check(_say("program_gate"), path, why, needed="program_refuses")
+
+
 def web_filter_notes(cfg: config.Config) -> list[str]:
     """Say which web filter is off, and when none can judge (ADR 0079)."""
     from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
@@ -782,10 +794,11 @@ def web_filter_notes(cfg: config.Config) -> list[str]:
     return notes
 
 
-def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> _Checks:
+def _program_check(what: str, path: Path, why: str, *, needed: str = "") -> _Checks:
     """Fail for a program that is there and cannot be used. Without one Python does the work.
 
-    One that is `needed` has nothing in its place, so it fails without the program as well.
+    One that is `needed` has nothing in its place, so it fails without the program as well, with the
+    sentence of that name.
     """
     if not needed and not path.exists():
         return [], [_say("program_absent", what=what, why=why)]
@@ -801,7 +814,7 @@ def _program_check(what: str, path: Path, why: str, *, needed: bool = False) -> 
     if is_damaged and checkouts:
         installer = shlex.quote(str(checkouts[0] / "install.sh"))
         fix = _say("program_damaged_fix", installer=installer)
-    said = "program_needed" if needed else "program_wrong"
+    said = needed or "program_wrong"
     if is_damaged and path.name == CTL:
         said = "program_stopped"
     return [(False, _say(said, what=what, why=why), fix)], []
@@ -818,6 +831,7 @@ def doctor_report(args: argparse.Namespace) -> DoctorReport:
         web_program_check(cfg),
         engine_program_check(cfg),
         tools_program_check(cfg),
+        gate_program_check(cfg),
     )
     checks.extend(check for found, _ in programs for check in found)
     notes.extend(note for _, noted in programs for note in noted)
@@ -922,14 +936,22 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
     env: Mapping[str, str],
     show: bool,
     abort_when: Callable[[], bool] | None = None,
+    started_by: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Start one program `jarvisctl update` needs (git, uv, systemctl, the updated Jarvis).
 
+    `started_by` is the program with its arguments that starts it, if another one does.
+
     Raises:
+        FileNotFoundError: it is not there.
         update.UpdateError: it ran past `timeout` or `abort_when` said yes, and it was stopped.
     """
+    if started_by and shutil.which(args[0], path=env.get("PATH")) is None:
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), args[0])
+    name = Path(args[0]).name
+    args = (*started_by, *args)
     if abort_when is not None:
-        return _launch_watched(args, cwd=cwd, timeout=timeout, env=env, abort_when=abort_when)
+        return _launch_watched(name, args, cwd=cwd, timeout=timeout, env=env, abort_when=abort_when)
     try:
         return subprocess.run(
             args,
@@ -937,15 +959,45 @@ def launch_for_update(  # ruff: ignore[too-many-parameters] - the launcher's own
             check=False,
             capture_output=not show,
             text=True,
+            errors="replace",  # a file's name need not be text
             env=dict(env),
             timeout=timeout,
         )
     except subprocess.TimeoutExpired as exc:
-        msg = f"{Path(args[0]).name} ran past {timeout:g} s and was stopped"
+        msg = f"{name} ran past {timeout:g} s and was stopped"
         raise update.UpdateError(msg) from exc
 
 
-def _launch_watched(
+def launch_for_plugins(  # ruff: ignore[too-many-parameters] - the launcher's own keyword options
+    args: tuple[str, ...],
+    *,
+    cwd: Path,
+    timeout: float,
+    env: Mapping[str, str],
+    show: bool,
+    abort_when: Callable[[], bool] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Start Git for a repository of strangers, as `launch_for_update` does.
+
+    It ends when Jarvis ends, however that does, and has a limit of memory.
+    """
+    return launch_for_update(
+        args,
+        cwd=cwd,
+        timeout=timeout,
+        env=env,
+        show=show,
+        abort_when=abort_when,
+        started_by=plugingit.STARTED_BY,
+    )
+
+
+MOST_OUTPUT: Final = 16 * 2**20  # bytes that a watched program may say
+TO_ASK_S: Final = 0.5  # how often it is asked whether that program is to be stopped
+
+
+def _launch_watched(  # ruff: ignore[too-many-parameters] - the launcher's own options
+    name: str,
     args: tuple[str, ...],
     *,
     cwd: Path,
@@ -953,34 +1005,62 @@ def _launch_watched(
     env: Mapping[str, str],
     abort_when: Callable[[], bool],
 ) -> subprocess.CompletedProcess[str]:
-    """Run a program, asking `abort_when` twice a second and stopping it once it says yes.
+    r"""Run a program, asking `abort_when` twice a second and stopping it once it says yes.
+
+    Its lines end with `\n`, or with `\r\n`, which is read as that. A `\r` alone stays.
 
     Raises:
         update.UpdateError: it ran past `timeout` or `abort_when` said yes, and it was stopped.
+        update.EndlessError: it said more than `MOST_OUTPUT` bytes, and it was stopped.
     """
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(
-        args,
-        cwd=cwd,
-        env=dict(env),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    ) as proc:
-        while True:
-            try:
-                out, err = proc.communicate(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                reason = "was stopped" if abort_when() else ""
-                if not reason and time.monotonic() > deadline:
-                    reason = f"ran past {timeout:g} s and was stopped"
-                if reason:
-                    proc.kill()
-                    proc.communicate()
-                    msg = f"{Path(args[0]).name} {reason}"
-                    raise update.UpdateError(msg) from None
-            else:
-                return subprocess.CompletedProcess(args, proc.returncode, out, err)
+    too_slow = f"{name} ran past {timeout:g} s and was stopped"
+    said = out, err = bytearray(), bytearray()
+    with (
+        subprocess.Popen(
+            args,
+            cwd=cwd,
+            env=dict(env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        ) as proc,
+        selectors.DefaultSelector() as pipes,
+    ):
+        for pipe, kept in zip((proc.stdout, proc.stderr), said, strict=True):
+            if pipe is not None:
+                pipes.register(pipe, selectors.EVENT_READ, kept)
+        asked = time.monotonic()
+        while pipes.get_map():
+            for key, _ in pipes.select(TO_ASK_S):
+                some = os.read(key.fd, 65536)
+                key.data.extend(some)
+                if not some:
+                    pipes.unregister(key.fileobj)
+            if max(map(len, said)) > MOST_OUTPUT:
+                proc.kill()
+                msg = f"{name} said too much and was stopped"
+                raise update.EndlessError(msg, _text(out))
+            if time.monotonic() - asked >= TO_ASK_S:
+                asked = time.monotonic()
+                _stop_if(proc, f"{name} was stopped", needed=abort_when())
+            _stop_if(proc, too_slow, needed=time.monotonic() > deadline)
+        try:
+            code = proc.wait(max(deadline - time.monotonic(), 1))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise update.UpdateError(too_slow) from None
+    return subprocess.CompletedProcess(args, code, _text(out), _text(err))
+
+
+def _stop_if(proc: subprocess.Popen[bytes], why: str, *, needed: bool) -> None:
+    if needed:
+        proc.kill()
+        raise update.UpdateError(why)
+
+
+def _text(said: bytearray) -> str:
+    return said.decode(errors="replace").replace("\r\n", "\n")
 
 
 def _write_service_files(cfg: config.Config) -> None:

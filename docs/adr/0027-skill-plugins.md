@@ -146,3 +146,23 @@ instructions at the next update without a delay or a look.
 - **A revert is not a removal.** A malicious commit that upstream reverts with a new commit, rather than a
   force-push, is still taken once its own wait ends, and the revert after it; a revert that should keep a
   commit out has to be a force-push (which is never installed), or the owner has to review the repository.
+
+## Amendment (2026-12-23): the files are written without the repository's attributes, and in Rust
+
+- **What is reviewed is what is read.** A repository is cloned without its files. They are written once a commit is
+  chosen, and Git takes their attributes from the empty tree, so each file is byte for byte the one in the
+  repository, whatever its `.gitattributes` say.
+- **What a review shows.** Every letter that is invisible or that ends a line, but for the line end itself, is shown
+  as `?`, so new text always stands on a line of its own that begins with `+`. A change is only whole, and can only be
+  accepted, when all that Git said of it was read.
+- **Names, depth and number.** A file name that is no text is shown with a replacement character. A repository that
+  nests more than 100 folders, or that holds more than 100,000 files and folders, is refused. The files are counted
+  before Git writes any. Neither keeps the other repositories from their update.
+- **What Git gets.** It has no home folder, so it finds no saved login (`~/.netrc`), and it looks for no repository
+  above the plugins' folder. So a repository that asks for a login cannot be used. What a review fetches counts for
+  the 50 MB, too. Git may take 2 GB of memory, and it ends with Jarvis, however that ends.
+- **Rust.** `jarvisctl plugins` and the doctor's notes are Rust (`host-rs/services/src/plugins/`), with the rules
+  above and the folders, lock and record of the Python version, which still updates plugins in
+  `jarvisctl update --apply`. What both say and allow is in `contracts/plugins.json`.
+- **Uninstalling** takes the same lock, disables the plugin before it deletes anything, and keeps a repository that
+  another enabled plugin uses.

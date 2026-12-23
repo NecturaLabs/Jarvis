@@ -6,6 +6,11 @@
 Each call has a random tool, request, settings and arguments, made of a few words, paths and
 strange letters, so that values often meet the texts they are compared with. `--plant` changes one
 rule on the Python side, to see that a difference is noticed.
+
+    uv run python tests/rust_gate.py <host-rs target>/release/jarvis-tools --decides
+
+makes each call with Python's gate and again with the program deciding (`[tools] gate = "rust"`):
+what the model reads, the audit log and what the request notes of the call have to be the same.
 """
 
 import argparse
@@ -32,6 +37,7 @@ from jarvis.operations import Result, handling
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import TYPING
+from jarvis_host.rustgate import RustGate
 
 type Json = dict[str, Any]
 WS = "/home/user/Jarvis"
@@ -420,14 +426,15 @@ def chats(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]
     return found, differ
 
 
-def _gate(case: Json) -> CallGate:
+def _gate(case: Json, decides: RustGate | None = None) -> CallGate:
     settings = case["settings"]
     classes = {case["tool"]: settings["class"]} if "class" in settings else {}
     limit, window_s = settings.get("actions", (30, 60.0))
     rate = ActionRate(None, limit=limit, window_s=window_s)
     for _ in range(limit if settings.get("full") else 0):
         rate.take()
-    return CallGate(AuditLog(None), classes, rate, settings.get("web_root", ""))
+    root = settings.get("web_root", "")
+    return CallGate(AuditLog(None), classes, rate, root, decides=decides)
 
 
 def _refusal(found: Result | ApprovedCall) -> Json | None:
@@ -455,6 +462,42 @@ def python(case: Json) -> tuple[Json, Json]:
         paths.select_profile(paths.LIVE)
     lines = [{k: v for k, v in line.items() if k not in {"ts", "op"}} for line in gate.audit.events]
     return json.loads(told), {"refusal": _refusal(found), "lines": lines}
+
+
+def _made(case: Json, decides: RustGate | None) -> Json:
+    """Return all that comes of a call, with Python's gate or with the one that `decides`."""
+    tool = {**CALLS["tools"][case["tool"]], **case["but"]}
+    op, gate = operation(case["tool"], tool), _gate(case, decides)
+    request = told_request(case["request"])
+    private = case["request"].get("private", False)
+    who = SimpleNamespace(foreign=request.foreign, private=private, request=request)
+    paths.select_profile(case["settings"].get("profile", paths.LIVE))
+    try:
+        with handling(request):
+            found = _decided(gate, (op, case["args"]), who)
+    finally:
+        paths.select_profile(paths.LIVE)
+    lines = [json.dumps({**line, "ts": ""}) for line in gate.audit.events]
+    ready = (found.args, found.digest) if isinstance(found, ApprovedCall) else found
+    return {"found": ready, "lines": lines, "before": request.before}
+
+
+def decides(program: str, calls: int, seed: int) -> tuple[Counter[str], list[str]]:
+    """Return how often each reason came up, and the calls that went otherwise with Rust's gate."""
+    maker, reasons, differ = Maker(seed), Counter[str](), list[str]()
+    gate = RustGate(Path(program))
+    try:
+        for _ in range(calls):
+            case = maker.case()
+            ours, theirs = _made(case, None), _made(case, gate)
+            last = json.loads(ours["lines"][-1])
+            runs = isinstance(ours["found"], tuple)
+            reasons["runs" if runs else last.get("reason", last["event"])] += 1
+            if ours != theirs:
+                differ.append(f"{json.dumps(case)}\n  Python {ours}\n  Rust   {theirs}")
+    finally:
+        gate.close()
+    return reasons, differ
 
 
 def same(case: Json, ours: Json, theirs: Json) -> bool:
@@ -500,12 +543,13 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--plant", action="store_true")
     parser.add_argument("--chats", action="store_true", help="what the words allow in a web chat")
+    parser.add_argument("--decides", action="store_true", help="with Rust deciding in Python")
     given = parser.parse_args()
     if given.plant:
         setattr(callgate, "word_from", lambda *_: "")  # ruff: ignore[setattr-with-constant] - nothing of a request for later came from a page
     logging.disable()
     began = time.monotonic()
-    ask = chats if given.chats else compare
+    ask = decides if given.decides else chats if given.chats else compare
     reasons, differ = ask(given.program, given.calls, given.seed)
     print(f"{given.calls} calls in {time.monotonic() - began:.0f} s; {len(differ)} differ")
     for reason, count in reasons.most_common():

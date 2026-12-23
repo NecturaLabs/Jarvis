@@ -51,8 +51,18 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   for it and no tool shares its fate. A difference is one line in the log, `gate.differed`, with the tool and the
   name of what each side said. No answer is `gate.compare.failed`, and a call that finds 16 others waiting is
   left out (`gate.compare.skipped`). The default is `"python"`.
-- There is no `"rust"` yet. It comes when the comparison has stayed quiet in use. Then a call that gets no answer is
-  refused, and never decided by Python instead.
+- **With `"rust"` `jarvis-tools` decides each call of the owner's requests, and no rule of Python's is asked.** A
+  program of its own answers one call at a time. No answer within 5 seconds, a broken one, an answer in a form Python
+  does not know and a program that ended all refuse the call as `unanswered`; that program is ended, and the next call
+  starts another, however often that happens. Python never decides instead. A request that the user stops does not wait
+  for the answer. The voice service starts the program when it starts and looks after it at each wake word.
+- What an operation refuses itself stays with the operation, in the language it runs in, and is asked after the gate has
+  let the call through, so it can only refuse more. The rule that only the owner's own request may do something is one:
+  it needs what only the operation knows, in the order the operation checks it. An operation in Rust uses `OwnerOnly`.
+- The count of actions is Python's, as several processes share one file. The gate is told whether the window is full,
+  and Python still takes the place right before the call runs.
+- A line to the gate may have 16 MiB, so that a request with the million characters it can keep always fits, whatever its
+  script. Of the calls that ran before, only those of the same tool are told.
 
 ## Consequences
 
@@ -60,11 +70,10 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   0.02 ms, measured on 40,000 random calls with short texts.
 - **Bad:** until Python's gate goes, a change of the rule has to be made in both languages. The shared cases fail when one
   is forgotten.
-- A decision takes longer the more a request has read. With the call read from JSON it takes 0.07 ms after a page of
-  2,800 characters and 9 ms after 800,000 in English, and 0.4 ms and 97 ms in Hebrew. Python takes 1 ms and 159 ms,
-  and 1 ms and 217 ms.
-- A call is told in one line of at most 1.75 MB. A request that has read close to a million characters of another script
-  needs more, so its calls are not compared. That has to be solved before `"rust"` comes.
+- A decision takes longer the more a request has read. As the voice service waits for it, with the call told and the
+  answer read: 0.1 to 0.4 ms after a page of 2,800 characters in English, Hebrew or Chinese, and 4, 5 and 10 ms after a
+  million characters. Python takes 0.4 ms, and 120 to 200 ms.
+- Without the program nothing is done that needs a tool. `jarvisctl doctor` says so.
 - What the user's words allow in a web chat is compared on written cases and random ones, not in use: that check has
   the model's answer in the middle.
 
@@ -74,4 +83,4 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   [ADR 0041](0041-nothing-asks-before-an-action.md), [ADR 0042](0042-outside-text-steers-no-side-effect.md): the rules
 - [ADR 0066](0066-web-workspace.md), [ADR 0067](0067-the-workspace-is-the-limit.md): what the user's words allow in a web chat
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and lists live
-- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `besidegate.py`, `callgate.py`, `grounding.py`
+- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `callgate.py`, `grounding.py`

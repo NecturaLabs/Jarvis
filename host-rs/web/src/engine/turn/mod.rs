@@ -466,8 +466,12 @@ impl<'a> Run<'a> {
     }
 
     fn settings(&self) -> anyhow::Result<Map<String, Value>> {
-        let file = self.asked.profile.join("config/jarvis/config.toml");
-        let read = jarvis_settings::load(&file, &self.server.folders);
+        let read = reads::small(&self.asked.profile, "config/jarvis", "config.toml");
+        let read = match read {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            read => read?,
+        };
+        let read = jarvis_settings::parse(&String::from_utf8(read)?, &self.server.folders);
         // What is wrong with them may quote them.
         Ok(read.ok().context("the settings cannot be read")?.values)
     }
@@ -663,6 +667,7 @@ impl<'a> Run<'a> {
             outside,
             beside,
             videos: Watched::new(server.videos.clone(), asked.workspace.clone()),
+            calls: start::Budgets::of(&server.limits).whole("max_tool_calls"),
             stop: self.stop.clone(),
         };
         let reads = Reads::new(asked, &self.steers(), started, with);
@@ -681,6 +686,7 @@ impl<'a> Run<'a> {
             leaves: None,
         };
         let said = self.talk(&mut talk, &prepared, window).await;
+        talk.reads.checks.shut();
         calls.close().await;
         talk.reads.videos.end().await;
         talk.reads.beside.downloads.end().await;
@@ -959,6 +965,7 @@ impl Talk<'_> {
 
     /// Has the engine end its commands, and takes what it says was done.
     async fn last_words(&mut self) {
+        self.reads.checks.shut();
         self.reads.beside.stop();
         let stop = json!({"type": "stop", "request": self.reads.request});
         self.engine.output.until(Instant::now() + LAST_WORDS);

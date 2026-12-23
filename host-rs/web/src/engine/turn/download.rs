@@ -152,6 +152,8 @@ impl Downloads {
         let args = match self.operation.check(&args.clone().into()) {
             Ok(args) => args,
             Err(why) => {
+                // The model, or whoever took its place, chose the names in it.
+                let why: String = why.chars().take(LONGEST).collect();
                 self.note(json!({"event": "tool_rejected", "reason": why}))
                     .await;
                 let said = format!("{}: {why}", HOW[2]);

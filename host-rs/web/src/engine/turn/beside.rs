@@ -19,6 +19,7 @@ use super::{
     actions::Actions,
     allowed::STOPPED,
     download::{DOWNLOAD, Done, Downloading, Given},
+    heard::Unheard,
     kept::Kept,
     lookups::Lookups,
 };
@@ -94,7 +95,7 @@ pub struct Beside {
     /// How many questions there were. The engine could give two calls one name.
     questions: u64,
     /// Outside text that the tools do not know yet.
-    heard: Vec<Value>,
+    heard: Unheard,
     /// Calls that ended here.
     ended: VecDeque<Ended>,
 }
@@ -127,14 +128,14 @@ impl Beside {
             held: VecDeque::new(),
             groups: Vec::new(),
             questions: 0,
-            heard: Vec::new(),
+            heard: Unheard::default(),
             ended: VecDeque::new(),
         }
     }
 
     /// Has the tools told of a text with the next call.
     pub fn hears(&mut self, row: Value) {
-        self.heard.push(row);
+        self.heard.add(row);
     }
 
     /// Takes a call of the engine. It begins with those that belong to it, once all are here.
@@ -163,7 +164,9 @@ impl Beside {
                 break;
             };
             self.open.insert(call.id.clone(), call.name.clone());
-            self.asked.insert(call.name.clone());
+            if self.tools.has(&call.name) {
+                self.asked.insert(call.name.clone());
+            }
             if let Some(sends) = self.leaves(&call, now) {
                 self.questions += 1;
                 together.judged.insert(self.questions, call.id.clone());
@@ -286,7 +289,7 @@ impl Beside {
         };
         let marks = now.marks.clone();
         self.tools
-            .start(call, &mut self.heard, marks, |_, _| barred)
+            .start(call, &mut self.heard.0, marks, |_, _| barred)
             .await
     }
 

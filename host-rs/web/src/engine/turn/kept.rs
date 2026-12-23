@@ -39,8 +39,11 @@ pub const LONGEST: usize = Json::new(include_str!("../../../../../contracts/gate
     .at("compared")
     .at("audited")
     .whole();
-/// Bytes that the decisions of one request's engine may fill of the audit log: one of the files it keeps.
+/// Bytes of the audit log, one of the files it keeps, for what the engine of a request can bring about as
+/// often as it likes: its own decisions, and the refusals of what it asks for.
 const MOST_DECIDED: usize = jarvis_contracts::AUDIT.at("log_bytes").whole();
+/// Bytes of the results of one request in its transcript.
+const MOST_RESULTS: usize = 128 * 1024 * 1024;
 /// The engine's own decisions, with the fields that are kept of each. Everything else in the log is
 /// written by this server, about what it did itself: no engine may write that.
 const DECISIONS: [(&str, &[&str]); 10] = [
@@ -88,8 +91,10 @@ struct Records {
     transcript: Option<Transcript>,
     /// The name of the request in the log.
     request: String,
-    /// The bytes that the engine's decisions fill.
+    /// The bytes that count for `MOST_DECIDED`.
     decided: AtomicUsize,
+    /// The bytes of the results in the transcript.
+    results: AtomicUsize,
 }
 
 /// The fields to keep of an `audit` event of the engine, or None if it is not its own to say. A list
@@ -110,6 +115,18 @@ fn decision(event: &Object) -> Option<Object> {
 }
 
 impl Records {
+    /// Writes an event that the engine can bring about, while there is room for those.
+    fn note_theirs(&self, event: Object) {
+        let size = serde_json::to_string(&event).map_or(0, |event| event.len());
+        let before = self.decided.fetch_add(size, Ordering::Relaxed);
+        if before + size <= MOST_DECIDED {
+            self.note(event);
+        } else if before <= MOST_DECIDED {
+            let words = "The engine of a request decided more than the audit log keeps of one";
+            Event::new(Level::Warning, "web.audit.overrun", words).write();
+        }
+    }
+
     /// Writes one event with its fields, and through where it came.
     fn note(&self, mut event: Object) {
         event.insert("via".to_owned(), "web".into());
@@ -176,6 +193,7 @@ impl Kept {
                 transcript: Transcript::of(&profile, &session).ok(),
                 request,
                 decided: AtomicUsize::default(),
+                results: AtomicUsize::default(),
             }));
             Ok((kept, checks))
         });
@@ -194,14 +212,7 @@ impl Kept {
             return;
         };
         kept.insert("by".to_owned(), ENGINE.into());
-        let size = Value::from(kept.clone()).to_string().len();
-        let before = self.0.decided.fetch_add(size, Ordering::Relaxed);
-        if before + size <= MOST_DECIDED {
-            self.on(move |records| records.note(kept)).await;
-        } else if before <= MOST_DECIDED {
-            let words = "The engine of a request decided more than the audit log keeps of one";
-            Event::new(Level::Warning, "web.audit.overrun", words).write();
-        }
+        self.on(move |records| records.note_theirs(kept)).await;
     }
 
     pub async fn asked(&self, asked: &TurnAsked) {
@@ -288,7 +299,7 @@ impl Kept {
                 return None;
             }
             event.extend(actions.limits());
-            records.note(event);
+            records.note_theirs(event);
             Some(actions.refusal())
         });
         taken.await.unwrap_or_else(|_| Some(UNCHECKED.to_owned()))
@@ -298,7 +309,7 @@ impl Kept {
     pub async fn capped(&self, name: &str, lookups: u64) {
         let op: String = name.chars().take(LONGEST_KEY).collect();
         let event = object(json!({"event": "lookups_capped", "op": op, "lookups": lookups}));
-        self.on(move |records| records.note(event)).await;
+        self.on(move |records| records.note_theirs(event)).await;
     }
 
     /// Keeps that the request gets what a thorough look needs.
@@ -313,6 +324,9 @@ impl Kept {
 
     /// Keeps what a tool gave back, and from where that came.
     pub async fn result(&self, key: &str, name: &str, text: &str, ok: bool, origin: &str) {
+        let before = self.0.results.fetch_add(text.len(), Ordering::Relaxed);
+        let has_room = before + text.len() <= MOST_RESULTS;
+        let text = if has_room { text } else { transcript::CUT };
         let [key, name, text, origin] = [key, name, text, origin].map(str::to_owned);
         self.on(move |records| {
             let result = Shown {
@@ -377,18 +391,49 @@ mod tests {
             transcript: None,
             request: String::new(),
             decided: AtomicUsize::new(MOST_DECIDED - 1000),
+            results: AtomicUsize::default(),
         }));
         let event = object(json!({"event": "answer_sent_back", "why": "x".repeat(300)}));
         for _ in 0..20 {
             kept.decided(&event).await;
         }
+        // Refusals that an engine brings about by asking again and again, too.
+        let actions = Arc::new(Actions::of(
+            &json!({"max_actions": 0, "actions_window_s": 60}),
+        ));
+        for _ in 0..20 {
+            kept.capped("run_command", 5).await;
+            assert!(kept.takes(&actions, "run_command").await.is_some());
+        }
         kept.lost("run_command", "c1").await;
         let log = std::fs::read_to_string(folder.path().join("audit.jsonl")).unwrap();
         let rows: Vec<_> = log.lines().collect();
-        assert!((2..6).contains(&rows.len()), "{}", rows.len());
+        assert!((2..9).contains(&rows.len()), "{}", rows.len());
         assert!(
             rows.last().unwrap().contains("uncertain"),
             "this server's own words stay"
         );
+    }
+
+    #[tokio::test]
+    async fn the_results_of_a_request_fill_only_so_much_of_its_transcript() {
+        let folder = jarvis_system::folder::Private::new(&std::env::temp_dir(), "jarvis-web-");
+        let folder = folder.unwrap();
+        let session = "20261222-101500-aaaaaa";
+        let kept = Kept(Arc::new(Records {
+            state: Inside::root(folder.path()).unwrap(),
+            rules: Rules::default(),
+            transcript: Transcript::of(folder.path(), session).ok(),
+            request: String::new(),
+            decided: AtomicUsize::default(),
+            results: AtomicUsize::new(MOST_RESULTS - 10),
+        }));
+        for (key, text) in [("c1", "high tide"), ("c2", "low tide")] {
+            kept.result(key, "read_file", text, true, "file").await;
+        }
+        let file = transcript::folder(folder.path()).unwrap().place().unwrap();
+        let rows = std::fs::read_to_string(file.join(format!("{session}.jsonl"))).unwrap();
+        assert!(rows.contains("high tide") && !rows.contains("low tide"));
+        assert!(rows.contains(transcript::CUT) && rows.contains("c2"));
     }
 }
