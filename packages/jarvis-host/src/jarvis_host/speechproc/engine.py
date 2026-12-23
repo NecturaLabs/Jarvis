@@ -1,7 +1,6 @@
 """The speech models at work: words to speech, speech to words, and the web's wake word.
 
-The speech process answers with one of these for each kind of client (`server`). With
-`audio.speech_process` off, the web server holds one itself (`backend`).
+The speech process answers with one of these for each kind of client (`server`).
 """
 
 import contextlib
@@ -9,10 +8,13 @@ import functools
 import logging
 import shutil
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import numpy as np
 
+from jarvis import contract
+from jarvis.sentences import sentence_end
+from jarvis_host import espeak
 from jarvis_host.audio import AudioError, Vad, foreign_language
 from jarvis_host.audio.base import FRAME
 from jarvis_host.audio.clean import for_hearing
@@ -21,6 +23,8 @@ from jarvis_host.audio.wake import WakeWord
 from jarvis_host.audioerror import HearingError
 from jarvis_host.cli.common import VAD_MODEL, wake_files
 from jarvis_host.media import watch
+from jarvis_host.speakable import speakable
+from jarvis_host.speechproc import wire
 from jarvis_host.speechproc.bank import VoiceBank
 from jarvis_host.speechproc.base import NothingSpokenError
 from jarvis_host.speechproc.dictation import Dictation, LiveListening
@@ -41,11 +45,25 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 VOXTYPE_SETTINGS = "voxtype-web.toml"
+MOST_READ: Final[int] = contract.LIMITS["speech"]["request_characters"]  # spoken of one text
+NOTHING: Final = "nothing was spoken"
 UNLOADABLE = (OSError, ValueError, RuntimeError)  # what a voice or model that is not there raises
 
 
 def _never() -> bool:
     return False
+
+
+def _sayable(text: str) -> Iterator[str]:
+    """Yield what is to be said of each sentence of `text`, `MOST_READ` characters in all."""
+    room, start = MOST_READ, 0
+    while room > 0 and start < len(text):
+        end = sentence_end(text, start) or len(text)
+        words = speakable(text[start:end].strip())[:room].strip()
+        start = end
+        if words:
+            room -= len(words)
+            yield words
 
 
 _loading_cleaner = threading.Lock()
@@ -160,11 +178,13 @@ class SpeechEngine:
         return self.cfg.audio.speech_speed if speed is None else speed
 
     @contextlib.contextmanager
-    def _speaking(self, stopped: Callable[[], bool]) -> Generator[Callable[[], None]]:
-        """Give what is called before each piece of speech, by whose speech it is."""
+    def _speaking(
+        self, stopped: Callable[[], bool]
+    ) -> Generator[tuple[Callable[[], None], Callable[[], None]]]:
+        """Give what is called before each piece of speech and after it, by whose speech it is."""
         if self.lane != "voice":
             with self._turns.one(stopped) as turn:
-                yield turn
+                yield turn.next_piece, turn.end
             return
 
         def between() -> None:
@@ -172,7 +192,7 @@ class SpeechEngine:
                 raise StoppedError
 
         with self._turns.first():
-            yield between
+            yield between, lambda: None
 
     def stream(  # ruff: ignore[too-many-parameters] - what to say and how
         self,
@@ -201,8 +221,9 @@ class SpeechEngine:
             pockettts=audio.pockettts,
         )
         loaded, rate = self._bank.get(self.cfg, target, self._speed(speed), language, self.lane)
-        with self._speaking(stopped) as between:
+        with self._speaking(stopped) as (between, made):
             for piece in loaded.pieces(words, between):
+                made()  # whoever takes it slowly keeps nobody else waiting
                 yield piece.tobytes(), rate()
 
     def speak(
@@ -221,9 +242,39 @@ class SpeechEngine:
         pieces = list(self.stream(text, voice, fallback=fallback, stopped=stopped or _never))
         pcm = b"".join(piece for piece, _rate in pieces)
         if not pcm:
-            msg = "nothing was spoken"
-            raise NothingSpokenError(msg)
+            raise NothingSpokenError(NOTHING)
         return pcm, pieces[-1][1]
+
+    def read(
+        self,
+        text: str,
+        voice: str,
+        *,
+        fallback: str = "",
+        whole: bool = False,
+        stopped: Callable[[], bool] = _never,
+    ) -> Iterator[tuple[bytes, int] | int]:
+        """Yield `text`, which was written to be read, spoken as `stream` does.
+
+        It is made sayable first (`speakable`), at most `MOST_READ` characters of it. Each sentence
+        is spoken for itself, in the voice for its language, and after its sound comes how many
+        characters it had; a `whole` text is one. A text of nothing to say gives nothing, unless
+        it is `whole`.
+
+        Raises:
+            NothingSpokenError: the voice made no sound for one of them.
+            StoppedError: `stopped()` turned true.
+        """
+        for words in [speakable(text)[:MOST_READ]] if whole else _sayable(text):
+            if stopped():
+                raise StoppedError
+            size = 0
+            for pcm, rate in self.stream(words, voice, fallback=fallback, stopped=stopped):
+                size += len(pcm)
+                yield pcm, rate
+            if not size:
+                raise NothingSpokenError(NOTHING)
+            yield len(words)
 
     def _kokoro(self, voice: str) -> Kokoro:
         from jarvis_host.kokoro import Kokoro
@@ -239,12 +290,18 @@ class SpeechEngine:
     ) -> list[Timed]:
         """Return `text` in a Kokoro voice with how long each of its sounds lasts."""
         kokoro = self._kokoro(voice)
-        with self._speaking(stopped) as between:
+        with self._speaking(stopped) as (between, _made):
             return kokoro.timed(text, speed=speed, between=between)
 
     def symbols(self, voice: str, text: str) -> tuple[str, ...]:
         """Return the phoneme symbols a Kokoro voice says `text` with."""
         return self._kokoro(voice).symbols(text)
+
+    @staticmethod
+    def sounds(names: Sequence[str]) -> Iterator[str]:
+        """Yield how each of `names` sounds, as phonemes, so that names are told apart by ear."""
+        for name in names:
+            yield espeak.sounds(name)[: wire.SOUND_CHARS]
 
     # --- hearing --------------------------------------------------------------------------------
 

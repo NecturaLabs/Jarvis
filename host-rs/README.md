@@ -45,7 +45,8 @@ Holds Jarvis Web's address in front of the Python server
 | `api/gateway/chat.rs` | The terminal client's chat socket: many model calls on one connection, and how one is cancelled |
 | `api/sites.rs`, `store/sites.rs` | Hosted sites: what their owner sees and changes, and the pages everyone else gets |
 | `api/releases.rs`, `release/` | Making a site and its releases: reading a page as Python's `html.parser` does, taking its files from the workspace, and putting what it needs into it |
-| `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over `link::Talk` |
+| `api/gateway/voice.rs` | Dictation, listening for the wake word, and speech, for the terminal client and the page. The models are asked over a talk with `speech/` |
+| `speech/mod.rs`, `places.rs`, `sound.rs`, `kept.rs` | What an account has the speech models do, one thing of a kind at once; its recordings and spoken replies; WAV and Opus |
 | `api/voice.rs` | What only the page asks of the voice: a recording turned into words, a saved reply read aloud, and samples of voices |
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. Python does the look-up, over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
@@ -373,6 +374,18 @@ Writes Jarvis's log files for a program that no Python process started
 | `logs/src/files.rs` | The files of a process by day and size, the share of each account, and the clean-up of old files |
 | `logs/src/model_log.rs` | The model server's log, moved aside once it is large |
 | `logs/examples/written.rs` | Writes what `tests/test_log_program.py` says, which compares the files with Python's. Never installed. |
+
+## `speech`: asking the speech service
+
+A library for whoever speaks or listens through `jarvisctl speech`
+([ADR 0069](../docs/adr/0069-one-speech-process.md)): `jarvisctl`'s Python client in Rust.
+
+| File | Holds |
+|---|---|
+| `speech/src/lib.rs` | The connections, and the requests: how names sound, words of a recording, a text read aloud |
+| `speech/src/request.rs` | One request until its last answer, how it is stopped, and why it failed |
+| `speech/src/listen.rs` | A dictation and the wait for the wake word, which go on when the service comes back |
+| `speech/src/talk.rs` | Messages of JSON and raw sound over a socket |
 
 ## `model`, `records`, `pictures`: what every request needs
 

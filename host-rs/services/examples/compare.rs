@@ -68,8 +68,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     if strata.mode != Role::Backend {
         let voice = units::jarvis_unit(&place, remote, pinned.parse()?)?;
         compare(&place, units::JARVIS, &voice)?;
-    }
-    if settings.values["audio"]["speech_process"] == true {
         compare(&place, units::SPEECH, &units::speech_unit(&place)?)?;
     }
     Ok(())

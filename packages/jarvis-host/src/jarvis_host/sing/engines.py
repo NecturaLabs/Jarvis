@@ -41,29 +41,20 @@ def kokoro_voice(cfg: Config) -> str:
 def speech_singer(cfg: Config, lane: Lane = "tool") -> PsolaSinger:
     """Return the singer that uses the Kokoro voice (`jarvis_host.sing.psola`).
 
-    The speech process speaks its words when it is used, for `lane`.
+    The speech process speaks its words, for `lane`.
 
     Raises:
         OperationError: the Kokoro files are not installed.
     """
     from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, only when Jarvis first sings
-    from jarvis_host.kokoro import Kokoro
     from jarvis_host.sing.psola import PsolaSinger  # ruff: ignore[import-outside-top-level] - loads Praat, as above
+    from jarvis_host.speechproc.remote import RemoteKokoro, shared  # ruff: ignore[import-outside-top-level] - as above
 
     model, voices = voice_files(cfg.data_dir, KOKORO_PREFIX + kokoro_voice(cfg))
     if not model.is_file() or not voices.is_file():
         msg = f"I can't sing: the Kokoro voice is not installed ({model.parent})."
         raise OperationError(msg)
-    if cfg.audio.speech_process:
-        from jarvis_host.speechproc.remote import RemoteKokoro, shared  # ruff: ignore[import-outside-top-level] - as above
-
-        return PsolaSinger(RemoteKokoro(shared(cfg, lane), KOKORO_PREFIX + kokoro_voice(cfg)))
-    try:
-        voice = Kokoro(model, voices, kokoro_voice(cfg), phoneme_map=cfg.audio.kokoro_phoneme_map)
-    except ValueError as exc:
-        msg = f"I can't sing: {exc}."
-        raise OperationError(msg) from exc
-    return PsolaSinger(voice)
+    return PsolaSinger(RemoteKokoro(shared(cfg, lane), KOKORO_PREFIX + kokoro_voice(cfg)))
 
 
 def singer_for(cfg: Config, *, voice: Callable[[], str] | None = None) -> Callable[[], Singer]:

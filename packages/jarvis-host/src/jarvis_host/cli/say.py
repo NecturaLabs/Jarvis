@@ -2,7 +2,7 @@
 
 For narration made outside Jarvis (a video's voice and captions), in Jarvis's own Kokoro voices
 and blends (`jarvis_host.wordtimes`). Nothing is played and no service is needed: the speech
-process speaks when it runs (`audio.speech_process`), this command itself when it does not.
+process speaks when it runs, this command itself when it does not.
 """
 
 import contextlib
@@ -97,14 +97,13 @@ def _speaking(cfg: Config, chosen: voices.Voice) -> Generator[TimedSpeech]:
     from jarvis_host.kokoro import Kokoro
 
     with contextlib.ExitStack() as opened:
-        if cfg.audio.speech_process:
+        client = opened.enter_context(contextlib.closing(SpeechClient(cfg, "tool")))
+        if client.ready():
             from jarvis_host.speechproc.remote import RemoteKokoro  # ruff: ignore[import-outside-top-level] - only when it is used
 
-            client = opened.enter_context(contextlib.closing(SpeechClient(cfg, "tool")))
-            if client.ready():
-                client.load(chosen.setting, speed=1.0)
-                yield RemoteKokoro(client, chosen.setting)
-                return
+            client.load(chosen.setting, speed=1.0)
+            yield RemoteKokoro(client, chosen.setting)
+            return
         model, pack = voice_files(cfg.data_dir, KOKORO_PREFIX + chosen.id)
         yield Kokoro(model, pack, chosen.id, phoneme_map=cfg.audio.kokoro_phoneme_map)
 
