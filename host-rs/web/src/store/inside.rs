@@ -8,8 +8,8 @@
 use std::{
     fs::File,
     io,
-    os::fd::OwnedFd,
-    path::Path,
+    os::fd::{AsRawFd as _, OwnedFd},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -59,6 +59,15 @@ impl Inside {
     pub fn handle(&self, name: &str) -> io::Result<OwnedFd> {
         let flags = OFlags::PATH | FOLDER;
         Ok(openat2(&self.0, name, flags, Mode::empty(), NO_LINK)?)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "for the engine, which nothing calls yet")
+    )]
+    /// Where this folder is now, whatever stands at the name it was opened by.
+    pub fn place(&self) -> io::Result<PathBuf> {
+        std::fs::read_link(format!("/proc/self/fd/{}", self.0.as_raw_fd()))
     }
 
     #[cfg_attr(

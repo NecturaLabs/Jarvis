@@ -263,6 +263,12 @@ impl Work {
         }
     }
 
+    /// Whether the words let something change or a command run, by what the check gave.
+    pub fn lets_change(&self) -> bool {
+        let scope = self.task.get("scope");
+        scope == "COMMAND" || FACTS.web.changes.iter().any(|change| change == scope)
+    }
+
     /// Whether the check could tell what the words allow.
     pub fn is_unfinished(&self) -> bool {
         self.task.get("scope") == UNFINISHED

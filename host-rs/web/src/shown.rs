@@ -12,16 +12,16 @@ use serde_json::{Map, Value, json};
 use crate::words::strip;
 
 /// What `cut` adds may stand past a limit in words that were cut before they were kept.
-const ROOM_FOR_A_NOTE: usize = 64;
+pub const ROOM_FOR_A_NOTE: usize = 64;
 
 const TRACE: Json = LIMITS.at("trace");
-const MOST_STEPS: usize = TRACE.at("calls").whole();
+pub const MOST_STEPS: usize = TRACE.at("calls").whole();
 const LONGEST_TARGET: usize = TRACE.at("target_characters").whole();
-const LONGEST_TOOL: usize = TRACE.at("tool_characters").whole();
-const LONGEST_CALL: usize = TRACE.at("call_characters").whole();
-const LONGEST_ARGUMENTS: usize = TRACE.at("arguments_characters").whole();
-const LONGEST_SUMMARY: usize = TRACE.at("summary_characters").whole();
-const LONGEST_OUTPUT: usize = TRACE.at("output_characters").whole();
+pub const LONGEST_TOOL: usize = TRACE.at("tool_characters").whole();
+pub const LONGEST_CALL: usize = TRACE.at("call_characters").whole();
+pub const LONGEST_ARGUMENTS: usize = TRACE.at("arguments_characters").whole();
+pub const LONGEST_SUMMARY: usize = TRACE.at("summary_characters").whole();
+pub const LONGEST_OUTPUT: usize = TRACE.at("output_characters").whole();
 const LONGEST_THOUGHT: usize = TRACE.at("thought_characters").whole();
 const LONGEST_NOTE: usize = 100;
 const MOST_SECONDS: f64 = TRACE.at("seconds").number();
@@ -31,12 +31,12 @@ const MOST_TODOS: usize = LIMITS.at("todo").at("items").whole();
 const LONGEST_TODO: usize = LIMITS.at("todo").at("characters").whole();
 const LONGEST_TODOS: usize = MOST_TODOS * (LONGEST_TODO * 2 + 64);
 
-const LABELS: Json = CHOICES.at("step_label");
-const OPERATIONS: [&str; 33] = LABELS.names();
+pub const LABELS: Json = CHOICES.at("step_label");
+pub const OPERATIONS: [&str; 33] = LABELS.names();
 const CATEGORIES: [&str; 18] = CHOICES.at("step_category").list();
 const OUTCOMES: [&str; 5] = CHOICES.at("step_outcome").names();
 const TODO_STATUS: [&str; 3] = CHOICES.at("todo_status").names();
-const OTHER: [&str; 2] = ["other", "Using a tool"];
+pub const OTHER: [&str; 2] = ["other", "Using a tool"];
 
 /// What the Python server tells of the words it masks and the notes it adds.
 #[derive(Deserialize)]
@@ -90,7 +90,7 @@ impl Shown {
 
     /// `text` without control characters, without secrets, and without what tells how this service is
     /// set up. In this order: a character that is not shown must not hide what is.
-    fn masked(&self, text: &str) -> anyhow::Result<String> {
+    pub fn masked(&self, text: &str) -> anyhow::Result<String> {
         const PATH: &str = "[jarvis]";
         const ADDRESS: &str = "[internal address]";
         let mut text = jarvis_secrets::masked(&jarvis_secrets::visible(text));
@@ -230,7 +230,7 @@ impl Shown {
     }
 
     /// Whether `words` name one file or one host, and nothing more.
-    fn is_target(&self, action: &str, words: &str) -> anyhow::Result<bool> {
+    pub fn is_target(&self, action: &str, words: &str) -> anyhow::Result<bool> {
         let shape = match action {
             "folder" | "read" | "write" | "file_search" => &self.file,
             "page" | "open_page" => &self.host,
@@ -393,7 +393,7 @@ fn grouped(number: usize) -> String {
 }
 
 /// The lines of `text` as Python splits them, each with what ends it.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+pub fn lines(text: &str) -> impl Iterator<Item = &str> {
     let ends = |letter| {
         matches!(
             letter,

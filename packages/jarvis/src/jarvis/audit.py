@@ -49,8 +49,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_NO_NAME = "(no name of a tool)"
 _RULES = contract.AUDIT  # `cli-rs/local/src/auditlog.rs` writes the same log by them
+_NO_NAME: str = _RULES["no_name"]
 MAX_BYTES: int = _RULES["log_bytes"]
 GENERATIONS: int = _RULES["older_logs"]  # kept beside the current one
 LOCK_WAIT_S: float = _RULES["lock_wait_s"]
