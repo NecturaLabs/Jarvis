@@ -25,7 +25,7 @@ from jarvis_host.app import build
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
 GROUPS: Final = (
@@ -161,7 +161,18 @@ def _told(
         "prompt": plain(json.dumps(first)),
         "results": results,
         "names": offered,
+        "audit": _audited(paths.audit_file(), plain),
     }
+
+
+def _audited(file: Path, plain: Callable[[str], str]) -> list[str]:
+    """Return what the audit log keeps, without what changes from one moment to the next."""
+    events = [json.loads(line) for line in file.read_text("utf-8").splitlines()]
+    for event in events:
+        for name in ("ts", "request_id", "seconds"):
+            event.pop(name, None)
+    # A digest is of a text that names the home, or of a memory with its time.
+    return [re.sub(r"[0-9a-f]{64}", "<digest>", plain(json.dumps(event))) for event in events]
 
 
 def _plain(text: str) -> str:
@@ -186,8 +197,10 @@ def test_a_request_is_answered_alike_by_both_sides(
     assert rust["names"] == python["names"]
     assert rust["offered"] == python["offered"]
     assert rust["prompt"] == python["prompt"]
-    for ours, theirs in zip(rust["results"], python["results"], strict=True):
-        assert ours == theirs
+    for kept in ("results", "audit"):
+        for ours, theirs in zip(rust[kept], python[kept], strict=True):
+            assert ours == theirs
+    assert len(rust["audit"]) > len(rust["results"])
     # And it was the program that answered: a call of each group.
     assert {
         *("write_file", "pc_windows", "memory_save", "remember", "set_persona", "calculate"),
