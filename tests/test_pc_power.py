@@ -1,11 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Jarvis contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""`pc_power`: the owner's own request only, ten seconds after the call (ADR 0033, ADR 0041)."""
+"""`pc_power`: the owner's own request only (ADR 0033, ADR 0041).
+
+What is set and called off is tested with the program (`host-rs/tools-desktop/tests/control.rs`).
+"""
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
+from scripted_program import Canned
 from test_agent import Clock, ScriptedModel
 
 from jarvis.agent import Agent, Hooks
@@ -15,17 +19,11 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     Registry,
-    UncertainOutcomeError,
     request_scope,
 )
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-from jarvis_host.pc import power
-from jarvis_host.pc.power import DELAY_S, SYSTEMCTL, SYSTEMD_RUN, UNIT, PowerOps, Ran
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-    from pathlib import Path
+from jarvis_host.pc.power import PowerOps
 
 
 def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -48,121 +46,60 @@ def _agent_for(model: ScriptedModel, ops: list[Operation]) -> tuple[Agent, Audit
     return agent, audit
 
 
-class Launcher:
-    def __init__(self, ran: Ran | None = None) -> None:
-        super().__init__()
-        self.ran = ran or Ran(0, "")
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: Sequence[str]) -> Ran:
-        self.calls.append(list(argv))
-        return self.ran
+DONE = {"text": "Set to restart the PC in ten seconds.", "ok": True, "acted": True}
 
 
-def _set(ops: PowerOps, args: dict[str, Any]) -> str:
-    op = ops.operations()[0]
+def _program() -> Canned:
+    return Canned(check_power={}, pc_power=DONE)
+
+
+def test_a_change_is_looked_at_before_it_is_set() -> None:
+    program = _program()
+    op = PowerOps(program).operations()[0]
+    assert op.prepare is not None
+    asked = {"action": "restart"}
+
     with request_scope(foreign=False, words="restart the pc"):
-        assert op.prepare is not None
-        return op.run(op.prepare(args)).text
+        result = op.run(op.prepare(asked))
+
+    assert (result.text, result.acted) == (DONE["text"], True)
+    assert program.told == [("check_power", asked), ("pc_power", asked)]
 
 
-def test_a_restart_is_set_on_a_timer_so_jarvis_answers_first() -> None:
-    launch = Launcher()
+def test_only_calling_it_off_is_not_serious() -> None:
+    op = PowerOps(_program()).operations()[0]
 
-    said = _set(PowerOps(launch), {"action": "restart"})
-
-    assert launch.calls == [
-        [
-            SYSTEMD_RUN,
-            "--user",
-            f"--unit={UNIT}",
-            f"--on-active={DELAY_S}",
-            "--timer-property=AccuracySec=1s",
-            "--collect",
-            "--description=Jarvis: restart the PC",
-            "--",
-            SYSTEMCTL,
-            "reboot",
-            "--no-wall",
-        ]
-    ]
-    assert "in ten seconds" in said
-    assert DELAY_S == 10
-
-
-def test_cancel_stops_the_timer_and_is_not_serious() -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-
-    said = _set(PowerOps(launch), {"action": "cancel"})
-
-    assert launch.calls == [
-        [SYSTEMCTL, "--user", "stop", f"{UNIT}.timer"],
-        [SYSTEMCTL, "--user", "stop", f"{UNIT}.service"],
-        [SYSTEMCTL, "--user", "reset-failed", f"{UNIT}.service"],
-    ]
-    assert "called off" in said
     assert op.serious is not None
     assert not op.serious({"action": "cancel"})
     assert op.serious({"action": "shut_down"})
 
 
-def test_a_second_change_while_one_waits_is_refused() -> None:
-    launch = Launcher(Ran(1, "Unit jarvis-power.timer already exists."))
-
-    with pytest.raises(OperationError, match="waiting already"):
-        _set(PowerOps(launch), {"action": "suspend"})
-
-
 def test_a_power_change_of_the_owners_own_runs_at_once() -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, it was asked about.
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
+    program = _program()
+    op = PowerOps(program).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "shut_down"}), _say("Okay.")])
     agent, audit = _agent_for(model, [op])
 
     agent.handle("shut it down", Hooks())
 
-    assert len(launch.calls) == 1
+    assert program.told[-1] == ("pc_power", {"action": "shut_down"})
     call = next(e for e in audit.events if e["event"] == "tool_call")
     assert call["serious"] == "it changes the PC's power"
 
 
 def test_heard_in_pc_audio_it_is_refused() -> None:
-    launch = Launcher()
+    program = _program()
     model = ScriptedModel([_call("pc_power", {"action": "restart"}), _say("I can't.")])
-    agent, _ = _agent_for(model, [PowerOps(launch).operations()[0]])
+    agent, _ = _agent_for(model, [PowerOps(program).operations()[0]])
 
     agent.handle("restart", Hooks(), Origin.PC_AUDIO)
 
-    assert launch.calls == []
-
-
-def test_a_launcher_that_times_out_may_have_armed_the_change() -> None:
-    def slow(argv: Sequence[str]) -> Ran:
-        msg = f"{argv[0]} did not answer in 15 s"
-        raise TimeoutError(msg)
-
-    with pytest.raises(UncertainOutcomeError):
-        _set(PowerOps(slow), {"action": "restart"})
-    with pytest.raises(UncertainOutcomeError):
-        _set(PowerOps(slow), {"action": "cancel"})
-
-
-def test_a_launcher_that_cannot_start_is_a_plain_failure_without_the_os_text() -> None:
-    def missing(argv: Sequence[str]) -> Ran:
-        msg = f"cannot run {argv[0]}"
-        raise FileNotFoundError(msg)
-
-    with pytest.raises(OperationError) as caught:
-        _set(PowerOps(missing), {"action": "restart"})
-
-    assert not isinstance(caught.value, UncertainOutcomeError)
-    assert "cannot run" not in str(caught.value)
+    assert program.told == []
 
 
 def test_a_refusal_says_what_the_request_was_and_that_the_owner_can_ask() -> None:
-    op = PowerOps(Launcher()).operations()[0]
+    op = PowerOps(_program()).operations()[0]
     assert op.prepare is not None
 
     with request_scope(foreign=True), pytest.raises(OperationRefusedError) as heard:
@@ -178,22 +115,8 @@ def test_a_refusal_says_what_the_request_was_and_that_the_owner_can_ask() -> Non
     assert "Say that only the owner can ask for this." in str(heard.value)
 
 
-def test_the_set_text_speaks_to_the_model_and_names_no_one_but_the_owner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    uwsm = tmp_path / "uwsm"
-    uwsm.touch()
-    monkeypatch.setattr(power, "UWSM", str(uwsm))  # log_out exists only where uwsm is installed
-
-    said = _set(PowerOps(Launcher()), {"action": "log_out"})
-
-    assert "log the owner out" in said
-    assert "Jarvis" not in said
-    assert "you" not in said.lower().split()  # not "log you out", which is the owner's phrase
-
-
 def test_the_description_gives_the_delay_in_words() -> None:
-    description = PowerOps().operations()[0].description
+    description = PowerOps(_program()).operations()[0].description
 
     assert "asked first" not in description
     assert " s after" not in description
@@ -202,117 +125,9 @@ def test_the_description_gives_the_delay_in_words() -> None:
 # --- a cancel after the change began is uncertain; a refused change leaves nothing behind ----
 
 
-def test_a_cancel_after_the_change_began_is_uncertain() -> None:
-    # PCF-4: the change runs ten seconds after the call; nothing may hold up a cancel.
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
-    model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Called off.")])
-    registry = Registry([op, no_action_operation()])
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock())
-
-    agent.handle("cancel that", Hooks())
-
-    assert [SYSTEMCTL, "--user", "stop", f"{UNIT}.timer"] in launch.calls
-
-
-class FakeSystemd:
-    """The user manager as the audit's experiment saw it (`systemd-run --on-active`, `stop`).
-
-    `systemd-run` loads the timer and its transient service (inactive) together. A timer that
-    fires runs the service and is unloaded (systemd-run turns RemainAfterElapse off); a service
-    that ran well is unloaded too, one whose command failed stays loaded and failed unless it
-    was made with `--collect`. One `stop` of several units fails whole when any is not loaded.
-    """
-
-    def __init__(self, *, service: str = "") -> None:
-        super().__init__()
-        self.timer = False
-        self.service = service  # "" (not loaded), "inactive" or "failed"
-        self.collect = False
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: Sequence[str]) -> Ran:
-        argv = list(argv)
-        self.calls.append(argv)
-        if argv[0] == SYSTEMD_RUN:
-            return self._run(argv)
-        verb, units = argv[2], argv[3:]
-        return self._stop(units) if verb == "stop" else self._reset()
-
-    def _run(self, argv: list[str]) -> Ran:
-        if self.timer or self.service:
-            return Ran(1, f"Unit {UNIT}.service was already loaded or has a fragment file.")
-        self.timer, self.service, self.collect = True, "inactive", "--collect" in argv
-        return Ran(0, f"Running timer as unit: {UNIT}.timer")
-
-    def _stop(self, units: list[str]) -> Ran:
-        loaded = {f"{UNIT}.timer": self.timer, f"{UNIT}.service": bool(self.service)}
-        if not all(loaded[u] for u in units):
-            return Ran(5, "Failed to enqueue jobs: Unit not loaded.")
-        for unit in units:
-            if unit.endswith(".timer"):
-                self.timer = False
-            elif self.service != "failed":  # a failed unit stays failed until it is reset
-                self.service = ""
-        return Ran(0, "")
-
-    def _reset(self) -> Ran:
-        if self.service != "failed":
-            return Ran(1, "Unit not failed.")
-        self.service = ""
-        return Ran(0, "")
-
-    def fire(self, *, ok: bool) -> None:
-        """The timer elapses and the power command runs; a refused one fails the service."""
-        self.timer = False
-        self.service = "failed" if not ok and not self.collect else ""
-
-
-def test_a_refused_power_change_does_not_block_the_next_one() -> None:
-    # PCF-10: an inhibitor refused the restart; the failed unit must not hold pc_power hostage.
-    systemd = FakeSystemd()
-    ops = PowerOps(systemd)
-
-    _set(ops, {"action": "restart"})
-    systemd.fire(ok=False)
-    said = _set(ops, {"action": "restart"})
-
-    assert said.startswith("Set to restart the PC")
-
-
-def test_cancel_clears_a_failed_change_left_from_before_and_stops_each_unit_on_its_own() -> None:
-    systemd = FakeSystemd(service="failed")  # left by a build without --collect
-
-    said = _set(PowerOps(systemd), {"action": "cancel"})
-
-    assert said == "No power change was waiting, so nothing changed."
-    assert not systemd.service
-    assert _set(PowerOps(systemd), {"action": "suspend"}).startswith("Set to suspend the PC")
-
-
-def test_cancel_calls_off_a_waiting_change() -> None:
-    systemd = FakeSystemd()
-    ops = PowerOps(systemd)
-    _set(ops, {"action": "shut_down"})
-
-    said = _set(ops, {"action": "cancel"})
-
-    assert "called off" in said
-    assert not systemd.timer
-
-
-def test_cancel_says_when_the_change_had_already_begun() -> None:
-    systemd = FakeSystemd()
-    systemd.service = "inactive"  # the timer fired and the command is running
-
-    said = _set(PowerOps(systemd), {"action": "cancel"})
-
-    assert said.startswith("Uncertain: the power change had already begun")
-
-
 def test_a_cancel_runs_and_is_not_marked_serious() -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
+    program = _program()
+    op = PowerOps(program).operations()[0]
     model = ScriptedModel([_call("pc_power", {"action": "cancel"}), _say("Called off.")])
     audit = AuditLog(None)
     agent = Agent(
@@ -333,12 +148,12 @@ def test_a_cancel_runs_and_is_not_marked_serious() -> None:
 
 @pytest.mark.parametrize("action", ["suspend", "restart", "shut_down", "cancel"])
 def test_a_request_heard_in_pc_audio_or_scheduled_does_nothing_even_to_cancel(action: str) -> None:
-    launch = Launcher()
-    op = PowerOps(launch).operations()[0]
+    program = _program()
+    op = PowerOps(program).operations()[0]
     assert op.prepare is not None
 
     for scope in (request_scope(foreign=True), request_scope(foreign=False, scheduled=True)):
         with scope, pytest.raises(OperationError):
             op.prepare({"action": action})
 
-    assert launch.calls == []
+    assert program.told == []

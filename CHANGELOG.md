@@ -1506,10 +1506,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands` and `processes` under `[tools]`, with the
-  Python code they chose. The program `jarvis-tools` works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
+- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes` and `desktop` under `[tools]`, with the
+  Python code they chose. The program `jarvis-tools` works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
   is, reads the guides, saves the artifacts, keeps the reminders and what
   Jarvis knows about you, and searches earlier sessions. A configuration that still has them works and gives a warning that names them.
+- Look-around and references back to a group in the `window` expression of a program under `[apps]`. A program whose
+  expression has either is not opened, and Jarvis says so.
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
   that starts `jarvisctl acp` has to start `jarvis acp` instead
   ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.

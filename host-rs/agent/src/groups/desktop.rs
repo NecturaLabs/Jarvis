@@ -1,4 +1,4 @@
-//! What the groups of the desktop have in common (`pc/rustdesktop.py`): whose request a call comes from,
+//! What the groups of the desktop have in common (`pc/desktop.py`): whose request a call comes from,
 //! what programs need of the environment, and how the toolbox tells the end of a call.
 
 use std::{env, sync::LazyLock, time::Duration};

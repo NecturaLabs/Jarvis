@@ -4,7 +4,8 @@ import shutil
 from pathlib import Path
 
 import pytest
-from run_processes import Disk, StatsOps, Usage, process_programs
+from run_desktop import pc_programs
+from run_processes import Disk, StatsOps, Usage
 
 from jarvis import shortcuts
 from jarvis.operations import Registry, validate_args
@@ -13,7 +14,7 @@ from jarvis_host.pc import stats
 
 GIB = 1024**3
 
-__all__ = ["process_programs"]
+__all__ = ["pc_programs"]
 
 
 def pc_tree(root: Path) -> tuple[Path, Path]:

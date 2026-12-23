@@ -3,9 +3,10 @@
 import json
 import re
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import Any, ClassVar, override
 
 import pytest
+from run_desktop import Monitor, WindowOps, pc_programs
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
@@ -22,12 +23,10 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-from jarvis_host.pc import windows as windows_module
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.pc.windows import Monitor, Win, WindowOps
+from jarvis_host.pc.windows import ACTIONS, MAX_APP, Win
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+__all__ = ["pc_programs"]
 
 
 def make_window(address: str, klass: str, workspace: str, **kw: Any) -> Win:  # ruff: ignore[any-type] - the fields a test sets
@@ -50,7 +49,7 @@ class FakeDesktop:
 
     def windows(self) -> list[Win]:
         if not self.readable:
-            raise OperationError(windows_module.UNREADABLE)
+            raise OperationError("the window list could not be read.")
         return list(self.open)
 
     def monitors(self) -> list[Monitor]:
@@ -117,18 +116,6 @@ def seen(ops: WindowOps, args: dict[str, object] | None = None) -> Result:
 def _act(ops: WindowOps, **args: object) -> Result:
     bound = ops.bind(args)
     return ops.act(bound)
-
-
-Listed = list[dict[str, object]] | None
-
-
-def _answers(
-    value: list[dict[str, object]] | None,
-) -> Callable[..., list[dict[str, object]] | None]:
-    def listing(*_args: object) -> list[dict[str, object]] | None:
-        return value
-
-    return listing
 
 
 def test_the_listing_numbers_each_window_with_where_it_is(desktop: FakeDesktop) -> None:
@@ -571,53 +558,6 @@ def test_hyprland_refusing_the_command_is_said(desktop: FakeDesktop) -> None:
             _act(ops, window=1, action="focus")
 
 
-def test_hyprlands_listing_is_read_with_its_fullscreen_and_focus() -> None:
-    client: dict[str, object] = {
-        "address": "0x55d1",
-        "stableId": "18001da9",
-        "class": "firefox",
-        "title": "A page",
-        "workspace": {"id": 2, "name": "2"},
-        "monitor": 0,
-        "at": [9, 743],
-        "size": [1266, 688],
-        "mapped": True,
-        "fullscreen": 2,
-        "floating": False,
-        "focusHistoryID": 0,
-    }
-    found = windows_module._win(client)  # the parser under test
-
-    assert found == Win(
-        "0x55d1", "18001da9", "firefox", "A page", "2", 0, 9, 743, 1266, 688,
-        focused=True, fullscreen=True, floating=False,
-    )  # fmt: skip
-    assert (
-        windows_module._win({**client, "address": "0x1; os.exit()"}) is None
-    )  # the parser under test
-    assert windows_module._win({**client, "mapped": False}) is None  # the parser under test
-
-
-def test_a_monitor_is_read_in_layout_units() -> None:
-    found = windows_module._monitor(  # the parser under test
-        {
-            "id": 1,
-            "name": "DP-3",
-            "x": 2560,
-            "y": 0,
-            "width": 3840,
-            "height": 2160,
-            "scale": 1.5,
-            "transform": 0,
-            "focused": False,
-            "activeWorkspace": {"name": "4"},
-            "specialWorkspace": {"name": ""},
-        }
-    )
-
-    assert found == Monitor(1, "DP-3", 2560, 0, 2560, 1440, False, "4", "", 1.5)
-
-
 def test_a_number_written_beside_the_listing_is_refused_as_a_guess(desktop: FakeDesktop) -> None:
     # The model wrote pc_windows and pc_window in one message: it had not read the list yet.
     ops = _ops(desktop)
@@ -698,7 +638,7 @@ def test_a_programs_own_class_is_cleaned_before_it_is_said(desktop: FakeDesktop)
         bound = ops.bind_close({"window": 1})
 
     assert "\n" not in bound["app"]
-    assert len(bound["app"]) <= windows_module.MAX_APP
+    assert len(bound["app"]) <= MAX_APP
 
 
 def test_showing_the_background_over_a_fullscreen_window_is_refused(
@@ -727,21 +667,6 @@ def test_an_unreadable_window_list_is_an_error_not_an_empty_desktop(
         desktop.readable = False
         with pytest.raises(OperationError, match="window list"):
             ops.bind({"window": 1, "action": "focus"})
-
-
-def test_fullscreen_seen_by_the_client_alone_still_counts() -> None:
-    client: dict[str, object] = {
-        "address": "0x9",
-        "workspace": {"name": "6"},
-        "mapped": True,
-        "fullscreen": 0,
-        "fullscreenClient": 2,
-    }  # no class, title, id, place or size: still listed, still guarded
-    found = windows_module._win(client)  # the parser under test
-
-    assert found is not None
-    assert found.fullscreen
-    assert not found.stable
 
 
 # --- through the agent ----------------------------------------------------------------------
@@ -817,17 +742,6 @@ def test_the_agent_acts_on_a_number_from_a_listing_it_read(desktop: FakeDesktop)
     assert next(w for w in desktop.open if w.address == "0xa2").floating
 
 
-def test_monitors_hyprland_does_not_describe_are_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    from jarvis_host.pc import hyprland  # ruff: ignore[import-outside-top-level] - patched here only
-
-    monkeypatch.setattr(hyprland, "listing", _answers(None))
-    with pytest.raises(OperationError, match="screens"):
-        windows_module.HyprlandDesktop.monitors()
-    monkeypatch.setattr(hyprland, "listing", _answers([{"id": "odd"}]))
-    with pytest.raises(OperationError, match="screens"):
-        windows_module.HyprlandDesktop.monitors()
-
-
 def test_a_fullscreen_window_can_be_taken_out_of_fullscreen(desktop: FakeDesktop) -> None:
     ops = _ops(desktop)
     with request_scope(foreign=False):
@@ -856,7 +770,7 @@ def test_every_action_is_described_and_a_workspace_only_for_a_move() -> None:
     action = next(op for op in _ops(FakeDesktop()).operations() if op.name == "pc_window")
     words = action.description
 
-    for name in windows_module.ACTIONS:
+    for name in ACTIONS:
         assert name in words
     props = action.parameters["properties"]
     assert props["action"]["description"]
@@ -951,7 +865,7 @@ def _caller_ops(desktop: FakeDesktop, spawns: CallerSpawns) -> WindowOps:
 
 
 def _no_process_clock() -> CallerSpawns:
-    return CallerSpawns(started=lambda _pid: None, now=lambda: 0)
+    return CallerSpawns(started=lambda _pid: None)
 
 
 def test_a_call_may_not_close_the_owners_window_at_an_address_its_own_window_had() -> None:
@@ -1086,16 +1000,14 @@ def test_a_window_at_the_listed_address_and_class_with_another_identity_is_not_l
 
     with request_scope(foreign=False):
         seen(ops)
-        listed = ops.listed(1)
         desktop.open = [replace(desktop.open[0], **other)]
         with pytest.raises(OperationError, match="no longer open"):
-            ops.now(listed)
+            ops.bind({"window": 1, "action": "focus"})
 
 
 @pytest.fixture
-def known_editor(desktop: FakeDesktop, monkeypatch: pytest.MonkeyPatch) -> FakeDesktop:
+def known_editor(desktop: FakeDesktop) -> FakeDesktop:
     """Put a fullscreen editor, known to be no game, beside a terminal on workspace 4."""
-    monkeypatch.setattr(windows_module, "may_be_game", lambda window: window.klass != "editor")
     desktop.open = [
         make_window("0xc1", "editor", "4", fullscreen=True),
         make_window("0xc2", "kitty", "4", x=800),

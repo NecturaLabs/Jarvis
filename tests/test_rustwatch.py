@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import test_pc_watch
-from run_processes import process_programs
+from run_desktop import pc_programs
 from scripted_program import scripts
 from test_pc_watch import WINDOW_PID, Rig, freeze_target
 
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from scripted_program import Make, Scripted
 
 rig = test_pc_watch.rig  # a fixture
-__all__ = ["process_programs"]
+__all__ = ["pc_programs"]
 
 _WAIT: dict[str, Any] = {"trouble": None, "since": 0.0, "looks": 0}
 _SEEN: dict[str, Any] = {

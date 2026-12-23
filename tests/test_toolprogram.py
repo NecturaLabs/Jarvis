@@ -990,8 +990,8 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     script = program(_SILENT)
     config = Config(tools=PYTHON.model_copy(update={"web": "rust", "program": str(script.path)}))
     always = (
-        "videos, files, long-term memory, commands, processes, artifacts, documents, sums, "
-        "reminders, guides and facts about Jarvis"
+        "videos, files, windows and programs, long-term memory, commands, processes, artifacts, "
+        "documents, sums, reminders, guides and facts about Jarvis"
     )
 
     assert doctor.tools_program_check(config) == (

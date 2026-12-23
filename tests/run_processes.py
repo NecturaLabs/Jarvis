@@ -5,7 +5,7 @@ the processes of a folder (`FakeProc`), the windows from a private socket and th
 script in place of `grim`. The test itself answers for the disks and for what happens while
 something is measured. So the program never meets the processes, the disks or the desktop of the PC.
 A test that has the program do something is skipped without that build. A test module lists the
-fixture `process_programs` in its `__all__`.
+fixture `pc_programs` in its `__all__`.
 
 The program is never told to stop anything here. A test's PIDs are made up, and one of them may be
 that of a real process: a stop is checked by the program and then given to the test's `FakeStopper`.
@@ -15,31 +15,34 @@ that of a real process: a stop is checked by the program and then given to the t
 from __future__ import annotations
 
 import contextlib
-import itertools
 import json
-import random
 import signal
 import socket
 import threading
-import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
-from rust_desktop_plugin import EDITOR, Hyprland, Programs
-from rust_relay import RELAYED, Nowhere, Relay, World
+from run_desktop import (
+    EDITOR,
+    PC,
+    Disk,
+    Hyprland,
+    Programs,
+    WindowOps,
+    own_folder,
+    program,
+)
 
 from jarvis import contract
 from jarvis_host.pc import processes, stats, watch
-from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator
+    from pathlib import Path
 
     from jarvis.operations import Result
     from jarvis_host.pc.stats import TemperatureUnit
-    from jarvis_host.pc.windows import WindowOps
 
 OWNER = 1000
 SELF = 900  # Jarvis's own PID in the fake tree
@@ -176,15 +179,6 @@ class Window:
 
 
 @dataclass(frozen=True, slots=True)
-class Disk:
-    """One file system: the name it is shown by, and its size and use in bytes."""
-
-    name: str
-    total: int
-    used: int
-
-
-@dataclass(frozen=True, slots=True)
 class Usage:
     """One program's use of the PC: its memory in bytes, and its percent of the whole processor."""
 
@@ -232,71 +226,6 @@ class _Windows:
         return json.dumps([w.listed() if isinstance(w, Window) else w for w in windows])
 
 
-class _NeedsBuild(ToolProgram):
-    """Stands where the test build is missing: a test that asks it is skipped."""
-
-    @override
-    def call(self, name: str, args: dict[str, Any], **_given: Any) -> dict[str, Any]:
-        pytest.skip(f"needs the program's test build (JARVIS_TOOLS_RELAYED) for {name}")
-
-
-@dataclass
-class _Pc:
-    """What the program is told of the PC of the test at work, and what serves it."""
-
-    folder: Path = Path("/nonexistent")
-    program: ToolProgram | None = None
-    pause: Callable[[float], None] = time.sleep  # what happens while something is measured
-    disks: dict[str, Disk] = field(default_factory=dict[str, Disk])
-    ends: list[Callable[[], None]] = field(default_factory=list["Callable[[], None]"])
-
-    def wait(self, seconds: float) -> None:
-        """Have happen what does while something is measured."""
-        self.pause(seconds)
-
-    def space(self, folder: str) -> tuple[int, int] | None:
-        """Return the bytes of a folder's disk: all, and used."""
-        disk = self.disks.get(folder)
-        return None if disk is None else (disk.total, disk.used)
-
-
-_PC = _Pc()
-_COUNT = itertools.count()
-
-
-def _own_folder() -> Path:
-    folder = _PC.folder / str(next(_COUNT))
-    folder.mkdir()
-    return folder
-
-
-def _program() -> ToolProgram:
-    """Return the one program of the test: it keeps nothing between two calls."""
-    if _PC.program is None and RELAYED:
-        world = World(
-            now=time.monotonic,
-            sleep=time.sleep,
-            rng=random.SystemRandom(),
-            pause=_PC.wait,
-            space=_PC.space,
-        )
-        relay = Relay(Nowhere(), _own_folder(), world)
-        _PC.program = relay.program
-        _PC.ends.append(relay.close)
-    return _PC.program or _NeedsBuild(Path("/nonexistent"))
-
-
-@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - each test of the module asks it
-def process_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
-    """End what serves the PC of one test after it."""
-    _PC.folder, _PC.pause = tmp_path_factory.mktemp("pc"), time.sleep
-    yield
-    while _PC.ends:
-        _PC.ends.pop()()
-    _PC.program = None
-    _PC.disks.clear()
-
-
 class ProcessOps(processes.ProcessOps):
     """The process tools of one test, with an editor installed that is no game."""
 
@@ -309,15 +238,15 @@ class ProcessOps(processes.ProcessOps):
         **given: Any,  # ruff: ignore[any-type] - as `processes.ProcessOps` takes them
     ) -> None:
         """Serve `windows`; without them there is no Hyprland. `sleep` is what a measuring waits."""
-        super().__init__(_program(), **given)
-        self.entries = _own_folder()
+        super().__init__(program(), **given)
+        self.entries = own_folder()
         (self.entries / "editor.desktop").write_text(EDITOR, encoding="utf-8")
         self.socket: Path | None = None
         self.pause = sleep
         self._stopper = stopper or FakeStopper()
         if windows is not None:
             served = _Windows(windows, self.entries / "socket")
-            _PC.ends.append(served.close)
+            PC.ends.append(served.close)
             self.socket = served.path
 
     @property
@@ -327,7 +256,7 @@ class ProcessOps(processes.ProcessOps):
 
     @override
     def place(self) -> dict[str, Any]:
-        _PC.pause = self.pause
+        PC.pause = self.pause
         path = None if self.socket is None else str(self.socket)
         return super().place() | {"socket": path, "entries": [str(self.entries)]}
 
@@ -359,9 +288,9 @@ class StatsOps(stats.StatsOps):
 
     @override
     def stats(self, args: dict[str, Any]) -> Result:
-        _PC.disks.clear()
-        _PC.disks.update({f"/disks/{n}": disk for n, disk in enumerate(self._disks())})
-        lines = [f"{n} 1 8:{n} / {at} rw - ext4 /dev/{n} rw" for n, at in enumerate(_PC.disks)]
+        PC.disks.clear()
+        PC.disks.update({f"/disks/{n}": disk for n, disk in enumerate(self._disks())})
+        lines = [f"{n} 1 8:{n} / {at} rw - ext4 /dev/{n} rw" for n, at in enumerate(PC.disks)]
         mounts = self._ours.entries / "mountinfo"
         mounts.write_text("\n".join(lines), encoding="utf-8")
         busy = self._programs() if args.get("programs", True) else None
@@ -381,7 +310,7 @@ class StatsOps(stats.StatsOps):
 
     @override
     def places(self) -> list[tuple[str, str]]:
-        return [(disk.name, folder) for folder, disk in _PC.disks.items()]
+        return [(disk.name, folder) for folder, disk in PC.disks.items()]
 
     def _programs(self) -> Callable[[], None]:
         """Have the test's programs run, and return what they do while they are measured."""
@@ -416,11 +345,11 @@ class ScreenWatch(watch.ScreenWatch):
     ) -> None:
         """Serve both."""
         super().__init__(windows, ours, **given)
-        self._folder = _own_folder()
+        self._folder = own_folder()
         hyprland = Hyprland(windows.desktop, self._folder)
         ours.socket = hyprland.path
-        _PC.ends.append(hyprland.close)
-        _PC.ends.append(Programs(self._folder, takes, lambda _data: False).close)
+        PC.ends.append(hyprland.close)
+        PC.ends.append(Programs(self._folder, takes, lambda _data: False).close)
 
     @override
     def look(self, watch: watch.Watch, stop: Callable[[], bool], *, judged: bool) -> watch.Look:

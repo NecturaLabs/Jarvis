@@ -17,9 +17,7 @@ from jarvis_host.audio.base import STOP_WAIT_S as STOP_WAIT_S
 from jarvis_host.audio.base import quiet_session_options as quiet_session_options
 from jarvis_host.audio.base import resample_pcm as resample_pcm
 from jarvis_host.audio.base import to_16k as to_16k
-from jarvis_host.audio.graph import CONTROL_TIMEOUT_S as CONTROL_TIMEOUT_S
 from jarvis_host.audio.graph import GRAPH_RETRY_S as GRAPH_RETRY_S
-from jarvis_host.audio.graph import NO_PLAYERS as NO_PLAYERS
 from jarvis_host.audio.graph import PINNED_PROPERTIES as PINNED_PROPERTIES
 from jarvis_host.audio.graph import PW_DUMP_MONITOR as PW_DUMP_MONITOR
 from jarvis_host.audio.graph import GraphWatch as GraphWatch
@@ -31,12 +29,10 @@ from jarvis_host.audio.graph import capture_sources as capture_sources
 from jarvis_host.audio.graph import codecs_decoder as codecs_decoder
 from jarvis_host.audio.graph import match_app_streams as match_app_streams
 from jarvis_host.audio.graph import others_playing as others_playing
-from jarvis_host.audio.graph import playerctl as playerctl
 from jarvis_host.audio.graph import playing_app_streams as playing_app_streams
 from jarvis_host.audio.graph import pw_dump as pw_dump
 from jarvis_host.audio.graph import pw_record_command as pw_record_command
 from jarvis_host.audio.graph import source_found as source_found
-from jarvis_host.audio.graph import wpctl as wpctl
 from jarvis_host.audio.mic import MIC_STALL_S as MIC_STALL_S
 from jarvis_host.audio.mic import READER_JOIN_S as READER_JOIN_S
 from jarvis_host.audio.mic import REOPEN_FIRST_S as REOPEN_FIRST_S
@@ -149,4 +145,3 @@ from jarvis_host.audio.warm import pin_into_memory as pin_into_memory
 from jarvis_host.audio.warm import read_into_memory as read_into_memory
 from jarvis_host.audioerror import AudioError as AudioError
 from jarvis_host.audioerror import AudioProgramStoppedError as AudioProgramStoppedError
-from jarvis_host.audioerror import ControlTimeoutError as ControlTimeoutError

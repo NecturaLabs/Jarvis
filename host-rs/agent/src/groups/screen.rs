@@ -1,4 +1,4 @@
-//! The windows on the screen and pictures of it (`pc/rustdesktop.py`): they are listed, one is changed or
+//! The windows on the screen and pictures of it (`pc/windows.py`, `pc/screenshot.py`): they are listed, one is changed or
 //! closed, and what shows is saved, copied and looked at.
 //!
 //! A window is named by its program, or by the number that this request was shown for it. The toolbox

@@ -200,12 +200,11 @@ See [PC operations](reference/pc-tools.md).
 |---|---|---|
 | `pc/workspace.py` | Jarvis's own folder and the record of files it made (ADR 0025). | Take a file it did not make. |
 | `pc/files.py`, `boundary.py` | File operations and their boundaries. | Go outside the roots or follow a link. |
-| `pc/hyprland.py` | Hyprland's socket: clients, monitors, dispatch. | Start a program; wait without a timeout. |
+| `pc/desktop.py` | How the desktop's tools ask the program. | Do a tool's work itself. |
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
-| `pc/desktopapps.py`, `pc/steamgames.py` | Desktop entries, Steam games. | Run an `Exec` line. |
 | `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
-| `pc/windows.py`, `rustdesktop.py`, `crashrisk.py` | Window tools; game check. | Act on an unlisted window or a game. |
-| `pc/screenshot.py` | `pc_screenshot` through `grim`. | Move, focus or resize anything. |
+| `pc/windows.py` | Window tools. | Act on an unlisted window. |
+| `pc/screenshot.py` | `pc_screenshot`, shown in the chat. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a condition watched. | Act or keep a picture. |
 | `pc/processes.py` | List and stop programs. | Stop by name or pattern. |
 | `pc/shell.py` | `pc_shell`, in a limited user scope. | Run a command the owner did not say, or a serious one for others. |
@@ -216,7 +215,7 @@ See [PC operations](reference/pc-tools.md).
 | `pc/stats.py` | `pc_stats`: what runs short. | Change anything. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
 | `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
-| `pc/media.py`, `soundcontrol.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
+| `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
 
 ### Support
 

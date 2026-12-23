@@ -6,13 +6,13 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
+from run_desktop import WindowOps, pc_programs
 from run_processes import (
     OWNER,
     TICKS,
     FakeProc,
     ProcessOps,
     ScreenWatch,
-    process_programs,
 )
 from test_pc_screenshot import Grim
 from test_pc_windows import FakeDesktop, make_window, seen
@@ -21,7 +21,6 @@ from jarvis.audit import AuditLog
 from jarvis.operations import ArgumentError, OperationError, Result, request_scope, validate_args
 from jarvis_host.pc import watch
 from jarvis_host.pc.watch import MAX_SAY, MAX_WATCHES, NEEDS_PICTURES, Line, about
-from jarvis_host.pc.windows import WindowOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -29,7 +28,7 @@ if TYPE_CHECKING:
 
     from jarvis.pictures import Picture
 
-__all__ = ["process_programs"]
+__all__ = ["pc_programs"]
 
 
 @dataclass

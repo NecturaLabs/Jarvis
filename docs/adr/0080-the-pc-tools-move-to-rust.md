@@ -25,7 +25,8 @@ could say what had changed.
 - `host-rs/tools-pc` is the library and `jarvis-tools` serves it. `[tools] pc` is `python` or `rust` (the
   default since 2026-12-23). It covers the file tools now: `list_dir`, `read_file`, `search_files` and `write_file`. The rules for serious
   commands (`serious.rs`) are there too, for the shell tools that come next; nothing calls them yet.
-- **Since 2026-12-23** `[tools] pc`, `commands` and `processes` and Python's own file, command and process tools are gone.
+- **Since 2026-12-23** `[tools] pc`, `commands`, `processes` and `desktop` and Python's own file, command, process and
+  desktop tools are gone.
   The program also prepares a picture that is read. Without its answer nothing is read, written, run, listed or stopped,
   there are no figures of the PC, and a look of a watch has failed.
 - **The names, limits and words are shared** in `contracts/files.json` and `contracts/serious.json`. Python reads them
@@ -117,7 +118,7 @@ could say what had changed.
 
 ## Added 2026-12-23: a fullscreen window's move
 
-`host-rs/tools-desktop` holds the tools for windows and programs, behind `[tools] desktop`. A fullscreen window is moved in
+`host-rs/tools-desktop` holds the tools for windows and programs. A fullscreen window is moved in
 three steps: out of fullscreen, to its place, and fullscreen again there. Between two steps the desktop can change.
 
 - **A request that ends between the steps does not stop them.** A window left half-way is worse than a move that nobody

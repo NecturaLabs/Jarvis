@@ -5,12 +5,15 @@ import shlex
 import subprocess
 import time
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, ClassVar, Self, override
+from pathlib import Path
+from typing import ClassVar, Self, override
 
 import pytest
+from run_desktop import AppOps, PageOps, Placed, pc_programs
 from scripted_model import call, say
 from test_agent import ScriptedModel
 
+from jarvis import contract
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import AppConfig, Config
@@ -27,26 +30,13 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-from jarvis_host.pc import apps as apps_module
-from jarvis_host.pc import hyprland
-from jarvis_host.pc.apps import (
-    ALL_REFUSED,
-    OPEN_WAIT_S,
-    SPECIAL,
-    STEAM_ONLY,
-    AppOps,
-    HyprlandCompositor,
-    PageOps,
-    Placed,
-    said_name,
-)
-from jarvis_host.pc.desktopapps import installed_apps
-from jarvis_host.pc.spawned import CallerSpawns, WindowId, carries
+from jarvis_host.pc.desktop import SPECIAL
+from jarvis_host.pc.spawned import CallerSpawns
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+__all__ = ["pc_programs"]
 
+SAID = contract.DESKTOP["said"]["open"]
+OPEN_WAIT_S = contract.DESKTOP["limits"]["open_s"]
 SPOTIFY = AppConfig(command=["uwsm-app", "--", "spotify"], window=r"\bspotify\b")
 
 
@@ -85,9 +75,6 @@ class FakeHyprland:
             ]
         return True
 
-    def start(self, command: str) -> bool:
-        return self.run(f"hl.exec_cmd({hyprland.lua_string(command)})")
-
 
 @dataclass
 class Clock:
@@ -117,27 +104,13 @@ def _open(ops: AppOps, where: str, *, foreign: bool = False) -> str:
     return _opened(ops, where, foreign=foreign).text
 
 
-Listed = list[dict[str, object]] | None
-
-
-def _answers(
-    value: list[dict[str, object]] | None,
-) -> Callable[..., list[dict[str, object]] | None]:
-    def listing(*_args: object) -> list[dict[str, object]] | None:
-        return value
-
-    return listing
-
-
 def test_it_opens_on_the_workspace_the_owner_named_without_focus() -> None:
     fake = FakeHyprland(opens_on="3")
 
     text = _open(_ops(fake), "3")
 
     assert text == "Opened spotify on workspace 3."
-    assert fake.ran == [
-        f"hl.exec_cmd({hyprland.lua_string('[workspace 3 silent] uwsm-app -- spotify')})"
-    ]
+    assert fake.ran == ['hl.exec_cmd("[workspace 3 silent] uwsm-app -- spotify")']
 
 
 def test_background_is_a_special_workspace_out_of_sight() -> None:
@@ -328,51 +301,6 @@ def test_a_default_programs_window_is_known_by_its_class(app: str, klass: str) -
     assert not re.search(window, "steam_app_1", re.IGNORECASE)
 
 
-def _lua_bytes(inner: str) -> bytes:
-    """Read a Lua string literal's inside as Lua does: `\\ddd` is one byte, up to three digits."""
-    out, index = bytearray(), 0
-    while index < len(inner):
-        if inner[index] == "\\":
-            digits = re.match(r"\d{1,3}", inner[index + 1 :])
-            assert digits is not None
-            value = int(digits.group())
-            assert value <= 255, f"Lua refuses the escape \\{digits.group()}"
-            out.append(value)
-            index += 1 + len(digits.group())
-        else:
-            out += inner[index].encode()
-            index += 1
-    return bytes(out)
-
-
-@pytest.mark.parametrize(
-    "text", ["zero\u200bwidth", "line\u2028separator", "tab\there", "plain é and 中文"]
-)
-def test_a_lua_string_reads_back_as_the_same_text(text: str) -> None:
-    quoted = hyprland.lua_string(text)
-
-    assert _lua_bytes(quoted[1:-1]).decode() == text
-
-
-def test_a_lone_surrogate_is_escaped_rather_than_refused() -> None:
-    quoted = hyprland.lua_string("odd \ud800 text")
-
-    assert _lua_bytes(quoted[1:-1]) == "odd \ud800 text".encode("utf-8", "surrogatepass")
-
-
-@pytest.mark.parametrize("text", ['a" .. os.exit() .. "', "line\nbreak", "back\\slash", "it's"])
-def test_a_lua_string_cannot_be_broken_out_of(text: str) -> None:
-    quoted = hyprland.lua_string(text)
-
-    inner = quoted[1:-1]
-    assert quoted.startswith('"')
-    assert quoted.endswith('"')
-    assert '"' not in inner
-    assert "\n" not in inner
-    assert "'" not in inner
-    assert inner.count("\\") == sum(1 for ch in text if ch in "\"'\\\n")
-
-
 @pytest.mark.parametrize("game_on", ["6", SPECIAL])
 def test_nothing_opens_on_a_workspace_with_a_fullscreen_window(game_on: str) -> None:
     # A fullscreen program such as a game can crash when a window opens beside it.
@@ -411,7 +339,7 @@ def test_the_windows_are_the_last_thing_looked_at_before_a_start() -> None:
         _ops(Notes()).open_app({"app": "spotify"})
         opened = list(Notes.did)
         Notes.did.clear()
-        _pages(Notes()).hand_over("https://a.example/")
+        _pages(Notes()).open_url({"url": "https://a.example/"})
 
     assert opened[:3] == ["showing", "windows", "start"]
     assert Notes.did == ["showing", "windows", "start"]
@@ -470,20 +398,6 @@ def test_a_fullscreen_window_matching_the_program_is_never_taken_for_it_or_moved
     assert not any("window.move" in lua for lua in fake.ran)
 
 
-def test_a_fullscreen_client_with_odd_fields_is_still_seen(monkeypatch: pytest.MonkeyPatch) -> None:
-    odd: dict[str, object] = {
-        "address": None,
-        "workspace": {"name": "6"},
-        "fullscreen": 2,
-    }  # no class or title
-    monkeypatch.setattr(hyprland, "listing", _answers([odd]))
-
-    (found,) = HyprlandCompositor.windows()
-
-    assert found.fullscreen
-    assert found.workspace == "6"
-
-
 def test_a_stray_is_never_moved_onto_a_workspace_that_turned_fullscreen() -> None:
     fake = FakeHyprland(opens_on="5", shown={"1"})
     started = fake.run
@@ -521,34 +435,23 @@ def test_an_unreadable_read_back_is_not_claimed_as_opened() -> None:
     assert "Hyprland" not in result.text
 
 
-def _installed(tmp_path: Path) -> dict[str, AppConfig]:
-    folder = tmp_path / "applications"
-    folder.mkdir()
-    (folder / "discord.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Discord\nStartupWMClass=discord\n"
-    )
-    (folder / "hidden.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Secret Tool\nNoDisplay=true\n"
-    )
-    (folder / "org.gnome.Nautilus.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Files\n"
-    )
-    return installed_apps([folder])
+def _with_installed(fake: FakeHyprland, clock: Clock) -> AppOps:
+    listed = {"spotify": SPOTIFY}
+    return AppOps(listed, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED)
 
 
-def test_installed_programs_are_read_from_their_desktop_entries(tmp_path: Path) -> None:
-    apps = _installed(tmp_path)
-
-    assert sorted(apps) == ["discord", "files"]
-    assert apps["discord"].command == ["uwsm-app", "--", "discord.desktop"]
-    assert re.fullmatch(apps["files"].window, "org.gnome.Nautilus")
+INSTALLED = {
+    "discord": AppConfig(command=["uwsm-app", "--", "discord.desktop"], window="^discord$"),
+    "files": AppConfig(command=["uwsm-app", "--", "files.desktop"], window="^files$"),
+}
 
 
-def test_an_installed_program_is_opened_by_the_name_the_launcher_shows(tmp_path: Path) -> None:
+def test_an_installed_program_is_opened_by_the_name_the_launcher_shows() -> None:
     fake = FakeHyprland(window_class="discord")
     clock = Clock()
-    apps = _installed(tmp_path)
-    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    ops = AppOps(
+        {"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED
+    )
     (op,) = ops.operations()
 
     with request_scope(foreign=False):
@@ -558,11 +461,12 @@ def test_an_installed_program_is_opened_by_the_name_the_launcher_shows(tmp_path:
     assert any("discord.desktop" in lua for lua in fake.ran)
 
 
-def test_a_name_no_program_has_opens_nothing_and_gives_the_closest(tmp_path: Path) -> None:
+def test_a_name_no_program_has_opens_nothing_and_gives_the_closest() -> None:
     fake = FakeHyprland()
     clock = Clock()
-    apps = _installed(tmp_path)
-    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    ops = AppOps(
+        {"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED
+    )
     (op,) = ops.operations()
 
     with request_scope(foreign=False), pytest.raises(OperationError, match="closest are: discord"):
@@ -570,14 +474,13 @@ def test_a_name_no_program_has_opens_nothing_and_gives_the_closest(tmp_path: Pat
     assert fake.ran == []
 
 
-def test_a_program_a_call_opens_is_one_the_call_may_close(tmp_path: Path) -> None:
+def test_a_program_a_call_opens_is_one_the_call_may_close() -> None:
     clock = Clock()
     spawns = CallerSpawns()
-    apps = _installed(tmp_path)
     shows = [(0.0, Placed("0xabc", "3", "discord", "", pid=JARVIS))]
     with _Meanwhile(clock=clock, shows=shows) as fake:
         ops = AppOps(
-            {}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps, spawns=spawns
+            {}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED, spawns=spawns
         )
         (op,) = ops.operations()
         with request_scope(foreign=True, delegated=True):
@@ -587,6 +490,10 @@ def test_a_program_a_call_opens_is_one_the_call_may_close(tmp_path: Path) -> Non
 
 
 JARVIS, OWNER = 100, 200
+
+
+def _environment(pid: int) -> str:
+    return Path(f"/proc/{pid}/environ").read_text(encoding="utf-8")
 
 
 @dataclass
@@ -612,7 +519,8 @@ class _Meanwhile(FakeHyprland):
             self.marks.append(mark)
             process = subprocess.Popen(["/usr/bin/sleep", "60"], env={"JARVIS_OPENED": mark})
             self.begun.append(process)
-            while not carries(process.pid, mark):  # for a moment it has no environment yet
+            # For a moment it has no environment yet.
+            while f"JARVIS_OPENED={mark}" not in _environment(process.pid):
                 time.sleep(0.001)
         self.coming = [
             (self.clock() + after, replace(window, pid=self.pid(window.pid)))
@@ -754,11 +662,12 @@ def test_a_fullscreen_programs_class_reaches_the_model_as_process_data() -> None
     assert fake.ran == []
 
 
-def test_the_closest_installed_names_reach_the_model_as_process_data(tmp_path: Path) -> None:
+def test_the_closest_installed_names_reach_the_model_as_process_data() -> None:
     fake = FakeHyprland()
     clock = Clock()
-    apps = _installed(tmp_path)
-    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    ops = AppOps(
+        {"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED
+    )
     (op,) = ops.operations()
 
     with request_scope(foreign=False), pytest.raises(OperationError) as caught:
@@ -768,11 +677,12 @@ def test_the_closest_installed_names_reach_the_model_as_process_data(tmp_path: P
     assert caught.value.note == "Ask the owner which one they mean."
 
 
-def test_a_name_with_no_close_match_gives_no_outside_words(tmp_path: Path) -> None:
+def test_a_name_with_no_close_match_gives_no_outside_words() -> None:
     fake = FakeHyprland()
     clock = Clock()
-    apps = _installed(tmp_path)
-    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    ops = AppOps(
+        {"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED
+    )
     (op,) = ops.operations()
 
     with request_scope(foreign=False), pytest.raises(OperationError) as caught:
@@ -783,11 +693,12 @@ def test_a_name_with_no_close_match_gives_no_outside_words(tmp_path: Path) -> No
     assert "closest" not in str(caught.value)
 
 
-def test_a_close_match_of_an_installed_program_is_outside_text(tmp_path: Path) -> None:
+def test_a_close_match_of_an_installed_program_is_outside_text() -> None:
     fake = FakeHyprland(window_class="discord")
     clock = Clock()
-    apps = _installed(tmp_path)
-    ops = AppOps({"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: apps)
+    ops = AppOps(
+        {"spotify": SPOTIFY}, fake, clock=clock, sleep=clock.sleep, installed=lambda: INSTALLED
+    )
     (op,) = ops.operations()
 
     with request_scope(foreign=False):
@@ -841,36 +752,6 @@ def test_an_open_program_where_the_owner_asked_is_not_offered_a_move() -> None:
     assert not result.note
 
 
-def test_hyprland_gives_each_window_its_stable_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    clients: list[dict[str, object]] = [
-        {
-            "address": "0x1",
-            "class": "kitty",
-            "title": "t",
-            "workspace": {"name": "2"},
-            "stableId": "1f",
-            "pid": 7,
-        },
-        {
-            "address": "0x2",
-            "class": "kitty",
-            "title": "t",
-            "workspace": {"name": "2"},
-            "stableId": "not hex!",
-        },
-    ]
-
-    def listing(_what: bytes, _timeout: float = 0.0) -> list[dict[str, object]]:
-        return clients
-
-    monkeypatch.setattr(hyprland, "listing", listing)
-
-    first, second = HyprlandCompositor.windows()
-
-    assert first.identity == WindowId("0x1", "1f", "kitty", 7)
-    assert not second.stable
-
-
 # --- open_url --------------------------------------------------------------------------------
 
 PAGE = "https://kettles.example/descale?step=2"
@@ -913,7 +794,7 @@ def test_a_page_opens_in_the_default_browser_through_the_launcher_as_one_argv() 
     with request_scope(foreign=False):
         result = _open_page(fake, url=PAGE)
 
-    launch = hyprland.lua_string("uwsm-app -- xdg-open 'https://kettles.example/descale?step=2'")
+    launch = r'"uwsm-app -- xdg-open \039https://kettles.example/descale?step=2\039"'
     assert fake.ran == [f"hl.exec_cmd({launch})"]
     assert result.ok
     assert "browser" in result.text
@@ -1082,14 +963,8 @@ def test_open_url_arguments_are_checked(args: dict[str, object]) -> None:
         bound()
 
 
-@pytest.fixture
-def known_editor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make `editor` the class of an installed program that is no game."""
-    monkeypatch.setattr(apps_module, "may_be_game", lambda window: window.klass != "editor")
-
-
-@pytest.mark.usefixtures("known_editor")
 def test_a_fullscreen_program_that_is_no_game_keeps_nothing_from_opening() -> None:
+    # `editor` is the class of an installed program (`run_desktop`).
     # 2026-12-09: a fullscreen coding window was taken for a game that could crash.
     editor = Placed("0xe", "3", "editor", "Editor", fullscreen=True)
     fake = FakeHyprland(open=[editor], opens_on="1", shown={"3"})
@@ -1108,7 +983,7 @@ def test_a_game_in_sight_is_named_as_no_reason_to_try_another_workspace() -> Non
     with request_scope(foreign=False), pytest.raises(OperationRefusedError) as caught:
         _ops(fake).open_app({"app": "spotify", "where": "4"})
 
-    assert caught.value.note == ALL_REFUSED
+    assert caught.value.note == SAID["in_sight"]
 
 
 STEAM = AppConfig(command=["uwsm-app", "--", "steam.desktop"], window="^steam$")
@@ -1182,7 +1057,7 @@ def test_steam_itself_opens_and_the_model_is_told_no_game_runs_yet() -> None:
         result = _steam_ops(fake).open_app({"app": "steam"})
 
     assert result.text == "Opened steam on workspace 1."
-    assert result.note == STEAM_ONLY
+    assert result.note == SAID["steam_only"]
 
 
 def test_a_game_opens_by_its_name_without_the_steam_note() -> None:
@@ -1193,22 +1068,3 @@ def test_a_game_opens_by_its_name_without_the_steam_note() -> None:
 
     assert result.ok
     assert not result.note
-
-
-def test_a_name_is_known_by_its_sound_and_the_closest_one_wins() -> None:
-    names = ["open harbor story", "open harbor", "go"]
-
-    assert said_name("please start open harbor storey", names) == "open harbor story"
-    assert said_name("openharbor please", names) == "open harbor"
-    assert said_name("go and look at the weather", names) is None  # too short to tell by sound
-    assert said_name("", names) is None
-
-
-def test_only_the_newest_of_long_words_are_compared_with_the_games() -> None:
-    began = time.monotonic()
-    names = [f"an invented game number {n}" for n in range(300)]
-
-    assert said_name("talk " * 4000 + "open harbor story", [*names, "open harbor story"]) == (
-        "open harbor story"
-    )
-    assert time.monotonic() - began < 5

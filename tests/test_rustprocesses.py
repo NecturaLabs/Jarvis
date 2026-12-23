@@ -17,7 +17,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc.desktopapps import application_dirs
+from jarvis_host.pc.desktop import application_dirs
 from jarvis_host.pc.processes import WITHIN_S, ProcessOps, process_ops
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
@@ -165,7 +165,7 @@ def test_the_program_stops_the_process_it_is_told_and_only_it(
 
 
 def test_the_program_learns_which_windows_a_call_may_close(program: Make) -> None:
-    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 0)
+    spawns = CallerSpawns(started=lambda _pid: 500_000)
     spawns.add(WindowId("0xa1", "a1", "orbit", 4242), since=0)
     script = program(f"{_MAY}answer(hear(), done={{'ended': True}})\nhear()\n")
 

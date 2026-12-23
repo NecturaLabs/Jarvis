@@ -1,4 +1,4 @@
-//! The volume of the PC and its media players (`pc/rustdesktop.py`). What the PC plays is heard by the
+//! The volume of the PC and its media players (`pc/volume.py`, `pc/media.py`). What the PC plays is heard by the
 //! voice service alone (`pc/hearing.py`), so a request of a program says why it is not.
 
 use jarvis_gate::Args;

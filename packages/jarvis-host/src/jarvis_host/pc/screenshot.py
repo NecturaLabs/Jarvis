@@ -1,101 +1,66 @@
 """`pc_screenshot`: a picture of the screen, a workspace or one window, saved and copied.
 
-`grim` takes the picture: the whole screen as it shows now, or one window by its Hyprland id
-(`grim -T`), which works for a window on a workspace that is not on screen, so the owner's
-view never changes. A workspace on screen is taken as its monitor shows it; one that is not
-(or one a special workspace covers) is made from its windows, each captured on its own at full
-resolution and laid where it sits (no wallpaper or bar). Capturing only reads frames: no window
-is moved, resized or focused. Only the owner's own request takes one, or a request heard in PC
-audio while the owner's grant is on (`Request.may_act_for_owner`); without the grant it is refused.
+`jarvis-tools` takes the picture with `grim` (`host-rs/tools-desktop/src/screenshot.rs`): the whole
+screen as it shows now, or one window by its Hyprland id, which works for a window on a workspace
+that is not on screen, so the owner's view never changes. No window is moved, resized or focused.
+Only the owner's own request takes one, or a request heard in PC audio while the owner's grant is on
+(`Request.may_act_for_owner`); without the grant it is refused.
 
-The picture is saved as a PNG where Omarchy saves screenshots, named as Omarchy names them, and
-copied to the clipboard (`wl-copy`); the chat also shows it. The model is told what was taken;
-where it can see pictures the agent shows it the picture in the next message, as outside data
+The program saves the picture as a PNG where Omarchy saves screenshots, named as Omarchy names them,
+and copies it to the clipboard. Python shows it in the chat. The model is told what was taken; where
+it can see pictures the agent shows it the picture in the next message, as outside data
 (`Result.look`), else the result says it cannot see it.
 """
 
+from __future__ import annotations
+
 import contextlib
-import io
-import logging
 import os
-from dataclasses import dataclass
+import re
+import stat
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel
 
 from jarvis import contract
-from jarvis.operations import Operation, OperationError, Result, current_request
+from jarvis.operations import (
+    Operation,
+    OperationError,
+    Result,
+    UncertainOutcomeError,
+    current_request,
+)
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
-from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis_host.pc import desktop
+from jarvis_host.pc.desktop import WORKSPACES, where
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.windows import STABLE_ID, Monitor, Win, WindowOps, shown, where
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from jarvis.config_tools import ToolsConfig
     from jarvis.pictures import Picture, PictureCache
+    from jarvis_host.pc.windows import WindowOps
+    from jarvis_host.toolprogram import ToolProgram
 
-log = logging.getLogger(__name__)
-
-_LIMITS: Final = contract.DESKTOP["limits"]
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["screenshot"]
-GRIM_TIMEOUT_S: Final[int] = _LIMITS["capture_s"]
-COPY_TIMEOUT_S: Final[int] = _LIMITS["copy_s"]
 MAX_PICTURE_BYTES = 64 * 1024 * 1024  # four 4K monitors as PNG fit well within this
-MAX_PIXELS: Final[int] = _LIMITS["pixels"]
-_BACKDROP: Final = tuple(contract.DESKTOP["backdrop"])
+BEGIN_S: Final = 30.0  # how long a picture may take to begin
 
 
-class CaptureError(Exception):
-    """The picture could not be taken; the message says why in plain words."""
+class _Taken(BaseModel):
+    """A screenshot that the program saved."""
+
+    path: str
+    what: str
+    copied: bool
+    open: list[desktop.Identity] | None  # every window, when a listed one was taken
 
 
-def grim(args: list[str]) -> bytes:
-    """Return the PNG `grim` writes with `args` (fixed options only).
-
-    Raises:
-        CaptureError: grim is missing, failed or did not finish in time.
-    """
-    import subprocess  # ruff: ignore[import-outside-top-level] - only a capture needs it; building the app must not load it
-
-    try:
-        done = subprocess.run(
-            ["grim", "-t", "png", *args, "-"],
-            capture_output=True,
-            timeout=GRIM_TIMEOUT_S,
-            check=False,
-        )
-    except FileNotFoundError as exc:
-        raise CaptureError(_SAID["missing"]) from exc
-    except subprocess.TimeoutExpired as exc:
-        raise CaptureError(_SAID["slow"].format(seconds=GRIM_TIMEOUT_S)) from exc
-    if done.returncode != 0 or not done.stdout:
-        log.warning("grim failed: exit %s, %d bytes", done.returncode, len(done.stdout))
-        raise CaptureError(_SAID["error"])
-    if len(done.stdout) > MAX_PICTURE_BYTES:
-        raise CaptureError(_SAID["large"])
-    return done.stdout
-
-
-def wl_copy(data: bytes) -> bool:
-    """Put the PNG `data` on the clipboard with `wl-copy`; True when it took it."""
-    import subprocess  # ruff: ignore[import-outside-top-level] - only a copy needs it; building the app must not load it
-
-    try:
-        done = subprocess.run(
-            ["wl-copy", "--type", "image/png"],
-            input=data,
-            stdout=subprocess.DEVNULL,  # wl-copy stays behind to serve the clipboard: no pipes
-            stderr=subprocess.DEVNULL,
-            timeout=COPY_TIMEOUT_S,
-            check=False,
-        )
-    except OSError, subprocess.TimeoutExpired:
-        return False
-    return done.returncode == 0
+_TAKES: Final = desktop.Call("pc_screenshot", _Taken)
 
 
 def folders(home: Path, env: Mapping[str, str]) -> tuple[Path, ...]:
@@ -112,193 +77,73 @@ def save_folder(home: Path, env: Mapping[str, str]) -> Path:
     return folders(home, env)[0]
 
 
-def _refuse_large(width: int, height: int) -> None:
-    """Refuse a picture of more pixels, or a longer side, than one may have.
-
-    Raises:
-        CaptureError: it is too large.
-    """
-    if max(width, height) > _LIMITS["side"] or width * height > MAX_PIXELS:
-        raise CaptureError(_SAID["large"])
-
-
-def _decoded(data: bytes) -> Image.Image:
-    """Return grim's PNG, decoded after its size was checked.
-
-    Raises:
-        CaptureError: not a PNG, too many pixels, or broken.
-    """
-    unreadable = _SAID["unreadable"]
-    try:
-        image = Image.open(io.BytesIO(data), formats=["PNG"])
-    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise CaptureError(unreadable) from exc
-    width, height = image.size
-    _refuse_large(width, height)
-    try:
-        image.load()
-    except (OSError, ValueError, Image.DecompressionBombError) as exc:
-        raise CaptureError(unreadable) from exc
-    return image
-
-
-@dataclass(frozen=True, slots=True)
-class Taken:
-    """A screenshot that was saved, and whether it was copied too."""
-
-    path: Path
-    what: str
-    names_program: bool  # `what` holds a program's own words
-    copied: bool
-    data: bytes
-
-
 class ScreenshotOps:
-    """Builds `pc_screenshot` over the window tools, grim and the clipboard."""
+    """`pc_screenshot`, whose picture the program takes, saves and copies."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - the readers and writers, each replaceable in tests
+    def __init__(
         self,
+        program: ToolProgram,
         windows: WindowOps,
         folder: Path,
         *,
         shown_pictures: PictureCache | None = None,
-        capture: Callable[[list[str]], bytes] = grim,
-        copy: Callable[[bytes], bool] = wl_copy,
         now: Callable[[], datetime] = lambda: datetime.now().astimezone(),
     ) -> None:
         """Save into `folder`; show in the chat through `shown_pictures` when there is one."""
         super().__init__()
+        self._program = program
         self._windows = windows
         self._folder = folder
         self._shown = shown_pictures
-        self._capture = capture
-        self._copy = copy
         self._now = now
 
-    def _window(self, window: Win) -> bytes:
-        if not STABLE_ID.fullmatch(window.stable):
-            raise CaptureError(_SAID["no_window"])
-        return self._capture(["-T", window.stable])
-
-    def _workspace(self, workspace: str, monitors: list[Monitor], windows: list[Win]) -> bytes:
-        """Return the workspace as its monitor shows it, or made from its windows.
-
-        Raises:
-            CaptureError: no window is open there, its monitor is unknown, or grim failed.
-        """
-        on = [w for w in windows if w.workspace == workspace]
-        # As shown: its own special workspace, or a regular one no special workspace covers.
-        showing = next(
-            (
-                m
-                for m in monitors
-                if workspace == m.special or (workspace == m.workspace and not m.special)
-            ),
-            None,
-        )
-        if showing is not None:
-            return self._capture(["-o", showing.name])
-        if not on:
-            raise CaptureError(_SAID["empty"].format(place=where(workspace)))
-        screen = next((m for m in monitors if m.id == on[0].monitor), None)
-        if screen is None:
-            raise CaptureError(_SAID["no_screen"])
-        scale = screen.scale  # windows are captured in pixels, laid out in layout units
-        width, height = round(screen.width * scale), round(screen.height * scale)
-        _refuse_large(width, height)
-        canvas = Image.new("RGB", (width, height), _BACKDROP)
-        # Tiled windows first, floating ones over them, a fullscreen one over everything.
-        for window in sorted(on, key=lambda w: (w.fullscreen, w.floating)):
-            picture = _decoded(self._window(window)).convert("RGB")
-            size = (max(round(window.width * scale), 1), max(round(window.height * scale), 1))
-            _refuse_large(*size)
-            at = (round((window.x - screen.x) * scale), round((window.y - screen.y) * scale))
-            canvas.paste(picture.resize(size), at)
-        buffer = io.BytesIO()
-        canvas.save(buffer, "PNG")
-        return buffer.getvalue()
-
-    @staticmethod
-    def place(args: dict[str, Any]) -> str:
-        """Return how a picture of the screen or a workspace is called."""
-        if args["of"] == "screen":
-            return _SAID["screen"]
-        named = args["workspace"]
-        return _SAID["windows"].format(place=where(SPECIAL if named == BACKGROUND else str(named)))
-
-    def _take(self, args: dict[str, Any]) -> tuple[bytes, str, bool]:
-        """Return the picture, what it is of in words, and whether those words name a program.
-
-        Raises:
-            OperationError: no workspace or window named, or the window is not one listed.
-        """
-        kind = str(args["of"])
-        if kind == "screen":
-            return self._capture([]), self.place(args), False
-        desktop = self._windows.desktop
-        if kind == "workspace":
-            wanted = args.get("workspace")
-            if wanted is None:
-                raise OperationError(_SAID["which_workspace"])
-            workspace = SPECIAL if wanted == BACKGROUND else str(wanted)
-            data = self._workspace(workspace, desktop.monitors(), desktop.windows())
-            return data, self.place(args), False
-        if kind == "window":
-            if args.get("window") is None:
-                raise OperationError(_SAID["which_window"])
-            window, _ = self._windows.now(self._windows.listed(int(args["window"])))
-        else:
-            window = next((w for w in desktop.windows() if w.focused), None)
-            if window is None:
-                raise OperationError(_SAID["no_focus"])
-        visible = "" if shown(window, desktop.monitors()) else f", {where(window.workspace)}"
-        return self._window(window), _SAID["window"].format(app=window.app, place=visible), True
-
-    def _save(self, data: bytes) -> Path:
-        self._folder.mkdir(parents=True, exist_ok=True)
-        stamp = self.stamp()
-        for n in range(1, _LIMITS["names"] + 1):
-            path = self._folder / f"screenshot-{stamp}{'' if n == 1 else f'-{n}'}.png"
-            try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            except FileExistsError:
-                continue
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            return path
-        raise OperationError(_SAID["too_many"])
-
-    def stamp(self) -> str:
-        """Return the time a new picture is named after, as Omarchy names them."""
-        return self._now().strftime("%Y-%m-%d_%H-%M-%S")
-
     def screenshot(self, args: dict[str, Any]) -> Result:
-        """Take the picture, save it, copy it and show it in the chat; say where it went."""
+        """Take the picture, save it, copy it and show it in the chat; say where it went.
+
+        Raises:
+            OperationError: the picture could not be taken or saved.
+            UncertainOutcomeError: another picture than the one asked for was named.
+        """
         request = current_request()
         refuse_unless_owner(request, _SAID["action"], allow_delegated=True, allow_scheduled=True)
-        return self._shown_result(self.take(args))
-
-    def take(self, args: dict[str, Any]) -> Taken:
-        """Take the picture, save it and copy it.
-
-        Raises:
-            OperationError: the picture could not be taken, read or saved.
-        """
+        stamp = self._now().strftime("%Y-%m-%d_%H-%M-%S")  # as Omarchy names them
+        folder = self._folder.absolute()
+        setting = {
+            "caller": desktop.caller(),
+            "socket": desktop.hyprland_socket(),
+            "folder": str(folder),
+            "environment": desktop.environment(desktop.SCREEN),
+            "largest": MAX_PICTURE_BYTES,
+            "until": desktop.until(BEGIN_S),
+        }
+        missing = _SAID["failed"].format(why=_SAID["error"])
+        done = _TAKES.act(self._program, self._asked(args, stamp), setting, missing)
+        self._windows.keep_open(done.open)
+        taken = desktop.found(done)
+        path = Path(taken.path)
+        if path.parent != folder or not _is_named(path.name, stamp):
+            raise UncertainOutcomeError(desktop.LOST)
         try:
-            data, what, names_program = self._take(args)
-            _decoded(data)
-        except CaptureError as exc:
-            raise OperationError(_SAID["failed"].format(why=exc)) from exc
-        try:
-            path = self._save(data)
+            data = _saved(path)
         except OSError as exc:
-            log.warning("the screenshot could not be saved: %s", exc)
             raise OperationError(_SAID["unsaved"]) from exc
-        return Taken(path, what, names_program, self._copy(data), data)
+        # A program's own words are not Jarvis's, whatever else the answer says.
+        place = _place(args)
+        return self._shown_as(data, path, place or taken.what, named=not place, copied=taken.copied)
 
-    def _shown_result(self, taken: Taken) -> Result:
-        """Show the picture in the chat and to the model, and say where it went."""
-        data, path, what = taken.data, taken.path, taken.what
+    def _asked(self, args: dict[str, Any], stamp: str) -> dict[str, Any]:
+        """Return what to take, for the program: a window only when one is asked for, as listed."""
+        asked = {name: value for name, value in args.items() if name != "window"}
+        if args["of"] == "window" and args.get("window") is not None:
+            listed = self._windows.listed(int(args["window"])).identity
+            asked["window"] = [listed.address, listed.stable, listed.klass, listed.pid]
+        return {**asked, "stamp": stamp}
+
+    def _shown_as(self, data: bytes, path: Path, what: str, *, named: bool, copied: bool) -> Result:
+        """Show the picture in the chat and to the model, and say where it went.
+
+        `named`: `what` holds a program's own words.
+        """
         look: Picture | None = None
         with contextlib.suppress(PictureError):  # saved and copied all the same
             look = prepare(data, path.name)
@@ -306,18 +151,17 @@ class ScreenshotOps:
         if self._shown is not None:
             with contextlib.suppress(PictureError, OSError):  # saved and copied all the same
                 picture = str(self._shown.keep(prepare(data, path.name, max_side=SHOWN_SIDE)))
-        also = _SAID["copied" if taken.copied else "not_copied"]
+        also = _SAID["copied" if copied else "not_copied"]
         text = (
             _SAID["taken"].format(shown=what, also=also)
             + (_SAID["in_chat"] if picture else "")
             + ("" if look is not None else _SAID["not_attached"])
         )
-        said = _SAID["copied_spoken" if taken.copied else "taken_spoken"]
-        spoken = "" if taken.names_program else said.format(shown=what, folder=path.parent.name)
+        said = _SAID["copied_spoken" if copied else "taken_spoken"]
         return Result(
             text,
-            Origin.PROCESS if taken.names_program else Origin.TOOL_STATUS,
-            spoken=spoken,
+            Origin.PROCESS if named else Origin.TOOL_STATUS,
+            spoken="" if named else said.format(shown=what, folder=path.parent.name),
             picture=picture,
             caption=_SAID["caption"].format(shown=what, name=path.name) if picture else "",
             look=look,
@@ -333,3 +177,42 @@ class ScreenshotOps:
                 {"workspaces": WORKSPACES},
             ),
         ]
+
+
+def screenshot_ops(
+    tools: ToolsConfig, windows: WindowOps, folder: Path, shown: PictureCache | None = None
+) -> ScreenshotOps:
+    """Return `pc_screenshot` with the program that the settings name."""
+    return ScreenshotOps(desktop.shared(tools), windows, folder, shown_pictures=shown)
+
+
+def _place(args: dict[str, Any]) -> str:
+    """Return how a picture of the screen or a workspace is called, "" for one of a window."""
+    if args["of"] == "screen":
+        return _SAID["screen"]
+    if args["of"] == "workspace" and args.get("workspace") is not None:
+        return _SAID["windows"].format(place=where(str(args["workspace"])))
+    return ""
+
+
+def _is_named(name: str, stamp: str) -> bool:
+    """Whether a file has the name of a picture taken at `stamp`."""
+    return re.fullmatch(rf"screenshot-{re.escape(stamp)}(-[1-9][0-9]?)?\.png", name) is not None
+
+
+def _saved(path: Path) -> bytes:
+    """Return a saved picture. It waits for no pipe, follows no link and reads no endless file.
+
+    Raises:
+        OSError: it cannot be read, or is none of the program's.
+    """
+    file = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(file, "rb") as picture:
+        if not stat.S_ISREG(os.fstat(file).st_mode):
+            msg = "no regular file"
+            raise OSError(msg)
+        data = picture.read(MAX_PICTURE_BYTES + 1)
+    if len(data) > MAX_PICTURE_BYTES:
+        msg = "too large"
+        raise OSError(msg)
+    return data

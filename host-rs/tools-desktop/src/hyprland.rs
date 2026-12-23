@@ -145,3 +145,43 @@ pub fn workspace(listed: &Object, key: &str) -> Option<String> {
         .filter(|address| !address.is_empty())
         .or_else(|| text("name"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::quoted;
+
+    /// The inside of a text as Lua reads it: `\\ddd` is one byte.
+    fn read(quoted: &str) -> Vec<u8> {
+        let mut inside = quoted[1..quoted.len() - 1].bytes();
+        let mut bytes = Vec::new();
+        while let Some(byte) = inside.next() {
+            if byte == b'\\' {
+                let digits: Vec<u8> = inside.by_ref().take(3).collect();
+                bytes.push(str::from_utf8(&digits).unwrap().parse().unwrap());
+            } else {
+                bytes.push(byte);
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_text_reads_back_and_cannot_be_broken_out_of() {
+        for text in [
+            "zero\u{200b}width",
+            "line\u{2028}separator",
+            "tab\there",
+            "plain é and 中文",
+            "a\" .. os.exit() .. \"",
+            "line\nbreak",
+            "back\\slash",
+            "it's",
+        ] {
+            let quoted = quoted(text);
+            assert_eq!(read(&quoted), text.as_bytes(), "{quoted}");
+            let inside = &quoted[1..quoted.len() - 1];
+            assert!(quoted.starts_with('"') && quoted.ends_with('"'));
+            assert!(!inside.contains(['"', '\'', '\n']), "{quoted}");
+        }
+    }
+}

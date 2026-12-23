@@ -10,6 +10,7 @@ use std::{
     os::unix::net::UnixListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Mutex,
     thread,
     time::Duration,
 };
@@ -32,14 +33,24 @@ impl Drop for Folder {
     }
 }
 
+/// Returns a port that was free a moment ago, and that no other test here was given.
+fn free_port() -> u16 {
+    static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap();
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        if !given.contains(&port) {
+            given.push(port);
+            return port;
+        }
+    }
+}
+
 fn start(folder: &Path, script: &str) -> (Child, u16) {
     let job = json!({"argv": ["/bin/sh", "-c", script], "env": {"ONLY": "this"}});
     fs::write(folder.join("job.json"), job.to_string()).unwrap();
-    // A port that was free a moment ago.
-    let port = TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .unwrap()
-        .port();
+    let port = free_port();
     let bridge = Command::new(env!("CARGO_BIN_EXE_jarvis-tools"))
         .arg("bridge")
         .arg(folder)

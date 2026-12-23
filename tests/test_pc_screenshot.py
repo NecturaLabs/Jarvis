@@ -7,14 +7,16 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from run_desktop import CaptureError, Monitor, ScreenshotOps, WindowOps, pc_programs
 from test_pc_windows import FakeDesktop, make_window, seen
 
 from jarvis.operations import OperationError, request_scope
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
-from jarvis_host.pc.screenshot import CaptureError, ScreenshotOps, save_folder
+from jarvis_host.pc.screenshot import save_folder
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.pc.windows import Monitor, WindowOps
+
+__all__ = ["pc_programs"]
 
 COLOURS = {"a1": (255, 0, 0), "a2": (0, 255, 0), "b1": (0, 0, 255)}
 NOW = datetime(2026, 11, 26, 15, 30, 5, tzinfo=UTC)
@@ -387,17 +389,3 @@ def test_the_description_claims_nothing_about_the_model_seeing_the_picture(
     assert "see" not in op.description.lower()  # the agent says whether the model sees it
     for name in ("of", "workspace", "window"):
         assert op.parameters["properties"][name]["description"]
-
-
-def test_a_tool_failure_names_no_tool_and_no_error_text() -> None:
-    import subprocess  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
-    from unittest import mock  # ruff: ignore[import-outside-top-level] - only this test fakes a failed grim
-
-    from jarvis_host.pc.screenshot import grim as run_grim  # ruff: ignore[import-outside-top-level] - the real reader
-
-    done = subprocess.CompletedProcess([], 1, b"", b"compositor doesn't support screencopy\n")
-    with mock.patch("subprocess.run", return_value=done), pytest.raises(CaptureError) as caught:
-        run_grim([])
-
-    assert str(caught.value) == "the capture failed"
-    assert "grim" not in str(caught.value)

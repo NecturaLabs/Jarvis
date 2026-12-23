@@ -11,7 +11,6 @@ import pytest
 from guides_read import osskills
 from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
-from test_pc_windows import FakeDesktop
 
 from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
@@ -39,7 +38,6 @@ from jarvis.operations import (
     OperationError,
     Registry,
     Result,
-    UncertainOutcomeError,
     request_scope,
     validate_args,
 )
@@ -77,11 +75,10 @@ from jarvis_host.app import (
     voice_service_running,
     write_part_chars,
 )
-from jarvis_host.pc import soundcontrol
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
-from jarvis_host.pc.windows import WindowOps
+from jarvis_host.pc.windows import window_ops
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
@@ -925,21 +922,6 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
     assert runs == ["lookup", "act"]
 
 
-def test_a_media_command_that_timed_out_reaches_the_agent_as_uncertain(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jarvis_host import audio  # ruff: ignore[import-outside-top-level] - as app.py loads it
-
-    def timed_out(_args: object) -> str:
-        msg = "the media players did not answer in time"
-        raise audio.ControlTimeoutError(msg)
-
-    monkeypatch.setattr(audio, "playerctl", timed_out)
-
-    with pytest.raises(UncertainOutcomeError):
-        soundcontrol.playerctl(["-p", "vlc", "next"])  # the wrapper itself
-
-
 def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
     ensure_api_key(strata_key_file())
     config = Config(
@@ -1264,7 +1246,7 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
     config = Config()
     names = ("pc_watch", "pc_watches", "pc_watch_stop")
     limits = channel_limits(config, "voice")
-    watch = ScreenWatch(WindowOps(FakeDesktop()), process_ops(config.tools))
+    watch = ScreenWatch(window_ops(config.tools), process_ops(config.tools))
 
     without = channel_registry(config, [], limits, "voice")
     within = channel_registry(config, [], limits, "voice", watching=watch)

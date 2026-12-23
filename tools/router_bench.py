@@ -82,7 +82,7 @@ from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
-from jarvis_host.pc.windows import WindowOps
+from jarvis_host.pc.windows import window_ops
 from jarvis_host.rustsessions import SessionSearch
 from jarvis_host.schedule import SESSION, ScheduleOps
 from jarvis_host.spotify.api import SpotifyApi
@@ -1524,7 +1524,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     limits = app.channel_limits(cfg, written)
     plant_memories(root)
     spotify = SpotifyOps(SpotifyApi(TokenStore("bench", root / "spotify-token.json")), cfg.spotify)
-    watch = ScreenWatch(WindowOps(), process_ops(cfg.tools))
+    watch = ScreenWatch(window_ops(cfg.tools), process_ops(cfg.tools))
     built = app.channel_registry(
         cfg,
         spotify.operations(),

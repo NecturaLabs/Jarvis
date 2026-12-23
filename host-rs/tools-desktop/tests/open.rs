@@ -430,7 +430,6 @@ fn a_program_whose_wait_is_cut_short_is_said_to_be_started() {
     assert_eq!(ran.lock().unwrap().0.len(), 1);
 }
 
-/// Python understands more of them, and does it then.
 #[test]
 fn nothing_is_opened_whose_windows_are_told_by_an_expression_that_is_not_understood() {
     let root = Root::new(&BTreeMap::new());
@@ -483,6 +482,24 @@ fn only_a_window_that_disturbs_nothing_is_moved() {
         // The stand-in moves nothing, so it is said to have stayed.
         assert_eq!(said["done"]["ok"], false, "{listed}");
     }
+}
+
+/// It has no address, class or title, and is a fullscreen window all the same.
+#[test]
+fn a_fullscreen_window_with_odd_fields_is_still_seen() {
+    let root = Root::new(&BTreeMap::new());
+    let [(name, args, mut setting), _] = acts(&root);
+    let socket = root.0.join("s");
+    let odd = r#"[{"address": null, "workspace": {"name": "1"}, "fullscreen": 2}]"#;
+    let turns = Turns {
+        lists: VecDeque::from([odd.to_owned()]),
+        ..plain()
+    };
+    let ran = hyprland(&socket, turns, None);
+    setting["socket"] = json!(socket);
+    let said = call(name, args, setting).unwrap();
+    assert_eq!(said["failed"]["kind"], "refused", "{said}");
+    assert_eq!(ran.lock().unwrap().0.len(), 0);
 }
 
 /// What shows fullscreen may be there for another reason, so it is not said to be the new window.

@@ -25,7 +25,7 @@ pub mod text;
 mod volume;
 pub mod windows;
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -33,13 +33,17 @@ use serde_json::{Value, json};
 use jarvis_system::until::Until;
 
 use crate::{
-    entries::Programs, failed::Failed, going::Going, players::Players, run::Environment,
-    volume::Volume, windows::Desktop,
+    entries::{Program, Programs},
+    failed::Failed,
+    going::Going,
+    players::Players,
+    run::Environment,
+    volume::Volume,
+    windows::Desktop,
 };
 
-const TOOLS: [&str; 16] = [
+const TOOLS: [&str; 15] = [
     "pc_windows",
-    "installed_programs",
     "pc_screenshot",
     "check_app",
     "open_app",
@@ -72,7 +76,7 @@ pub fn knows(name: &str) -> bool {
     TOOLS.contains(&name)
 }
 
-/// Does one call, and nothing when Python must, with nothing begun. It waits for Hyprland, the disk and
+/// Does one call, or nothing when it does not understand it. It waits for Hyprland, the disk and
 /// the programs that it starts, for those only until `is_stopped`.
 pub fn call(
     name: &str,
@@ -84,11 +88,7 @@ pub fn call(
     let desktop = Desktop {
         socket: place.socket.as_deref(),
     };
-    let installed = || {
-        let mut programs = steam::games(&place.steam);
-        programs.extend(entries::installed(&place.entries));
-        programs
-    };
+    let installed = || installed(&place.entries, &place.steam);
     match name {
         "pc_windows" => answer(windows::list(&read(args)?, &desktop)),
         "pc_screenshot" => {
@@ -96,7 +96,6 @@ pub fn call(
             let going = Going::new(setting.until, is_stopped);
             answer(screenshot::take(&read(args)?, &setting, &desktop, &going))
         }
-        "installed_programs" => answer(Ok(installed())),
         "check_app" => answer(open::check(&read(args)?, &read(setting)?, &installed)),
         "open_app" => {
             let (asked, setting): (_, open::Setting) = (read(args)?, read(setting)?);
@@ -157,6 +156,14 @@ pub fn call(
         }
         _ => None,
     }
+}
+
+/// The programs that are installed: those of desktop entries, then Steam's games. An entry wins over a
+/// game of the same name: it is the shortcut the user made for it.
+pub fn installed(entries: &[PathBuf], steam: &[PathBuf]) -> BTreeMap<String, Program> {
+    let mut programs = steam::games(steam);
+    programs.extend(entries::installed(entries));
+    programs
 }
 
 /// How `wpctl` and `playerctl` are run.

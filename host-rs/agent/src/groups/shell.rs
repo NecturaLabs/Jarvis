@@ -1,5 +1,5 @@
 //! Commands of the user, in Jarvis's folder or in a project's sandbox, and the power of the PC
-//! (`pc/shell.py`, `pc/coding_shell.py`, `pc/rustdesktop.py`). Only the user's own request, made now,
+//! (`pc/shell.py`, `pc/coding_shell.py`, `pc/power.py`). Only the user's own request, made now,
 //! runs one: what was heard, what fell due, and for `pc_shell` whatever read text of others, does not.
 //!
 //! The toolbox ends a command with its request, and those in the background with the conversation.

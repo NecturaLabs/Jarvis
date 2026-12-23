@@ -11,7 +11,7 @@ use std::{
 };
 
 use common::{Root, call, cases, hyprland};
-use jarvis_tools_desktop::{entries::Programs, game};
+use jarvis_tools_desktop::{entries::Programs, game, installed};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -78,8 +78,8 @@ fn programs_are_found_as_the_cases_say() {
     for case in cases::<Cases>().programs {
         let root = Root::new(&case.files);
         let folders = root.places(&case.folders);
-        let said = call("installed_programs", json!({}), json!({"entries": folders})).unwrap();
-        assert_eq!(said["done"], case.installed, "{:#?}", case.files);
+        let found = json!(installed(&folders, &[]));
+        assert_eq!(found, case.installed, "{:#?}", case.files);
         let programs = Programs::new(&folders);
         for (class, is_game) in case.games {
             assert_eq!(
@@ -101,8 +101,8 @@ fn steams_games_are_found_as_the_cases_say() {
     for case in cases::<Cases>().steam {
         let root = Root::new(&case.files);
         let roots = root.places(&case.roots);
-        let said = call("installed_programs", json!({}), json!({"steam": roots})).unwrap();
-        assert_eq!(said["done"], case.games, "{:#?}", case.files);
+        let found = json!(installed(&[], &roots));
+        assert_eq!(found, case.games, "{:#?}", case.files);
     }
 }
 
@@ -153,13 +153,7 @@ fn a_pipe_in_the_place_of_an_entry_is_passed_over() {
     let pipe = root.0.join("a.desktop");
     let made = std::process::Command::new("mkfifo").arg(pipe).status();
     assert!(made.unwrap().success());
-    let said = call(
-        "installed_programs",
-        json!({}),
-        json!({"entries": [root.0]}),
-    )
-    .unwrap();
-    assert_eq!(said, json!({"done": {}}));
+    assert!(installed(&[root.0.clone()], &[]).is_empty());
 }
 
 /// A file of exactly the size that is allowed is read, and one that is a byte larger is not.
@@ -183,9 +177,7 @@ fn files_that_are_too_large_are_passed_over() {
             ),
         ]);
         let root = Root::new(&files);
-        let setting = json!({"entries": [root.0.join("a")], "steam": [root.0]});
-        let said = call("installed_programs", json!({}), setting).unwrap();
-        let found: Vec<_> = said["done"].as_object().unwrap().keys().collect();
-        assert_eq!(found, expected);
+        let found = installed(&[root.0.join("a")], &[root.0.clone()]);
+        assert_eq!(found.into_keys().collect::<Vec<_>>(), expected);
     }
 }

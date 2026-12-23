@@ -43,8 +43,7 @@ from jarvis.operations import (
     inert,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import hyprland
-from jarvis_host.pc.desktopapps import application_dirs
+from jarvis_host.pc import desktop
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
 from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
 from jarvis_host.pc.windows import Win  # ruff: ignore[typing-only-first-party-import] - pydantic reads it
@@ -178,7 +177,6 @@ class ProcessOps:
 
     def place(self) -> dict[str, Any]:
         """Return what the program must know of this PC."""
-        path = hyprland.socket_path()
         return {
             "processes": str(self._proc),
             "user": self._uid,
@@ -187,8 +185,8 @@ class ProcessOps:
             "ticks": self._ticks,
             "page": self._page,
             "processors": self._cpus,
-            "socket": None if path is None else str(path),
-            "entries": [str(folder.absolute()) for folder in application_dirs()],
+            "socket": desktop.hyprland_socket(),
+            "entries": [str(folder.absolute()) for folder in desktop.application_dirs()],
         }
 
     def look(self, args: dict[str, Any]) -> Listing:
@@ -465,6 +463,4 @@ def _stop_summary(args: dict[str, Any]) -> str:
 
 def process_ops(tools: ToolsConfig) -> ProcessOps:
     """Return the process tools with the program that the settings name."""
-    from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
-
-    return ProcessOps(toolprogram.shared(toolprogram.chosen(tools)))
+    return ProcessOps(desktop.shared(tools))

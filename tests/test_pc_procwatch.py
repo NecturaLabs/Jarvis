@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from run_desktop import WindowOps, pc_programs
 from run_processes import (
     NOW,
     OWNER,
@@ -11,7 +12,6 @@ from run_processes import (
     FakeProc,
     ProcessOps,
     ScreenWatch,
-    process_programs,
 )
 from test_pc_screenshot import Grim
 from test_pc_watch import FakeJudge, Time
@@ -21,12 +21,11 @@ from jarvis import contract
 from jarvis.audit import AuditLog
 from jarvis.operations import OperationError, Result, current_request, request_scope, validate_args
 from jarvis_host.pc.watch import MAX_PROCESS_WATCHES, MAX_WATCHES
-from jarvis_host.pc.windows import WindowOps
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["process_programs"]
+__all__ = ["pc_programs"]
 
 GAME = 4242
 STUCK_S: float = contract.PROCESSES["watch"]["stuck_s"]

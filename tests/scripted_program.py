@@ -5,14 +5,14 @@ import json
 import os
 import sys
 import textwrap
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, override
 
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.toolprogram import NAME, PROTOCOL, ToolProgram
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
-    from pathlib import Path
 
     import pytest
 
@@ -70,6 +70,21 @@ class Scripted:
 
     def _lines(self) -> list[str]:
         return self._log.read_text(encoding="utf-8").splitlines() if self._log.exists() else []
+
+
+class Canned(ToolProgram):
+    """Gives each call the answer that a test has for its name, at once and in this process."""
+
+    def __init__(self, **answers: dict[str, Any]) -> None:
+        """Say that these were `done`. A call without one is not taken."""
+        super().__init__(Path("/nonexistent"))
+        self.answers = answers
+        self.told: list[tuple[str, dict[str, Any]]] = []
+
+    @override
+    def call(self, name: str, args: dict[str, Any], **_given: Any) -> dict[str, Any] | None:
+        self.told.append((name, args))
+        return {"done": self.answers[name]} if name in self.answers else None
 
 
 type Make = Callable[..., Scripted]

@@ -12,9 +12,9 @@ class ToolsConfig(BaseModel):
 
     `web` is web search, pages, Reddit, the weather and the time elsewhere, `web_answers` with
     it what of the results and pages is told and what a chat remembers of them, `spotify` every
-    Spotify operation, `desktop` the open windows and installed programs and `switching` the
-    changes of mode and profile the model makes. What has no switch is always the program's:
-    sums, videos, the user's files, shell commands, running programs, how the PC is doing, the
+    Spotify operation and `switching` the changes of mode and profile the model makes. What has
+    no switch is always the program's: sums, videos, the user's files, shell commands, windows,
+    programs, the volume, media players and power, how the PC is doing, the
     documents of Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes,
     how it talks, their details), the search of earlier sessions, reminders and scheduled
     requests, the guides the model reads and what Jarvis says of itself.
@@ -28,7 +28,6 @@ class ToolsConfig(BaseModel):
     web: Literal["python", "rust"] = "rust"
     web_answers: Literal["python", "rust"] = "rust"
     spotify: Literal["python", "rust"] = "rust"
-    desktop: Literal["python", "rust"] = "rust"
     gate: Literal["python", "compare", "rust"] = "rust"
     switching: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
@@ -40,7 +39,6 @@ class ToolsConfig(BaseModel):
             web="python",
             web_answers="python",
             spotify="python",
-            desktop="python",
             gate="python",
             switching="python",
         )

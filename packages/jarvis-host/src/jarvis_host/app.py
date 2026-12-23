@@ -1,6 +1,5 @@
 """Builds Jarvis from its config: model, operations, prompt, audit log and agent."""
 
-import functools
 import logging
 import os
 import re
@@ -62,24 +61,19 @@ from jarvis_host.media import download, watch
 from jarvis_host.notes import notes_store
 from jarvis_host.owner import owner_details
 from jarvis_host.pc import hearing
+from jarvis_host.pc.apps import app_ops, page_ops
 from jarvis_host.pc.coding_shell import coding_shell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary, file_ops
 from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
+from jarvis_host.pc.media import media_ops
+from jarvis_host.pc.power import power_ops
 from jarvis_host.pc.processes import process_ops
-from jarvis_host.pc.rustdesktop import (
-    app_ops,
-    installed_programs,
-    media_ops,
-    page_ops,
-    power_ops,
-    screenshot_ops,
-    volume_ops,
-    window_ops,
-)
-from jarvis_host.pc.screenshot import save_folder
+from jarvis_host.pc.screenshot import save_folder, screenshot_ops
 from jarvis_host.pc.shell import shell_ops
 from jarvis_host.pc.stats import StatsOps
+from jarvis_host.pc.volume import volume_ops
 from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import window_ops
 from jarvis_host.pc.workspace import (
     files_in_use,
     workspace_in_use,
@@ -608,11 +602,7 @@ def pc_operations(  # ruff: ignore[too-many-parameters] - what each channel shar
         *app_ops(
             config.tools,
             config.apps.programs,
-            installed=(
-                functools.partial(installed_programs, config.tools)
-                if config.apps.installed
-                else None
-            ),
+            installed=config.apps.installed,
         ).operations(),
         *([] if address is None else page_ops(config.tools, address).operations()),
         *power_ops(config.tools).operations(),

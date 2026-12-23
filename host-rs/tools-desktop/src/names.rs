@@ -153,3 +153,30 @@ fn is_plain(name: &str) -> bool {
     name.chars()
         .all(|c| is_printable(c) && !"<>[]{}`\\".contains(c))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::said_name;
+
+    #[test]
+    fn a_name_is_known_by_its_sound_and_the_closest_one_wins() {
+        let names = ["open harbor story", "open harbor", "go"];
+        let said = |words| said_name(words, names.into_iter());
+        assert_eq!(
+            said("please start open harbor storey"),
+            Some("open harbor story")
+        );
+        assert_eq!(said("openharbor please"), Some("open harbor"));
+        assert_eq!(said("go and look at the weather"), None); // too short to tell by sound
+        assert_eq!(said(""), None);
+    }
+
+    /// Each of them is compared with every game, so of very many only the newest are.
+    #[test]
+    fn only_the_newest_of_long_words_are_compared() {
+        let said = |words: &str| said_name(words, ["open harbor story"].into_iter());
+        let talk = "talk ".repeat(4000);
+        assert!(said(&format!("{talk}open harbor story")).is_some());
+        assert!(said(&format!("open harbor story{talk}")).is_none());
+    }
+}

@@ -49,16 +49,16 @@ def _ops(tmp_path: Path) -> dict[str, Operation]:
     found: dict[str, Operation] = {}
     none = ToolProgram(Path("/nonexistent"))
     for ops in (
-        PowerOps().operations(),
+        PowerOps(none).operations(),
         ShellOps(ShellConfig(enabled=True), HOME, none, max_chars=100).operations(),
         CodingShell(
             CodingShellConfig(), boundary, none, max_chars=100, bwrap="/bin/true"
         ).operations(),
         FileOps(boundary, max_chars=100).operations(),
-        MediaOps(lambda _a: "").operations(),
+        MediaOps(none).operations(),
         [PcAudioAuthority(AudioConfig(), tmp_path / "a.json", audit).operation()],
         [OutputRecorder(tmp_path / "r").operation()],
-        WindowOps().operations(),
+        WindowOps(none).operations(),
     ):
         found.update({op.name: op for op in ops})
     return found

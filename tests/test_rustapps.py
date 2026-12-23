@@ -2,12 +2,11 @@
 (ADR 0072).
 
 A small script stands in for the program. What the program itself does is tested in `host-rs`, and
-with the tools' own tests through `rust_apps_plugin`.
+with the tools themselves in `test_pc_windows.py`, `test_pc_apps.py` and `test_pc_screenshot.py`.
 """
 
 import threading
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
@@ -23,14 +22,14 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import hyprland, rustdesktop
+from jarvis_host.pc import desktop
 from jarvis_host.pc.apps import AppOps, PageOps
-from jarvis_host.pc.rustdesktop import RustApps, RustPages
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from scripted_program import Make
 
@@ -70,13 +69,13 @@ class _Spawns(CallerSpawns):
 
 @pytest.fixture
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
-    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/run/hypr/a/.socket.sock"))
+    monkeypatch.setattr(desktop, "hyprland_socket", lambda: "/run/hypr/a/.socket.sock")
     with scripts(tmp_path, monkeypatch) as make:
         yield make
 
 
-def _apps(link: ToolProgram, spawns: CallerSpawns | None = None) -> RustApps:
-    return RustApps(link, {"editor": EDITOR}, spawns=spawns or _Spawns())
+def _apps(link: ToolProgram, spawns: CallerSpawns | None = None) -> AppOps:
+    return AppOps(link, {"editor": EDITOR}, spawns=spawns or _Spawns())
 
 
 def _open_app(link: ToolProgram) -> object:
@@ -84,21 +83,13 @@ def _open_app(link: ToolProgram) -> object:
 
 
 def _open_url(link: ToolProgram) -> object:
-    return RustPages(link, lambda _args: URL).hand_over(URL)
+    return PageOps(link, lambda _args: URL).open_url({})
 
 
 ACTS: Final = pytest.mark.parametrize("act", [_open_app, _open_url], ids=["open_app", "open_url"])
 
 
-@pytest.fixture
-def no_python(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail the test when Python opens it as well."""
-    monkeypatch.setattr(AppOps, "open_app", lambda *_: pytest.fail("Python opened one too"))
-    monkeypatch.setattr(PageOps, "hand_over", lambda *_: pytest.fail("Python opened one too"))
-
-
 @ACTS
-@pytest.mark.usefixtures("no_python")
 @pytest.mark.parametrize(
     "body",
     [
@@ -112,7 +103,7 @@ def no_python(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_what_may_have_been_opened_is_not_opened_again(
     program: Make, monkeypatch: pytest.MonkeyPatch, act: Act, body: str
 ) -> None:
-    monkeypatch.setattr(rustdesktop, "WITHIN_S", dict.fromkeys(rustdesktop.WITHIN_S, 1.0))
+    monkeypatch.setattr(desktop, "WITHIN_S", dict.fromkeys(desktop.WITHIN_S, 1.0))
     script = program(body)
 
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError):
@@ -122,18 +113,21 @@ def test_what_may_have_been_opened_is_not_opened_again(
 
 
 @ACTS
-def test_python_opens_it_when_the_program_did_not_begin(
-    program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, act: Act
+def test_nothing_is_opened_when_the_program_did_not_begin(
+    program: Make, tmp_path: Path, act: Act
 ) -> None:
-    monkeypatch.setattr(AppOps, "open_app", lambda *_: pytest.skip("Python did"))
-    monkeypatch.setattr(PageOps, "hand_over", lambda *_: pytest.skip("Python did"))
     for link in (program("reply(hear(), None)").link, ToolProgram(tmp_path / "none")):
-        with request_scope(foreign=False), pytest.raises(pytest.skip.Exception, match="Python"):
+        with request_scope(foreign=False), pytest.raises(OperationError, match="was not opened"):
             act(link)
 
 
+@pytest.mark.parametrize("body", ["reply(hear(), None)", "hear(); sys.exit()", "answer(hear())"])
+def test_a_program_that_nobody_looked_for_is_not_opened(program: Make, body: str) -> None:
+    with request_scope(foreign=False), pytest.raises(OperationError, match="editor was not opened"):
+        _apps(program(body).link).bind({"app": "editor"})
+
+
 @ACTS
-@pytest.mark.usefixtures("no_python")
 def test_a_request_that_is_cut_short_stops_the_program(program: Make, act: Act) -> None:
     stopped = threading.Event()
     script = program(f"""
@@ -161,7 +155,7 @@ def test_the_program_is_told_until_when_it_may_begin(program: Make, act: Act) ->
     call = script.told[-1]
     until = call["setting"]["until"] - began
     # Opening waits fifteen seconds for a window after that, and one more.
-    assert 0 < until < rustdesktop.WITHIN_S[call["name"]] - (17 if "app" in call["name"] else 5)
+    assert 0 < until < desktop.WITHIN_S[call["name"]] - (17 if "app" in call["name"] else 5)
 
 
 @pytest.mark.parametrize("foreign", [False, True])
@@ -189,7 +183,6 @@ def test_a_programs_own_name_is_outside_text_and_an_unsure_end_is_told(program: 
 
 
 @ACTS
-@pytest.mark.usefixtures("no_python")
 def test_a_start_that_the_desktop_did_not_answer_is_not_known(program: Make, act: Act) -> None:
     failed = {**FAILED, "kind": "uncertain", "text": "It may be open."}
     script = program(f"reply(hear(), {{'failed': {failed!r}}})")
@@ -214,7 +207,7 @@ def test_a_game_that_was_meant_is_named_once(program: Make) -> None:
 
 def test_the_program_is_not_asked_for_those_who_may_not(program: Make) -> None:
     script = program("reply(hear(), None)")
-    apps, pages = _apps(script.link), RustPages(script.link, lambda _args: URL)
+    apps, pages = _apps(script.link), PageOps(script.link, lambda _args: URL)
 
     for foreign, noted in ((True, ""), (False, "closed")):
         with request_scope(foreign=foreign, noted=noted):
@@ -224,8 +217,8 @@ def test_the_program_is_not_asked_for_those_who_may_not(program: Make) -> None:
     assert script.told == []
 
 
-def test_python_says_which_addresses_may_be_opened(tmp_path: Path) -> None:
-    pages = RustPages(ToolProgram(tmp_path / "none"), lambda _args: "ftp://a.example/")
+def test_it_is_known_here_which_addresses_may_be_opened(tmp_path: Path) -> None:
+    pages = PageOps(ToolProgram(tmp_path / "none"), lambda _args: "ftp://a.example/")
 
     with request_scope(foreign=False):
         for ask in (pages.bind, pages.open_url):

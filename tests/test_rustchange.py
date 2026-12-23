@@ -2,7 +2,7 @@
 call (ADR 0072).
 
 A small script stands in for the program. What the program itself does is tested in `host-rs`, and
-with the window tools' own tests through `rust_desktop_plugin`.
+with the tools themselves in `test_pc_windows.py`, `test_pc_apps.py` and `test_pc_screenshot.py`.
 """
 
 import threading
@@ -23,8 +23,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host.pc import hyprland, rustdesktop
-from jarvis_host.pc.rustdesktop import RustWindows
+from jarvis_host.pc import desktop
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.toolprogram import ToolProgram
@@ -34,7 +33,7 @@ if TYPE_CHECKING:
 
     from scripted_program import Make
 
-    type Act = Callable[[RustWindows], object]
+    type Act = Callable[[WindowOps], object]
 
 OWN: Final = WindowId("0xa1", "1a", "editor", 7)
 OPEN: Final = [["0xa1", "1a", "editor", 7]]
@@ -55,40 +54,32 @@ _MAYBE: Final = f"answer(hear(), failed={ {**FAILED, 'kind': 'uncertain'}!r})"
 
 @pytest.fixture
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
-    monkeypatch.setattr(hyprland, "socket_path", lambda: Path("/run/hypr/a/.socket.sock"))
-    monkeypatch.setattr(rustdesktop, "application_dirs", lambda: [Path("/entries")])
-    monkeypatch.setattr(rustdesktop, "steam_roots", list)
+    monkeypatch.setattr(desktop, "hyprland_socket", lambda: "/run/hypr/a/.socket.sock")
+    monkeypatch.setattr(desktop, "application_dirs", lambda: [Path("/entries")])
+    monkeypatch.setattr(desktop, "steam_roots", list)
     with scripts(tmp_path, monkeypatch) as make:
         yield make
 
 
-def _ops(link: ToolProgram, *opened: WindowId) -> RustWindows:
+def _ops(link: ToolProgram, *opened: WindowId) -> WindowOps:
     spawns = CallerSpawns()
     for window in opened:
         spawns.add(window, since=0)
-    return RustWindows(link, spawns=spawns)
+    return WindowOps(link, spawns=spawns)
 
 
-def _change(ops: RustWindows) -> object:
+def _change(ops: WindowOps) -> object:
     return ops.act(BOUND)
 
 
-def _close(ops: RustWindows) -> object:
+def _close(ops: WindowOps) -> object:
     return ops.close({"program": "editor", **WINDOW})
 
 
 ACTS: Final = pytest.mark.parametrize("act", [_change, _close], ids=["change", "close"])
 
 
-@pytest.fixture
-def no_python(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail the test when Python does it as well."""
-    for name in ("act", "close"):
-        monkeypatch.setattr(WindowOps, name, lambda *_: pytest.fail("Python did it too"))
-
-
 @ACTS
-@pytest.mark.usefixtures("no_python")
 @pytest.mark.parametrize(
     "body",
     [
@@ -102,7 +93,7 @@ def no_python(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_what_may_have_been_done_is_not_done_again(
     program: Make, monkeypatch: pytest.MonkeyPatch, act: Act, body: str
 ) -> None:
-    monkeypatch.setattr(rustdesktop, "WITHIN_S", dict.fromkeys(rustdesktop.WITHIN_S, 1.0))
+    monkeypatch.setattr(desktop, "WITHIN_S", dict.fromkeys(desktop.WITHIN_S, 1.0))
     script = program(body)
 
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError):
@@ -112,7 +103,6 @@ def test_what_may_have_been_done_is_not_done_again(
 
 
 @ACTS
-@pytest.mark.usefixtures("no_python")
 @pytest.mark.parametrize("body", ["hear(); sys.exit()", _MAYBE])
 def test_a_title_in_what_may_have_been_done_is_not_jarviss_own_word(
     program: Make, act: Act, body: str
@@ -135,18 +125,18 @@ def test_a_title_in_what_may_have_been_done_is_not_jarviss_own_word(
 
 
 @ACTS
-def test_python_does_it_when_the_program_did_not_begin(
-    program: Make, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, act: Act
+def test_nothing_is_done_when_the_program_did_not_begin(
+    program: Make, tmp_path: Path, act: Act
 ) -> None:
-    for name in ("act", "close"):
-        monkeypatch.setattr(WindowOps, name, lambda *_: pytest.skip("Python did"))
     for link in (program("reply(hear(), None)").link, ToolProgram(tmp_path / "none")):
-        with request_scope(foreign=False), pytest.raises(pytest.skip.Exception, match="Python"):
+        with (
+            request_scope(foreign=False),
+            pytest.raises(OperationError, match=r"the listed window was not (changed|closed)"),
+        ):
             act(_ops(link))
 
 
 @ACTS
-@pytest.mark.usefixtures("no_python")
 def test_a_request_that_is_cut_short_stops_the_program(program: Make, act: Act) -> None:
     stopped = threading.Event()
     script = program(f"""
@@ -175,7 +165,7 @@ def test_the_program_is_told_until_when_it_may_begin(program: Make, act: Act) ->
     # A fullscreen window's move goes on for at most 25 seconds after that, and its last look.
     needs = 28 if call["name"] == "pc_window" else 5
     until = call["setting"]["until"] - began
-    assert 0 < until < rustdesktop.WITHIN_S[call["name"]] - needs
+    assert 0 < until < desktop.WITHIN_S[call["name"]] - needs
 
 
 def test_a_change_is_looked_at_and_then_done_to_that_window(program: Make) -> None:
@@ -302,13 +292,10 @@ def test_the_program_is_not_asked_for_what_python_refuses(program: Make) -> None
         {"failed": {}},
     ],
 )
-def test_python_looks_when_the_programs_answer_has_another_form(
-    program: Make, monkeypatch: pytest.MonkeyPatch, said: object
-) -> None:
-    for name in ("bind", "bind_close"):
-        monkeypatch.setattr(WindowOps, name, lambda *_: {"by": "Python"})
+def test_a_window_that_nobody_looked_at_is_not_bound(program: Make, said: object) -> None:
     ops = _ops(program(f"while True: reply(hear(), {said!r})").link)
 
     with request_scope(foreign=False):
-        assert ops.bind(dict(MOVE)) == {"by": "Python"}
-        assert ops.bind_close({"program": "editor"}) == {"by": "Python"}
+        for bind, args in ((ops.bind, dict(MOVE)), (ops.bind_close, {"program": "editor"})):
+            with pytest.raises(OperationError, match="could not be read"):
+                bind(args)

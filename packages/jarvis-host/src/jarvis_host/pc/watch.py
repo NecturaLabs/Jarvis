@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import os
 import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
@@ -48,12 +47,12 @@ from jarvis.operations import (
 )
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
-from jarvis_host.pc.apps import BACKGROUND, SPECIAL, WORKSPACES
+from jarvis_host.pc import desktop
+from jarvis_host.pc.desktop import BACKGROUND, SCREEN, SPECIAL, WORKSPACES, where
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.pc.processes import SESSION
-from jarvis_host.pc.rustdesktop import SCREEN
 from jarvis_host.pc.screenshot import MAX_PICTURE_BYTES
-from jarvis_host.pc.windows import printable, where
+from jarvis_host.pc.windows import printable
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -812,7 +811,7 @@ class ScreenWatch:
         }
         setting = {
             **self._processes.place(),
-            "environment": {name: os.environ[name] for name in SCREEN if name in os.environ},
+            "environment": desktop.environment(SCREEN),
             "largest": MAX_PICTURE_BYTES,
             "awake": self.awake(),
         }

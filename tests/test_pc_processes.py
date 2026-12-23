@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from run_desktop import pc_programs
 from run_processes import (
     BOOT,
     NOW,
@@ -24,7 +25,6 @@ from run_processes import (
     FakeStopper,
     ProcessOps,
     Window,
-    process_programs,
 )
 from scripted_model import call
 from test_agent import ScriptedModel
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 # The program is told not to stop, and no test does it itself (`run_processes.py`).
-__all__ = ["process_programs"]
+__all__ = ["pc_programs"]
 
 SESSION = "0::/user.slice/user-1000.slice/session-1.scope"
 # What is never stopped, with why: by its name, by how that begins, by its unit, by what it is.
@@ -1539,7 +1539,7 @@ def test_a_call_may_not_stop_the_owners_program_that_got_the_pid_its_own_had(
     proc: FakeProc,
 ) -> None:
     # The call opened a program as PID 4242 that has ended; the owner's own program has it now.
-    spawns = CallerSpawns(started=lambda _pid: 100, now=lambda: 0)
+    spawns = CallerSpawns(started=lambda _pid: 100)
     spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=0)
     proc.add(4242, "bigsavegame", start=900_000)
     stopper = FakeStopper()
@@ -1555,7 +1555,7 @@ def test_a_call_may_not_stop_the_owners_program_that_got_the_pid_its_own_had(
 
 def test_a_call_may_stop_the_program_it_opened(proc: FakeProc) -> None:
     proc.add(4242, "orbit", start=900_000)
-    spawns = CallerSpawns(started=lambda _pid: 900_000, now=lambda: 899_990)
+    spawns = CallerSpawns(started=lambda _pid: 900_000)
     spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
     stopper = FakeStopper()
     ops = _with_spawns(proc, spawns, stopper)
@@ -1571,7 +1571,7 @@ def test_a_call_may_stop_the_program_it_opened(proc: FakeProc) -> None:
 def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: FakeProc) -> None:
     # A single-instance program (a tray app) only showed a window: its process is the owner's.
     proc.add(4242, "orbit", start=500_000)
-    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 899_990)
+    spawns = CallerSpawns(started=lambda _pid: 500_000)
     spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
     ops = _with_spawns(proc, spawns, FakeStopper())
 
@@ -1600,7 +1600,7 @@ def _case_ops(case: dict[str, Any], proc: FakeProc, stopper: FakeStopper) -> Pro
             argv=one.get("args"),
             session=one.get("session", 0),
         )
-    spawns = CallerSpawns(started=lambda _pid: 500_000, now=lambda: 0)
+    spawns = CallerSpawns(started=lambda _pid: 500_000)
     for window in case["opened"]:
         spawns.add(WindowId(*window), since=0)
 

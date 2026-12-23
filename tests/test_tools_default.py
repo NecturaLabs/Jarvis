@@ -1,9 +1,9 @@
-"""Whole requests of the voice and `-p`, with the tools in Rust, as by default, and in Python.
+"""Whole requests of the voice and `-p`, with the tools in the program, as by default.
 
 `JARVIS_TOOLS_PROGRAM=<host-rs target>/release/jarvis-tools uv run pytest
 tests/test_tools_default.py`.
-A model that plays a list of calls asks each front end for each tool. What the model was offered,
-what it read of each result and what the audit log keeps must be the same whichever side ran it.
+A model that plays a list of calls asks each front end for each tool, and the program must be what
+answers.
 """
 
 import json
@@ -27,9 +27,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 PROGRAM: Final = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", "/nonexistent"))
-GROUPS: Final = ("desktop",)
-# What has no switch any more, and is the program's work in both.
+# What the program alone does.
 ALWAYS: Final = {
+    *("pc_windows", "check_window", "pc_window", "check_close", "pc_window_close"),
+    *("pc_screenshot", "check_app", "open_app", "open_url", "check_volume", "pc_volume"),
+    *("check_media", "pc_media", "check_power", "pc_power"),
     *("media_download", "watch_video"),
     *("find_processes", "check_process", "stop_process", "pc_stats"),
     *("pc_shell", "bind_project", "run_command", "start_command", "stop_command", "stop_commands"),
@@ -47,7 +49,7 @@ ALWAYS: Final = {
     *("set_persona", "set_owner_details", "search_transcripts"),
     *("list_guides", "guides_prompt", "read_skill", "os_skill"),
 }
-# Of each switched group: calls that change nothing outside the test's own home.
+# Of each group: calls that change nothing outside the test's own home.
 CALLS: Final[list[tuple[str, dict[str, Any]]]] = [
     ("calculate", {"expression": "1234 * 3"}),
     ("calculate", {"expression": "1234 / 0"}),
@@ -129,11 +131,9 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return names
 
 
-def _told(
-    front: str, side: str, engine: str, folder: Path, monkeypatch: pytest.MonkeyPatch
-) -> dict[str, Any]:
+def _told(front: str, engine: str, folder: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Ask a front end for each of `CALLS` in a new home, and return all that came of it."""
-    home = folder / side[:4]  # names of one length, as a text is cut by its length
+    home = folder / "home"
     for made in ("Documents", ".ssh"):
         (home / made).mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
@@ -144,10 +144,9 @@ def _told(
         return _plain(text.replace(str(home), "<home>"))
 
     paths.select_app(paths.HOST_APP)
-    chosen = dict.fromkeys(GROUPS, side)
     config = Config(
         agent=AgentConfig(engine=cast("Any", engine), engine_program=str(ENGINE)),
-        tools=ToolsConfig.model_validate({**chosen, "web": "python", "program": str(PROGRAM)}),
+        tools=ToolsConfig(web="python", program=str(PROGRAM)),
     )
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     model = _Player([said("Hello.")])
@@ -196,26 +195,18 @@ def _plain(text: str) -> str:
 
 @pytest.mark.parametrize("engine", ["python", "rust"])
 @pytest.mark.parametrize("front", _FRONTS)
-def test_a_request_is_answered_alike_by_both_sides(
+def test_the_program_answers_a_call_of_each_group(
     front: str, engine: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: list[str]
 ) -> None:
     if engine == "rust":
         require_engine()
-    python = _told(front, "python", engine, tmp_path, monkeypatch)
-    assert {*asked} <= ALWAYS  # Python did all the rest
-    _close()  # the next one lives in the other home
-    rust = _told(front, "rust", engine, tmp_path, monkeypatch)
 
-    assert rust["names"] == python["names"]
-    assert rust["offered"] == python["offered"]
-    assert rust["prompt"] == python["prompt"]
-    for kept in ("results", "audit"):
-        for ours, theirs in zip(rust[kept], python[kept], strict=True):
-            assert ours == theirs
-    assert len(rust["audit"]) > len(rust["results"])
-    # And it was the program that answered: a call of each group.
+    told = _told(front, engine, tmp_path, monkeypatch)
+
+    assert {*asked} <= ALWAYS
+    assert len(told["audit"]) > len(told["results"])
     assert {
         *("write_file", "pc_windows", "memory_save", "remember", "set_persona", "calculate"),
         *("find_processes", "artifact_create", "schedule_add", "about_jarvis"),
         *("search_transcripts", "set_owner_details", "read_skill", "read_jarvis_file"),
-    } <= {*asked, *({"artifact_create"} if "artifact_create" not in rust["names"] else set())}
+    } <= {*asked, *({"artifact_create"} if "artifact_create" not in told["names"] else set())}

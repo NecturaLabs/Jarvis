@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Final
 import pytest
 from scripted_program import scripts
 
-from jarvis.config import ToolsConfig
 from jarvis.operations import (
     OperationError,
     OperationRefusedError,
@@ -21,11 +20,9 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis.policy import Origin
-from jarvis_host import toolprogram
-from jarvis_host.pc import rustdesktop
+from jarvis_host.pc import desktop
 from jarvis_host.pc.media import MediaOps
 from jarvis_host.pc.power import PowerOps
-from jarvis_host.pc.rustdesktop import RustMedia, RustPower, RustVolume
 from jarvis_host.pc.volume import VolumeOps
 from jarvis_host.toolprogram import ToolProgram
 
@@ -46,15 +43,8 @@ FAILED: Final = {
     "outside": False,
     "open": None,
 }
+MISSING: Final = "did not answer$|power change could not be set"
 SAID: Final = {"text": "Done.", "spoken": "Yes.", "ok": True, "outside": True, "acted": True}
-
-
-class PythonDidError(Exception):
-    """Python was asked to do it, and would have."""
-
-
-def _python_did(*_args: object) -> None:
-    raise PythonDidError
 
 
 @pytest.fixture
@@ -63,36 +53,24 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         yield make
 
 
-@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - so that no test reaches this PC
-def _python(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Have Python say that it was asked, and do nothing."""
-    for ops, names in (
-        (VolumeOps, ("prepare", "run")),
-        (MediaOps, ("prepare", "run")),
-        (PowerOps, ("allowed", "set_change")),
-    ):
-        for name in names:
-            monkeypatch.setattr(ops, name, _python_did)
-
-
 ACTS: Final = pytest.mark.parametrize(
     "act",
     [
-        lambda link: RustVolume(link).run({"percent": 40}),
-        lambda link: RustMedia(link).run({"action": "next", "players": ["vlc"]}),
-        lambda link: RustPower(link).set_change({"action": "restart"}),
-        lambda link: RustPower(link).set_change({"action": "cancel"}),
+        lambda link: VolumeOps(link).run({"percent": 40}),
+        lambda link: MediaOps(link).run({"action": "next", "players": ["vlc"]}),
+        lambda link: PowerOps(link).set_change({"action": "restart"}),
+        lambda link: PowerOps(link).set_change({"action": "cancel"}),
     ],
     ids=["volume", "media", "restart", "cancel"],
 )
 LOOKS: Final = pytest.mark.parametrize(
     "look",
     [
-        lambda link: RustVolume(link).prepare({"delta": 10}),
-        lambda link: RustVolume(link).run({}),
-        lambda link: RustMedia(link).prepare({"action": "next"}),
-        lambda link: RustMedia(link).run({"action": "status"}),
-        lambda link: RustPower(link).allowed({"action": "restart"}),
+        lambda link: VolumeOps(link).prepare({"delta": 10}),
+        lambda link: VolumeOps(link).run({}),
+        lambda link: MediaOps(link).prepare({"action": "next"}),
+        lambda link: MediaOps(link).run({"action": "status"}),
+        lambda link: PowerOps(link).allowed({"action": "restart"}),
     ],
     ids=["step", "volume", "players", "status", "power"],
 )
@@ -107,7 +85,7 @@ UNREADABLE: Final = pytest.mark.parametrize(
 def test_what_may_have_been_done_is_not_done_again(
     program: Make, monkeypatch: pytest.MonkeyPatch, act: Act, body: str
 ) -> None:
-    monkeypatch.setattr(rustdesktop, "WITHIN_S", dict.fromkeys(rustdesktop.WITHIN_S, 1.0))
+    monkeypatch.setattr(desktop, "WITHIN_S", dict.fromkeys(desktop.WITHIN_S, 1.0))
     script = program(body)
 
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError):
@@ -118,21 +96,21 @@ def test_what_may_have_been_done_is_not_done_again(
 
 @LOOKS
 @UNREADABLE
-def test_python_looks_when_the_program_gives_no_answer(
+def test_what_nobody_answered_is_not_known(
     program: Make, monkeypatch: pytest.MonkeyPatch, look: Act, body: str
 ) -> None:
-    monkeypatch.setattr(rustdesktop, "WITHIN_S", dict.fromkeys(rustdesktop.WITHIN_S, 1.0))
+    monkeypatch.setattr(desktop, "WITHIN_S", dict.fromkeys(desktop.WITHIN_S, 1.0))
 
-    with request_scope(foreign=False), pytest.raises(PythonDidError):
+    with request_scope(foreign=False), pytest.raises(OperationError, match=MISSING):
         look(program(body).link)
 
 
 @ACTS
-def test_python_does_it_when_the_program_did_not_begin(
+def test_nothing_is_done_when_the_program_did_not_begin(
     program: Make, tmp_path: Path, act: Act
 ) -> None:
     for link in (program("reply(hear(), None)").link, ToolProgram(tmp_path / "none")):
-        with request_scope(foreign=False), pytest.raises(PythonDidError):
+        with request_scope(foreign=False), pytest.raises(OperationError, match=MISSING):
             act(link)
 
 
@@ -164,7 +142,7 @@ def test_the_program_is_told_until_when_it_may_begin(program: Make, act: Act) ->
     call = script.told[-1]
     # Three commands of systemd's take fifteen seconds each at most, and the others five.
     needs = 45 if call["name"] == "pc_power" else 15
-    assert 0 < call["setting"]["until"] - began <= rustdesktop.WITHIN_S[call["name"]] - needs
+    assert 0 < call["setting"]["until"] - began <= desktop.WITHIN_S[call["name"]] - needs
 
 
 @ACTS
@@ -186,7 +164,7 @@ def test_a_change_is_bound_before_it_is_made(program: Make) -> None:
         reply(hear(), {'done': {'players': ['vlc']}})
         reply(hear(), {'failed': {}})
     """)
-    volume, media = RustVolume(script.link), RustMedia(script.link)
+    volume, media = VolumeOps(script.link), MediaOps(script.link)
 
     with request_scope(foreign=False):
         step = volume.prepare({"delta": 10})
@@ -217,7 +195,7 @@ def test_power_is_told_whose_request_it_is_and_gets_little_of_the_environment(
     script = program(f"reply(hear(), {{'failed': {FAILED!r}}})")
 
     with request_scope(foreign=False, pc_overlap=True), pytest.raises(OperationError):
-        RustPower(script.link).allowed({"action": "cancel"})
+        PowerOps(script.link).allowed({"action": "cancel"})
 
     setting: dict[str, Any] = script.told[-1]["setting"]
     assert setting["programs"] == "/usr/bin"
@@ -228,7 +206,7 @@ def test_power_is_told_whose_request_it_is_and_gets_little_of_the_environment(
 
 def test_the_program_is_not_asked_to_change_the_power_for_those_who_may_not(program: Make) -> None:
     script = program("reply(hear(), None)")
-    ops = RustPower(script.link)
+    ops = PowerOps(script.link)
 
     for foreign, scheduled, noted in (
         (True, False, ""),
@@ -241,15 +219,3 @@ def test_the_program_is_not_asked_to_change_the_power_for_those_who_may_not(prog
                     ask({"action": "cancel"})
 
     assert script.told == []
-
-
-def test_the_setting_chooses_who_does_it(program: Make, monkeypatch: pytest.MonkeyPatch) -> None:
-    link = program("reply(hear(), None)").link
-    monkeypatch.setattr(toolprogram, "shared", lambda _path: link)
-    chosen = (rustdesktop.volume_ops, rustdesktop.media_ops, rustdesktop.power_ops)
-
-    python = [type(choose(ToolsConfig(desktop="python"))) for choose in chosen]
-    rust = [type(choose(ToolsConfig())) for choose in chosen]
-
-    assert python == [VolumeOps, MediaOps, PowerOps]
-    assert rust == [RustVolume, RustMedia, RustPower]

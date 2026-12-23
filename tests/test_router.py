@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from test_pc_windows import FakeDesktop
 
 from jarvis import offers
 from jarvis.agent import Agent, Hooks, Limits
@@ -30,7 +29,7 @@ from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.hearing import PcAudioAuthority
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
-from jarvis_host.pc.windows import WindowOps
+from jarvis_host.pc.windows import window_ops
 from jarvis_host.recording import OutputRecorder
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.spotify.api import SpotifyApi
@@ -86,7 +85,7 @@ def _registry(
     watch = None
     recording = None
     if channel == "voice":
-        watch = ScreenWatch(WindowOps(FakeDesktop()), process_ops(config.tools))
+        watch = ScreenWatch(window_ops(config.tools), process_ops(config.tools))
         recording = OutputRecorder(tmp_path / "recordings")
         config = config.model_copy(
             update={"agent": config.agent.model_copy(update={"tools": mode})}

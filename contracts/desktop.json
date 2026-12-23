@@ -38,7 +38,6 @@
     "begin_s": 10.0,
     "within_s": {
       "pc_windows": 10.0,
-      "installed_programs": 10.0,
       "pc_screenshot": 60.0,
       "check_app": 10.0,
       "open_app": 45.0,

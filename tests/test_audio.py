@@ -63,7 +63,6 @@ from jarvis_host.audio import (
     voxtype_settings,
 )
 from jarvis_host.audio import apps as audio_apps
-from jarvis_host.audio import graph as audio_graph
 from jarvis_host.audio import mic as audio_mic
 from jarvis_host.audio import stt as audio_stt
 from jarvis_host.audio import vad as audio_vad
@@ -2597,79 +2596,6 @@ def test_whether_a_file_is_in_memory_is_asked_without_waiting_for_the_disk(
     assert audio_warm.in_memory(model) is None  # this file system cannot say
     assert audio_warm.in_memory(tmp_path / "missing.gguf") is None
     assert audio_warm.in_memory(tmp_path) is None  # not a file
-
-
-def test_wpctl_runs_with_a_fixed_argument_list_and_returns_its_output(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    seen: list[list[str]] = []
-
-    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        seen.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "Volume: 0.25\n", "")
-
-    monkeypatch.setattr(audio_graph.subprocess, "run", run)
-
-    assert audio_module.wpctl(["get-volume", "@DEFAULT_AUDIO_SINK@"]) == "Volume: 0.25\n"
-    assert seen == [["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]]
-
-
-def test_a_media_command_not_answered_in_time_says_it_may_have_run(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.TimeoutExpired(cmd, 5.0)
-
-    monkeypatch.setattr(audio_graph.subprocess, "run", run)
-
-    with pytest.raises(audio_module.ControlTimeoutError):
-        audio_module.playerctl(["-p", "vlc", "next"])
-
-
-@pytest.mark.parametrize(
-    "outcome",
-    [OSError("no wpctl"), subprocess.TimeoutExpired("wpctl", 5.0), "refused"],
-)
-def test_a_wpctl_that_fails_raises_an_audio_error(
-    monkeypatch: pytest.MonkeyPatch, outcome: object
-) -> None:
-    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        if isinstance(outcome, BaseException):
-            raise outcome
-        return subprocess.CompletedProcess(cmd, 1, "", "no such node")
-
-    monkeypatch.setattr(audio_graph.subprocess, "run", run)
-
-    with pytest.raises(audio_module.AudioError, match="sound server"):
-        audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
-
-
-def test_a_control_program_refusal_keeps_its_own_words_out_of_the_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 1, "", "Failed to set volume: node 41 (secret)")
-
-    monkeypatch.setattr(audio_graph.subprocess, "run", run)
-
-    with pytest.raises(audio_module.AudioError) as caught:
-        audio_module.wpctl(["set-volume", "@DEFAULT_AUDIO_SINK@", "0.40"])
-
-    assert str(caught.value) == "the sound server refused that"
-
-
-def test_playerctl_finding_no_player_is_told_apart_without_its_other_words(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def run(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess(cmd, 1, "", "No players found\nextra words")
-
-    monkeypatch.setattr(audio_graph.subprocess, "run", run)
-
-    with pytest.raises(audio_module.AudioError) as caught:
-        audio_module.playerctl(["-l"])
-
-    assert str(caught.value) == "No players found"
 
 
 def test_a_singer_program_runs_to_its_end_and_gives_its_exit_code_and_errors() -> None:
