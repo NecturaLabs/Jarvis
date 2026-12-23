@@ -25,8 +25,6 @@ pub struct Definition {
     pub retired: Named<Vec<String>>,
     /// Keys of `[strata]` that its run config took the place of.
     pub replaced_by_run_config: Vec<String>,
-    /// Voices a voice of the user's own may not be named after.
-    pub bluetts_voices: Vec<String>,
     /// Ends of host names that are never on the internet.
     pub private_suffixes: Vec<String>,
     kinds: HashMap<String, String>,

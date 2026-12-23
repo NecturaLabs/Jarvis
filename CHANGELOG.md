@@ -51,6 +51,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
+- `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
+  the terminal client has. It is off by default: set `documents = "rust"` under `[tools]`.
 - `jarvis-tools` can also keep, find and forget long-term memories and answer the memory tools, in the same file and
   with the same answers (`[tools] memory = "rust"`; the default stays Python). The Memories page of Jarvis Web uses it
   too. Before its first
@@ -61,6 +63,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answers only the user's own request and gives up after 20 seconds.
 - `jarvis-tools` can also change the notes you ask Jarvis to keep, in the same file and with the same answers, when
   `memory = "rust"` is set under `[tools]`. A change whose request you stop before it is made is not made.
+- With the same setting, `jarvis-tools` also changes how Jarvis talks and your details, in the same files and with the
+  same answers. A style and a language set at the same moment are now both kept, in Python too.
 - `jarvis-tools` can also work out sums, with the calculator the terminal client has. It is off by default: set
   `calculate = "rust"` under `[tools]`.
 - A Rust program, `jarvis-web`, holds Jarvis Web's address. It serves the page's files and the public
@@ -291,6 +295,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   its reader costs that look-up alone. The process ends after a minute without use; the next page then takes about a third
   of a second longer. It needs `bwrap` (the `bubblewrap` package)
   ([ADR 0087](docs/adr/0087-a-small-process-reads-pages.md)).
+- `redact_docx`, `redact_xlsx` and `redact_pdf` find a value beside or below its label, in tables, merged cells and over
+  two lines, in the usual ways of writing phone numbers, dates and record numbers. Once a label has told what a record
+  number or date of birth is, it is taken out everywhere in the document. The tools look through the whole file and
+  refuse what they cannot check, such as a PDF whose font does not say which letters it draws, or slanted text that may
+  hold a value. In a workbook, the labels of a form stay.
+- `redact_pdf` takes about a second for ten pages instead of ten.
+- `edit_document` with `redact` takes the phrase out of the whole file, and refuses a PDF that still shows it elsewhere.
+- In the terminal client, a changed PDF field shows its value as its kind asks for: over several lines, as stars for a
+  password, or one letter to a box.
+- `jarvisctl speed`, `voice`, `language`, `tools NAME on|off`, `pc-audio` and `wake` answer in about 10 ms where they took
+  about half a second. They leave the rest of your settings file as you wrote it, and languages added by
+  two commands at the same moment both stay. A blend with less than half a percent of a voice is refused: it was saved, and
+  Jarvis could not speak with it.
 - The terminal client and Jarvis Web work out sums as the voice service does: `5% mod 3`, `min(1, 2,)` and
   `17 // e` have the same answer everywhere. A number with a comma for its thousands is refused also between other
   numbers, and a sum that cannot be worked out says why in the same words.
@@ -1414,6 +1431,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When a file with your notes or with how Jarvis talks cannot be read for a moment, a change of it keeps what is in it.
 - Jarvis Web keeps the links that a search listed, also after Jarvis was refused another page in between.
 - In Jarvis Web, a message whose reply is still being written keeps the time you sent it when you reload the page.
 - A sum that divides by a number too small to count, such as `pi / 1e-400`, says so. It gave no reason.

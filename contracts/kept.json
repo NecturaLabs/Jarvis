@@ -29,7 +29,7 @@
     {"what": "the voice library", "places": ["voice-library"]},
     {
       "what": "notes, reminders and the style you asked for",
-      "places": ["notes.json", "notes.json.lock", "schedule.json", "schedule.json.lock", "persona.json"]
+      "places": ["notes.json", "notes.json.lock", "schedule.json", "schedule.json.lock", "persona.json", "persona.json.lock"]
     },
     {
       "what": "long-term memory",

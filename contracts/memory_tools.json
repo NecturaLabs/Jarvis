@@ -58,5 +58,40 @@
       "none": "none",
       "done": "Notes {done}. They are now numbered: {listed}. Say so in a few words."
     }
+  },
+  "persona": {
+    "characters": 300,
+    "wait_s": 2.0,
+    "refused": {
+      "other": "only the owner's own request can change how you talk. Tell the owner they can ask for it themselves.",
+      "heard": "only the owner's own request can change how you talk, and this request was heard in PC audio. Say that only the owner can ask for this.",
+      "scheduled": "only the owner's own request can change how you talk, and this request was scheduled earlier. Tell the owner they can ask for it themselves.",
+      "overlap": "only the owner's own request can change how you talk, and PC audio played just before this request. Say the PC was playing audio just then, so it may not have been the owner, and that they can ask again once it is quiet."
+    },
+    "said": {
+      "nothing": "Not run: nothing was given to change. Give a style, a language or both.",
+      "not_named": "the words of this request do not name {language}, and the language changes only when they name one. Leave the language out.",
+      "not_saved": "the style could not be saved. Tell the owner in a few words.",
+      "style": "you talk in that style",
+      "own_way": "you talk in your own way again",
+      "language": "you write and speak {language}",
+      "english": "you write and speak English again",
+      "both": "{style} and {language}",
+      "new": "From now on {changes}. This changes only your words, not the voice you speak in. Answer this request that way, without saying that you switched.",
+      "back": "From now on {changes}. This changes only your words, not the voice you speak in. Say so in a few words or not at all."
+    }
+  },
+  "details": {
+    "refused": "only the owner's own request can change the {person}'s details. Tell the owner they can ask for it themselves.",
+    "said": {
+      "nothing": "Not run: no detail was given. Give one to set.",
+      "not_one_line": "Not run: a detail is not one short line. Shorten it and try again.",
+      "not_valid": "the config file is not valid, so nothing was saved. Tell the owner to run jarvisctl doctor.",
+      "not_valid_web": "the profile settings could not be read, so nothing was saved.",
+      "not_saved": "the details could not be saved. Tell the {person} in a few words.",
+      "set": "{field}: {value}",
+      "cleared": "{field} cleared",
+      "done": "Saved the {person}'s details ({done}). Say so in a few words."
+    }
   }
 }

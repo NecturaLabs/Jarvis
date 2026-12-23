@@ -7,7 +7,7 @@
     "env", "eslint", "expr", "false", "fgrep", "file", "find", "fmt", "fold", "g++", "gawk", "gcc",
     "git", "go", "gofmt", "grep", "gunzip", "gzip", "head", "hexdump", "id", "join", "jq", "kill", "ld",
     "ld.bfd", "less", "ln", "ls", "make", "md5sum", "mkdir", "more", "mv", "nl", "nm", "node", "npm",
-    "nproc", "npx", "objdump", "od", "paste", "patch", "pdfimages", "pdftoppm", "pdftotext", "pip",
+    "nproc", "npx", "objdump", "od", "paste", "patch", "pdffonts", "pdfimages", "pdftoppm", "pdftotext", "pip",
     "pip3", "printenv", "printf", "prlimit", "ps", "pwd", "python", "python3", "python3.14", "ranlib",
     "readlink", "realpath", "rm", "rmdir", "ruff", "rustc", "rustfmt", "sed", "seq", "sh", "sha1sum",
     "sha256sum", "sha512sum", "shellcheck", "shfmt", "sleep", "sort", "split", "sqlite3", "stat",

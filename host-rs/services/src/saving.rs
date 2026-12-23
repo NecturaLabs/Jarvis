@@ -9,6 +9,7 @@ use std::{
 
 use jarvis_settings::{newest, parse, write::Change};
 use rustix::fs::{FlockOperation, flock};
+use serde_json::{Map, Value};
 
 use crate::{Refused, files, place::Place};
 
@@ -29,23 +30,55 @@ impl Place {
     ///
     /// The settings would not be valid, another program holds the file, or it cannot be written.
     pub fn save(&self, changes: &[Change<'_>]) -> Result<(), NotSaved> {
+        self.save_what(|_| Ok(Some(changes.to_vec()))).map(drop)
+    }
+
+    /// As [`Self::save`], with changes that depend on the settings as they are when nobody else can
+    /// save: what another program added a moment ago is there. Without changes the file stays as it
+    /// is. Returns the settings after it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::save`], and what `changes` refuses.
+    pub fn save_what<'a>(
+        &self,
+        changes: impl FnOnce(&Map<String, Value>) -> Result<Option<Vec<Change<'a>>>, NotSaved>,
+    ) -> Result<Map<String, Value>, NotSaved> {
+        let refused = |refused: jarvis_settings::Refused| NotSaved::Refused(Refused(refused.said));
         let path = self.settings_file();
         files::private_folder(Path::new(&self.config)).map_err(NotSaved::File)?;
         let lock = files::lock_file(&format!("{}/.config.toml.lock", self.config));
         let lock = lock.map_err(NotSaved::File)?;
         wait_for(&lock, self.save_wait).map_err(NotSaved::File)?;
         let text = self.settings_text().map_err(NotSaved::File)?;
-        if let Ok(old) = parse(&text, &self.folders)
-            && old.migration.found < newest()
-        {
+        let old = parse(&text, &self.folders).map_err(refused)?;
+        let Some(changes) = changes(&old.values)? else {
+            return Ok(old.values);
+        };
+        if old.migration.found < newest() {
             let beside = format!("{path}.v{}.bak", old.migration.found);
             if !Path::new(&beside).exists() {
                 files::write(&beside, text.as_bytes(), files::PRIVATE).map_err(NotSaved::File)?;
             }
         }
+        let new = jarvis_settings::write::changed(&text, &changes, &self.folders);
+        let new = new.map_err(refused)?;
+        let settings = parse(&new, &self.folders).map_err(refused)?;
+        files::write(&path, new.as_bytes(), files::PRIVATE).map_err(NotSaved::File)?;
+        Ok(settings.values)
+    }
+
+    /// The settings as they would be with these changes. Nothing is saved.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, or it would not be valid.
+    pub fn planned(&self, changes: &[Change<'_>]) -> Result<Map<String, Value>, NotSaved> {
+        let refused = |refused: jarvis_settings::Refused| NotSaved::Refused(Refused(refused.said));
+        let text = self.settings_text().map_err(NotSaved::File)?;
         let new = jarvis_settings::write::changed(&text, changes, &self.folders);
-        let new = new.map_err(|refused| NotSaved::Refused(Refused(refused.said)))?;
-        files::write(&path, new.as_bytes(), files::PRIVATE).map_err(NotSaved::File)
+        let settings = parse(&new.map_err(refused)?, &self.folders).map_err(refused)?;
+        Ok(settings.values)
     }
 
     /// The settings file as it is, or nothing when there is none.

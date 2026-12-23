@@ -1,28 +1,40 @@
 """`set_persona`: the owner's passing style for Jarvis, kept privately until they reset it."""
 
+import errno
+import fcntl
+import json
+import operator
 import stat
-from typing import TYPE_CHECKING
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from scripted_model import ScriptedModel, call, say
 
+from jarvis import contract, statefile
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.operations import (
     ArgumentError,
+    OperationError,
     OperationRefusedError,
     Registry,
     Request,
     contained_call,
+    handling,
     request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
+from jarvis.statefile import StateFile
+from jarvis.wording import HEARD, NEAR_PC_AUDIO, SCHEDULED, owner_only
+from jarvis_host import persona
 from jarvis_host.persona import MAX_STYLE, NAME, PersonaStore, style_note
 from jarvis_host.personaprompt import voice_note
 
-if TYPE_CHECKING:
-    from pathlib import Path
+CASES = json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
 
 
 def test_a_style_is_kept_privately_until_it_is_reset(tmp_path: Path) -> None:
@@ -447,13 +459,23 @@ def test_a_style_file_of_the_format_before_versions_still_loads(tmp_path: Path) 
     assert (store.style(), store.language()) == ("Short and dry.", "fr")
 
 
-def test_a_style_file_from_a_newer_jarvis_is_kept_aside(tmp_path: Path) -> None:
+@pytest.mark.parametrize("unusable", ['{"version": 99, "style": "Short."}', "{cut short"])
+def test_only_a_change_sets_a_style_file_it_cannot_use_aside(tmp_path: Path, unusable: str) -> None:
+    # Changed on purpose: a reader moved it before, and could move a good file that another
+    # program had just put in its place.
     path = tmp_path / "persona.json"
-    path.write_text('{"version": 99, "style": "Short."}')
+    path.write_text(unusable)
     path.chmod(0o600)
+    store = PersonaStore(path)
 
-    assert not PersonaStore(path).style()
-    assert len(list(tmp_path.glob("persona.json.bad-*"))) == 1
+    assert not store.style()
+    assert not store.note()
+    assert path.read_text() == unusable
+    with request_scope(foreign=False):
+        assert store.operation().run({"style": "a pirate"}).ok
+
+    assert store.style() == "a pirate"
+    assert [p.read_text() for p in tmp_path.glob("persona.json.bad-*")] == [unusable]
 
 
 def test_a_style_that_could_not_be_read_is_kept_aside_when_it_is_cleared(tmp_path: Path) -> None:
@@ -483,3 +505,129 @@ def test_the_voice_decides_the_pronouns(gender: str, pronouns: str, forms: str) 
 @pytest.mark.parametrize("gender", ["", "mixed"])
 def test_a_voice_of_no_one_gender_gives_no_pronouns(gender: str) -> None:
     assert not voice_note(gender)
+
+
+@pytest.mark.parametrize("first", ["style", "language"])
+def test_two_changes_at_once_are_both_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    # The voice changes the one while the chat changes the other.
+    path = tmp_path / "persona.json"
+    changes = {"style": {"style": "a pirate"}, "language": {"language": "fr"}}
+    second = threading.Thread(target=lambda: _change(path, changes.pop(next(iter(changes)))))
+    save = PersonaStore.save
+
+    def slowly(self: PersonaStore, style: str, language: str = "", *, heard: bool = False) -> None:
+        monkeypatch.setattr(PersonaStore, "save", save)
+        second.start()
+        second.join(0.2)  # it has read the file by now, or waits for this one
+        save(self, style, language, heard=heard)
+
+    monkeypatch.setattr(PersonaStore, "save", slowly)
+    _change(path, changes.pop(first))
+    second.join()
+
+    store = PersonaStore(path)
+    assert (store.style(), store.language()) == ("a pirate", "fr")
+
+
+def _change(path: Path, args: dict[str, str]) -> None:
+    with request_scope(foreign=False, words="a pirate, in French"):
+        assert PersonaStore(path).operation().run(args).ok
+
+
+def test_a_change_waits_for_another_program_and_gives_up_without_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "persona.json"
+    store = PersonaStore(path)
+    store.save("Short and dry.")
+    monkeypatch.setattr(persona, "LOCK_WAIT_S", 0.05)
+    with path.with_name("persona.json.lock").open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with (
+            request_scope(foreign=False),
+            pytest.raises(OperationError, match="could not be saved"),
+        ):
+            store.operation().run({"style": "a pirate"})
+    assert store.style() == "Short and dry."
+
+
+def test_the_note_is_of_one_reading_of_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Read in parts, a style from PC audio could be told as the owner's.
+    path = tmp_path / "persona.json"
+    store = PersonaStore(path)
+    store.save("a pirate", heard=True)
+    look = StateFile.look
+
+    def once(self: StateFile) -> dict[str, Any] | None:
+        found = look(self)
+        PersonaStore(path).save("a robot")
+        return found
+
+    monkeypatch.setattr(StateFile, "look", once)
+    assert store.note() == style_note("a pirate", heard=True)
+
+
+def test_the_words_of_a_refusal_are_those_of_every_other_one() -> None:
+    reasons = {"other": "", "heard": HEARD, "scheduled": SCHEDULED, "overlap": NEAR_PC_AUDIO}
+    said = {name: owner_only("change how you talk", why) for name, why in reasons.items()}
+    assert contract.MEMORY_TOOLS["persona"]["refused"] == said
+
+
+@pytest.mark.parametrize("case", CASES, ids=operator.itemgetter("about"))
+def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
+    """The Rust program is held to the same ones (`host-rs/tools-memory`)."""
+    path = tmp_path / "persona.json"
+    if case["before"] is not None:
+        path.write_text(case["before"], encoding="utf-8")
+        path.chmod(0o600)
+    known = {"owner_asked": True, "foreign": False, "scheduled": False} | case.get("request", {})
+    request: Any = SimpleNamespace(
+        outside=set(),
+        told=set(),
+        cancelled=lambda: False,
+        asked_words=case["words"],
+        pc_overlap=known.pop("overlap", False),
+        **known,
+    )
+    with handling(request):
+        try:
+            done = PersonaStore(path).operation().run(dict(case["args"]))
+            said: object = {"text": done.text, "ok": done.ok}
+        except OperationRefusedError as exc:
+            said = {"refused": str(exc)}
+    after = path.read_text(encoding="utf-8") if path.exists() else None
+    assert (said, after) == (case["said"], case["after"])
+    if after is not None:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_change_loses_nothing_when_a_reading_fails_for_a_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = PersonaStore(tmp_path / "persona.json")
+    store.save("Short and dry.", "fr")
+    read, errors = statefile.read_private, iter([OSError(errno.EMFILE, "too many")])
+
+    def fails(path: Path) -> str | None:
+        for error in errors:
+            raise error
+        return read(path)
+
+    monkeypatch.setattr(statefile, "read_private", fails)
+    with request_scope(foreign=False):
+        assert store.operation().run({"style": "a pirate"}).ok
+
+    assert (store.style(), store.language()) == ("a pirate", "fr")
+
+
+def test_half_a_character_is_kept_as_one_that_every_language_reads(tmp_path: Path) -> None:
+    """The model's JSON may hold the escape of one half alone."""
+    store = PersonaStore(tmp_path / "persona.json")
+    with request_scope(foreign=False):
+        assert store.operation().run({"style": "a pirate \U0001f3f4 \ud83c"}).ok
+
+    assert store.style() == "a pirate \U0001f3f4 \ufffd"

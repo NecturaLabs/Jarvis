@@ -8,9 +8,11 @@ pub mod address;
 mod check;
 pub mod definition;
 pub mod folders;
+pub mod languages;
 mod migrate;
 mod older;
 mod rules;
+pub mod voices;
 pub mod words;
 pub mod write;
 

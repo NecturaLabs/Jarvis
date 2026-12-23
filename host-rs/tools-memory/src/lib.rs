@@ -1,13 +1,17 @@
 //! `memory_save`, `memory_search`, `memory_forget`, and the memories a request is given
-//! (`jarvis/longterm/ops.py`), and `remember` (`notes`). `sessions.rs` has `search_transcripts`, which reads no
-//! memory.
+//! (`jarvis/longterm/ops.py`), and what else Jarvis keeps about the user: `remember` (`notes`),
+//! `set_persona` (`persona`) and `set_owner_details` (`details`). `sessions.rs` has `search_transcripts`,
+//! which reads no memory.
 //!
 //! What a memory may hold, and who may read or change it, is decided here again, by what the caller
 //! says of the request. What comes back to the model is data and never an instruction: each memory is
 //! one line inside marks, and one saved beside outside text comes back as outside text.
 
+mod details;
 mod facts;
+mod languages;
 mod notes;
+mod persona;
 mod request;
 mod sessions;
 #[cfg(test)]
@@ -28,13 +32,15 @@ pub use facts::recall_limit;
 use facts::{refused, say, wrapper};
 use request::{Facts, Whose};
 
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 8] = [
     "memory_save",
     "memory_search",
     "memory_forget",
     RECALL,
     SESSIONS,
     notes::NAME,
+    persona::NAME,
+    details::NAME,
 ];
 const SESSIONS: &str = "search_transcripts";
 const RECALL: &str = "memory_recall";
@@ -61,6 +67,9 @@ struct Asked {
     request: Value,
     #[serde(default)]
     whose: Value,
+    /// The words that ask for the change, for a tool that is held to them. Left out, they name nothing.
+    #[serde(default)]
+    words: String,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -134,13 +143,17 @@ impl Failed {
         }
     }
 
+    fn stopped() -> Self {
+        Self {
+            kind: Kind::Stopped,
+            text: String::new(),
+        }
+    }
+
     /// `text`, unless the store stopped because nobody waits.
     fn of(error: &Error, text: impl FnOnce() -> String) -> Self {
         match error {
-            Error::Stopped => Self {
-                kind: Kind::Stopped,
-                text: String::new(),
-            },
+            Error::Stopped => Self::stopped(),
             _ => Self::new(text()),
         }
     }
@@ -176,6 +189,18 @@ pub fn call(name: &str, args: Value, setting: Value, stop: &Stop) -> Option<Valu
         (Some(_), notes::NAME) => {
             let facts = Facts::read(&asked.request);
             notes::Notes::new(&setting.file, stop).call(asked.step, asked.args, facts)
+        }
+        // Neither of these two holds anything before it runs.
+        (Some(_), persona::NAME | details::NAME) if asked.step == Step::Prepare => {
+            Ok(asked.args.into())
+        }
+        (Some(_), persona::NAME) => {
+            let facts = Facts::read(&asked.request);
+            persona::Persona::new(&setting.file, stop).call(&asked.args, facts, &asked.words)
+        }
+        (Some(whose), details::NAME) => {
+            let facts = Facts::read(&asked.request);
+            details::call(&setting.file, &asked.args, facts, whose, stop)
         }
         (Some(whose), RECALL) => Memories::new(&setting, whose, stop).recall(&asked.args),
         (Some(whose), _) => {

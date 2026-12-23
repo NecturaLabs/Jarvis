@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 import settings_shape
 
-from jarvis import addresses, config, config_migrate, contract, paths, voiceconfig
+from jarvis import addresses, config, config_migrate, contract, paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -75,7 +75,6 @@ def test_what_the_old_reader_knows_beside_its_models_is_the_same() -> None:
     assert tuple(DEFINITION["not_read"]) == config_migrate.NOT_READ
     retired = {section: list(keys) for section, keys in config_migrate.RETIRED.items()}
     assert DEFINITION["retired"] == retired
-    assert set(DEFINITION["bluetts_voices"]) == voiceconfig.STOCK_BLUETTS_VOICES
     assert SETTINGS["keys"]["schema_version"]["default"] == config.SCHEMA_VERSION
     assert contract.LIMITS["settings"]["schema_version"] == config.SCHEMA_VERSION
     with pytest.raises(ValueError, match="control") as refused:
