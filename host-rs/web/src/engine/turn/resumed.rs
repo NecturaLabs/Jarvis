@@ -1,6 +1,8 @@
 //! Whether a request can go on from a checkpoint: `clean_engine_checkpoint` of `webchat/wire.py` in
 //! Rust, and what `webchat/run_meta.py` asks of the one it reads.
 
+use std::io;
+
 use jarvis_contracts::LIMITS;
 use serde_json::{Value, json};
 
@@ -32,5 +34,25 @@ pub fn is_whole(checkpoint: &Object, request: &str) -> bool {
         && provenance.is_object()
         && work.is_none_or(Value::is_object)
         && is_flat(&json!([provenance, work]), DEEPEST)
-        && serde_json::to_string(checkpoint).is_ok_and(|it| it.chars().count() <= LARGEST)
+        && fits(checkpoint)
+}
+
+/// Whether a request could go on from a checkpoint of this size.
+pub fn fits(checkpoint: &Object) -> bool {
+    /// The room that is left, in characters. Nothing is written beyond it.
+    struct Room(usize);
+    impl io::Write for Room {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let begun = bytes.iter().filter(|byte| **byte & 0xC0 != 0x80).count();
+            self.0 = self
+                .0
+                .checked_sub(begun)
+                .ok_or(io::ErrorKind::StorageFull)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Room(LARGEST), checkpoint).is_ok()
 }

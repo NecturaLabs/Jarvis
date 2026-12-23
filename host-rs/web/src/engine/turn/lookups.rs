@@ -109,6 +109,15 @@ impl Lookups {
         self.deep
     }
 
+    /// The calls that a thorough request got on top.
+    pub fn more_calls(&self) -> u64 {
+        if self.state().is_thorough {
+            self.more.1
+        } else {
+            0
+        }
+    }
+
     /// What a checkpoint keeps, for `of`.
     pub fn kept(&self) -> Value {
         let state = *self.state();

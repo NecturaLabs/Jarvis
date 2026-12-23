@@ -47,10 +47,14 @@ impl Programs for Scripts {
         let script = format!("HEARD='{}'{BEGINS}{}", heard.display(), self.engine);
         let (workspace, may_run) = (asked.workspace.clone(), self.may_run);
         Box::pin(async move {
+            let shared = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
             Ok(Prepared {
-                command: shell(&script),
+                command: shell(&format!(
+                    "export SHARED='{}'; {script}",
+                    shared.path().display()
+                )),
                 tmp: fs::File::open("/dev/null")?.into(),
-                shared: Private::new(&std::env::temp_dir(), "jarvis-web-")?,
+                shared,
                 shut: shut::Shut::new(&deny, &workspace)?.told(),
                 may_run,
             })
@@ -104,6 +108,8 @@ struct Place {
     server: Server,
     inbox: Inbox,
     stop: watch::Sender<bool>,
+    /// The links that the last request left.
+    links: Mutex<Option<String>>,
 }
 
 fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
@@ -177,6 +183,7 @@ impl Place {
             server,
             inbox: Inbox::default(),
             stop: watch::Sender::new(false),
+            links: Mutex::default(),
         }
     }
 
@@ -234,7 +241,14 @@ impl Place {
         let (end, ()) = timeout(PATIENCE, async { tokio::join!(works, follows) })
             .await
             .unwrap();
+        *self.links.lock().unwrap() = end.web_state;
         (end.how, seen)
+    }
+
+    /// The user adds words to the request.
+    fn adds(&self, text: &str) {
+        let (id, text) = ("w1".to_owned(), text.to_owned());
+        assert!(self.inbox.add(crate::runs::inbox::Steer { id, text }));
     }
 
     /// What the engine was told, from its first line.
@@ -245,6 +259,18 @@ impl Place {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+}
+
+/// An engine in Python, for what a shell cannot do. `say` writes a line, `take` reads one, and `OUT` is
+/// the socket through which a command gets out.
+fn python(script: &str) -> String {
+    let begins = r#"
+import json, os, socket, sys, time
+def say(kind, **more): print(json.dumps({"type": kind, "request": "r", **more}), flush=True)
+def take(): return json.loads(sys.stdin.readline())
+OUT = os.environ["SHARED"] + "/network.sock"
+"#;
+    format!("exec python3 -I -c '{begins}{script}'")
 }
 
 fn failed(why: Why) -> How {
@@ -576,7 +602,7 @@ async fn only_a_long_wait_for_the_model_is_told() {
 #[tokio::test]
 async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     let place = Place::new(
-        r#"say '"type": "steered", "ids": ["1"]'
+        r#"take; say '"type": "steered", "ids": ["1"]'
         say '"type": "model_call", "id": "m1", "body": {"stream": true, "messages": []}'
         take; exit 0"#,
     )
@@ -585,6 +611,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
         is_busy: true,
         ..Line::default()
     };
+    place.adds("In summer.");
     let (end, told) = place.ends_in(line, place.asked(), Some("model_wait")).await;
     assert_eq!(end, How::Stopped { memory: None });
     // What the engine took is kept at once.
@@ -598,7 +625,7 @@ async fn a_request_can_be_stopped_while_it_waits_for_the_model() {
     else {
         panic!("{kinds:?}");
     };
-    assert_eq!((*taken, *ahead), (0, Some(2)));
+    assert_eq!((*taken, *ahead), (1, Some(2)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -941,7 +968,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
     let engine = [
         calls("q1", "web_search", 0),
         calls("q2", "web_search", 0),
-        r#"say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
+        r#"take; say '"type": "steered", "ids": ["1"]'; while :; do take; done"#.to_owned(),
     ];
     let slow = SEARCHES.replace(
         "\"text\": \"High at noon.\", \"origin\": \"web\"}}\\n' \"$id\"",
@@ -954,6 +981,7 @@ async fn what_waits_for_others_never_begins_after_a_stop() {
         is_owner: true,
         ..place.asked()
     };
+    place.adds("In summer.");
     let (end, _) = place.ends(asked, Some("steered")).await;
     assert!(matches!(end, How::Stopped { .. }), "{end:?}");
     assert_eq!(place.given(), ["q1"]);
@@ -1025,4 +1053,51 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
             json!(["In metres.", "And low water?"]),
         ]
     );
+}
+
+#[tokio::test]
+async fn an_engine_that_asks_for_tools_without_end_is_ended_and_leaves_no_names() {
+    let engine = python(
+        r#"
+for n in range(int(COUNT)):
+    say("tool_call", id=f"q{n}", call=f"c{n}", name="made_up_" + str(n), args={}, following=0)
+    take()
+say("finish", outcome="completed", reply="At noon.")
+"#,
+    );
+    for (count, is_ended) in [("90", false), ("110", true)] {
+        let mut place = Place::new(&engine.replace("COUNT", count)).await;
+        place.server.limits.chat = json!({"max_tool_calls": 1}).as_object().cloned().unwrap();
+        let (end, told) = place.ends(place.asked(), None).await;
+        assert_eq!(end == failed(Why::Workspace), is_ended, "{end:?}");
+        let Some(TurnEvent::Checkpoint(last, _)) = told.last() else {
+            panic!("{told:?}");
+        };
+        assert_eq!(last["work"]["asked"], json!({}));
+    }
+}
+
+#[tokio::test]
+async fn an_engine_that_took_no_words_has_nothing_kept_for_that() {
+    let place = Place::new(&format!(
+        r#"say '"type": "steered", "ids": []'; say '"type": "steered", "ids": ["1", "2"]'; {DONE}"#
+    ))
+    .await;
+    let (_, told) = place.ends(place.asked(), None).await;
+    assert_eq!(kinds(&told), ["checkpoint"]);
+}
+
+#[tokio::test]
+async fn a_reply_without_end_is_cut() {
+    let engine = python(
+        r#"
+say("finish", outcome="completed", reply="a" * 3000000)
+"#,
+    );
+    let place = Place::new(&engine).await;
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert!(reply.text.len() < 1_001_000 && reply.text.ends_with(super::super::transcript::CUT));
 }

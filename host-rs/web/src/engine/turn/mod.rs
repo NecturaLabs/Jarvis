@@ -635,6 +635,7 @@ impl<'a> Run<'a> {
             outside,
             beside,
             videos: Watched::new(server.videos.clone(), asked.workspace.clone()),
+            calls: start::Budgets::of(&server.limits).whole("max_tool_calls"),
             stop: self.stop.clone(),
         };
         let reads = Reads::new(asked, &self.steers(), started, with);
