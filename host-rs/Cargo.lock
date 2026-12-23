@@ -1014,6 +1014,7 @@ dependencies = [
  "jarvis-secrets",
  "jarvis-services",
  "jarvis-settings",
+ "jarvis-speech",
  "jarvis-system",
  "jarvis-toolbox",
  "jarvis-tools-desktop",

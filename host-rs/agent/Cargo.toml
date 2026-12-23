@@ -29,6 +29,7 @@ jarvis-records = { path = "../records" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }
 jarvis-services = { path = "../services" }
 jarvis-settings = { path = "../settings" }
+jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
 jarvis-tools-desktop = { path = "../tools-desktop" }

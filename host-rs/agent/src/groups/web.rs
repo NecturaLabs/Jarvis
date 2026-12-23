@@ -29,8 +29,6 @@ const TOOLS: [&str; 9] = [
     WEATHER,
     OPENS,
 ];
-/// What each of them brought is as true later in the conversation.
-const STAYS: [&str; 4] = ["web_search", "web_read", "reddit_search", "reddit_read"];
 /// The two steps of the weather have a limit each.
 const WEATHER_WITHIN: Duration = Duration::from_secs(60);
 
@@ -223,7 +221,7 @@ impl Group for Web {
                 || say("does", "unnamed", &[]),
                 |site| say("does", "web_read", &[("site", &site)]),
             ),
-            name @ ("web_search" | "reddit_search" | "image_search") => {
+            name if name.ends_with("_search") => {
                 say("does", name, &[("query", &brief(text(args, "query")))])
             }
             _ => asked.tool.summary(args).unwrap_or_default(),
@@ -239,7 +237,8 @@ impl Group for Web {
     }
 
     fn stays(&self, tool: &str, _args: &Args) -> bool {
-        STAYS.contains(&tool)
+        // What a search or a page said is as true later in the conversation.
+        tool.starts_with("web_") || tool.starts_with("reddit_")
     }
 
     fn heard(&self, words: &str) {

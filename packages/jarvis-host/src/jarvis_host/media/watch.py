@@ -125,7 +125,7 @@ BUSY = say("watch", "busy")
 WATCHING = threading.Lock()  # one video at a time in this process, whichever channel asks
 LOCK_FILE = ".watching"  # and in the work folder, across Jarvis and the web chat's server
 RELAY: Callable[[dict[str, Any]], Result] | None = None  # set by the web chat worker only
-NOT_WATCHED = "only a web address (http or https) or a video file on this PC can be watched."
+NOT_WATCHED = say("watch", "not_one_to_watch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,7 +534,7 @@ class Watcher:
             raise OperationRefusedError(NOT_WATCHED)
         # A download and minutes of the PC's time: only for the owner, never PC audio alone.
         refuse_unless_owner(
-            current_request(), "watch a video", allow_delegated=True, allow_scheduled=True
+            current_request(), say("watch", "action"), allow_delegated=True, allow_scheduled=True
         )
         url = self._admit(source) if link else ""
         if not is_one_word(url):  # it may be written as it was met before
@@ -759,8 +759,10 @@ class Watcher:
             Operation.of(
                 "watch_video",
                 self.watch,
-                spoken_summary=lambda args: (
-                    "watch " + (urlsplit(str(args.get("source", ""))).hostname or "that video")
+                spoken_summary=lambda args: say(
+                    "watch",
+                    "does",
+                    site=urlsplit(str(args.get("source", ""))).hostname or say("watch", "that"),
                 ),
             )
         ]

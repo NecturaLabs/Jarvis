@@ -4,7 +4,10 @@ mod home;
 
 use std::{
     fs, io,
-    sync::{Arc, Mutex, atomic::Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -40,6 +43,31 @@ impl Runner for Stand {
         let command = job.command.last().unwrap().to_str().unwrap();
         self.ran.lock().unwrap().push(command.into());
         Box::pin(async { (self.ends)() })
+    }
+}
+
+/// Finds in every file a video of ten seconds without sound, and takes the same frame from each.
+struct Film(AtomicUsize);
+
+impl Runner for Film {
+    fn run(&self, job: Job, _: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        let command: Vec<_> = job
+            .command
+            .iter()
+            .filter_map(|part| part.to_str())
+            .collect();
+        for file in command.iter().filter(|part| part.ends_with(".png")) {
+            fs::write(file, include_bytes!("dot.png")).unwrap();
+        }
+        let output = json!({"format": {"duration": "10"}, "streams": [{"codec_type": "video"}]});
+        Box::pin(async move {
+            Ok(Ran {
+                status: Some(0),
+                output: output.to_string(),
+                ended: true,
+            })
+        })
     }
 }
 
@@ -559,4 +587,67 @@ fn what_a_look_up_did_is_said_by_its_site_and_logged_without_a_key() {
     assert_eq!(withheld, ["url"]);
     let kept = web.kept(&format!("See {} today", SIGNED.concat()));
     assert_eq!(kept, "See [an address with a secret in it] today");
+}
+
+#[test]
+fn a_video_of_the_users_is_seen_as_what_a_file_says() {
+    let mut home = Tools::new("[files]\nread_roots = [\"~/Videos\"]\n");
+    let film = Arc::new(Film(AtomicUsize::new(0)));
+    home.desk = home.home.desk_with(home.wire.clone(), film.clone());
+    let folder = home.home.folder.path();
+    fs::create_dir_all(folder.join("Videos")).unwrap();
+    for name in ["Videos/tide.mkv", "Videos/once.mkv", "shut.mkv"] {
+        fs::write(folder.join(name), name).unwrap();
+    }
+    fs::hard_link(folder.join("shut.mkv"), folder.join("Videos/twice.mkv")).unwrap();
+    let watch = |source: &str, request| {
+        let args = json!({"source": source, "frames": 2, "start": 4});
+        home.call("watch_video", args, request)
+    };
+    let seen = watch(" ~/Videos/tide.mkv", Request::default()).unwrap();
+    assert_eq!(seen.origin, "file");
+    assert!(seen.text.starts_with("Video file tide.mkv: 0:10 long"));
+    assert!(seen.text.contains("Watched 0:04 to 0:10"), "{}", seen.text);
+    let names: Vec<_> = seen.looks.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["frame at 0m05s", "frame at 0m08s"]);
+    assert!(seen.looks[0].1.starts_with("data:image/png;base64,"));
+    // The request gets the time back, also when nothing came of it.
+    assert!(seen.waited > Duration::ZERO);
+    let ran = film.0.load(Ordering::Relaxed);
+    let twice = watch("~/Videos/twice.mkv", Request::default()).unwrap_err();
+    assert_eq!(twice.how, How::Failed);
+    let done = reported(&twice, "watch that video").done;
+    assert!(done.waited > Duration::ZERO && done.waited == twice.waited);
+
+    let of = |change: fn(&mut Request)| {
+        let mut request = Request::default();
+        change(&mut request);
+        request
+    };
+    for request in [
+        of(|it| it.foreign = true),
+        of(|it| it.noted = "timed_out".into()),
+    ] {
+        let refused = watch("~/Videos/tide.mkv", request).unwrap_err();
+        assert_eq!(refused.how, How::Refused);
+        assert!(refused.why.contains("can watch a video"), "{}", refused.why);
+    }
+    for (source, origin) in [
+        ("~/shut.mkv", "file"),
+        ("file:///etc/passwd", "tool_status"),
+        ("https://a.example/x y", "tool_status"),
+        (&SIGNED.concat(), "tool_status"),
+    ] {
+        let refused = watch(source, Request::default()).unwrap_err();
+        assert_eq!((refused.how, &*refused.origin), (How::Refused, origin));
+    }
+    assert_eq!(film.0.load(Ordering::Relaxed), ran);
+    assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+    // Those whom the user lets act for them may watch one, and so may a job that fell due.
+    for request in [
+        of(|it| (it.foreign, it.delegated) = (true, true)),
+        of(|it| it.scheduled = true),
+    ] {
+        assert!(watch("~/Videos/once.mkv", request).is_ok());
+    }
 }

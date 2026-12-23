@@ -3,6 +3,7 @@
 mod desktop;
 mod files;
 mod links;
+mod media;
 mod own;
 mod shell;
 mod shown;
@@ -26,7 +27,8 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(files::Files::new(values, place)),
         Box::new(shell::Commands::new(values, place, session)),
         Box::new(spotify::Music::new(values, place, session)),
-        Box::new(web::Web(links)),
+        Box::new(web::Web(links.clone())),
+        Box::new(media::Videos::new(values, place, links)),
     ]
 }
 
