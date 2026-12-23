@@ -155,9 +155,9 @@ The output omits prompts, answers and tool arguments.
 
 ### `install.sh` and `tools/get_models.py`
 
-**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. The downloader resumes partial model files and verifies their upstream release pins before publishing them.
+**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. `install.sh --programs` only repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
 
-**Must not.** Run a system package manager or replace a user's existing model.
+**Must not.** Run a system package manager, replace a user's existing model, or start or put in place a program that was not checked.
 
 ### `update.py`
 
@@ -167,7 +167,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `programbuilds.py`
 
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
+**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again and swaps the two in one step ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
 
 **Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
 
