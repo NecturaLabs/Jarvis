@@ -660,6 +660,25 @@ def test_without_the_service_the_model_servers_state_is_told(
     assert model_server.asked == [("/v1/models", "Bearer a-key")] * 6
 
 
+def test_the_doctor_asks_the_model_server_for_its_state_and_for_nothing_else(
+    environment: Path, model_server: _ModelServer
+) -> None:
+    """A health check never makes a token, and a model that is not loaded stays so."""
+
+    def told() -> str:
+        said = ask_program(environment, "doctor", "--quick").stdout
+        [line] = [line for line in said.splitlines()[:-1] if "Strata server (" in line]
+        return line.partition("  -> ")[0]
+
+    assert told() == "ok   Strata server (loaded)"
+    model_server.answers["/v1/models"] = {"data": []}
+    assert told() == "ok   Strata server (unloaded)"
+    model_server.answers["/v1/models"] = None
+    assert told() == "FAIL Strata server (unreachable)"
+    assert {path for path, _ in model_server.asked} == {"/v1/models"}
+    assert "a-key" not in ask_program(environment, "doctor", "--quick").stdout
+
+
 def test_a_model_file_that_is_gone_is_told(
     environment: Path, model_server: _ModelServer, state: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 WAKE_DIR: Final[str] = contract.jarvisctl()["shown"]["wake_folder"]
 VAD_MODEL = "vad/silero_vad.onnx"
-AZURE_PYTHON = "azure-wake/venv/bin/python"
+AZURE_PYTHON: Final[str] = contract.doctor()["azure_python"]
 
 
 def azure_files(cfg: config.Config) -> tuple[Path, Path]:
