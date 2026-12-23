@@ -44,6 +44,7 @@ from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
+from jarvis_host import osskills
 from jarvis_host.webchat import toolhost
 from jarvis_host.webchat.engine_turn import HERE
 
@@ -167,6 +168,12 @@ def _web_body(folder: Path, *, vision: bool = False) -> dict[str, Any]:
         assert session.agent.handle("Hello", Hooks()) == "Ready."
     (body,) = sent
     return body
+
+
+def test_the_fixed_guides_of_omarchy_lie_where_both_languages_look() -> None:
+    with router_bench.offering_everything():
+        assert osskills.installed(osskills.ROOT, osskills.OWNER) == router_bench.GUIDES
+        assert osskills.catalog() == router_bench.GUIDES
 
 
 def test_a_case_names_only_tools_that_exist() -> None:

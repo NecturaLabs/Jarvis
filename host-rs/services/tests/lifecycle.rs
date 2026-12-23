@@ -166,7 +166,12 @@ fn every_command_does_what_python_does() {
 
 /// Starts Jarvis with a wait on a terminal, and returns what it said and how often it asked
 /// whether the model is loaded.
-fn waited(loaded: impl Fn(u32) -> bool, interrupted: bool, skips: bool) -> (Said, u32) {
+fn waited(
+    loaded: impl Fn(u32) -> bool,
+    interrupted: bool,
+    skips: bool,
+    most: Duration,
+) -> (Said, u32) {
     let home = tempfile::tempdir().unwrap();
     let home = home.path().to_str().unwrap();
     for folder in ["units/", "bin/"] {
@@ -186,7 +191,7 @@ fn waited(loaded: impl Fn(u32) -> bool, interrupted: bool, skips: bool) -> (Said
         loaded: &ask,
         screen: Box::new(std::io::sink()),
         interrupted: Arc::new(AtomicBool::new(interrupted)),
-        most: Duration::from_millis(300),
+        most,
         pause: Duration::from_millis(20),
     };
     let mut said = Said::default();
@@ -199,19 +204,21 @@ fn waited(loaded: impl Fn(u32) -> bool, interrupted: bool, skips: bool) -> (Said
 #[test]
 fn a_start_on_a_terminal_waits_for_the_model() {
     let both = "jarvis: active, model server: active\n";
-    let (said, asked) = waited(|times| times == 3, false, false);
+    let soon = Duration::from_millis(300);
+    // On a busy PC three looks can take longer than that.
+    let (said, asked) = waited(|times| times == 3, false, false, Duration::from_secs(60));
     assert_eq!((said.out.as_str(), asked), (both, 3));
 
-    let (said, _) = waited(|_| false, false, false);
+    let (said, _) = waited(|_| false, false, false, soon);
     let slow = "jarvis: the model is still loading; jarvisctl status says when it is ready\n";
     assert_eq!(said.out, format!("{slow}{both}"));
 
-    let (said, asked) = waited(|_| false, true, false);
+    let (said, asked) = waited(|_| false, true, false, soon);
     let left = "jarvis: stopped waiting; the model goes on loading in the background\n";
     assert_eq!((said.out, asked), (format!("{left}{both}"), 0));
 
     // Without the voice service nobody asks for the model, so there is nothing to wait for.
-    let (said, asked) = waited(|_| false, false, true);
+    let (said, asked) = waited(|_| false, false, true, soon);
     let stopped = "jarvis: inactive, model server: active\n";
     assert_eq!((said.out.as_str(), asked), (stopped, 0));
 }

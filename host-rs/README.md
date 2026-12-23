@@ -103,6 +103,10 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
 | `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
+| `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
+| `tools-guides/src/shipped.rs`, `own.rs`, `plugins.rs`, `market.rs`, `omarchy.rs` | The four kinds: Jarvis's own, the user's, the enabled plugins' with the marketplaces that list them, and Omarchy's |
+| `tools-guides/src/opened.rs`, `front.rs`, `json.rs` | Folders and files opened without following a link, a guide's head, and JSON as Python takes it |
+| `tools-guides/src/prompt.rs`, `read.rs`, `parts.rs` | The list in the prompt, a guide as the model reads it, and long texts in parts |
 | `tools-processes/src/lib.rs` | `call`, one call about running programs and its answer |
 | `tools-processes/src/table.rs`, `names.rs`, `windows.rs` | The processes as Linux lists them, what each is called, and its window |
 | `tools-processes/src/protected.rs` | Which processes are never stopped, and why |
@@ -150,7 +154,7 @@ raise `PROTOCOL` in both when a message changes. A line that the program cannot 
 and ends nothing; Python sends no number that JSON does not have, nothing nested deeper than `DEEPEST` and no line longer
 than `LONGEST_LINE`. Words, limits and tables come from `contracts/`:
 `web.json`, `spotify.json`, `media.json`, `files.json`, `serious.json`, `shell.json`, `coding.json`,
-`desktop.json`, `processes.json` and `schedule.json`. The `tools-` libraries and
+`desktop.json`, `processes.json`, `schedule.json` and `skills.json`. The `tools-` libraries and
 `system` know nothing of the socket, so the engine can use them.
 
 Two groups of tests start real scopes and sandboxes, so they need a user service manager and do not run in CI:
