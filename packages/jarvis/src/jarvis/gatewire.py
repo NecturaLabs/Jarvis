@@ -3,6 +3,7 @@
 Every field is always there: the gate refuses a call with one missing.
 """
 
+from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 from jarvis import contract, paths
@@ -36,7 +37,10 @@ def asked(  # ruff: ignore[too-many-parameters] - the call, what it is and whose
     asked_for: str = "",
     owner_only: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return all that decides about a call of `op`, for a request there is."""
+    """Return all that decides about a call of `op`, for a request there is.
+
+    It stays as it is now, whatever the call and its request become.
+    """
     request = who.request
     path = args.get("path")
     return {
@@ -54,8 +58,8 @@ def asked(  # ruff: ignore[too-many-parameters] - the call, what it is and whose
             "typed_words": typed_how(op.name, args) == {"typed": "words"},
             "owner_only": owner_only,
         },
-        "args": dict(args),
-        "bound": None if bound is None else dict(bound),
+        "args": deepcopy(dict(args)),
+        "bound": None if bound is None else deepcopy(dict(bound)),
         "asked": asked_for,
         "place": _place(path, request) if isinstance(path, str) and request else None,
         "request": None if request is None else _request(request, private=who.private),
@@ -95,7 +99,7 @@ def _request(request: Request, *, private: bool) -> dict[str, Any]:
         "lost": sorted(request.lost_sources),
         "keeps": request.keeps,
         "printed": sorted(request.printed),
-        "before": request.before,
+        "before": deepcopy(request.before),
         "inspected": sorted(request.inspections),
     }
 

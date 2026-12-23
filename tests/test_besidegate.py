@@ -227,6 +227,30 @@ def test_a_call_that_cannot_be_told_is_decided_all_the_same(
     assert [line["event"] for line in logged()] == ["gate.compare.failed"]
 
 
+def test_a_call_that_nobody_takes_to_compare_is_decided_all_the_same(
+    monkeypatch: pytest.MonkeyPatch, logged: Callable[[], list[Json]]
+) -> None:
+    program = _Program(RUNS)
+    beside = BesideGate(program)
+    gate, start = _gate(beside), threading.Thread.start
+
+    def full(_thread: threading.Thread) -> None:
+        raise RuntimeError(f"can't start new thread for {SECRET}")
+
+    monkeypatch.setattr(threading.Thread, "start", full)
+    found, _ = _decide(gate, _opened(), {"path": "x"}, {"words": "Open x"})
+    refused, _ = _decide(gate, _opened(), {"path": SECRET}, FROM_A_PAGE)
+    assert isinstance(found, ApprovedCall)
+    assert isinstance(refused, Result)
+    assert not refused.ok
+    failed = {"event": "gate.compare.failed", "tool": "open_file", "error": "RuntimeError"}
+    assert logged() == [failed] * 2
+    monkeypatch.setattr(threading.Thread, "start", start)
+    _decide(gate, _opened(), {"path": "x"}, {"words": "Open x"})
+    beside.settle()
+    assert len(program.asked) == 1
+
+
 def test_each_refusal_of_the_gate_is_told_by_its_name() -> None:
     texts = {case["answer"]["text"] for case in CALLS["calls"] if "text" in case["answer"]}
     names = {gatewire.reason_of(text) for text in texts}

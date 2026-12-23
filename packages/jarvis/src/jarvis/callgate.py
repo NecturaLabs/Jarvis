@@ -5,7 +5,6 @@ refusals for a request heard in PC audio, scheduled or steered by outside text, 
 actions, each in the audit log.
 """
 
-import copy
 import hashlib
 import logging
 from contextlib import AbstractContextManager, nullcontext
@@ -199,14 +198,18 @@ class CallGate:
         if self.beside is None or who.request is None:
             return None
         try:
-            return copy.deepcopy(gatewire.asked(self, op, args, who, serious=serious))
+            return gatewire.asked(self, op, args, who, serious=serious)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
             event(log, "gate.compare.failed", "No call to compare", tool=op.name, error=exc)
             return None
 
     def _told[R: Result | None](self, asked: dict[str, Any] | None, refused: R) -> R:
         if asked is not None and self.beside is not None:
-            self.beside(asked, refused)
+            try:
+                self.beside(asked, refused)
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - comparing never stops a call
+                tool = asked["tool"]["name"]
+                event(log, "gate.compare.failed", "No call to compare", tool=tool, error=exc)
         return refused
 
     def _decided(
