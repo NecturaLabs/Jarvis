@@ -15,6 +15,7 @@ mod links;
 mod lookups;
 mod made;
 mod reads;
+mod resumed;
 mod start;
 mod steps;
 mod videos;
@@ -367,7 +368,7 @@ pub async fn turn(
     stop: watch::Receiver<bool>,
 ) -> TurnEnd {
     let resumes = asked.resume.as_ref();
-    let is_ours = resumes.is_some_and(|it| it.get("version") == Some(&CHECKPOINT.into()));
+    let is_whole = resumes.is_some_and(|it| resumed::is_whole(it, &asked.request));
     let is_cut = resumes.is_some() || asked.goes_on;
     let is_usable = server.programs.is_usable();
     let told = |text: &str| {
@@ -376,7 +377,7 @@ pub async fn turn(
             ..Replied::default()
         })))
     };
-    if is_cut && !(is_ours && is_usable) {
+    if is_cut && !(is_whole && is_usable) {
         return told(INTERRUPTED); // Nobody knows what was done, and it is not to be done twice.
     }
     if !is_usable {
@@ -475,9 +476,7 @@ impl<'a> Run<'a> {
     /// The words added before a restart, which the engine had taken.
     fn steers(&self) -> Vec<String> {
         let kept = self.asked.resume.as_ref().and_then(|it| it.get("steers"));
-        let kept = kept.and_then(Value::as_array).into_iter().flatten();
-        kept.filter_map(|it| Some(it.as_str()?.to_owned()))
-            .collect()
+        kept.map(texts).unwrap_or_default()
     }
 
     /// The second at which the request began, also before a restart.
@@ -720,7 +719,7 @@ impl<'a> Run<'a> {
                 .chain(waiting.map(String::as_str))
                 .collect(),
             beside: if resumed.is_some() {
-                Vec::new() // The checkpoint holds what stood beside the words.
+                talk.reads.stood_beside()
             } else {
                 talk.reads.stands_beside(asked).await
             },
@@ -738,6 +737,13 @@ impl<'a> Run<'a> {
         talk.reads.offered();
         talk.until_reply().await
     }
+}
+
+/// The texts of a list, if it is one.
+fn texts(list: &Value) -> Vec<String> {
+    let list = list.as_array().into_iter().flatten();
+    list.filter_map(|it| Some(it.as_str()?.to_owned()))
+        .collect()
 }
 
 fn ended(has_ended: bool, took: Duration) {

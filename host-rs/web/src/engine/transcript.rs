@@ -400,7 +400,8 @@ fn input(given: Value) -> Value {
     })
 }
 
-fn is_flat(value: &Value, depth: usize) -> bool {
+/// Whether nothing in it is deeper than this.
+pub fn is_flat(value: &Value, depth: usize) -> bool {
     let inner: Vec<&Value> = match value {
         Value::Array(inner) => inner.iter().collect(),
         Value::Object(inner) => inner.values().collect(),
