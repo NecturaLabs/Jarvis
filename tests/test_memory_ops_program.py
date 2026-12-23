@@ -20,7 +20,7 @@ from jarvis.operations import (
     request_scope,
 )
 from jarvis_host import rustmemory
-from jarvis_host.memoryprogram import ProgramStore
+from jarvis_host.memoryprogram import ProgramStore, answer_by
 from jarvis_host.rustmemory import RustMemoryOps
 
 if TYPE_CHECKING:
@@ -68,11 +68,17 @@ class Stub:
     def __init__(self, answer: dict[str, Any] | type[Exception] | None, takes: float = 0) -> None:
         self._answer, self._takes = answer, takes
         self.only_reads: dict[str, bool] = {}
+        self.stopped: Callable[[], bool] | None = None
 
     def call(
-        self, name: str, *_args: object, only_reads: bool = False, **_more: object
+        self,
+        name: str,
+        *_args: object,
+        only_reads: bool = False,
+        stopped: Callable[[], bool] | None = None,
+        **_more: object,
     ) -> dict[str, Any] | None:
-        self.only_reads[name] = only_reads
+        self.only_reads[name], self.stopped = only_reads, stopped
         time.sleep(self._takes)
         if isinstance(self._answer, type):
             raise self._answer
@@ -131,6 +137,37 @@ def test_only_a_recall_is_left_without_an_answer(path: Path) -> None:
         "memory_save": False,
         "memory_forget": False,
     }
+
+
+def test_the_program_is_told_that_a_recall_was_given_up(path: Path) -> None:
+    program = Stub({}, takes=LIMIT * 2)
+
+    assert not _ops(path, program).recall(ASKED).text
+
+    assert program.stopped is not None
+    assert program.stopped()
+
+
+@real
+def test_the_program_waits_for_a_busy_file_no_longer_than_the_request(
+    path: Path, program: ToolProgram
+) -> None:
+    asked = {"words": ASKED, "outside": True, "until": answer_by(time.monotonic() + 0.1)}
+
+    with _busy(path):
+        start = time.monotonic()
+        said = program.call(
+            "memory_recall",
+            {"args": asked, "whose": "owner"},
+            session="memory",
+            within=10,
+            setting={"file": str(path), "language": ""},
+        )
+        took = time.monotonic() - start
+
+    assert said
+    assert "failed" in said
+    assert took < 1
 
 
 # --- how long a request is held, and what is noted --------------------------------------------
