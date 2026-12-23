@@ -95,7 +95,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
   and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
-  restart. A stop that arrives before its message now holds over a restart, too. Queued messages and words you add to a
+  restart, with the pictures' names and what the memory held on it. A stop that arrives before its message now holds
+  over a restart, too. Queued messages and words you add to a
   request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
   hangs, a request that needs it ends after half a minute and your next message can go out. The
   Python server still makes the replies. It answers the rest, and everything without the program or with
