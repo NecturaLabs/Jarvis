@@ -352,6 +352,9 @@ pub fn delete(
 /// How many folders in each other are open at once while they are deleted. Each takes a descriptor and
 /// some of the stack, and a worker can make any number of them.
 const OPEN_AT_ONCE: usize = 128;
+/// How often a folder is gone through for what was moved right into it. Somebody may make new folders in
+/// it all the while, and this has to end.
+const MOST_ROUNDS: usize = 1000;
 
 /// None for what another deleted or moved away meanwhile.
 fn there<T>(found: io::Result<T>) -> Done<Option<T>> {
@@ -415,7 +418,7 @@ impl Removal {
         if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino) {
             return Err(Wrong::Io);
         }
-        loop {
+        for _ in 0..MOST_ROUNDS {
             let raised = self.raised;
             let names: Vec<Vec<u8>> = folder.names()?.collect::<Result<_, Errno>>()?;
             for name in names {
@@ -438,6 +441,8 @@ impl Removal {
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, path::PathBuf};
+
     use super::*;
 
     #[test]
@@ -578,6 +583,30 @@ mod tests {
             delete(&root, "deep", true, None).unwrap();
             assert_eq!(std::fs::read_dir(&path).unwrap().count(), 0, "{depth}");
         }
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn deleting_a_folder_ends_though_somebody_makes_new_ones_in_it() {
+        thread_local! {
+            static TOP: RefCell<(PathBuf, usize)> = RefCell::default();
+        }
+        let (path, root) = place();
+        std::fs::create_dir_all(path.join("a/b")).unwrap();
+        TOP.set((path.join("a"), 0));
+        let hold = |_: &Inside, wait| {
+            TOP.with_borrow_mut(|(top, made)| {
+                let new = top.join("new");
+                if !new.exists() && *made < 3 * MOST_ROUNDS {
+                    *made += 1;
+                    std::fs::create_dir_all(new.join("d/".repeat(OPEN_AT_ONCE + 1))).unwrap();
+                }
+            });
+            Ok(wait)
+        };
+        let done = remove_all(&root, b"a", WAIT, hold);
+        assert_eq!(done.err(), Some(Wrong::Io));
+        assert!(TOP.with_borrow(|(_, made)| *made <= MOST_ROUNDS + 1));
         std::fs::remove_dir_all(path).unwrap();
     }
 }
