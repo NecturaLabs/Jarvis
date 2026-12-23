@@ -22,7 +22,6 @@ mod pages;
 mod plain;
 mod query;
 mod quic;
-mod reader;
 mod release;
 mod runs;
 mod shown;

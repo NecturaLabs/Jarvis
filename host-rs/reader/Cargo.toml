@@ -1,0 +1,23 @@
+[package]
+name = "jarvis-reader"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "The client of the process that makes text of a page and drives a browser"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "=1.0.105"
+bytes = "=1.12.2"
+jarvis-program = { path = "../program" }
+rustix = { version = "=1.1.6", features = ["net"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "=1.54.2", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.2", features = ["test-util"] }

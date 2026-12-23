@@ -1059,7 +1059,7 @@ mod tests {
             (Asks::AfterTheWakeWord, Ok(())),
         ] {
             let (mut listened, mut page, _) = client();
-            let (talk, python) = Talk::pair();
+            let (talk, python) = Talk::pair().unwrap();
             let python = tokio::spawn(hears_nothing(python));
             page.write_all(&frame(2, &[1; 500])).await.unwrap();
             let began = Instant::now();
@@ -1075,7 +1075,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_dictation_ends_at_its_longest_sound_and_its_longest_time() {
         let (mut listened, mut page, _) = client();
-        let (talk, python) = Talk::pair();
+        let (talk, python) = Talk::pair().unwrap();
         let python = tokio::spawn(hears_nothing(python));
         let sends =
             tokio::spawn(
@@ -1089,7 +1089,7 @@ mod tests {
         sends.await.unwrap();
 
         let (mut listened, mut page, _) = client();
-        let (talk, python) = Talk::pair();
+        let (talk, python) = Talk::pair().unwrap();
         tokio::spawn(hears_nothing(python));
         let sends = tokio::spawn(async move {
             while page.write_all(&frame(1, b"{}")).await.is_ok() {
@@ -1108,7 +1108,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn who_waits_for_its_name_hears_that_the_server_is_there() {
         let (mut listened, mut computer, _) = client();
-        let (mut ear, _python) = Talk::pair();
+        let (mut ear, _python) = Talk::pair().unwrap();
         computer.write_all(&frame(2, &[1; 500])).await.unwrap(); // no burst, but a sign of life
         let began = Instant::now();
         let ended = listened.waited(&mut ear).await;
@@ -1124,7 +1124,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn who_is_signed_out_is_told_so_at_the_next_look() {
         let (mut listened, mut computer, is_signed_in) = client();
-        let (mut ear, _python) = Talk::pair();
+        let (mut ear, _python) = Talk::pair().unwrap();
         is_signed_in.store(false, Ordering::Relaxed);
         let ping = frame(1, br#"{"type": "ping"}"#);
         let sends = tokio::spawn(async move {
@@ -1155,7 +1155,7 @@ mod tests {
             (stop, false, LATE),
         ] {
             let (mut listened, mut computer, _) = client();
-            let (mut talk, _python) = Talk::pair();
+            let (mut talk, _python) = Talk::pair().unwrap();
             computer.write_all(&says).await.unwrap();
             let began = Instant::now();
             let ended = if wakes {
@@ -1170,7 +1170,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_voice_that_does_not_answer_is_given_up_and_who_is_signed_out_hears_first() {
-        let (mut talk, mut python) = Talk::pair();
+        let (mut talk, mut python) = Talk::pair().unwrap();
         let began = Instant::now();
         let done = watched(talk.answer(), SPEAKING, || async { Ok::<_, ()>(()) }).await;
         assert!(matches!(done, Ok(None)));
@@ -1195,14 +1195,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_client_that_leaves_or_is_signed_out_waits_for_no_model() {
         let (mut listened, mut computer, _) = client();
-        let (mut talk, _python) = Talk::pair();
+        let (mut talk, _python) = Talk::pair().unwrap();
         computer.write_all(&frame(2, &[1; 500])).await.unwrap(); // it is read, and then its end
         drop(computer);
         let ended = listened.asked(&mut talk, json!({}), b"", ANSWER).await;
         assert_eq!(ended, Err(Stop::Gone));
 
         let (mut listened, _computer, is_signed_in) = client();
-        let (mut talk, _python) = Talk::pair();
+        let (mut talk, _python) = Talk::pair().unwrap();
         is_signed_in.store(false, Ordering::Relaxed);
         let began = Instant::now();
         let ended = listened.asked(&mut talk, json!({}), b"", ANSWER).await;
@@ -1225,7 +1225,7 @@ mod tests {
             ([stop.clone(), stop, nothing].concat(), Asks::Page),
         ] {
             let (mut listened, mut page, _) = client();
-            let (talk, mut python) = Talk::pair();
+            let (talk, mut python) = Talk::pair().unwrap();
             page.write_all(&says).await.unwrap();
             page.shutdown().await.unwrap(); // what is written to one that left fails only later
             let python = tokio::spawn(async move {
@@ -1246,7 +1246,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn what_is_said_after_a_request_waits_for_its_last_words() {
         let (mut listened, mut page, _) = client();
-        let (talk, mut python) = Talk::pair();
+        let (talk, mut python) = Talk::pair().unwrap();
         for says in [
             frame(2, &[1; 500]),
             frame(2, &[2; 500]),
@@ -1286,7 +1286,7 @@ mod tests {
             (json!({"frame": 0, "phrase": "private"}), true),
         ] {
             let (mut listened, mut computer, is_signed_in) = client();
-            let (mut talk, mut python) = Talk::pair();
+            let (mut talk, mut python) = Talk::pair().unwrap();
             let says = if wakes {
                 [
                     frame(1, br#"{"type": "burst_start"}"#),
@@ -1320,7 +1320,7 @@ mod tests {
     #[tokio::test]
     async fn what_comes_while_the_models_work_is_heard_after_it_in_its_order() {
         let (mut listened, mut computer, _) = client();
-        let (mut talk, mut python) = Talk::pair();
+        let (mut talk, mut python) = Talk::pair().unwrap();
         for says in [
             frame(2, b"ab"),
             frame(2, b"cd"),
@@ -1350,7 +1350,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_reply_that_nobody_takes_ends_with_its_time() {
-        let (talk, mut python) = Talk::pair();
+        let (talk, mut python) = Talk::pair().unwrap();
         let until = Instant::now() + SENDING;
         let mut taken = passed_on(talk, 9, until, ());
         python.say(json!({}), b"abc").await.unwrap();

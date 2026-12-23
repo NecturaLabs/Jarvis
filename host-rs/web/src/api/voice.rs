@@ -500,7 +500,7 @@ mod tests {
     /// What a page gets of a reply when the speech models `say` this and then nothing for long, and
     /// how long that took.
     async fn told(say: &[Value], leaves: bool, is_here: bool) -> (Vec<Bytes>, Duration) {
-        let (mut talk, mut python) = Talk::pair();
+        let (mut talk, mut python) = Talk::pair().unwrap();
         let (pieces, mut taken) = mpsc::channel(1);
         let say = say.to_vec();
         let speaks = tokio::spawn(async move {
@@ -534,7 +534,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_reply_whose_models_hang_ends_with_an_error_and_not_as_a_broken_one() {
-        let (mut talk, _python) = Talk::pair();
+        let (mut talk, _python) = Talk::pair().unwrap();
         let (pieces, mut taken) = mpsc::channel(4);
         let began = Instant::now();
         events(&mut talk, "One thing.", &pieces, || true).await;
@@ -546,7 +546,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn who_signs_out_waits_for_no_model() {
-        let (mut talk, _python) = Talk::pair();
+        let (mut talk, _python) = Talk::pair().unwrap();
         let (pieces, mut taken) = mpsc::channel(4);
         let began = Instant::now();
         events(&mut talk, "One thing.", &pieces, || false).await;
@@ -558,7 +558,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_page_that_does_not_take_the_end_of_a_reply_is_given_up() {
         for whole in [true, false] {
-            let (mut talk, mut python) = Talk::pair();
+            let (mut talk, mut python) = Talk::pair().unwrap();
             let (pieces, _taken) = mpsc::channel(1);
             python.say(json!({"event": 8}), &[]).await.unwrap();
             python.say(json!({}), b"an event").await.unwrap();

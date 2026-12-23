@@ -28,6 +28,8 @@ use tokio::{
     time::{error::Elapsed, timeout},
 };
 
+use jarvis_reader::{self as reader, Reader};
+
 use super::recent::Recent;
 use crate::{
     api::{Answer, Api, Halt, Said},
@@ -37,7 +39,6 @@ use crate::{
         model::{Client, Question, Served},
     },
     link::{self, Talk},
-    reader::{self, Reader},
     runs,
     store::{hex, random},
     words::strip,
@@ -499,6 +500,21 @@ mod tests {
     use super::*;
     use crate::engine::filter::tests::{Says, judge};
 
+    fn reader(script: &str) -> Reader {
+        let told = json!({"command": ["/bin/sh", "-c", script], "environment": {}, "first": {}});
+        Reader::new(serde_json::from_value(told).unwrap())
+    }
+
+    fn question(args: &Map<String, Value>) -> reader::Question<'_> {
+        reader::Question::LookUp {
+            request: "1",
+            profile: "2",
+            name: "web_read",
+            args,
+            judged: true,
+        }
+    }
+
     fn read_as(name: &str, body: &str) -> Option<(Value, bool)> {
         let (args, callers) = read(&LOOK_UPS[name], body.as_bytes())?;
         Some((args.into(), callers))
@@ -598,7 +614,7 @@ mod tests {
             }
         });
         for judge in [Some(&*judge), None] {
-            let (ours, mut reader) = Talk::pair();
+            let (ours, mut reader) = Talk::pair().unwrap();
             let reads = async {
                 let addresses = ["https://gulls.example/", "https://bad.example/"];
                 let asked = json!({ "reaches": addresses });
@@ -630,7 +646,7 @@ mod tests {
             filters: PathBuf::new(),
         };
         let judge = Judge::new(Arc::new(Never), Arc::new(heard));
-        let (ours, mut reader) = Talk::pair();
+        let (ours, mut reader) = Talk::pair().unwrap();
         let reads = async {
             let asked = json!({"reaches": ["https://gulls.example/"]});
             reader.say(asked, &[]).await.unwrap();
@@ -649,9 +665,9 @@ mod tests {
         let drops = "exec python3 -Ic 'import socket\nlink = socket.socket(fileno=0)\n\
                      while link.recv(65536): pass'";
         for (script, is_replaced) in [("exec sleep 600", true), (drops, false)] {
-            let reader = reader::tests::reader(script);
+            let reader = self::reader(script);
             let args = Map::new();
-            let question = reader::tests::question(&args);
+            let question = question(&args);
             let (_talk, first) = reader.ask(&question).await.unwrap();
             if is_replaced {
                 tokio::time::pause(); // and goes on by itself while everybody waits
@@ -667,10 +683,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_reader_that_says_nothing_or_leaves_is_given_up() {
-        let (ours, reader) = Talk::pair();
+        let (ours, reader) = Talk::pair().unwrap();
         assert!(found(ours, None).await.is_err());
         drop(reader);
-        let (ours, reader) = Talk::pair();
+        let (ours, reader) = Talk::pair().unwrap();
         drop(reader);
         assert!(found(ours, None).await.is_err());
     }

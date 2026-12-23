@@ -37,6 +37,7 @@ jarvis-operations = { path = "../operations" }
 jarvis-outgoing = { path = "../../cli-rs/outgoing" }
 jarvis-pictures = { path = "../pictures" }
 jarvis-program = { path = "../program" }
+jarvis-reader = { path = "../reader" }
 jarvis-records = { path = "../records" }
 jarvis-reports = { path = "../reports" }
 jarvis-secrets = { path = "../../cli-rs/secrets" }

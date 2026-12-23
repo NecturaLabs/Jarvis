@@ -1,7 +1,7 @@
 //! `jarvis-reader`, the small Python process that makes text of a page and drives a browser (ADR 0087).
 //!
 //! It starts with the first question, as a child of this program, with one end of an unnamed pair of
-//! sockets. Each question goes to it with a socket of its own, on which both then talk (`link::Talk`).
+//! sockets. Each question goes to it with a socket of its own, on which both then talk ([`Talk`]).
 //! It ends when its end of the pair closes: after a minute that nobody used it, or with this program.
 //! One that ends by itself is started anew with the next question, unless that came too often, and one
 //! that says nothing any more is left to end.
@@ -16,18 +16,21 @@ use std::{
 };
 
 use anyhow::Context as _;
-use jarvis_program::log::{Event, Level};
+use jarvis_program::log::{Event, Level, Place};
 use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::{
+    io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader},
     net::UnixStream,
     process::{Child, Command},
     sync::Notify,
     time::{Instant, sleep_until, timeout},
 };
 
-use crate::link::{Talk, send};
+mod talk;
+
+pub use talk::{Talk, send};
 
 /// How long it stays without a question.
 const IDLE: Duration = Duration::from_secs(60);
@@ -36,6 +39,8 @@ const LAST: Duration = Duration::from_secs(30);
 /// So many times within `CRASH_WINDOW` it may end by itself. Then nobody gets it for as long.
 const CRASHES: usize = 5;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
+/// What is read of one line that it logs.
+const LONGEST_LOGGED: u64 = 64 * 1024;
 
 /// How it is started. The Python server says so while there is one.
 #[derive(Deserialize)]
@@ -47,7 +52,18 @@ pub struct Told {
     first: Value,
 }
 
-/// What it is asked. What a request's tools, previews and pictures of pages need comes here, too.
+impl Told {
+    pub fn new(command: Vec<String>, environment: HashMap<String, String>, first: Value) -> Self {
+        Self {
+            command,
+            environment,
+            first,
+        }
+    }
+}
+
+/// What it is asked. All but a look-up are answered by [`Talk::whole`], and `left` is how many seconds
+/// the request still has.
 #[derive(Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Question<'a> {
@@ -60,10 +76,40 @@ pub enum Question<'a> {
         args: &'a Map<String, Value>,
         judged: bool,
     },
+    /// The words and pictures of a page, whose bytes come over the talk.
+    Page {
+        request: &'a str,
+        url: &'a str,
+        kind: &'a str,
+        content_type: &'a str,
+    },
+    /// The same of a page, or the bytes of a `picture`, at an address that this program cannot fetch:
+    /// its site speaks no TLS that both know. Each redirect is asked about.
+    Fetch {
+        request: &'a str,
+        url: &'a str,
+        picture: bool,
+    },
+    /// A page as a browser reads it, which is gone after it.
+    Browse {
+        request: &'a str,
+        url: &'a str,
+        left: f64,
+    },
+    /// A browser that stays open until the talk ends, and is told what to do over it. With `preview` it
+    /// shows a folder of the user's and reaches nothing else.
+    Browser {
+        request: &'a str,
+        /// Seconds without use after which it closes.
+        idle: f64,
+        preview: Option<&'a Value>,
+    },
 }
 
 pub struct Reader {
     told: Told,
+    /// Who takes the lines of its log. Without anybody they go to this program's own standard error.
+    log: Option<Place>,
     state: Arc<Mutex<State>>,
 }
 
@@ -102,7 +148,7 @@ impl Lease {
         Self(Arc::clone(running))
     }
 
-    #[cfg(test)]
+    /// Whether both hold the same process.
     pub fn is_same(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -121,7 +167,16 @@ impl Reader {
     pub fn new(told: Told) -> Self {
         Self {
             told,
+            log: None,
             state: Arc::default(),
+        }
+    }
+
+    /// One whose lines `log` takes, for a program that has no Python server to read them.
+    pub fn logging(told: Told, log: Option<Place>) -> Self {
+        Self {
+            log: Some(log.unwrap_or_else(|| Arc::new(|_: &str| {}))),
+            ..Self::new(told)
         }
     }
 
@@ -181,16 +236,21 @@ impl Reader {
             .ok_or(io::ErrorKind::NotFound)?;
         // It is the first packet, so there is room for it.
         (&ours).write_all(&serde_json::to_vec(&self.told.first)?)?;
-        let started = Command::new(program)
+        let mut started = Command::new(program)
             .args(args)
             .env_clear()
             .envs(&self.told.environment)
             .current_dir("/")
             .stdin(theirs)
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit()) // the Python server reads the log lines of both there
-            .kill_on_drop(true)
+            .stderr(match self.log {
+                Some(_) => Stdio::piped(),
+                None => Stdio::inherit(), // the Python server reads the log lines of both there
+            })
             .spawn()?;
+        if let (Some(from), Some(log)) = (started.stderr.take(), self.log.clone()) {
+            tokio::spawn(passes(from, log));
+        }
         let running = Running {
             socket: UnixStream::from_std(ours)?,
             used: Mutex::new(Used {
@@ -203,7 +263,24 @@ impl Reader {
     }
 }
 
-/// Ends the process once nobody used it for a while, and notes when it ends by itself.
+/// Hands on each line that it logs.
+async fn passes(from: impl AsyncRead + Unpin, log: Place) {
+    let mut from = BufReader::new(from);
+    let mut line = Vec::new();
+    while matches!(
+        (&mut from)
+            .take(LONGEST_LOGGED)
+            .read_until(b'\n', &mut line)
+            .await,
+        Ok(1..)
+    ) {
+        log(String::from_utf8_lossy(&line).trim());
+        line.clear();
+    }
+}
+
+/// Ends the process once nobody used it for a while, and notes when it ends by itself. A program that ends
+/// closes its socket, too: the process then closes what it opened by itself.
 async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>) {
     loop {
         let until = {
@@ -241,7 +318,9 @@ async fn watch(state: Arc<Mutex<State>>, mut child: Child, running: Arc<Running>
         }
     }
     let _ = rustix::net::shutdown(&running.socket, rustix::net::Shutdown::Both);
-    let _ = timeout(LAST, child.wait()).await;
+    if timeout(LAST, child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
 }
 
 fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -249,10 +328,10 @@ fn lock<T>(kept: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
 
-    pub fn reader(script: &str) -> Reader {
+    fn reader(script: &str) -> Reader {
         Reader::new(Told {
             command: ["/bin/sh", "-c", script].map(str::to_owned).to_vec(),
             environment: HashMap::new(),
@@ -260,7 +339,7 @@ pub mod tests {
         })
     }
 
-    pub fn question(args: &Map<String, Value>) -> Question<'_> {
+    fn question(args: &Map<String, Value>) -> Question<'_> {
         Question::LookUp {
             request: "1",
             profile: "2",
@@ -366,5 +445,20 @@ pub mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(!runs());
+    }
+
+    #[tokio::test]
+    async fn its_lines_go_to_who_takes_them() {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&lines);
+        let told = reader("echo one >&2; echo two >&2; cat > /dev/null").told;
+        let log: Place = Arc::new(move |line: &str| lock(&kept).push(line.to_owned()));
+        let reader = Reader::logging(told, Some(log));
+        let args = Map::new();
+        let _talk = reader.ask(&question(&args)).await.unwrap();
+        while lock(&lines).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(*lock(&lines), ["one", "two"]);
     }
 }

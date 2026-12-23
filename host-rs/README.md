@@ -354,6 +354,12 @@ so far it writes what the model reads before a request.
 | `agent/src/model.rs` | What a request needs of the model, and why there may be no answer |
 | `agent/src/audit.rs`, `endings.rs` | What the audit log and the log keep of a request, and what the user hears of one without an answer |
 
+## `reader`: the client of `jarvis-reader`
+
+Starts the Python process that makes text of pages and drives a browser, asks it, and lets it end after a minute without
+a question ([ADR 0087](../docs/adr/0087-a-small-process-reads-pages.md)). `jarvis-web` and `agent` use it. `src/talk.rs` is
+the format of each talk, which `jarvis-web` also has with the Python server about sound.
+
 ## `logs`: the log files
 
 Writes Jarvis's log files for a program that no Python process started
