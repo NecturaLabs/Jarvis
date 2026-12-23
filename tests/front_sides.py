@@ -170,6 +170,7 @@ def _seed(side: Side) -> None:
         (site.root / "profiles" / user.profile).mkdir(parents=True)
     store.revoke_entry("google", "gone@example.com")
     site.artifact_store().prepare()  # as the program has it done when it starts
+    site.site_store().prepare()
     usage, now = site.usage_store(), time.time()
     replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
     usage.record_transfer(side.kept["tester profile"], "upload", 5000)

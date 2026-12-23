@@ -38,7 +38,7 @@ use tokio::{
 };
 
 use crate::{
-    api::gateway::model,
+    api::{gateway::model, sites},
     shown::Told,
     store::{settings::Choices, usage::Limits},
     words::Written,
@@ -85,6 +85,7 @@ pub struct Accounts {
     pub devices: PathBuf,
     pub usage: PathBuf,
     pub artifacts: PathBuf,
+    pub sites: sites::Told,
     /// Is there while the site serves its owners alone.
     pub maintenance: PathBuf,
     /// The terms of use in force, by their date.

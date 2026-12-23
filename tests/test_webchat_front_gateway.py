@@ -162,7 +162,7 @@ LOOKS: list[tuple[str, Step]] = [
     (HANDED_ON + "send to what is read", ask(USAGE, {})),
     (HANDED_ON + "read what is sent to", ask(WORKSPACE + "create")),
     (HANDED_ON + "no such address", ask("/gateway/v1/nothing")),
-    (HANDED_ON + "sites", ask("/gateway/v1/sites")),
+    ("its sites", ask("/gateway/v1/sites")),
 ]
 CHANGES: list[tuple[str, Step]] = [
     *(
