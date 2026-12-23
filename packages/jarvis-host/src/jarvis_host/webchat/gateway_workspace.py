@@ -140,14 +140,14 @@ class WorkspaceGateway:
             return workspace_api.download(self.site.chat, auth, url.query, meter=self._meter())
         if url.path in {"/gateway/v1/workspace/files", "/gateway/v1/workspace/file"}:
             answer = workspace_api.files(
-                self.site.chat, auth, url.path, url.query, meter=self._meter()
+                self.site.chat,
+                auth,
+                f"{url.path}?{url.query}",
+                meter=self._meter(),
+                beside=gateway_reports.with_report if url.path.endswith("/file") else None,
             )
             if answer.status == HTTPStatus.OK and answer.body and "revision" in answer.body:
                 answer.body["conditional_delete"] = True
-            if url.path.endswith("/file"):
-                return gateway_reports.with_report(
-                    self.site.chat, auth, answer, meter=self._meter()
-                )
             return answer
         return workspace_api.Answer.error(HTTPStatus.NOT_FOUND, "No such route.")
 

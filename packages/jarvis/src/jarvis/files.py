@@ -1,11 +1,111 @@
 """Writing a file so that readers see the old content or the new, never a part of either."""
 
+import errno
 import os
 import stat
 import tempfile
+import time
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
-from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, fchmod_if_supported
+from jarvis.posixutil import (
+    O_CLOEXEC,
+    O_DIRECTORY,
+    O_NOFOLLOW,
+    O_NONBLOCK,
+    fchmod_if_supported,
+    flock_exclusive,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+# How long a change waits for others in the folder. They take milliseconds, but a command in an
+# account's sandbox could hold the lock for good. `jarvis_system::alone` waits as long.
+FOLDER_WAIT_S: Final = 5.0
+_AGAIN_S: Final = 0.002
+
+
+class FolderBusyError(TimeoutError):
+    """Others held a folder all the time, so nothing was changed there."""
+
+
+@contextmanager
+def alone_in(folder: Path | int) -> Generator[None]:
+    """Hold a folder while a file in it is looked at once more and replaced, added to or deleted.
+
+    Each program of Jarvis takes this lock for that, those in Rust too, so of two changes the second
+    sees the first. One that ends lets go of it. A folder without locks, such as on some drives of
+    the network, is worked in as before. Never hold one folder twice: the second would wait. Who
+    needs several takes that of a folder before those of the folders in it, so that no two programs
+    wait for each other.
+
+    Raises `FolderBusyError` when others hold it all the time, and `FileNotFoundError` when it is
+    gone: one who made it anew would not wait for this change.
+    """
+    held = _open_alone(folder)
+    try:
+        yield
+    finally:
+        if held is not None:
+            os.close(held)
+
+
+def _open_alone(folder: Path | int) -> int | None:
+    """Open a folder and hold it. At a path it is the folder that is there after the wait.
+
+    Raises:
+        FileNotFoundError: it is gone.
+    """
+    where, within = (".", folder) if isinstance(folder, int) else (folder, None)
+    until = time.monotonic() + FOLDER_WAIT_S
+    while True:
+        try:
+            held = os.open(where, os.O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, dir_fd=within)
+        except FileNotFoundError:
+            raise
+        except OSError:  # whoever changes something there says why it cannot
+            return None
+        try:
+            _take(held, until)
+            if isinstance(folder, int) or os.path.samestat(folder.lstat(), os.fstat(held)):
+                return held
+        except BaseException:
+            os.close(held)
+            raise
+        os.close(held)
+
+
+def hold(folder: int, wait_s: float) -> float:
+    """Hold an open folder as `alone_in` does, until the last copy of this descriptor is closed.
+
+    It returns what is left of the wait, for whoever holds several.
+
+    Raises `FolderBusyError` when others hold it all the time.
+    """
+    start = time.monotonic()
+    _take(folder, start + wait_s)
+    return max(wait_s - (time.monotonic() - start), 0.0)
+
+
+def _take(held: int, until: float) -> None:
+    """Wait for the lock.
+
+    Raises:
+        FolderBusyError: others held it all the time.
+    """
+    while True:
+        try:
+            flock_exclusive(held, nonblocking=True)
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise FolderBusyError(errno.ETIMEDOUT, os.strerror(errno.ETIMEDOUT)) from None
+            time.sleep(_AGAIN_S)
+        except OSError:
+            return
+        else:
+            return
 
 
 def _fill(fd: int, data: bytes, mode: int) -> None:

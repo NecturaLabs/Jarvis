@@ -1,8 +1,13 @@
 //! Changes to the files of a workspace. The caller holds the workspace, so that no request of the
 //! account and no other change runs meanwhile.
 
-use std::{fs::File, io::Write as _};
+use std::{
+    fs::File,
+    io::{self, Write as _},
+    time::Duration,
+};
 
+use jarvis_system::alone::WAIT;
 use rustix::{
     fs::{AtFlags, FileType, Mode, OFlags, Stat, fchmod},
     io::Errno,
@@ -121,8 +126,15 @@ impl Drop for Staged<'_> {
     }
 }
 
-/// Puts `data` in place of a file that is still as `expected`, or as it is now.
-fn replace(folder: &Inside, name: &str, data: &[u8], expected: Option<&str>) -> Done<()> {
+/// Puts `data` in place of a file that is still as `expected`, or as it is now. What `saved` tells of
+/// the file is read before another change can come.
+fn replace(
+    folder: &Inside,
+    name: &str,
+    data: &[u8],
+    expected: Option<&str>,
+    saved: impl FnOnce() -> Done<Map<String, Value>>,
+) -> Done<Map<String, Value>> {
     let before = only_file(folder, name, expected)?;
     let expected = revision(&before);
     let mode = Mode::from_raw_mode(before.st_mode);
@@ -130,9 +142,10 @@ fn replace(folder: &Inside, name: &str, data: &[u8], expected: Option<&str>) -> 
         return Err(Wrong::Io);
     }
     let staged = Staged::new(folder, mode, data)?;
+    let _alone = folder.alone()?;
     only_file(folder, name, Some(&expected))?;
     folder.rename(&staged.name, name)?;
-    Ok(())
+    saved()
 }
 
 /// Opens the folder at `parts`, and makes what is missing of it.
@@ -154,12 +167,13 @@ pub fn create(root: &Inside, path: &str, data: &[u8], overwrite: bool) -> Done<M
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ => {
                 let before = only_file(&folder, name, None)?;
-                replace(&folder, name, data, Some(&revision(&before)))?;
-                return written(&folder, &parts);
+                let saved = || written(&folder, &parts);
+                return replace(&folder, name, data, Some(&revision(&before)), saved);
             }
         }
     }
     let staged = Staged::new(&folder, Mode::RUSR | Mode::WUSR, data)?;
+    let _alone = folder.alone()?;
     folder.link(&staged.name, name)?;
     drop(staged);
     written(&folder, &parts)
@@ -178,8 +192,7 @@ pub fn update(
     }
     let (name, above) = parts.split_last().ok_or(Wrong::Value)?;
     let folder = open(root, above)?;
-    replace(&folder, name, data, expected)?;
-    written(&folder, &parts)
+    replace(&folder, name, data, expected, || written(&folder, &parts))
 }
 
 /// Keeps edited text in a file that is still the one that was read.
@@ -198,8 +211,14 @@ pub fn save(
     if words.len() > limit {
         return Err(Wrong::TooLarge);
     }
-    replace(&open(root, above)?, name, words.as_bytes(), Some(expected))?;
-    preview(root, &parts.join("/"), limit)
+    let saved = || preview(root, &parts.join("/"), limit);
+    replace(
+        &open(root, above)?,
+        name,
+        words.as_bytes(),
+        Some(expected),
+        saved,
+    )
 }
 
 /// Where a file written to `path` is kept, which alone says what it is.
@@ -252,6 +271,7 @@ fn relink(folder: &Inside, old: &str, new: &str, expected: &str) -> Done<()> {
             return Err(Wrong::Exists);
         }
     }
+    let _alone = folder.alone()?;
     if revision(&folder.info(old)?) != expected {
         return Err(Wrong::Stale);
     }
@@ -284,16 +304,20 @@ pub fn delete(
         if recursive || !is_revision(expected) {
             return Err(Wrong::Value);
         }
+        let _alone = folder.alone()?;
         only_file(&folder, name, Some(expected))?;
         folder.remove(name)?;
     } else {
         match kind(&folder.info(name)?) {
-            FileType::RegularFile => folder.remove(name)?,
+            FileType::RegularFile => {
+                let _alone = folder.alone()?;
+                folder.remove(name)?;
+            }
             FileType::Directory if recursive => {
                 if is_too_deep(&folder, name.as_bytes(), DEEPEST)? {
                     return Err(Wrong::Unsure);
                 }
-                remove_all(&folder, name.as_bytes(), DEEPEST)?;
+                remove_all(&folder, name.as_bytes(), DEEPEST, WAIT, Inside::hold)?;
             }
             FileType::Directory => folder.remove_with(name, AtFlags::REMOVEDIR)?,
             _ => return Err(Wrong::Io),
@@ -311,11 +335,14 @@ fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
     let Some(left) = left.checked_sub(1) else {
         return Ok(true);
     };
-    let folder = above.step(name)?;
+    let Some(folder) = there(above.step(name))? else {
+        return Ok(false);
+    };
     let mut below = Vec::new(); // gathered first: reading the names takes a second descriptor
     for name in folder.names()? {
         let name = name?;
-        if kind(&folder.info(&name)?) == FileType::Directory {
+        let found = there(folder.info(&name))?;
+        if found.is_some_and(|found| kind(&found) == FileType::Directory) {
             below.push(name);
         }
     }
@@ -327,25 +354,157 @@ fn is_too_deep(above: &Inside, name: &[u8], left: usize) -> Done<bool> {
     Ok(false)
 }
 
-/// Deletes a folder with all below it.
-pub fn remove_all(above: &Inside, name: &[u8], left: usize) -> Done<()> {
+/// None for what another deleted or moved away meanwhile.
+fn there<T>(found: io::Result<T>) -> Done<Option<T>> {
+    match found {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        found => Ok(Some(found?)),
+    }
+}
+
+/// Deletes a folder with all below it, but what is gone by then. `hold` may keep other changes out of
+/// each folder, the one above first, as everywhere. One that others hold ends it, with the rest still
+/// there. All of them together are waited for no longer than `wait`. It returns what is left of that.
+pub fn remove_all(
+    above: &Inside,
+    name: &[u8],
+    left: usize,
+    mut wait: Duration,
+    hold: fn(&Inside, Duration) -> io::Result<Duration>,
+) -> Done<Duration> {
     let left = left.checked_sub(1).ok_or(Wrong::Io)?;
-    let folder = above.step(name)?;
+    let Some(folder) = there(above.step(name))? else {
+        return Ok(wait);
+    };
+    wait = hold(&folder, wait)?;
+    let Some(now) = there(above.info(name))? else {
+        return Ok(wait);
+    };
+    let held = folder.info(".")?;
+    if (now.st_dev, now.st_ino) != (held.st_dev, held.st_ino) {
+        return Err(Wrong::Io);
+    }
     let names: Vec<Vec<u8>> = folder.names()?.collect::<Result<_, Errno>>()?;
     for name in names {
-        if kind(&folder.info(&name)?) == FileType::Directory {
-            remove_all(&folder, &name, left)?;
-        } else {
-            folder.remove(&name)?;
+        match there(folder.info(&name))?.as_ref().map(kind) {
+            Some(FileType::Directory) => wait = remove_all(&folder, &name, left, wait, hold)?,
+            Some(_) => drop(there(folder.remove(&name))?),
+            None => {}
         }
     }
-    above.remove_with(name, AtFlags::REMOVEDIR)?;
-    Ok(())
+    there(above.remove_with(name, AtFlags::REMOVEDIR))?;
+    Ok(wait)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_change_tells_of_the_file_is_read_before_another_can_come() {
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("a"), "old").unwrap();
+        let folder = Inside::root(&path).unwrap();
+        let is_held = || {
+            let other = std::fs::File::open(&path).unwrap();
+            assert!(!jarvis_system::alone::hold(
+                other,
+                std::time::Duration::ZERO
+            ));
+            Ok(Map::new())
+        };
+        replace(&folder, "a", b"new", None, is_held).unwrap();
+        assert_eq!(std::fs::read(path.join("a")).unwrap(), b"new");
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    fn place() -> (std::path::PathBuf, Inside) {
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).unwrap();
+        let root = Inside::root(&path).unwrap();
+        (path, root)
+    }
+
+    /// Holds a folder while `change` begins, and lets go of it after `meanwhile`.
+    fn held<T: Send>(
+        folder: &std::path::Path,
+        change: impl FnOnce() -> T + Send,
+        meanwhile: impl FnOnce(),
+    ) -> T {
+        let held = std::fs::File::open(folder).unwrap();
+        held.lock().unwrap();
+        std::thread::scope(|scope| {
+            let late = scope.spawn(change);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!late.is_finished());
+            meanwhile();
+            drop(held);
+            late.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn a_new_file_and_a_deleted_one_wait_for_the_change_before() {
+        let (path, root) = place();
+        let new = || create(&root, "a", b"new", false);
+        held(&path, new, || assert!(!path.join("a").exists())).unwrap();
+        let gone = || delete(&root, "a", false, None);
+        held(&path, gone, || assert!(path.join("a").exists())).unwrap();
+        assert!(!path.join("a").exists());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_folder_moved_away_from_one_that_is_deleted_keeps_its_files() {
+        let (path, root) = place();
+        let inside = path.join("notes/deeper");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("a"), "old").unwrap();
+        let away = || std::fs::rename(&inside, path.join("kept")).unwrap();
+        held(&inside, || delete(&root, "notes", true, None), away).unwrap();
+        assert!(!path.join("notes").exists());
+        assert_eq!(std::fs::read(path.join("kept/a")).unwrap(), b"old");
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_folder_is_deleted_whole_when_files_in_it_go_meanwhile() {
+        let (path, root) = place();
+        let (folder, deeper) = (path.join("notes"), path.join("notes/deeper"));
+        std::fs::create_dir(&folder).unwrap();
+        for at in 0..100 {
+            if at == 50 {
+                std::fs::create_dir(&deeper).unwrap(); // a disk may list them in either order
+            }
+            std::fs::write(folder.join(at.to_string()), "").unwrap();
+        }
+        let rest = || {
+            for at in 0..100 {
+                let _ = std::fs::remove_file(folder.join(at.to_string()));
+            }
+        };
+        held(&deeper, || delete(&root, "notes", true, None), rest).unwrap();
+        assert!(!folder.exists());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
+    fn a_delete_waits_no_longer_for_many_folders_than_for_one() {
+        let (path, root) = place();
+        std::fs::create_dir_all(path.join("a/b/c")).unwrap();
+        // Each folder takes a part of the one wait, and the third finds none left.
+        let hold: fn(&Inside, Duration) -> io::Result<Duration> = |_, wait| {
+            let left = wait.checked_sub(Duration::from_secs(2));
+            left.ok_or_else(|| io::ErrorKind::TimedOut.into())
+        };
+        let done = remove_all(&root, b"a", DEEPEST, Duration::from_secs(5), hold);
+        assert_eq!(done.err(), Some(Wrong::Busy));
+        assert!(path.join("a/b/c").exists());
+        std::fs::remove_dir_all(path).unwrap();
+    }
 
     #[test]
     fn a_folder_that_goes_very_deep_is_left_whole() {
