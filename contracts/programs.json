@@ -9,6 +9,7 @@
     "host-rs/Cargo.lock",
     "host-rs/Cargo.toml",
     "host-rs/acp",
+    "host-rs/agent",
     "host-rs/ctl",
     "host-rs/engine",
     "host-rs/filter",

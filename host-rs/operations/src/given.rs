@@ -141,7 +141,7 @@ fn files(ask: &Ask<'_>) -> Value {
 }
 
 /// How much text one call may carry: half an answer, which leaves room for the call.
-fn part(reply_tokens: usize) -> usize {
+pub fn part(reply_tokens: usize) -> usize {
     let answer = reply_tokens * INDEX.answer.token_characters / 100 * 100;
     (answer / 2).clamp(1, INDEX.answer.write_file_characters)
 }

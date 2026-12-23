@@ -993,6 +993,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "jarvis-agent"
+version = "0.1.0"
+dependencies = [
+ "jarvis-contracts",
+ "jarvis-operations",
+ "jarvis-program",
+ "jarvis-services",
+ "jarvis-settings",
+ "jarvis-tools-guides",
+ "jarvis-tools-memory",
+ "jarvis-tools-pc",
+ "jiff",
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jarvis-contracts"
 version = "0.1.0"
 

@@ -325,6 +325,18 @@ answers.
 | `operations/src/web.rs` | The same tools in the words of Jarvis Web, and as the engine of its chats takes them |
 | `operations/examples/told.rs`, `looked.rs` | Say what the library makes of a case, and compare what it finds on a PC, for a comparison with Python |
 
+## `agent`: a whole request of the user of this PC
+
+What `jarvis_host/app.py` and the agent of `packages/jarvis` do around a request on the PC. No program uses it yet:
+so far it writes what the model reads before a request.
+
+| File | What it does |
+|---|---|
+| `agent/src/setup.rs` | What a front works with in a mode: its settings, limits, tools, and where they may read and write |
+| `agent/src/prompt.rs`, `said.rs` | The system prompt, from `contracts/prompts/` and `contracts/prompt.json`, the same bytes as Python's |
+| `agent/src/notes.rs` | What follows it and may change with each request: the day, the voice, the style, the user's details and their notes |
+| `agent/src/limits.rs`, `mode.rs` | What a request may use, and the settings as coding mode has them |
+
 ## `model`, `records`, `pictures`: what every request needs
 
 Libraries for whoever runs a request with the engine: Jarvis Web, and Jarvis on this PC.

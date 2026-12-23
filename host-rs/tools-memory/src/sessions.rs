@@ -4,6 +4,7 @@
 //! The call names no folder, only whose sessions are meant. What was kept may be a page's or a caller's
 //! words, so it comes back as outside text.
 
+pub mod earlier;
 mod kept;
 mod matching;
 mod words;
