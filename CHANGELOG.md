@@ -55,9 +55,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   (the terminal client's requests for them, too), saved and shared artifacts, hosted sites and the owner's pages. It
   shows the hosted pages themselves; the Python server still builds each release. It passes the terminal client's model
   calls to the model server, on the same PC or on your network, also those over the client's
-  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. The
-  Python server answers the rest, and everything without the program or with
-  `server = "python"` under `[webchat]`.
+  WebSocket: there the next call starts at once after one is cancelled, even when the model had not said a word. It
+  holds the client's voice connections, too, while the speech models stay in Python. It signs accounts in at Spotify
+  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. The Python server
+  answers the rest, and everything without the program or with `server = "python"` under `[webchat]`.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -1384,6 +1385,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - When the PC was off or asleep for several times of a repeating reminder or request, the latest of them counts.
 - The first request in Jarvis Web after a start no longer reads every file of Jarvis's Python packages to find the
   compiled ones. On a busy disk that took more than half a minute.
+- A computer that is signed out while Jarvis still listens, opens its speech models or speaks for it gets nothing of
+  that any more: no words, no wake word and no sound. A speech model that hangs no longer holds the terminal client's
+  connection and the account's place without end: each answer has a limit, and the work stops when the client leaves.
+  A recording that nobody waits for any more is not transcribed, so others get their words sooner.
+- An account can have one spoken reply on its way to the terminal client at a time. It is sent in pieces, within two
+  minutes, so replies that nobody reads no longer fill the server's memory.
+- A Spotify sign-in from Jarvis Web or the terminal client is saved only while its account may use Jarvis, is not
+  paused and did not disconnect Spotify meanwhile.
 - Jarvis Web can change and delete your Markdown and code artifacts again. On the Rust engine it was always told to
   read the file first, even when it had.
 - In the chats on this PC, notes and code can be saved as an artifact again when they are longer than 200 characters.
