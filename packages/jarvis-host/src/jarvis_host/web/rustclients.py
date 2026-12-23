@@ -12,6 +12,7 @@ import base64
 import itertools
 import time
 import weakref
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any, override
 
 from jarvis import contract, wording
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from jarvis.config import Config
     from jarvis.web.page import Body
     from jarvis_host.toolprogram import ToolProgram
+    from jarvis_host.web.outgoing import Measure
 
 _LIMITS = contract.WEB["limits"]
 _SAID = contract.WEB["said"]
@@ -59,6 +61,7 @@ _SEARCH_S = _LIMITS["search_connect_s"] + _LIMITS["search_s"] + _LIMITS["answer_
 _SERVICE_S = (
     2 * (_LIMITS["name_s"] + 2 * _LIMITS["connect_s"] + 2 * _LIMITS["answer_s"]) + _MARGIN_S
 )
+_CHECK_S = 5.0  # to look at one query
 _SESSIONS = itertools.count(1)
 
 
@@ -112,6 +115,17 @@ class RustTools:
         if said == {} and time.monotonic() - started > AGAIN_S:
             raise TimeoutError
         return said
+
+    def refusal(self, query: str, by: Measure) -> str | None:
+        """Return what `jarvis_host.web.outgoing.refusal` does, None when the program has no answer.
+
+        Nothing has been sent yet then, so Python can check the query from its start.
+        """
+        try:
+            said = self.ask("may_search", {"query": query, **asdict(by)}, within=_CHECK_S)
+        except TimeoutError:
+            return None
+        return said["text"] if said else None
 
     def answer(
         self, name: str, args: dict[str, Any], config: Config, now: datetime

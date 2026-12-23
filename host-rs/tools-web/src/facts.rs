@@ -17,6 +17,7 @@ pub struct Facts {
     pub limits: Limits,
     pub proxy: ProxyLimits,
     pub forecast: Forecast,
+    pub outgoing: crate::outgoing::Limits,
     pub countries: Countries,
     pub regions: Regions,
     said: HashMap<String, HashMap<String, String>>,

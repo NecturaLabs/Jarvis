@@ -68,7 +68,7 @@ from jarvis_host.web.found import (
     Numbered,
 )
 from jarvis_host.web.openmeteo import OpenMeteo, Place, WeatherUnavailableError
-from jarvis_host.web.outgoing import refusal
+from jarvis_host.web.outgoing import NOT_SENT, Measure, refusal
 from jarvis_host.web.passages import best
 from jarvis_host.web.regions import also_meant, find_region, kind_of
 from jarvis_host.web.searxng import Hit, ImageHit, Searched, SearchUnavailableError, Searxng
@@ -709,6 +709,8 @@ class WebOps:
     def _may_send(self, query: str) -> None:
         """Refuse a query the search engines may not be sent (`jarvis_host.web.outgoing`).
 
+        The Rust program checks it when it runs the web tools, and this side when it has no answer.
+
         Outside text counts when it came into the request or the conversation it remembers; a
         look-up made outside any request counts as one after outside text.
 
@@ -719,18 +721,16 @@ class WebOps:
         request = current_request()
         owner = self._owner()
         outside = request is None or bool(request.outside)
-        why = refusal(
-            query,
+        by = Measure(
             mine=(owner.name, owner.birthday, owner.about),
             outside=outside,
-            kept=self._memories(query) if outside else (),
+            kept=tuple(self._memories(query)) if outside else (),
             said=request.words if request is not None else "",
         )
+        answered = self._tools.refusal(query, by) if self._tools is not None else None
+        why = refusal(query, by) if answered is None else answered
         if why:
-            msg = (
-                f"the search was not sent, because {why} and it would go to the public search "
-                "engines. Search again without it"
-            )
+            msg = NOT_SENT.format(why=why)
             raise OperationRefusedError(msg)
 
     def _hits(self, query: str, count: int, site: str = "") -> list[Hit]:

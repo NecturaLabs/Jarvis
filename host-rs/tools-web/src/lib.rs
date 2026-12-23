@@ -13,6 +13,7 @@ pub mod client;
 pub mod facts;
 mod forecast;
 pub mod guard;
+pub mod outgoing;
 pub mod page;
 mod places;
 pub mod proxy;
@@ -130,6 +131,11 @@ impl Web {
                     }),
                     Err(text) => json!({"ok": false, "text": text, "origin": "tool"}),
                 })
+            }
+            "may_search" => {
+                // A refusal is an answer too, and no failure for the log.
+                let why = outgoing::refusal(&read(args)?).unwrap_or_default();
+                Ok(json!({"ok": true, "text": why, "origin": "tool"}))
             }
             "find_pages" | "find_pictures" => {
                 let Search {

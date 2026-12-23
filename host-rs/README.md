@@ -67,6 +67,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-web/src/body.rs` | A body up to its limit, decompressed |
 | `tools-web/src/page.rs` | One page or picture, a checked redirect at a time, and cookies |
 | `tools-web/src/search.rs`, `archive.rs` | SearXNG, and Reddit's archive with its pauses |
+| `tools-web/src/outgoing.rs` | What a search may not carry off this PC |
 | `tools-web/src/weather.rs`, `forecast.rs`, `places.rs`, `tools.rs` | Weather, clocks and regions, and their sentences |
 | `tools-spotify/src/lib.rs` | `Spotify::call`, one step of one operation, and what an account's calls share |
 | `tools-spotify/src/ops.rs`, `play.rs`, `queue.rs`, `player.rs`, `library.rs` | The operations |

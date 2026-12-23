@@ -47,7 +47,7 @@ For the voice (`spoken`, set by `channel_registry`), `web_search`, `web_read`, `
 
 **Owns.** `chosen_clients`: with `[tools] web = "rust"`, the search, Reddit and page clients whose requests the program
 `jarvis-tools` makes (`toolprogram.py`, [ADR 0072](../adr/0072-the-web-tools-move-to-rust.md)), and `RustTools`, which
-also gets `time_now` and `weather` answered whole. Each client keeps Python's own code for what is done with an answer,
+also gets `time_now` and `weather` answered whole and a search checked before it is sent (`refusal`). Each client keeps Python's own code for what is done with an answer,
 and for the whole call when the program has none. The result numbers, the pages kept and the sites that refused stay
 in `WebOps`. Both sides are held to `contracts/cases/web_*.json`.
 
@@ -105,7 +105,7 @@ and focus measurements. `webchat/proof.py` records which checks apply to the cur
 
 ### `web/outgoing.py`
 
-**Owns.** `refusal`: whether a search query may go to the engines ([ADR 0009](../adr/0009-lookups-without-a-yes-and-searxng-idle.md), amended 2026-12-08). Secret-shaped text (`looks_secret`) never; after outside text in the request or the conversation it remembers, no e-mail address, phone number (nine digits or more written as one: a leading plus, a dash, dot or bracket, one run, or space-split groups starting with 0), address on this PC or a private network (a private, loopback or link-local IP; `localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`) or owner detail (`[owner]` name, birthday or about, whole or four words of it in plain form), nor a run of `MIN_QUOTE` (20) characters of a kept long-term memory in plain form that the owner's own words of the request don't hold (`quotes`, over `WebOps`'s `memories`, the registry's `MemoryOps.like`: the memories the store ranks closest to the query). `WebOps._may_send` runs it before `web_search`, `image_search` and `reddit_search` (query and subreddit) send anything; a look-up outside any request counts as one after outside text.
+**Owns.** `refusal`: whether a search query may go to the engines ([ADR 0009](../adr/0009-lookups-without-a-yes-and-searxng-idle.md), amended 2026-12-08). Secret-shaped text (`looks_secret`) never; after outside text in the request or the conversation it remembers, no e-mail address, phone number (nine digits or more written as one: a leading plus, a dash, dot or bracket, one run, or space-split groups starting with 0), address on this PC or a private network (an IP address that `jarvis.web.guard.is_public` refuses; `localhost`, `.local`, `.lan`, `.internal`, `.home.arpa`) or owner detail (`[owner]` name, birthday or about, whole or four words of it in plain form), nor a run of `MIN_QUOTE` (20) characters of a kept long-term memory in plain form that the owner's own words of the request don't hold (`quotes`, over `WebOps`'s `memories`, the registry's `MemoryOps.like`: the memories the store ranks closest to the query). `WebOps._may_send` runs it before `web_search`, `image_search` and `reddit_search` (query and subreddit) send anything; a look-up outside any request counts as one after outside text. `Measure` holds all of that but the query. With `[tools] web = "rust"` the program answers instead (`RustTools.refusal`, `may_search`), and this module only when the program has no answer. `contracts/cases/outgoing.json` holds both to the same answers; the numbers, names and words are in `contracts/web.json`.
 
 **Must not.** Name the refused text in its reason, or rewrite a query instead of refusing it.
 

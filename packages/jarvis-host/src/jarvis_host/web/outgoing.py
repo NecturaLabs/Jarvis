@@ -22,23 +22,38 @@ hide one. Never a list of phrasings: the query's content is checked, not how it 
 import ipaddress
 import re
 import unicodedata
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import Final
 
-from jarvis.grounding import MIN_VALUE, RUN_WORDS, plain
+from jarvis import contract
+from jarvis.grounding import plain
 from jarvis.longterm.store import looks_secret
+from jarvis.web.guard import is_public
 
-if TYPE_CHECKING:
-    from collections.abc import Iterable
-
-MIN_PHONE_DIGITS = 9
-MIN_QUOTE = 20  # characters of a kept memory a query may not repeat, in plain form
+NOT_SENT: Final = (
+    "the search was not sent, because {why} and it would go to the public search engines. "
+    "Search again without it"
+)
+_FACTS: Final = contract.WEB["outgoing"]
+_SAID: Final[dict[str, str]] = contract.WEB["said"]["outgoing"]
+MIN_PHONE_DIGITS: Final[int] = _FACTS["phone_digits"]["least"]
+MAX_PHONE_DIGITS: Final[int] = _FACTS["phone_digits"]["most"]
+MIN_VALUE: Final[int] = _FACTS["detail"]["characters"]  # in plain form; a shorter one is anywhere
+RUN_WORDS: Final[int] = _FACTS["detail"]["words"]  # this many of its words in a row are it too
+_LOCAL_NAMES: Final[list[str]] = _FACTS["local_names"]
+# Characters of a kept memory a query may not repeat, in plain form.
+MIN_QUOTE: Final[int] = _FACTS["quote_characters"]
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-# Digits with at most two spaces, dots, dashes or brackets between two of them, nine or more.
-_DIGITS = re.compile(r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d){8,15}(?![\w])")
-_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
-_IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![\w:])")
+# Digits with at most two spaces, dots, dashes or brackets between two of them.
+_DIGITS = re.compile(
+    r"(?<![\w.])\+?\(?\d(?:[ .()-]{0,2}\d)"
+    rf"{{{MIN_PHONE_DIGITS - 1},{MAX_PHONE_DIGITS - 1}}}(?![\w])"
+)
+_IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\.*\d)")
+_IPV6 = re.compile(r"(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){2,8}[0-9A-Fa-f]{0,4}(?![\w:])")
 _LOCAL_NAME = re.compile(
-    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa))(?![\w-])",
+    r"(?<![\w.-])(?:localhost|[\w-]+(?:\.[\w-]+)*\."
+    rf"(?:{'|'.join(map(re.escape, _LOCAL_NAMES))}))(?![\w-])",
     re.IGNORECASE,
 )
 
@@ -54,17 +69,22 @@ def _shown(text: str) -> str:
 
 
 def _local_address(text: str) -> bool:
-    """Whether `text` names this PC or a private network: a local IP address or host name."""
+    """Whether `text` names this PC or a private network.
+
+    By a local host name, or an IP address that is not a public one (`jarvis.web.guard.is_public`).
+    """
     if _LOCAL_NAME.search(text):
         return True
-    for found in (*_IPV4.findall(text), *_IPV6.findall(text)):
-        try:
-            address = ipaddress.ip_address(found)
-        except ValueError:
-            continue
-        if address.is_private or address.is_loopback or address.is_link_local:
-            return True
-    return False
+    found = (*_IPV4.findall(text), *_IPV6.findall(text))
+    return any(_is_address(address) and not is_public(address) for address in found)
+
+
+def _is_address(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _phone(text: str) -> bool:
@@ -110,31 +130,37 @@ def quotes(query: str, kept: str, said: str = "") -> bool:
     )
 
 
-def refusal(
-    query: str,
-    *,
-    mine: Iterable[str],
-    outside: bool,
-    kept: Iterable[str] = (),
-    said: str = "",
-) -> str:
+@dataclass(frozen=True, slots=True)
+class Measure:
+    """What a query is measured by.
+
+    `outside` says outside text is in the request or the conversation it remembers; `mine` are the
+    owner's own details as they set them, `kept` long-term memories, and `said` the owner's own
+    words of the request (`quotes`).
+    """
+
+    outside: bool
+    mine: tuple[str, ...] = ()
+    kept: tuple[str, ...] = ()
+    said: str = ""
+
+
+def refusal(query: str, by: Measure) -> str:
     """Return why `query` may not be sent to the search engines, or "" when it may.
 
-    `mine` are the owner's own details as they set them; `outside` says outside text is in the
-    request or the conversation it remembers; `kept` are long-term memories, and `said` the owner's
-    own words of the request (`quotes`). The reason names the kind of text, never the text.
+    The reason names the kind of text, never the text.
     """
     query = _shown(query)
     if looks_secret(query):
-        return "it holds what looks like a key, a token, a password or a card number"
-    if not outside:
+        return _SAID["secret"]
+    if not by.outside:
         return ""
     checks: tuple[tuple[bool, str], ...] = (
-        (bool(_EMAIL.search(query)), "it holds an e-mail address"),
+        (bool(_EMAIL.search(query)), "email"),
         # Before phone numbers: an IP address's digits look like one.
-        (_local_address(query), "it holds an address on this PC or a private network"),
-        (_phone(query), "it holds a phone number"),
-        (any(_carries(query, v) for v in mine if v), "it holds the owner's own details"),
-        (any(quotes(query, text, said) for text in kept), "it quotes a kept memory"),
+        (_local_address(query), "address"),
+        (_phone(query), "phone"),
+        (any(_carries(query, detail) for detail in by.mine if detail), "detail"),
+        (any(quotes(query, text, by.said) for text in by.kept), "quote"),
     )
-    return next((why for found, why in checks if found), "")
+    return next((_SAID[why] for found, why in checks if found), "")
