@@ -11,8 +11,8 @@ mod file;
 mod rank;
 pub mod rules;
 
-pub use file::backup;
-use file::{Use, WAIT};
+use file::Use;
+pub use file::{Stopped, WAIT, backup};
 use jarvis_contracts::words::hex;
 use jiff::{Timestamp, civil::Date, tz::TimeZone};
 use rank::{Ask, RANKING};
@@ -56,6 +56,8 @@ pub enum Error {
     Missing(i64),
     /// The memory is not the one the caller read.
     Changed(i64),
+    /// Nobody waits for the call any more, so it changed nothing.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -66,6 +68,7 @@ impl fmt::Display for Error {
             Self::Full => out.write_str("long-term memory is full"),
             Self::Missing(id) => write!(out, "there is no memory {id}"),
             Self::Changed(id) => write!(out, "memory {id} was changed since"),
+            Self::Stopped => out.write_str("nobody waits for it any more"),
         }
     }
 }
@@ -75,6 +78,9 @@ impl std::error::Error for Error {}
 impl From<rusqlite::Error> for Error {
     /// SQLite's own words for the code: its longer message can repeat a part of what was asked.
     fn from(error: rusqlite::Error) -> Self {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OperationInterrupted) {
+            return Self::Stopped;
+        }
         let said = error.sqlite_error().map(ToString::to_string);
         let why = match &said {
             // "Error code 5: database is locked": the number says nothing to a user.
@@ -223,7 +229,7 @@ pub enum Saved {
 }
 
 /// The memories in one private file.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Store<'a> {
     /// Looked up once, so that all one store does is done in one folder.
     path: PathBuf,
@@ -231,6 +237,10 @@ pub struct Store<'a> {
     pub language: &'a str,
     /// The time to go by in place of the clock's.
     pub now: Option<f64>,
+    /// How long a call waits for another program that has the file.
+    pub wait: Duration,
+    /// Says that nobody waits for a call any more. It then ends soon, and makes no change.
+    pub stop: Option<Stopped>,
 }
 
 type Done<T> = Result<T, Error>;
@@ -266,6 +276,17 @@ impl Store<'_> {
             path: file::real(path),
             language: "",
             now: None,
+            wait: WAIT,
+            stop: None,
+        }
+    }
+
+    fn open<T>(&self, what: Use, work: impl FnOnce(&Connection) -> Done<T>) -> Done<Option<T>> {
+        let done = file::open(&self.path, what, self.wait, self.stop.as_ref(), work);
+        match done {
+            // Nothing was changed, whatever the reason was: the file may have been busy all the time.
+            Err(_) if self.stop.as_ref().is_some_and(|stop| stop()) => Err(Error::Stopped),
+            done => done,
         }
     }
 
@@ -275,7 +296,7 @@ impl Store<'_> {
     }
 
     fn read<T>(&self, work: impl FnOnce(&Connection) -> Done<T>) -> Done<Option<T>> {
-        file::open(&self.path, Use::Read, WAIT, work)
+        self.open(Use::Read, work)
     }
 
     /// Delete the copy made before the first change: words that are gone here must not stay there.
@@ -413,7 +434,11 @@ impl Store<'_> {
             tests::reached("found");
             // The request does not wait for another program just to note a day. When the file is busy,
             // what was found still stands.
-            let _ = file::open(&self.path, Use::Add, Duration::ZERO, |db| {
+            let at_once = Self {
+                wait: Duration::ZERO,
+                ..self.clone()
+            };
+            let _ = at_once.open(Use::Add, |db| {
                 for memory in &given {
                     // One corrected or forgotten since has not the words that the request recalled.
                     if held(
@@ -470,7 +495,7 @@ impl Store<'_> {
         } else {
             Use::Add
         };
-        let saved = file::open(&self.path, what, WAIT, |db| {
+        let saved = self.open(what, |db| {
             let old = new
                 .replaces
                 .map(|(id, read)| held(db, id, read))
@@ -595,7 +620,7 @@ impl Store<'_> {
 
     /// Delete a memory and give it as it was. Whoever says that it is gone asks `drop_backup` first.
     pub fn forget(&self, id: i64, read: Read<'_>) -> Done<Memory> {
-        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
+        let gone = self.open(Use::Remove, |db| {
             let gone = held(db, id, read)?;
             db.execute("DELETE FROM memories WHERE id = ?1", [id])?;
             let _ = self.drop_backup();
@@ -606,7 +631,7 @@ impl Store<'_> {
 
     /// Delete every memory and say how many there were.
     pub fn clear(&self) -> Done<i64> {
-        let gone = file::open(&self.path, Use::Remove, WAIT, |db| {
+        let gone = self.open(Use::Remove, |db| {
             let count = count(db)?;
             db.execute("DELETE FROM memories", [])?;
             let _ = self.drop_backup();

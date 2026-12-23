@@ -5,7 +5,9 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags};
 use std::{
     fs::{self, Metadata},
     io::{self, Read as _, Write as _},
+    os::raw::c_int,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, SystemTime},
 };
 
@@ -26,6 +28,11 @@ const HEADER: usize = 100;
 const ID: std::ops::Range<usize> = 68..72;
 const TOKENIZER: &str = MEMORY.at("tokenizer").words();
 const TABLES: [&str; 8] = MEMORY.at("tables").list();
+
+/// Asked now and then during a call: whether nobody waits for it any more.
+pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
+/// How many steps SQLite takes between two looks, some millionths of a second each.
+const STEPS: c_int = 1_000;
 
 /// What a transaction is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -233,11 +240,13 @@ fn unchanged(path: &Path, _: &Metadata) -> bool {
 
 /// Run `work` in one transaction on the file, which is opened for it and closed again. None when
 /// nothing was ever kept, unless `work` adds something. `path` is a `real` one: SQLite is told to
-/// follow no link, anywhere in it.
+/// follow no link, anywhere in it. Once `stop` says so, a call ends without a change, unless the
+/// change was made by then.
 pub fn open<T>(
     path: &Path,
     what: Use,
     wait: Duration,
+    stop: Option<&Stopped>,
     work: impl FnOnce(&Connection) -> Result<T, Error>,
 ) -> Result<Option<T>, Error> {
     let checked = match check(path)? {
@@ -270,6 +279,9 @@ pub fn open<T>(
     #[cfg(test)]
     crate::tests::watch(&mut db);
     db.busy_timeout(wait)?;
+    if let Some(stop) = stop.cloned() {
+        db.progress_handler(STEPS, Some(move || stop()))?;
+    }
     db.execute_batch("PRAGMA trusted_schema = OFF")?;
     db.query_row("PRAGMA schema_version", [], |_| Ok(()))?; // it reads the header now
     if !unchanged(path, &checked) {
@@ -311,6 +323,11 @@ pub fn open<T>(
     let done = work(&db)?;
     #[cfg(test)]
     crate::tests::reached("done");
+    if stop.is_some_and(|stop| stop()) {
+        return Err(Error::Stopped);
+    }
+    // From here on the change is made whole.
+    db.progress_handler(0, None::<fn() -> bool>)?;
     db.execute_batch("COMMIT")?;
     Ok(Some(done))
 }

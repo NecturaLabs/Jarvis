@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Final
 
+from jarvis import paths
 from jarvis.logline import LEVELS
 from jarvis_host.childlog import ChildLog
 
@@ -79,6 +80,7 @@ LIST: Final = "contracts/programs.json"  # what `host-rs/` builds, and from what
 MOST_LINKS: Final = 40  # on one path, as in Linux itself
 # How to reach the user's systemd, and the time zone where it is not the PC's own.
 SESSION: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TZ")
+STATE: Final = "XDG_STATE_HOME"
 START_S = 10.0  # for a program to say that it is ready, or which version it is
 END_S = 5.0  # for a program to end once its socket is closed
 # Where the user's folders are: all of the environment that a program with a question gets.
@@ -240,11 +242,14 @@ def start(
 ) -> Process:
     """Start the program at `path` with the socket `theirs`. Its log lines join this process's.
 
-    With `session` it can start scopes with the user's systemd and tell the time (`SESSION`). With
+    With `session` it can start scopes with the user's systemd and tell the time (`SESSION`), and
+    knows where the user's state is, so that it can tell their files from an account's. With
     `answers` it writes to its standard output, which is then the same socket. A file that cannot be
     started raises `OSError`.
     """
     env = {name: os.environ[name] for name in SESSION if session and name in os.environ}
+    if session:
+        env[STATE] = str(paths.xdg_state_home())
     said = ChildLog(path.name, trusted=True)
     try:
         process = subprocess.Popen(
