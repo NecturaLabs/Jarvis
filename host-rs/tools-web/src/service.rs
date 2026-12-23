@@ -35,7 +35,9 @@ pub async fn ask(
     limit: usize,
 ) -> Result<Said, Problem> {
     let down = |_: Trouble| Problem::Down;
-    let whole = format!("{address}?{}", text::query(query));
+    let query = text::query(query);
+    let mark = if query.is_empty() { "" } else { "?" };
+    let whole = format!("{address}{mark}{query}");
     let target = Target::of_service(&whole).ok_or(Problem::Down)?;
     let mut headers = HeaderMap::new();
     headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));

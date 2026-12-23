@@ -11,7 +11,7 @@ use tokio::{
 
 use crate::{
     api::{
-        self, Api, Content, Halt, Said,
+        self, Api, Content, Halt, Said, Turned,
         gateway::{self, Opened, chat},
         room::Place,
     },
@@ -66,6 +66,8 @@ pub struct Call {
     pub head: usize,
     /// How long its body is, when it sends one.
     pub length: Option<usize>,
+    /// What it says a picture is.
+    pub kind: String,
     /// The answer to a WebSocket's handshake, when it is one.
     pub upgrade: Option<String>,
     /// What a chat socket may do beyond the first version, by its header.
@@ -140,7 +142,9 @@ impl Door {
     /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
     /// more for a file.
     pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
-        let own = api::largest_body(is_post, path).filter(|own| *own > api::LARGEST_BODY);
+        // That of a picture is the one it was told: the largest that the Python server takes.
+        let own = api::largest_body(is_post, path)
+            .filter(|own| *own > api::LARGEST_BODY && !api::is_picture(path));
         self.hello.largest_body.max(own.unwrap_or_default())
     }
 
@@ -267,8 +271,15 @@ impl Door {
         };
         match api.takes(wanted, length).await {
             Ok(place) => Ok(place),
-            Err(None) => Err(Answered::HandOn),
-            Err(Some(account)) => Err(Answered::Reply(self.no_room(wanted, account, told))),
+            Err(Turned::HandOn) => Err(Answered::HandOn),
+            Err(Turned::NoRoom(account)) => {
+                Err(Answered::Reply(self.no_room(wanted, account, told)))
+            }
+            Err(Turned::Said(said, account)) => {
+                told.account = account;
+                told.answered(wanted, said.status);
+                Err(Answered::Reply(self.reply(wanted, *said)))
+            }
         }
     }
 
@@ -449,6 +460,8 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
         length = if is_form {
             let is_empty = all("content-length") == [b"0"] && all("transfer-encoding").is_empty();
             is_empty.then_some(0)
+        } else if api::is_picture(path) {
+            one_length(&all) // `api` says what is wrong with it
         } else {
             largest.and_then(|largest| body_length(&all, largest))
         };
@@ -487,6 +500,11 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
             is_framed: first("sec-fetch-dest").as_deref() == Some("iframe"),
             head,
             length,
+            kind: if api::is_picture(path) {
+                kind(&all)
+            } else {
+                String::new()
+            },
             upgrade,
             abilities: chat::Abilities::read(&first(chat::HEADER).unwrap_or_default()),
         })
@@ -501,16 +519,35 @@ fn look(hello: &Hello, files: &Files, has_api: bool, read: &[u8]) -> Look {
 
 /// The length of a JSON body no longer than `largest`, said once and plainly.
 fn body_length<'a>(all: &impl Fn(&str) -> Vec<&'a [u8]>, largest: usize) -> Option<usize> {
-    let ([length], [kind]) = (&all("content-length")[..], &all("content-type")[..]) else {
+    let [kind] = &all("content-type")[..] else {
         return None;
     };
     let kind = kind.split(|byte| *byte == b';').next()?;
     let is_json = kind.trim_ascii().eq_ignore_ascii_case(b"application/json");
-    if !is_json || !all("transfer-encoding").is_empty() || !length.iter().all(u8::is_ascii_digit) {
+    if !is_json {
         return None;
     }
-    let length = std::str::from_utf8(length).ok()?.parse().ok()?;
-    (1..=largest).contains(&length).then_some(length)
+    one_length(all).filter(|length| (1..=largest).contains(length))
+}
+
+/// The length of a body, said once and plainly.
+fn one_length<'a>(all: &impl Fn(&str) -> Vec<&'a [u8]>) -> Option<usize> {
+    let [length] = all("content-length")[..] else {
+        return None;
+    };
+    let is_plain = !length.is_empty() && length.iter().all(u8::is_ascii_digit);
+    if !is_plain || !all("transfer-encoding").is_empty() {
+        return None;
+    }
+    std::str::from_utf8(length).ok()?.parse().ok()
+}
+
+/// What a body says it is, or "".
+fn kind<'a>(all: &impl Fn(&str) -> Vec<&'a [u8]>) -> String {
+    let kinds = all("content-type");
+    let kind = kinds.first().copied().unwrap_or_default();
+    let kind = kind.split(|byte| *byte == b';').next().unwrap_or_default();
+    latin1(kind.trim_ascii()).to_ascii_lowercase()
 }
 
 /// Bytes as the Python server reads them in a header.
@@ -562,7 +599,7 @@ mod tests {
         );
         for request in [
             "HEAD / HTTP/1.1\r\nHost: chat.test\r\n\r\n",
-            "GET /api/memories HTTP/1.1\r\n",
+            "GET /api/wake HTTP/1.1\r\n",
             "GET / HTTP/1.0\r\nHost: chat.test\r\n\r\n",
             "GET /\r\n",
             "GET //chat.css HTTP/1.1\r\n",

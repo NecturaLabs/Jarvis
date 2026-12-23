@@ -10,7 +10,7 @@
 mod details;
 mod facts;
 mod languages;
-mod notes;
+pub mod notes;
 mod persona;
 mod request;
 mod sessions;

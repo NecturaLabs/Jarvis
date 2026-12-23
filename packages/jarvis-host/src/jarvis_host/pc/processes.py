@@ -72,6 +72,7 @@ MAX_PID = 4_194_304  # PID_MAX_LIMIT on 64-bit Linux
 STOP_WAIT_S: Final[float] = _LIMITS["stop_wait_s"]
 MAX_GAME: Final[int] = _LIMITS["game"]  # characters shown of a fullscreen game's name
 COMM_MAX: Final[int] = _LIMITS["command"]  # a command name is cut to this many characters
+UNREADABLE: Final = "the process of that window cannot be read."
 PF_KTHREAD = 0x00200000
 KTHREADD = 2
 STAT_PPID, STAT_SESSION = 1, 3  # fields 4 and 6, counted after the comm
@@ -960,20 +961,15 @@ class ProcessOps:
             allowed_outside=LISTING_OR_REMEMBERED,
         )
         program, start, _ = self._listed(request, pid, "watch")
-        proc = self._read(pid)
-        if proc is None or proc.start != start:
+        if not self.runs(pid, start):
             msg = f"PID {pid} is no longer the {program} that was listed."
             raise OperationError(msg, origin=Origin.PROCESS)
         return program, start
 
-    def state_of(self, pid: int, start: int) -> str | None:
-        """Return the state letter (`R`, `S`, `D`, `T`, `Z`...) of the process started at `start`.
-
-        None once it is gone: another process may have its PID by then. A read that fails for
-        another reason raises, a failed check rather than an exit.
-        """
-        sample = self.sample(pid, start)
-        return sample[0] if sample is not None else None
+    def runs(self, pid: int, start: int) -> bool:
+        """Whether the process started at `start` still has this PID."""
+        proc = self._read(pid)
+        return proc is not None and proc.start == start
 
     def window_target(self, pid: int) -> tuple[str, int]:
         """Return the program and start time of a PID from a bound window.
@@ -983,8 +979,7 @@ class ProcessOps:
         """
         proc = self._read(pid) if pid > 1 else None
         if proc is None or not self._owned(proc):
-            msg = "the process of that window cannot be read."
-            raise OperationError(msg)
+            raise OperationError(UNREADABLE)
         return self._program(proc), proc.start
 
     @property

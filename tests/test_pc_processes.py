@@ -55,7 +55,7 @@ from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Generator, Iterator
 
 OWNER = 1000
 SELF = 900  # Jarvis's own PID in the fake tree
@@ -140,6 +140,18 @@ class FakeProc:
         (folder / "cgroup").write_text(cgroup + "\n", encoding="utf-8")
         pages = rss_kib * 1024 // PAGE
         (folder / "statm").write_text(f"{pages * 2} {pages} 0 0 0 0 0\n", encoding="utf-8")
+
+    @contextlib.contextmanager
+    def unreadable(self, pid: int) -> Generator[None]:
+        """Let every read of the process fail, though it is still there."""
+        stat = self.root / str(pid) / "stat"
+        kept = stat.rename(stat.with_name("kept"))
+        stat.mkdir()  # a folder is no text, for whoever reads it
+        try:
+            yield
+        finally:
+            stat.rmdir()
+            kept.rename(stat)
 
     def remove(self, pid: int) -> None:
         folder = self.root / str(pid)
@@ -2186,7 +2198,7 @@ def test_a_process_whose_entry_cannot_be_read_is_a_failed_check_not_an_exit(
     monkeypatch.setattr(Path, "read_text", unreadable)
 
     with pytest.raises(PermissionError):
-        ops.state_of(4242, 500_000)
+        ops.sample(4242, 500_000)
 
 
 def test_a_process_that_exits_while_it_is_read_has_exited(
@@ -2203,7 +2215,6 @@ def test_a_process_that_exits_while_it_is_read_has_exited(
 
     monkeypatch.setattr(Path, "read_text", exiting)
 
-    assert ops.state_of(4242, 500_000) is None
     assert ops.sample(4242, 500_000) is None  # a freeze watch sees an exit, not a failed check
 
 

@@ -13,9 +13,10 @@ the page listed.
 import logging
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qs
 
+from jarvis import contract
 from jarvis.audit import AuditLog
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, StoreError, UnknownError
 from jarvis_host.memoryprogram import store as chosen_store
@@ -34,9 +35,11 @@ if TYPE_CHECKING:
     from jarvis.longterm.store import Memory, MemoryStore
 
 LOG = logging.getLogger(__name__)
-PAGE = 50  # memories one listing gives
-MAX_FORGET = 100  # memories one request may forget
-MAX_QUERY = 200  # characters of a search
+_LIMITS: Final[dict[str, int]] = contract.LIMITS["memory"]  # `host-rs/web` keeps to them too
+_SAID: Final[dict[str, str]] = contract.TEXTS["memories"]
+PAGE: int = _LIMITS["listed"]  # memories one listing gives
+MAX_FORGET: int = _LIMITS["forgotten_at_once"]
+MAX_QUERY: int = _LIMITS["query_characters"]  # of a search
 _STAMP_CHARS = 64
 
 
@@ -229,14 +232,12 @@ def list_reply(root: Path, query: str, tools: ToolsConfig) -> Answer:
     except ValueError:
         offset, words = -1, ""
     if not 0 <= offset <= MAX_ITEMS:
-        return Answer(status=HTTPStatus.BAD_REQUEST, error="Invalid memory listing.")
+        return Answer(status=HTTPStatus.BAD_REQUEST, error=_SAID["listing"])
     try:
         return Answer(listing(memory_store(root, tools), words, offset, notes_store(root)))
     except StoreError, OSError:
         LOG.exception("Could not read a profile's memories.")
-        return Answer(
-            status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't read its memories."
-        )
+        return Answer(status=HTTPStatus.INTERNAL_SERVER_ERROR, error=_SAID["unread"])
 
 
 def forget_reply(root: Path, body: dict[str, object], tools: ToolsConfig) -> Answer:
@@ -244,20 +245,15 @@ def forget_reply(root: Path, body: dict[str, object], tools: ToolsConfig) -> Ans
     try:
         items = held_items(body.get("memories"))
     except ValueError:
-        return Answer(status=HTTPStatus.BAD_REQUEST, error="Choose the memories to forget.")
+        return Answer(status=HTTPStatus.BAD_REQUEST, error=_SAID["choose"])
     try:
         return Answer(forget(memory_store(root, tools), root, items))
     except UnknownError:
         LOG.exception("The memory program gave no answer to a change.")
-        return Answer(
-            status=HTTPStatus.INTERNAL_SERVER_ERROR,
-            error="Jarvis doesn't know if those memories are forgotten. Open the list again.",
-        )
+        return Answer(status=HTTPStatus.INTERNAL_SERVER_ERROR, error=_SAID["unsure"])
     except StoreError, OSError:
         LOG.exception("Could not change a profile's memories.")
-        return Answer(
-            status=HTTPStatus.INTERNAL_SERVER_ERROR, error="Jarvis couldn't forget those memories."
-        )
+        return Answer(status=HTTPStatus.INTERNAL_SERVER_ERROR, error=_SAID["kept"])
 
 
 def forget_notes_reply(root: Path, body: dict[str, object]) -> Answer:
@@ -265,12 +261,9 @@ def forget_notes_reply(root: Path, body: dict[str, object]) -> Answer:
     try:
         items = held_notes(body.get("notes"))
     except ValueError:
-        return Answer(status=HTTPStatus.BAD_REQUEST, error="Choose the instructions to forget.")
+        return Answer(status=HTTPStatus.BAD_REQUEST, error=_SAID["choose_notes"])
     try:
         return Answer(forget_notes(notes_store(root), root, items))
     except OSError:
         LOG.exception("Could not change a profile's instructions.")
-        return Answer(
-            status=HTTPStatus.INTERNAL_SERVER_ERROR,
-            error="Jarvis couldn't forget those instructions.",
-        )
+        return Answer(status=HTTPStatus.INTERNAL_SERVER_ERROR, error=_SAID["notes_kept"])

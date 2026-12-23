@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 PAGE = "https://tides.example/today"
 HERONS = Leaving("search the web", "herons")
-NO = Refusal(REFUSED, "blocked", judged=True)
+NO = Refusal(REFUSED, "blocked", judged="tides")
 
 
 @pytest.mark.parametrize(

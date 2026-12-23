@@ -380,6 +380,31 @@
     "no_commands": "You asked for no commands.",
     "nothing_more": "No further result was available."
   },
+  "picture": {
+    "unavailable": "Image uploads are unavailable here.",
+    "kinds": "Upload a PNG, JPEG, WebP, GIF or BMP up to 10 MB.",
+    "slow": "The image took too long to arrive. Try a smaller one.",
+    "busy": "Wait for your current upload to finish.",
+    "often": "That's a lot of images at once. Try again in a few minutes.",
+    "no_room": "That image is too large to keep. Try a smaller one.",
+    "not_kept": "Jarvis couldn't keep that image. Try again.",
+    "unknown": "{name} isn't a picture Jarvis reads (PNG, JPEG, WebP, GIF or BMP)",
+    "too_large": "{name} is too large to read (over {millions} million pixels)",
+    "broken": "{name} is broken or cut short"
+  },
+  "memories": {
+    "listing": "Invalid memory listing.",
+    "unread": "Jarvis couldn't read its memories.",
+    "choose": "Choose the memories to forget.",
+    "kept": "Jarvis couldn't forget those memories.",
+    "unsure": "Jarvis doesn't know if those memories are forgotten. Open the list again.",
+    "choose_notes": "Choose the instructions to forget.",
+    "notes_kept": "Jarvis couldn't forget those instructions."
+  },
+  "profile": {
+    "unread": "These profile settings could not be read.",
+    "invalid": "Use a valid personality and voice."
+  },
   "client_uninstall": {
     "no_purge": "There is no --purge-state any more: uninstalling never deletes your chats, settings or models, so delete them by hand. Nothing was removed.",
     "forget_first": "To delete your chats, history and audit records too, run jarvis-rs forget --everything first.",

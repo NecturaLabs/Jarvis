@@ -1,8 +1,8 @@
 """Listing and stopping programs through the Rust program `jarvis-tools` (ADR 0080).
 
 The program reads the processes and Hyprland's windows, says which of them are never stopped, and
-stops one. Python keeps whose request it is, which PIDs a request was shown, and all of it for when
-there is no program.
+stops one. It also finds what a watch is to be set on. Python keeps whose request it is, which PIDs
+a request was shown, and all of it for when there is no program.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any, Final, override
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from jarvis import contract
 from jarvis.operations import OperationError, OperationRefusedError, UncertainOutcomeError
@@ -20,10 +20,12 @@ from jarvis_host.pc import hyprland
 from jarvis_host.pc.desktopapps import application_dirs
 from jarvis_host.pc.processes import (
     STOP_WAIT_S,
+    UNREADABLE,
     Listing,
     NoNameError,
     ProcessOps,
 )
+from jarvis_host.pc.windows import Win  # ruff: ignore[typing-only-first-party-import] - pydantic reads it
 
 if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
@@ -37,18 +39,31 @@ _UNCERTAIN: Final[str] = contract.PROCESSES["said"]["stop"]["uncertain"]
 _ENDED: Final = frozenset({"Z", "X"})  # states of a process of which only the number is left
 
 
+class _Process(BaseModel):
+    program: str
+    started: int
+    own: bool  # the user's
+
+
+class Target(BaseModel):
+    """What a watch is to be set on, as it is now. None: it is gone."""
+
+    window: Win | None
+    process: _Process | None
+
+
 class RustProcesses(ProcessOps):
     """The process tools, whose lists and stops are the program's."""
 
     def __init__(self, program: ToolProgram, **given: Any) -> None:  # ruff: ignore[any-type] - as `ProcessOps` takes them
         """Use `program`; the rest is as for `ProcessOps`."""
         super().__init__(**given)
-        self._tools = program
+        self.tools = program
 
     @override
     def look(self, args: dict[str, Any]) -> Listing:
         # It only reads, so what the program had when it ended is read again here.
-        said = self._ask("find_processes", args, WITHIN_S)
+        said = self.ask("find_processes", args, WITHIN_S)
         if not said:
             return super().look(args)
         try:
@@ -62,7 +77,7 @@ class RustProcesses(ProcessOps):
     @override
     def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
         listed = self._as_listed(pid, program, start, foreign=foreign)
-        said = self._ask("check_process", listed, WITHIN_S)
+        said = self.ask("check_process", listed, WITHIN_S)
         if not said:
             super().check(pid, program, start, foreign=foreign)
             return
@@ -75,7 +90,7 @@ class RustProcesses(ProcessOps):
         until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
         listed = self._as_listed(pid, program, start, foreign=foreign)
         asked = listed | {"force": force, "until": until}
-        said = self._ask("stop_process", asked, WITHIN_S + STOP_WAIT_S)
+        said = self.ask("stop_process", asked, WITHIN_S + STOP_WAIT_S)
         if said is None:  # it never had the call
             return super().end(pid, program, start, force=force, foreign=foreign)
         _raise_failed(said)
@@ -86,6 +101,39 @@ class RustProcesses(ProcessOps):
         if left is None or left[0] in _ENDED:
             return True
         raise UncertainOutcomeError(_UNCERTAIN.format(program=program))
+
+    def target(
+        self, window: tuple[str, str, str, int] | None = None, pid: int | None = None
+    ) -> Target | None:
+        """Return this window and this process as they are now, None when Python must look.
+
+        Raises:
+            OperationError: the windows are not known.
+        """
+        said = self.ask("watch_target", {"window": window, "pid": pid}, WITHIN_S)
+        if not said:
+            return None
+        if (failed := said.get("failed")) is not None:
+            raise OperationError(str(failed["text"]))
+        try:
+            return Target.model_validate(said.get("done"))
+        except ValidationError:  # its message may hold a window's title
+            LOG.warning("what jarvis-tools found for a watch has another form; Python looks")
+            return None
+
+    @override
+    def runs(self, pid: int, start: int) -> bool:
+        if (found := self.target(pid=pid)) is None:
+            return super().runs(pid, start)
+        return found.process is not None and found.process.started == start
+
+    @override
+    def window_target(self, pid: int) -> tuple[str, int]:
+        if pid <= 1 or (found := self.target(pid=pid)) is None:
+            return super().window_target(pid)
+        if found.process is None or not found.process.own:
+            raise OperationError(UNREADABLE)
+        return found.process.program, found.process.started
 
     def _as_listed(self, pid: int, program: str, start: int, *, foreign: bool) -> dict[str, Any]:
         """Return the process as it was listed, and what a request heard in PC audio may close."""
@@ -98,16 +146,14 @@ class RustProcesses(ProcessOps):
             "opened": [(one.address, one.stable, one.klass, one.pid) for one in opened],
         }
 
-    def _ask(self, name: str, args: dict[str, Any], within: float) -> dict[str, Any] | None:
+    def ask(self, name: str, args: dict[str, Any], within: float) -> dict[str, Any] | None:
         """Return the program's answer: None when it never had the call, an empty one for none."""
         try:
-            return self._tools.call(
-                name, args, session=SESSION, within=within, setting=self._place()
-            )
+            return self.tools.call(name, args, session=SESSION, within=within, setting=self.place())
         except TimeoutError:
             return {}
 
-    def _place(self) -> dict[str, Any]:
+    def place(self) -> dict[str, Any]:
         """Return what the program must know of this PC."""
         path = hyprland.socket_path()
         return {
