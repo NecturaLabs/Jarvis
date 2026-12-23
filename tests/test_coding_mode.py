@@ -744,7 +744,8 @@ def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPat
     assert main(["model", "coding"]) == 0
 
     assert ("daemon-reload",) in ran
-    assert ran[-1] == ("restart", services.STRATA_UNIT)
+    # Not `restart`, which would start a server that somebody turned off a moment ago.
+    assert ran[-1] == ("try-restart", services.STRATA_UNIT)
 
 
 @pytest.mark.usefixtures("installed")
@@ -924,6 +925,10 @@ class _Unit:
     @staticmethod
     def active() -> bool:
         return True
+
+    @staticmethod
+    def turned_off() -> bool:
+        return False
 
     def restart(self) -> bool:
         self.restarts += 1

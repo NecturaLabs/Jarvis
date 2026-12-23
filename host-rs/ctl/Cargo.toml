@@ -16,10 +16,6 @@ path = "src/main.rs"
 
 [dependencies]
 fancy-regex = "=0.21.0"
-http = "=1.6.0"
-http-body-util = "=0.1.5"
-hyper = { version = "=1.13.1", features = ["client", "http1"] }
-hyper-util = { version = "=0.1.22", features = ["tokio"] }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-filter = { path = "../filter" }
 jarvis-local = { path = "../../cli-rs/local" }
@@ -36,7 +32,6 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = { version = "=1.0.157", features = ["float_roundtrip", "preserve_order"] }
 sha2 = { version = "=0.11.3", default-features = false }
 signal-hook = "=0.4.6"
-tokio = { version = "=1.54.2", features = ["net", "rt", "time"] }
 zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]

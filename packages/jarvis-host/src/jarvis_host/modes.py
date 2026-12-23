@@ -42,10 +42,7 @@ if TYPE_CHECKING:
     from jarvis.config import Config, RequestConfig
 
 # What each mode is for, as a model list shows it under the model's name.
-PURPOSE: dict[Mode, str] = {
-    "normal": "Everyday questions, web, music, PC",
-    "coding": "Programming, tools and long tasks",
-}
+PURPOSE: dict[Mode, str] = contract.SERVICES["modes"]
 type By = Literal["owner", "model", "idle"]
 
 STATE_VERSION = 1  # mode.json: {"version", "mode", "by", "used", "load_s", "pending"}
@@ -53,7 +50,7 @@ READY_S = 60.0  # how long a restarted model server may take to answer
 READY_POLL_S = 0.5
 LOCK_S: float = contract.SERVICES["mode_lock_s"]  # how long a command waits for a switch
 LOCK_POLL_S = 0.05
-BUSY = "Jarvis is answering a request. Try again when it has finished."
+BUSY = services.said("switch_answering")
 _LIMITS = tuple(name for name in CodingChatConfig.model_fields if name != "auto")
 # `[strata]` keys coding mode may set for itself; unset (None) keeps `[strata]`'s.
 _STRATA_KEYS = ("kv_resident", "keep_in_ram", "pictures", "effort_position")
@@ -84,8 +81,8 @@ class State:
     `used` is Unix time, so every process reads the same idle time. `load_s` holds the seconds the
     last switch into each mode waited for its model, for the line that tells the owner. `pending`
     is the mode a switch is being made to, noted before the model server's files are touched and
-    cleared when the switch ends: one still there was left by a switch that was killed, so the
-    files and the server may be either mode's.
+    cleared when the restarted server answers: one still there was left by a switch that was
+    killed, so the files and the server may be either mode's.
     """
 
     mode: Mode = "normal"
@@ -444,7 +441,14 @@ class Units(Protocol):
         ...
 
     def restart(self) -> bool:
-        """Restart the model server, after reloading its unit; return whether systemd took it."""
+        """Restart the model server, after reloading its unit; return whether systemd took it.
+
+        A server that somebody turned off is not started by it.
+        """
+        ...
+
+    def turned_off(self) -> bool:
+        """Return whether somebody turned the model server off, so that it stays off."""
         ...
 
 
@@ -481,7 +485,8 @@ class Switched:
     says the server reported the model loaded; `loading` that the load was asked for and had not
     finished when the switch ended (it carries on in the server). `stopped` says `only_if` refused
     the switch under the locks (the request was cancelled), so nothing was asked of the server and
-    the mode shown is only the one that was in force.
+    the mode shown is only the one that was in force. `off` says the model server is off: it was
+    not started, and serves the new mode's model when somebody starts it.
     """
 
     mode: Mode
@@ -492,6 +497,7 @@ class Switched:
     loaded: bool = False
     loading: bool = False
     stopped: bool = False
+    off: bool = False
 
 
 def _profile_changed(profile: dict[str, object], current_text: str | None) -> bool:
@@ -532,19 +538,23 @@ def announcement(config: Config, to: Mode, *, restart: bool) -> str:
     that is known.
     """
     if config.strata.mode == "remote":
-        return f"Switching to {to} mode. The model on the other computer stays the same."
-    name = "coding" if to == "coding" else "usual"
+        return services.said("switch_told_remote", to=to)
     if not restart:
-        return f"Switching to {'coding' if to == 'coding' else 'normal'} mode."
+        return services.said("switch_told", to=to)
     waited = read_state().load_s.get(to)
     title = services.model_title(effective(config, to))
-    model = f", {title}" if title else ""
+    seconds = f"{max(5, round((waited or 0) / 5) * 5):.0f}"
     wait = (
-        f"It takes about {max(5, round(waited / 5) * 5):.0f} seconds"
+        services.said("switch_waits_about", seconds=seconds)
         if waited
-        else "It can take a minute or two"
+        else services.said("switch_waits_long")
     )
-    return f"Switching to the {name} model{model}. {wait}."
+    return services.said(
+        "switch_told_loads",
+        name="coding" if to == "coding" else "usual",
+        model=f", {title}" if title else "",
+        wait=wait,
+    )
 
 
 class Switcher:
@@ -571,11 +581,11 @@ class Switcher:
     ) -> None:
         """Switch `config`'s Jarvis; `clock` and `sleep` time the wait, `now` stamps the state."""
         super().__init__()
-        self._config = config
+        self.config = config
         self._units = units
         self._server = server
-        self._audit = audit
-        self._busy = busy
+        self.audit = audit
+        self.busy = busy
         self._ram_reason = ram_reason
         self._clock = clock
         self._sleep = sleep
@@ -591,10 +601,10 @@ class Switcher:
         (`keep_in_ram`, `memory_max`) still restarts the server when `switch` writes it. A config
         that cannot be served counts as a change (`switch` says what is wrong with it).
         """
-        if self._config.strata.mode != "local":
+        if self.config.strata.mode != "local":
             return False
         try:
-            profile = services.strata_profile(effective(self._config, to))
+            profile = services.strata_profile(effective(self.config, to))
         except ConfigError:
             return True
         return _profile_changed(profile, _texts()[0])
@@ -624,12 +634,11 @@ class Switcher:
         mode's), when a request is in flight in any
         Jarvis process (`busy`, `Answering`), or when the mode's run config cannot be served. When
         the restarted server does not come back, the files and the server go back to the mode
-        before.
+        before. A server that is off is not started, also when it is turned off during the switch:
+        only its files and the mode change.
         """
-        if self._config.strata.mode == "backend":
-            return Switched(
-                read_state().mode, error="Change the served model in the backend setup."
-            )
+        if self.config.strata.mode == "backend":
+            return Switched(read_state().mode, error=services.said("switch_backend"))
         with _locked():
             try:
                 state = read_state()
@@ -637,7 +646,7 @@ class Switcher:
                     return Switched(to)
                 # Requests are held off first, then asked about: none begins between the two.
                 with _nobody_answering() as free:
-                    if not free or self._busy():
+                    if not free or self.busy():
                         return Switched(state.mode, error=BUSY)
                     if not only_if():
                         return Switched(read_state().mode, stopped=True)
@@ -651,7 +660,7 @@ class Switcher:
         A switch that was killed leaves its `pending` note, or files that are not the mode's;
         asking for the mode again then puts the files and the server right.
         """
-        return self._config.strata.mode == "local" and (
+        return self.config.strata.mode == "local" and (
             state.pending is not None
             or (_texts()[0] is not None and self.needs_restart(state.mode))
         )
@@ -666,12 +675,12 @@ class Switcher:
     ) -> Switched:
         """Make the switch from `state` to `to`, with the lock held and no request in flight."""
         began = self._clock()
-        if self._config.strata.mode == "remote":
-            say(announcement(self._config, to, restart=False))
+        if self.config.strata.mode == "remote":
+            say(announcement(self.config, to, restart=False))
             return self._remember(to, by, state, began, restarted=False)
         before = _texts()
         try:
-            served = effective(self._config, to)
+            served = effective(self.config, to)
             profile = services.strata_profile(served)  # refused before anything changes
             if (
                 before[1] is not None
@@ -683,10 +692,7 @@ class Switcher:
                 # say is newer than it, and nothing reloads its model for no reason later.
                 return Switched(
                     state.mode,
-                    error=(
-                        f"There isn't enough free memory to load the {to} model right now, so "
-                        f"Jarvis stays in {state.mode} mode. {why}"
-                    ),
+                    error=services.said("switch_no_room", to=to, mode=state.mode, why=why),
                 )
             # Noted before the files change: a switch killed from here on is seen and made whole.
             _write_state(dataclasses.replace(state, pending=to))
@@ -698,21 +704,23 @@ class Switcher:
             # The server was not restarted: with its files back it runs what it ran before.
             if self._write_back(state.mode, restart=False):
                 self._settle(state)  # a note an earlier killed switch left stays
-            return Switched(state.mode, error=f"{to} mode cannot be served: {exc}")
+            return Switched(state.mode, error=services.said("switch_unserved", to=to, why=exc))
         running = restart and self._units.active()
+        off = restart and not running
         if running:
-            say(announcement(self._config, to, restart=True))
-            was_loaded = self._server(effective(self._config, state.mode)).status() == "loaded"
+            say(announcement(self.config, to, restart=True))
+            was_loaded = self._server(effective(self.config, state.mode)).status() == "loaded"
             with waiting(to):
-                restarted_ok = self._restart(to, was_loaded=was_loaded)
-                back = restarted_ok or self._put_back(state, was_loaded=was_loaded)
-            if not restarted_ok:
+                came = self._restart(to, by, state, was_loaded=was_loaded)
+                back = came != "not" or self._put_back(to, state, was_loaded=was_loaded)
+            if came == "not":
                 return Switched(
                     state.mode, restarted=True, error=self._failed(to, state, back=back)
                 )
+            running, off = came == "back", came == "off"
         elif not restart:
-            say(announcement(self._config, to, restart=False))
-        return self._remember(to, by, state, began, restarted=running)
+            say(announcement(self.config, to, restart=False))
+        return self._remember(to, by, state, began, restarted=running, off=off)
 
     @staticmethod
     def _changes_files(
@@ -724,20 +732,27 @@ class Switcher:
             or services.strata_unit(served, paths.strata_key_file()) != before[1]
         )
 
-    def _remember(
-        self, to: Mode, by: By, state: State, began: float, *, restarted: bool
+    def _remember(  # ruff: ignore[too-many-parameters] - the switch and how it ended
+        self,
+        to: Mode,
+        by: By,
+        state: State,
+        began: float,
+        *,
+        restarted: bool,
+        off: bool = False,
     ) -> Switched:
         seconds = round(self._clock() - began, 1)
         # Only a switch that saw the model loaded measured how long a load takes.
         loaded = restarted and self._loaded
         loads = {**state.load_s, to: seconds} if loaded else state.load_s
         _write_state(State(to, by, self._now(), loads))
-        self._audit.record(
+        self.audit.record(
             "mode_switched",
             to=to,
             was=state.mode,
             by=by,
-            model=model_name(self._config, to),
+            model=model_name(self.config, to),
             restarted=restarted,
             seconds=seconds,
         )
@@ -748,11 +763,22 @@ class Switcher:
             seconds=seconds,
             loaded=loaded,
             loading=restarted and self._loading,
+            off=off,
         )
+
+    def mend(self) -> Switched | None:
+        """Make a switch that was killed whole, in the mode in force; None when there is none.
+
+        A switch under way holds the lock this waits for, and has ended then.
+        """
+        state = read_state()
+        if state.pending is None or self.config.strata.mode != "local":
+            return None
+        return self.switch(state.mode, state.by, only_if=lambda: read_state().pending is not None)
 
     def idle(self) -> bool:
         """Whether coding mode went unused too long, so `back_if_idle` would leave it."""
-        return idle_too_long(self._config, self._now())
+        return idle_too_long(self.config, self._now())
 
     def back_if_idle(
         self,
@@ -780,7 +806,7 @@ class Switcher:
 
         Before `jarvisctl setup` has written the unit there is no model server to change.
         """
-        config = effective(self._config, to)
+        config = effective(self.config, to)
         profile = services.strata_profile(config)  # refuses a run config that cannot be served
         if before[1] is None:
             return False
@@ -810,42 +836,51 @@ class Switcher:
         with contextlib.suppress(OSError):
             _write_state(state)
 
-    def _restart(self, to: Mode, *, was_loaded: bool) -> bool:
-        """Restart the model server on the new profile and load its model; return whether it did.
+    def _restart(
+        self, to: Mode, by: By, state: State, *, was_loaded: bool
+    ) -> Literal["back", "off", "not"]:
+        """Restart the model server on the new profile, save the mode and load its model.
 
-        The model is loaded again when it was in memory before, and always for coding mode, which
-        is switched to for work that follows at once.
+        Return whether it is back; "off" for one that somebody turned off meanwhile, which stays
+        off. The mode is saved as soon as the server answers, so a switch killed during the load,
+        which can take minutes, leaves settings and server in one mode. The model is loaded again
+        when it was in memory before, and always for coding mode, which is switched to for work
+        that follows at once.
         """
         self._loaded = self._loading = False
         if not self._units.restart():
-            return False
-        server = self._server(effective(self._config, to))
-        if not self._answers(server):
-            return False
+            return "not"
+        server = self._server(effective(self.config, to))
+        if (came := self._answers(server)) != "back":
+            return came
+        try:
+            _write_state(State(to, by, self._now(), state.load_s))
+        except OSError:
+            return "not"
         if not (was_loaded or to == "coding"):
-            return True  # only the server restarted: no load time was measured
-        if not server.load():
-            return False
+            return "back"  # only the server restarted: no load time was measured
         # The server's own word: a load that outlasted the request is still going on in it. A
         # server that no longer answers is serving no mode: the restart is not confirmed, the old
         # mode is put back, and the state is never left claiming a load that nothing carries on.
-        state = server.status()
-        if state is None:
-            return False
-        self._loaded = state == "loaded"
+        loaded = server.status() if server.load() else None
+        if loaded is None:
+            return "off" if self._units.turned_off() else "not"
+        self._loaded = loaded == "loaded"
         self._loading = not self._loaded
-        return True
+        return "back"
 
-    def _answers(self, server: Server) -> bool:
-        """Wait for the restarted server to answer; return whether it did within `READY_S`."""
+    def _answers(self, server: Server) -> Literal["back", "off", "not"]:
+        """Wait up to `READY_S` for the restarted server to answer, unless somebody turns it off."""
         deadline = self._clock() + READY_S
         while server.status() is None:
+            if self._units.turned_off():
+                return "off"
             if self._clock() > deadline:
-                return False
+                return "not"
             self._sleep(READY_POLL_S)
-        return True
+        return "back"
 
-    def _put_back(self, state: State, *, was_loaded: bool) -> bool:
+    def _put_back(self, to: Mode, state: State, *, was_loaded: bool) -> bool:
         """Put the old mode back after a restart that failed; return whether that is confirmed.
 
         Its files are written back, the server restarted on them and, when its model was in memory
@@ -858,22 +893,21 @@ class Switcher:
         server and cut that load), a load the server did not accept, or a server that stopped
         answering after it, does not.
         """
+        with contextlib.suppress(OSError):  # the new mode may be saved already
+            _write_state(dataclasses.replace(state, pending=to))
         if not self._write_back(state.mode, restart=True):
             return False
-        server = self._server(effective(self._config, state.mode))
-        if not self._answers(server):
+        server = self._server(effective(self.config, state.mode))
+        if (came := self._answers(server)) == "not":
             return False
-        if was_loaded and not (server.load() and server.status() is not None):
+        if came == "back" and was_loaded and not (server.load() and server.status() is not None):
             return False
         self._settle(dataclasses.replace(state, pending=None))
         return True
 
     def _failed(self, to: Mode, state: State, *, back: bool) -> str:
-        self._audit.record("mode_switch_failed", to=to, was=state.mode)
-        line = (
-            f"The model server did not come back in {to} mode, so Jarvis stays in {state.mode} "
-            "mode."
-        )
+        self.audit.record("mode_switch_failed", to=to, was=state.mode)
+        lines = [services.said("switch_failed", to=to, mode=state.mode)]
         if not back:
-            line += f" The {state.mode} model is not confirmed back either."
-        return f"{line} The model server's log says why."
+            lines.append(services.said("switch_not_back", mode=state.mode))
+        return " ".join([*lines, services.said("switch_see_log")])

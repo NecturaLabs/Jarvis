@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.agent.constants import (
     NO_ACTION,
     SWITCH_MODEL,
@@ -187,7 +187,7 @@ class AgentGate(AgentWords):
             turn.request is not None and turn.request.scheduled
         ):
             # A scheduled request runs with nobody there to be told or to wait for the model.
-            return Result("Refused: only the owner's own request switches the model.", ok=False)
+            return Result(f"Refused: {contract.SERVICES['said']['switch_not_owner']}", ok=False)
         if self._switched or to == self._mode:
             return Result(f"You are in {self._mode} mode now; go on with the request.")
         if turn.tried:

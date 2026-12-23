@@ -90,6 +90,7 @@ weather whole, every request of web search, page reading and Reddit, everything 
 | `tools-spotify/src/tokens.rs` | The saved login, renewed under the lock Python takes too |
 | `tools-spotify/src/offered.rs` | Which operations there are and the check of their arguments, for the web server |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
+| `host-rs/tools/src/switching.rs` | `switch_model` and `switch_profile`: whose request it is, and what Python is asked meanwhile |
 | `host-rs/tools/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
@@ -212,7 +213,8 @@ checkout, the program and every folder between them belong to the user, and no o
 | `ctl/src/change.rs` | The settings commands with a value. All of it is checked first, and Python gets what is not certain; once something is saved, nothing is left to Python. Only a voice service that runs is restarted, and the model never |
 | `settings/src/voices.rs`, `languages.rs` | The voices and languages there are to choose from, with the user’s own from `[audio]` |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
-| `ctl/src/strata.rs`, `performance.rs` | What the model server says of its model and of its last request |
+| `ctl/src/performance.rs` | What the model server says of its last request |
+| `ctl/src/switch.rs` | `model` and `profile`, which show and switch |
 | `settings/src/definition.rs` | `contracts/settings.json` as types |
 | `settings/src/check.rs` | A file held against it: types, limits, defaults |
 | `settings/src/rules.rs`, `address.rs` | The rules that are code, by their name in the contract |
@@ -247,6 +249,9 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
+| `services/src/server.rs` | What the model server says of its model, and the asking to load or unload it |
+| `services/src/switching.rs` | The switch of modes, for `jarvisctl model` and the model's `switch_model`: whole, or put back |
+| `services/src/profiles.rs` | The choice between live and the sandbox, with its folders, audit and note |
 | `services/src/files.rs` | Files written whole, and private ones |
 | `services/src/saving.rs` | Saves settings under the lock Python takes, too |
 | `services/src/keys.rs`, `terminal.rs` | The model server's key, and how one is typed without being shown |

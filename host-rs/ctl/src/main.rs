@@ -19,7 +19,7 @@ mod private;
 mod profile;
 mod shown;
 mod status;
-mod strata;
+mod switch;
 mod wrap;
 
 use std::{

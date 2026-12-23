@@ -958,10 +958,6 @@ name = "jarvis-ctl"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
  "jarvis-contracts",
  "jarvis-filter",
  "jarvis-local",
@@ -979,7 +975,6 @@ dependencies = [
  "sha2",
  "signal-hook",
  "tempfile",
- "tokio",
  "zip",
 ]
 
@@ -1191,6 +1186,10 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "jarvis-program",
  "jarvis-settings",
  "jarvis-system",
@@ -1249,11 +1248,14 @@ dependencies = [
  "jarvis-documents",
  "jarvis-filter",
  "jarvis-gate",
+ "jarvis-grounding",
  "jarvis-local",
  "jarvis-memory",
  "jarvis-program",
  "jarvis-reports",
  "jarvis-schedule",
+ "jarvis-services",
+ "jarvis-settings",
  "jarvis-system",
  "jarvis-tools-artifacts",
  "jarvis-tools-desktop",

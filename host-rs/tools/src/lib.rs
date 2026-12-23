@@ -6,7 +6,9 @@
 //! `redirect`, before a redirect is followed, as Python knows the sites that refused, and `sounds`, how
 //! names sound, as Python has the phonemizer. `save` asks whether a new login may still be saved, right
 //! before it is. `hear` asks what is said in a piece of sound and `show`
-//! hands over a picture for the model; both name a file. `keep` tells it what later calls are held to,
+//! hands over a picture for the model; both name a file. `own` is what a switch of Jarvis's mode asks of
+//! the process that has it: whether it is busy, and to hold its own mark again; it also tells what goes
+//! into the audit log, which is not answered. `keep` tells it what later calls are held to,
 //! in case this program ends before the call does, and `started` that a long one has begun. The fields
 //! follow the engine's messages (`cli-rs/process`). `stop` asks a call to end what it started and
 //! answer; `cancel` says that nobody waits for it. A line that cannot be read is answered with a
@@ -26,6 +28,7 @@ use std::{
 
 mod documents;
 mod memory;
+mod switching;
 
 use anyhow::Context as _;
 use jarvis_filter::{Filters, Verdict};
@@ -53,7 +56,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 /// The longest line Python may send: a page of 256 KiB, of which each byte may be six in JSON, and
 /// the changes to it. As `LONGEST_LINE` in `jarvis_host/toolprogram.py`.
 const LONGEST_LINE: u64 = 1792 * 1024;
@@ -110,6 +113,11 @@ enum Said {
         id: String,
         ok: bool,
     },
+    /// Python's answer to an `own`.
+    Own {
+        id: String,
+        go: bool,
+    },
     Stop {
         id: String,
     },
@@ -129,6 +137,7 @@ enum Back {
     Save(bool),
     Heard(Option<String>),
     Shown(bool),
+    Own(bool),
 }
 
 impl Back {
@@ -140,6 +149,7 @@ impl Back {
             Self::Save(_) => "save",
             Self::Heard(_) => "hear",
             Self::Shown(_) => "show",
+            Self::Own(_) => "own",
         }
     }
 }
@@ -433,6 +443,7 @@ impl Program {
             Said::Save { id, go } => self.back(id, Back::Save(go)),
             Said::Hear { id, words } => self.back(id, Back::Heard(words)),
             Said::Show { id, ok } => self.back(id, Back::Shown(ok)),
+            Said::Own { id, go } => self.back(id, Back::Own(go)),
             Said::Stop { id } => {
                 if let Some((_, stop)) = lock(&self.running).get(&id) {
                     stop.set();
@@ -599,6 +610,20 @@ impl Program {
                 jarvis_tools_processes::call(&name, args, setting, &pc, &stop)
             };
             // An empty one: it failed inside, and whether it stopped a process is not known.
+            let done = tokio::task::spawn_blocking(work).await;
+            return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
+        }
+        if switching::knows(&call.name) {
+            let program = self.clone();
+            let work = move || {
+                let asks = Asks {
+                    program: &program,
+                    request: &call.request,
+                    id: &call.id,
+                };
+                switching::call(&call.name, call.args, call.setting, &call.stop, &asks)
+            };
+            // An empty one: it failed inside, and how far the switch came is not known.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }

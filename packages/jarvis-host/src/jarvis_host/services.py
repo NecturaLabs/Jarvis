@@ -61,7 +61,7 @@ DEEPEST: Final = 127  # lists in lists that a run config may have, as other read
 _FAIL_OPEN: Final[str] = contract.SERVICES["memory_check"]["only_if_short"]
 
 
-def said(name: str, **about: object) -> str:
+def said(name: str, /, **about: object) -> str:
     """Return the sentence `name` of the contract about these things."""
     words: str = contract.SERVICES["said"][name]
     return words.format(**about)

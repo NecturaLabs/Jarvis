@@ -16,7 +16,7 @@ use jarvis_settings::{
 use crate::{Refused, contract::CONTRACT};
 
 /// The name of the host's folders. The terminal client has its own.
-const APP: &str = "jarvis-host";
+pub(crate) const APP: &str = "jarvis-host";
 /// The folder of the second profile within those of the first (ADR 0043).
 const SANDBOX: &str = "sandbox";
 

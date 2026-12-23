@@ -100,6 +100,9 @@ pub struct Contract {
     pub memory_check: MemoryCheck,
     /// How long a command waits for the lock that a switch of modes holds.
     pub mode_lock_s: u64,
+    /// What each mode is for, as a list of models shows it.
+    pub modes: HashMap<String, String>,
+    pub sandbox: Machine,
     /// The voice service's memory, without a speech model held in it.
     pub voice_memory_gib: u64,
     /// How much of `MemoryHigh` `MemoryMax` is.
@@ -110,6 +113,16 @@ pub struct Contract {
     /// expression for the whole of a name in there.
     pub uv_files: String,
     said: HashMap<String, String>,
+}
+
+/// The settings that are the computer's and not the user's, which a new sandbox takes over. None of
+/// the user's own: persona, places, accounts, folders, plugins, PC audio and recordings stay out.
+#[derive(Deserialize)]
+pub struct Machine {
+    pub keys: Vec<String>,
+    pub tables: Vec<String>,
+    /// Of `[audio]`.
+    pub audio: Vec<String>,
 }
 
 /// How the lines Strata writes while it loads a model are read, and what is shown for them.

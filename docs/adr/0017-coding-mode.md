@@ -116,3 +116,16 @@ way back when the server stays down,
 idle return), `tests/test_coding_mode.py` (the agent answering again in the new mode, the refusals,
 following a switch made elsewhere, `jarvis model` and the doctor). Not
 measured: the coding model on the reference machine, and how often the model calls the tool when it should.
+
+## Amendment (2026-12-23): a server that is off, and a switch that is broken off
+
+- A switch no longer starts a model server that is off. It writes what the server loads next, and says so. The server
+  is restarted with `try-restart`, so one that somebody stops during the switch stays stopped, too. Only a server
+  that failed on the new files by itself is started again on the old ones.
+- The new mode is saved when the restarted server answers, no longer after the load, which takes minutes. A
+  process that ends during the load then leaves the settings and the server on the same model. One that ends
+  between the first file and that answer leaves the note of the switch (`pending`). The next switch, or the voice
+  service within a minute, writes the files of the saved mode again.
+- `jarvisctl model` and the model's `switch_model` (`[tools] switching`, off by default) also exist in Rust, on one
+  implementation (`host-rs/services/src/switching.rs`) that takes the same locks and writes the same files as Python.
+  When systemd cannot say how the server is, Rust refuses the switch before it changes a file.

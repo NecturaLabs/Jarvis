@@ -27,6 +27,7 @@ use crate::{
     line::{Asked, LINE, is_agent},
     logs, memory, overview, profile, shown,
     status::{self, Settings},
+    switch,
 };
 
 /// Python in its environment.
@@ -130,6 +131,7 @@ fn answer(environment: &Path, words: &[OsString]) -> Option<Answer> {
             | "memory"
             | "unload"
             | "doctor"
+            | "profile"
     ) || LINE.live_only.has(asked.command)
         || (agent && LINE.interactive.has(asked.command));
     let is_right =
@@ -206,6 +208,12 @@ fn command(asked: &Asked, agent: bool, python: &Path) -> Option<Answer> {
             };
             Some(noted(settings.notes, answer, agent))
         }
+        "model" => {
+            let settings = status::settings(place)?;
+            let answer = switch::model(asked, agent, &settings, place)?;
+            Some(noted(settings.notes, answer, agent))
+        }
+        "profile" => switch::profile(asked, agent, place),
         "archive" => archive::answer(asked, agent, state).map(|said| Answer::Said(said, 0)),
         "forget" if asked.has("--everything") => forget::answer(place),
         "doctor" => doctor::answer(asked, agent, place.clone()),

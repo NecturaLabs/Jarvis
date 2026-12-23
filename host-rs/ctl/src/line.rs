@@ -40,6 +40,8 @@ pub struct Line {
     pub archive: Archive,
     pub memory: Memory,
     pub unload: HashMap<String, String>,
+    /// What `model` shows.
+    pub model: HashMap<String, String>,
     /// What sets up, starts or changes the model server, which the sandbox never does.
     pub live_only: Refused,
     /// What waits on a person or has no end, and so no answer for an agent.

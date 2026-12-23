@@ -62,7 +62,7 @@ def asked(  # ruff: ignore[too-many-parameters] - the call, what it is and whose
         "bound": None if bound is None else deepcopy(dict(bound)),
         "asked": asked_for,
         "place": _place(path, request) if isinstance(path, str) and request else None,
-        "request": None if request is None else _request(request, private=who.private),
+        "request": None if request is None else request_fields(request, private=who.private),
         "settings": {
             "class": "deny" if gate.classes.get(op.name) == "deny" else "safe",
             "profile": paths.profile(),
@@ -84,7 +84,8 @@ def _place(path: str, request: Request) -> dict[str, str] | None:
     return {"root": root, "at": at} if at else None
 
 
-def _request(request: Request, *, private: bool) -> dict[str, Any]:
+def request_fields(request: Request, *, private: bool = False) -> dict[str, Any]:
+    """Return all that decides about a call of a request, but for the call."""
     return {
         "foreign": request.foreign,
         "delegated": request.delegated,

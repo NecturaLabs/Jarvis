@@ -13,6 +13,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 
 from jarvis import paths, posixutil
 from jarvis.config import CodingConfig, Config, StrataConfig
+from jarvis.secretfile import write_private_json
 from jarvis_host import modes, services
 
 if TYPE_CHECKING:
@@ -63,9 +64,13 @@ class _Units:
     running: bool = True
     takes: bool = True
     restarts: int = 0
+    off: bool = False  # somebody turned it off
 
     def active(self) -> bool:
         return self.running
+
+    def turned_off(self) -> bool:
+        return self.off
 
     def restart(self) -> bool:
         self.restarts += 1
@@ -603,6 +608,76 @@ def test_a_stopped_server_gets_its_new_profile_and_no_restart(tmp_path: Path) ->
     assert (done.changed, done.restarted) == (True, False)
     assert units.restarts == 0
     assert _served_model() == "coder.gguf"
+
+
+@pytest.mark.parametrize("after_load", [False, True])
+def test_a_server_turned_off_during_a_switch_stays_off(tmp_path: Path, *, after_load: bool) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    units = _Units()
+
+    class _Stopped(_Server):
+        """It answers until the restart, or until its load, and is turned off then."""
+
+        @override
+        def status(self) -> str | None:
+            if units.restarts and (self.loads or not after_load):
+                units.off = True
+                return None
+            return self.state
+
+    done = _switcher(cfg, units, _Stopped(), _Audit()).switch("coding", "owner")
+
+    assert (done.mode, done.error, done.restarted, done.off) == ("coding", "", False, True)
+    assert units.restarts == 1  # and not once more, for the old files
+    assert (modes.read_state().pending, modes.current()) == (None, "coding")
+    assert _served_model() == "coder.gguf"
+
+
+def test_the_mode_is_saved_before_the_long_load(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+
+    class Killed(BaseException):
+        pass
+
+    def die() -> None:
+        raise Killed
+
+    with pytest.raises(Killed):
+        _switcher(cfg, _Units(), _Server(on_load=die), _Audit()).switch("coding", "owner")
+
+    assert (modes.current(), modes.read_state().pending) == ("coding", None)
+    assert _served_model() == "coder.gguf"
+
+
+def test_a_killed_switch_is_mended_in_the_mode_in_force(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    units, audit = _Units(), _Audit()
+    switcher = _switcher(cfg, units, _Server(), audit)
+    assert switcher.mend() is None
+
+    services.write_strata_profile(modes.effective(cfg, "coding"))  # as far as it came
+    write_private_json(modes.state_file(), {"mode": "normal", "pending": "coding", "version": 1})
+    done = switcher.mend()
+
+    assert done is not None
+    assert (done.mode, done.error, units.restarts) == ("normal", "", 1)
+    assert (_served_model(), modes.read_state().pending) == ("q4.gguf", None)
+    assert switcher.mend() is None
+
+
+def test_a_killed_switch_is_mended_without_a_start_of_a_server_that_is_off(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    _installed(cfg)
+    services.write_strata_profile(modes.effective(cfg, "coding"))
+    write_private_json(modes.state_file(), {"mode": "normal", "pending": "coding", "version": 1})
+    units = _Units(running=False)
+
+    assert _switcher(cfg, units, _Server(), _Audit()).mend() is not None
+
+    assert (units.restarts, _served_model()) == (0, "q4.gguf")
 
 
 def test_coding_mode_is_not_left_while_a_request_is_answered_in_it(tmp_path: Path) -> None:

@@ -1,0 +1,220 @@
+//! The two profiles, `live` and `sandbox` (ADR 0043): which one was chosen, and choosing one.
+//!
+//! The sandbox has folders of its own inside live's and shares only what is not about the user: the
+//! model server, the microphone and speakers, and the downloaded models and voices. A process runs in
+//! one profile from its start to its end, so a choice counts from the next start on.
+
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+use jarvis_settings::words::strip;
+use serde_json::{Map, Value, json};
+use toml_edit::{DocumentMut, Item};
+
+use crate::{
+    contract::{CONTRACT, said},
+    files::{self, PRIVATE},
+    place::Place,
+    python::trouble,
+};
+
+pub const LIVE: &str = "live";
+pub const SANDBOX: &str = "sandbox";
+/// The model server's key, without which the sandbox cannot reach the server it shares.
+const KEY: &str = "strata.env";
+
+/// The folders of live and of the sandbox. Each has settings and state.
+struct Folders {
+    live: [String; 2],
+    sandbox: [String; 2],
+}
+
+impl Folders {
+    fn of(place: &Place) -> Self {
+        let live = [
+            format!("{}/{}", place.config_home, crate::place::APP),
+            place.live_state(),
+        ];
+        let sandbox = live.each_ref().map(|folder| format!("{folder}/{SANDBOX}"));
+        Self { live, sandbox }
+    }
+}
+
+fn file(place: &Place) -> String {
+    format!("{}/profile", place.live_state())
+}
+
+/// The profile the user chose: live without a choice that can be read.
+pub fn chosen(place: &Place) -> &'static str {
+    let text = fs::read_to_string(file(place));
+    match text.is_ok_and(|text| strip(&text) == SANDBOX) {
+        true => SANDBOX,
+        false => LIVE,
+    }
+}
+
+/// The profile that a place is of.
+pub fn name(place: &Place) -> &'static str {
+    if place.sandbox { SANDBOX } else { LIVE }
+}
+
+/// The first link that is a folder of the sandbox or lies in it: what is written through it lands
+/// elsewhere, maybe in live's folders. A folder that cannot be read holds nothing to follow.
+pub fn link(place: &Place) -> Option<PathBuf> {
+    let folders = Folders::of(place).sandbox;
+    folders.iter().find_map(|folder| linked(Path::new(folder)))
+}
+
+fn linked(folder: &Path) -> Option<PathBuf> {
+    if folder.is_symlink() {
+        return Some(folder.to_owned());
+    }
+    let mut ahead = vec![folder.to_owned()];
+    while let Some(folder) = ahead.pop() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_symlink() => return Some(entry.path()),
+                Ok(kind) if kind.is_dir() => ahead.push(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Chooses a profile, and notes that in the logs of both. Returns the one that was chosen before.
+/// Nothing changes for a process that runs.
+///
+/// `audit` writes to the log in a state folder.
+///
+/// # Errors
+///
+/// A file cannot be read or written, or a link lies in the folders of the sandbox. The words are for the
+/// user.
+pub fn choose(
+    place: &Place,
+    to: &'static str,
+    source: &str,
+    audit: &mut dyn FnMut(&Path, &Value),
+) -> Result<&'static str, String> {
+    let was = chosen(place);
+    if to == SANDBOX {
+        provide(place)?;
+    }
+    let path = file(place);
+    let written = files::write(&path, format!("{to}\n").as_bytes(), PRIVATE);
+    written.map_err(|why| trouble(&why, &path))?;
+    let event = json!({"event": "profile_switched", "was": was, "to": to, "source": source});
+    let Folders { live, sandbox } = Folders::of(place);
+    for state in [&live[1], &sandbox[1]] {
+        audit(Path::new(state), &event);
+    }
+    Ok(was)
+}
+
+/// Makes the folders of the sandbox, and gives it the key of the server it shares. It reads nothing of
+/// live's by itself, so the key is copied each time it is chosen.
+fn provide(place: &Place) -> Result<(), String> {
+    if let Some(link) = link(place) {
+        let link = link.to_string_lossy().into_owned();
+        return Err(said("profile_link", &[("link", link)]));
+    }
+    let Folders { live, sandbox } = Folders::of(place);
+    for folder in &sandbox {
+        files::private_folder(Path::new(folder)).map_err(|why| trouble(&why, folder))?;
+    }
+    seed(&live[0], &sandbox[0])?;
+    let [from, to] = [&live[1], &sandbox[1]].map(|folder| format!("{folder}/{KEY}"));
+    let read = |path: &str| files::read_private(path).map_err(|why| trouble(&why, path));
+    if let Some(key) = read(&from)?
+        && read(&to)?.as_ref() != Some(&key)
+    {
+        files::write_private(&to, &key).map_err(|why| trouble(&why, &to))?;
+    }
+    Ok(())
+}
+
+/// Gives a sandbox without settings those of live that are the computer's, once: where the models are,
+/// the server, the microphone, the wake words and the voice. Without live's it has the usual ones.
+fn seed(live: &str, sandbox: &str) -> Result<(), String> {
+    let target = format!("{sandbox}/config.toml");
+    if fs::symlink_metadata(&target).is_ok() {
+        return Ok(());
+    }
+    let Ok(text) = fs::read_to_string(format!("{live}/config.toml")) else {
+        return Ok(());
+    };
+    let Ok(mut settings) = text.parse::<DocumentMut>() else {
+        return Ok(());
+    };
+    let known = &CONTRACT.sandbox;
+    let has = |names: &[String], name: &str| names.iter().any(|one| one == name);
+    settings.as_table_mut().retain(|name, item| match name {
+        "audio" => match item.as_table_like_mut() {
+            Some(audio) => {
+                let names: Vec<_> = audio.iter().map(|(name, _)| name.to_owned()).collect();
+                for name in names.iter().filter(|name| !has(&known.audio, name)) {
+                    audio.remove(name);
+                }
+                !audio.is_empty()
+            }
+            None => false,
+        },
+        name if has(&known.tables, name) => item.is_table_like(),
+        name => has(&known.keys, name),
+    });
+    if settings.iter().all(|(name, _)| name == "schema_version") {
+        return Ok(());
+    }
+    let text = plain(&settings);
+    files::write_private(&target, &text).map_err(|why| trouble(&why, &target))
+}
+
+/// The settings alone. What the user wrote beside them in live's file stays there.
+fn plain(settings: &DocumentMut) -> String {
+    fn clean(item: &mut Item) {
+        item.make_value();
+    }
+    let mut new = DocumentMut::new();
+    for (name, item) in settings.iter() {
+        let mut item = item.clone();
+        clean(&mut item);
+        let value = item.into_value().ok();
+        let Some(value) = value else { continue };
+        let inner = value
+            .as_inline_table()
+            .map(|table| table.clone().into_table());
+        new[name] = match inner {
+            Some(table) => Item::Table(table),
+            None => toml_edit::value(value.decorated("", "")),
+        };
+    }
+    new.to_string()
+}
+
+/// What an agent is told of the profiles: where Jarvis runs, and where it is moving to.
+pub fn told(place: &Place) -> Map<String, Value> {
+    let (here, chosen) = (name(place), chosen(place));
+    let mut told = Map::from_iter([("profile".to_owned(), here.into())]);
+    if chosen != here {
+        told.insert("switching_to".into(), chosen.into());
+    }
+    told.insert("chosen".into(), chosen.into());
+    told
+}
+
+/// The note that has the voice service restart itself once nobody speaks with it.
+pub fn note_file(place: &Place) -> String {
+    format!("{}/voice-restart-pending", place.state)
+}
+
+/// Leaves that note.
+///
+/// # Errors
+///
+/// It cannot be written.
+pub fn leave_note(place: &Place) -> io::Result<()> {
+    files::write(&note_file(place), b"profile switched\n", PRIVATE)
+}

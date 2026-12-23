@@ -2,6 +2,7 @@
 
 use std::{
     io::{self, Read as _},
+    os::unix::process::CommandExt as _,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
@@ -54,6 +55,9 @@ impl Systemd<'_> {
         let mut command = Command::new("systemctl");
         command.arg("--user").args(args);
         command.env("PATH", &self.place.search);
+        // Ctrl+C reaches every program of the terminal's group. Whether what was asked of systemd is
+        // done must not hang on that.
+        command.process_group(0);
         command
     }
 
@@ -100,6 +104,17 @@ impl Systemd<'_> {
 
     pub fn runs(&self, unit: &str) -> bool {
         matches!(&*self.state(unit), "active" | "activating" | "reloading")
+    }
+
+    /// Whether somebody stopped the unit, or never started it: it is inactive, and no condition of its
+    /// own kept it from its last start.
+    pub fn turned_off(&self, unit: &str) -> bool {
+        let shown = "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic";
+        let said = self.asked(&["show", shown, unit]).unwrap_or_default();
+        let is = |what: &str| said.lines().any(|line| line == what);
+        // systemd forgets a stopped unit that nothing needs, and then shows a check at the time 0.
+        let refused = is("ConditionResult=no") && !is("ConditionTimestampMonotonic=0");
+        is("LoadState=loaded") && is("ActiveState=inactive") && !refused
     }
 
     /// Clears the failed state of those units that are in it. Such a unit refuses to start once it

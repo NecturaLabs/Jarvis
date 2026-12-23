@@ -756,6 +756,11 @@ added to the prompt, and, when you set one, a model of its own.
   switch is refused while Jarvis is answering a request anywhere (the voice service or
   `jarvisctl -p`), and a request that begins during a switch waits for the model server to come back. `jarvisctl doctor` checks the coding
   model's files too.
+- **While the model server is off** a switch does not start it. It changes what the server loads when you start
+  it next, and says so.
+- **A switch is whole or not made.** The new mode counts from the moment the restarted server answers; the load of
+  the model follows. When the server does not come back, Jarvis puts the old model's files back. After a switch that
+  was killed halfway, the voice service or the next switch does that. Ctrl+C while the model loads ends only the waiting.
 - **Every switch is audited** (`mode_switched`: from, to, by the owner, the model or the idle time, the
   model's name, whether the server restarted, the seconds).
 
@@ -1444,6 +1449,7 @@ After its sources change, it is not used until there is a new build.
 | `schedule` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` sets, lists and cancels reminders and scheduled requests, and gives those that are due to the voice service. Both sides use the same file and the same lock, so a reminder is said once, also right after a change of this setting. Without a usable program Python does all of it. A change the program had when it crashed or stopped answering is not made again, and Jarvis says that it may have been made. |
 | `gate` | `"python"` | `"python"`, `"compare"` | Python decides whether a tool call may run. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. What your words allow in a web chat is not compared. |
 | `guides` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` reads the guides that `read_skill` and `os_skill` give the model: Jarvis's own, yours in `~/.config/jarvis/skills/`, those of the plugins you enabled and Omarchy's, by the same rules, and writes their list for the prompt. They are read once, when Jarvis starts. Without a usable program Python does all of it. `jarvisctl doctor` and downloading plugins stay on Python. |
+| `switching` | `"python"` | `"python"`, `"rust"` | With `"rust"` `jarvis-tools` makes the switches the model asks for: the mode (`switch_model`) and the profile (`switch_profile`), by the same rules, under the same locks and into the same files. Without a usable program Python does both. `jarvisctl model` and `jarvisctl profile` do not depend on this setting. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
 ## `[webchat]`: the programs behind Jarvis Web

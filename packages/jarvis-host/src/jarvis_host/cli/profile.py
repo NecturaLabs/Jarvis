@@ -7,11 +7,10 @@ from jarvis import paths, profiles
 from jarvis.files import write_atomic
 from jarvis_host import control, modes
 from jarvis_host.cli.units import RESTART_FAILED, restart_if_running
+from jarvis_host.services import said
 
 if TYPE_CHECKING:
     import argparse
-
-APPLIES_WHEN_IDLE = "Jarvis restarts once it is idle, and then runs in the {to} profile."
 
 
 def _apply(to: str) -> tuple[str, int]:
@@ -30,8 +29,8 @@ def _apply(to: str) -> tuple[str, int]:
         write_atomic(note, "profile switched\n", 0o600)
     except OSError as exc:
         # The service follows the choice by itself (`stale`); say it, and that asking again retries.
-        return f"the restart note could not be written ({exc}); run this again to retry", 1
-    return APPLIES_WHEN_IDLE.format(to=to), 0
+        return said("profile_no_note", why=exc), 1
+    return said("profile_when_idle", to=to), 0
 
 
 def _behind(choice: str) -> str:
@@ -54,19 +53,19 @@ def cmd_profile(args: argparse.Namespace) -> int:
     choice = profiles.chosen()
     behind = _behind(choice)
     if name is None or (name == choice and not behind):
-        suffix = f" (the running service has not switched from {behind} yet)" if behind else ""
-        print(f"profile: {choice}{suffix}")
+        suffix = said("profile_behind", running=behind) if behind else ""
+        print(said("profile_shown", profile=choice) + suffix)
         return 0
     if name != choice:
         try:
             profiles.switch(name, source="cli")
         except OSError as exc:
-            print(f"jarvis: could not switch to {name}: {exc}", file=sys.stderr)
+            print(f"jarvis: {said('profile_not_switched', to=name, why=exc)}", file=sys.stderr)
             return 1
-    said, code = _apply(name)
-    print(f"profile: {name}")
-    if said:
+    line, code = _apply(name)
+    print(said("profile_shown", profile=name))
+    if line:
         print(
-            said if code == 0 else f"jarvis: {said}", file=sys.stdout if code == 0 else sys.stderr
+            line if code == 0 else f"jarvis: {line}", file=sys.stdout if code == 0 else sys.stderr
         )
     return code

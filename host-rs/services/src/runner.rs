@@ -16,16 +16,12 @@ use std::{
 };
 
 use rustix::process::{Pid, Signal, kill_process};
-use signal_hook::{
-    consts::{SIGHUP, SIGINT, SIGTERM},
-    flag,
-};
 
 use crate::{
     contract::{UPDATES, of_updates},
     place::Place,
     python::trouble,
-    signals::heard,
+    signals,
     ways::{Call, Ended, Ways},
 };
 
@@ -53,13 +49,9 @@ impl<'a> Runner<'a> {
     ///
     /// The signals cannot be taken.
     pub fn new(place: &'a Place) -> io::Result<Self> {
-        let stopped = Arc::default();
-        for signal in heard(&[SIGINT, SIGTERM, SIGHUP]) {
-            flag::register(signal, Arc::clone(&stopped))?;
-        }
         Ok(Self {
             place,
-            stopped,
+            stopped: signals::stop()?,
             undisturbed: false,
         })
     }

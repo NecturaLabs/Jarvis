@@ -103,6 +103,7 @@
 /packages/jarvis-host/src/jarvis_host/rustpersona.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/rustsessions.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/rustguides.py          @Nectura
+/packages/jarvis-host/src/jarvis_host/rustswitching.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/settingscheck.py       @Nectura
 /deploy/                                       @Nectura
 /cli-rs/                                       @Nectura

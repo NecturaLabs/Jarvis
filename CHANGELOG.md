@@ -55,6 +55,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   gives the figures; Jarvis reads them without extra rights and tests no drive. Set `processes = "rust"` under `[tools]`.
 - `jarvis-tools` can also read the guides Jarvis works by: its own, yours, those of the plugins you enabled and
   Omarchy's. It is off by default: set `guides = "rust"` under `[tools]`.
+- `jarvis-tools` can also switch the model and the profile when Jarvis does it for you, by the same rules and under the
+  same locks. It is off by default: set `switching = "rust"` under `[tools]`.
 - `jarvis-tools` can also run the shell commands you say and those in a project folder, also the ones that go on in the
   background, with the same limits and the same sandbox. It is off by default: set `commands = "rust"` under `[tools]`.
 - `jarvis-tools` can also make, change and redact the PDF, Word and Excel files of Jarvis Web's accounts, with the code
@@ -377,6 +379,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   writes `archive`, and one that is broken off leaves no file. It does `forget --everything`, too, which no longer
   follows a linked `sandbox` folder to the transcripts there, and deletes nothing when its question cannot be shown.
   All of them also answer from Rust in the sandbox profile and, as far as they have an answer for one, for an agent.
+- Switching the model while the model server is off no longer starts it. `jarvisctl model coding` then changes what the
+  server loads when you start it next, and says so. A server that you stop during a switch stays stopped.
+- A switch of the model counts as soon as the restarted server answers, not after the whole load. If the command or the
+  service ends while the model loads, the mode and the server stay on the same model. The voice service mends within a
+  minute what a switch killed before that left behind. Ctrl+C while the model loads ends only the waiting.
+- `jarvisctl model` and `jarvisctl profile` are answered by the Rust program, also when they switch, with the same words,
+  exit codes and `--agent` line.
 - `jarvisctl memory` is answered by the Rust program too, with the same words, exit codes and `--agent` line. When one of
   several memories cannot be forgotten, the audit log now names those that were; before, it named none. When the audit
   log cannot be written, the command says so and ends with 1; before, only the log files told of it.

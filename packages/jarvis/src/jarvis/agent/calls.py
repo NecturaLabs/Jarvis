@@ -1,5 +1,6 @@
 """The `Agent` layer that runs the calls of one model message and records what each did."""
 
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -45,6 +46,7 @@ from jarvis.operations import (
     OperationStoppedError,
     Result,
     cut_inert,
+    handling,
     inert_chars,
 )
 from jarvis.policy import GIVES_ADDRESSES, ON_THE_PC, TRUSTED_ORIGINS, Origin
@@ -693,7 +695,8 @@ class AgentCalls(AgentGate):
             return [result]
         if hooks.cancelled():
             return [Result("Stopped: Jarvis is shutting down.", ok=False, category="cancelled")]
-        refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
+        with handling(turn.request) if turn.request is not None else contextlib.nullcontext():
+            refused = self._modes.switch(result.mode, lambda line: tell_owner(hooks, line))
         if refused:
             return [
                 Result(

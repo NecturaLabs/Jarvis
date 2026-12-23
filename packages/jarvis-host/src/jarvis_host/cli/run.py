@@ -1066,8 +1066,12 @@ def _keep_server(keeper: strataguard.Keeper) -> None:
 
 
 def _check_mode_idle(switcher: modes.Switcher) -> None:
-    """Keep warming and later idle checks available when the mode files cannot be opened."""
+    """Keep warming and later idle checks available when the mode files cannot be opened.
+
+    A switch that was killed half way is made whole first.
+    """
     try:
+        switcher.mend()
         switcher.back_if_idle()
     except OSError as exc:
         log.warning("could not check for an expired coding mode: %s", exc)

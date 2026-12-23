@@ -70,6 +70,15 @@
       "jarvis_wav": "Jarvis WAV saved: {file}"
     }
   },
+  "model": {
+    "mode": "mode: {mode} (model {state})",
+    "off": "server not running",
+    "one": "{mark} {mode}: {name}, {context} tokens of context",
+    "purpose": "    {purpose}",
+    "no_own": "coding mode has no model of its own (strata.coding_run_config is unset): it changes the limits, the context and the prompt",
+    "back": "back to normal after {minutes} minutes unused",
+    "how": "switch with: model normal | model coding"
+  },
   "live_only": {
     "commands": ["setup", "start", "update", "model", "unload"],
     "said": "jarvisctl: `{command}` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first."

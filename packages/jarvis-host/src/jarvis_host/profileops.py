@@ -1,6 +1,9 @@
 """`switch_profile`: the owner's way to move Jarvis between live and the sandbox (ADR 0043)."""
 
-from typing import Any
+from __future__ import annotations
+
+import functools
+from typing import TYPE_CHECKING, Any
 
 from jarvis import paths, profiles
 from jarvis.files import write_atomic
@@ -13,13 +16,18 @@ from jarvis.operations import (
     Result,
     current_request,
 )
+from jarvis_host import rustswitching
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
+from jarvis_host.services import said
+
+if TYPE_CHECKING:
+    from jarvis.config import ToolsConfig
 
 NAME = "switch_profile"
 SERIOUS = "it moves Jarvis between the owner's own profile and the sandbox"
 
 
-def _switch(args: dict[str, Any]) -> Result:
+def _switch(args: dict[str, Any], tools: ToolsConfig | None = None) -> Result:
     """Choose the profile and leave the note that restarts the voice service once idle.
 
     The request must be the owner's own: not heard in PC audio, run by a schedule, begun by a note,
@@ -31,6 +39,9 @@ def _switch(args: dict[str, Any]) -> Result:
         OperationRefusedError: the request is not the owner's own, or does not name the choice.
         OperationError: the choice could not be written.
     """
+    to = str(args["profile"])
+    if (done := rustswitching.switch_profile(tools, to)) is not None:
+        return done
     request = refuse_unless_owner(
         current_request(),
         "switch profiles",
@@ -39,28 +50,18 @@ def _switch(args: dict[str, Any]) -> Result:
         # one session, and the owner's words below must name the profile all the same.
         allowed_outside=REMEMBERED_ORIGINS,
     )
-    to = str(args["profile"])
     if not owns_effect({"profile": to}, request.words):
         # Text a caller stored (a persona, a note) reaches the prompt in a later owner request
         # that never asked for this: the owner's own words in this request must name it.
-        msg = (
-            f"the owner's words in this request do not name the {to} profile, and a switch "
-            "needs them to. Ask the owner which profile they want."
-        )
-        raise OperationRefusedError(msg)
+        raise OperationRefusedError(said("profile_not_named", to=to))
     if to == profiles.chosen():
-        return Result(f"Jarvis is in the {to} profile already.")
+        return Result(said("profile_same", to=to))
     try:
         profiles.switch(to, source="tool")
         write_atomic(paths.restart_pending_file(), "profile switched\n", 0o600)
     except OSError as exc:
-        msg = "the profile could not be switched. Tell the owner in a few words."
-        raise OperationError(msg) from exc
-    return Result(
-        f"Switched to the {to} profile. Jarvis restarts once this reply ends and the next "
-        f"request runs in {to}. Say so in a few words.",
-        spoken=f"Switching to {to}. Give me a few seconds.",
-    )
+        raise OperationError(said("profile_failed")) from exc
+    return Result(said("profile_switched", to=to), spoken=said("profile_spoken", to=to))
 
 
 def _serious(args: dict[str, Any]) -> str:
@@ -73,8 +74,8 @@ def _serious(args: dict[str, Any]) -> str:
     return SERIOUS if args.get("profile") == paths.LIVE else ""
 
 
-def operation() -> Operation:
-    """Return `switch_profile`."""
+def operation(tools: ToolsConfig | None = None) -> Operation:
+    """Return `switch_profile`, made by the side that `[tools] switching` names."""
     return Operation(
         "switch_profile",  # NAME, written out for the product-rule scan
         "Switch Jarvis to its live or its sandbox profile, when the owner asks for it in any "
@@ -86,7 +87,7 @@ def operation() -> Operation:
             "required": ["profile"],
             "additionalProperties": False,
         },
-        _switch,
+        functools.partial(_switch, tools=tools),
         serious=_serious,
         spoken_summary=lambda args: f"switch to {args.get('profile', 'the other')}",
     )

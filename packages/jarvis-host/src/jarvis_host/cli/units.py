@@ -27,10 +27,15 @@ class StrataUnits:
 
     @staticmethod
     def restart() -> bool:
-        """Reload the units and restart the model server; return whether systemd took it."""
+        """Reload the units and restart the model server; return whether systemd took it.
+
+        A plain `restart` would start one that was turned off a moment ago: only one that ended
+        by itself is started.
+        """
         systemctl("daemon-reload")
+        ended = not StrataUnits.active() and not StrataUnits.turned_off()
         reset_failed(STRATA_UNIT)
-        return systemctl("restart", STRATA_UNIT) == 0
+        return systemctl("restart" if ended else "try-restart", STRATA_UNIT) == 0
 
 
 def systemctl(*args: str) -> int:

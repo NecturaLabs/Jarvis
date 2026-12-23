@@ -64,16 +64,7 @@ type Values = Map<String, Value>;
 /// Does it, or leaves it to Python before anything is said.
 pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
     let Settings { values, notes } = settings;
-    let call = Call {
-        command: LINE.command_name(asked.command)?,
-        place: place.clone(),
-        agent,
-        // People read them before the answer.
-        errors: if agent { notes.clone() } else { Vec::new() },
-        lines: Vec::new(),
-        fields: Map::new(),
-        unheard: false,
-    };
+    let call = Call::new(asked, agent, notes, place)?;
     match asked.command {
         "speed" => speed(call, asked.value("value")?),
         "voice" => voice(call, asked.value("name")?, &values["audio"]),
@@ -89,15 +80,16 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
 }
 
 /// One command that changes something.
-struct Call {
+pub struct Call {
     command: &'static str,
-    place: Place,
+    pub place: Place,
     /// Whether the answer is one line of JSON.
-    agent: bool,
+    pub agent: bool,
     /// What an agent is told at the end.
     lines: Vec<String>,
     errors: Vec<String>,
-    fields: Values,
+    /// What else an agent is told when all went well.
+    pub fields: Values,
     /// Whether something could not be written to the user.
     unheard: bool,
 }
@@ -126,8 +118,22 @@ impl Talk for Call {
 }
 
 impl Call {
+    /// `notes` are what is said of the settings.
+    pub fn new(asked: &Asked, agent: bool, notes: &[String], place: &Place) -> Option<Self> {
+        Some(Self {
+            command: LINE.command_name(asked.command)?,
+            place: place.clone(),
+            agent,
+            // People read them before the answer.
+            errors: if agent { notes.to_vec() } else { Vec::new() },
+            lines: Vec::new(),
+            fields: Map::new(),
+            unheard: false,
+        })
+    }
+
     /// The answer that `work` gives, which returns the exit code.
-    fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
+    pub fn goes(mut self, work: impl FnOnce(&mut Self) -> u8 + 'static) -> Answer {
         Answer::Goes(Box::new(move || {
             let code = work(&mut self);
             self.close(code)
@@ -145,7 +151,7 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "pc-audio" | "wake" => {
+                "model" | "pc-audio" | "wake" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {
@@ -193,7 +199,7 @@ impl Call {
     }
 
     /// Writes down that a setting changed. Returns whether it could.
-    fn audit(&mut self, values: &Values, event: &Value) -> bool {
+    pub fn audit(&mut self, values: &Values, event: &Value) -> bool {
         // The user's own folder may be reached by a link, as when it lies on another drive.
         let state = Path::new(&self.place.state);
         let state = state.canonicalize().unwrap_or_else(|_| state.to_owned());
@@ -227,14 +233,18 @@ impl Call {
     }
 
     /// Restarts the voice service if it runs, and never starts the model.
-    fn restart(&mut self) -> bool {
+    pub fn restart(&mut self) -> bool {
         let place = self.place.clone();
+        self.apart(|call| restart_running_voice(&place, call, true))
+    }
+
+    /// Does work that starts programs. What they print must not stand beside the one line for an agent.
+    pub fn apart<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
         if !self.agent {
-            return restart_running_voice(&place, self, true);
+            return work(self);
         }
-        // What `systemctl` prints must not stand beside the one line for an agent.
         let kept = Kept::begin();
-        let restarted = restart_running_voice(&place, self, true);
+        let done = work(self);
         let [out, err] = kept.map(Kept::end).unwrap_or_default();
         let lines = |said: &str| -> Vec<String> {
             let lines = said.split(agent::BREAKS).map(str::to_owned);
@@ -242,7 +252,7 @@ impl Call {
         };
         self.lines.extend(lines(&out));
         self.errors.extend(lines(&err));
-        restarted
+        done
     }
 }
 
