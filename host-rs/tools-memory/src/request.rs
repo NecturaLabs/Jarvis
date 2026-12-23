@@ -10,15 +10,42 @@ use serde_json::Value;
 
 use crate::{Failed, facts::refused};
 
-/// What is known of a request. None of it is optional.
+/// Who asked. None of it is optional.
 #[derive(Clone, Copy)]
-pub struct Facts {
+pub struct Asker {
     /// The user asked for it directly.
     owner_asked: bool,
     /// It was heard in PC audio.
     heard: bool,
     /// It was scheduled earlier.
     scheduled: bool,
+}
+
+impl Asker {
+    pub fn read(said: &Value) -> Option<Self> {
+        let fact = |name: &str| said.get(name)?.as_bool();
+        Some(Self {
+            owner_asked: fact("owner_asked")?,
+            heard: fact("heard")?,
+            scheduled: fact("scheduled")?,
+        })
+    }
+
+    /// An error for all but the user's own request: the end of the name that the reason has.
+    pub fn own(self) -> Result<(), &'static str> {
+        match (self.heard, self.scheduled) {
+            _ if self.owner_asked && !self.scheduled => Ok(()),
+            (true, _) => Err("_heard"),
+            (_, true) => Err("_scheduled"),
+            _ => Err(""),
+        }
+    }
+}
+
+/// What is known of a request. None of it is optional.
+#[derive(Clone, Copy)]
+pub struct Facts {
+    asker: Asker,
     /// Outside text came into it, or into the conversation it remembers.
     outside: bool,
     /// PC audio played just before it, so what was heard may not have been the user.
@@ -31,9 +58,7 @@ impl Facts {
     pub fn read(said: &Value) -> Option<Self> {
         let fact = |name: &str| said.get(name)?.as_bool();
         Some(Self {
-            owner_asked: fact("owner_asked")?,
-            heard: fact("heard")?,
-            scheduled: fact("scheduled")?,
+            asker: Asker::read(said)?,
             outside: fact("outside")?,
             overlap: fact("overlap")?,
             told_empty: fact("told_empty")?,
@@ -42,38 +67,29 @@ impl Facts {
 
     /// Whether it is the user's own request, made now.
     pub fn is_own(self) -> bool {
-        self.owner_asked && !self.scheduled
+        self.asker.own().is_ok()
     }
 
     /// Whether somebody heard in PC audio asked, with the user's leave.
     pub fn is_heard(self) -> bool {
-        self.heard
+        self.asker.heard
     }
 
     /// Refuses all but the user's own request. `what` is `change` or `read`.
     pub fn own(self, what: &str) -> Result<(), Failed> {
-        if self.is_own() {
-            return Ok(());
-        }
-        let why = match self.instead() {
-            "" => what.to_owned(),
-            instead => format!("{what}_{instead}"),
-        };
-        Err(Failed::refused(refused(&why)))
+        let asked = self.asker.own();
+        asked.map_err(|because| Failed::refused(refused(&format!("{what}{because}"))))
     }
 
     /// What it was instead of the user's own request, if that is known.
     pub fn instead(self) -> &'static str {
-        match (self.heard, self.scheduled) {
-            (true, _) => "heard",
-            (_, true) => "scheduled",
-            _ => "",
-        }
+        let because = self.asker.own().err().unwrap_or_default();
+        because.trim_start_matches('_')
     }
 
     /// Whether what it saves is marked as saved beside outside text.
     pub fn marks(self) -> bool {
-        self.outside || self.heard
+        self.outside || self.asker.heard
     }
 }
 

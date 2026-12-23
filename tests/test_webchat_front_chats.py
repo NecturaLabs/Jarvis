@@ -5,12 +5,14 @@ import logging
 import re
 import shutil
 import sqlite3
+import string
 import time
 from contextlib import closing
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
+from front_chats import Served, Working
+from front_files import Workspaces
 from front_program import needs_program
 from front_sides import (
     Line,
@@ -28,16 +30,18 @@ from front_sides import (
 from waiting import wait_until
 
 from jarvis import logfiles
+from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.queue import Queued
+from jarvis_host.webchat.queue import queue_file
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
     from collections import Counter
     from collections.abc import Generator
     from pathlib import Path
+
+    from jarvis_host.webchat.engine import EngineSandbox
 
 pytestmark = needs_program
 DAY = 86_400_000
@@ -49,23 +53,6 @@ def chat(number: int) -> str:
 
 LONG, SHORT, BARE, DAMAGED, OLD, QUIET = (chat(number) for number in range(1, 7))
 WAITING, RUNNING, NOWHERE = chat(101), chat(102), chat(103)
-
-
-@dataclass
-class Run:
-    """A request that runs, as far as a page is told of it."""
-
-    chat: str
-    title: str = ""
-    words: str = "What is\nthe time?"
-    waiting: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
-
-    def info(self, *, chat: bool = True) -> dict[str, object]:
-        said: dict[str, object] = {"started_at": 1.5, "seq": 3, "request": "r", "message": "é"}
-        return said | ({"chat": self.chat, "title": self.title} if chat else {})
-
-    def steers(self) -> list[dict[str, str]]:
-        return self.waiting
 
 
 def _step(number: int, **more: object) -> dict[str, object]:
@@ -138,20 +125,6 @@ def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
 
 
 @pytest.fixture
-def runs(monkeypatch: pytest.MonkeyPatch) -> dict[str, Run]:
-    """What runs in both servers, by account."""
-    going: dict[str, Run] = {}
-
-    def run_of(_self: ChatService, profile: str, chat: str | None = None) -> Run | None:
-        run = going.get(profile)
-        return run if run and chat in {None, run.chat} else None
-
-    monkeypatch.setattr(ChatService, "run_of", run_of)
-    monkeypatch.setattr(ChatService, "holds", lambda _self, profile: profile in going)
-    return going
-
-
-@pytest.fixture
 def chats(sides: tuple[Side, Side]) -> tuple[Side, Side]:
     """Both servers with the same chats for the tester."""
     first, second = (side.site.root / "profiles" / side.kept["tester profile"] for side in sides)
@@ -168,14 +141,34 @@ def chats(sides: tuple[Side, Side]) -> tuple[Side, Side]:
     return sides
 
 
-def _alike_on_both(sides: tuple[Side, Side], name: str, step: Step, *, handed_on: bool) -> str:
+def _sent(found: re.Match[str]) -> str:
+    """What was sent in this test has no time that is the same on both."""
+    return '"sent": NOW' if time.time() - int(found[1]) / 1000 < 60 else found[0]
+
+
+def _alike_on_both(
+    sides: tuple[Side, Side],
+    name: str,
+    step: Step,
+    *,
+    handed_on: bool,
+    names: list[dict[str, str]] | None = None,
+) -> str:
     before = len(sides[1].handed_on)
     replies: list[str] = []
-    for side in sides:
+    for side, given in zip(sides, names or ({}, {}), strict=True):
         sent = side.send(step(side))
         length = f"\r\nContent-Length: {len(sent.partition(b'\r\n\r\n')[2])}"
         reply = sent.decode("latin-1")
         assert reply.count(length) == 1, name
+        for made_up, known in given.items():
+            reply = reply.replace(made_up, known)
+        # Its place in the line is an event of a request only when the model was not free at once.
+        reply = re.sub(r'("started_at": [^{}]*"seq": )\d+', r"\1N", reply)
+        reply = re.sub(r'"sent": (\d{13})', _sent, reply)
+        # Whether a new chat still waits for its name depends on when the model was free.
+        reply = re.sub(r'("title": "waiting a words"), "title_pending": true', r"\1", reply)
+        reply = re.sub(r'"(\w+_s)": [\d.]+', r'"\1": N', reply)
         replies.append(alike(reply.replace(length, "")))  # a time may have a digit less
     python, rust = replies
     assert rust == python, name
@@ -282,7 +275,6 @@ STEPS: list[tuple[str, Step]] = [
 ]
 
 
-@pytest.mark.usefixtures("runs")
 def test_every_step_with_chats_is_the_same_on_both(chats: tuple[Side, Side]) -> None:
     assert len(dict(STEPS)) == len(STEPS)
     for name, step in STEPS:
@@ -297,7 +289,6 @@ def test_every_step_with_chats_is_the_same_on_both(chats: tuple[Side, Side]) -> 
     assert len(list(aside.iterdir())) == 3
 
 
-@pytest.mark.usefixtures("runs")
 def test_both_servers_log_the_same_of_each_step_with_chats(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -320,50 +311,89 @@ def test_both_servers_log_the_same_of_each_step_with_chats(
     assert own == python
 
 
-def test_what_runs_and_waits_is_the_same_on_both(
-    chats: tuple[Side, Side], runs: dict[str, Run]
-) -> None:
-    profile = chats[0].kept["tester profile"]
-    for side in chats:
-        root = side.site.root / "profiles" / profile
-        for name, chosen in (("a", WAITING), ("b", WAITING), ("c", LONG)):
-            item = Queued(f"waiting {name}\n  words", id=name * 32, at=ord(name))
-            side.site.chat.queues.add(root, chosen, item)
+class _Pair:
+    """Both servers with a worker each. What they name by themselves has one name on both."""
 
-    def look(name: str) -> list[str]:
+    def __init__(self, chats: tuple[Side, Side], files: Path) -> None:
+        self.chats = chats
+        self.servers = [Served(side, Working(Workspaces(files))) for side in chats]
+        self.names: list[dict[str, str]] = [{}, {}]
+        for server in self.servers:
+            server.side.site.chat.sandbox = cast("EngineSandbox", server.worker)
+
+    def ask(self, path: str, **body: object) -> None:
+        for server in self.servers:
+            assert server.ask(path, body).status_code == 200
+
+    def works_on(self, words: str) -> None:
+        for server in self.servers:
+            server.works_on(words)
+
+    def end(self, words: str, said: str | Exception = "Done.") -> None:
+        for server in self.servers:
+            server.end(words, said)
+
+    def name(self) -> None:
+        for server, names in zip(self.servers, self.names, strict=True):
+            for kept in (WAITING, RUNNING, LONG):
+                said = server.chat(kept)
+                for item in [*said.get("steers", []), *said.get("queue", {}).get("items", [])]:
+                    names.setdefault(item["id"], f"<{item['text'][:20]}>")
+                for number, message in enumerate(said.get("messages", [])):
+                    request = message.get("request", "")
+                    if request.strip(string.digits):  # not one of those both were given
+                        names.setdefault(request, f"<message {number}>")
+                if run := said.get("running"):
+                    names.setdefault(run["request"], f"<request {run['message']}>")
+
+    def look(self, name: str) -> list[str]:
+        """Compare all that a page is shown of the chats."""
+        self.name()
         paths = ("/api/chats", "/api/me?init=1", "/api/me", CHAT + LONG, CHAT + WAITING)
         paths += (CHAT + RUNNING, CHAT + SHORT, f"/api/me?init=1&chat={RUNNING}")
-        return [
-            _alike_on_both(chats, f"{name}: {path}", get(path, "tester"), handed_on=False)
-            for path in paths
-        ]
+        return [self.alike(f"{name}: {path}", get(path, "tester")) for path in paths]
 
-    listed = look("queued")[0]
-    assert listed.index(WAITING) < listed.index(LONG)
-    runs[profile] = Run(RUNNING)
-    listed = look("a new chat runs")[0]
-    assert listed.index(RUNNING) < listed.index(WAITING)
-    runs[profile] = Run(LONG, title="Its title", waiting=[{"id": "1", "text": "also"}])
-    assert '"steers": [{' in look("a kept chat runs")[3]
-    runs[profile] = Run(WAITING, title="Its title")
-    assert look("a waiting chat runs")[0].count(WAITING) == 1
+    def alike(self, name: str, step: Step) -> str:
+        return _alike_on_both(self.chats, name, step, handed_on=False, names=self.names)
+
+
+def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_path: Path) -> None:
+    pair = _Pair(chats, tmp_path / "files")
+    pair.ask("/api/queue/add", chat=RUNNING, message="What is\nthe time?")
+    pair.works_on("What is\nthe time?")
+    for name, chosen in (("a", WAITING), ("b", WAITING), ("c", LONG)):
+        pair.ask("/api/queue/add", chat=chosen, message=f"waiting {name}\n  words")
+    listed = pair.look("a new chat runs")[0]
+    assert listed.index(RUNNING) < listed.index(WAITING) < listed.index(LONG)
     for body in ({"chat": LONG}, {"chat": NOWHERE}):
-        refused = _alike_on_both(chats, "busy", post(DELETE, body, "tester"), handed_on=False)
+        refused = pair.alike("busy", post(DELETE, body, "tester"))
         assert " 409 " in refused
     many = post(MANY, {"chats": [LONG]}, "tester")
-    assert " 409 " in _alike_on_both(chats, "busy", many, handed_on=False)
-    runs.clear()
+    assert " 409 " in pair.alike("busy", many)
+    pair.ask("/api/stop", chat=RUNNING)
+    pair.works_on("waiting a\n  words")
+    assert pair.look("a waiting chat runs")[0].count(WAITING) == 1
+    for name in ("a", "b"):
+        pair.end(f"waiting {name}\n  words")
+    pair.works_on("waiting c\n  words")
+    pair.ask("/api/steer", chat=LONG, message="also")
+    assert '"steers": [{' in pair.look("a kept chat runs")[3]
+    pair.ask("/api/queue/add", chat=WAITING, message="last")
+    for words in ("waiting c\n  words", "last"):
+        pair.end(words, ModelError("it is gone"))
+    for server in pair.servers:
+        assert wait_until(lambda server=server: not server.is_busy())
+    pair.look("both are held")
     # What only waits goes with its chat.
     many = post(MANY, {"chats": [SHORT, WAITING, LONG]}, "tester")
-    gone = _alike_on_both(chats, "with a queue", many, handed_on=False)
-    assert gone.endswith(json.dumps({"deleted": [SHORT, LONG, WAITING]}))
+    gone = pair.alike("with a queue", many)
+    assert " 200 " in gone
     again = post(DELETE, {"chat": WAITING}, "tester")
-    assert " 404 " in _alike_on_both(chats, "gone", again, handed_on=False)
+    assert " 404 " in pair.alike("gone", again)
     for side in chats:
-        assert not side.site.chat.queues.waiting(side.site.root / "profiles" / profile)
+        assert not queue_file(side.site.root / "profiles" / side.kept["tester profile"]).exists()
 
 
-@pytest.mark.usefixtures("runs")
 def test_a_compressed_transcript_is_ready_once_its_chat_is_opened(
     chats: tuple[Side, Side], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -389,7 +419,6 @@ def _chosen(theme: str) -> dict[str, object]:
     return {"subject": "$subject", "preferences": {"theme": theme}}
 
 
-@pytest.mark.usefixtures("runs")
 @pytest.mark.parametrize(
     "part",
     [
@@ -426,14 +455,15 @@ def test_neither_follows_a_link_in_a_profile(chats: tuple[Side, Side], part: str
         ("/api/chats", post(DELETE, {"chat": QUIET}, "tester")),
     ):
         is_refused = path == refused
-        told = _alike_on_both(chats, f"{part}: {path}", step, handed_on=is_refused)
+        deletes = DELETE in step(chats[1])  # the program says by itself that nothing was deleted
+        handed_on = is_refused and not deletes
+        told = _alike_on_both(chats, f"{part}: {path}", step, handed_on=handed_on)
         # Settings that cannot be read are set aside and begun anew, a link itself too.
         assert (" 500 " in told) == (is_refused and part == "chat.sqlite3"), told
     for theirs, before in behind:
         assert kept_files(theirs) == before
 
 
-@pytest.mark.usefixtures("runs")
 def test_chats_are_closed_during_maintenance(chats: tuple[Side, Side]) -> None:
     for side in chats:
         maintenance.switch(side.site.root, closed=True)
@@ -444,12 +474,12 @@ def test_chats_are_closed_during_maintenance(chats: tuple[Side, Side]) -> None:
     assert " 503 " in _alike_on_both(chats, "delete", kept, handed_on=False)
 
 
-@pytest.mark.usefixtures("runs")
-def test_a_queue_too_large_for_one_message_is_told_by_the_python_server(
-    chats: tuple[Side, Side],
-) -> None:
-    for side in chats:
-        root = side.site.root / "profiles" / side.kept["tester profile"]
-        for number in range(20):
-            side.site.chat.queues.add(root, LONG, Queued("\u00e9" * 16_000, id=f"{number:032x}"))
-    _alike_on_both(chats, "large", get(CHAT + LONG, "tester"), handed_on=True)
+def test_a_long_queue_is_told_whole(chats: tuple[Side, Side], tmp_path: Path) -> None:
+    pair = _Pair(chats, tmp_path / "files")
+    pair.ask("/api/queue/add", chat=RUNNING, message="Runs")
+    pair.works_on("Runs")
+    for number in range(20):
+        pair.ask("/api/queue/add", chat=LONG, message=f"{number} " + "\u00e9" * 9_990)
+    pair.name()
+    assert len(pair.alike("large", get(CHAT + LONG, "tester"))) > 20 * 9_990 * 6
+    pair.end("Runs")

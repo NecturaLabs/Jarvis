@@ -42,7 +42,7 @@ class RustPersonaStore(PersonaStore):
             args,
             self._path,
             person=self._person,
-            what="the style was",
+            stopped="the request ended first, so the style was not changed",
             words=words,
         )
 
@@ -76,7 +76,12 @@ class RustOwnerDetails(OwnerDetails):
         """Return what the program did, None when Python must do it and empty when nobody knows."""
         person = "user" if self._web else self._person
         return ask(
-            self._program, owner.NAME, args, self._path, person=person, what="the details were"
+            self._program,
+            owner.NAME,
+            args,
+            self._path,
+            person=person,
+            stopped="the request ended first, so the details were not changed",
         )
 
     @override

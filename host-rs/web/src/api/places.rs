@@ -2,11 +2,13 @@
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 /// Of each kind.
 const MOST: usize = 3;
+/// Pages that follow a request. A person with many tabs has a few on each device.
+const MOST_PAGES: usize = 24;
 
 /// What takes a place of an account. A disconnect must not wait for a call to end.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,14 +16,15 @@ pub enum Kind {
     Spotify,
     SpotifyDisconnect,
     Speech,
+    Page,
 }
 
-#[derive(Default)]
-pub struct Places(Mutex<HashMap<(String, Kind), usize>>);
+#[derive(Clone, Default)]
+pub struct Places(Arc<Mutex<HashMap<(String, Kind), usize>>>);
 
 /// One of an account's places, free again when this is dropped.
-pub struct Place<'a> {
-    all: &'a Places,
+pub struct Place {
+    all: Places,
     of: (String, Kind),
 }
 
@@ -31,18 +34,22 @@ impl Places {
     }
 
     /// A place for one more of an account's `kind`, if it has one left.
-    pub fn take(&self, profile: &str, kind: Kind) -> Option<Place<'_>> {
+    pub fn take(&self, profile: &str, kind: Kind) -> Option<Place> {
         let of = (profile.to_owned(), kind);
         let mut taken = self.taken();
         let count = taken.entry(of.clone()).or_default();
-        (*count < MOST).then(|| {
+        let most = if kind == Kind::Page { MOST_PAGES } else { MOST };
+        (*count < most).then(|| {
             *count += 1;
-            Place { all: self, of }
+            Place {
+                all: self.clone(),
+                of,
+            }
         })
     }
 }
 
-impl Drop for Place<'_> {
+impl Drop for Place {
     fn drop(&mut self) {
         let mut taken = self.all.taken();
         if let Some(count) = taken.get_mut(&self.of) {
@@ -68,6 +75,13 @@ mod tests {
         assert!(places.take("one", Kind::Speech).is_none());
         assert!(places.take("one", Kind::Spotify).is_some());
         assert!(places.take("another", Kind::Speech).is_some());
+        let pages: Vec<_> = (0..MOST_PAGES)
+            .map(|_| places.take("one", Kind::Page))
+            .collect();
+        assert!(pages.iter().all(Option::is_some));
+        assert!(places.take("one", Kind::Page).is_none());
+        assert!(places.take("another", Kind::Page).is_some());
+        drop(pages);
         held.pop();
         assert!(places.take("one", Kind::Speech).is_some());
         held.clear();

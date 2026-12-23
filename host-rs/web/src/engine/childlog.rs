@@ -333,6 +333,7 @@ mod tests {
 
     use jarvis_system::folder::Private;
     use serde_json::json;
+    use tokio::{io::AsyncWriteExt as _, net::unix::pipe::Sender};
 
     use super::*;
 
@@ -484,15 +485,18 @@ mod tests {
     #[tokio::test]
     async fn a_line_without_an_end_is_read_in_pieces() -> anyhow::Result<()> {
         let (read, write) = pipe_with(PipeFlags::CLOEXEC | PipeFlags::NONBLOCK)?;
-        let mut write = fs::File::from(write);
-        write.write_all(&[b'x'; 40_000])?;
-        write.write_all(b"\n{}\n")?;
-        drop(write);
+        let mut write = Sender::from_owned_fd(write)?;
+        // A pipe has little room while the user has many others open, so it is read meanwhile.
+        let written = tokio::spawn(async move {
+            write.write_all(&[b'x'; 40_000]).await?;
+            write.write_all(b"\n{}\n").await
+        });
         let mut from = BufReader::new(Receiver::from_owned_fd(read)?);
         let (mut line, mut sizes) = (Vec::new(), Vec::new());
         while next(&mut from, &mut line).await {
             sizes.push(line.len());
         }
+        written.await??;
         assert_eq!(sizes, [16384, 16384, 7233, 3]);
         Ok(())
     }

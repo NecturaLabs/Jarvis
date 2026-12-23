@@ -25,10 +25,11 @@ from jarvis.config import ModelConfig, WebchatConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat import __main__ as entry
-from jarvis_host.webchat import artifact_api
+from jarvis_host.webchat import artifact_api, front
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontServer
+from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -37,6 +38,8 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+    from jarvis_host.webchat.engine import EngineSandbox
 
 type Line = tuple[tuple[str, object], ...]
 SITE = "https://chat.example.test"
@@ -144,7 +147,8 @@ class Side:
         return self.site.auth_store
 
 
-def _identity(email: str, principal: str) -> Identity:
+def identity(email: str, principal: str) -> Identity:
+    """Return who a provider says signs in with this address."""
     if not principal.isdigit():
         principal = "google:" + hashlib.sha256(f"google:{principal}".encode()).hexdigest()
     return Identity(principal, principal[-6:], email=email)
@@ -164,7 +168,7 @@ def _seed(side: Side) -> None:
     ):
         if name not in {"owner", "discord"}:
             store.allow(email, permitted=True)
-        user = _identity(email, principal)
+        user = identity(email, principal)
         token = store.grant(user)
         assert token is not None
         side.kept[name] = token
@@ -188,11 +192,19 @@ def _link(store: AuthStore, spotify: str, *, rust: bool) -> SpotifyLink | None:
 
 
 @contextmanager
-def serving(
-    root: Path, *, rust: bool, model: StrataModel | None = None, spotify: str = ""
+def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyword-only
+    root: Path,
+    *,
+    rust: bool,
+    model: StrataModel | None = None,
+    before: Side | None = None,
+    sandbox: EngineSandbox | None = None,
+    spotify: str = "",
+    research: ResearchGateway | None = None,
 ) -> Generator[Side]:
     """Run one server on accounts of its own, behind the Rust program or not.
 
+    One that comes `before` it left its accounts in `root`, and what a restart goes on with.
     `spotify` is the address of a test's own, for accounts to link.
     """
 
@@ -208,12 +220,13 @@ def serving(
     site = Site(
         SITE,
         root,
-        ChatService(model or mocked),
+        ChatService(model or mocked, sandbox=sandbox),
         auth,
         page=PAGE,
         google=google,
         usage=usage,
         spotify=_link(store, spotify, rust=rust),
+        research=research or ResearchGateway(),
     )
     backend = entry.listener(0, site, None, WebchatConfig(server="python"))
     assert isinstance(backend, Server)
@@ -228,7 +241,10 @@ def serving(
 
     if rust:
         backend.process_request = counted  # ty: ignore[invalid-assignment] - for this test alone
-    _seed(side)
+    if before is None:
+        _seed(side)
+    else:
+        side.kept = before.kept
     running = FrontServer(program(), backend, [backend.socket]) if rust else backend
     side.front = running if isinstance(running, FrontServer) else None
     reports = rust_reports.reports()
@@ -236,6 +252,7 @@ def serving(
         patched.setattr(artifact_api, "builder", lambda: reports)
         thread = threading.Thread(target=running.serve_forever, daemon=True)
         thread.start()
+        front.resume(side.site)
         try:
             yield side
         finally:

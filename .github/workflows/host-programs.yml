@@ -32,6 +32,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/*persona.py"
       - "packages/jarvis-host/src/jarvis_host/owner.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
@@ -46,6 +47,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -77,6 +79,7 @@ on:
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/lifecycle.json"
       - "contracts/cases/services.json"
@@ -112,6 +115,9 @@ on:
       - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -137,6 +143,7 @@ on:
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/*persona.py"
       - "packages/jarvis-host/src/jarvis_host/owner.py"
+      - "packages/jarvis-host/src/jarvis_host/rustsessions.py"
       - "packages/jarvis-host/src/jarvis_host/*skills.py"
       - "packages/jarvis-host/src/jarvis_host/plugins.py"
       - "packages/jarvis-host/src/jarvis_host/rustguides.py"
@@ -151,6 +158,7 @@ on:
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/textfiles.py"
+      - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
       - "contracts/filters/*.json"
@@ -182,6 +190,7 @@ on:
       - "contracts/cases/serious.json"
       - "contracts/cases/gate*.json"
       - "contracts/cases/sources.json"
+      - "contracts/cases/session_search.json"
       - "contracts/cases/shown.json"
       - "contracts/cases/settings.json"
       - "packages/jarvis/src/jarvis/config_webchat.py"
@@ -212,6 +221,9 @@ on:
       - "tests/test_owner.py"
       - "tests/test_pc_*.py"
       - "tests/test_router_bench.py"
+      - "tests/session_search_cases.py"
+      - "tests/test_session_search*.py"
+      - "tests/test_transcript.py"
       - "tests/test_web*.py"
       - "tests/test_workspace.py"
       - "tests/webchat_*.py"
@@ -223,9 +235,9 @@ on:
 permissions: {}
 
 concurrency:
-  # A newer push leaves the run of the one before: a commit lands on its own result.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # On a topic branch only the newest push is tested. Every commit of the other branches keeps its own run.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/')) && 'newest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/feature/') || startsWith(github.ref, 'refs/heads/bugfix/') }}
 
 jobs:
   linux:
@@ -279,10 +291,13 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
+            tests/test_webchat_front_queue.py tests/test_webchat_front_runs.py \
+            tests/test_webchat_front_research.py \
             tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
-            tests/test_webchat_front_spotify.py tests/test_webchat_front_voice.py \
-            tests/test_webchat_front_voice_waits.py \
+            tests/test_webchat_front_socket.py tests/test_webchat_front_spotify.py \
+            tests/test_webchat_front_voice.py tests/test_webchat_front_voice_waits.py \
             tests/test_webchat_http3.py \
+            tests/test_webchat_line.py tests/test_webchat_changeover.py \
             tests/test_webchat_removed_accounts.py
           mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
             | grep -vE 'test_webchat_(front.*|http3)\.py')
@@ -430,6 +445,16 @@ jobs:
           uv run --no-sync pytest -q -p rust_persona_plugin -m "not local" tests/test_persona.py tests/test_owner.py
           uv run --no-sync pytest -q tests/test_persona_program.py
 
+      - name: The search of earlier sessions, with the program at work
+        env:
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+          PYTHONPATH: tests
+        run: |
+          set -euo pipefail
+          uv run --no-sync pytest -q -p rust_sessions_plugin -m "not local" \
+            tests/test_session_search.py tests/test_transcript.py tests/test_agent_transcript.py
+          uv run --no-sync pytest -q tests/test_session_search_program.py
+
       - name: The calculator's tests, with the program at work
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -486,15 +511,18 @@ jobs:
           chown -R me: .
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
+          export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
           rustup toolchain install 1.100.1 --profile minimal --component clippy
           rustup override set 1.100.1
           cargo clippy --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process --all-targets -- -D warnings
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!
           uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+            tests/test_webchat_turn_program.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py
           wait "$coding" || { cat coding.txt; exit 1; }

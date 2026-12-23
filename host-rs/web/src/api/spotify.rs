@@ -610,7 +610,7 @@ impl Api {
             return Err(Halt::HandOn);
         };
         let profile = &user.profile;
-        self.ask(Question::StopProfile { profile }).after_change()?;
+        self.life.stop_profile(profile);
         Ok(if self.forget_spotify(music, profile) {
             Said::json(StatusCode::OK, &json!({}))
         } else {

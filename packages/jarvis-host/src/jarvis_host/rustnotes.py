@@ -37,7 +37,7 @@ class RustNotesStore(NotesStore):
             args,
             self._path,
             person=self._person,
-            what="the notes were",
+            stopped="the request ended first, so the notes were not changed",
             step=step,
         )
 

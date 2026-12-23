@@ -8,10 +8,12 @@ import time
 from collections import deque
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from jarvis.agent.constants import MAINTENANCE
+from jarvis.contract import LIMITS as _LIMITS
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import PICTURES, Transcript, new_session_id
@@ -22,6 +24,7 @@ from jarvis_host.webchat.chaterrors import (
     ChatDrainingError,
     ChatElsewhereError,
     ChatStoppedError,
+    end_told,
 )
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
@@ -29,7 +32,6 @@ from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queued, Queues
 from jarvis_host.webchat.runs import (
-    ProfileLease,
     Run,
     runs_folder,
     transcript_folder,
@@ -38,6 +40,7 @@ from jarvis_host.webchat.runs import (
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import Kept, keep, keep_waiting
 from jarvis_host.webchat.store import MAX_TURNS, NO_CHAT
+from jarvis_host.webchat.tickets import _Ticket, _TicketTurns
 from jarvis_host.webchat.titles import (
     TITLE_QUEUE_LIMIT,
     TITLE_WAIT_S,
@@ -58,9 +61,11 @@ if TYPE_CHECKING:
     from jarvis.model import StrataModel
     from jarvis.pictures import Picture
     from jarvis_host.webchat.engine import EngineSandbox
+    from jarvis_host.webchat.program_line import ProgramLine
     from jarvis_host.webchat.site_relay import SiteRelay
     from jarvis_host.webchat.speech import Speech, StreamSpeaker
     from jarvis_host.webchat.store import Chats, Message
+    from jarvis_host.webchat.turns import Turns
 
 LOG = logging.getLogger(__name__)
 _STOPPED = object()  # a turn's result when it was stopped: what it made is kept (`keep`)
@@ -68,82 +73,8 @@ MAX_LINE = 24  # requests waiting for a model turn; the server takes 32 connecti
 MODEL_WAIT_S = 600.0  # how long a request at the front waits for the model server to come back
 MODEL_POLL_S = 2.0
 RELEASE_WAIT_S = 5.0  # how long a profile's next request waits for its finished one to let go
+RESUME_WAIT_S = 20.0
 STARTING = frozenset({"loading"})  # model states worth waiting out; others are sent as they are
-
-
-@dataclass(slots=True, eq=False)
-class _Ticket:
-    profile: str
-    request: str
-    stop: threading.Event
-    session: str = ""
-    chat: str = ""  # the chat its run is for, when it is a run (`admit`)
-    steering: Steering = field(default_factory=Steering)
-    ended: bool = False  # its reply is done and sent; the turn is let go a moment later
-    started: bool = False  # it has had its first model turn: its worker runs
-    holding: bool = False  # it holds a model turn now
-    wanting: bool = False  # it waits in the line for a model turn between its calls
-    ready: bool = False  # a turn it holds was asked for by its worker: grant it
-    cut: bool = False  # the service is restarting: its run is kept to resume
-    lease: ProfileLease = field(default_factory=ProfileLease)
-    resume_file: Path | None = None
-    tools: set[int] = field(default_factory=set[int])
-    settle: bool = False
-    command: bool = False
-    asked: bool = False  # the person stopped it (`stop`), not a sign-out or a revoked profile
-    replaced: bool = False  # and sent another message in its place: its words stay in the chat
-    kept: bool = False  # it was stopped in the line, and the chat keeps it
-    signed_out: bool = False  # its session signed out: nothing of it is kept for later
-
-    def release_run(self) -> None:
-        """Retire recovery inputs before another service can acquire this profile."""
-        run_meta.release_run(self.lease, None if self.cut else self.resume_file)
-
-
-class _TicketTurns:
-    """A running request's model turns: its worker asks for one before each model call."""
-
-    def __init__(self, service: ChatService, ticket: _Ticket) -> None:
-        self._service = service
-        self._ticket = ticket
-
-    def want(self) -> None:
-        service, ticket = self._service, self._ticket
-        with service._turn:  # ruff: ignore[private-member-access]
-            if ticket.holding:  # its first turn was held for it while the worker started
-                ticket.ready = True
-            elif not ticket.wanting:
-                ticket.wanting = True
-                service._line.append(ticket)  # ruff: ignore[private-member-access]
-
-    def poll(self) -> bool:
-        service, ticket = self._service, self._ticket
-        with service._turn:  # ruff: ignore[private-member-access]
-            if ticket.ready:
-                ticket.ready = False
-                return True
-            if ticket.wanting and service._first(ticket):  # ruff: ignore[private-member-access]
-                service._line.pop(0)  # ruff: ignore[private-member-access]
-                ticket.wanting = False
-                ticket.holding = True
-                service._turn.notify_all()  # ruff: ignore[private-member-access]
-                return True
-            return False
-
-    def ahead(self) -> int:
-        with self._service._turn:  # ruff: ignore[private-member-access]
-            line = self._service._line  # ruff: ignore[private-member-access]
-            return line.index(self._ticket) if self._ticket in line else 0
-
-    def done(self) -> None:
-        service, ticket = self._service, self._ticket
-        with service._turn:  # ruff: ignore[private-member-access]
-            ticket.holding = False
-            ticket.ready = False
-            service._turn.notify_all()  # ruff: ignore[private-member-access]
-
-    def close(self) -> None:
-        self._service._leave(self._ticket)  # ruff: ignore[private-member-access]
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,8 +90,8 @@ class _TitleJob:
     request: str = ""
 
 
-STOP_KEPT_S = 60.0  # how long a stop for a request not seen yet waits for it
-STOPS_KEPT = 32  # and how many such stops a profile keeps
+STOP_KEPT_S: float = _LIMITS["early_stop"]["seconds"]  # a stop waits for its request that long
+STOPS_KEPT: int = _LIMITS["early_stop"]["account"]  # and how many such stops a profile keeps
 
 
 @dataclass(slots=True, eq=False)
@@ -228,6 +159,7 @@ class ChatService:
     on_workspace_written: Callable[[str, int], object] | None = None
     hosting: SiteRelay | None = None
     draining: bool = False
+    keeper: ProgramLine | None = None  # the Rust program, while it keeps the line and the runs
 
     def model_status(self, *, max_age_s: float = 2.0) -> ModelStatus:
         """Return a recent model probe to avoid hammering Strata across concurrent status polls."""
@@ -263,6 +195,11 @@ class ChatService:
         (`_TicketTurns`); a request without one holds its first turn to the end. A profile that
         already has a request in line or running, or a full line, is refused (`admit`).
         """
+        if self.keeper is not None:
+            began = self.clock()
+            with self.keeper.claim(profile, lambda: stop.is_set() or waiting(1)):
+                yield self.clock() - began
+            return
         ticket = self.admit(profile, request, stop, session=session)
         with self.seated(ticket, waiting) as waited:
             yield waited
@@ -285,6 +222,8 @@ class ChatService:
             ChatDrainingError: the service is restarting.
             ChatStoppedError: the request was stopped before it arrived (`stop`).
         """
+        if self.keeper is not None:  # only the program may start one
+            raise ChatDrainingError
         ticket = _Ticket(profile, request, stop, session, chat)
         with self._turn:
             # The browser sends the next message as soon as a reply is done, which can be just
@@ -341,12 +280,49 @@ class ChatService:
             self._line.remove(ticket)
         ticket.wanting = ticket.holding = ticket.ready = False
 
-    def turns(self, ticket: _Ticket) -> _TicketTurns:
+    def turns(self, ticket: _Ticket) -> Turns:
         """Return how this request's worker asks for its model turns, one per model call."""
-        return _TicketTurns(self, ticket)
+        return ticket.keeper or _TicketTurns(self, ticket)
+
+    @contextmanager
+    def lent(
+        self,
+        ticket: _Ticket,
+        job: _Job | None,
+        wait_s: float,
+        stopped: Callable[[], None] = lambda: None,
+    ) -> Generator[None]:
+        """Let a request run here that the Rust program keeps in its line (`turn_worker.py`).
+
+        One of the profile that a crash of the program cut may still be ending: it is waited for
+        (`run_meta.wait_ended`), so that two never write to one chat. A request that is stopped
+        meanwhile is told to `stopped`.
+
+        Raises:
+            ChatStoppedError: the request was stopped before it could run.
+        """
+        profile = ticket.profile
+        ended = partial(self._turn.wait_for, lambda: profile not in self._active)
+        try:
+            with self._turn:
+                run_meta.wait_ended(ended, ticket.stop, wait_s)
+                self._active[profile] = ticket
+                self._runs.update({} if job is None else {profile: job})
+        except ChatStoppedError:
+            stopped()
+            raise
+        try:
+            yield
+        finally:
+            with self._turn:
+                del self._active[profile]
+                self._runs.pop(profile, None)
+                self._turn.notify_all()
 
     def holds(self, profile: str) -> bool:
         """Return whether this profile has a request in line or running."""
+        if self.keeper is not None:
+            return self.keeper.holds(profile)
         with self._turn:
             return self._holds(profile)
 
@@ -357,6 +333,10 @@ class ChatService:
         Raises:
             ChatBusyError: a turn or workspace change already holds the profile.
         """
+        if self.keeper is not None:
+            with self.keeper.edit(profile):
+                yield
+            return
         with self._turn:
             if self._holds(profile):
                 raise ChatBusyError
@@ -417,6 +397,8 @@ class ChatService:
         if ticket is not None:
             with self._turn:
                 ticket.ended = True
+            if ticket.keeper is not None:
+                ticket.keeper.ending()
 
     def _title_until(self, chats: Chats) -> int:
         with self._turn:
@@ -428,6 +410,9 @@ class ChatService:
     def _queue_title(self, job: _TitleJob) -> None:
         with self._turn:
             ticket = self._active.get(job.chats.file.parent.name)
+            if ticket is not None and ticket.keeper is not None:
+                ticket.keeper.title(job.key, job.until, job.words, job.reply)
+                return
             if (
                 ticket is not None
                 and not ticket.stop.is_set()
@@ -588,6 +573,9 @@ class ChatService:
 
     def stop_profile(self, profile: str) -> None:
         """Cancel this profile's request when one of its integrations is disconnected."""
+        if self.keeper is not None:
+            self.keeper.stop_profile(profile)
+            return
         with self._turn:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile:
@@ -599,6 +587,9 @@ class ChatService:
         """Cancel any request started by this specific browser session."""
         if not session:
             return
+        if self.keeper is not None:
+            self.keeper.end_session(profile, session)
+            return
         with self._turn:
             for ticket in (*self._active.values(), *self._line):
                 if ticket.profile == profile and ticket.session == session:
@@ -609,6 +600,8 @@ class ChatService:
 
     def line(self, profile: str) -> dict[str, object]:
         """Report the line as one profile may see it: counts, its own place, its last timings."""
+        if self.keeper is not None:
+            return self.keeper.line(profile)
         with self._turn:
             places = [i for i, t in enumerate(self._line, 1) if t.profile == profile]
             return {
@@ -651,8 +644,13 @@ class ChatService:
         and any request while the service is restarting (`ChatDrainingError`). A new chat takes
         `new_chat` as its ID when one is given (its queue was kept under it). A chat's held queue
         sends again after this request (`Queues.hold`).
+
+        Raises:
+            ChatStoppedError: a stop for it came before it did.
         """
         chat = key or new_chat or uuid4().hex
+        if self.keeper is None and run_meta.take_stop(runs_folder(chats.file.parent), request):
+            raise ChatStoppedError
         ticket = self.admit(
             chats.file.parent.name, request, threading.Event(), session=session, chat=chat
         )
@@ -786,15 +784,8 @@ class ChatService:
         speaking: threading.Thread | None = None
         began, before = time.perf_counter(), self._last.get(job.run.profile)
         try:
-            speaking = self._answer_run(job, request)
-        except ChatStoppedError:
-            job.run.emit("stopped", **({"saved": True} if job.ticket.kept else {}))
-        except sqlite3.Error as exc:
-            run_failed(job.run, exc)
-            job.run.emit("error", error="Could not save this reply. Try again.")
-        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - logged and told
-            run_failed(job.run, exc)
-            job.run.emit("error", error=MAINTENANCE)
+            with end_told(job.run, job.ticket):
+                speaking = self._answer_run(job, request)
         finally:
             job.ticket.release_run()
             last = self._last.get(job.run.profile)  # an earlier message's, if this one kept none
@@ -803,6 +794,10 @@ class ChatService:
             if speaking is not None:
                 speaking.join()
             self._finish(job)
+
+    def last_timings(self, profile: str) -> dict[str, float] | None:
+        """Return how long the parts of the profile's last answer took."""
+        return self._last.get(profile)
 
     def _go_on(self, job: _Job, request: _Request) -> None:
         """Send what the chat's queue holds next, as the way the run ended allows (ADR 0055)."""
@@ -848,7 +843,6 @@ class ChatService:
             return True
 
         def checkpoint(snapshot: dict[str, object]) -> None:
-            run.checkpoint = snapshot
             meta["checkpoint"] = snapshot
             self._save(job)
 
@@ -920,6 +914,8 @@ class ChatService:
 
     def drain(self, wait_s: float = 20.0) -> int:
         """Suspend active runs for restart. An explicit Stop is terminal."""
+        if self.keeper is not None:
+            return self.keeper.drain(wait_s)
         with self._turn:
             self.draining = True
             jobs = [job for job in self._runs.values() if job.run.going() and not job.ticket.asked]
@@ -943,6 +939,10 @@ class ChatService:
         alive: Callable[[str], Callable[[], bool] | None] = lambda _profile: None,
     ) -> int:
         """Resume eligible runs from the service state folder and count them."""
+        if self.keeper is not None:
+            return 0  # the program does, each time it starts
+        with self._turn:  # work of a program that crashed may still be ending
+            self._turn.wait_for(lambda: not self._active, timeout=RESUME_WAIT_S)
         resumed = 0
         folder = root / "runs"
         if not folder.is_dir():

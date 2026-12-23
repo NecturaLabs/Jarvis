@@ -39,9 +39,12 @@ Jarvis Web's server is moving to Rust one group of addresses at a time
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to the model server. It keeps saved artifacts, who may
-see them, and the pages others see of them. Every other request goes to the
-Python server, and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
+for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before Python
+makes them. It keeps saved artifacts, who may
+see them, and the pages others see of them. It takes messages in, keeps their line for the model, what waits in each
+chat and the events of a request, and passes those to every page that follows it. The Python server still does the
+work of a request: history, the engine, speech, titles and compacting. Every other request goes to the Python server,
+and so does one it cannot read with certainty. `jarvisctl update --apply` brings the program, or
 you build it in the checkout:
 
 ~~~sh
@@ -719,7 +722,8 @@ telling the page the run stopped, and exits. The engine checkpoints after each s
 and at compaction. The next one goes on from the checkpoint. It keeps the steering order, outside sources,
 elapsed time and used calls. If an action may have run after the checkpoint or there
 is none to go on from, the reply reports an interruption. Jarvis leaves the workspace in place for
-inspection. A stopped run stays stopped. A run cut three times or a removed profile ends
+inspection. A stopped run stays stopped. Queued messages and added words stay in the queue's file until the run's own
+file has them, so a crash loses none. A run cut three times or a removed profile ends
 recovery. The service keeps a private copy of attached images during recovery
 and removes it when the run ends. Earlier steps and restart notes stay with
 the answer. Unfinished attempts appear as unconfirmed. Event numbers continue

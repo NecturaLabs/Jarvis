@@ -111,6 +111,7 @@ from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustnotes import notes_store
 from jarvis_host.rustpersona import owner_details, persona_store
 from jarvis_host.rustschedule import schedule_ops
+from jarvis_host.rustsessions import transcript_search
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
@@ -548,7 +549,7 @@ def voice_busy() -> bool:
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
-def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, three keyword-only
+def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are optional, four keyword-only
     config: Config,
     shown: PictureCache | None = None,
     found: Found | None = None,
@@ -557,6 +558,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     deepens: bool = False,
     owner: OwnerDetails | None = None,
     memories: Callable[[str], list[str]] | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> WebOps:
     """Build the channel's web tools (`WebOps`). Its clients open nothing until they are used."""
     clients = Clients(
@@ -567,7 +569,7 @@ def web_ops(  # ruff: ignore[too-many-parameters] - the config; the rest are opt
     )
     return WebOps(
         config,
-        rustclients.chosen_clients(config, clients),
+        rustclients.chosen_clients(config, clients, stopped),
         shown=shown,
         found=found,
         spoken=spoken,
@@ -957,7 +959,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         (owner or owner_details(config.tools, person=person, web=web_turn)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [(transcripts or TranscriptSearch.here()).operation(room=room)]
+            [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
             if config.privacy.transcripts
             else []
         ),
@@ -1406,8 +1408,8 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     shared_profile = mode is not None and not mode_state.own_model(config)
     todos = TodoList() if via in SHOWS_TODOS else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), TranscriptSearch.here()
     web_turn = via == WEB_VIA
+    forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)
     person = "user" if web_turn else "owner"
     persona = persona_store(config.tools, person=person)  # one style for every front end
     # One set of notes and one long-term memory for every front end; the memory's ranking follows

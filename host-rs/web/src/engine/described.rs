@@ -23,7 +23,15 @@ use crate::store::{hex, inside::Inside, sha256};
 /// Profiles that are remembered.
 const MOST: usize = 64;
 /// What of a request's set-up is about that request alone.
-const REQUEST_ONLY: [&str; 6] = ["words", "run_id", "sites", "web_state", "describe", "began"];
+const REQUEST_ONLY: [&str; 7] = [
+    "words",
+    "run_id",
+    "session",
+    "sites",
+    "web_state",
+    "describe",
+    "began",
+];
 /// Where a profile keeps what its Jarvis is told, and whether the folders in it count too.
 const PLACES: [(&str, bool); 2] = [("config", true), ("state/jarvis", false)];
 /// Files that every request writes.
