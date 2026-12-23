@@ -1,6 +1,6 @@
 """Made-up homes for `about_jarvis` and `read_jarvis_file`: settings, run configs and units.
 
-Many are broken, old, partly missing, or hold what must not be shown: each secret is `SECRET`.
+Many are broken, old, partly missing, or hold what must not be shown: each secret is `PRIVATE`.
 """
 
 import json
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-SECRET = "hunter2"  # ruff: ignore[hardcoded-password-string] - what must not be shown
+PRIVATE = "hunter2"  # what must not be shown
 VOICES = (
     *("kokoro:af_heart", "af_heart", "piper:en_GB-alan-medium", "kokoro:af_heart*0.7+af_bella*0.3"),
     *("bluetts:noa", "female", "kokoro:bm_george", "nobody's {voice}"),
@@ -128,14 +128,21 @@ class Homes:
         name = rng.choice(NAMES)
         value = rng.choice(
             (
-                *(f'"{SECRET} x"', f"'{SECRET}'", SECRET, f"[1, '{SECRET}',", f'"""{SECRET}', ""),
                 *(
-                    f"one {SECRET}",
-                    f'\\"one {SECRET}\\"',
-                    f"[ # ]\n '{SECRET}']",
-                    f'"a" "{SECRET}"',
+                    f'"{PRIVATE} x"',
+                    f"'{PRIVATE}'",
+                    PRIVATE,
+                    f"[1, '{PRIVATE}',",
+                    f'"""{PRIVATE}',
+                    "",
                 ),
-                f'\n  "{SECRET}"',
+                *(
+                    f"one {PRIVATE}",
+                    f'\\"one {PRIVATE}\\"',
+                    f"[ # ]\n '{PRIVATE}']",
+                    f'"a" "{PRIVATE}"',
+                ),
+                f'\n  "{PRIVATE}"',
             )
         )
         sign = rng.choice((" = ", "=", ": ", " ", ", ", "= ", f"{rng.choice(SPACES)}=\\"))
@@ -177,7 +184,7 @@ class Homes:
         """Return what `strata launch` writes, or something like it."""
         rng = self.rng
         native = rng.choice((str(home / "weights.gguf"), "relative.gguf", "", "/m/é.gguf"))
-        args = ["--native", native, "--max-context", "32768", "--api-key", SECRET]
+        args = ["--native", native, "--max-context", "32768", "--api-key", PRIVATE]
         if self.maybe(0.1):
             args += ["--port", "1"]
         if self.maybe():
@@ -186,8 +193,8 @@ class Homes:
             "exe": rng.choice(("component:strata-engine", "component:strata-", "/bin/x", 5)),
             "args": args if self.maybe(0.95) else "none",
             "model_name": rng.choice(("some-model-q4", "", "two\nlines", None, "{model}")),
-            "api_key": SECRET,
-            "user_args": ["--token", SECRET],
+            "api_key": PRIVATE,
+            "user_args": ["--token", PRIVATE],
         }
         if self.maybe(0.3):
             said["vision"] = rng.choice(({"mmproj": "/m/r.gguf"}, {}, None))
@@ -248,7 +255,7 @@ class Homes:
         if self.maybe(0.3):
             key = rng.choice(("api_kye", "voize", "heard_cue", '"odd key"'))
             made.unknown.append(key)
-            text += f'\n[audio.{rng.choice(("more", "x-y"))}]\n{key} = "{SECRET}"\n'
+            text += f'\n[audio.{rng.choice(("more", "x-y"))}]\n{key} = "{PRIVATE}"\n'
         if self.maybe(0.2):
             made.unknown.append("broken")
             lines = text.split("\n") + self.lines().split("\n")

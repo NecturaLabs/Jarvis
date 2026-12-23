@@ -50,7 +50,8 @@
     ["documents", "documents"],
     ["calculate", "sums"],
     ["schedule", "reminders"],
-    ["guides", "guides"]
+    ["guides", "guides"],
+    ["about", "facts about Jarvis"]
   ],
   "parts": {
     "settings": "the config and the key",

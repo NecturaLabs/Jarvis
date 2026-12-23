@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
-from about_homes import SECRET, Home, Homes
+from about_homes import PRIVATE, Home, Homes
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import paths, profiles
@@ -120,7 +120,7 @@ def test_both_say_the_same(
             ours, theirs = (_said(functools.partial(ops.read, args)) for ops in (python, rust))
             if name == "config" and made.unknown:
                 assert theirs[0] == ours[0] or "broken" in made.unknown
-                known = "broken" in made.unknown or SECRET not in str(theirs[1])
+                known = "broken" in made.unknown or PRIVATE not in str(theirs[1])
                 assert known, theirs
                 continue
             assert theirs == ours, (name, section)
@@ -137,11 +137,11 @@ def test_a_value_whose_key_no_setting_has_is_left_out(
     made = Home(Config(), "chat", Limits(tool_text_chars=3000), None, None)
     _, rust = _both(made, program)
     for broken in ("", "voice ==\n"):
-        paths.config_file().write_text(text.format(SECRET, broken), encoding="utf-8")
+        paths.config_file().write_text(text.format(PRIVATE, broken), encoding="utf-8")
 
         said = rust.read({"file": "config"}).text
 
-        assert SECRET not in said
+        assert PRIVATE not in said
         assert 'voice = "af_heart"' in said
         assert said.count(HIDDEN) >= 2
 
