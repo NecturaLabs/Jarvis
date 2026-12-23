@@ -11,10 +11,8 @@ the tool that ran and the file or page it read.
 """
 
 import contextlib
-import hmac
 import json
 import re
-import secrets
 import shlex
 import threading
 from typing import TYPE_CHECKING, Any, cast
@@ -258,25 +256,25 @@ _NAME = re.compile(r"[A-Za-z_-]+(?:[0-9]{1,3}[A-Za-z_-]*)?")
 _LONGEST_NAME = 60
 
 
-# How words were typed, by a digest that only this process can make: whether as a password.
-_SALT = secrets.token_bytes(32)
+# How words were typed: whether as a password. The words are not kept, only their `hash`, which
+# differs in each process.
 _MOST_TYPED = 500
-_typed: dict[bytes, bool] = {}
+_typed: dict[int, bool] = {}
 _typing = threading.Lock()
 
 
 def typed(words: object, *, password: bool) -> None:
     """Note what words for a page are, once the page was asked. A password stays one."""
-    digest = _digest(words)
+    known = _known(words)
     with _typing:
-        _typed[digest] = _typed.pop(digest, False) or password
+        _typed[known] = _typed.pop(known, False) or password
         while len(_typed) > _MOST_TYPED:
             del _typed[next(iter(_typed))]
 
 
 def typed_how(tool: str, args: Mapping[str, Any]) -> dict[str, object]:
     """Return, for another process, whether a call typed a password; empty when nobody knows."""
-    password = _typed.get(_digest(args.get(TYPING[tool]))) if tool in TYPING else None
+    password = _typed.get(_known(args.get(TYPING[tool]))) if tool in TYPING else None
     return {} if password is None else {"typed": "password" if password else "words"}
 
 
@@ -286,8 +284,8 @@ def typed_there(tool: str, args: Mapping[str, Any], how: object) -> None:
         typed(args.get(TYPING[tool]), password=how == "password")
 
 
-def _digest(words: object) -> bytes:
-    return hmac.digest(_SALT, str(words).strip().encode(errors="surrogatepass"), "sha256")
+def _known(words: object) -> int:
+    return hash(str(words).strip())
 
 
 def untyped(tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -296,7 +294,7 @@ def untyped(tool: str, args: Mapping[str, Any]) -> dict[str, Any]:
     Words that no page was asked about yet are left out too: they may be one.
     """
     key = TYPING.get(tool)
-    if key is None or key not in args or _typed.get(_digest(args[key])) is False:
+    if key is None or key not in args or _typed.get(_known(args[key])) is False:
         return dict(args)
     return {**args, key: TYPED}
 
