@@ -96,7 +96,7 @@ the private file Voxtype reads, as before.
 
 - **Good:** one copy of each voice. With the four voices and the noise removal in use, all processes together held
   2,962 MiB before and 1,913 MiB after (proportional set size, 2026-12-22); the first sound comes no later than it did.
-  One start of a process differs from the next by up to 50 ms, more than the socket adds. The web server loads no NumPy or ONNX Runtime with the setting on. Either
+  One start of a process differs from the next by up to 50 ms, more than the socket adds. The web server loads no NumPy or ONNX Runtime. Either
   side can be replaced by a program in another language. A crash in a speech model no longer takes the voice loop or
   the web server with it.
 - **Bad:** one more process and unit. A crash there now silences voice and web together until it is back. Both sides
@@ -119,6 +119,17 @@ whatever its value, and Jarvis says that the key can go.
   `jarvisctl speech-test`, which scores with nothing else running, and the scripts in `tools/`.
 - **Without the process** nothing is spoken, and the page says that speech is unavailable, where before each of the two
   could go on by itself. systemd restarts it after 1 s.
+
+**What it holds and takes,** with one Kokoro voice, one BlueTTS voice and the noise removal loaded, silent, on the
+maintainer's PC. Memory is the proportional set size, and the first sound the median of 10 short sentences:
+
+| | A process with its own models | The speech service |
+|---|---|---|
+| Memory | 1,175 MiB in each of two | 1,181 MiB once, and 37 MiB in each of two that ask |
+| First sound, Kokoro | 307 ms | 301 ms for the web, 290 ms for the voice |
+| First sound, BlueTTS | 165 ms | 112 ms for the web, 132 ms for the voice |
+
+The voice service holds its microphone's models besides, before and after. They are not in these figures.
 
 ## Related
 

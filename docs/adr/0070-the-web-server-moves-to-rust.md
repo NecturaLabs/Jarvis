@@ -427,6 +427,18 @@ The program no longer asks the Python server for speech. It says hello to `speec
   (`spoken`, `webchat/front_reply.py`), and has the service speak every other one.
 - **The page and the terminal client hear the same words** when the service is not there, is busy or fails.
 
+**What a request takes,** as the median of 25, in two rounds with stand-ins for the models. "Before" asks the Python
+server, in whose process the stand-ins were. "Now" asks a speech service over its socket. The program was built without
+optimisation:
+
+| | Before | Now |
+|---|---|---|
+| A reply to its first sound | 5.4 and 5.1 ms | 2.1 and 2.0 ms |
+| A recording of 2 seconds | 1.3 and 1.0 ms | 0.8 and 0.7 ms |
+| Until the page may speak | 1.6 and 1.1 ms | 0.7 and 0.7 ms |
+| Until the wake word is listened for | 1.2 and 0.9 ms | 0.7 and 0.8 ms |
+| The wake words | 0.5 and 0.4 ms | 0.2 and 0.3 ms |
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code
