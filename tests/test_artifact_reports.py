@@ -4,7 +4,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rust_reports import artifact_ops
+from rust_reports import SIDE, artifact_ops, both_sides
 
 from jarvis import config, contract
 from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, UNSEEN, ArtifactOps
@@ -46,6 +46,16 @@ REPORT: dict[str, Any] = {
     ],
     "sources": [{"text": "A page", "url": "https://example.com/a"}],
 }
+
+
+pytestmark = pytest.mark.usefixtures("side")
+
+
+@pytest.fixture(params=both_sides())
+def side(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Have Python do the operations, then Rust."""
+    monkeypatch.setitem(SIDE, "now", request.param)
+    return request.param
 
 
 def _turn(root: Path) -> Proof:

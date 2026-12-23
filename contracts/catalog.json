@@ -1626,7 +1626,8 @@
               },
               "content": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 262144
               },
               "language": {
                 "type": "string",
@@ -1751,7 +1752,8 @@
               },
               "content": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 262144
               },
               "title": {
                 "type": "string",

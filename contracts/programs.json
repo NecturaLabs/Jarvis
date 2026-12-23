@@ -17,6 +17,7 @@
     "host-rs/settings",
     "host-rs/system",
     "host-rs/tools",
+    "host-rs/tools-artifacts",
     "host-rs/tools-desktop",
     "host-rs/tools-media",
     "host-rs/tools-pc",

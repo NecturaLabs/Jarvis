@@ -582,10 +582,16 @@ def test_the_rust_program_does_what_the_settings_give_it_where_the_sandbox_has_i
     there = tmp_path / "jarvis-tools"
     there.touch()
     monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    for given, web in ((["web", "spotify"], "rust"), ([], "python"), (None, "python")):
+    for given, web, saved in (
+        (["web"], "rust", "python"),
+        (["web", "artifacts", "spotify"], "rust", "rust"),
+        ([], "python", "python"),
+        (None, "python", "python"),
+    ):
         tools = toolhost.program(given)
         assert tools is not None
-        assert (tools.web, tools.spotify, tools.program) == (web, "python", str(there))
+        assert (tools.web, tools.artifacts) == (web, saved)
+        assert (tools.spotify, tools.program) == ("python", str(there))
 
 
 @pytest.mark.parametrize(("origin", "given"), [("shell", True), ("file", True), ("web", False)])
