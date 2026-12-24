@@ -29,10 +29,9 @@ pub fn png() -> Vec<u8> {
 
 #[cfg(unix)]
 pub fn program(dir: &std::path::Path, name: &str, script: &str) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let exe = dir.join(name);
-    fs::write(&exe, format!("#!/bin/sh\nset -eu\n{script}\n")).unwrap();
-    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+    let script = format!("#!/bin/sh\nset -eu\n{script}\n");
+    crate::program::write(&exe, script.as_bytes(), "700");
     exe
 }
 

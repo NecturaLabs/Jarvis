@@ -2,9 +2,11 @@
 //! the programs is known by the environment, so each test is a process of its own. Nothing here reaches
 //! the desktop, the sound or the clipboard of whoever runs it.
 
+#[path = "../../../../cli-rs/tests/program/mod.rs"]
+mod program;
+
 use std::{
-    env,
-    fs::{self, Permissions},
+    env, fs,
     io::{Read as _, Write as _},
     os::unix::{fs::PermissionsExt as _, net::UnixListener},
     path::{Path, PathBuf},
@@ -52,8 +54,7 @@ fn program(folder: &Path, name: &str, does: &str) {
     let path = folder.join("bin").join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let script = format!("#!/bin/sh\necho \"{name} $*\" >> \"$XDG_RUNTIME_DIR/said\"\n{does}\n");
-    fs::write(&path, script).unwrap();
-    fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+    program::write(&path, script.as_bytes(), "700");
 }
 
 fn said(folder: &Path) -> String {

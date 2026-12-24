@@ -17,6 +17,9 @@ mod settings;
 use std::io::{self, IsTerminal, Read};
 mod memory;
 mod profile;
+#[cfg(all(test, unix))]
+#[path = "../tests/program/mod.rs"]
+mod program;
 mod project;
 mod storage;
 mod tools;

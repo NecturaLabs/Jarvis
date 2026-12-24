@@ -1,12 +1,11 @@
 //! `jarvis-ctl repair`, which `install.sh --programs` asks of the build before a damaged one.
-//!
-//! By itself: a script that was just written cannot be run while another test starts a program, which
-//! has the script's file open for a moment.
+
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
 
 use std::{
     fs,
-    io::Write as _,
-    os::unix::fs::{PermissionsExt as _, symlink},
+    os::unix::fs::symlink,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -41,11 +40,7 @@ fn checkout(home: &Path) -> PathBuf {
     let build = root.join("host-rs/target/programs").join(&digest);
     fs::create_dir_all(&build).unwrap();
     let text = format!("#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 1 sources {digest}\n");
-    let mut program = fs::File::create(build.join("jarvis-ctl")).unwrap();
-    program.write_all(text.as_bytes()).unwrap();
-    program
-        .set_permissions(fs::Permissions::from_mode(0o755))
-        .unwrap();
+    program::write(&build.join("jarvis-ctl"), text.as_bytes(), "755");
     root
 }
 

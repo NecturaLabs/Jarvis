@@ -4,11 +4,12 @@
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
 mod common;
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
 
 use std::{
     collections::BTreeMap,
     fs,
-    process::Command,
     sync::Mutex,
     thread,
     time::{Duration, Instant},
@@ -55,7 +56,6 @@ impl Pc {
         let mut files = BTreeMap::from([
             ("turn".to_owned(), "0\n".to_owned()),
             ("told".to_owned(), String::new()),
-            ("script".to_owned(), SCRIPT.to_owned()),
         ]);
         let last = answers.last().cloned().unwrap_or_default();
         files.insert("answer.last".to_owned(), last);
@@ -63,11 +63,8 @@ impl Pc {
             files.insert(format!("answer.{turn}"), answer.clone());
         }
         let root = Root::new(&files);
-        // Written by another program: one that this test has open for writing could not be started.
-        for program in programs {
-            let mut install = Command::new("/usr/bin/install");
-            let made = install.args(["-m", "755"]).arg(root.0.join("script"));
-            assert!(made.arg(root.0.join(program)).status().unwrap().success());
+        for name in programs {
+            program::write(&root.0.join(name), SCRIPT.as_bytes(), "755");
         }
         Self(root)
     }

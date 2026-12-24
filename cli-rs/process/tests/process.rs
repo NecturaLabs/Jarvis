@@ -3,7 +3,6 @@
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -14,6 +13,8 @@ use std::{
 };
 
 mod cases;
+#[path = "../../tests/program/mod.rs"]
+mod program;
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -29,12 +30,29 @@ fn installed() -> &'static Path {
         if !place.exists() {
             // Several test programs may run at once.
             let copy = folder.join(format!("engine-{built}.{}", std::process::id()));
-            std::fs::copy(source, &copy).unwrap();
-            std::fs::set_permissions(&copy, PermissionsExt::from_mode(0o111)).unwrap();
+            program::write(&copy, &std::fs::read(source).unwrap(), "111");
             std::fs::rename(copy, &place).unwrap();
         }
         place
     })
+}
+
+/// A program that another thread starts holds this process's open files until it runs.
+#[test]
+fn a_program_that_was_just_written_starts_while_others_start() {
+    let folder = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for writer in 0..8 {
+            let folder = folder.path();
+            scope.spawn(move || {
+                for n in 0..40 {
+                    let path = folder.join(format!("{writer}-{n}"));
+                    program::write(&path, b"#!/bin/sh\n", "700");
+                    assert!(Command::new(path).status().unwrap().success());
+                }
+            });
+        }
+    });
 }
 
 /// How a message differs from its shape in `contracts/engine.json`.
@@ -2321,7 +2339,11 @@ fn every_step_is_told_whole_and_no_secret_in_it() {
         let line = other.find(|line| line["event"]["type"] == kind);
         line["event"].clone()
     };
-    assert_eq!(step(&other, "context")["used"], 1000);
+    let context = step(&other, "context");
+    assert_eq!(
+        (&context["used"], &context["window"]),
+        (&json!(1000), &json!(32768))
+    );
     assert_eq!(step(&other, "thinking")["text"], "I should look.");
     let told = step(&other, "call");
     assert_eq!(
@@ -3196,6 +3218,7 @@ fn nobody_elses_words_are_changed_to_name_the_person() {
     assert_eq!(read.matches(words).count(), 2, "{read}");
     let added = "(The owner adds, while you work on this request:)";
     assert!(read.contains(added));
+    let before = call["body"]["messages"].as_array().unwrap().clone();
     // The next request reads the same, so the model server has it already.
     other.says(&call, "I called.");
     let asked = other.on_to("heard_out");
@@ -3204,11 +3227,12 @@ fn nobody_elses_words_are_changed_to_name_the_person() {
     let mut start = speaking(&json!([]));
     start["chat"] = json!({"data":{"turns":[turn]}});
     other.start("r2", "Thanks", start);
-    let read = other.on_to("model_call")["body"]["messages"].to_string();
-    assert!(
-        read.contains(added) && !read.contains("(The user adds"),
-        "{read}"
-    );
+    let call = other.on_to("model_call");
+    let next = call["body"]["messages"].as_array().unwrap();
+    assert_eq!(next[1..before.len()], before[1..]);
+    let read = json!(next).to_string();
+    assert_eq!(read.matches(added).count(), 1, "{read}");
+    assert!(!read.contains("(The user adds"), "{read}");
 }
 
 #[test]

@@ -812,17 +812,13 @@ pub mod tests {
     #[cfg(unix)]
     #[test]
     fn a_yes_to_a_served_page_counts_only_while_access_lasts() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         const MARK: &str = "JARVIS_TEST_BUN_MARK";
         let Some(mark) = std::env::var_os(MARK) else {
             let tmp = tempfile::tempdir()?;
             let bun = tmp.path().join("bun");
             let mark = tmp.path().join("started");
-            fs::write(
-                &bun,
-                format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display()),
-            )?;
-            fs::set_permissions(&bun, fs::Permissions::from_mode(0o700))?;
+            let script = format!("#!/bin/sh\n: > '{}'\nexit 1\n", mark.display());
+            crate::program::write(&bun, script.as_bytes(), "700");
             let name = std::thread::current().name().unwrap().to_owned();
             let out = std::process::Command::new(std::env::current_exe()?)
                 .args([name.as_str(), "--exact"])
