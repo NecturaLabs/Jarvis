@@ -126,12 +126,18 @@ pub fn written(path: &Path) -> Option<File> {
 /// The error is of the kind `PermissionDenied` when the file is a link, no regular file, somebody
 /// else's or open to others. A folder above it may be a link.
 pub fn read_private(path: &Path) -> io::Result<Option<String>> {
+    read_private_within(path, u64::MAX)
+}
+
+/// The same, for a file that is no longer than `longest` bytes. The error is of the kind
+/// `FileTooLarge` when it is.
+pub fn read_private_within(path: &Path, longest: u64) -> io::Result<Option<String>> {
     let refused = |kind, words: Json| {
         let said = words.words().replace("{path}", &path.to_string_lossy());
         io::Error::new(kind, said)
     };
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let mut file = match openat(CWD, path, flags, Mode::empty()) {
+    let file = match openat(CWD, path, flags, Mode::empty()) {
         Ok(file) => File::from(file),
         Err(Errno::NOENT) => return Ok(None),
         Err(Errno::LOOP) => {
@@ -146,8 +152,11 @@ pub fn read_private(path: &Path) -> io::Result<Option<String>> {
     if found.mode() & 0o077 != 0 {
         return Err(refused(ErrorKind::PermissionDenied, PRIVATE.at("open")));
     }
+    if found.len() > longest {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
     let mut text = String::new();
-    match file.read_to_string(&mut text) {
+    match file.take(longest).read_to_string(&mut text) {
         Err(error) if error.kind() == ErrorKind::InvalidData => {
             Err(refused(ErrorKind::InvalidData, PRIVATE.at("text")))
         }
@@ -203,6 +212,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_private_file_is_read_up_to_its_longest() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("file");
+        fs::write(&path, "four").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_private_within(&path, 4).unwrap().unwrap(), "four");
+        let error = read_private_within(&path, 3).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::FileTooLarge);
     }
 
     #[test]
