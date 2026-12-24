@@ -4,7 +4,6 @@ use std::{collections::HashSet, path::Path};
 
 use jarvis_gate::{
     Args, Call, Decision, Heard, Reference, Request, decide, printed_paths, read_path, unprinted,
-    wire,
 };
 use serde_json::{Map, Value, json};
 
@@ -333,109 +332,6 @@ fn a_listing_prints_the_paths_of_the_shared_cases() {
     for case in cases["read"].as_array().unwrap() {
         let paths = case["path"].as_str().map(read_path).unwrap_or_default();
         assert_eq!(json!(sorted(paths)), case["paths"], "{case}");
-    }
-}
-
-/// A call that runs, as Python asks about it.
-fn asked() -> Value {
-    json!({
-        "tool": {
-            "name": "write_file", "known": true, "side_effect": true, "contained": false,
-            "sends_out": false, "targets": ["path"], "unsteered": false, "serious": "",
-            "hashed": ["content"], "withheld": [], "typed_words": false,
-            "owner_only": {"action": "write", "allow_delegated": false, "allow_scheduled": false,
-                "allow_overlap": false, "allowed_outside": ["web"]},
-        },
-        "args": {"path": "notes.txt", "content": "x"},
-        "bound": null, "asked": "", "place": {"root": "/w", "at": "/w/notes.txt"},
-        "request": {
-            "foreign": false, "delegated": false, "scheduled": false, "overlap": false, "noted": "",
-            "private": false, "words": ["write notes.txt"], "outside": ["web"],
-            "first_outside": "web", "lost": [], "keeps": 1000, "printed": [], "before": {},
-            "heard": [{"origin": "web", "text": "hello", "listing": true, "prose": "",
-                "entries": [{"path": "/w/a", "source": "list_dir", "namespace": "/w", "spelling": "a"}]}],
-        },
-        "settings": {"class": "safe", "profile": "live", "web_root": "",
-            "actions": {"limit": 30, "window_s": 60.0, "full": false}},
-    })
-}
-
-/// Every place in a value, as the keys that lead there.
-fn places(value: &Value, at: &str, found: &mut Vec<String>) {
-    let below: Vec<_> = match value {
-        Value::Object(items) => items
-            .iter()
-            .map(|(key, item)| (key.clone(), item))
-            .collect(),
-        Value::Array(items) => {
-            let items = items.iter().enumerate();
-            items.map(|(at, item)| (at.to_string(), item)).collect()
-        }
-        _ => vec![],
-    };
-    for (key, item) in below {
-        let at = format!("{at}/{key}");
-        places(item, &at, found);
-        found.push(at);
-    }
-}
-
-#[test]
-fn what_is_missing_unknown_or_of_another_kind_is_refused() {
-    let whole = asked();
-    assert!(wire::answer(whole.clone(), b"").runs());
-    let mut all = vec![];
-    places(&whole, "", &mut all);
-    let free = |at: &str| at.starts_with("/args/");
-    for at in all.iter().filter(|at| !free(at)) {
-        let (above, key) = at.rsplit_once('/').unwrap();
-        let mut asked = whole.clone();
-        if let Some(fields) = asked.pointer_mut(above).unwrap().as_object_mut() {
-            fields.shift_remove(key).unwrap();
-            // What may be nothing has to be said to be nothing.
-            assert!(!wire::answer(asked, b"").runs(), "without {at}");
-        }
-        let any_object = ["/args", "/bound", "/request/before"].contains(&&**at);
-        let mut asked = whole.clone();
-        *asked.pointer_mut(at).unwrap() = if any_object {
-            json!(7)
-        } else {
-            json!({"an": ["other", "kind"]})
-        };
-        assert!(!wire::answer(asked, b"").runs(), "{at} is something else");
-    }
-    for at in [
-        "",
-        "/tool",
-        "/tool/owner_only",
-        "/request",
-        "/settings",
-        "/settings/actions",
-        "/place",
-    ] {
-        let mut asked = whole.clone();
-        let fields = asked.pointer_mut(at).unwrap().as_object_mut().unwrap();
-        fields.insert("more".into(), true.into());
-        assert!(!wire::answer(asked, b"").runs(), "more in {at}");
-    }
-    for asked in [Value::Null, json!([]), json!({}), json!("run")] {
-        assert!(!wire::answer(asked, b"").runs());
-    }
-}
-
-#[test]
-fn a_number_that_does_not_fit_is_refused() {
-    for number in ["9223372036854775808", "1e30", "-1e19"] {
-        for at in ["/args/content", "/bound", "/request/before"] {
-            let mut asked = asked();
-            let number: Value = serde_json::from_str(number).unwrap();
-            *asked.pointer_mut(at).unwrap() = if at == "/args/content" {
-                number
-            } else {
-                json!({"write_file": [{"n": number}]})
-            };
-            assert!(!wire::answer(asked, b"").runs(), "{at}");
-        }
     }
 }
 

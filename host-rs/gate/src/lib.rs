@@ -14,7 +14,6 @@ mod refusal;
 pub mod request;
 mod shown;
 pub mod web;
-pub mod wire;
 mod workspace;
 
 pub use decide::{Call, Decision, Profile, Room, Settings, Switch, Tool, decide, limited, steered};

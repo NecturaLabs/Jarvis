@@ -58,10 +58,9 @@ use tokio::{
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
 pub const PROTOCOL: u32 = 8;
-/// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
-/// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
-/// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
-const LONGEST_LINE: u64 = 16 * 1024 * 1024;
+/// The longest line Python may send, so that no more is ever held: a little more than the longest
+/// call of a tool (`toolprogram.LONGEST_LINE`).
+const LONGEST_LINE: u64 = 2 * 1024 * 1024;
 const LONGEST_HELLO: usize = 64 * 1024;
 /// Characters of a name, and names, that Python is asked to say at once. It reads no more of a name,
 /// and its answer must fit a line.
@@ -1117,48 +1116,6 @@ mod tests {
     }
 
     /// Whoever asks sends nothing without `"allowed": true`.
-    #[tokio::test]
-    async fn the_gate_is_asked_and_refuses_what_it_cannot_read() {
-        let call = json!({
-            "tool": {
-                "name": "read_file", "known": true, "side_effect": false, "contained": false,
-                "sends_out": false, "targets": [], "unsteered": false, "serious": "", "hashed": [],
-                "withheld": [], "typed_words": false, "owner_only": null,
-            },
-            "args": {"path": "notes.md"}, "bound": null, "asked": "", "place": null,
-            "request": {
-                "foreign": false, "delegated": false, "scheduled": false, "overlap": false,
-                "noted": "", "private": false, "words": ["Read it"], "outside": [],
-                "first_outside": null, "heard": [], "lost": [], "keeps": 1000, "printed": [],
-                "before": {},
-            },
-            "settings": {
-                "class": "safe", "profile": "live", "web_root": "",
-                "actions": {"limit": 30, "window_s": 60.0, "full": false},
-            },
-        });
-        let mut denied = call.clone();
-        denied["settings"]["class"] = "deny".into();
-        let mut unread = call.clone();
-        unread["request"].as_object_mut().unwrap().remove("foreign");
-        // Python fills in the arguments and their digest.
-        let line = json!({"event": "tool_call", "verdict": "run", "reason": "class safe"});
-        assert_eq!(
-            result_of("gate", call).await,
-            json!({"runs": true, "refusal": null, "lines": [line]})
-        );
-        for (asked, part) in [
-            (denied, "switched off"),
-            (unread, "could not be decided"),
-            (json!({}), "could not be decided"),
-        ] {
-            let said = result_of("gate", asked).await;
-            assert_eq!(said["runs"], false);
-            let text = said["refusal"]["text"].as_str().unwrap();
-            assert!(text.contains(part), "{said}");
-        }
-    }
-
     #[tokio::test]
     async fn a_request_to_the_web_is_judged_in_two_calls() {
         let asked = |sends: &str| json!({"requests": [{"about_to": "search the web", "sends": sends}], "user": "", "off": []});
