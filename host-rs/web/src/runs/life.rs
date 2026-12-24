@@ -645,7 +645,11 @@ impl Life {
         };
         let mut work = self.work(&asked).await.map_err(|_| Ends::Broken)?;
         let over = work.run(ticket, &run.inbox, hear, &self.engines).await;
-        let over = over.map_err(|_| Ends::Broken)?;
+        let Ok(over) = over else {
+            let (spent, written) = (work.uncounted, 0);
+            block_in_place(|| self.count(&run.profile, &run.request, Cost { spent, written }));
+            return Err(Ends::Broken);
+        };
         Ok(Done { over, work, waited })
     }
 
