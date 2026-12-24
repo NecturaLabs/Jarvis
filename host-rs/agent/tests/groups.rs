@@ -1001,6 +1001,35 @@ fn the_log_says_which_engines_of_a_search_answered() {
     assert_eq!(ended["silent"], "two-words");
 }
 
+/// Each mode has tools of its own, and the user says "read the first one" after a change too.
+#[test]
+fn what_a_search_found_is_still_found_after_a_change_of_mode() {
+    let mut home = Tools::new("");
+    home.desk = home.home.desk(Arc::new(Sea));
+    let of_mode = || groups::all(&home.desk.values, &home.desk.place, "a");
+    let (before, mut after) = (of_mode(), of_mode());
+    let query = json!({"query": "high tide"});
+    let found = home.call_of(&before, "web_search", query, Request::default());
+    assert!(found.unwrap().text.contains("Tides"));
+    let web = |groups: &[Box<dyn Group>]| groups.iter().position(|it| it.has("web_read")).unwrap();
+    let reads = |groups: &[Box<dyn Group>]| {
+        groups[web(groups)].summary(&Asked {
+            tool: home
+                .tools
+                .iter()
+                .find(|one| one.name == "web_read")
+                .unwrap(),
+            args: json!({"result": 1}).as_object().unwrap(),
+            moment: &moment(Request::default()),
+            desk: &home.desk,
+        })
+    };
+    assert_eq!(reads(&after), "read a page");
+    let at = web(&after);
+    after[at].go_on(before[web(&before)].memory().unwrap());
+    assert_eq!(reads(&after), "read birds.example");
+}
+
 #[test]
 fn a_look_up_ends_with_its_request_and_a_click_is_told_as_not_known() {
     let mut home = Tools::browser();

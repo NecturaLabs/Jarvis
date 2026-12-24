@@ -88,6 +88,11 @@ fn classes_that_cannot_be_are_refused_by_name() {
     ] {
         assert_eq!(refused(&format!("{name} = \"deny\"")), None);
     }
+    // Nor what nobody is offered as things are set.
+    assert_eq!(
+        refused("switch_model = \"deny\"\nuse_tools = \"safe\""),
+        None
+    );
     let odd = refused("odd = \"deny\"\neven = \"deny\"").unwrap();
     assert!(odd.contains("names no operation: even, odd;"), "{odd}");
     let needed = refused("no_action = \"deny\"").unwrap();

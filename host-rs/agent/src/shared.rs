@@ -237,6 +237,8 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
@@ -360,10 +362,28 @@ mod tests {
         assert_eq!(one.pull(false).turns, Some(1));
         assert_eq!(asked(&one.1), ["typed"]);
         assert!(!chat.exists() && !folder.path().join(TOLD[0]).exists());
+        let kept = fs::metadata(folder.path().join(FILE)).unwrap();
+        assert_eq!(kept.permissions().mode() & 0o777, 0o600);
         old("later");
         one.0.adopt();
         assert_eq!(one.pull(false).turns, None);
         let kept: Value = serde_json::from_slice(&fs::read(&chat).unwrap()).unwrap();
         assert_eq!(kept["turns"][0]["request"], "later");
+        // Neither what others may write nor what cannot be read is taken over. The other old file goes.
+        for is_folder in [false, true] {
+            let folder = TempDir::new().unwrap();
+            let chat = folder.path().join(CHAT);
+            if is_folder {
+                fs::create_dir(&chat).unwrap();
+            } else {
+                fs::write(&chat, kept.to_string()).unwrap();
+                fs::set_permissions(&chat, Permissions::from_mode(0o666)).unwrap();
+            }
+            fs::write(folder.path().join(TOLD[0]), "x").unwrap();
+            let mut one = Side::new(&folder);
+            one.0.adopt();
+            assert_eq!(one.pull(false).turns, None, "{is_folder}");
+            assert!(!folder.path().join(TOLD[0]).exists());
+        }
     }
 }
