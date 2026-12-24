@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "How healthy the computer's drives say they are"
 publish = false
 
+# It calls Windows, which no safe code can. So it does not go by the workspace's lints.
+[lints]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"

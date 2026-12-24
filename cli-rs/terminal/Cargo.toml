@@ -5,6 +5,9 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-engine = { path = "../engine" }

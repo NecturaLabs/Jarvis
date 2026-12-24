@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "The engine as a program that another program drives over its input and output"
 publish = false
 
+[lints]
+workspace = true
+
 [[bin]]
 name = "jarvis-engine"
 path = "src/main.rs"
