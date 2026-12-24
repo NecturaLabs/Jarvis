@@ -10,6 +10,7 @@ import contextlib
 import ctypes
 import functools
 import hashlib
+import itertools
 import json
 import os
 import random
@@ -154,9 +155,13 @@ class Two:
         self.environment = environment
         self.capsys = capsys
         self.work = root / "work"
+        self.earlier = itertools.count()
 
     def copied(self) -> None:
-        shutil.rmtree(self.work, ignore_errors=True)
+        # Python's command is one long process here, and knows a file it made ready by its number.
+        # Some file systems give the number of a deleted file to the next one, so none is deleted.
+        if self.work.exists():
+            self.work.rename(self.work.with_name(f"earlier-{next(self.earlier)}"))
         if self.start.exists():
             shutil.copytree(self.start, self.work, symlinks=True)
 
