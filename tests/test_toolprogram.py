@@ -585,9 +585,13 @@ def test_the_program_is_named_by_a_whole_path() -> None:
         ToolsConfig(program="jarvis-tools")
 
 
-@pytest.mark.parametrize("named", [False, True])
-def test_a_program_that_was_never_built_is_an_error_as_no_tool_works_without_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, named: bool
+@pytest.mark.parametrize(("named", "level"), [(False, "INFO"), (True, "ERROR")])
+def test_a_program_that_was_never_built_is_no_error_unless_the_settings_name_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    named: bool,
+    level: str,
 ) -> None:
     absent = tmp_path / "jarvis-tools"
     monkeypatch.setattr(toolprogram, "BUILT", tmp_path / "other" if named else absent)
@@ -596,7 +600,7 @@ def test_a_program_that_was_never_built_is_an_error_as_no_tool_works_without_it(
     assert toolprogram.ToolProgram(absent).call("x", {}, session="s", within=5.0) is None
 
     (said,) = (record for record in caplog.records if "is not used for now" in record.message)
-    assert said.levelname == "ERROR"
+    assert said.levelname == level
 
 
 def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:

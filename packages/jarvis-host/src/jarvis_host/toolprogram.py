@@ -451,8 +451,12 @@ class ToolProgram:
         self._again = time.monotonic() + AGAIN_S
         self._crashes.clear()
         if why != self._why:  # not each minute
+            # A command that only lists the tools works without a build, and the doctor tells of
+            # one that is missing: only one that is there, or that the settings name, has failed.
+            failed = self._path != BUILT or self._path.exists()
             text = "The tool program is not used for now, so no tool works that needs it: %s."
-            LOG.error(text, hostprogram.nameless(why, self._path))
+            level = logging.ERROR if failed else logging.INFO
+            LOG.log(level, text, hostprogram.nameless(why, self._path))
         self._why = why
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:
