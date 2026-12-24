@@ -411,6 +411,25 @@ def test_a_fault_of_a_hook_ends_the_request_and_not_the_program(program: Make) -
     assert script.starts == 1
 
 
+def test_after_a_fault_a_program_that_does_not_stop_answers_nothing_more(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(voiceagent, "SILENT_S", 0.3)
+    script = program("tell('say', text='One.')\nif ask['words'] == 'Hi': time.sleep(20)\ndone()\n")
+    agent = _agent(script)
+
+    def speak(_text: str) -> None:
+        msg = "no speaker"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="no speaker"):
+        agent.handle("Hi", Hooks(speak=speak))
+    began = time.monotonic()
+    assert agent.handle("What time is it?", Hooks()) == "Noon."
+    assert time.monotonic() - began < 10
+    assert script.starts == 2
+
+
 READS = {"prime": "prompt", "prime_if_changed": "if_changed", "prime_conversation": "conversation"}
 
 
@@ -583,6 +602,28 @@ def test_a_tool_of_the_service_runs_beside_the_request(program: Make) -> None:
     agent = _agent(script, _op(run))
 
     assert agent.handle("Hi", Hooks(quiet=goes_on.set)) == "Nothing."
+
+
+def test_a_tool_waits_for_the_line_about_a_model_that_loads(program: Make) -> None:
+    asked = json.dumps(LINES["questions"]["tool"]["asks"]).replace('"facts"', '"run"')
+    script = program(
+        "tell('cue', name='waking')\n"
+        f"tell('question', question=7, what='tool', **json.loads({asked!r}))\n"
+        "while hear()['type'] != 'answer': pass\n"
+        "done()\n"
+    )
+    heard: list[str] = []
+
+    def waking() -> None:
+        time.sleep(0.3)
+        heard.append("One moment.")
+
+    def run(_args: dict[str, Any]) -> Result:
+        heard.append("a song")
+        return Result("Sang.")
+
+    assert _agent(script, _op(run)).handle("Sing", Hooks(waking=waking)) == "Noon."
+    assert heard == ["One moment.", "a song"]
 
 
 def test_a_tool_that_is_switched_off_during_a_request_does_nothing() -> None:

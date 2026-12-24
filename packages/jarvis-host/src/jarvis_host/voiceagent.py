@@ -104,6 +104,7 @@ class _Line:
 
     def cut(self) -> None:
         """Hang up without waiting: nobody goes on with it."""
+        self.gone.set()
         with contextlib.suppress(OSError):
             self._link.shutdown(socket.SHUT_RDWR)
         threading.Thread(target=self.end, name="jarvis-voice-agent-end", daemon=True).start()
@@ -134,8 +135,10 @@ class _Request:
         except BaseException:
             # The request ends there too, so that the conversation goes on with the next one.
             self._stop()
-            with contextlib.suppress(_LostError):
+            try:
                 self._until_done(self._hears_nothing)
+            except _LostError:
+                self._line.cut()  # it may work on, and would take no other request
             raise
         finally:
             self._settle()
@@ -217,6 +220,7 @@ class _Request:
 
     def _use_tool(self, asked: dict[str, Any]) -> None:
         """Do a step of a call on a thread of its own: the request goes on meanwhile."""
+        self._settle()  # the model is there, so its line comes before what the call plays
 
         def use() -> None:
             said = self._tools.answer(asked)
