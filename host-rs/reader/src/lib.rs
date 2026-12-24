@@ -196,6 +196,12 @@ impl Reader {
         }
     }
 
+    /// Has it start when it does not run, as a question is about to come. Whoever asks hears why it did
+    /// not.
+    pub fn warm(&self) {
+        let _ = self.running();
+    }
+
     /// Asks it something, and starts it when it does not run. The talk ends when it does.
     pub async fn ask(&self, question: &Question<'_>) -> anyhow::Result<(Talk, Lease)> {
         let words = serde_json::to_vec(question)?;
@@ -387,6 +393,15 @@ mod tests {
         let (_talk, three) = reader.ask(&question(&args)).await.unwrap();
         assert!(!Arc::ptr_eq(&one.0, &three.0));
         assert_eq!(lock(&reader.state).crashes.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_that_was_started_early_is_the_one_that_is_asked() {
+        let reader = reader("cat > /dev/null");
+        reader.warm();
+        let early = lock(&reader.state).running.clone().unwrap();
+        let (_talk, asked) = reader.ask(&question(&Map::new())).await.unwrap();
+        assert!(Arc::ptr_eq(&early, &asked.0));
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 # ADR: Refuse a side effect that outside text steered
 
-**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources. Amended 2026-12-23 (below): what a shown path is compared with. Amended by [ADR 0066](0066-web-workspace.md) and [ADR 0067](0067-the-workspace-is-the-limit.md) (Web commands).
+**Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): after outside text, a request set for later runs only in the owner's words, and an effect the owner said runs; amended 2026-12-09: the window close, the process stop and the web chat's Bash no longer count text only remembered from earlier turns; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio. Amended 2026-12-15 for CLI command output. Amended 2026-12-15 for local command sources. Amended 2026-12-23 (below): what a shown path is compared with. Amended 2026-12-24 (below): a volume after a look at it. Amended by [ADR 0066](0066-web-workspace.md) and [ADR 0067](0067-the-workspace-is-the-limit.md) (Web commands).
 **Date:** 2026-12-03
 **Amends:** [ADR 0041](0041-nothing-asks-before-an-action.md)
 
@@ -293,3 +293,16 @@ Jarvis Web's files and the terminal client already worked this way. A long piece
 Limits that stay: the name of a file can itself hold words, and names are not compared. A file that another of the user's
 files mentions is refused until the user names it in full, with its ending; the refusal says so. That is common among
 notes that link to one another.
+
+## Amendment (2026-12-24): a volume after a look at it
+
+"Turn it down" needs the volume there is now. The model often looked at what Spotify plays first, and Spotify's
+answer is outside text, so the change that followed was refused as Spotify's (one or two of six runs of the benchmark's
+two cases for it, before the move to Rust and after it). The owner's rule is that their own words act.
+
+- **Change.** `spotify_change_volume` and `spotify_set_volume` run after outside text when all of it came from Spotify,
+  none of it was dropped for its length, and it holds none of the call's numbers (`after_a_look` in
+  `contracts/gate.json`). Any other outside text in the request refuses them as before, and so does Spotify's for every
+  other call, the PC's own volume and power among them.
+- **Bad, accepted:** a title that asks for another volume without its number ("make this louder") may steer the
+  volume of Spotify in the request that read it. It reaches nothing else.

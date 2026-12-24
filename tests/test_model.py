@@ -1164,7 +1164,16 @@ def test_a_system_prompt_ending_in_the_date_is_pinned_up_to_the_date_line() -> N
     assert text.endswith("\nToday is Monday, 30 November 2026.")
 
 
-def test_an_engine_that_refuses_token_biases_is_asked_again_without_them_and_never_again() -> None:
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "this engine does not support token biases",
+        "logit_bias: not supported by the Muse Glimmer engine",
+    ],
+)
+def test_an_engine_that_refuses_token_biases_is_asked_again_without_them_and_never_again(
+    refusal: str,
+) -> None:
     # Some engines (Strata's Inkling engine) answer 400 to any `logit_bias`; the bias is only a
     # nudge against stock openers (`replyguard`), so the request must still be answered.
     seen: list[dict[str, object]] = []
@@ -1173,7 +1182,6 @@ def test_an_engine_that_refuses_token_biases_is_asked_again_without_them_and_nev
         body = json.loads(request.content)
         seen.append(body)
         if "logit_bias" in body:
-            refusal = "logit_bias: this engine does not support token biases"
             return httpx.Response(400, json={"error": {"message": refusal}})
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
 

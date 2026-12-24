@@ -436,6 +436,7 @@ impl Tools {
     /// Ends the program, and with its sandbox all it started: by force when it does not take what waits
     /// for it.
     pub async fn close(&mut self) {
+        self.starts = None; // It holds the open end of the log, whose reader waits for that to go.
         self.write(json!({"stop": true}));
         let Some(mut host) = self.host.take() else {
             return;
@@ -772,6 +773,20 @@ mod tests {
         let no = failed("memory_save: enough", false, "action_limit");
         assert_eq!(next(&mut comes).await, ended("q2", no));
         assert!(!tools.is_running());
+    }
+
+    /// What starts it holds the open end of its log, which the end of a request waits for.
+    #[tokio::test]
+    async fn tools_that_nobody_needed_let_go_of_what_would_start_them() {
+        let held = Arc::new(());
+        let (kept, (said, _comes)) = (held.clone(), mpsc::unbounded_channel());
+        let starts: Starts = Box::new(move || {
+            let _kept = kept;
+            Box::pin(async { Err(io::ErrorKind::NotFound.into()) })
+        });
+        let mut tools = Tools::new(starts, Object::new(), Arc::new(Server), said);
+        tools.close().await;
+        assert_eq!(Arc::strong_count(&held), 1);
     }
 
     #[tokio::test]

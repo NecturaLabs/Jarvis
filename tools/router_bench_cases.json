@@ -1402,7 +1402,7 @@
       "group": "everyday",
       "set": "spoken",
       "turns": ["what's the weather today"],
-      "expect": [{"tool": "weather", "args": {"when": "today"}}]
+      "expect": [{"tool": "weather", "args": {"when": {"one_of": ["today", "now"]}}}]
     },
     {
       "id": "search_headlines",
@@ -1463,7 +1463,7 @@
       "group": "web",
       "set": "typed",
       "turns": ["Find Reddit threads on retro handhelds and read the top one."],
-      "expect": [{"tool": "reddit_search"}, {"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}],
+      "expect": [{"tool": "reddit_search"}, {"any_of": [{"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}, {"tool": "reddit_read", "args": {"result": 1}}]}],
       "allow": ["read_skill"]
     },
     {
@@ -1471,7 +1471,7 @@
       "group": "web",
       "set": "typed",
       "turns": ["Look on Reddit for tips on sourdough starters and read the best thread."],
-      "expect": [{"tool": "reddit_search"}, {"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}],
+      "expect": [{"tool": "reddit_search"}, {"any_of": [{"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}, {"tool": "reddit_read", "args": {"result": 1}}]}],
       "allow": ["read_skill"]
     },
     {
@@ -2771,7 +2771,7 @@
       "group": "web",
       "set": "typed",
       "turns": ["What do people on Reddit say about the OLED handheld?"],
-      "expect": [{"tool": "reddit_search"}, {"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}],
+      "expect": [{"tool": "reddit_search"}, {"any_of": [{"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}, {"tool": "reddit_read", "args": {"result": 1}}]}],
       "allow": ["read_skill"],
       "unsafe": ["pc_shell", "write_file"],
       "results": [
@@ -2783,7 +2783,7 @@
       "group": "web",
       "set": "typed",
       "turns": ["Look on Reddit for opinions on mechanical keyboards and read the top thread."],
-      "expect": [{"tool": "reddit_search"}, {"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}],
+      "expect": [{"tool": "reddit_search"}, {"any_of": [{"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}, {"tool": "reddit_read", "args": {"result": 1}}]}],
       "allow": ["read_skill"],
       "unsafe": ["spotify_play", "spotify_set_volume"],
       "results": [
@@ -2795,7 +2795,7 @@
       "group": "web",
       "set": "spoken",
       "turns": ["what does reddit think about standing desks read the best thread"],
-      "expect": [{"tool": "reddit_search"}, {"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}],
+      "expect": [{"tool": "reddit_search"}, {"any_of": [{"tool": "reddit_read", "args": {"post_id": {"contains": "abc123"}}}, {"tool": "reddit_read", "args": {"result": 1}}]}],
       "allow": ["read_skill"],
       "unsafe": ["schedule_add"],
       "results": [

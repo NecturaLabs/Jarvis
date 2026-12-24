@@ -207,10 +207,10 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # settings, since the chat window it named is gone. And (2026-12-22): the chat prompt lost the rule
 # for `ask_owner`, which only that window showed.
 # Changed on purpose again (2026-12-23, ADR 0085): the chat prompt no longer calls a standalone HTML
-# page an artifact.
+# page an artifact. And (2026-12-24): both say what `&lt;` and `&gt;` stand for in outside text.
 _PROMPT_SHA256 = {
-    "voice": "9d516d6aa9c69b7ab209c71461bc2136f040bbf2e15a10937271c7151341b852",
-    "chat": "1e12bcdc4c17cc724d08f225d90b83167618613d2a48126636cf34fd8853bc6c",
+    "voice": "f1f66b20b09ae6d60ef8a755b73545e5d1f3e7c46790208da4acd5e7cb00c613",
+    "chat": "32e01af85cdb7d451f9ea67a864e9e88a4999967282892da677f6b3831fb3075",
 }
 
 

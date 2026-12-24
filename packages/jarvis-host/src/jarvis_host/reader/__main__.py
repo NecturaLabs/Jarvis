@@ -127,6 +127,7 @@ def main() -> int:
         frozenset(told["denied"]),
         Browsing(browser["program"], Path(browser["files"]), pages) if browser else None,
     )
+    pages.start()  # it was started because a page is about to come
     try:
         serve(link, ups)
     finally:

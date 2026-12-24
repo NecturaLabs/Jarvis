@@ -574,8 +574,8 @@ class _Unbiased:
             self._files.add(file)
 
 
-# Strata's answer from an engine that takes no `logit_bias` (its Inkling engine, 0.1.72).
-_NO_BIAS = "does not support token biases"
+# Strata's answers from an engine that takes no `logit_bias`: in these words, or by its name.
+_NO_BIAS = ("does not support token biases", "logit_bias")
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
@@ -1020,7 +1020,8 @@ class StrataModel:
         try:
             return self._exchange(body, deadline, on_delta, passed_on, cancelled)
         except ModelError as exc:
-            if "logit_bias" not in body or _NO_BIAS not in str(exc) or passed_on:
+            is_refused = any(no in str(exc) for no in _NO_BIAS)
+            if "logit_bias" not in body or not is_refused or passed_on:
                 raise
         self._unbiased.note(self.served_file())
         log.info("the model's engine takes no token biases: asking without them")

@@ -15,6 +15,10 @@
       "spotify_change_volume",
       "spotify_set_volume"
     ],
+    "after_a_look": {
+      "spotify_change_volume": "spotify",
+      "spotify_set_volume": "spotify"
+    },
     "sandbox_never": [
       "spotify_change_volume",
       "spotify_set_volume"

@@ -1,6 +1,6 @@
 //! The decision about one call, rule by rule.
 
-use jarvis_grounding::{Side, Unsaid, named, owned, owns_effect, repeats, word_from};
+use jarvis_grounding::{Side, Unsaid, amounts, named, owned, owns_effect, repeats, word_from};
 use serde::Deserialize;
 use serde_json::{Number, Value, json};
 
@@ -278,6 +278,7 @@ pub fn steered(call: &Call) -> Option<Decision> {
     if (by_effect || session)
         && !repeats(Side::Host, args, before, &owner)
         && !owns_effect(Side::Host, args, &owner)
+        && !follows_a_look(call)
     {
         let from = if by_effect { first } else { EARLIER };
         let rule = if web { "web" } else { "effect" };
@@ -326,6 +327,33 @@ fn named_by<'a>(
     let lost = request.lost.first().filter(|_| !web);
     lost.filter(|_| !named(value, owner, is_path))
         .map(String::as_str)
+}
+
+/// Whether a call only sets numbers after a look at the very thing it changes: "turn it down" needs the
+/// volume there is now. No other outside text may be in the request, and that of the look may hold none
+/// of the numbers.
+fn follows_a_look(call: &Call) -> bool {
+    let Call {
+        tool,
+        args,
+        request,
+        ..
+    } = call;
+    let Some(look) = FACTS.tools.after_a_look.get(&tool.name) else {
+        return false;
+    };
+    let mut others = request.outside.iter().filter(|origin| *origin != look);
+    let is_alone = others.all(|origin| lists(&FACTS.origins.remembered, origin));
+    let numbers: Option<Vec<_>> = args.values().map(Value::as_i64).collect();
+    is_alone
+        && request.lost.is_empty()
+        && numbers.is_some_and(|numbers| {
+            let mut heard = request.heard.iter();
+            !heard.any(|heard| {
+                let said = amounts(Side::Host, &heard.text);
+                numbers.iter().any(|number| said.contains(number))
+            })
+        })
 }
 
 /// Refuses a request for later that is not in the user's words, as it would act on its own.

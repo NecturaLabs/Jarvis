@@ -1568,6 +1568,20 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- "Turn it down" no longer fails now and then because Jarvis looked at what Spotify plays first. Such a look was taken
+  for the source of the change. Text from anywhere else still refuses it.
+- An answer in Jarvis Web that used no tools ends up to half a second sooner. The server waited for the log of a program
+  that it had never started.
+- The first web page of a request is read about 0.3 s sooner: what turns pages into text now starts while the page is
+  fetched, not after it.
+- Jarvis no longer takes the `<` and `>` in a file or page for a mistake to repair. It reads them spelled out as `&lt;`
+  and `&gt;`, and is told so now.
+- A model server whose engine takes no `logit_bias` and says so in other words than Strata's older engines is asked
+  again without it, instead of every request failing.
+- An action that broke off on the way is told as uncertain, not as failed, so that nobody asks for it twice unawares.
+- What was said in a call stays words from outside for a request that you speak into, and for the reply to one that you
+  make right after it.
+- The audit log also has a line for a change of mode that was refused because somebody else asked for it.
 - A class under `[boundaries.classes]` for a tool that another setting leaves out, such as `pc_shell = "deny"` while
   `[shell]` is off, no longer keeps Jarvis from answering. A name that is no tool's still does.
 - Jarvis takes "Found the typo and fixed it." for a report of its own work, as it does "I found the typo and fixed it.",

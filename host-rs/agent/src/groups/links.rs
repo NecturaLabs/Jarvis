@@ -392,6 +392,12 @@ impl Links {
         let (first, answered) = channel();
         let seen = Arc::default();
         let desk = asked.desk;
+        if TURNS_PAGES.contains(&name) {
+            let links = self.clone();
+            desk.toolbox
+                .tasks()
+                .spawn(async move { links.reader().warm() });
+        }
         let asks = LooksUp {
             links: self.clone(),
             toolbox: Arc::downgrade(&desk.toolbox),
@@ -631,6 +637,9 @@ fn own_words(asked: &Asked<'_>) -> String {
         request.owner()
     }
 }
+
+/// The look-ups that have the reader turn pages into text. It gets ready while they are fetched.
+const TURNS_PAGES: [&str; 2] = ["web_read", "web_search"];
 
 /// What is said of a look-up that has no answer.
 fn down(name: &str) -> String {

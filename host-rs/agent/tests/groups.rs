@@ -643,6 +643,37 @@ fn a_look_up_carries_nothing_off_that_the_user_would_not_send() {
     assert!(home.wire.0.load(Ordering::Relaxed) > 0);
 }
 
+/// It takes longer to start than most pages to come.
+#[test]
+fn the_reader_of_pages_starts_with_the_look_up_and_not_after_it() {
+    for (tool, args, starts) in [
+        ("web_read", json!({"url": "https://birds.example/"}), true),
+        ("web_search", json!({"query": "high tide"}), true),
+        ("weather", json!({"place": "Oslo"}), false),
+    ] {
+        let mut home = Tools::new("");
+        let (reader, began) = (
+            home.home.folder.path().join("reader"),
+            home.home.folder.path().join("began"),
+        );
+        let script = format!(
+            "#!/bin/sh\n: > '{}'\nexec cat > /dev/null\n",
+            began.display()
+        );
+        fs::write(&reader, script).unwrap();
+        fs::set_permissions(&reader, fs::Permissions::from_mode(0o700)).unwrap();
+        home.desk.place.python = reader.display().to_string();
+        // No page comes, so nothing is asked of the reader.
+        let failed = home.call(tool, args, Request::default()).unwrap_err();
+        assert_eq!(failed.how, How::Failed, "{tool}: {failed:?}");
+        let until = Instant::now() + Duration::from_secs(if starts { 20 } else { 1 });
+        while !began.exists() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(began.exists(), starts, "{tool}");
+    }
+}
+
 #[test]
 fn an_address_with_a_key_opens_when_somebody_gave_it() {
     let home = Tools::new("");

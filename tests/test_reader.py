@@ -407,7 +407,10 @@ def test_a_sandbox_ends_with_the_reader_even_if_it_hangs() -> None:
 
 
 def _children(pid: int) -> list[int]:
-    said = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="ascii")
+    try:
+        said = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="ascii")
+    except FileNotFoundError:  # it ended since its parent was asked
+        return []
     return [int(one) for one in said.split()]
 
 

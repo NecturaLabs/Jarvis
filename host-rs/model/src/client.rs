@@ -46,9 +46,10 @@ const PAUSE: Duration = Duration::from_millis(500);
 const COMES_BACK: Duration = Duration::from_secs(30);
 const ASKED_EVERY: Duration = Duration::from_secs(1);
 const LOOKS: Duration = Duration::from_secs(5);
-/// Strata's own words for a request that does not fit, and for an engine that takes no `logit_bias`.
+/// Strata's own words for a request that does not fit, and for an engine that takes no `logit_bias`:
+/// some engines say it in these words, others name the setting.
 const TOO_LONG: &str = "exceeds the context window";
-const NO_BIAS: &str = "does not support token biases";
+const NO_BIAS: [&str; 2] = ["does not support token biases", "logit_bias"];
 
 /// What is read of a refusal, and how much of that the audit log keeps.
 const REFUSAL: usize = 64 << 10;
@@ -622,7 +623,9 @@ impl Client {
         loop {
             match self.exchange(question, has_bias, heard).await {
                 Ok(answer) => return Ok(answer),
-                Err(No::Refused(_, why)) if has_bias && why.contains(NO_BIAS) => {
+                Err(No::Refused(_, why))
+                    if has_bias && NO_BIAS.iter().any(|no| why.contains(no)) =>
+                {
                     self.is_unbiased.store(true, Ordering::Relaxed);
                     has_bias = false;
                 }
@@ -999,16 +1002,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_refused_bias_is_never_sent_again() {
-        let no = format!("this engine {NO_BIAS}");
-        let yes = Does::Says(200, whole("yes"));
-        let stand = Stand::new([Does::Says(400, no), yes.clone(), yes], 1 << 20).await;
-        let client = stand.client(served(&json!({"logit_bias": {"12": -100.0}})), false);
-        for _ in 0..2 {
-            assert_eq!(asks(&client).await.0, Ok("yes".into()));
+        for no in [
+            format!("this engine {}", NO_BIAS[0]),
+            "logit_bias: not supported by the Muse Glimmer engine".to_owned(),
+        ] {
+            let yes = Does::Says(200, whole("yes"));
+            let stand = Stand::new([Does::Says(400, no), yes.clone(), yes], 1 << 20).await;
+            let client = stand.client(served(&json!({"logit_bias": {"12": -100.0}})), false);
+            for _ in 0..2 {
+                assert_eq!(asks(&client).await.0, Ok("yes".into()));
+            }
+            let asked = stand.asked();
+            let has_bias = asked.iter().map(|asked| asked.get("logit_bias").is_some());
+            assert_eq!(has_bias.collect::<Vec<_>>(), [true, false, false]);
         }
-        let asked = stand.asked();
-        let has_bias = asked.iter().map(|asked| asked.get("logit_bias").is_some());
-        assert_eq!(has_bias.collect::<Vec<_>>(), [true, false, false]);
     }
 
     #[tokio::test]

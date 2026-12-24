@@ -31,6 +31,8 @@ pub struct Tools {
     pub heard_never_changes: Vec<String>,
     pub heard_reads_bare: Vec<String>,
     pub by_effect: Vec<String>,
+    /// Those of them that may follow a look at what they change, and where the text of that is from.
+    pub after_a_look: HashMap<String, String>,
     pub sandbox_never: Vec<String>,
     pub sandbox_caller_reads: Vec<String>,
     pub sandbox_playback: Vec<String>,
