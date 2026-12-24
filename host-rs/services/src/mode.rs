@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::MetadataExt as _,
     path::Path,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use rustix::{
@@ -162,10 +162,53 @@ fn saved(path: &str) -> Option<Value> {
     known.then_some(state)
 }
 
+/// Seconds since 1970.
+pub(crate) fn now() -> f64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default().as_secs_f64()
+}
+
+/// Whether coding mode went unused for longer than the settings leave it.
+pub fn is_idle(place: &Place, values: &Map<String, Value>) -> bool {
+    let after = values["coding"]["back_after_s"]
+        .as_f64()
+        .unwrap_or_default();
+    let state = saved(&format!("{}/mode.json", place.state));
+    let Some(state) = state.filter(|state| state["mode"] == "coding" && after > 0.0) else {
+        return false;
+    };
+    let used = state.get("used").and_then(Value::as_f64);
+    let used = used.filter(|used| used.is_finite()).unwrap_or_default();
+    now() - used > after
+}
+
+/// Notes that coding mode is used, so that its idle time begins again. It waits for a switch, which may
+/// be one that looks at that time.
+///
+/// # Errors
+///
+/// Another program keeps the lock, or a file cannot be written.
+pub fn mark_used(place: &Place) -> Result<(), NotHeld> {
+    let _held = lock(place)?;
+    let mut state = Saved::read(place);
+    if state.mode == Mode::Coding {
+        state.used = now();
+        state.write(place).map_err(NotHeld::File)?;
+    }
+    Ok(())
+}
+
 /// A lock that is held until this is dropped.
 #[derive(Debug)]
 pub struct Held {
-    _file: File,
+    file: File,
+}
+
+impl Drop for Held {
+    /// Closing the file is not enough: a program that is just being started may have it open as well.
+    fn drop(&mut self) {
+        let _ = flock(&self.file, FlockOperation::Unlock);
+    }
 }
 
 /// Waits until nobody else changes the mode or writes the model server's files, and keeps others
@@ -177,7 +220,7 @@ pub struct Held {
 pub fn lock(place: &Place) -> Result<Held, NotHeld> {
     let file = opened(place, "mode.lock").map_err(NotHeld::File)?;
     match wait_for(&file, place.mode_wait) {
-        Ok(()) => Ok(Held { _file: file }),
+        Ok(()) => Ok(Held { file }),
         Err(error) if error.kind() == io::ErrorKind::TimedOut => {
             Err(NotHeld::Busy(Refused(said("mode_busy", &[]))))
         }
@@ -250,7 +293,7 @@ pub fn answering(place: &Place, enough: &dyn Fn() -> bool) -> io::Result<Option<
     let file = opened(place, "mode-answering.lock")?;
     loop {
         match flock(&file, FlockOperation::NonBlockingLockShared) {
-            Ok(()) => return Ok(Some(Held { _file: file })),
+            Ok(()) => return Ok(Some(Held { file })),
             Err(rustix::io::Errno::WOULDBLOCK) if enough() => return Ok(None),
             Err(rustix::io::Errno::WOULDBLOCK) => thread::sleep(AGAIN),
             Err(error) => return Err(error.into()),
@@ -262,7 +305,7 @@ pub fn answering(place: &Place, enough: &dyn Fn() -> bool) -> io::Result<Option<
 fn only_one(place: &Place, name: &str) -> io::Result<Option<Held>> {
     let file = opened(place, name)?;
     match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(Held { _file: file })),
+        Ok(()) => Ok(Some(Held { file })),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -355,5 +398,11 @@ mod tests {
         assert!(nobody_answering(&place).unwrap().is_none());
         drop(request);
         assert!(nobody_answering(&place).unwrap().is_some());
+        // A program that is just being started has every open file for a moment.
+        let mark = answering(&place, &|| true).unwrap().unwrap();
+        let inherited = mark.file.try_clone().unwrap();
+        drop(mark);
+        assert!(nobody_answering(&place).unwrap().is_some());
+        drop(inherited);
     }
 }

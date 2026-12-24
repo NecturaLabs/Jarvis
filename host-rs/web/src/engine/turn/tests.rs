@@ -253,6 +253,16 @@ impl Place {
         assert!(self.inbox.add(crate::runs::inbox::Steer { id, text }));
     }
 
+    /// The lines of the audit log with this name.
+    fn audited(&self, event: &str) -> Vec<Value> {
+        let log = self.folder.path().join("p1/state/jarvis/audit.jsonl");
+        let log = fs::read_to_string(log).unwrap();
+        let lines = log.lines().map(|line| serde_json::from_str(line).unwrap());
+        lines
+            .filter(|line: &Value| line["event"] == event)
+            .collect()
+    }
+
     /// What the engine was told, from its first line.
     fn heard(&self) -> Vec<Value> {
         let heard = fs::read_to_string(self.folder.path().join("p1/heard")).unwrap();
@@ -1074,6 +1084,110 @@ async fn words_that_are_added_count_once_the_engine_took_them() {
             json!(["In metres.", "And low water?"]),
         ]
     );
+    // What they led to is only understood with them.
+    let kept = place.audited("steered");
+    let kept: Vec<_> = kept
+        .iter()
+        .map(|line| (&line["text"], &line["origin"], &line["via"]))
+        .collect();
+    let whose = [json!("owner_speech"), json!("web")];
+    assert_eq!(
+        kept,
+        [
+            (&sent[0].1, &whose[0], &whose[1]),
+            (&sent[1].1, &whose[0], &whose[1])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn how_fast_the_model_wrote_is_told_of_all_its_answers() {
+    let ask = |id: &str| {
+        format!(
+            r#"say '"type": "model_call", "id": "{id}", "body": {{"stream": true, "messages": []}}'
+            take
+            "#
+        )
+    };
+    let mut place = Place::new(&format!("{}{}{DONE}", ask("m1"), ask("m2"))).await;
+    let says = |tokens: u64, ms: f64| {
+        let answer = json!({
+            "choices": [{"delta": {"content": "At noon."}, "finish_reason": "stop"}],
+            "timings": {"predicted_n": tokens, "predicted_ms": ms},
+        });
+        Does::Says(200, format!("data: {answer}\n\ndata: [DONE]\n\n"))
+    };
+    let stand = Stand::new([says(10, 250.0), says(50, 1000.0), says(1, 1.0)], 1 << 20).await;
+    place.server.model = Arc::new(stand.client(served(&json!({})), false));
+    let (end, _) = place.ends(place.asked(), None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(reply.stats["tps"], 48.0);
+}
+
+#[tokio::test]
+async fn a_look_up_is_shown_with_its_own_time_however_late_that_is_told() {
+    // The engine tells the results in the order of the calls, so a quick one waits for a slow one.
+    let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{\"query\": \"tides\"}"}}"#;
+    let engine = format!(
+        r#"say '"type": "model_call", "id": "m1", "body": {{"stream": true, "messages": []}}'
+        take
+        say '"type": "event", "event": {{"type": "call", "id": "c1", "name": "web_search"}}'
+        {}take
+        sleep 1
+        say '"type": "event", "event": {{"type": "result", "id": "c1", "outcome": "ok", "text": "High."}}'
+        {DONE}"#,
+        calls("q1", "web_search", 0)
+    );
+    let delta = format!(r#"{{"tool_calls": [{call}]}}"#);
+    let place = Place::with(&engine, SEARCHES, &delta).await;
+    let began = Instant::now();
+    let (_, told) = place.ends(owners(&place, "High water?"), None).await;
+    let took = began.elapsed().as_secs_f64();
+    let done = told.iter().find_map(|event| match event {
+        TurnEvent::Step(step) if step["kind"] == "tool_done" => step["seconds"].as_f64(),
+        _ => None,
+    });
+    let seconds = done.unwrap();
+    assert!(seconds + 0.9 < took, "{seconds} of {took}");
+}
+
+#[tokio::test]
+async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
+    let turn = json!({"request": "What is this?", "reply": "A red square.", "outside": ""});
+    let engine = format!(
+        r#"say '"type": "finish", "outcome": "completed", "reply": "A red square.", "turn": {turn}'"#
+    );
+    let place = Place::new(&engine).await;
+    let asked = TurnAsked {
+        words: "What is this?".to_owned(),
+        sees: true,
+        pictures: Arc::new([Picture {
+            name: "image".to_owned(),
+            mime: "image/png".to_owned(),
+            data: b"\x89PNG".to_vec(),
+        }]),
+        ..place.asked()
+    };
+    let (end, _) = place.ends(asked, None).await;
+    let How::Reply(reply) = end else {
+        panic!("{end:?}");
+    };
+    let memory = reply.memory.unwrap();
+    assert_eq!(memory["outside"], "picture", "{memory:?}");
+    let start = place.heard()[1].clone();
+    assert_eq!(start["pictures"], json!(["data:image/png;base64,iVBORw=="]));
+    assert_eq!(start["effort"], start::starts_at("", true));
+    let beside = &start["parts"][1];
+    assert_eq!(beside["origin"], "own");
+    let beside = beside["text"].as_str().unwrap();
+    assert!(beside.contains("attachments/"), "{beside}");
+    let kept = place.audited("request");
+    assert_eq!(kept[0]["pictures"], json!(["image"]), "{kept:?}");
+    let place = Place::new(DONE).await;
+    place.ends(place.asked(), None).await;
+    assert!(place.audited("request")[0].get("pictures").is_none());
 }
 
 const DOWNLOAD: &str = download::DOWNLOAD;

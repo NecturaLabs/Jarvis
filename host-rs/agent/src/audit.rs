@@ -48,7 +48,7 @@ pub struct Audit<'a> {
     pub rules: Rules,
     /// On every event, such as where the request comes from.
     pub tags: Map<String, Value>,
-    /// What Jarvis's own log calls the request.
+    /// What Jarvis's own log calls the request. Nothing outside of one.
     pub request: String,
     /// Is given every event as well, with its secrets masked.
     pub hears: Option<&'a (dyn Fn(&Value) + Sync)>,
@@ -78,7 +78,9 @@ impl Audit<'_> {
         for (name, value) in fields.as_object().into_iter().flatten().chain(tags) {
             entry[name] = value.clone();
         }
-        entry["request_id"] = (*self.request).into();
+        if !self.request.is_empty() {
+            entry["request_id"] = (*self.request).into();
+        }
         let log = AuditLog {
             state: &self.state,
             rules: self.rules,

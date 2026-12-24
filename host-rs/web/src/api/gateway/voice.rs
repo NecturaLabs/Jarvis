@@ -1061,7 +1061,13 @@ mod tests {
             let began = Instant::now();
             let ended = listened.dictate(talk, BytesMut::from("ab"), asks).await;
             assert_eq!(ended, ends);
-            assert!((IDLE..IDLE + CHECK).contains(&began.elapsed()));
+            // The clock of the test goes on to the next look while an answer is still in its socket, and
+            // there are up to three.
+            let took = began.elapsed();
+            assert!(
+                (IDLE..IDLE + CHECK * 4).contains(&took),
+                "{took:?} {asks:?}"
+            );
             assert_eq!(python.await.unwrap(), 502);
             let told = told(page, listened).await;
             assert_eq!(told.contains("all of it"), ends.is_ok(), "{told:?}");

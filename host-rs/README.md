@@ -350,10 +350,15 @@ answers `-p` with it (`ctl/src/ask.rs`).
 | `agent/src/tool.rs` | What a call of a tool brings or how it fails, and the `Group` that a kind of tools is |
 | `agent/src/groups/` | The groups of tools, a file for each: what the toolbox must know, what it asks back, and what it answers |
 | `agent/src/request.rs` | A request from the user's words to the reply, with its audit log and transcript, what long-term memory has on it, and a change of mode in the middle |
+| `agent/src/talk.rs`, `fit.rs` | What a front goes on with after a request: the conversation in its room, and its tools for each mode |
+| `agent/src/modes.rs` | The mode that all programs share, as a request follows, leaves and changes it |
+| `agent/src/voice.rs`, `groups/service.rs` | The requests of the voice service (`voiceagent.py`) over the private socket of `jarvis-tools`: what is said and asked while one runs, a stop, and the tools that only that service can do. The lines are in `contracts/voice_agent.json` |
+| `agent/src/glance.rs` | One question to the model about a picture that a watch took: whether it shows what the user named |
 | `agent/src/run.rs` | A request worked out by the engine in this process: its questions reach the model and the tools, its words the front, and a stop reaches all of them |
 | `agent/src/calls.rs`, `gate.rs` | A call of the model from the check of its arguments, through `jarvis-gate`, to what the model reads of it |
 | `agent/src/turn.rs` | What a request did so far, and what decides how it goes on |
 | `agent/src/model.rs`, `server.rs` | What a request needs of the model, and the model server of the settings, with a client for each mode |
+| `agent/src/conversation.rs` | The conversation a front goes on with: what of it fits, its summary, and its file, as `jarvis/memory.py` keeps it |
 | `agent/src/expire.rs` | Deletes what was kept longer than `[privacy] keep_days` |
 | `agent/src/audit.rs`, `endings.rs` | What the audit log and the log keep of a request, and what the user hears of one without an answer |
 
@@ -466,6 +471,10 @@ redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py
 (`tests/on_engine.py`), in four parts side by side. `tests/on_engine_differs.json` names the tests where the engine is
 meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
 test off the list once it passes.
+
+With `--agent` the same tests run on the whole agent of the voice (`tests/on_rust.py`): build it with
+`cargo build --release -p jarvis-agent --example stand`. What the engine does otherwise holds there too, and
+`tests/on_rust_differs.json` names what is more.
 
 The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust

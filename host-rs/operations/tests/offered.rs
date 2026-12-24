@@ -1,7 +1,7 @@
 //! What the fronts are offered under the settings as they ship.
 
 use jarvis_operations::{
-    Ask, Channel, Front, There, Voice, groups, of_music, offered, web::catalogue,
+    Ask, Channel, Front, There, Voice, always_offered, groups, of_music, offered, web::catalogue,
 };
 use jarvis_settings::folders::Folders;
 use jarvis_tools_guides::shelf::Shelf;
@@ -95,6 +95,35 @@ fn a_tool_that_is_switched_off_is_not_offered_and_leaves_its_group() {
     );
     // Without a guide there is nothing to read.
     assert!(!all.contains(&"read_skill".to_owned()));
+}
+
+/// By its class in either mode, and in coding mode also by the list of that mode.
+#[test]
+fn every_tool_can_be_switched_off_for_every_front() {
+    let base = settings(EVERYTHING);
+    let there = there(Shelf::of_web());
+    let mut seen = 0;
+    for (front, coding) in FRONTS.into_iter().flat_map(|it| [(it, false), (it, true)]) {
+        let names = |settings: &Map<String, Value>| {
+            let tools = offered(&Ask::of(front, coding, settings, &there)).unwrap();
+            let names: Vec<_> = tools.into_iter().map(|tool| tool.name).collect();
+            names
+        };
+        let all = names(&base);
+        for name in all.iter().filter(|name| !always_offered(name)) {
+            let mut ways = vec![base.clone()];
+            ways[0]["boundaries"]["classes"][name] = "deny".into();
+            if coding {
+                ways.push(base.clone());
+                ways[1]["coding"]["tools_off"] = json!([name]);
+            }
+            for off in ways {
+                assert!(!names(&off).contains(name), "{name} for {front:?}");
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 300, "{seen}");
 }
 
 #[test]

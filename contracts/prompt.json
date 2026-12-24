@@ -259,6 +259,8 @@
     "cut": "Not run: this call was cut off at the length limit of one answer (about {chars} characters), so it was not run.",
     "append": "{note} Send long text in parts, each in its own call and at most about {part} characters: the first part as usual, then each next one with {key} append.",
     "in_parts": "{note} Send it in parts: {how}, each call at most about {part} characters.",
+    "part_used": "This call was cut off at the length limit of one answer, so only its start arrived and was used. Send the rest from there in further calls{how}, each at most about {part} characters. Do not send the start again.",
+    "part_unused": "This call was cut off at the length limit of one answer, so only its start arrived. Send a call this long as several{how}, each at most about {part} characters.",
     "shorter": "{note} Make it shorter, at most about {whole} characters in all, and call it again.",
     "alone": "Not run: switch_model must be the only call of a reply, as the request is answered again in the other mode. Call it alone, or go on without it."
   },

@@ -632,6 +632,7 @@ impl Reads {
             call,
             mut result,
         } = ended;
+        self.events.is_done(&call);
         if let Some(state) = result.remove("web_state").filter(|it| !it.is_null()) {
             self.links.told(state.as_str().unwrap_or_default());
         }

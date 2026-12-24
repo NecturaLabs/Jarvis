@@ -22,12 +22,13 @@ from jarvis.agent import Hooks, Limits, Steer
 from jarvis.agent.claims import model_failure
 from jarvis.agent.constants import LOST, NO_ACTION, NO_ENGINE, STOPPED_REPLY, TOO_LONG
 from jarvis.agent.steps import AgentSteps
+from jarvis.agent.turn import Cues, TurnState
 from jarvis.audit import AuditLog
 from jarvis.config import EFFORTS, AgentConfig, Config, Effort
 from jarvis.longterm.store import MemoryStore
 from jarvis.memory import Turn
 from jarvis.model import Delta, ModelCancelledError, ModelError, StrataModel
-from jarvis.operations import Notice, Operation, Registry, Result
+from jarvis.operations import Notice, Operation, Registry, Result, current_request
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import ensure_api_key
@@ -207,6 +208,51 @@ def test_an_action_that_ends_late_still_gets_its_answer() -> None:
     agent, _ = _agent(model, _op("play", slow, side_effect=True), limits=Limits(max_seconds=1.0))
 
     assert agent.handle("play a song", Hooks()) == "It plays."
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_what_a_call_waited_is_not_the_requests_time(fails: bool) -> None:
+    def watch(_args: dict[str, Any]) -> Result:
+        time.sleep(1.2)
+        request = current_request()
+        assert request is not None
+        request.waited(1.2)
+        return Result("A garden.", ok=not fails)
+
+    model = Model([called("watch"), _slowly(0.4, said("I looked."))])
+    agent, _ = _agent(model, _op("watch", watch), limits=Limits(max_seconds=1.0))
+
+    assert agent.handle("what is in it?", Hooks()) == "I looked."
+
+
+def test_a_call_that_fails_late_can_still_be_told() -> None:
+    def look(_args: dict[str, Any]) -> Result:
+        time.sleep(0.7)
+        return Result("The service is off.", ok=False)
+
+    late: list[float] = []
+
+    def tells(_cancelled: object) -> dict[str, Any]:
+        late.append(model.more[-1]["timeout_s"])
+        return said("I could not look.")
+
+    model = Model([called("look"), tells])
+    agent, _ = _agent(model, _op("look", look), limits=Limits(max_seconds=1.0))
+
+    assert agent.handle("will it rain?", Hooks()) == "I could not look."
+    assert late[0] > 0.8  # a second, although it had 0.3 left
+
+
+def test_words_over_an_answer_get_time_of_their_own_beside_what_was_lent() -> None:
+    turn = TurnState([], 0.0, Cues(Hooks(), 1.0), limit_s=24.0, lent_s=14.0)
+
+    turn.goes_on(12.0, 0.0, 10.0)
+
+    assert (turn.limit_s, turn.lent_s) == (24.0, 2.0)
+
+    turn.goes_on(20.0, 1.0, 10.0)
+
+    assert (turn.limit_s, turn.lent_s) == (30.0, 0.0)
 
 
 def test_a_note_of_jarvis_joins_the_request_as_its_own_words() -> None:

@@ -12,11 +12,13 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     audit::Audit,
+    call::brought,
     gate::{Ready, Refused, Rules, logged},
     limits::{Limits, Thinking},
     setup::Setup,
+    start::part,
     tool::{Asked, Desk, Done, Failed, Group, How, Moment, Reference, is_trusted, prefix},
-    turn::{PICTURE, Turn, found_above, saw},
+    turn::{PICTURE, Turn, found_above},
 };
 
 pub const THINKS: &str = "think_harder";
@@ -31,6 +33,9 @@ const MOST_IDLE: u64 = 12;
 /// What the model gets at least to answer in, and once something was done.
 const LEAST_S: f64 = 1.0;
 const LEAST_AFTER_S: f64 = 15.0;
+/// For how many parts of a longer piece a request gets the time they took, and how much for one.
+const MOST_PARTS: u64 = 16;
+const LONGEST_PART: Duration = Duration::from_secs(60);
 /// In place of a limit on look-ups.
 const ANY: u64 = 1_000_000;
 
@@ -52,6 +57,17 @@ static ORIGINS: LazyLock<Value> = LazyLock::new(|| {
 /// What a call is answered, by its name in `calls` of `contracts/replies.json`.
 pub(crate) fn said(name: &str) -> &'static str {
     SAID[name].as_str().unwrap_or_default()
+}
+
+/// The origins of a list of `contracts/gate.json`.
+pub(crate) fn origins(list: &str) -> Vec<&'static str> {
+    let list = ORIGINS[list].as_array().into_iter().flatten();
+    list.filter_map(Value::as_str).collect()
+}
+
+/// Whether text from there is private to the user.
+pub(crate) fn is_private(origin: &str) -> bool {
+    is_among("private", origin)
 }
 
 fn is_among(list: &str, origin: &str) -> bool {
@@ -141,6 +157,16 @@ impl Calls<'_> {
             .map_or_else(Args::new, |tool| logged(tool, group, args, Vec::new()))
     }
 
+    /// The arguments with which a call that was `cut` runs after all.
+    pub fn start_of(&self, turn: &mut Turn, name: &str, cut: &str) -> Option<Args> {
+        self.tool(name).filter(|tool| tool.runs_cut)?;
+        let args = self.group(name)?.start_of(self.desk, name, cut)?;
+        turn.cut = name.into();
+        self.audit
+            .record("call_cut", json!({"op": name, "kept": true}));
+        Some(args)
+    }
+
     /// Decides a call. The engine counted it and checked its arguments.
     pub fn admit(&self, turn: &mut Turn, wanted: &Wanted) -> Admitted {
         if let Some(over) = self.over(turn) {
@@ -165,7 +191,7 @@ impl Calls<'_> {
         turn.calls += 1;
         let limits = self.limits();
         let deeper = if turn.is_thorough { limits.deeper() } else { 0 };
-        if turn.calls > limits.max_tool_calls + deeper {
+        if turn.calls > limits.max_tool_calls + turn.parts + deeper {
             self.audit
                 .record("tool_budget", json!({"limit": limits.max_tool_calls}));
             let words = REQUEST["no_more_calls"].as_str().unwrap_or_default();
@@ -223,7 +249,8 @@ impl Calls<'_> {
             .into_iter()
             .find(|(_, tools)| tools.iter().any(|one| one == name));
         let place = own.map_or("core", |(name, _)| name);
-        let is_away = self.limits().is_routed && place != "core" && !turn.offered.contains(place);
+        let is_there = turn.is_plain || place == "core" || turn.offered.contains(place);
+        let is_away = self.limits().is_routed && !is_there;
         let Some(group) = group.filter(|_| !is_away) else {
             self.audit
                 .record("tool_not_offered", json!({"op": name, "group": place}));
@@ -346,6 +373,11 @@ impl Calls<'_> {
                 (asked, group)
             });
         turn.limit += done.waited;
+        if done.has_sounded && turn.parts < MOST_PARTS {
+            // The request goes on to the next part, while this one is heard. It takes none of its calls.
+            turn.parts += 1;
+            turn.limit += turn.asked.elapsed().min(LONGEST_PART);
+        }
         if name == SWITCHES && done.is_ok && !done.mode.is_empty() {
             match (self.switch)(&done.mode) {
                 Ok(()) => {
@@ -365,15 +397,24 @@ impl Calls<'_> {
         self.deepens(turn, tool.filter(|_| done.is_ok), &wanted.args);
         let first = asked.is_some() && done.is_ok;
         let essentials = tool.filter(|_| first).map_or("", |tool| &*tool.first_note);
-        let is_new = !essentials.is_empty() && !turn.once.was_told(&format!("first {name}"));
+        let is_new = !essentials.is_empty() && turn.introduced.insert(name.into());
         let mut note = String::new();
-        for words in [&*done.note, if is_new { essentials } else { "" }] {
+        let was_cut = tool.filter(|_| turn.cut == name);
+        let part = was_cut.map(|tool| part(tool, self.limits().reply_tokens, done.is_ok));
+        if part.is_some() {
+            turn.cut.clear();
+        }
+        let part = part.unwrap_or_default();
+        for words in [&*done.note, if is_new { essentials } else { "" }, &part] {
             if !words.is_empty() {
                 note += &format!("\n{words}");
             }
         }
         if self.setup.sees && !done.looks.is_empty() {
-            self.looks_hard(turn, &mut done);
+            looks_hard(self.audit, turn, self.limits());
+            if let Some(now) = &turn.thinking {
+                done.effort = now.effort.into();
+            }
         }
         let (result, read, note) = self.told(turn, wanted, &done, note, group);
         let kept = format!("{}{note}", done.text);
@@ -394,7 +435,7 @@ impl Calls<'_> {
         if self.goes_nowhere(turn, wanted, &done) {
             told.result.insert("last".into(), true.into());
         }
-        let more = self.more(turn, was_quick && turn.is_thorough);
+        let more = self.more(turn, was_quick && turn.is_thorough, done.waited);
         if let Some(more) = more {
             told.result.insert("more".into(), more);
         }
@@ -412,33 +453,9 @@ impl Calls<'_> {
     fn thinks_harder(&self, turn: &mut Turn, done: Done) -> Done {
         let (done, level) = thinks_harder(done, &self.limits().raised, turn.thinking.as_ref());
         if let Some(level) = level {
-            self.thinks(turn, &level, None);
+            raises(self.audit, turn, &level, None);
         }
         done
-    }
-
-    fn thinks(&self, turn: &mut Turn, level: &Thinking, why: Option<&str>) {
-        let mut line = json!({"effort": level.effort, "tokens": level.tokens});
-        if let Some(why) = why {
-            line["reason"] = why.into();
-        }
-        self.audit.record("thinking_raised", line);
-        turn.thinking = Some(level.clone());
-    }
-
-    /// Small text in a picture is easily misread by a model that thinks less.
-    fn looks_hard(&self, turn: &mut Turn, done: &mut Done) {
-        if let Some(top) = self.limits().raised.last()
-            && turn
-                .thinking
-                .as_ref()
-                .is_none_or(|now| rank(now) < rank(top))
-        {
-            self.thinks(turn, top, Some("picture"));
-        }
-        if let Some(now) = &turn.thinking {
-            done.effort = now.effort.into();
-        }
     }
 
     /// Gives the user's own request the limits of a thorough look, once a call asked for one.
@@ -519,6 +536,9 @@ impl Calls<'_> {
         if !done.category.is_empty() && !done.is_ok {
             result["reason"] = (*done.category).into();
         }
+        if done.has_sounded {
+            result["sound"] = true.into();
+        }
         if !done.effort.is_empty() {
             result["effort"] = (*done.effort).into();
         }
@@ -539,7 +559,7 @@ impl Calls<'_> {
         if matches!(&*turn.outside, "" | "process") || is_among("on_the_pc", &turn.outside) {
             turn.outside = PICTURE.into();
         }
-        saw(turn.request(), PICTURE);
+        brought(turn.request(), PICTURE, String::new());
         let names: Vec<_> = done.looks.iter().map(|(name, _)| name).collect();
         self.audit
             .record("picture_seen", json!({"pictures": names}));
@@ -586,8 +606,10 @@ impl Calls<'_> {
         true
     }
 
-    /// What the request gets on top: that of a thorough one, or the time to say how a call went.
-    fn more(&self, turn: &mut Turn, is_deeper: bool) -> Option<Value> {
+    /// What the request gets on top, as the engine counts it, too: that of a thorough one, or the time to say
+    /// how a call went, and what the call `waited`.
+    fn more(&self, turn: &mut Turn, is_deeper: bool, waited: Duration) -> Option<Value> {
+        let waited = waited.as_secs_f64();
         let limits = self.limits();
         if is_deeper {
             let deep = limits.thorough_lookups;
@@ -601,21 +623,16 @@ impl Calls<'_> {
                 "steps": limits.deeper(),
                 "calls": limits.deeper(),
                 "lookups": lookups,
-                "seconds": seconds.max(0.0),
+                "seconds": seconds.max(0.0) + waited,
             }));
         }
-        let left = turn.left();
         let least = if turn.has_succeeded {
             LEAST_AFTER_S
         } else {
             LEAST_S
         };
-        let wants = least - left;
-        if left <= 0.0 || wants <= 0.0 {
-            return None;
-        }
-        turn.limit += Duration::from_secs_f64(wants);
-        Some(json!({"seconds": wants}))
+        let seconds = turn.lends(least).unwrap_or_default() + waited;
+        (seconds > 0.0).then(|| json!({"seconds": seconds}))
     }
 
     /// Whether a call that never ran may be made once more as it is.
@@ -662,6 +679,25 @@ pub fn thinks_harder(
     (done, Some(wanted.clone()))
 }
 
+fn raises(audit: &Audit<'_>, turn: &mut Turn, level: &Thinking, why: Option<&str>) {
+    let mut line = json!({"effort": level.effort, "tokens": level.tokens});
+    if let Some(why) = why {
+        line["reason"] = why.into();
+    }
+    audit.record("thinking_raised", line);
+    turn.thinking = Some(level.clone());
+}
+
+/// Small text in a picture is easily misread by a model that thinks less.
+pub(crate) fn looks_hard(audit: &Audit<'_>, turn: &mut Turn, limits: &Limits) {
+    let now = turn.thinking.as_ref().map(rank);
+    if let Some(top) = limits.raised.last()
+        && now.is_none_or(|now| now < rank(top))
+    {
+        raises(audit, turn, top, Some("picture"));
+    }
+}
+
 fn rank(level: &Thinking) -> usize {
     let at = EFFORTS
         .iter()
@@ -685,7 +721,7 @@ fn wrapped(origin: &str, text: &str, most: usize) -> String {
 }
 
 /// The name of a picture for a note. It may be a file's, which anyone may have chosen.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let line = jarvis_tools_web::text::one_line(name);
     let kept = line
         .chars()

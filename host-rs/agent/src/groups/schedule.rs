@@ -80,12 +80,13 @@ impl Schedule {
         outside.sort_unstable();
         // Two calls at once would each forget what the other learned.
         let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        let has_voice = || asked.desk.is_service || has_voice(&service::socket("control.sock"));
         let setting = json!({
             "file": self.file,
             "wait": wait,
             "until": Until::after(within.saturating_sub(ANSWER)),
             "twelve_hour": asked.desk.values["clock"]["twelve_hour"],
-            "voice": name == ADDS && has_voice(&service::socket("control.sock")),
+            "voice": name == ADDS && has_voice(),
             "caller": {
                 "foreign": request.foreign,
                 "scheduled": request.scheduled,

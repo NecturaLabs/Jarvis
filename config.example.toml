@@ -54,6 +54,7 @@ thinking_temperature = "model"  # a call that thinks: the model card's sampling;
 # raise that itself for the rest of a request, up to thinking_max (set it equal to thinking to never
 # raise). After a raise it thinks up to thinking_raised_tokens per call ([chat] too).
 [agent]
+program = "python"  # what works out all of a spoken request; "rust" is not finished yet
 engine = "rust"  # the program jarvis-engine works out your requests; or "python"
 engine_program = ""  # empty: the one built in the checkout
 max_steps = 16

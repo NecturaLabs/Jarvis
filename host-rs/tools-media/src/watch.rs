@@ -401,8 +401,18 @@ fn open(path: &Path, single: bool) -> Result<File, Failed> {
     Ok(opened)
 }
 
-/// Takes this PC's one turn to watch, which lasts until the file is dropped.
-fn turn(what: &Watch) -> Result<File, Failed> {
+/// This PC's one turn to watch, which lasts until it is dropped.
+#[derive(Debug)]
+struct Turn(File);
+
+impl Drop for Turn {
+    /// Closing the file is not enough: a program that is just being started may have it open as well.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn turn(what: &Watch) -> Result<Turn, Failed> {
     folder::make(&what.work)?;
     if let Some(folder) = what.lock.parent() {
         folder::make(folder)?;
@@ -416,7 +426,7 @@ fn turn(what: &Watch) -> Result<File, Failed> {
         .custom_flags(nofollow)
         .open(&what.lock)?;
     match held.try_lock() {
-        Ok(()) => Ok(held),
+        Ok(()) => Ok(Turn(held)),
         Err(TryLockError::WouldBlock) => Err(said("busy")),
         Err(TryLockError::Error(error)) => Err(error.into()),
     }
@@ -651,7 +661,10 @@ mod tests {
         };
         let held = turn(&what).unwrap();
         assert_eq!(turn(&what).unwrap_err(), said("busy"));
+        // As a program has it open that is just being started.
+        let shared = held.0.try_clone().unwrap();
         drop(held);
         assert!(turn(&what).is_ok());
+        drop(shared);
     }
 }

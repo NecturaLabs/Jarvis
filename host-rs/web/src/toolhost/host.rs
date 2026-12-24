@@ -93,6 +93,8 @@ struct Told {
 struct Host {
     profile: Profile,
     version: String,
+    /// The chat, which a search of the earlier ones leaves out.
+    session: String,
     toolbox: Arc<Toolbox>,
     groups: Vec<Box<dyn Group>>,
     links: Arc<Links>,
@@ -208,8 +210,10 @@ impl Host {
             values: self.profile.values.clone(),
             limits: self.limits.clone(),
             channel: Channel::Chat,
+            is_service: false,
             offered: self.offered.clone(),
             version: self.version.clone(),
+            session: self.session.clone(),
             request: self.audit.request.clone(),
             stop,
         }
@@ -427,7 +431,7 @@ impl Work {
         };
         let (values, place) = (&profile.values, &profile.place);
         let relay = Arc::new(move |call, stop: &Stop| watches.watch(call, stop));
-        let (groups, links) = groups::of_web(values, place, &first.session, web, relay);
+        let (groups, links) = groups::of_web(values, place, web, relay);
         let window = jarvis_services::Strata::read(values, jarvis_services::Mode::Normal);
         let window = window
             .ok_or("the settings of [strata] cannot be used")?
@@ -460,6 +464,7 @@ impl Work {
         };
         let host = Host {
             version: first.version,
+            session: first.session,
             toolbox: Arc::new(toolbox),
             offered: profile.tools.iter().map(|tool| tool.name.clone()).collect(),
             groups,

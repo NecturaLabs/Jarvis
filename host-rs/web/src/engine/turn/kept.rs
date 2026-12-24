@@ -218,9 +218,12 @@ impl Kept {
     pub async fn asked(&self, asked: &TurnAsked) {
         let (words, pictures) = (asked.words.clone(), asked.pictures.clone());
         self.on(move |records| {
-            records.note(object(
-                json!({"event": "request", "text": words, "origin": OWN}),
-            ));
+            let mut event = object(json!({"event": "request", "text": words, "origin": OWN}));
+            if !pictures.is_empty() {
+                let names = pictures.iter().map(|picture| &*picture.name);
+                event.insert("pictures".to_owned(), names.collect::<Vec<_>>().into());
+            }
+            records.note(event);
             records.write(|transcript| transcript.request(&words, &pictures));
         })
         .await;
@@ -229,8 +232,13 @@ impl Kept {
     /// Keeps words that were added while the request ran.
     pub async fn added(&self, words: &str) {
         let words = words.to_owned();
-        self.on(move |records| records.write(|transcript| transcript.added(&words)))
-            .await;
+        self.on(move |records| {
+            records.note(object(
+                json!({"event": "steered", "text": words, "origin": OWN}),
+            ));
+            records.write(|transcript| transcript.added(&words));
+        })
+        .await;
     }
 
     /// Keeps an answer of the model, the `count`th of the request.
@@ -300,7 +308,7 @@ impl Kept {
             }
             event.extend(actions.limits());
             records.note_theirs(event);
-            Some(actions.refusal())
+            Some(actions.refusal().text)
         });
         taken.await.unwrap_or_else(|_| Some(UNCHECKED.to_owned()))
     }

@@ -38,7 +38,7 @@ from jarvis_host.toolprogram import (
 
 if TYPE_CHECKING:
     import socket
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
     from scripted_program import Make
 
@@ -138,10 +138,10 @@ def test_a_conversation_that_ends_while_the_program_starts_does_not_block_it(
     start = hostprogram.start
 
     def start_and_forget(
-        path: Path, theirs: socket.socket, *, session: bool
+        path: Path, theirs: socket.socket, *, session: bool, also: Mapping[str, str]
     ) -> hostprogram.Process:
         script.link.forget("s")
-        return start(path, theirs, session=session)
+        return start(path, theirs, session=session, also=also)
 
     monkeypatch.setattr(hostprogram, "start", start_and_forget)
     again = threading.Thread(target=_ask, args=(script.link,), daemon=True)

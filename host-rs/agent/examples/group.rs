@@ -25,7 +25,7 @@ use jarvis_agent::{
 };
 use jarvis_engine::inert;
 use jarvis_gate::Request;
-use jarvis_operations::{Ask, Channel, Front, There, offered, pc};
+use jarvis_operations::{Ask, Channel, Front, There, Voice, offered, pc};
 use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::Stop;
@@ -177,7 +177,15 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let python = Path::new(&python).join("bin/python3");
     let place = Place::new(&folders, false, &python).ok_or("no place")?;
     let settings = place.settings()?.values;
-    let mut setup = Setup::of(Front::Ask, mode, false, &settings, &place, "1")?;
+    let mut setup = Setup::of(
+        Front::Ask,
+        mode,
+        false,
+        &settings,
+        &place,
+        "1",
+        &Voice::default(),
+    )?;
     let mut channel = Front::Ask.channel();
     if is(0, "chat") {
         channel = Channel::Chat;
@@ -194,18 +202,20 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             Arc::new(System::new(authorities(roots)?)?)
         }
     };
+    let session = std::env::var("JARVIS_SESSION").unwrap_or_else(|_| "a".into());
     let desk = Desk {
         toolbox: Arc::new(Toolbox::new(here, wire)?),
         place,
         values: setup.values.clone(),
         limits: setup.limits.clone(),
         channel,
+        is_service: false,
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
         version: "1.2.3".into(),
+        session: session.clone(),
         request: "a".into(),
         stop: Stop::default(),
     };
-    let session = std::env::var("JARVIS_SESSION").unwrap_or_else(|_| "a".into());
     let groups = groups::all(&desk.values, &desk.place, &session);
     let mut once = Arc::default();
     for line in io::stdin().lock().lines() {

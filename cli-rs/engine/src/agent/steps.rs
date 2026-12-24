@@ -1151,7 +1151,8 @@ impl<H: Host> Runtime<H> {
                 } else {
                     "denied"
                 });
-                if let Some(why) = invalid_reason(schemas, name, &args) {
+                let load = self.how_to_load(schemas, name);
+                if let Some(why) = load.or_else(|| invalid_reason(schemas, name, &args)) {
                     refusal["text"] = json!(why);
                 }
                 if name == "no_action"
@@ -1352,13 +1353,11 @@ impl<H: Host> Runtime<H> {
                 let read = went && result["started"] != false;
                 state.transcript |= read && web == Some("transcript");
                 state.lookups += usize::from(ok && !given.acts(name) && web == Some("web"));
-                if ok {
-                    more.allow(&result["more"]);
-                    if result["sound"] == true {
-                        let began = self.step_began;
-                        more.sound(self.host.instant().duration_since(began));
-                        speech.sounds();
-                    }
+                more.allow(&result["more"]); // also to say why it failed
+                if ok && result["sound"] == true {
+                    let began = self.step_began;
+                    more.sound(self.host.instant().duration_since(began));
+                    speech.sounds();
                 }
             }
             if let Some(text) = result["quiet"].as_str().filter(|_| defined.is_some()) {
@@ -1398,7 +1397,10 @@ impl<H: Host> Runtime<H> {
                 source = Some(self.sources.len());
                 content = format!("[S{}] {content}", self.sources.len());
             }
+            // That there is no such tool is the engine's own word, however the name sounds.
+            let is_there = went || schemas.iter().any(|s| s["function"]["name"] == name);
             let from = given.origin(name, &result);
+            let from = if is_there { from } else { Some("own") };
             if from != Some("own")
                 && (from.is_some()
                     || !matches!(

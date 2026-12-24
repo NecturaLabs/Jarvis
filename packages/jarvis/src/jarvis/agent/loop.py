@@ -488,8 +488,7 @@ class Agent(AgentSteps):
         if not (hooks.steering() or hooks.until_heard()):
             return False
         now = self._clock()
-        turn.limit_s += now - began  # time spent waiting for the owner is theirs
-        turn.limit_s = max(turn.limit_s, now - turn.started + self._limits.max_seconds)
+        turn.goes_on(now, now - began, self._limits.max_seconds)
         turn.steps_used = 0
         turn.interrupted = bool(reply.strip())
         turn.last = turn.stuck = turn.stalled = (
@@ -577,7 +576,8 @@ class Agent(AgentSteps):
         """
         seconds = round(self._clock() - turn.started, 2)  # the answer, not its playing
         full = self._limits.memory_detail == "full"
-        work = kept_work(turn.messages[turn.first + 1 :]) if full else []
+        # A call's conversation keeps no work, so words that joined there stay in its words.
+        work = kept_work(turn.messages[turn.first + 1 :]) if full and not turn.foreign else []
         if turn.compactions and self._registry.web_root:
             # The continuation applies only to the in-flight task.
             work = [m for m in work if not (m["role"] == "user" and m.get("content") == CARRY_ON)]

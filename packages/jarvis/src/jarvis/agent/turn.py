@@ -53,7 +53,7 @@ def hold_outside(turn: TurnState, origins: frozenset[str]) -> None:
 
 
 _HEARD = f'<data origin="{Origin.PC_AUDIO.value}">'
-HEARD_NOT_KEPT = "(What was heard is not kept after the request that heard it.)"
+HEARD_NOT_KEPT: str = TEXTS["pc_audio"]["not_kept"]
 
 
 def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -137,6 +137,7 @@ class TurnState:
     started: float
     cues: Cues
     limit_s: float = MAX_SECONDS
+    lent_s: float = 0.0  # how much of `limit_s` was lent to say how a call went
     first: int = 0  # where this request's own messages begin, after the remembered ones
     foreign: bool = False
     request: Request | None = None
@@ -272,6 +273,12 @@ class TurnState:
     def worked(self) -> bool:
         """Whether a call of this turn succeeded, a look-up included (not the reply call)."""
         return any(a.endswith(" -> ok") and not a.startswith(NO_ACTION) for a in self.actions)
+
+    def goes_on(self, now: float, listened_s: float, own_s: float) -> None:
+        """Give back the time in which the owner listened, and `own_s` for the words they said."""
+        more = now - self.started + own_s
+        self.limit_s = max(self.limit_s + listened_s, more)
+        self.lent_s = min(self.lent_s, self.limit_s - more)  # the time for those words is its own
 
     def unbind(self, key: str, *, nudge: bool) -> None:
         """Let a call refused before it ran be made again (`unbound`): once, a nudge every time."""

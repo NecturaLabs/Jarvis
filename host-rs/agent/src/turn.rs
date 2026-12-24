@@ -7,8 +7,10 @@ use std::{
 };
 
 use jarvis_gate::{Args, Request};
+use serde_json::Value;
 
 use crate::{
+    call::PC_AUDIO,
     limits::{Limits, Thinking},
     tool::{Done, Given, Moment, Once},
 };
@@ -38,6 +40,8 @@ pub struct Remembered {
 pub struct Turn {
     pub started: Instant,
     pub limit: Duration,
+    /// How much of `limit` was lent to say how a call went.
+    lent: Duration,
     pub request: Arc<Request>,
     /// Where the first outside text in it came from.
     pub outside: String,
@@ -55,6 +59,10 @@ pub struct Turn {
     pub is_thorough: bool,
     /// The groups of tools that the model was offered last.
     pub offered: HashSet<String>,
+    /// The user's own words name the tool, so its group need not be asked for (`shortcuts.rs`).
+    pub is_plain: bool,
+    /// The tool of a call that runs on its start, as the rest of it was cut.
+    pub cut: String,
     /// Messages of the model with calls, and how many the last one has.
     pub message: u64,
     pub beside: usize,
@@ -91,15 +99,32 @@ pub struct Turn {
     pub counted: Vec<(u64, u64)>,
     pub has_answered: bool,
     pub has_written: bool,
+    /// When the model was asked last, and how many parts of a longer piece were heard since the first.
+    pub asked: Instant,
+    pub parts: u64,
+    /// The front has heard all of the reply.
+    pub is_said: bool,
     pub is_stopped: bool,
     pub has_failed: bool,
     pub thought: String,
     /// How fast the model wrote last, in tokens a second. 0 where nobody looked.
     pub rate: f64,
+    /// Calls of the request before it went on in another mode, and whether one was to change something.
+    pub earlier: Vec<String>,
+    pub had_tried: bool,
+    /// The groups of tools that it asked for, or that the conversation used before.
+    pub loaded: Vec<String>,
+    /// The tools whose first note the conversation has had.
+    pub introduced: HashSet<String>,
     /// The conversation is to be forgotten once the request is over.
     pub forgets: bool,
-    /// Calls of the request before it went on in another mode.
-    pub earlier: Vec<String>,
+    /// Words that the user added while it ran.
+    pub added: Vec<String>,
+    /// All that was heard in PC audio when it began so, and what of it came later, as it is remembered.
+    pub overheard: Vec<String>,
+    pub joined: Vec<String>,
+    /// The messages after the words of the request, as the model read them last.
+    pub work: Vec<Value>,
 }
 
 impl Turn {
@@ -109,6 +134,7 @@ impl Turn {
         Self {
             started: Instant::now(),
             limit: Duration::from_secs_f64(limits.max_seconds),
+            lent: Duration::ZERO,
             given: Arc::new(Given {
                 words: words.collect(),
                 ..Given::default()
@@ -123,6 +149,8 @@ impl Turn {
             thinking: limits.thinking.clone(),
             is_thorough: false,
             offered: HashSet::new(),
+            is_plain: false,
+            cut: String::new(),
             message: 0,
             beside: 1,
             calls: 0,
@@ -147,12 +175,22 @@ impl Turn {
             counted: Vec::new(),
             has_answered: false,
             has_written: false,
+            asked: Instant::now(),
+            parts: 0,
+            is_said: false,
             is_stopped: false,
             has_failed: false,
             thought: String::new(),
             rate: 0.0,
-            forgets: false,
             earlier: Vec::new(),
+            had_tried: false,
+            loaded: Vec::new(),
+            introduced: HashSet::new(),
+            forgets: false,
+            added: Vec::new(),
+            overheard: Vec::new(),
+            joined: Vec::new(),
+            work: Vec::new(),
         }
     }
 
@@ -162,9 +200,74 @@ impl Turn {
         self.request = before.request;
         self.outside = before.outside;
         self.looked = before.looked;
-        self.forgets = before.forgets;
         self.earlier = before.earlier;
         self.earlier.extend(before.actions);
+        self.had_tried = before.had_tried || before.has_tried;
+        self.introduced = before.introduced;
+        self.forgets = before.forgets;
+        self.added = before.added;
+        self.overheard = before.overheard;
+        self.joined = before.joined;
+        // What it refused once, and what somebody gave it, counts for its messages to come.
+        (self.once, self.message, self.beside) = (before.once, before.message, before.beside);
+        let mut given = before.given;
+        Arc::make_mut(&mut given)
+            .remembered
+            .clone_from(&self.given.remembered);
+        self.given = given;
+    }
+
+    /// Notes words that the user added while it ran. The model may act on them, and look things up for them.
+    pub fn adds(&mut self, words: &str) {
+        self.request().added(words.into());
+        Arc::make_mut(&mut self.given).words.push(words.into());
+        self.added.push(words.into());
+        self.begins_anew();
+    }
+
+    /// Notes words that were heard in PC audio while it ran, with the line that they are remembered as. They
+    /// are none of the user's.
+    pub fn overhears(&mut self, words: &str, line: String) {
+        self.overheard.push(words.into());
+        self.joined.push(line);
+        self.begins_anew();
+    }
+
+    /// The model may look things up for new words.
+    fn begins_anew(&mut self) {
+        (self.lookups, self.idle, self.is_stalled) = (0, 0, false);
+    }
+
+    /// Makes a request that was heard in PC audio the user's, as they spoke over it. What was heard stays
+    /// text from outside. With `overlap` their words may have been PC audio's, too, and the gate goes by
+    /// that.
+    pub fn is_taken_over(&mut self, overlap: bool) {
+        let heard = self.overheard.join("\n");
+        self.request().take_over(heard, overlap);
+        if self.outside.is_empty() {
+            self.outside = PC_AUDIO.into();
+        }
+    }
+
+    /// Gives it back the time in which the user listened, and more for the words said over the answer.
+    pub fn goes_on(&mut self, listened: Duration, limits: &Limits) {
+        let more = self.started.elapsed() + Duration::from_secs_f64(limits.max_seconds);
+        self.limit = (self.limit + listened).max(more);
+        self.lent = self.lent.min(self.limit - more); // the time for the new words is its own
+    }
+
+    /// Lets it answer for so many seconds at least, and returns how many come on top for that. Its time goes
+    /// on meanwhile: once that is over, nothing more is lent, so that quick calls end with it, too.
+    pub(crate) fn lends(&mut self, least: f64) -> Option<f64> {
+        let left = self.left();
+        let wants = least - left;
+        if left <= self.lent.as_secs_f64() || wants <= 0.0 {
+            return None;
+        }
+        let more = Duration::from_secs_f64(wants);
+        self.limit += more;
+        self.lent += more;
+        Some(wants)
     }
 
     /// The request, to note something in it. Calls that run keep it as it was.
@@ -185,7 +288,7 @@ impl Turn {
             heard: self.heard.clone(),
             message: self.message,
             beside: self.beside,
-            has_acted: self.has_tried,
+            has_acted: self.had_tried || self.has_tried,
             until: self.started + self.limit,
             given: self.given.clone(),
             once: self.once.clone(),
@@ -285,8 +388,36 @@ pub fn found_above(wanted: &str, kept: &HashSet<String>) -> bool {
     !wanted.is_empty() && wanted.iter().all(is_kept)
 }
 
-/// Notes in a request that text from there came into it.
-pub(crate) fn saw(request: &mut Request, origin: &str) {
-    request.outside.insert(origin.into());
-    request.first_outside.get_or_insert_with(|| origin.into());
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::limits::tests::limits;
+
+    /// After an action the model gets a while to say how it went. It gets that once its time is nearly over,
+    /// but no second time for what it does then.
+    #[test]
+    fn a_request_is_lent_time_only_while_it_has_some_of_its_own() {
+        let limits = limits(&json!({"max_seconds": 2.0}));
+        let mut turn = Turn::new(Request::default(), &limits, Remembered::default());
+        let lent = turn.lends(15.0).unwrap();
+        assert!((13.0..13.5).contains(&lent), "{lent}");
+        assert!(turn.lends(1.0).is_none(), "there is enough");
+        // A second later there is still some of its own, and two seconds after that there is none.
+        turn.started -= Duration::from_secs(1);
+        let lent = turn.lends(15.0).unwrap();
+        assert!((1.0..1.5).contains(&lent), "{lent}");
+        turn.started -= Duration::from_secs(2);
+        assert!(turn.left() > 10.0 && turn.lends(15.0).is_none());
+        // Words over the answer begin its time anew.
+        turn.started -= Duration::from_secs(12);
+        turn.goes_on(Duration::ZERO, &limits);
+        assert!(turn.lends(15.0).is_some());
+        // So do those that come while there is still much of what was lent.
+        turn.started -= Duration::from_secs(5);
+        assert!(turn.lends(15.0).is_none());
+        turn.goes_on(Duration::ZERO, &limits);
+        assert!(turn.lends(15.0).is_some());
+    }
 }

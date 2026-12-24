@@ -538,6 +538,30 @@ mod tests {
         assert_eq!(seen, expected);
     }
 
+    #[tokio::test]
+    async fn how_far_an_answer_is_is_told_a_few_times_a_second() {
+        let (mut events, mut told) = events();
+        let mut written = Written {
+            doing: "thinking".to_owned(),
+            tokens: 5,
+            rate: None,
+            took: Duration::ZERO,
+        };
+        events.progress(Some(written.clone()), 1).await.unwrap();
+        written.tokens = 6;
+        events.progress(Some(written.clone()), 1).await.unwrap();
+        let before = Instant::now().checked_sub(PROGRESS);
+        events.progress = before;
+        written.tokens = 7;
+        events.progress(Some(written), 1).await.unwrap();
+        drop(events);
+        let mut seen = Vec::new();
+        while let Some(TurnEvent::Step(step)) = told.recv().await {
+            seen.push(step["tokens"].clone());
+        }
+        assert_eq!(seen, ["5", "7"]);
+    }
+
     #[test]
     fn a_rate_that_cannot_be_is_left_out() {
         assert_eq!(Value::from(stats(20.0, 0.4, None)), json!({"tps": 50.0}));

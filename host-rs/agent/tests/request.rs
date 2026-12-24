@@ -5,20 +5,30 @@ mod script;
 
 use std::{
     fs, io,
+    os::unix::fs::PermissionsExt as _,
     path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{Receiver, channel},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
+    ahead::What,
+    call::Whose,
     groups,
-    request::{Jarvis, Modes, Reply},
-    run::Hears,
-    tool::{Done, Group},
+    request::{Jarvis, Mark, Modes, Reply, Wish},
+    run::{Hears, Over},
+    talk::{Live, Talk},
+    tool::{Asked, Desk, Done, Failed, Group},
 };
+use jarvis_gate::{Args, OwnerOnly, Request};
 use jarvis_model::fault::Kind;
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_services::{Mode, Place, mode};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -65,11 +75,11 @@ impl Modes for Changes<'_> {
         *self.1.lock().unwrap()
     }
 
-    fn switch(&self, to: Mode, held: &dyn Fn()) -> Result<(), String> {
+    fn switch(&self, to: Mode, _: &dyn Fn(&str), mark: &Mark<'_>) -> Result<(), String> {
         let nobody = mode::nobody_answering(self.0).unwrap();
         drop(nobody.expect("the request kept its mark"));
         *self.1.lock().unwrap() = to;
-        held();
+        mark.hold();
         assert!(mode::nobody_answering(self.0).unwrap().is_none());
         Ok(())
     }
@@ -120,6 +130,27 @@ fn ask_with(
     answers: Vec<Answers>,
     stop: &Stop,
 ) -> After {
+    ask_heard((groups, now), home, words, answers, (&Quiet, stop))
+}
+
+fn ask_heard(
+    (groups, now): (Groups, Mode),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
+    heard: (&dyn Hears, &Stop),
+) -> After {
+    let modes = Changes(&home.place, Mutex::new(now));
+    ask_by((groups, &modes), home, words, answers, heard)
+}
+
+fn ask_by(
+    (groups, modes): (Groups, &dyn Modes),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
+    (hears, stop): (&dyn Hears, &Stop),
+) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -135,13 +166,16 @@ fn ask_with(
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
-        groups,
+        groups: &groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
-        modes: &Changes(&home.place, Mutex::new(now)),
-        files: None,
+        modes,
+        voice: Voice::default(),
+        logs: None,
     };
-    let setup = jarvis.setup(Mode::Normal).unwrap();
-    let reply = jarvis.answer(words, setup, &Quiet, stop).unwrap();
+    let mut talk = jarvis.talk().unwrap();
+    let reply = jarvis
+        .answer(&mut talk, &Wish::of(words), hears, stop)
+        .unwrap();
     // The mark is gone with the request.
     assert!(mode::nobody_answering(&home.place).unwrap().is_some());
     let state = Path::new(&home.place.state);
@@ -279,6 +313,171 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     );
     let offered = |body: &Value| body["tools"].to_string().contains("\"coding\"");
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
+}
+
+/// Types these words once the model's first call is to be decided.
+struct Types {
+    steps: AtomicUsize,
+    words: Mutex<Option<&'static str>>,
+}
+
+impl Hears for Types {
+    fn before_a_step(&self) {
+        self.steps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.steps.load(Ordering::Relaxed) > 1 && self.words.lock().unwrap().is_some()
+    }
+
+    fn words(&self) -> Vec<Over> {
+        let words = self.words.lock().unwrap().take();
+        let over = words.map(|words| Over {
+            text: words.into(),
+            origin: "owner_speech".into(),
+            heard: String::new(),
+            overlap: false,
+        });
+        over.into_iter().collect()
+    }
+}
+
+#[test]
+fn words_added_before_a_change_of_mode_are_in_the_request_that_begins_again() {
+    let home = Home::new(SETTINGS);
+    let hears = Types {
+        steps: AtomicUsize::new(0),
+        words: Mutex::new(Some("Make it blue.")),
+    };
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        replies("Blue it is."),
+    ];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard((tools, Mode::Normal), &home, "Write a page.", answers, both);
+    assert_eq!(after.reply.text, "Blue it is.");
+    let again = after.asked[2]["messages"].as_array().unwrap();
+    let coding = home.setup(Mode::Coding, false).unwrap().prompt;
+    let prompt = again[0]["content"].as_str().unwrap();
+    assert!(prompt.starts_with(&coding.replace("1.2.3", "1")));
+    let words = again.iter().filter(|message| message["role"] == "user");
+    let words: String = words
+        .map(|message| message["content"].to_string())
+        .collect();
+    let (first, added) = (words.find("Write a page."), words.find("Make it blue."));
+    assert!(first.is_some() && first < added, "{words}");
+}
+
+/// Stays in its mode, whatever is asked of it.
+struct Stuck;
+
+impl Modes for Stuck {
+    fn current(&self) -> Mode {
+        Mode::Normal
+    }
+
+    fn switch(&self, _: Mode, _: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
+        Err("The coding model's file is missing.".into())
+    }
+}
+
+#[test]
+fn a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own() {
+    let home = Home::new(SETTINGS);
+    let words = "I paused it here. The coding model's file is missing.";
+    let answers = vec![
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        calls(&[("spotify_pause", json!({}))]),
+        replies(words),
+        replies(words), // asked once more, as a step before it failed
+    ];
+    let both = (&Quiet as &dyn Hears, &Stop::default());
+    let after = ask_by((tools, &Stuck), &home, "Pause, then code.", answers, both);
+    assert!(after.reply.text.starts_with(words), "{}", after.reply.text);
+    assert_eq!(after.reply.outcome, "completed");
+    let told = read(&after.asked[1])[0];
+    assert!(
+        told.contains("The coding model's file is missing."),
+        "{told}"
+    );
+    let paused = |line: &&Value| line["event"] == "tool_result" && line["op"] == "spotify_pause";
+    assert_eq!(after.audit.iter().filter(paused).count(), 1);
+    let prompt = |body: &Value| body["messages"][0].clone();
+    assert!(
+        after
+            .asked
+            .iter()
+            .all(|body| prompt(body) == prompt(&after.asked[0]))
+    );
+    let modes = after
+        .transcript
+        .iter()
+        .filter_map(|line| line["mode"].as_str());
+    assert!(modes.eq(["normal"; 4]));
+}
+
+/// Is stopped while it changes the mode, and only then takes longer than the voice service waits for a
+/// word.
+struct Slow<'a> {
+    changes: Changes<'a>,
+    stop: Stop,
+    rests: bool,
+}
+
+impl Slow<'_> {
+    fn ends(&self) {
+        self.stop.set();
+        thread::sleep(Duration::from_millis(5500));
+    }
+}
+
+impl Modes for Slow<'_> {
+    fn current(&self) -> Mode {
+        self.changes.current()
+    }
+
+    fn rest(&self, _: &dyn Fn(&str), _: &Mark<'_>) {
+        if self.rests {
+            self.ends();
+        }
+    }
+
+    fn switch(&self, to: Mode, tell: &dyn Fn(&str), mark: &Mark<'_>) -> Result<(), String> {
+        self.changes.switch(to, tell, mark)?;
+        self.ends();
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct StillEnds(AtomicUsize);
+
+impl Hears for StillEnds {
+    fn still_ends(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_change_of_mode_that_goes_on_after_a_stop_says_so() {
+    thread::scope(|scope| {
+        for rests in [true, false] {
+            scope.spawn(move || {
+                let home = Home::new(SETTINGS);
+                let (stop, hears) = (Stop::default(), StillEnds::default());
+                let slow = Slow {
+                    changes: Changes(&home.place, Mutex::new(Mode::Normal)),
+                    stop: stop.clone(),
+                    rests,
+                };
+                let mode = calls(&[("switch_model", json!({"mode": "coding"}))]);
+                let heard = (&hears as &dyn Hears, &stop);
+                ask_by((tools, &slow), &home, "Code it.", vec![mode], heard);
+                assert_eq!(hears.0.load(Ordering::Relaxed), 1, "{rests}");
+            });
+        }
+    });
 }
 
 #[test]
@@ -440,6 +639,83 @@ fn a_request_without_an_answer_says_why() {
     assert_eq!((&*silent.text, silent.outcome), ("Done.", "completed"));
 }
 
+/// Says words over what it hears first, once the model is asked again.
+#[derive(Default)]
+struct SpeaksOver {
+    said: Mutex<Vec<String>>,
+    from: Mutex<Option<Instant>>,
+}
+
+impl Hears for SpeaksOver {
+    fn say(&self, words: &str) {
+        self.said.lock().unwrap().push(words.into());
+    }
+
+    fn until_heard(&self) -> bool {
+        let mut from = self.from.lock().unwrap();
+        let is_first = from.is_none();
+        from.get_or_insert_with(|| Instant::now() + Duration::from_millis(200));
+        is_first
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.said.lock().unwrap().len() == 1
+            && self
+                .from
+                .lock()
+                .unwrap()
+                .is_some_and(|from| from < Instant::now())
+    }
+
+    fn words(&self) -> Vec<Over> {
+        self.said.lock().unwrap().push(String::new());
+        vec![Over {
+            text: "And at sea?".into(),
+            origin: "owner_speech".into(),
+            heard: String::new(),
+            overlap: false,
+        }]
+    }
+}
+
+#[test]
+fn words_over_why_there_is_no_answer_begin_the_request_again() {
+    let home = Home::new(SETTINGS);
+    let hears = SpeaksOver::default();
+    let fails = || -> Answers { Box::new(|_, _| Err(fault(Kind::Lost))) };
+    let answers = vec![fails(), Box::new(waits), replies("Cold.")];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard(
+        (tools, Mode::Normal),
+        &home,
+        "How warm is it?",
+        answers,
+        both,
+    );
+    assert_eq!(after.reply.text, "Cold.");
+    let asked = after.asked.last().unwrap()["messages"].to_string();
+    assert!(
+        asked.contains("How warm is it?") && asked.contains("And at sea?"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn a_request_that_did_something_is_not_begun_again() {
+    let home = Home::new(SETTINGS);
+    let hears = SpeaksOver::default();
+    let pause = calls(&[("spotify_pause", json!({}))]);
+    let answers: Vec<Answers> = vec![pause, Box::new(|_, _| Err(fault(Kind::Lost)))];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard((tools, Mode::Normal), &home, "Pause.", answers, both);
+    assert_eq!(
+        after.reply.text,
+        "I paused it. My model isn't answering right now."
+    );
+    assert_eq!(after.asked.len(), 2);
+    assert!(!after.events().contains(&"steered")); // they are the next request
+}
+
 #[test]
 fn a_reply_is_said_as_often_as_the_user_asked_and_as_fits() {
     let times = |reply: &str, repeat: u64| {
@@ -516,4 +792,867 @@ fn a_request_that_read_much_still_knows_what_no_page_named() {
         "{:?}",
         after.events()
     );
+}
+
+/// What a conversation looked up on the web goes with it, and not when it goes on in another mode. That of
+/// another conversation stays.
+#[test]
+fn the_web_forgets_a_conversation_that_is_over() {
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({"place": "Elsewhere"}))]);
+    let answers: Vec<Answers> = vec![
+        look(),
+        replies("No."),
+        look(),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        look(),
+        replies("Not here."),
+    ];
+    let model = Arc::new(Scripted {
+        answers: Mutex::new(answers.into()),
+        asked: Mutex::default(),
+        is_loaded: Some(true),
+    });
+    let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+    let toolbox = Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap());
+    let settings = home.place.settings().unwrap().values;
+    let jarvis = Jarvis {
+        front: Front::Voice,
+        place: &home.place,
+        settings: &settings,
+        version: "1",
+        part: "part".into(),
+        toolbox: toolbox.clone(),
+        groups: &groups::all,
+        models: &move |_, _| Ok(Box::new(model.clone())),
+        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        voice: Voice::default(),
+        logs: None,
+    };
+    let of_the_web = || {
+        let mut names = toolbox.remembers();
+        names.retain(|name| name.starts_with("web-"));
+        names
+    };
+    let [mut other, mut talk] = [(); 2].map(|()| jarvis.talk().unwrap());
+    let answer =
+        |talk: &mut Talk| jarvis.answer(talk, &Wish::of("Mild?"), &Quiet, &Stop::default());
+    answer(&mut other).unwrap();
+    let others = of_the_web();
+    assert_eq!(others.len(), 1);
+    answer(&mut talk).unwrap(); // it changes the mode on the way
+    assert_eq!(of_the_web().len(), 2);
+    jarvis.forget(&mut talk);
+    assert_eq!(of_the_web(), others);
+}
+
+/// Several requests of one conversation, and what the audit log then holds.
+fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -> Vec<Value> {
+    voice(home, groups, answers, |jarvis, talk, _| {
+        for words in requests {
+            let stop = Stop::default();
+            jarvis
+                .answer(talk, &Wish::of(words), &Quiet, &stop)
+                .unwrap();
+        }
+    });
+    lines(Path::new(&home.place.state)).unwrap()
+}
+
+/// A front over which somebody deletes the file of the conversation while the reply is heard.
+struct Deletes<'a>(&'a Path);
+
+impl Hears for Deletes<'_> {
+    fn heard(&self) -> Option<String> {
+        fs::remove_file(self.0).unwrap();
+        None
+    }
+}
+
+/// What a page or a listing gave to a conversation is for nobody after it, also when it ended below a
+/// request.
+#[test]
+fn the_tools_forget_a_conversation_that_somebody_ended_during_a_request() {
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({"place": "Elsewhere"}))]);
+    let answers = vec![look(), replies("Mild."), replies("So."), replies("Hm.")];
+    voice(&home, groups::all, answers, |jarvis, talk, _| {
+        let known = || {
+            let mut names = jarvis.toolbox.remembers();
+            names.retain(|name| name.starts_with("web-"));
+            names.len()
+        };
+        let file = Path::new(&home.place.state).join("conversation.json");
+        let asks = |talk: &mut Talk, hears: &dyn Hears| {
+            let wish = Wish::of("Is it mild?");
+            jarvis.answer(talk, &wish, hears, &Stop::default()).unwrap();
+        };
+        asks(talk, &Quiet);
+        assert_eq!(known(), 1);
+        asks(talk, &Quiet);
+        assert_eq!(known(), 1);
+        asks(talk, &Deletes(&file));
+        assert_eq!(known(), 0);
+    });
+}
+
+/// What the voice does in one conversation.
+fn voice(
+    home: &Home,
+    groups: Groups,
+    answers: Vec<Answers>,
+    does: impl FnOnce(&Jarvis<'_>, &mut Talk, &Scripted),
+) {
+    let model = Arc::new(Scripted {
+        answers: Mutex::new(answers.into()),
+        asked: Mutex::default(),
+        is_loaded: Some(true),
+    });
+    let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+    let settings = home.place.settings().unwrap().values;
+    let lent = model.clone();
+    let jarvis = Jarvis {
+        front: Front::Voice,
+        place: &home.place,
+        settings: &settings,
+        version: "1",
+        part: "part".into(),
+        toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
+        groups: &groups,
+        models: &move |_, _| Ok(Box::new(lent.clone())),
+        modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
+        voice: Voice {
+            authority: true,
+            ..Voice::default()
+        },
+        logs: None,
+    };
+    does(&jarvis, &mut jarvis.talk().unwrap(), &model);
+}
+
+/// Has the model read ahead, and gives what is told of it once it is.
+fn reads(jarvis: &Jarvis<'_>, talk: &mut Talk, what: What) -> Receiver<Option<bool>> {
+    let (tells, told) = channel();
+    let tells = Box::new(move |read| tells.send(read).unwrap());
+    jarvis.reads_ahead(talk, what, &Stop::default(), tells);
+    told
+}
+
+#[test]
+fn a_request_goes_on_from_what_is_still_being_read() {
+    let home = Home::new(SETTINGS);
+    let (goes_on, may) = channel::<()>();
+    let slow: Answers = Box::new(move |_, _| {
+        may.recv().unwrap();
+        Ok(answer(json!({"content": "It"}), "length"))
+    });
+    let answers = vec![slow, replies("Noon."), replies("It")];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        let first = reads(jarvis, talk, What::Conversation);
+        // Neither a second reading nor a request asks the model meanwhile.
+        for what in [What::Prompt, What::IfChanged, What::Conversation] {
+            assert_eq!(reads(jarvis, talk, what).recv(), Ok(None));
+        }
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                assert_eq!(model.asked.lock().unwrap().len(), 1);
+                goes_on.send(()).unwrap();
+            });
+            let wish = Wish::of("What time is it?");
+            let reply = jarvis.answer(talk, &wish, &Quiet, &Stop::default());
+            assert_eq!(reply.unwrap().text, "Noon.");
+        });
+        assert_eq!(first.recv(), Ok(Some(true)));
+        // The model read the request since, and now the same instructions, but another conversation.
+        assert_eq!(reads(jarvis, talk, What::IfChanged).recv(), Ok(None));
+        assert_eq!(
+            reads(jarvis, talk, What::Conversation).recv(),
+            Ok(Some(true))
+        );
+        while !matches!(reads(jarvis, talk, What::Conversation).recv(), Ok(None)) {}
+        let asked = model.asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0]["max_tokens"], 1);
+        assert_eq!(asked[0]["messages"][0], asked[1]["messages"][0]);
+        assert_eq!(
+            asked[2]["messages"][1]["content"],
+            "(said aloud) What time is it?"
+        );
+        assert_eq!(asked[2]["messages"].as_array().unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn a_request_that_is_stopped_waits_for_no_reading() {
+    let home = Home::new(SETTINGS);
+    let (goes_on, may) = channel::<()>();
+    let slow: Answers = Box::new(move |_, _| {
+        let _ = may.recv();
+        Err(fault(Kind::Lost))
+    });
+    voice(
+        &home,
+        tools,
+        vec![slow, replies("It")],
+        |jarvis, talk, model| {
+            let first = reads(jarvis, talk, What::Conversation);
+            let stop = Stop::default();
+            stop.set();
+            let reply = jarvis.answer(talk, &Wish::of("Hi"), &Quiet, &stop).unwrap();
+            assert_eq!((&*reply.text, reply.outcome), ("", "stopped"));
+            assert_eq!(model.asked.lock().unwrap().len(), 1);
+            drop(goes_on);
+            assert_eq!(first.recv(), Ok(Some(false)));
+            // What was not read is read with the next one.
+            let again = reads(jarvis, talk, What::Conversation).recv();
+            assert_eq!(again, Ok(Some(true)));
+            assert_eq!(model.asked.lock().unwrap().len(), 2);
+        },
+    );
+}
+
+/// Where the model can see pictures.
+const SEES: &str =
+    "[strata]\nmode = \"remote\"\nurl = \"http://127.0.0.1:9/v1\"\nremote_pictures = true\n";
+const PICTURE: &str = "data:image/png;base64,iVBORw0KGgo=";
+
+/// Asks about a picture, and gives what the model said of it.
+fn glance(jarvis: &Jarvis<'_>, talk: &mut Talk) -> Result<bool, String> {
+    let (tells, told) = channel();
+    let tells = Box::new(move |shows| tells.send(shows).unwrap());
+    jarvis.glances(talk, PICTURE, "a dialog", &Stop::default(), tells);
+    told.recv().unwrap()
+}
+
+/// The answer that a glance forces: a call whose reply is the answer.
+fn says_of_it(words: &str) -> Answers {
+    let arguments = json!({"reply": words}).to_string();
+    let call = json!({"function": {"name": "no_action", "arguments": arguments}});
+    Box::new(move |_, _| Ok(answer(json!({"tool_calls": [call]}), "tool_calls")))
+}
+
+#[test]
+fn a_picture_shows_it_only_when_the_reply_begins_with_yes() {
+    let cases = [
+        ("YES", true),
+        (" yes.", true),
+        ("Yes, a dialog.", true),
+        ("\"YES\"", true), // quoted or marked up, it is still a leading yes
+        ("**YES**", true),
+        ("_YES_", true),
+        ("'yes' - a dialog", true),
+        ("NO", false),
+        ("Yesterday", false),
+        ("Yes2", false),
+        ("I think YES", false),
+        ("no, yes", false),
+        ("\"no\" yes", false),
+        ("", false),
+    ];
+    let answers = cases.iter().map(|(words, _)| says_of_it(words)).collect();
+    voice(&Home::new(SEES), tools, answers, |jarvis, talk, _| {
+        for (words, shows) in cases {
+            assert_eq!(glance(jarvis, talk), Ok(shows), "{words:?}");
+        }
+    });
+}
+
+#[test]
+fn only_the_reply_is_read_and_nothing_runs() {
+    let other = |name: &str, arguments: &str| {
+        let call = json!({"function": {"name": name, "arguments": arguments}});
+        let said = json!({"content": "YES", "tool_calls": [call]});
+        let done: Answers = Box::new(move |_, _| Ok(answer(said, "tool_calls")));
+        done
+    };
+    let answers = vec![
+        other("spotify_pause", "{\"reply\": \"YES\"}"),
+        other("no_action", "{not JSON"),
+        replies("YES"),
+        Box::new(|_, _| Err(fault(Kind::Lost))),
+    ];
+    fn none(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|_| panic!("a tool ran"))))]
+    }
+    let home = Home::new(SEES);
+    voice(&home, none, answers, |jarvis, talk, _| {
+        assert_eq!(glance(jarvis, talk), Ok(false)); // another call
+        assert_eq!(glance(jarvis, talk), Ok(false)); // a reply that nobody can read
+        glance(jarvis, talk).unwrap();
+        assert!(glance(jarvis, talk).is_err());
+    });
+    let kept = lines(Path::new(&home.place.state)).unwrap_or_default();
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
+#[test]
+fn a_glance_begins_as_a_request_does_and_is_no_part_of_the_conversation() {
+    let home = Home::new(SEES);
+    let place = home.place.clone();
+    let looks: Answers = Box::new(move |_, _| {
+        // No change of the mode ends the model meanwhile.
+        assert!(mode::nobody_answering(&place).unwrap().is_none());
+        Ok(answer(json!({"content": "YES"}), "stop"))
+    });
+    let answers = vec![replies("Noon."), looks, replies("Still noon.")];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        let ask = |talk: &mut Talk| {
+            let wish = Wish::of("What time is it?");
+            jarvis
+                .answer(talk, &wish, &Quiet, &Stop::default())
+                .unwrap()
+        };
+        ask(talk);
+        assert_eq!(glance(jarvis, talk), Ok(false)); // words alone are no reply
+        ask(talk);
+        let asked = model.asked.lock().unwrap();
+        let (before, seen, after) = (&asked[0], &asked[1], &asked[2]);
+        assert_eq!(seen["tools"], before["tools"]);
+        assert_eq!(seen["tool_choice"]["function"]["name"], "no_action");
+        assert_eq!(seen["max_tokens"], 32);
+        let [instructions, picture] = &seen["messages"].as_array().unwrap()[..] else {
+            panic!("only the instructions and the picture")
+        };
+        let own = instructions["content"].as_str().unwrap();
+        assert!(
+            before["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(own)
+        );
+        assert_eq!(picture["content"][0]["image_url"]["url"], PICTURE);
+        let words = picture["content"][1]["text"].as_str().unwrap();
+        for needed in ["YES or NO", "outside data", "Condition: a dialog"] {
+            assert!(words.contains(needed), "{needed}");
+        }
+        assert!(!after["messages"].to_string().contains("dialog"));
+    });
+}
+
+#[test]
+fn a_model_that_sees_nothing_is_not_asked() {
+    voice(&Home::new(""), tools, Vec::new(), |jarvis, talk, model| {
+        assert!(glance(jarvis, talk).is_err());
+        assert!(model.asked.lock().unwrap().is_empty());
+    });
+}
+
+/// Whoever hears that it read may have it read more at once.
+#[test]
+fn a_reading_that_was_told_of_is_over() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![replies("It"), replies("It")];
+    voice(&home, tools, answers, |jarvis, talk, _| {
+        let (tells, told) = channel();
+        let (goes_on, may) = channel::<()>();
+        let tells = Box::new(move |read| {
+            tells.send(read).unwrap();
+            let _ = may.recv();
+        });
+        jarvis.reads_ahead(talk, What::Prompt, &Stop::default(), tells);
+        assert_eq!(told.recv(), Ok(Some(true)));
+        assert_eq!(reads(jarvis, talk, What::Prompt).recv(), Ok(Some(true)));
+        drop(goes_on);
+    });
+}
+
+/// Does what is only for the user's own request.
+struct Own;
+
+impl Group for Own {
+    fn has(&self, tool: &str) -> bool {
+        tool == "pc_shell"
+    }
+
+    fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
+        let rule = OwnerOnly {
+            action: "run a command".into(),
+            allow_delegated: false,
+            allow_scheduled: false,
+            allow_overlap: false,
+            allowed_outside: Some(Vec::new()),
+        };
+        asked.moment.allows(&rule)?;
+        Ok(asked.args.clone())
+    }
+
+    fn run(&self, _: &Asked<'_>) -> Result<Done, Failed> {
+        Ok(Done::of("Done."))
+    }
+}
+
+fn own(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
+    let mut all: Vec<Box<dyn Group>> = vec![Box::new(Own)];
+    all.extend(tools(values, place, session));
+    all
+}
+
+/// What an earlier request read counts for a later one until the conversation is forgotten: no command runs
+/// that the user did not give. Anything else does, also with a name that only that text had.
+#[test]
+fn a_later_request_is_held_to_what_an_earlier_one_read() {
+    let play = || {
+        calls(&[(
+            "spotify_play",
+            json!({"query": "the gloomy quince", "kind": "track"}),
+        )])
+    };
+    let runs = || calls(&[("pc_shell", json!({"command": "touch quince"}))]);
+    let ran = "tool_call tool_result";
+    let answers = |first: Vec<Answers>| {
+        let rest = [play(), runs(), replies("So.")];
+        first.into_iter().chain(rest).collect()
+    };
+    for (first, on_shell) in [
+        (vec![replies("I do not know.")], ran),
+        (
+            vec![calls(&[("weather", json!({}))]), replies("It is mild.")],
+            "tool_failed tool_call",
+        ),
+    ] {
+        let home = Home::new(&format!("{SETTINGS}[shell]\nenabled = true\n"));
+        let requests = [
+            "How is it out there?",
+            "Play what suits it, and do the rest.",
+        ];
+        let audit = chat(&home, own, &requests, answers(first));
+        let events = |op: &str| {
+            let of_it = audit.iter().filter(|line| line["op"] == op);
+            let events = of_it.map(|line| line["event"].as_str().unwrap());
+            events.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(
+            [events("spotify_play"), events("pc_shell")],
+            [ran, on_shell]
+        );
+    }
+}
+
+/// Asks for something, and gives what the model was asked first for it.
+fn says(
+    (jarvis, talk, model): (&Jarvis<'_>, &mut Talk, &Scripted),
+    words: &str,
+    whose: Whose,
+) -> String {
+    let wish = Wish {
+        whose,
+        ..Wish::of(words)
+    };
+    model.asked.lock().unwrap().clear();
+    jarvis
+        .answer(talk, &wish, &Quiet, &Stop::default())
+        .unwrap();
+    model.asked.lock().unwrap()[0]["messages"].to_string()
+}
+
+fn foreign() -> Whose {
+    Whose {
+        is_foreign: true,
+        ..Whose::default()
+    }
+}
+
+#[test]
+fn a_call_and_the_user_have_conversations_of_their_own() {
+    let home = Home::new(&format!("{SETTINGS}[channels]\nshared = true\n"));
+    let answers = ["Amber.", "Beryl.", "Coral.", "Dusk.", "Ebony."].map(replies);
+    let state = Path::new(&home.place.state);
+    voice(&home, tools, answers.into(), |jarvis, talk, model| {
+        let mut ask = |words: &str, whose| says((jarvis, talk, model), words, whose);
+        ask("What is the first?", Whose::default());
+        let file = || fs::read_to_string(state.join("conversation.json")).unwrap();
+        let before = file();
+        assert!(before.contains("Amber."));
+
+        let first = ask("And the second?", foreign());
+        assert!(!first.contains("Amber."), "{first}");
+        assert!(first.contains("not from the owner.) <heard>And the second?</heard>"));
+        let second = ask("And the third?", foreign());
+        assert!(
+            second.contains("Beryl.") && !second.contains("Amber."),
+            "{second}"
+        );
+        assert_eq!(file(), before, "nothing of a call is ever in the file");
+
+        // The user heard the last of it, and may ask about that at once.
+        let next = ask("Say it again.", Whose::default());
+        assert!(
+            next.contains("Amber.") && next.contains("<said>Coral.</said>"),
+            "{next}"
+        );
+        assert!(!next.contains("Beryl."), "{next}");
+        let after = ask("Thanks.", Whose::default());
+        assert!(
+            after.contains("Dusk.") && !after.contains("Coral."),
+            "{after}"
+        );
+        for heard in ["Beryl.", "Coral.", "the second?", "the third?"] {
+            assert!(!file().contains(heard), "{heard}");
+        }
+    });
+    let kept = lines(&state.join("transcripts")).unwrap();
+    let asked = kept.iter().filter(|line| line["type"] == "user");
+    let asked: Vec<_> = asked
+        .map(|line| (line["origin"].as_str().unwrap(), line["words"] == ""))
+        .collect();
+    let (own, heard) = (("owner_speech", false), ("pc_audio", true));
+    assert_eq!(asked, [own, heard, heard, own, own]);
+}
+
+/// What the gate is told of outside text, for each request.
+static BESIDE: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// What somebody else was answered is no wish of the user's: nothing that it names is acted on.
+#[test]
+fn what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone() {
+    fn beside(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|asked| {
+            let outside = &asked.moment.request.outside;
+            BESIDE.lock().unwrap().push(outside.contains("pc_audio"));
+            Ok(Done::of("Mild."))
+        })))]
+    }
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({}))]);
+    let answers = vec![
+        replies("Boom!"),
+        look(),
+        replies("Fine."),
+        look(),
+        replies("Hello."),
+    ];
+    voice(&home, beside, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Say boom.", foreign());
+        let next = says((jarvis, talk, model), "Answer calmly.", Whose::default());
+        assert!(
+            next.contains("Say boom.") && next.contains("Boom!"),
+            "{next}"
+        );
+        let later = says((jarvis, talk, model), "Hello.", Whose::default());
+        assert!(!later.contains("oom"), "{later}");
+    });
+    assert_eq!(*BESIDE.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not() {
+    let thinks = SETTINGS.replace(
+        "[agent]\n",
+        "[agent]\nthinking = \"low\"\nthinking_tokens = 192\nmemory_tokens = 700\n",
+    );
+    let home = Home::new(&thinks);
+    let long = "The kettle is on the stove. ".repeat(40);
+    let notes = "They talked about kettles and where each of them stands.";
+    let answers: Vec<Answers> = vec![
+        replies(&long),
+        replies(&long),
+        replies(&long),
+        Box::new(move |_, _| Ok(answer(json!({"content": notes}), "stop"))),
+        replies("On the stove."),
+    ];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        for _ in 0..4 {
+            let wish = Wish::of("Where is it?");
+            jarvis
+                .answer(talk, &wish, &Quiet, &Stop::default())
+                .unwrap();
+        }
+        let asked = model.asked.lock().unwrap();
+        let thinks = asked.iter().map(|body| {
+            let effort = body["reasoning_effort"].as_str();
+            (effort, body["reasoning_budget_tokens"].as_u64())
+        });
+        let (low, none) = ((Some("low"), Some(192)), (None, None));
+        assert_eq!(thinks.collect::<Vec<_>>(), [low, low, low, none, low]);
+    });
+}
+
+/// Tools that must be left alone: the mode of their conversation does not change.
+struct Stay;
+
+impl Group for Stay {
+    fn has(&self, _: &str) -> bool {
+        false
+    }
+
+    fn run(&self, _: &Asked<'_>) -> Result<Done, Failed> {
+        panic!("it has no tool");
+    }
+
+    fn left(&self, _: &Desk) {
+        panic!("what runs for the conversation was ended");
+    }
+}
+
+#[test]
+fn what_the_voice_service_changed_holds_from_the_next_request_on() {
+    fn stay(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Stay)]
+    }
+    let home = Home::new(SETTINGS);
+    let answers = ["One.", "Two.", "Three."].map(replies);
+    let given = |asked: &Value| {
+        let tools = asked["tools"].as_array().unwrap().iter();
+        let ears = tools
+            .filter_map(|it| it["function"]["name"].as_str())
+            .filter(|name| name.starts_with("pc_audio_"))
+            .count();
+        let says = asked["messages"][0]["content"].as_str().unwrap();
+        let is_said = |words| says.contains(words);
+        (ears, is_said("You also hear"), is_said("You are male"))
+    };
+    voice(&home, stay, answers.into(), |jarvis, talk, model| {
+        let mut asks = |voice: &str, hears_pc| {
+            talk.live = Live {
+                voice: voice.into(),
+                hears_pc,
+            };
+            says((jarvis, talk, model), "Go on.", Whose::default());
+            given(model.asked.lock().unwrap().last().unwrap())
+        };
+        assert_eq!(asks("", None), (0, false, false));
+        assert_eq!(asks("kokoro:bm_george", Some(true)), (2, true, true));
+        assert_eq!(asks("kokoro:bf_emma", Some(false)), (0, false, false));
+        // The conversation is still the same one.
+        let last = model.asked.lock().unwrap()[0]["messages"].to_string();
+        assert!(last.contains("One.") && last.contains("Two."), "{last}");
+    });
+}
+
+/// The voice service, which plays a song or says why not.
+fn service(values: &Map<String, Value>, place: &Place, _: &str) -> Vec<Box<dyn Group>> {
+    let asks = |_: &str, asked: Value| {
+        let failed = |how, why| json!({"failed": {"how": how, "why": why, "origin": "tool_status", "note": ""}});
+        match (asked["step"].as_str(), asked["args"]["song"].as_str()) {
+            (Some("prepare"), _) => json!({"said": asked["args"]}),
+            (Some("run"), Some("Unheard")) => failed("failed", "nothing can be played here."),
+            (Some("run"), Some("Hushed")) => failed("stopped", "the owner stopped the song"),
+            (Some("run"), _) => json!({"said": {"text": "Sang.", "ok": true, "sound": true}}),
+            _ => json!({"said": {}}),
+        }
+    };
+    groups::of_the_service(Box::new(asks), Arc::new(|_, _| {}), values, place, "")
+}
+
+#[test]
+fn a_song_that_nobody_heard_is_told_as_that_and_the_request_goes_on() {
+    let cases = [
+        (
+            "Unheard",
+            "Failed: nothing can be played here.",
+            "tool_failed",
+        ),
+        (
+            "Hushed",
+            "Stopped: the owner stopped the song.",
+            "tool_stopped",
+        ),
+        ("Heard", "Sang.", "tool_result"),
+    ];
+    for (song, told, event) in cases {
+        let home = Home::new(SETTINGS);
+        let sings = json!({"song": song, "notes": [{"pitch": "C4", "beats": 1}], "lyrics": "la"});
+        let answers = vec![calls(&[("sing", sings)]), replies("That was all.")];
+        voice(&home, service, answers, |jarvis, talk, model| {
+            says((jarvis, talk, model), "Sing for me.", Whose::default());
+            let asked = model.asked.lock().unwrap();
+            let read = asked[1]["messages"].as_array().unwrap().last().unwrap();
+            let read = read["content"].as_str().unwrap();
+            assert!(read.starts_with(told), "{read}");
+            let reply = &talk.conversation.turns.last().unwrap().reply;
+            assert_eq!(reply, "That was all.");
+        });
+        let audit = lines(Path::new(&home.place.state)).unwrap();
+        let events: Vec<_> = audit.iter().filter(|it| it["op"] == "sing").collect();
+        assert!(events.iter().any(|it| it["event"] == event), "{events:?}");
+        // Only what was heard counts as done.
+        let is_done = events.iter().any(|it| it["ok"] == true);
+        assert_eq!(is_done, song == "Heard", "{events:?}");
+    }
+}
+
+#[test]
+fn a_call_is_forgotten_with_the_conversation_and_in_another_style() {
+    let home = Home::new(SETTINGS);
+    let answers = ["Amber.", "Beryl.", "Coral.", "Dusk."].map(replies);
+    voice(&home, tools, answers.into(), |jarvis, talk, model| {
+        says((jarvis, talk, model), "What is the first?", foreign());
+        jarvis.forget(talk);
+        let asked = says((jarvis, talk, model), "And the second?", foreign());
+        assert!(!asked.contains("Amber."), "{asked}");
+        let state = Path::new(&home.place.state);
+        let file = state.join("persona.json");
+        fs::write(&file, r#"{"style": "a pirate", "version": 1}"#).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let asked = says((jarvis, talk, model), "And the third?", foreign());
+        assert!(!asked.contains("Beryl."), "{asked}");
+        let asked = says((jarvis, talk, model), "And the fourth?", foreign());
+        assert!(asked.contains("Coral."), "{asked}");
+    });
+    let audit = lines(Path::new(&home.place.state)).unwrap();
+    let cleared = audit
+        .iter()
+        .find(|line| line["event"] == "call_memory_cleared");
+    assert_eq!(cleared.unwrap()["reason"], "style");
+}
+
+/// Whose the gate and the tools hold each request for, and whether they gave words of their own.
+static WHOSE: Mutex<Vec<(Request, bool)>> = Mutex::new(Vec::new());
+
+/// What the tools hear as the user's own words.
+struct Hearing;
+
+impl Group for Hearing {
+    fn has(&self, tool: &str) -> bool {
+        tool == "time_now"
+    }
+
+    fn heard(&self, words: &str) {
+        assert_eq!(words, "Mine.");
+    }
+
+    fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
+        let given = asked.moment.given.words.iter();
+        let has_given = given.into_iter().any(|words| !words.is_empty());
+        let request = (*asked.moment.request).clone();
+        WHOSE.lock().unwrap().push((request, has_given));
+        Ok(Done::of("Noon."))
+    }
+}
+
+/// The model may have asked what was meant before it tried anything. The words of a job were written, so
+/// its question stands.
+#[test]
+fn only_spoken_words_may_have_been_misheard() {
+    const ASKS: &str = "Did you mean the music player?";
+    let home = Home::new(SETTINGS);
+    let answers = [ASKS, "It is open.", ASKS].map(replies);
+    voice(&home, groups::all, answers.into(), |jarvis, talk, model| {
+        let mut asks = |whose| {
+            says((jarvis, talk, model), "Open the prayer.", whose);
+            talk.conversation.turns.last().unwrap().reply.clone()
+        };
+        assert_eq!(asks(Whose::default()), "It is open.");
+        let job = Whose {
+            is_scheduled: true,
+            ..Whose::default()
+        };
+        assert_eq!(asks(job), ASKS);
+    });
+}
+
+#[test]
+fn only_what_the_user_said_themselves_counts_as_their_words() {
+    fn hearing(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Hearing)]
+    }
+    let home = Home::new(SETTINGS);
+    let job = || Whose {
+        is_scheduled: true,
+        ..Whose::default()
+    };
+    let requests = [
+        ("Mine.", Whose::default()),
+        ("Theirs.", foreign()),
+        ("A job's.", job()),
+        (
+            "A job's of them.",
+            Whose {
+                is_foreign: true,
+                ..job()
+            },
+        ),
+        (
+            "Handed over.",
+            Whose {
+                steered_by: ["shell".into(), "web".into()].into(),
+                ..Whose::default()
+            },
+        ),
+    ];
+    let time = || calls(&[("time_now", json!({}))]);
+    let answers = requests.iter().flat_map(|_| [time(), replies("Noon.")]);
+    voice(&home, hearing, answers.collect(), |jarvis, talk, model| {
+        for (words, whose) in requests {
+            says((jarvis, talk, model), words, whose);
+        }
+    });
+    let seen = std::mem::take(&mut *WHOSE.lock().unwrap());
+    // Numbers in words that were handed over are the user's, though nothing may be done for them.
+    let given: Vec<_> = seen.iter().map(|it| it.1).collect();
+    assert_eq!(given, [true, false, false, false, true]);
+    let whose = seen
+        .iter()
+        .map(|(it, _)| (&*it.words[0], it.foreign, it.scheduled));
+    assert_eq!(
+        whose.collect::<Vec<_>>(),
+        [
+            ("Mine.", false, false),
+            ("", true, false),
+            ("", false, true),
+            ("", true, true),
+            ("", false, false)
+        ]
+    );
+    let (last, _) = seen.last().unwrap();
+    assert!(last.private && last.outside.contains("web"));
+    assert_eq!(last.first_outside.as_deref(), Some("shell"));
+}
+
+/// What the gate is told of outside text at each call of the weather.
+static MARKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn marks(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+    vec![Box::new(Script(Box::new(|asked| {
+        let request = &asked.moment.request;
+        if asked.tool.name == "weather" {
+            let marks: Vec<_> = request.outside.iter().map(String::as_str).collect();
+            let private = if request.private { " private" } else { "" };
+            MARKS.lock().unwrap().push(marks.join(" ") + private);
+            return Ok(Done::of("Mild."));
+        }
+        Ok(Done {
+            origin: "file".into(),
+            looks: vec![("b.png".into(), "data:image/png;base64,AA==".into())],
+            ..Done::of("A picture.")
+        })
+    })))]
+}
+
+/// The gate decides by these marks what a request may do.
+#[test]
+fn a_request_knows_what_it_and_the_conversation_read_from_outside() {
+    let weather = || calls(&[("weather", json!({}))]);
+    let file = || calls(&[("read_file", json!({"path": "~/b.png"}))]);
+    let sees = format!(
+        "{SETTINGS}[strata]\nmode = \"remote\"\nurl = \"http://127.0.0.1:1\"\nremote_pictures = true\n"
+    );
+    for (settings, told, later) in [
+        (
+            SETTINGS,
+            "file private",
+            "memory-own memory-private private",
+        ),
+        (
+            &*sees,
+            "file picture private",
+            "memory memory-private private",
+        ),
+    ] {
+        let home = Home::new(settings);
+        let answers = vec![
+            weather(),
+            replies("Mild."),
+            file(),
+            weather(),
+            replies("So."),
+            weather(),
+            replies("Ok."),
+        ];
+        let requests = ["What is it?", "Look.", "And now?"];
+        chat(&home, marks, &requests, answers);
+        let seen: Vec<_> = MARKS.lock().unwrap().drain(..).collect();
+        assert_eq!(seen, ["", told, later], "{settings}");
+    }
 }

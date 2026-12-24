@@ -17,7 +17,7 @@ from test_sing_score import rows
 from worked_files import FileOps, kept_program
 
 from jarvis import agent as agent_module
-from jarvis import numbersource
+from jarvis import numbersource, shortcuts
 from jarvis.agent import (
     CALL_IDLE_S,
     CALL_TOO_LONG,
@@ -89,7 +89,7 @@ from jarvis.operations import (
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
-from jarvis.shortcuts import Reach, Shortcut
+from jarvis.shortcuts import Reach
 from jarvis.speechlang import STATUS_LINES
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
@@ -217,7 +217,6 @@ class Counter:
         text: str = "",
         spoken: str = "",
         prepare: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-        shortcuts: tuple[Shortcut, ...] = (),
         summary: Callable[[dict[str, Any]], str] = lambda _args: "do that",
         then: Callable[[], None] = lambda: None,
         side_effect: bool = True,
@@ -243,7 +242,7 @@ class Counter:
             side_effect=side_effect,
             spoken_summary=summary,
             prepare=prepare,
-            shortcuts=shortcuts,
+            shortcuts=shortcuts.of(name),
             contained=contained,
         )
 
@@ -2410,7 +2409,7 @@ def test_what_was_looked_up_keeps_the_newest_look_ups() -> None:
 )
 def test_a_plain_command_runs_despite_remembered_outside_data(limits: Limits) -> None:
     counter = Counter()
-    pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    pause = counter.op("spotify_pause", spoken="Paused.")
     model = ScriptedModel([_call("search"), _say("Found it.")])
     agent, _ = _agent(model, [counter.op("search", origin=Origin.WEB), pause], limits=limits)
 
@@ -2418,7 +2417,7 @@ def test_a_plain_command_runs_despite_remembered_outside_data(limits: Limits) ->
     reply = agent.handle("pause", SPOKEN)
 
     assert reply == "Paused."
-    assert [r["op"] for r in counter.runs] == ["search", "pause"]
+    assert [r["op"] for r in counter.runs] == ["search", "spotify_pause"]
 
 
 def test_every_model_call_is_capped_at_the_reply_tokens() -> None:
@@ -3164,14 +3163,11 @@ def test_a_denied_operation_never_reads_its_target() -> None:
     assert prepared == []
 
 
-PAUSE = Shortcut("pause(?: it)?")
-
-
 def test_typed_words_reach_the_model_even_when_they_are_a_plain_command() -> None:
     """TL-9: "continue" typed in a chat is an answer to the model, not a Spotify command."""
     counter = Counter()
     model = ScriptedModel([_call("no_action"), _say("Going on.")])
-    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+    agent, _ = _agent(model, [counter.op("spotify_pause", spoken="Paused.")])
 
     assert agent.handle("pause", Hooks()) == "Going on."
     assert counter.runs == []
@@ -3181,7 +3177,7 @@ def test_typed_words_reach_the_model_even_when_they_are_a_plain_command() -> Non
 def test_a_one_word_command_heard_without_the_wake_word_goes_to_the_model() -> None:
     counter = Counter()
     model = ScriptedModel([_call("no_action"), _say("Who, me?")])
-    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+    agent, _ = _agent(model, [counter.op("spotify_pause", spoken="Paused.")])
     follow_up = Hooks(commands=Reach.MULTI_WORD)
 
     assert agent.handle("pause", follow_up) == "Who, me?"
@@ -3192,18 +3188,18 @@ def test_a_plain_command_runs_without_the_model() -> None:
     counter = Counter()
     woke: list[bool] = []
     model = ScriptedModel([_call("no_action"), _say("You're welcome.")], loaded=False)
-    op = counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))
+    op = counter.op("spotify_pause", spoken="Paused.")
     agent, audit = _agent(model, [op], names=("Jarvis",))
     hooks = Hooks(waking=lambda: woke.append(True), commands=Reach.ANY)
 
     assert agent.handle("Jarvis, pause it please.", hooks) == "Paused."
-    assert counter.runs == [{"op": "pause"}]
+    assert counter.runs == [{"op": "spotify_pause"}]
     assert model.seen == []
     assert woke == []
     assert _events(audit) == ["request", "shortcut", "tool_call", "tool_result", "reply"]
 
     agent.handle("thanks", NO_HOOKS)
-    assert model.seen[0][2]["content"].startswith("[actions taken: pause -> ok]")
+    assert model.seen[0][2]["content"].startswith("[actions taken: spotify_pause -> ok]")
 
 
 def _load_op() -> Operation:
@@ -3215,13 +3211,13 @@ def _load_op() -> Operation:
         )
 
     return Operation(
-        "load",
+        "pc_stats",
         "The load.",
-        {"type": "object", "properties": {}, "additionalProperties": False},
+        {"type": "object", "properties": {"programs": {"type": "boolean"}}},
         run,
         side_effect=False,
         spoken_summary=lambda _args: "check the load",
-        shortcuts=(Shortcut("load"),),
+        shortcuts=shortcuts.of("pc_stats"),
     )
 
 
@@ -3229,7 +3225,7 @@ def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() ->
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
     window = Hooks(draft=lambda _text: None, commands=Reach.ANY)
 
-    assert agent.handle("load", window) == "All well.\n\n- **CPU**: 12%"
+    assert agent.handle("pc load", window) == "All well.\n\n- **CPU**: 12%"
 
 
 def test_a_plain_command_that_is_spoken_or_printed_plain_keeps_the_sentence() -> None:
@@ -3241,18 +3237,18 @@ def test_a_plain_command_that_is_spoken_or_printed_plain_keeps_the_sentence() ->
         commands=Reach.ANY,
     )
 
-    assert agent.handle("load", voice) == "The CPU is at twelve percent."
+    assert agent.handle("pc load", voice) == "The CPU is at twelve percent."
     assert heard == ["The CPU is at twelve percent."]
-    assert agent.handle("load", SPOKEN) == "The CPU is at twelve percent."
+    assert agent.handle("pc load", SPOKEN) == "The CPU is at twelve percent."
 
 
 def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
     counter = Counter()
     model = ScriptedModel([_say("Nothing was playing, so I left it.")])
-    agent, _ = _agent(model, [counter.op("pause", shortcuts=(PAUSE,))])
+    agent, _ = _agent(model, [counter.op("spotify_pause")])
 
     assert agent.handle("pause", SPOKEN) == "Nothing was playing, so I left it."
-    assert counter.runs == [{"op": "pause"}]
+    assert counter.runs == [{"op": "spotify_pause"}]
     assert model.seen[0][-1]["role"] == "tool"
     assert model.required == [False]
 
@@ -3260,7 +3256,7 @@ def test_a_plain_command_whose_result_needs_wording_goes_to_the_model() -> None:
 def test_a_request_that_is_more_than_a_plain_command_goes_to_the_model() -> None:
     counter = Counter()
     model = ScriptedModel([_call("no_action"), _say("In five minutes? I can't time that.")])
-    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.", shortcuts=(PAUSE,))])
+    agent, _ = _agent(model, [counter.op("spotify_pause", spoken="Paused.")])
 
     agent.handle("pause in five minutes", NO_HOOKS)
 
@@ -3791,7 +3787,7 @@ def test_a_plain_command_is_not_kept_waiting_for_a_summary(tmp_path: Path) -> No
     for number in range(4):
         roomy.handle(f"request {number}", NO_HOOKS)
     counter = Counter()
-    pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    pause = counter.op("spotify_pause", spoken="Paused.")
     model = ScriptedModel([])
     agent, audit = _agent(model, [pause], limits=Limits(memory_tokens=700), memory_file=saved)
     assert agent.memory.over_budget()
@@ -3804,7 +3800,7 @@ def test_a_plain_command_is_not_kept_waiting_for_a_summary(tmp_path: Path) -> No
 
 def test_a_plain_command_that_needs_the_model_after_all_gets_a_conversation_that_fits() -> None:
     counter = Counter()
-    pause = counter.op("pause", shortcuts=(Shortcut("pause", lambda _g: {}),))  # no spoken words
+    pause = counter.op("spotify_pause")  # no spoken words
     summary, wording = _say("They talked about kettles."), _say("Nothing played.")
     model = ScriptedModel([*_chatty(4), summary, wording])
     agent, audit = _agent(model, [pause], limits=Limits(memory_tokens=700))
@@ -3831,7 +3827,7 @@ def test_a_summary_made_for_a_plain_command_marks_the_request_as_holding_memory(
         seen.append(set(request.outside))
 
     find = counter.op("find", origin=Origin.PROCESS, text="1234 orbit", side_effect=False)
-    pause = counter.op("pause", shortcuts=(Shortcut("pause", lambda _g: {}),))  # no spoken words
+    pause = counter.op("spotify_pause")  # no spoken words
     look = counter.op("look", then=note, side_effect=False)
     turns = [m for n in range(4) for m in (_call("find"), _say(f"Reply {n}. " * 60))]
     model = ScriptedModel([*turns, _say("Summary."), _call("look"), _say("Done.")])
@@ -3947,7 +3943,7 @@ def test_a_picture_without_the_picture_reader_is_not_sent() -> None:
 
 def test_a_request_with_a_picture_is_never_a_plain_command() -> None:
     counter = Counter()
-    pause = counter.op("pause", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    pause = counter.op("spotify_pause")
     model = ScriptedModel([_say("That's a pause button.")])
     agent, _ = _agent(model, [pause], pictures=True)
 
@@ -4556,7 +4552,7 @@ def test_what_a_write_puts_in_a_file_is_kept_out_of_the_audit_log(
 
 
 def _pause_op(counter: Counter) -> Operation:
-    return counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    return counter.op("spotify_pause", spoken="Paused.")
 
 
 def test_the_31st_side_effect_in_a_minute_is_refused() -> None:
@@ -4569,7 +4565,7 @@ def test_the_31st_side_effect_in_a_minute_is_refused() -> None:
     assert replies[:30] == ["Paused."] * 30
     assert "30 actions in 1 minute" in replies[30]
     (limited,) = [e for e in audit.events if e["event"] == "action_limit"]
-    assert (limited["op"], limited["limit"], limited["window_s"]) == ("pause", 30, 60.0)
+    assert (limited["op"], limited["limit"], limited["window_s"]) == ("spotify_pause", 30, 60.0)
 
 
 def test_actions_may_run_again_once_the_window_has_passed() -> None:
@@ -6436,7 +6432,7 @@ def test_a_plain_command_does_not_wait_for_the_read_ahead() -> None:
     release = threading.Event()
     counter = Counter()
     model = _ToolsSeen([_say("Hi.")], release=release)
-    pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause", lambda _g: {}),))
+    pause = counter.op("spotify_pause", spoken="Paused.")
     agent, _ = _agent(model, [pause])
     agent.handle("hello", SPOKEN, spoken=True)
     priming = threading.Thread(target=agent.prime_conversation)

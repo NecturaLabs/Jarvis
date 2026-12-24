@@ -224,6 +224,21 @@ impl<H: Host> Runtime<H> {
             loaded,
         )
     }
+    /// How the model gets a tool that is not among `schemas`, if loading its group brings it.
+    fn how_to_load(&self, schemas: &[Value], name: &str) -> Option<String> {
+        let has = |schemas: &[Value], name: &str| {
+            let mut names = schemas.iter().map(|it| &it["function"]["name"]);
+            names.any(|it| it == name)
+        };
+        if !has(schemas, "use_tools") || has(schemas, name) {
+            return None;
+        }
+        let mut all = self.given.all();
+        let tool = all.find(|tool| tool["schema"]["function"]["name"] == name)?;
+        let group = tool["group"].as_str()?;
+        let loaded = self.schemas(&[group.to_owned()]);
+        has(&loaded, name).then(|| crate::openers::not_loaded(name, group))
+    }
     /// A tool that is not switched off and could still never be used, with what it needs.
     pub fn unusable(&self) -> Option<(String, String)> {
         tools::unusable(
@@ -631,5 +646,7 @@ mod plan_tests;
 mod refusal_tests;
 #[cfg(test)]
 mod replies_tests;
+#[cfg(test)]
+mod room_tests;
 #[cfg(test)]
 mod speech_tests;

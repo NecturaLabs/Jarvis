@@ -46,6 +46,7 @@ impl Chat {
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
         let tools = of_chat(Mode::Normal, &home).1;
+        desk.session = session.into();
         desk.offered = tools.iter().map(|tool| tool.name.clone()).collect();
         Self {
             groups: groups::all(&desk.values, &desk.place, session),
@@ -189,6 +190,27 @@ fn a_sum_of_numbers_that_nobody_gave_is_refused_once() {
         group.answer_in("98765 + 1 = 98,766").to_owned()
     });
     assert_eq!(answer, "98,766");
+}
+
+/// However many were refused, none is forgotten and refused a second time.
+#[test]
+fn a_refused_sum_is_made_again_after_many_others_were_refused() {
+    let chat = Chat::new("");
+    let mut now = users();
+    let mut makes = |of: String| {
+        now.message += 1;
+        chat.call("calculate", sum(&of), &now).map_err(|no| no.how)
+    };
+    for other in 0..64 {
+        let refused = makes(format!("12345 + {other}")).unwrap_err();
+        assert_eq!(refused, How::Nudged, "{other}");
+    }
+    // One more than are kept runs at once.
+    let past = makes("12345 + 999".into()).unwrap().text;
+    assert_eq!(past, "12345 + 999 = 13,344");
+    for other in [0, 63] {
+        assert!(makes(format!("12345 + {other}")).unwrap().is_ok, "{other}");
+    }
 }
 
 #[test]

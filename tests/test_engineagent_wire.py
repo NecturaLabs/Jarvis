@@ -1181,6 +1181,25 @@ def test_a_call_after_the_time_of_the_request_is_refused_here(tmp_path: Path) ->
     assert "ran out of time" in run.results()[1]["text"]
 
 
+def test_a_request_of_quick_calls_ends_at_its_time(tmp_path: Path) -> None:
+    ran: list[object] = []
+
+    def look(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        time.sleep(0.3)
+        return Result("Seen.")
+
+    calls = [step for at in range(12) for step in _calls("look", key=f"t{at}", what=str(at))]
+    run = _plays(
+        tmp_path, [*calls, _ends("Done.")], ops=[_op("look", look)], limits=Limits(max_seconds=1.0)
+    )
+
+    run.agent.handle("look", Hooks())
+
+    assert len(ran) < 9  # its second, and one lent for the answer
+    assert "ran out of time" in run.results()[-1]["text"]
+
+
 def test_half_a_character_of_the_model_reaches_the_engine_as_a_mark(tmp_path: Path) -> None:
     half = "\ud83d"
     asked: list[object] = []

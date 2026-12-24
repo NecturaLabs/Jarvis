@@ -80,6 +80,9 @@ fn classes_that_cannot_be_are_refused_by_name() {
     assert!(odd.contains("names no operation: even, odd;"), "{odd}");
     let needed = refused("no_action = \"deny\"").unwrap();
     assert!(needed.contains("switches off no_action, which"), "{needed}");
+    // Without it no tool of a group could ever be loaded.
+    let needed = refused("use_tools = \"deny\"").unwrap();
+    assert!(needed.contains("switches off use_tools, which"), "{needed}");
 }
 
 #[test]
@@ -113,7 +116,7 @@ fn the_conversation_gets_what_the_window_leaves() {
     let room = |settings: &str, ratio| {
         let setup = Home::new(settings).setup(Mode::Normal, false).unwrap();
         let instructions = "a".repeat(3000);
-        room::for_memory(&setup.limits, &instructions, &[], ratio)
+        room::for_memory(&setup.limits, room::fixed(&instructions, &[]), ratio)
     };
     let small = "[strata]\ncontext = 4096\n[agent]\nreply_tokens = 4000\n";
     assert_eq!(room(small, 1.0), 0);

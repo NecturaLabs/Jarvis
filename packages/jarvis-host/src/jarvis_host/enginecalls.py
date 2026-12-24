@@ -136,8 +136,9 @@ class EngineCalls(EngineGiven):
         """Note what a call did and return its result, or None when the request is to stop."""
         turn, hooks = work.turn, work.hooks
         result = self._came_of(asked, hooks)
-        if turn.request is not None:
-            turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
+        # Time spent waiting for the owner is theirs.
+        waited = turn.request.take_waited() if turn.request is not None else 0.0
+        turn.limit_s += waited
         if asked.name == SWITCH_MODEL and result.ok and result.mode:
             result = self._switch(result, hooks, turn)
             if turn.switch:
@@ -157,7 +158,7 @@ class EngineCalls(EngineGiven):
         self._count(turn, op, result, asked)
         if self._goes_nowhere(work, asked, result):
             more["last"] = True
-        if wants := self._more(turn, deeper=quick and turn.thorough):
+        if wants := self._more(turn, waited, deeper=quick and turn.thorough):
             more["more"] = wants
         if self._may_repeat(self._as_call(asked), turn):
             more["retry"] = True
@@ -284,25 +285,28 @@ class EngineCalls(EngineGiven):
                 turn.looked.append(f"{op.name} {said}")
                 del turn.looked[:-MAX_LOOK_UPS_KEPT]
 
-    def _more(self, turn: TurnState, *, deeper: bool) -> dict[str, float]:
+    def _more(self, turn: TurnState, waited: float, *, deeper: bool) -> dict[str, float]:
         """Return how much more the request may do: a thorough one (#120), or only its answer.
 
-        Once a call ran in time, the model gets the time to say how it went.
+        Once a call ran in time, the model gets the time to say how it went. The request's own time
+        goes on meanwhile: once that is over, nothing more is lent, so that quick calls end with it.
+        The engine has a clock of its own, so it is told of what the call `waited`, too.
         """
         limits = self._limits
         if not deeper:
             left = turn.limit_s - (self._clock() - turn.started)
             wants = (AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S) - left
-            if left <= 0 or wants <= 0:
-                return {}
+            if left <= turn.lent_s or wants <= 0:
+                return {"seconds": waited} if waited else {}
             turn.limit_s += wants
-            return {"seconds": wants}
+            turn.lent_s += wants
+            return {"seconds": wants + waited}
         deep = limits.thorough_lookups
         return {
             "steps": limits.deeper,
             "calls": limits.deeper,
             "lookups": max(0, deep - limits.max_lookups) if deep else ANY,
-            "seconds": max(0, round(limits.thorough_seconds - limits.max_seconds)),
+            "seconds": max(0, round(limits.thorough_seconds - limits.max_seconds)) + waited,
         }
 
     def _cut_args(self, work: Work, name: str, arguments: str) -> dict[str, Any] | None:

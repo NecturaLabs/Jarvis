@@ -1,24 +1,33 @@
 //! The tools of Spotify (`spotify/rustspotify.py`). The toolbox does each whole, and asks meanwhile how
-//! names sound. What holds later requests back, a limit of Spotify's and what was queued lately, is
+//! names sound, which the speech service knows. What holds later requests back, a limit of Spotify's and what was queued lately, is
 //! told as it changes and said again with the next call.
 
 use std::{
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, LazyLock, Mutex, PoisonError, Weak},
     time::{Duration, Instant},
 };
 
 use jarvis_gate::{Args, OwnerOnly};
 use jarvis_services::Place;
+use jarvis_speech::Client;
+use jarvis_system::scope::Stop;
+use jarvis_toolbox::{Call, Toolbox};
 use jarvis_tools_spotify::Memory;
 use jarvis_tools_web::wire::Later;
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Map, Value, json};
+use tokio::{task::JoinHandle, time::sleep};
 
-use crate::tool::{Answers, Asked, Done, Failed, Group, How, OWN};
+use crate::tool::{Answers, Asked, Done, Failed, Group, How, OWN, beside};
 
 const LIBRARY: &str = "spotify_library";
 /// Every request has a limit of its own in the toolbox. This is for a call that hangs.
 const WITHIN: Duration = Duration::from_secs(180);
+const REFRESH: &str = "spotify_refresh";
+/// After a first failure, and between two looks for a login.
+const RETRY: Duration = Duration::from_secs(60);
 
 static SAID: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../contracts/spotify.json")).expect("its words")
@@ -31,11 +40,13 @@ fn said(part: &str, name: &str) -> String {
 }
 
 pub struct Music {
+    /// Named by its login: every conversation and mode uses the one account.
     session: String,
     /// The settings and the login, as the toolbox takes them.
     given: Value,
     may_others_change: bool,
     held: Arc<Held>,
+    speech: Arc<Client>,
 }
 
 /// What holds later requests back, and when it was told.
@@ -43,6 +54,13 @@ pub struct Music {
 struct Held(Mutex<Option<(Memory, Instant)>>);
 
 impl Held {
+    /// What is held back for a login.
+    fn of(login: &str) -> Arc<Self> {
+        static ALL: LazyLock<Mutex<HashMap<String, Arc<Held>>>> = LazyLock::new(Mutex::default);
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(login.into()).or_default().clone()
+    }
+
     /// The same as of now.
     fn now(&self) -> Memory {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -65,7 +83,7 @@ impl Held {
 }
 
 impl Music {
-    pub fn new(values: &Map<String, Value>, place: &Place, session: &str) -> Self {
+    pub fn new(values: &Map<String, Value>, place: &Place, speech: Arc<Client>) -> Self {
         let set = &values["spotify"];
         let names = [
             "client_id",
@@ -81,12 +99,14 @@ impl Music {
             .iter()
             .map(|name| ((*name).to_owned(), set[*name].clone()))
             .collect();
-        given["file"] = format!("{}/spotify-token.json", place.live_state()).into();
+        let login = format!("{}/spotify-token.json", place.live_state());
+        given["file"] = (*login).into();
         Self {
-            session: format!("spotify-{session}"),
+            session: format!("spotify-{login}"),
             given,
             may_others_change: set["playlist_changes_by_others"] == true,
-            held: Arc::default(),
+            held: Held::of(&login),
+            speech,
         }
     }
 
@@ -112,19 +132,69 @@ impl Music {
         asked.moment.allows(&rule)
     }
 
-    /// Has one step done, and takes what it says of later requests.
-    fn step(&self, asked: &Asked<'_>, step: &str) -> Result<Value, Failed> {
-        if Self::is_change(asked) {
-            self.may_change(asked)?;
-        }
+    /// What the toolbox must know for a call that begins now.
+    fn setting(&self) -> Value {
         let mut setting = self.given.clone();
         let now = clock_gettime(ClockId::Boottime);
         let now = Duration::try_from(now).unwrap_or_default();
         // No command is sent after this, long before nobody waits for the answer any more.
         setting["until"] = (now + WITHIN / 2).as_secs_f64().into();
         setting["before"] = json!(self.held.now());
+        setting
+    }
+
+    fn asks(&self) -> Asks {
+        Asks {
+            held: self.held.clone(),
+            speech: self.speech.clone(),
+        }
+    }
+
+    /// Loads the login and the library, with how its names sound, so that no request waits for them: now
+    /// and once in each period. A failure is tried again after a minute, then after two, four and so on up
+    /// to a period, but an expired login only a new one mends. Without a login it waits until there is one.
+    /// The voice service, which does the same for its hint, says in the log what goes wrong.
+    async fn stays_warm(self, toolbox: Weak<Toolbox>) {
+        let period = self.given["library_refresh_s"].as_f64().unwrap_or(3600.0);
+        let (period, mut delay) = (Duration::from_secs_f64(period), RETRY);
+        loop {
+            let login = self.given["file"].as_str().unwrap_or_default();
+            if !Path::new(login).exists() {
+                delay = RETRY;
+                sleep(RETRY).await;
+                continue;
+            }
+            let call = Call {
+                request: String::new(),
+                session: self.session.clone(),
+                name: REFRESH.into(),
+                args: json!({"step": "run", "args": {}}),
+                setting: self.setting(),
+            };
+            let Some(toolbox) = toolbox.upgrade() else {
+                return;
+            };
+            let running = toolbox.begin(call, &Stop::default(), beside(self.asks()));
+            drop(toolbox);
+            let said = tokio::time::timeout(WITHIN, running).await;
+            let said = said.ok().and_then(Result::ok).unwrap_or_default();
+            if said["artists"].is_array() || said["failed"]["kind"] == "expired" {
+                delay = RETRY;
+                sleep(period).await;
+            } else {
+                sleep(delay.min(period)).await;
+                delay = period.min(delay * 2);
+            }
+        }
+    }
+
+    /// Has one step done, and takes what it says of later requests.
+    fn step(&self, asked: &Asked<'_>, step: &str) -> Result<Value, Failed> {
+        if Self::is_change(asked) {
+            self.may_change(asked)?;
+        }
         let args = json!({"step": step, "args": asked.args});
-        let asks = Asks(self.held.clone());
+        let (setting, asks) = (self.setting(), self.asks());
         let answer = asked
             .desk
             .ask(&asked.tool.name, args, setting, WITHIN, &self.session, asks);
@@ -189,12 +259,92 @@ impl Group for Music {
     }
 }
 
-/// Answers what a call of Spotify asks back. How names sound is not known, so their spelling counts.
-struct Asks(Arc<Held>);
+/// Answers what a call of Spotify asks back.
+struct Asks {
+    held: Arc<Held>,
+    speech: Arc<Client>,
+}
 
 impl Answers for Asks {
+    fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
+        Box::pin(async move { self.speech.sounds(&names).await })
+    }
+
     fn keep(&self, memory: &Memory) -> Later<'_, ()> {
-        self.0.keep(memory.clone());
+        self.held.keep(memory.clone());
         Box::pin(async {})
+    }
+}
+
+/// Keeps the user's library ready for as long as this is held.
+pub struct Warm(JoinHandle<()>);
+
+impl Warm {
+    /// Nothing where Spotify is not set up.
+    pub fn of(
+        values: &Map<String, Value>,
+        place: &Place,
+        speech: Arc<Client>,
+        toolbox: &Arc<Toolbox>,
+    ) -> Option<Self> {
+        if values["spotify"]["client_id"] == "" {
+            return None;
+        }
+        let music = Music::new(values, place, speech);
+        let task = music.stays_warm(Arc::downgrade(toolbox));
+        Some(Self(toolbox.tasks().spawn(task)))
+    }
+}
+
+impl Drop for Warm {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jarvis_speech::Talk;
+    use tokio::net::UnixListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn the_speech_service_knows_how_names_sound() {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("speech.sock");
+        let asks = Asks {
+            held: Held::of("/a/login"),
+            speech: Client::new(socket.clone(), "tool", folder.path(), &json!({})),
+        };
+        let names = vec!["Phlox".to_owned(), "Daze".to_owned()];
+        assert_eq!(asks.sounds(names.clone()).await, [None, None]);
+
+        let service = UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move {
+            let (socket, _) = service.accept().await.unwrap();
+            let mut talk = Talk::from(socket);
+            talk.answer().await.unwrap();
+            talk.say(json!({"hello": "jarvis-speech", "version": 1}), &[])
+                .await
+                .unwrap();
+            let (asked, _) = talk.answer().await.unwrap();
+            assert_eq!(asked["names"], json!(["Phlox", "Daze"]));
+            let sounds = json!({"id": asked["id"], "done": true, "sounds": ["flɑks", "deɪz"]});
+            talk.say(sounds, &[]).await.unwrap();
+        });
+        let sounds = asks.sounds(names).await;
+        assert_eq!(sounds, [Some("flɑks".into()), Some("deɪz".into())]);
+    }
+
+    #[test]
+    fn a_limit_of_spotify_holds_for_every_conversation_of_its_login() {
+        let limited = Memory {
+            blocked: Some((60.0, false)),
+            ..Memory::default()
+        };
+        Held::of("/one/login").keep(limited);
+        assert!(Held::of("/one/login").now().blocked.is_some());
+        assert!(Held::of("/another/login").now().blocked.is_none());
     }
 }

@@ -56,6 +56,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say.
   The voice service takes about 2 MB more memory of its own
   when idle and about 6 MB more once most groups were used.
+- `program = "rust"` under `[agent]` has `jarvis-tools` answer spoken requests. Python keeps the microphone, the voice and
+  the sounds. It is not finished yet: leave it at `"python"`.
+- A scheduled request that falls due after you chose another profile is listed as failed, no longer as completed: it is
+  not carried out.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on. When that
   call was to change something, Jarvis says that it may or may not have been done, and does not do it again.
@@ -1544,6 +1548,19 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
+- With `tools = "routed"`, Jarvis no longer gives up on a tool whose group is not loaded yet: the model is told how to
+  load it, instead of that there is no such tool.
+- A request goes on after a video that took longer than the request may. Jarvis watched it to the end and then said that
+  the request had taken too long.
+- Jarvis still gets a moment to say that a call failed when that was the last thing the request had time for.
+- A request that makes many quick calls ends at its time. Each call gave it a second more, or fifteen after an action, so
+  only the number of calls ended it.
+- A video right after another one is no longer refused as if the first were still being watched, which happened when
+  another program was being started at that moment.
+- When the model calls a tool that is not there, it reads Jarvis's answer as Jarvis's own, no longer as text from a web page.
+- Jarvis Web shows each look-up with its own time. One beside a slower look-up was shown with the time of the slower.
+- The audit log of a Jarvis Web account keeps the words you add while Jarvis works, and says when a request came with
+  a picture.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - Jarvis Web no longer says now and then that a request is still running when it has just ended. A request that a restart
   cut waits for as long as the program before takes to stop, instead of being given up after a minute.

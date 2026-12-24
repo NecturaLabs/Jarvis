@@ -10,7 +10,7 @@ use jarvis_tools_memory::earlier;
 use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
-use crate::{notes, said::SAID, setup::Setup};
+use crate::{limits::Thinking, notes, said::SAID, setup::Setup};
 
 /// Nothing asks before an action (ADR 0041): the gate decides each one.
 const MODE: &str = "yolo";
@@ -57,6 +57,8 @@ pub struct Asked<'a> {
     pub is_heard: bool,
     /// What is left of the request's time.
     pub seconds: f64,
+    /// How hard the model thinks at first.
+    pub thinking: Option<&'a Thinking>,
 }
 
 /// The sessions of this program, and of its second profile, below the folder of the first.
@@ -75,6 +77,17 @@ fn timezone() -> String {
         )
     });
     name.unwrap_or_else(|| "UTC".into())
+}
+
+/// What the model is told of a call of which only the start arrived, whether that `was_used` or not.
+pub(crate) fn part(tool: &Operation, reply_tokens: u64, was_used: bool) -> String {
+    let letters = reply_tokens * INDEX.answer.token_characters as u64 / 100 * 100;
+    let how = match &*tool.in_parts {
+        "" => String::new(),
+        how => format!(": {how}"),
+    };
+    let said = &SAID.calls[if was_used { "part_used" } else { "part_unused" }];
+    fill(said, &[("how", &how), ("part", &(letters / 2).to_string())])
 }
 
 /// What the model is told of a call that the length of an answer cut.
@@ -108,14 +121,14 @@ fn cut(tool: &Operation, reply_tokens: u64) -> String {
 
 impl Setup {
     /// The prompt with the notes that follow it. What changes most comes last, so the server reads
-    /// as little as it can again.
-    pub fn instructions(&self, place: &Place, today: Date) -> String {
+    /// as little as it can again. `owner` is what the settings say of the user now.
+    pub fn instructions(&self, place: &Place, today: Date, owner: &Value) -> String {
         let state = Path::new(&place.state);
         let said = [
             notes::day(today),
             notes::voice(&self.values["audio"]),
             notes::style(&state.join("persona.json")),
-            notes::details(&self.values["owner"], "owner"),
+            notes::details(owner, "owner"),
             notes::remembered(&state.join("notes.json"), "owner"),
         ];
         self.prompt.clone() + &said.concat()
@@ -166,7 +179,7 @@ impl Setup {
                 "origin": "own",
                 "concurrent": tool.concurrent,
                 "narrated": tool.narrated,
-                "partial": false,
+                "partial": tool.runs_cut,
                 // The gate compares every call, and its refusals are the ones told.
                 "checked": true,
                 "clamped": sorted(&tool.clamped),
@@ -212,7 +225,6 @@ impl Setup {
 
     /// The `start` of a request, in the form of `contracts/engine.json`.
     pub fn start(&self, before: &Before, asked: Asked<'_>) -> Value {
-        let thinking = self.limits.thinking.as_ref();
         let mut abilities = json!({
             "person": "the owner",
             "outside": "web",
@@ -241,7 +253,7 @@ impl Setup {
             "session": asked.session.unwrap_or("voice"),
             "tools": self.told_tools(),
             "mode": MODE,
-            "effort": thinking.map_or("none", |level| level.effort),
+            "effort": asked.thinking.map_or("none", |level| level.effort),
             "window": self.limits.context_tokens,
             "vision": self.sees,
             "abilities": abilities,

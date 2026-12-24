@@ -885,7 +885,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     clips = _wake_clips(cfg.audio, jarvis.audit)
     library = _voice_library(cfg.audio)
     loop = VoiceLoop(
-        jarvis.agent,
+        jarvis.answers,
         mic,
         wake,
         Vad(cfg.data_dir / VAD_MODEL),
@@ -932,9 +932,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         mic,
         jarvis.model,
         jarvis.audit,
-        prime=jarvis.agent.prime,
-        prime_if_changed=jarvis.agent.prime_if_changed,
-        prime_conversation=jarvis.agent.prime_conversation,
+        prime=jarvis.answers.prime,
+        prime_if_changed=jarvis.answers.prime_if_changed,
+        prime_conversation=jarvis.answers.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
         songs=songs,
         mutes=mutes.Mutes(mic, pc_mute),

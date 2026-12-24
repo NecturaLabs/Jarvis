@@ -66,7 +66,7 @@ class AgentUsage(AgentMemory):
         """
         content: list[dict[str, Any]] = [
             {"type": "image_url", "image_url": {"url": picture.data_url()}},
-            {"type": "text", "text": f"{WATCH_NOTE}\nCondition: {condition}"},
+            {"type": "text", "text": WATCH_NOTE.replace("{condition}", condition)},
         ]
         forced = self._reply_allowed()
         self._primed = ""  # the server's cache now holds this check's prompt

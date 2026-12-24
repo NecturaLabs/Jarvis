@@ -8,6 +8,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use jarvis_gate::Refusal;
 use jarvis_program::{
     log::{Event, Level},
     pyjson::dumps,
@@ -132,9 +133,9 @@ impl Actions {
         limits.into_iter().collect()
     }
 
-    /// What the model reads of an action that had no place.
-    pub fn refusal(&self) -> String {
-        jarvis_gate::limited(self.limit, &self.window_s).text
+    /// What is said of an action that had no place.
+    pub fn refusal(&self) -> Refusal {
+        jarvis_gate::limited(self.limit, &self.window_s)
     }
 }
 
@@ -235,7 +236,7 @@ mod tests {
     #[test]
     fn no_place_is_said_in_the_gates_words() {
         assert!(!Actions::of(&json!({})).take(&place().1));
-        let said = actions(3).refusal();
+        let said = actions(3).refusal().text;
         assert!(said.contains("3 actions in 10 minutes"), "{said}");
     }
 }

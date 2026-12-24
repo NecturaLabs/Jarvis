@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use jarvis_contracts::TEXTS;
 use jarvis_operations::{Channel, Front, Operation, core, groups, part};
 use jarvis_program::words::fill;
 use jarvis_services::{Role, Strata, read_run_config, reads_pictures};
@@ -190,25 +191,38 @@ fn pc_audio(audio: &Value, channel: Channel) -> String {
     if audio["listen_to_pc"] != true {
         return SAID.pc_audio["off"].clone();
     }
-    let apps = audio["pc_audio_apps"].as_array().into_iter().flatten();
-    let apps: Vec<_> = apps.filter_map(Value::as_str).map(strip).collect();
-    let apps: Vec<_> = apps.into_iter().filter(|app| !app.is_empty()).collect();
-    let word = |name: &str| jarvis_contracts::TEXTS.at("pc_audio").at(name).words();
-    let (heard, source) = match &*apps {
-        [] => (word("heard_all").to_owned(), word("speakers").to_owned()),
-        [app] => (fill(word("heard_one"), &[("apps", app)]), (*app).to_owned()),
+    let heard = match &*pc_apps(audio) {
+        [] => word("heard_all").to_owned(),
+        [app] => fill(word("heard_one"), &[("apps", app)]),
         [first @ .., last] => {
             let listed = format!("{} and {last}", first.join(", "));
-            (
-                fill(word("heard_some"), &[("apps", &listed)]),
-                fill(word("apps"), &[("apps", &apps.join(", "))]),
-            )
+            fill(word("heard_some"), &[("apps", &listed)])
         }
     };
     fill(
         &SAID.pc_audio["on"],
-        &[("heard", &heard), ("source", &source)],
+        &[("heard", &heard), ("source", &pc_source(audio))],
     )
+}
+
+fn word(name: &str) -> &'static str {
+    TEXTS.at("pc_audio").at(name).words()
+}
+
+/// The programs whose sound the voice hears, or none for all that the PC plays.
+fn pc_apps(audio: &Value) -> Vec<&str> {
+    let apps = audio["pc_audio_apps"].as_array().into_iter().flatten();
+    let apps = apps.filter_map(Value::as_str).map(strip);
+    apps.filter(|app| !app.is_empty()).collect()
+}
+
+/// Where PC audio is heard, without a guess at which program spoke.
+pub(crate) fn pc_source(audio: &Value) -> String {
+    match &*pc_apps(audio) {
+        [] => word("speakers").into(),
+        [app] => (*app).into(),
+        apps => fill(word("apps"), &[("apps", &apps.join(", "))]),
+    }
 }
 
 fn model(strata: &Strata) -> String {

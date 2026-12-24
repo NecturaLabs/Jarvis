@@ -7,7 +7,7 @@ use jarvis_model::fault::{Fault, Kind, SAID as SAYS};
 use jarvis_program::words::fill;
 use serde_json::{Value, json};
 
-use crate::{audit::Audit, limits::Limits, room, turn::Turn};
+use crate::{audit::Audit, turn::Turn};
 
 /// The most actions that the reply of a stopped request tells of.
 const MOST_TOLD: usize = 5;
@@ -150,7 +150,7 @@ fn too_long(turn: &mut Turn) -> String {
         return after_acting(turn, of_model("too_long_alone_after"));
     }
     // What the calls brought is the most of it then, and not the user's words.
-    let is_short = turn.actions.is_empty();
+    let is_short = turn.actions.is_empty() && turn.work.is_empty();
     of_model(if is_short {
         "too_long_alone"
     } else {
@@ -159,8 +159,14 @@ fn too_long(turn: &mut Turn) -> String {
     .into()
 }
 
-/// For a model that did not answer. No conversation came before the request, so none makes room.
-pub fn failed(turn: &mut Turn, why: &Fault, limits: &Limits, audit: &Audit<'_>) -> String {
+/// For a model that did not answer. `overflowed` makes room when the request did not fit, by the tokens that
+/// the server counted, and says whether that helps.
+pub fn failed(
+    turn: &mut Turn,
+    why: &Fault,
+    audit: &Audit<'_>,
+    overflowed: impl FnOnce(&Turn, Option<u64>) -> bool,
+) -> String {
     let words = crate::tool::audited(&why.text);
     audit.record("model_error", json!({"error": words}));
     turn.has_failed = true;
@@ -168,11 +174,9 @@ pub fn failed(turn: &mut Turn, why: &Fault, limits: &Limits, audit: &Audit<'_>) 
         Kind::TooLong(counted) => counted,
         _ => return after_acting(turn, why.said().unwrap_or(of_model("down"))),
     };
-    if let Some(counted) = counted.filter(|counted| *counted > room::window(limits)) {
-        audit.record("request_too_long", json!({"tokens": counted}));
+    if !overflowed(turn, counted) {
         return too_long(turn);
     }
-    audit.record("memory_trimmed", json!({"turns": 0}));
     let has_acted = has_acted(turn);
     let name = if has_acted {
         "context_full_after"

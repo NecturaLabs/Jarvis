@@ -179,9 +179,11 @@ class AgentConfig(RequestConfig):
     """How much one spoken request may do, and what works out the requests of every channel.
 
     With `engine = "rust"` the program `jarvis-engine` does (ADR 0071). `engine_program` names it;
-    empty: the one built in the checkout.
+    empty: the one built in the checkout. With `program = "rust"` the whole of a spoken request is
+    worked out by `jarvis-tools`, engine included.
     """
 
+    program: Literal["python", "rust"] = "python"
     engine: Literal["python", "rust"] = "rust"
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""
 

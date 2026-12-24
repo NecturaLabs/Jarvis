@@ -419,8 +419,8 @@ def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandb
     assert PersonaStore(paths.persona_file()).style() == "a ship's captain"
     for file in (paths.memory_file(), paths.notes_file(), paths.persona_file()):
         assert file.parent == paths.sandbox_state_dir()
-    audited = (paths.audit_file()).read_text(encoding="utf-8")
-    assert audited.count('"contained": true') == 3
+    audited = map(json.loads, paths.audit_file().read_text(encoding="utf-8").splitlines())
+    assert sum(line.get("contained") is True for line in audited) == 3
 
 
 def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untouched(
@@ -565,11 +565,13 @@ def test_a_process_that_runs_in_another_environment_than_the_choice_runs_no_requ
     agent = Agent(model, Registry([no_action_operation()]), "system", audit, {}, clock=Clock())
     profiles.switch(paths.SANDBOX, source="test")  # this process still runs in live
     spoken: list[str] = []
+    ended: list[str] = []
 
-    reply = agent.handle("hello", Hooks(speak=spoken.append))
+    reply = agent.handle("hello", Hooks(speak=spoken.append, finished=ended.append))
 
     assert reply == profiles.stale_reply()
     assert spoken == [reply]
+    assert ended == ["failed"]  # a scheduled request is not listed as carried out
     assert model.seen == []
     assert [e["event"] for e in audit.events] == ["request_refused"]
 

@@ -157,15 +157,13 @@ fn filled_in(desk: &Desk) -> Option<Value> {
 
 pub struct Guides {
     library: Option<Arc<Library>>,
-    session: String,
     is_web: bool,
 }
 
 impl Guides {
-    pub fn new(values: &Map<String, Value>, place: &Place, session: &str) -> Self {
+    pub fn new(values: &Map<String, Value>, place: &Place) -> Self {
         Self {
             library: library(values, place),
-            session: session.into(),
             is_web: false,
         }
     }
@@ -174,7 +172,6 @@ impl Guides {
     pub fn of_web() -> Self {
         Self {
             library: Some(Arc::new(Library::of_web())),
-            session: String::new(),
             is_web: true,
         }
     }
@@ -193,7 +190,7 @@ impl Guides {
             "write_roots": opened.write_roots,
             "workspace": opened.workspace,
         });
-        let session = Some(&self.session).filter(|session| !session.is_empty());
+        let session = Some(&desk.session).filter(|session| !session.is_empty());
         let transcripts = Path::new(&place.state).join("transcripts");
         Some(json!({
             "version": desk.version,

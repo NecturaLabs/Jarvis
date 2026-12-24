@@ -396,6 +396,11 @@ impl Toolbox {
         lock(&self.held.sessions).remove(session);
     }
 
+    /// The names of the conversations that something is remembered for.
+    pub fn remembers(&self) -> Vec<String> {
+        lock(&self.held.sessions).keys().cloned().collect()
+    }
+
     /// Cancels every call, and waits as long as it takes until renewed logins are saved, and the commands
     /// and sandboxes are gone with their folders. Begin nothing after it.
     pub async fn finish(&self) {

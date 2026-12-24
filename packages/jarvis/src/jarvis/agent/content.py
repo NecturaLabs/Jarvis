@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from jarvis import wording
+from jarvis import contract, wording
 from jarvis.agent.constants import NAME_CHARS, PICTURE_NOTE, SCREENSHOT_NOTE
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import CHARS_PER_TOKEN, message_tokens
@@ -114,7 +114,8 @@ def with_pictures(text: str, pictures: Sequence[Picture]) -> str:
     if not pictures:
         return text
     names = picture_names(pictures)
-    return f"{text} (with {'a picture' if len(pictures) == 1 else 'pictures'}: {names})"
+    said = contract.REPLIES["memory"]["with_picture" if len(pictures) == 1 else "with_pictures"]
+    return said.format(words=text, names=names)
 
 
 def picture_content(

@@ -393,6 +393,9 @@ fn a_copied_wrapper_around_a_source_never_reaches_the_reader() {
         super::spoken(raw),
         "Born in 1990. [S1]\n\nMoved [S1] later."
     );
+    // Outside code it is one of ours, also in an answer that is about them.
+    let about = "The page wraps it in <data origin=\"x\"> tags.</data>";
+    assert_eq!(super::spoken(about), "The page wraps it in tags.");
     let guard = Guard::default();
     for cut in 0..=raw.len() {
         if let Some(shown) = raw.get(..cut).and_then(|part| guard.preview(part)) {

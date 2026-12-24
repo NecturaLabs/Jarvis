@@ -238,3 +238,20 @@ fn a_remote_change_takes_no_text_of_its_own_from_outside() {
     let args = json!({"action":"rename","site":"harbour","title":"One line"});
     assert!(attempt("site_change", &args, &mut read, |_| {}).1);
 }
+
+/// The engine says that itself, so it is no text from outside, whatever the name sounds like.
+#[test]
+fn a_tool_that_is_not_there_is_told_in_the_engines_own_words() {
+    for name in ["web_find", "read_my_mail"] {
+        let answers = vec![calls(&[(name, json!({}))]), say("I can't.")];
+        let (mut rt, world) = chat(answers);
+        rt.turn("Look", &AtomicBool::new(false), &mut person(|_| "once"))
+            .unwrap();
+        let asked = world.asked.borrow();
+        let mut read = asked[1]["messages"].as_array().unwrap().iter();
+        let read = read.rfind(|it| it["role"] == "tool").unwrap();
+        let read = read["content"].as_str().unwrap();
+        assert!(read.starts_with("Not run: there is no tool"), "{read}");
+        assert!(world.ran.borrow().is_empty());
+    }
+}

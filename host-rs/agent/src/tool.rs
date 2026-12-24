@@ -74,6 +74,8 @@ pub struct Done {
     pub has_acted: bool,
     /// Nobody knows whether it did something.
     pub is_uncertain: bool,
+    /// The user hears what it made, such as a verse of a song.
+    pub has_sounded: bool,
     /// The request is to end without a word.
     pub is_quiet: bool,
     /// The conversation is to be forgotten once the request has ended.
@@ -107,6 +109,7 @@ impl Default for Done {
             looks: Vec::new(),
             has_acted: false,
             is_uncertain: false,
+            has_sounded: false,
             is_quiet: false,
             forgets: false,
             is_truncated: false,
@@ -304,8 +307,7 @@ pub trait Answers: Send + Sync {
         Box::pin(async { false })
     }
 
-    /// How names sound, to compare them with what was heard. None: only their spelling tells. Nothing
-    /// in Rust knows it yet; it will be asked of the speech service.
+    /// How names sound, to compare them with what was heard. None: only their spelling tells.
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move { vec![None; names.len()] })
     }
@@ -390,6 +392,11 @@ impl<T: Answers> lookups::Caller for Back<T> {
     }
 }
 
+/// For a call that is part of no request.
+pub(crate) fn beside(answers: impl Answers + 'static) -> Arc<dyn jarvis_toolbox::Caller> {
+    Arc::new(Back(answers))
+}
+
 /// For a call that asks nothing back.
 pub(crate) fn nobody() -> Arc<dyn jarvis_toolbox::Caller> {
     Arc::new(Back(Nobody))
@@ -418,10 +425,14 @@ pub struct Desk {
     /// Those of the channel, such as how much of a result the model reads.
     pub limits: Limits,
     pub channel: Channel,
+    /// The voice service itself asks, so it runs.
+    pub is_service: bool,
     /// The names of the tools that the model is offered.
     pub offered: Vec<String>,
     /// Jarvis's own.
     pub version: String,
+    /// The session of the user's that goes on, whose transcript is kept. Empty: there is none.
+    pub session: String,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.
@@ -497,6 +508,7 @@ impl Desk {
         setting: Value,
         session: &str,
         answers: impl Answers + 'static,
+        stop: &Stop,
     ) -> Running {
         let call = Call {
             request: self.request.clone(),
@@ -505,8 +517,7 @@ impl Desk {
             args,
             setting,
         };
-        self.toolbox
-            .begin(call, &self.stop, Arc::new(Back(answers)))
+        self.toolbox.begin(call, stop, Arc::new(Back(answers)))
     }
 
     /// Has the toolbox do a call and waits for it, `within` this time at most. `answers` has what
@@ -521,7 +532,7 @@ impl Desk {
         answers: impl Answers + 'static,
     ) -> Answer {
         let until = Instant::now() + within;
-        let running = self.begin(name, args, setting, session, answers);
+        let running = self.begin(name, args, setting, session, answers, &self.stop);
         wait(running, until)
     }
 
@@ -566,32 +577,62 @@ impl Desk {
         over: impl FnOnce(Answer) + Send + 'static,
     ) -> Result<Answer, Failed> {
         let until = Instant::now() + within;
-        let mut running = self.begin(name, args, setting, session, answers);
-        loop {
-            match look(running, until) {
-                Ok(ended) => {
-                    let Ok(said) = first.try_recv() else {
-                        return Ok(ended);
-                    };
-                    over(ended);
-                    return Ok(Answer::Said(said));
-                }
-                Err(goes_on) => running = goes_on,
-            }
-            if let Ok(said) = first.try_recv() {
-                let place = log::place();
-                // Without a thread to be had it ends here.
-                let _ = thread::Builder::new()
-                    .name("jarvis-ahead".into())
-                    .spawn(move || {
-                        log::write_to(place);
-                        over(wait(running, until));
-                    });
+        let running = self.begin(name, args, setting, session, answers, &self.stop);
+        first_of(running, until, &self.stop, first, over)
+    }
+
+    /// The same for one that is no part of the request: once it has begun, it goes on to its own end,
+    /// whatever becomes of the request.
+    #[expect(clippy::too_many_arguments, reason = "those of `look_up_first`")]
+    pub fn set_going(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+        first: &Receiver<Value>,
+        over: impl FnOnce(Answer) + Send + 'static,
+    ) -> Result<Answer, Failed> {
+        let (until, stop) = (Instant::now() + within, Stop::default());
+        let running = self.begin(name, args, setting, session, answers, &stop);
+        first_of(running, until, &stop, first, over)
+    }
+}
+
+/// Waits for the first word of a call, or for its end.
+fn first_of(
+    mut running: Running,
+    until: Instant,
+    stop: &Stop,
+    first: &Receiver<Value>,
+    over: impl FnOnce(Answer) + Send + 'static,
+) -> Result<Answer, Failed> {
+    loop {
+        match look(running, until) {
+            Ok(ended) => {
+                let Ok(said) = first.try_recv() else {
+                    return Ok(ended);
+                };
+                over(ended);
                 return Ok(Answer::Said(said));
             }
-            if self.stop.is_set() {
-                return Err(stopped());
-            }
+            Err(goes_on) => running = goes_on,
+        }
+        if let Ok(said) = first.try_recv() {
+            let place = log::place();
+            // Without a thread to be had it ends here.
+            let _ = thread::Builder::new()
+                .name("jarvis-ahead".into())
+                .spawn(move || {
+                    log::write_to(place);
+                    over(wait(running, until));
+                });
+            return Ok(Answer::Said(said));
+        }
+        if stop.is_set() {
+            return Err(stopped());
         }
     }
 }
@@ -757,6 +798,11 @@ pub trait Group: Send + Sync {
         })
     }
 
+    /// The arguments of a call that was `cut`, up to where they make sense by themselves. None: they never do.
+    fn start_of(&self, _desk: &Desk, _tool: &str, _cut: &str) -> Option<Args> {
+        None
+    }
+
     /// Tells what of a result the model reads. True: it has now read all of the file that was shown.
     fn delivered(&self, _asked: &Asked<'_>, _read: &str) -> bool {
         false
@@ -802,6 +848,11 @@ pub trait Group: Send + Sync {
     /// Goes on with the `memory` of the mode before.
     fn go_on(&mut self, _memory: Arc<dyn Any + Send + Sync>) {}
 
-    /// The conversation is over, or goes on in another mode: what works on for it ends.
+    /// The conversation goes on in another mode: what works on for it in this one ends.
     fn left(&self, _desk: &Desk) {}
+
+    /// The conversation is over: what works on for it ends, and what is kept for it goes.
+    fn over(&self, desk: &Desk) {
+        self.left(desk);
+    }
 }

@@ -139,6 +139,8 @@ on:
       - "tests/sums.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/*voice_agent.py"
+      - "tests/voice_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
@@ -152,7 +154,9 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
+      - "tests/engine_messages.py"
       - "tests/on_engine*"
+      - "tests/on_rust*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -313,6 +317,8 @@ on:
       - "tests/sums.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
+      - "tests/*voice_agent.py"
+      - "tests/voice_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
@@ -326,7 +332,9 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
+      - "tests/engine_messages.py"
       - "tests/on_engine*"
+      - "tests/on_rust*"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -383,7 +391,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       UV_PYTHON_PREFERENCE: managed
       PIPEWIRE_REMOTE: /nonexistent
@@ -461,7 +469,7 @@ jobs:
           set -euo pipefail
           command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          uv run --no-sync pytest -q tests/test_ctl_*.py
+          uv run --no-sync pytest -q tests/test_ctl_*.py tests/test_voice_agent.py
 
       - name: The plugins' tests, with the program at work
         env:
@@ -606,6 +614,12 @@ jobs:
             tests/test_pc_power.py tests/test_pc_processes.py tests/test_pc_shell.py \
             tests/test_pc_windows.py tests/test_browser_ops.py tests/test_browser_passwords.py \
             tests/test_web_addresses.py tests/test_sing_ops.py tests/test_voice_pc.py
+
+      - name: The tests of the agent, with the Rust agent of the voice in its place
+        env:
+          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
+          JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
+        run: uv run --no-sync python tools/engine_tests.py --agent
 
       - name: The guides' tests, with the program at work
         env:

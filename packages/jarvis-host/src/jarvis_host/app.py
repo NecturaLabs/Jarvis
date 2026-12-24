@@ -4,7 +4,9 @@ import logging
 import os
 import re
 import shutil
+import sys
 from dataclasses import dataclass, replace
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -122,6 +124,7 @@ if TYPE_CHECKING:
     from jarvis_host.rustmemory import MemoryOps
     from jarvis_host.rustsessions import SessionSearch
     from jarvis_host.spotify.ops import SpotifyOps
+    from jarvis_host.voiceagent import VoiceAgent
     from jarvis_host.voices import VoiceControl
     from jarvis_host.web.ops import WebOps
 
@@ -424,6 +427,12 @@ class Jarvis:
     switcher: Switcher | None = None
     modes: AgentModes | None = None  # what the agent works with in each mode
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
+    voice: VoiceAgent | None = None  # what has a program answer what is spoken
+
+    @property
+    def answers(self) -> Agent | VoiceAgent:
+        """What answers requests: `agent`, unless a program does."""
+        return self.voice or self.agent
 
 
 def voice_busy() -> bool:
@@ -1127,6 +1136,37 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     return voice_note(gender) + persona.note()
 
 
+def _voice_agent(
+    config: Config,
+    audit: AuditLog,
+    voice: Mapping[str, object],
+    now: tuple[
+        Callable[[], Registry],
+        Callable[[float | None], bool],
+        Callable[[], Mapping[str, object]],
+    ],
+) -> VoiceAgent:
+    """Return what has `jarvis-tools` answer the requests that the voice service hears.
+
+    `now` tells what may change while the service runs, in the order of `voiceagent.Service`.
+    """
+    from jarvis_host import toolprogram, voiceagent  # ruff: ignore[import-outside-top-level] - starting programs, kept out of a Jarvis that starts none
+
+    about = {
+        "python": sys.executable,
+        "version": __version__,
+        "sandbox": paths.profile() == paths.SANDBOX,
+        "voice": voice,
+    }
+    program = toolprogram.chosen(config.tools)
+
+    def sees() -> bool:
+        return reads_pictures(mode_state.effective(config, mode_state.current()))
+
+    downloaded = download.downloads(config.tools).tell
+    return voiceagent.VoiceAgent(program, audit, voiceagent.Service(about, *now, sees, downloaded))
+
+
 def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each front end sets, and the setup of both modes
     config: Config,
     *,
@@ -1186,6 +1226,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
         and AUDIO_AUTHORITY not in switched_off(config)
         else None
     )
+    authorized = hearing.audio_permission(audio_authority, pc_enabled)
 
     found = Found()
 
@@ -1227,7 +1268,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
         client = _knowing_when_off(strata_model(cfg, key), model_off)
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
-    shared = shared_turns(config, via)
+    by_program = via == VOICE_VIA and config.agent.program == "rust"
+    # A program that works out whole requests keeps the conversation as well.
+    shared = None if by_program else shared_turns(config, via)
     switcher = (
         Switcher(config, audit, busy=voice_busy if elsewhere else lambda: False)
         if switches_modes
@@ -1240,15 +1283,16 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
         with_pc=lambda name, on: setup(name, pc_on=on),
     )
     normal = setup("normal") if agent_modes is None else agent_modes.setup("normal")
-    agent = enginechoice.agent_for(
-        config.agent,
+    # With a program for the whole of a request, this agent answers nothing.
+    made = Agent if by_program else partial(enginechoice.agent_for, config.agent)
+    agent = made(
         model,
         normal.registry,
         normal.system_prompt,
         audit,
         config.boundaries.classes,
         pc_audio_source=config.audio.pc_audio_source,
-        audio_authorized=hearing.audio_permission(audio_authority, pc_enabled),
+        audio_authorized=authorized,
         live_setup=pc_enabled is not None,
         names=(config.persona.name,),
         style=lambda: self_note(config, persona, voice_control),
@@ -1267,8 +1311,29 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)
+    there = {
+        "authority": audio_authority is not None,
+        "recalls_s": 0 if listening is None else int(listening.hearing.recall_s),
+        "records": recording is not None,
+        "speaks": voice_control is not None,
+        "watches": watch is not None,
+    }
+
+    def offered() -> Registry:
+        now = None if agent_modes is None else agent_modes.setup(agent_modes.current())
+        return (now or normal).registry
+
+    def live() -> dict[str, object]:
+        return {
+            "voice": "" if voice_control is None else voice_control.setting(),
+            "hears_pc": None if pc_enabled is None else pc_enabled(),
+        }
+
+    by_voice = (
+        _voice_agent(config, audit, there, (offered, authorized, live)) if by_program else None
+    )
     if watch is not None:
-        watch.attach(agent)
+        watch.attach(by_voice or agent)
     return Jarvis(
         agent,
         model,
@@ -1278,4 +1343,5 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
         switcher,
         agent_modes,
         watch,
+        by_voice,
     )
