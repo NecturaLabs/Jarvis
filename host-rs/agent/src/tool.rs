@@ -32,7 +32,7 @@ use jarvis_tools_web::{page, wire::Later};
 use serde_json::{Map, Value};
 use tokio::time::sleep;
 
-use crate::limits::Limits;
+use crate::{limits::Limits, observed::Observed};
 
 /// Jarvis's own words, not text from outside.
 pub const OWN: &str = "tool_status";
@@ -90,6 +90,8 @@ pub struct Done {
     /// How long it took that is not the request's own time, such as a wait for the user. The request
     /// gets it back.
     pub waited: Duration,
+    /// What was measured of a page that the user builds.
+    pub observed: Option<Box<Observed>>,
 }
 
 impl Default for Done {
@@ -114,6 +116,7 @@ impl Default for Done {
             entries: Vec::new(),
             prose: String::new(),
             waited: Duration::ZERO,
+            observed: None,
         }
     }
 }

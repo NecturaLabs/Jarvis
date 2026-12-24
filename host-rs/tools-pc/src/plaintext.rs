@@ -25,6 +25,18 @@ impl Encoding {
         }
     }
 
+    /// The whole text of `data`, which has no mark any more. Nothing when some of it is no character.
+    pub fn read(self, data: &[u8]) -> Option<String> {
+        let unit = match self {
+            Self::Utf8 => return String::from_utf8(data.to_vec()).ok(),
+            Self::Utf16Little => u16::from_le_bytes,
+            Self::Utf16Big => u16::from_be_bytes,
+        };
+        let (pairs, rest) = data.as_chunks::<2>();
+        let units: Vec<_> = pairs.iter().map(|pair| unit(*pair)).collect();
+        String::from_utf16(&units).ok().filter(|_| rest.is_empty())
+    }
+
     /// The bytes for `text`, without a mark.
     pub fn written(self, text: &str) -> Vec<u8> {
         match self {

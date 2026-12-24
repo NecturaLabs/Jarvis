@@ -16,7 +16,7 @@ mod log;
 pub use jarvis_system::names;
 mod path;
 pub mod pattern;
-mod plaintext;
+pub mod plaintext;
 mod sandbox;
 pub mod search;
 pub mod serious;

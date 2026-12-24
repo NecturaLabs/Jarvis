@@ -10,7 +10,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ops::Range,
-    path::Path,
+    path::{Component, Path},
     sync::LazyLock,
 };
 
@@ -25,10 +25,10 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 use crate::{
     store::{hex, inside::Inside, sha256},
-    words::{split, strip},
+    words::{lower, split, strip},
     workspace::download,
 };
-use markup::{Part, Parts, Tag};
+use markup::{Attribute, Part, Parts, Tag};
 
 const SITE: Json = jarvis_contracts::LIMITS.at("site");
 const TEXTS: Json = jarvis_contracts::TEXTS.at("sites");
@@ -318,6 +318,66 @@ pub fn fingerprint(files: &Files) -> String {
         all.update(&sha256(data));
     }
     hex(all.finish().as_ref())
+}
+
+/// What a page does something with, besides showing its text and pictures.
+const ACTING: [&str; 14] = [
+    "area", "audio", "button", "details", "dialog", "embed", "form", "iframe", "input", "object",
+    "script", "select", "textarea", "video",
+];
+/// What only a project has.
+const OF_A_PROJECT: [&str; 14] = jarvis_contracts::CHOICES.at("web_project_files").list();
+
+/// Whether a tag gives a page more to try than its look.
+fn acts(tag: &Tag<'_>) -> bool {
+    let acts = |(name, value): Attribute<'_>| {
+        let value = value.unwrap_or_default();
+        let value = lower(strip(&value));
+        name.starts_with("on")
+            || matches!(&*name, "contenteditable" | "popover")
+            || (name == "http-equiv" && value == "refresh")
+            || value.starts_with("javascript:")
+    };
+    // One that cannot be read may be any.
+    ACTING.contains(&&*tag.name) || tag.attributes().any(|one| one.map_or(true, acts))
+}
+
+/// Whether a look at the entry page of the files that [`collect`] gave shows all there is to them.
+pub fn only_shows(files: &Files) -> bool {
+    let is_another =
+        |name: &String| name != PAGE && matches!(&*ending(name), "html" | "htm" | "pdf");
+    if files.keys().any(is_another) {
+        return false; // it links to pages that nobody looked at
+    }
+    let page = files.get(PAGE).and_then(|page| str::from_utf8(page).ok());
+    let is_quiet =
+        |page| !Parts::new(page).any(|(_, part)| matches!(part, Part::Tag(tag) if acts(&tag)));
+    page.is_some_and(is_quiet)
+}
+
+/// Whether a page may be the build of other files, which can have changed since. That is so in a project,
+/// and in a folder of one that holds files of its own.
+pub fn has_sources(root: &Path, folder: &str) -> bool {
+    let place = root.join(folder);
+    let is_up = |part| part == Component::ParentDir;
+    if !place.starts_with(root) || place.components().any(is_up) {
+        return false;
+    }
+    let mut places = place
+        .ancestors()
+        .take_while(|above| above.starts_with(root));
+    let is_project = |place: &Path| OF_A_PROJECT.iter().any(|name| place.join(name).is_file());
+    if places.clone().any(is_project) {
+        return true;
+    }
+    places.next();
+    // The workspace itself holds whatever the user has.
+    places.filter(|above| *above != root).any(|above| {
+        let entries = above.read_dir();
+        entries.map_or(true, |mut all| {
+            all.any(|one| one.is_ok_and(|one| one.path().is_file()))
+        })
+    })
 }
 
 /// Puts what each page needs into it.

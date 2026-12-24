@@ -6,7 +6,32 @@
 //!
 //! One JSON object a line. The server sends the set-up first ([`settings::First`]).
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the calls that use it come next")
+)]
+mod edits;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the calls that use it come next")
+)]
+mod record;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the calls that use it come next")
+)]
+mod refused;
 mod settings;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the calls that use it come next")
+)]
+mod sites;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the calls that use it come next")
+)]
+mod tree;
 
 use std::{
     io::{self, BufRead as _, Write as _},

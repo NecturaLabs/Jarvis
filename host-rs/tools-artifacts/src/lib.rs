@@ -16,6 +16,8 @@ use jarvis_system::{scope::Stop, until::Until};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
+pub use changes::{new_path, stamp};
+
 use crate::{
     changes::{Asked, words},
     failed::{Failed, say},

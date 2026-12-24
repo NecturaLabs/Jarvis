@@ -30,6 +30,7 @@ idna = "=1.1.0"
 jarvis-accounts = { path = "../accounts" }
 jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
+jarvis-engine = { path = "../../cli-rs/engine" }
 jarvis-filter = { path = "../filter" }
 jarvis-gate = { path = "../gate" }
 jarvis-local = { path = "../../cli-rs/local" }
@@ -50,6 +51,7 @@ jarvis-settings = { path = "../settings" }
 jarvis-speech = { path = "../speech" }
 jarvis-system = { path = "../system" }
 jarvis-toolbox = { path = "../toolbox" }
+jarvis-tools-artifacts = { path = "../tools-artifacts" }
 jarvis-tools-guides = { path = "../tools-guides" }
 jarvis-tools-memory = { path = "../tools-memory" }
 jarvis-tools-pc = { path = "../tools-pc" }

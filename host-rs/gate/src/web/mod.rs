@@ -8,6 +8,8 @@ pub mod check;
 pub mod instruction;
 mod words;
 
+pub use words::instruction_text;
+
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
