@@ -4209,6 +4209,8 @@ fn a_picture_stays_in_its_request_and_stops_no_look_up() {
     // Looking is no action, whatever the picture says.
     let call = other.calls("look_up", json!({"query":"harbour"}));
     assert!(call["body"].to_string().contains(picture));
+    // A page is answered in plain words, so no tool is asked for.
+    assert_eq!(call["body"]["tool_choice"], "auto");
     let ask = other.next("tool_call");
     other.answer(
         &ask,

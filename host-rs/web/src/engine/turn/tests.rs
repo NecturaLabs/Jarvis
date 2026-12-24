@@ -1117,13 +1117,13 @@ async fn how_fast_the_model_wrote_is_told_of_all_its_answers() {
         });
         Does::Says(200, format!("data: {answer}\n\ndata: [DONE]\n\n"))
     };
-    let stand = Stand::new([says(10, 250.0), says(40, 1000.0), says(1, 1.0)], 1 << 20).await;
+    let stand = Stand::new([says(10, 250.0), says(50, 1000.0), says(1, 1.0)], 1 << 20).await;
     place.server.model = Arc::new(stand.client(served(&json!({})), false));
     let (end, _) = place.ends(place.asked(), None).await;
     let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
-    assert_eq!(reply.stats["tps"], 40.0);
+    assert_eq!(reply.stats["tps"], 48.0);
 }
 
 #[tokio::test]
