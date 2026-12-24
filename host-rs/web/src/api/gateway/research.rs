@@ -13,11 +13,14 @@ use std::{
 
 use anyhow::Context as _;
 use http::StatusCode;
-use jarvis_accounts::site::chosen;
+use jarvis_accounts::{site::chosen, usage::Spent};
 use jarvis_contracts::{Json, LIMITS, TEXTS, WEB};
 use jarvis_model::server::Trouble;
 use jarvis_outgoing::{Known, search_refusal};
-use jarvis_program::request;
+use jarvis_program::{
+    log::{Event, Level},
+    request,
+};
 use jarvis_tools_web::wire::Later;
 use regex_lite::Regex;
 use serde::Deserialize;
@@ -32,7 +35,7 @@ use jarvis_reader::{self as reader, Reader};
 
 use super::recent::Recent;
 use crate::{
-    api::{Answer, Api, Halt, Said},
+    api::{Answer, Api, Halt, Said, places::Kind},
     door::Wanted,
     engine::{
         filter::{Asks, Judge, NoAnswer, Refusal, Request, leaving},
@@ -284,7 +287,17 @@ impl Line {
         let question = Question::of_the_filter(question).pinned();
         let answer = client.ask(&question, &mut |_| ()).await;
         drop(ticket);
-        answer.map_err(|why| anyhow::anyhow!("{why:?}"))
+        let answer = answer.map_err(|why| anyhow::anyhow!("{why:?}"))?;
+        let (api, account) = (Arc::clone(&self.api), self.account.clone());
+        let spent = Spent::read(&answer["usage"]);
+        let counted = spawn_blocking(move || api.usage.record(&account, spent, "", "cli")).await;
+        if !matches!(counted, Ok(Ok(()))) {
+            Event::new(Level::Error, "web.refused", "A question was not counted")
+                .code("account", &self.account)
+                .code("reason", "unrecorded")
+                .write();
+        }
+        Ok(answer)
     }
 }
 
@@ -346,6 +359,9 @@ impl Api {
             Ok(refused(StatusCode::SERVICE_UNAVAILABLE, words))
         };
         let Ok(_place) = set.places.try_acquire() else {
+            return busy();
+        };
+        let Some(_own) = self.places.take(asker.account, Kind::LookUp) else {
             return busy();
         };
         let Some((args, for_callers)) = read(look_up, body) else {

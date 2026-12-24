@@ -54,6 +54,8 @@ const MAINTENANCE: &str = TEXTS.at("service").at("maintenance").words();
 const LONGEST_TITLE: usize = LIMITS.at("chat").at("title_characters").whole();
 /// How often it is asked whether the account may still use the service.
 const CHECK: Duration = Duration::from_millis(250);
+/// So long an account goes on that cannot be looked up.
+const UNREAD: Duration = Duration::from_secs(10);
 /// How long a page waits for the message that its chat's queue is starting.
 const STARTING: Duration = Duration::from_secs(5);
 /// How long a restart waits for what it cuts.
@@ -198,6 +200,8 @@ pub struct Life {
     pub queues: Queues,
     link: Arc<Link>,
     access: Arc<Access>,
+    /// Since when that cannot be read.
+    unread: Mutex<Option<Instant>>,
     chats: Arc<Files>,
     usage: Arc<Usage>,
     maintenance: PathBuf,
@@ -264,6 +268,7 @@ impl Life {
             link,
             root: root.to_owned(),
             access: stores.access,
+            unread: Mutex::default(),
             chats: stores.chats,
             usage: stores.usage,
             maintenance: stores.maintenance,
@@ -376,9 +381,15 @@ impl Life {
         Work::begin(self.link.follow(Question::Work).await?, asked).await
     }
 
-    fn approved(&self, profile: &str) -> bool {
-        // An account that cannot be looked up now is not turned out for that.
-        self.access.approved(profile).unwrap_or(true)
+    pub fn approved(&self, profile: &str) -> bool {
+        let found = self.access.approved(profile);
+        let mut since = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(is_approved) = found {
+            *since = None;
+            return is_approved;
+        }
+        // An account that cannot be looked up now is not turned out for that at once.
+        since.get_or_insert_with(Instant::now).elapsed() < UNREAD
     }
 
     /// Lets a request in and starts it. The page that sent it follows from before its first event.
@@ -821,7 +832,12 @@ impl Life {
         stopped
     }
 
-    /// Ends all that an account runs: it was revoked, or something that its request uses is gone.
+    /// Ends all of an account that was revoked, the calls of its computers too.
+    pub fn stop_account(&self, account: &str) {
+        self.line.stop_account(account);
+    }
+
+    /// Ends the requests of an account: something that they use is gone.
     pub fn stop_profile(&self, profile: &str) {
         self.line.stop_profile(profile);
         self.titles.stop(profile, None);

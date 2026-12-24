@@ -93,7 +93,7 @@ impl Api {
             .collect();
         for profile in &profiles {
             self.life.queues.clear(profile);
-            self.life.stop_profile(profile);
+            self.life.stop_account(profile);
         }
         for result in signed_out {
             result?;

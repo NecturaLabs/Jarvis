@@ -45,6 +45,8 @@ impl Consent {
             ("code_challenge", challenge(&verifier)),
             ("state", state.clone()),
             ("scope", scopes.join(" ")),
+            // Whoever opens this sees what they agree to, also when they did so before.
+            ("show_dialog", "true".to_owned()),
         ]);
         Ok(Self {
             page: format!("{}?{query}", FACTS.authorize),
@@ -102,7 +104,8 @@ mod tests {
                     .page
                     .starts_with("https://accounts.spotify.com/authorize?")
             );
-            assert_eq!(asked.len(), 7);
+            assert_eq!(asked.len(), 8);
+            assert_eq!(asked["show_dialog"], "true");
             assert_eq!(asked["client_id"], "an id&more=1");
             assert_eq!(asked["response_type"], "code");
             assert_eq!(asked["redirect_uri"], callback);

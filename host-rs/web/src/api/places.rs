@@ -19,6 +19,8 @@ pub enum Kind {
     /// The page has its own, so that a computer that is spoken to does not keep it silent.
     SpeechOfPage,
     Page,
+    /// Look-ups of an account's computers. All accounts share a few more.
+    LookUp,
 }
 
 #[derive(Clone, Default)]

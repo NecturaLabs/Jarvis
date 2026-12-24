@@ -5,8 +5,8 @@
 
 use std::{
     fs,
-    io::{Read as _, Write as _},
-    path::PathBuf,
+    io::{self, Read as _, Write as _},
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -182,8 +182,7 @@ impl Allowed {
     }
 
     fn is_file(&self, path: &str) -> bool {
-        let found = fs::symlink_metadata(self.given.workspace.join(path));
-        found.is_ok_and(|found| found.is_file())
+        is_file(&self.given.workspace, path).unwrap_or_default()
     }
 
     /// The user added words, so the next question is about all of them.
@@ -386,6 +385,19 @@ impl Allowed {
     }
 }
 
+/// Whether a file is there, on a way without links: a command may have made one that leads out.
+fn is_file(workspace: &Path, path: &str) -> io::Result<bool> {
+    let mut folder = Inside::root(workspace)?;
+    let mut parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+    let Some(last) = parts.next_back() else {
+        return Ok(false);
+    };
+    for part in parts {
+        folder = folder.folder(part)?;
+    }
+    Ok(folder.has_file(last))
+}
+
 #[cfg(test)]
 mod tests {
     use jarvis_model::stand::{Does, Stand, calls};
@@ -445,6 +457,31 @@ mod tests {
         fn record(&self) -> Value {
             let file = self.folder.path().join(format!("{CHAT}.json"));
             fs::read(file).map_or(Value::Null, |text| serde_json::from_slice(&text).unwrap())
+        }
+    }
+
+    #[test]
+    fn a_file_behind_a_link_is_not_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let (inside, outside) = (folder.path().join("in"), folder.path().join("out"));
+        fs::create_dir_all(inside.join("pier")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(inside.join("pier/a.txt"), "").unwrap();
+        fs::write(outside.join("a.txt"), "").unwrap();
+        std::os::unix::fs::symlink(&outside, inside.join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.join("a.txt"), inside.join("b.txt")).unwrap();
+        let is = |path: &str| is_file(&inside, path).unwrap_or_default();
+        assert!(is("pier/a.txt") && is("./pier//a.txt"));
+        for path in [
+            "link/a.txt",
+            "b.txt",
+            "../out/a.txt",
+            "pier",
+            "none/a.txt",
+            "none",
+            "",
+        ] {
+            assert!(!is(path), "{path}");
         }
     }
 

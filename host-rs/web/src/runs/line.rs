@@ -207,6 +207,11 @@ pub struct Ticket {
     pub stop: Stop,
 }
 
+/// The account in the name of a seat, which may say after it what the seat is for.
+fn account_of(profile: &str) -> &str {
+    profile.split(':').next().unwrap_or(profile)
+}
+
 /// A request's place at the model. It ends with its [`Ticket`].
 pub struct Calls {
     line: Arc<Line>,
@@ -392,6 +397,16 @@ impl Line {
         self.change(|state| {
             let seats = state.seats.values();
             for seat in seats.filter(|seat| seat.asked.profile == profile) {
+                seat.stop.set();
+            }
+        });
+    }
+
+    /// Ends all that an account has here, the calls of its computers and of its look-ups, too.
+    pub fn stop_account(&self, account: &str) {
+        self.change(|state| {
+            let seats = state.seats.values();
+            for seat in seats.filter(|seat| account_of(&seat.asked.profile) == account) {
                 seat.stop.set();
             }
         });
@@ -930,8 +945,15 @@ mod tests {
         line.stop_session("a", "a's browser");
         assert!(one.stop.is_set() && one.told().signed_out && !one.told().asked);
         let two = run(&line, "b", "2", "x").await;
+        let calls = [
+            run(&line, "b:cli", "3", "x").await,
+            run(&line, "b:filter:1", "4", "x").await,
+            run(&line, "bb", "5", "x").await,
+        ];
         line.stop_profile("b");
-        assert!(two.stop.is_set());
+        assert!(two.stop.is_set() && calls.iter().all(|call| !call.stop.is_set()));
+        line.stop_account("b");
+        assert_eq!(calls.map(|call| call.stop.is_set()), [true, true, false]);
         assert_eq!(two.told(), Told::default());
     }
 

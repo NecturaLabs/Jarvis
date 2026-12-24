@@ -20,7 +20,7 @@ use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Value, json, value::RawValue};
 use tokio::{
     sync::{mpsc, oneshot},
-    task::spawn_blocking,
+    task::{block_in_place, spawn_blocking},
     time::timeout,
 };
 
@@ -433,6 +433,10 @@ impl Api {
         };
         let ticket = line.admit(asked, false).await.map_err(|_| false)?;
         ticket.seat(|_| ()).await.map_err(|_| false)?;
+        // The wait may have been long: the account may be gone by now.
+        if !block_in_place(|| self.life.approved(&computer.profile)) {
+            return Err(false);
+        }
         Ok((told.ok_or(false)?, ticket))
     }
 
@@ -477,11 +481,17 @@ impl Api {
             .into_iter()
             .collect();
         let sent = call.to(&name, effort.as_deref());
-        let ended = self
-            .forward(&self.model, caller, call, sent, extra, out)
-            .await;
+        let stop = turn.stop.clone();
+        let ended = tokio::select! {
+            ended = self.forward(&self.model, caller, call, sent, extra, out) => Some(ended),
+            () = stop.wait() => None,
+        };
         // The computer's next call may come as soon as it has all of this one.
         drop(turn);
+        let Some(ended) = ended else {
+            out.end(false).await;
+            return told.write(caller);
+        };
         match ended {
             Ended::Told(said, spent) => {
                 let is_answer = spent.is_some() && said.status.is_success();
