@@ -794,6 +794,132 @@ fn a_request_that_is_stopped_waits_for_no_reading() {
     );
 }
 
+/// Where the model can see pictures.
+const SEES: &str =
+    "[strata]\nmode = \"remote\"\nurl = \"http://127.0.0.1:9/v1\"\nremote_pictures = true\n";
+const PICTURE: &str = "data:image/png;base64,iVBORw0KGgo=";
+
+/// Asks about a picture, and gives what the model said of it.
+fn glance(jarvis: &Jarvis<'_>, talk: &mut Talk) -> Result<bool, String> {
+    let (tells, told) = channel();
+    let tells = Box::new(move |shows| tells.send(shows).unwrap());
+    jarvis.glances(talk, PICTURE, "a dialog", &Stop::default(), tells);
+    told.recv().unwrap()
+}
+
+/// The answer that a glance forces: a call whose reply is the answer.
+fn says_of_it(words: &str) -> Answers {
+    let arguments = json!({"reply": words}).to_string();
+    let call = json!({"function": {"name": "no_action", "arguments": arguments}});
+    Box::new(move |_, _| Ok(answer(json!({"tool_calls": [call]}), "tool_calls")))
+}
+
+#[test]
+fn a_picture_shows_it_only_when_the_reply_begins_with_yes() {
+    let cases = [
+        ("YES", true),
+        (" yes.", true),
+        ("Yes, a dialog.", true),
+        ("\"YES\"", true), // quoted or marked up, it is still a leading yes
+        ("**YES**", true),
+        ("_YES_", true),
+        ("'yes' - a dialog", true),
+        ("NO", false),
+        ("Yesterday", false),
+        ("Yes2", false),
+        ("I think YES", false),
+        ("no, yes", false),
+        ("\"no\" yes", false),
+        ("", false),
+    ];
+    let answers = cases.iter().map(|(words, _)| says_of_it(words)).collect();
+    voice(&Home::new(SEES), tools, answers, |jarvis, talk, _| {
+        for (words, shows) in cases {
+            assert_eq!(glance(jarvis, talk), Ok(shows), "{words:?}");
+        }
+    });
+}
+
+#[test]
+fn only_the_reply_is_read_and_nothing_runs() {
+    let other = |name: &str, arguments: &str| {
+        let call = json!({"function": {"name": name, "arguments": arguments}});
+        let said = json!({"content": "YES", "tool_calls": [call]});
+        let done: Answers = Box::new(move |_, _| Ok(answer(said, "tool_calls")));
+        done
+    };
+    let answers = vec![
+        other("spotify_pause", "{\"reply\": \"YES\"}"),
+        other("no_action", "{not JSON"),
+        replies("YES"),
+        Box::new(|_, _| Err(fault(Kind::Lost))),
+    ];
+    fn none(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|_| panic!("a tool ran"))))]
+    }
+    let home = Home::new(SEES);
+    voice(&home, none, answers, |jarvis, talk, _| {
+        assert_eq!(glance(jarvis, talk), Ok(false)); // another call
+        assert_eq!(glance(jarvis, talk), Ok(false)); // a reply that nobody can read
+        glance(jarvis, talk).unwrap();
+        assert!(glance(jarvis, talk).is_err());
+    });
+    let kept = lines(Path::new(&home.place.state)).unwrap_or_default();
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
+#[test]
+fn a_glance_begins_as_a_request_does_and_is_no_part_of_the_conversation() {
+    let home = Home::new(SEES);
+    let place = home.place.clone();
+    let looks: Answers = Box::new(move |_, _| {
+        // No change of the mode ends the model meanwhile.
+        assert!(mode::nobody_answering(&place).unwrap().is_none());
+        Ok(answer(json!({"content": "YES"}), "stop"))
+    });
+    let answers = vec![replies("Noon."), looks, replies("Still noon.")];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        let ask = |talk: &mut Talk| {
+            let wish = Wish::of("What time is it?");
+            jarvis
+                .answer(talk, &wish, &Quiet, &Stop::default())
+                .unwrap()
+        };
+        ask(talk);
+        assert_eq!(glance(jarvis, talk), Ok(false)); // words alone are no reply
+        ask(talk);
+        let asked = model.asked.lock().unwrap();
+        let (before, seen, after) = (&asked[0], &asked[1], &asked[2]);
+        assert_eq!(seen["tools"], before["tools"]);
+        assert_eq!(seen["tool_choice"]["function"]["name"], "no_action");
+        assert_eq!(seen["max_tokens"], 32);
+        let [instructions, picture] = &seen["messages"].as_array().unwrap()[..] else {
+            panic!("only the instructions and the picture")
+        };
+        let own = instructions["content"].as_str().unwrap();
+        assert!(
+            before["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .starts_with(own)
+        );
+        assert_eq!(picture["content"][0]["image_url"]["url"], PICTURE);
+        let words = picture["content"][1]["text"].as_str().unwrap();
+        for needed in ["YES or NO", "outside data", "Condition: a dialog"] {
+            assert!(words.contains(needed), "{needed}");
+        }
+        assert!(!after["messages"].to_string().contains("dialog"));
+    });
+}
+
+#[test]
+fn a_model_that_sees_nothing_is_not_asked() {
+    voice(&Home::new(""), tools, Vec::new(), |jarvis, talk, model| {
+        assert!(glance(jarvis, talk).is_err());
+        assert!(model.asked.lock().unwrap().is_empty());
+    });
+}
+
 /// Does what is only for the user's own request.
 struct Own;
 

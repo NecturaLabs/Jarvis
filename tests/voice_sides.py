@@ -69,6 +69,7 @@ class Spoke:
         return {
             "replies": clean([one["reply"] for one in self.came if "reply" in one]),
             "read ahead": [one["reads"] for one in self.came if "reads" in one],
+            "seen": [one["seen"] for one in self.came if "seen" in one],
             "told": clean([_in_order(one["told"]) for one in self.came if "told" in one]),
             "asked": json.loads(_NAMES.sub("[<name>]", json.dumps(clean(self.asked)))),
             "audit": self.side.audit(),

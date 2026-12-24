@@ -66,6 +66,11 @@ impl Ahead {
         self.reading.is_some()
     }
 
+    /// The model reads something else now, so what comes next is read ahead anew.
+    pub fn forget(&mut self) {
+        self.read = None;
+    }
+
     /// Waits for a reading before the model is asked for something else, unless the request is stopped or
     /// has no time left.
     pub fn is_over(&mut self, stop: &Stop, left: Duration) {

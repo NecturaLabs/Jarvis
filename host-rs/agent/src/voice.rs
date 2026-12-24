@@ -96,6 +96,12 @@ enum Said {
         what: What,
     },
     /// Words were said over the request. They wait until it asks for them.
+    /// To look at a picture that a watch took.
+    Glance {
+        request: String,
+        picture: String,
+        condition: String,
+    },
     SpokenOver {
         request: String,
     },
@@ -132,6 +138,11 @@ enum Asks {
     Answer(Wish),
     /// The name that the service has for it, and what is read.
     Ahead(String, What),
+    Glance {
+        name: String,
+        picture: String,
+        condition: String,
+    },
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -183,6 +194,16 @@ impl Link {
     }
 
     /// Ends what waits for the service, as it is gone.
+    /// Says whether the picture shows it, or why nobody knows.
+    fn was_seen(&self, request: &str, shows: Result<bool, String>) {
+        let (shows, error) = match shows {
+            Ok(shows) => (Some(shows), String::new()),
+            Err(why) => (None, why),
+        };
+        let about = json!({"type": "seen", "request": request, "shows": shows, "error": error});
+        let _ = self.tell(&about);
+    }
+
     fn is_over(&self) {
         *lock(&self.open) = None;
         if let Some((_, now)) = &*lock(&self.running) {
@@ -401,6 +422,24 @@ fn listen(
                     bail!("nobody works any more");
                 }
             }
+            Said::Glance { request, .. } if lock(&link.running).is_some() => {
+                link.was_seen(&request, Err("a request is worked out".into()));
+            }
+            Said::Glance {
+                request,
+                picture,
+                condition,
+            } => {
+                let asks = Asks::Glance {
+                    name: request,
+                    picture,
+                    condition,
+                };
+                let now = Now::of(service);
+                if gives.send(Job { asks, now }).is_err() {
+                    bail!("nobody works any more");
+                }
+            }
             Said::Stop { request } => {
                 if let Some((name, now)) = &*lock(&link.running)
                     && *name == request
@@ -470,6 +509,7 @@ fn lost(job: &Job, link: &Link, why: &str) {
     let name = match &job.asks {
         Asks::Answer(wish) => &wish.name,
         Asks::Ahead(name, _) => return link.was_read(name, Some(false)),
+        Asks::Glance { name, .. } => return link.was_seen(name, Err(why.into())),
     };
     log::Event::new(
         log::Level::Error,
@@ -545,6 +585,16 @@ fn answers(
                 let (link, name) = (link.clone(), name.clone());
                 let tells = Box::new(move |read| link.was_read(&name, read));
                 jarvis.reads_ahead(&mut talk, *what, &job.now.stop, tells);
+                continue;
+            }
+            Asks::Glance {
+                name,
+                picture,
+                condition,
+            } => {
+                let (link, name) = (link.clone(), name.clone());
+                let tells = Box::new(move |shows| link.was_seen(&name, shows));
+                jarvis.glances(&mut talk, picture, condition, &job.now.stop, tells);
                 continue;
             }
         };
@@ -638,7 +688,7 @@ mod tests {
     fn the_service_is_read_by_the_contract() {
         let about: About = serde_json::from_value(CONTRACT["hello"].clone()).unwrap();
         assert!(about.voice.speaks && about.voice.recalls_s == 180);
-        let kinds = ["ahead", "answer", "ask", "spoken_over", "stop"];
+        let kinds = ["ahead", "answer", "ask", "glance", "spoken_over", "stop"];
         assert_eq!(names(&CONTRACT["to_agent"]), kinds);
         for (kind, fields) in CONTRACT["to_agent"].as_object().unwrap() {
             let mut least = fields["required"].clone();
@@ -679,11 +729,12 @@ mod tests {
             service.still_ends();
             service.recorded(&json!({"event": "request"}));
             service.link.was_read("r", Some(true));
+            service.link.was_seen("r", Ok(true));
             let (text, outcome) = ("It is noon.".into(), "completed");
             done(&service, &Reply { text, outcome });
         }
         let mut told = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..13 {
             let said = line(&mut ends);
             let kind = said["type"].as_str().unwrap().to_owned();
             let mut wanted = names(&CONTRACT["from_agent"][&kind]);
@@ -771,7 +822,7 @@ mod tests {
         read.unwrap();
         let wish = |jobs: &[Job]| match &jobs[0].asks {
             Asks::Answer(wish) => wish.clone(),
-            Asks::Ahead(..) => panic!("nobody asked for that"),
+            _ => panic!("nobody asked for that"),
         };
         assert_eq!((jobs.len(), &*wish(&jobs).words), (1, "Hi"));
         assert!(wish(&jobs).beside.is_none());
@@ -841,6 +892,23 @@ mod tests {
         assert!(matches!(&jobs[0].asks, Asks::Ahead(name, What::IfChanged) if name == "p"));
         let nothing = json!({"type": "read", "request": "p", "read": null});
         assert_eq!(line(&mut ends), nothing);
+    }
+
+    #[test]
+    fn no_picture_is_looked_at_below_a_request() {
+        let glance =
+            r#"{"type": "glance", "request": "g", "picture": "data:", "condition": "a dialog"}"#;
+        let mut ends = Ends::new();
+        let (read, jobs) = ends.hears(&[glance, ASK, glance]);
+        read.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(matches!(&jobs[0].asks, Asks::Glance { name, .. } if name == "g"));
+        let seen = line(&mut ends);
+        assert_eq!(
+            (&seen["type"], &seen["request"]),
+            (&"seen".into(), &"g".into())
+        );
+        assert!(seen["shows"].is_null() && seen["error"] != "");
     }
 
     #[test]

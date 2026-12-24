@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from ask_sides import Answer, Side, built, calls, says, unlike
+from strata_fixture import engine_run_config
 from voice_sides import Talk
 
 if TYPE_CHECKING:
@@ -29,7 +30,15 @@ def said(words: str) -> Answer:
 
 # A model that reads ahead writes one token, which nobody uses.
 ONE = says("It")
+YES, NO = said("Yes, it does."), said("NO")
 FROM_A_PAGE = {"turns": [{"request": "Read it.", "reply": "It is so.", "outside": "web"}]}
+
+
+def _sees(side: Side) -> None:
+    """Have a model that can see pictures."""
+    run = engine_run_config(side.root / "strata")
+    with (side.root / "config/jarvis-host/config.toml").open("a", encoding="utf-8") as settings:
+        settings.write(f'[strata]\nrun_config = "{run}"\n')
 
 
 def _saved(side: Side, name: str, **conversation: object) -> None:
@@ -369,6 +378,21 @@ TALKS = {
     "read ahead in vain": Talk(
         [{"reads": "prime_conversation"}, {"reads": "prime_conversation"}, ASKS],
         [b"no", b"no", b"no", b"no", ONE, said("Noon.")],
+    ),
+    "pictures of a watch": Talk(
+        [
+            {"words": "What is 12 times 12?"},
+            {"looks_for": "a dialog"},
+            {"looks_for": "a dialog"},
+            {"looks_for": 'a "red" light'},
+            {"reads": "prime_conversation"},
+            ASKS,
+        ],
+        [SUM, said("144."), NO, YES, says("YES"), ONE, said("Noon.")],
+        before=_sees,
+    ),
+    "a watch where the model sees nothing": Talk(
+        [{"looks_for": "a dialog"}, ASKS], [said("Noon.")]
     ),
     "without transcripts": Talk(
         [ASKS, ASKS], [said("Noon."), said("Still noon.")], "[privacy]\ntranscripts = false\n"

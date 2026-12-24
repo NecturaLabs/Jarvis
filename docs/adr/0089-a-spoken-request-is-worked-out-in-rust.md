@@ -61,6 +61,13 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   meanwhile is made ready beside it, and only its question to the model waits.
 - Nothing is read ahead while a request runs or another reading does.
 
+### Pictures of a watch
+
+- A watch (`pc_watch`) takes its pictures in the service and has the program ask the model whether one shows what the user
+  named. The question begins like a request's own, so the server need not read the instructions and tools again. It has no
+  part of the conversation, runs no call and leaves nothing behind.
+- A request may begin meanwhile. While one runs, nobody looks, and the watch asks again at its next check.
+
 ### Words over a request
 
 - The service says once that words wait. The program asks for them where the request can take them: while the model

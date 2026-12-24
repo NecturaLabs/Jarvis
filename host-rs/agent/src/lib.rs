@@ -10,6 +10,7 @@ pub mod endings;
 pub mod expire;
 mod fit;
 pub mod gate;
+pub mod glance;
 pub mod groups;
 pub mod limits;
 pub mod mode;

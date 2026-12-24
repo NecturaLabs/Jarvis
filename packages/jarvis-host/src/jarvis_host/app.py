@@ -1232,7 +1232,11 @@ def _voice_agent(
 
     about = {"python": sys.executable, "version": __version__, "voice": voice}
     program = toolprogram.chosen(config.tools)
-    return voiceagent.VoiceAgent(program, audit, tools, about, authorized)
+
+    def sees() -> bool:
+        return reads_pictures(mode_state.effective(config, mode_state.current()))
+
+    return voiceagent.VoiceAgent(program, audit, tools, about, authorized=authorized, sees=sees)
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
@@ -1410,7 +1414,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     start = conversation_mode or "normal"
     normal = setup("normal") if agent_modes is None else agent_modes.setup(start)
     # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`). With a
-    # program for the whole of a request, this agent only looks at pictures for the watches.
+    # program for the whole of a request, this agent answers nothing.
     plain = web_turn or by_program
     made = Agent if plain else partial(enginechoice.agent_for, config.agent)
     agent = made(
@@ -1443,8 +1447,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)
-    if watch is not None:
-        watch.attach(agent)
     there = {
         "authority": audio_authority is not None,
         "recalls_s": 0 if listening is None else int(listening.hearing.recall_s),
@@ -1452,6 +1454,11 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         "speaks": voice_control is not None,
         "watches": watch is not None,
     }
+    by_voice = (
+        _voice_agent(config, audit, normal.registry, there, authorized) if by_program else None
+    )
+    if watch is not None:
+        watch.attach(by_voice or agent)
     return Jarvis(
         agent,
         model,
@@ -1463,5 +1470,5 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         normal.pictures,
         watch,
         todos,
-        _voice_agent(config, audit, normal.registry, there, authorized) if by_program else None,
+        by_voice,
     )

@@ -16,6 +16,7 @@ from scripted_program import scripts
 
 from jarvis.agent import Hooks, Steer
 from jarvis.agent.constants import LOST
+from jarvis.model import ModelError
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -28,6 +29,7 @@ from jarvis.operations import (
     UncertainOutcomeError,
     current_request,
 )
+from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import voiceagent
@@ -44,7 +46,9 @@ if TYPE_CHECKING:
 LINES: dict[str, Any] = json.loads(
     (Path(__file__).parents[1] / "contracts/voice_agent.json").read_text(encoding="utf-8")
 )
-ABOUT_A_REQUEST = {kind: line for kind, line in LINES["from_agent"].items() if kind != "read"}
+ABOUT_A_REQUEST = {
+    kind: line for kind, line in LINES["from_agent"].items() if kind not in {"read", "seen"}
+}
 ABOUT = LINES["questions"]["tool"]["asks"]["about"]
 # How a script answers every request, after what it does with one.
 ALWAYS = """
@@ -58,14 +62,16 @@ while True:
     ask = hear()
     if ask["type"] == "ahead":
         AHEAD
+    if ask["type"] == "glance":
+        GLANCE
     if ask["type"] != "ask": continue
 """
 
 
 class Make(Protocol):
-    """Makes a script that does so with a request, and so when it is to read ahead."""
+    """Makes a script that does so with a request, and so when it is to read ahead or to look."""
 
-    def __call__(self, body: str, ahead: str = "pass") -> Scripted: ...
+    def __call__(self, body: str, ahead: str = "pass", glance: str = "pass") -> Scripted: ...
 
 
 class Audit:
@@ -83,9 +89,10 @@ class Audit:
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
     with scripts(tmp_path, monkeypatch) as make:
 
-        def of(body: str, ahead: str = "pass") -> Scripted:
+        def of(body: str, ahead: str = "pass", glance: str = "pass") -> Scripted:
             lines = "".join(f"    {line}\n" for line in body.splitlines())
-            return make(ALWAYS.replace("AHEAD", ahead) + lines)
+            always = ALWAYS.replace("AHEAD", ahead).replace("GLANCE", glance)
+            return make(always + lines)
 
         yield of
 
@@ -98,7 +105,7 @@ def _agent(
 ) -> VoiceAgent:
     path = script if isinstance(script, Path) else script.path
     kept = cast("AuditLog", audit or Audit())
-    return VoiceAgent(path, kept, Registry(ops), LINES["hello"], authorized)
+    return VoiceAgent(path, kept, Registry(ops), LINES["hello"], authorized=authorized)
 
 
 def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
@@ -461,6 +468,74 @@ def test_an_answer_that_comes_too_late_is_of_no_later_reading(
     assert agent.prime_conversation() is False
     monkeypatch.setattr(voiceagent, "AHEAD_S", 10)
     assert agent.prime_conversation() is True
+
+
+# --- the pictures of a watch ----------------------------------------------------------------------
+
+DOT = Picture("watch.png", "image/png", b"\x89PNG", 1, 1)
+
+
+@pytest.mark.parametrize("shows", [True, False])
+def test_the_program_says_whether_a_picture_shows_it(program: Make, shows: bool) -> None:
+    script = program("done()\n", glance=f"tell('seen', shows={shows}, error='')")
+
+    assert _agent(script).glance(DOT, "a dialog") is shows
+
+    asked = script.told[1]  # after the hello
+    assert set(asked) == {"type", *LINES["to_agent"]["glance"]["required"]}
+    assert (asked["picture"], asked["condition"]) == (DOT.data_url(), "a dialog")
+
+
+@pytest.mark.parametrize(
+    ("does", "why"),
+    [
+        ("tell('seen', shows=None, error='unreachable')", "unreachable"),
+        ("sys.exit(1)", "ended"),
+        ("pass", "too long"),
+    ],
+)
+def test_a_look_that_nobody_answers_is_a_failed_check(
+    program: Make, monkeypatch: pytest.MonkeyPatch, does: str, why: str
+) -> None:
+    monkeypatch.setattr(voiceagent, "GLANCE_S", 0.5 if does == "pass" else 10)
+    agent = _agent(program("done()\n", glance=does))
+
+    with pytest.raises(ModelError, match=why):
+        agent.glance(DOT, "a dialog")
+    assert agent.handle("Hi", Hooks()) == "Noon."
+
+
+def test_a_request_begins_while_the_model_looks_and_nobody_looks_below_one(program: Make) -> None:
+    script = program(
+        "asks('goes_on')\ndone()\n",
+        glance="import threading; seen = {'type': 'seen', 'request': ask['request'], 'shows': True,"
+        " 'error': ''}; threading.Timer(1.5, say, [], seen).start()",
+    )
+    agent = _agent(script)
+    found: list[object] = []
+    below: list[bool] = []
+
+    def cancelled() -> bool:
+        below.append(looks.is_alive())
+        return False
+
+    looks = threading.Thread(target=lambda: found.append(agent.glance(DOT, "a dialog")))
+    looks.start()
+    time.sleep(0.3)
+    assert agent.handle("Hi", Hooks(cancelled=cancelled)) == "Noon."
+    assert any(below)  # the model still looked
+    looks.join()
+    assert found == [True]
+
+    seen: list[bool] = []
+
+    def looks_below() -> bool:
+        seen.append(agent.glance(DOT, "a dialog"))
+        return False
+
+    agent.handle("Hi", Hooks(cancelled=looks_below))
+    assert set(seen) == {False}
+    assert [said["type"] for said in script.told].count("glance") == 1
 
 
 # --- the tools of the service ---------------------------------------------------------------------

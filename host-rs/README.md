@@ -351,6 +351,7 @@ answers `-p` with it (`ctl/src/ask.rs`).
 | `agent/src/talk.rs`, `fit.rs` | What a front goes on with after a request: the conversation in its room, and its tools for each mode |
 | `agent/src/modes.rs` | The mode that all programs share, as a request follows, leaves and changes it |
 | `agent/src/voice.rs`, `groups/service.rs` | The requests of the voice service (`voiceagent.py`) over the private socket of `jarvis-tools`: what is said and asked while one runs, a stop, and the tools that only that service can do. The lines are in `contracts/voice_agent.json` |
+| `agent/src/glance.rs` | One question to the model about a picture that a watch took: whether it shows what the user named |
 | `agent/src/run.rs` | A request worked out by the engine in this process: its questions reach the model and the tools, its words the front, and a stop reaches all of them |
 | `agent/src/calls.rs`, `gate.rs` | A call of the model from the check of its arguments, through `jarvis-gate`, to what the model reads of it |
 | `agent/src/turn.rs` | What a request did so far, and what decides how it goes on |

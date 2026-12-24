@@ -578,7 +578,7 @@ impl Jarvis<'_> {
     }
 
     /// The same without the list of earlier sessions, which is for nobody else.
-    fn instructions_of_any(&self, setup: &Setup) -> String {
+    pub(crate) fn instructions_of_any(&self, setup: &Setup) -> String {
         setup.instructions(self.place, jiff::ZonedDateTime::now().date())
     }
 }

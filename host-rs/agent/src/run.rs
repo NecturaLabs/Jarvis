@@ -61,7 +61,8 @@ const STILL: Duration = Duration::from_secs(15);
 const PACE: Duration = Duration::from_millis(500);
 /// Characters of its thinking that a later request reads again.
 const MOST_THOUGHT: usize = 1500;
-const REPLIES: &str = "no_action";
+/// The call that carries a reply.
+pub(crate) const REPLIES: &str = "no_action";
 /// The origin of the user's own words.
 pub(crate) const OWNER: &str = "owner_speech";
 /// How often the front hears of a tool that a request which is over still waits for.
@@ -1494,7 +1495,7 @@ pub(crate) fn hundredths(seconds: f64) -> f64 {
     format!("{seconds:.2}").parse().unwrap_or(seconds)
 }
 
-fn arguments(function: &Value) -> Option<Value> {
+pub(crate) fn arguments(function: &Value) -> Option<Value> {
     match &function["arguments"] {
         Value::String(words) => serde_json::from_str(words).ok(),
         given => Some(given.clone()),

@@ -15,6 +15,8 @@ from typing import Any
 
 from jarvis import config, paths
 from jarvis.agent import Hooks, Steer
+from jarvis.model import ModelError
+from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis_host.app import Jarvis, build
 from jarvis_host.pc import hearing
@@ -124,6 +126,17 @@ def _changes(file: Path, change: dict[str, Any] | str | None) -> None:
     file.write_text(change, encoding="utf-8")
 
 
+def _looks(jarvis: Jarvis, condition: str) -> object:
+    """Ask about a picture as a watch does. Return whether it shows that, or that nobody knows."""
+    agent = jarvis.answers
+    if not agent.sees():
+        return "sees nothing"
+    try:
+        return agent.glance(Picture("watch.png", "image/png", b"\x89PNG", 1, 1), condition)
+    except ModelError:
+        return "nobody knows"
+
+
 def main() -> None:
     """Answer the requests of the file that is named, one after the other."""
     paths.select_app(paths.HOST_APP)
@@ -141,6 +154,9 @@ def main() -> None:
     for asked in asks:
         if "reads" in asked:
             came.append({"reads": getattr(jarvis.answers, asked["reads"])()})
+            continue
+        if "looks_for" in asked:
+            came.append({"seen": _looks(jarvis, asked["looks_for"])})
             continue
         if "file" in asked:
             _changes(paths.conversation_file(), asked["file"])

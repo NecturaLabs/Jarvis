@@ -27,6 +27,7 @@ from jarvis import logfiles
 from jarvis.agent import Steer
 from jarvis.agent.constants import LOST
 from jarvis.jsonutil import obj
+from jarvis.model import ModelError
 from jarvis.policy import Origin
 from jarvis_host import hostprogram, toolprogram
 from jarvis_host.voicetools import VoiceTools
@@ -39,12 +40,14 @@ if TYPE_CHECKING:
     from jarvis.agent.hooks import Outcome
     from jarvis.audit import AuditLog
     from jarvis.operations import Registry
+    from jarvis.pictures import Picture
 
 log = logging.getLogger(__name__)
 
 LOOK_S: Final = 0.02  # how often a stop is looked for
 SILENT_S: Final = 30.0  # without a word from one that is to stop: it says so while a tool runs on
 AHEAD_S: Final = 75.0  # longer than the model may read ahead (`host-rs/agent/src/ahead.rs`)
+GLANCE_S: Final = 25.0  # longer than the model may look (`host-rs/agent/src/glance.rs`)
 OUTCOMES: Final = frozenset({"completed", "stopped", "failed"})
 
 
@@ -64,6 +67,8 @@ class _Line:
         self.said: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
         # What it says of readings ahead: which one, and whether the model read it.
         self.read: queue.SimpleQueue[tuple[object, object]] = queue.SimpleQueue()
+        # The same of the pictures it was asked about: whether one shows it, and what went wrong.
+        self.seen: queue.SimpleQueue[tuple[object, object, object]] = queue.SimpleQueue()
         self.gone = threading.Event()
         threading.Thread(
             target=self._listen, args=(reader,), name="jarvis-voice-agent", daemon=True
@@ -76,11 +81,14 @@ class _Line:
                     break  # it makes no sense, as one that is no JSON
                 if said.get("type") == "read":
                     self.read.put((said.get("request"), said.get("read")))
+                elif said.get("type") == "seen":
+                    self.seen.put((said.get("request"), said.get("shows"), said.get("error")))
                 else:
                     self.said.put(said)
         self.gone.set()
         self.said.put(None)
         self.read.put((None, False))
+        self.seen.put((None, None, "the program ended"))
 
     def send(self, kind: str, **fields: object) -> None:
         """Say something to the program. One that is gone is told by what it says last."""
@@ -257,25 +265,30 @@ class _Request:
 class VoiceAgent:
     """Stands where `jarvis.agent.Agent` does for the voice service."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - what this service alone knows
         self,
         path: Path,
         audit: AuditLog,
         tools: Registry,
         about: Mapping[str, object],
+        *,
         authorized: Callable[[float | None], bool] = lambda _at: False,
+        sees: Callable[[], bool] = lambda: False,
     ) -> None:
         """Have the program at `path` answer. `about` is what it must know of this service.
 
         Of `tools` it asks for those that only this service can do. `authorized` says whether the
-        owner let those heard in PC audio act for them at a time.
+        owner let those heard in PC audio act for them at a time, and `sees` whether the model can
+        see pictures now.
         """
         super().__init__()
+        self._sees = sees
         self._authorized = authorized
         self._tools = tools
         self._path, self._audit, self._about = path, audit, dict(about)
         self._answering, self._ahead = threading.Lock(), threading.Lock()
-        self._names = map(str, itertools.count(1))  # of readings ahead
+        self._looking = threading.Lock()
+        self._names = map(str, itertools.count(1))  # of readings ahead and of pictures
         self._line: _Line | None = None
         weakref.finalize(self, _closes, lines := list[_Line]())
         self._lines = lines
@@ -383,6 +396,38 @@ class VoiceAgent:
             return False
         finally:
             self._ahead.release()
+
+    def sees(self) -> bool:
+        """Whether the model of the mode Jarvis is in can see pictures."""
+        return self._sees()
+
+    def glance(self, picture: Picture, condition: str) -> bool:
+        """Return whether `picture` shows `condition`, for a watch (`Agent.glance`).
+
+        A request may begin meanwhile. Below one that runs nobody looks: the watch asks again.
+
+        Raises:
+            ModelError: nobody knows, and why.
+        """
+        with self._looking:
+            if not self._answering.acquire(blocking=False):
+                return False  # the watch drops what was seen below a request
+            try:
+                line, name = self._running(), next(self._names)
+                line.send("glance", request=name, picture=picture.data_url(), condition=condition)
+            except OSError as exc:
+                raise ModelError(str(exc)) from exc
+            finally:
+                self._answering.release()
+            named: object = ""
+            shows: object = None
+            why: object = "it took too long"
+            with contextlib.suppress(queue.Empty):
+                while named not in {name, None}:  # an earlier one may have come late
+                    named, shows, why = line.seen.get(timeout=GLANCE_S)
+            if isinstance(shows, bool) and named == name:
+                return shows
+            raise ModelError(str(why))
 
 
 def _closes(lines: list[_Line]) -> None:
