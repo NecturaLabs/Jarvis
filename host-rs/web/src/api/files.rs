@@ -291,11 +291,10 @@ impl Api {
     }
 
     /// Notes that the account changed its files on the page.
-    fn edited(&self, asked: &Asked<'_>, profile: &str) -> anyhow::Result<()> {
-        if asked.is_from_computer() {
-            return Ok(());
+    fn edited(&self, asked: &Asked<'_>, profile: &str) {
+        if !asked.is_from_computer() {
+            self.access.did(profile, EDITED);
         }
-        self.access.did(profile, EDITED)
     }
 
     /// Counts what is read or written, and the answer when that is too much for this hour.
@@ -542,7 +541,7 @@ impl Api {
     }
 
     pub(super) fn save_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        self.edited(asked, profile)?;
+        self.edited(asked, profile);
         let done = self.save_text(asked, profile, &SAVING, LARGEST_PREVIEW)?;
         Ok(changed(asked, done))
     }
@@ -562,7 +561,7 @@ impl Api {
     }
 
     pub(super) fn create_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        self.edited(asked, profile)?;
+        self.edited(asked, profile);
         if !self.has_workspaces()? {
             return Ok(shown(asked, no(UNAVAILABLE)));
         }
@@ -613,13 +612,13 @@ impl Api {
     }
 
     pub(super) fn delete_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        self.edited(asked, profile)?;
+        self.edited(asked, profile);
         let done = self.delete_path(asked, profile, flag(&asked.body, "recursive"))?;
         Ok(changed(asked, done))
     }
 
     pub(super) fn rename_file(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        self.edited(asked, profile)?;
+        self.edited(asked, profile);
         let has_workspaces = self.has_workspaces()?;
         let fields = (|| {
             Some((

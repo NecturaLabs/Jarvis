@@ -228,7 +228,7 @@ impl Api {
     }
 
     pub(super) fn forget_memories(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, CHANGED)?;
+        self.access.did(&user.profile, CHANGED);
         let Some(these) = named(asked.body.get("memories"), AT_ONCE, stamped) else {
             return Ok(no(StatusCode::BAD_REQUEST, "choose"));
         };
@@ -264,7 +264,7 @@ impl Api {
     }
 
     pub(super) fn forget_notes(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
-        self.access.did(&user.profile, CHANGED)?;
+        self.access.did(&user.profile, CHANGED);
         let Some(these) = named(asked.body.get("notes"), notes::limits().1, numbered) else {
             return Ok(no(StatusCode::BAD_REQUEST, "choose_notes"));
         };
