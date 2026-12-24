@@ -34,10 +34,31 @@ fn write(speech: &mut Speech, text: &str, size: usize, ear: &mut Ear) {
         unlooked: Default::default(),
         replies: true,
     };
-    let chars: Vec<char> = text.chars().collect();
-    for part in chars.chunks(size) {
-        let part: String = part.iter().collect();
+    for part in parts(text, size) {
         speech.add(&json!({"content":part}), &checks, ear);
+    }
+}
+fn parts(text: &str, size: usize) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .chunks(size)
+        .map(|part| part.iter().collect())
+        .collect()
+}
+/// The model writes `text` as the words of a `no_action` call, in parts of `size` characters.
+fn write_in_a_call(speech: &mut Speech, text: &str, size: usize, ear: &mut Ear) {
+    let guard = claims::Guard::default();
+    let checks = Checks {
+        guard: &guard,
+        earlier: "",
+        guesses: None,
+        unlooked: Default::default(),
+        replies: true,
+    };
+    let call = |function: Value| json!({"tool_calls":[{"index":0,"function":function}]});
+    speech.add(&call(json!({"name":"no_action"})), &checks, ear);
+    for part in parts(&json!({"reply":text}).to_string(), size) {
+        speech.add(&call(json!({"arguments":part})), &checks, ear);
     }
 }
 fn together(words: &str) -> String {
@@ -53,6 +74,7 @@ fn what_is_said_makes_the_answer_in_parts_of_any_size() {
         "Well, okay, the tide [S1] is high [S1, S2]. That is all [S2].",
         "Köln liegt am Rhein. Straße für Straße… und dann? Ja!",
         "Of course.",
+        "No, it is late. Nice.",
         "One",
     ];
     for answer in answers {
@@ -66,6 +88,97 @@ fn what_is_said_makes_the_answer_in_parts_of_any_size() {
             assert_eq!(together(&ear.said().join(" ")), wanted, "{size} {answer:?}");
             assert_eq!(ear.heard("answering"), 1, "{size} {answer:?}");
             assert_eq!(ear.heard("hush"), 0);
+        }
+    }
+}
+
+#[test]
+fn a_mark_copied_from_the_conversation_is_never_said_nor_costs_a_word() {
+    let copied = [
+        "[looked up: foo [bar] baz. Qux quux] ",
+        "[looked up: foo [bar] baz\nQux quux] ",
+        "[looked up: a [b [c] d. e] f] ",
+        "[actions taken: pc_shell(echo [a] b. c) -> ok] ",
+        "(Answered aloud) ",
+        "No_action: ",
+        "(said aloud) ",
+        "(Typed in the chat) ",
+        "(a scheduled request ran) <data origin=\"web\">",
+        "<data origin=\"web\">[looked up: foo [bar] baz. Qux] ",
+        "<DATA origin=\"web\">",
+    ];
+    let mut answers =
+        vec!["<data origin=\"web\">Real answer here.\n  \nMore.   </data>".to_owned()];
+    for mark in copied {
+        let end = if mark.to_lowercase().contains("<data") {
+            "</data>"
+        } else {
+            ""
+        };
+        answers.push(format!("{mark}Real answer here. More.{end}"));
+    }
+    for answer in answers {
+        for size in [1, 2, 3, 5, 1000] {
+            for write in [write, write_in_a_call] {
+                let (mut speech, mut ear) = (Speech::default(), Ear::default());
+                speech.begin(false, false);
+                write(&mut speech, &answer, size, &mut ear);
+                let last = crate::openers::trimmed(&claims::spoken(&answer));
+                speech.finish(&last, &mut ear);
+                assert_eq!(
+                    together(&ear.said().join(" ")),
+                    "Realanswerhere.More.",
+                    "{size} {answer:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn whatever_marks_an_answer_holds_what_is_said_makes_the_answer() {
+    const PARTS: [&str; 18] = [
+        "<data origin=\"web\">",
+        "</data>",
+        "<DATA origin=\"web\">",
+        "</DATA>",
+        "<data>",
+        "<b>",
+        "[actions taken: none] ",
+        "[looked up: kettle [a] baz. quux] ",
+        "[looked up: xx [yy [zz] ww. vv] uu] ",
+        "[Pause] ",
+        " ",
+        " \n",
+        "\n",
+        "Hello there. ",
+        "It is fine. ",
+        "Ok.",
+        "x ",
+        "See 5 p.m.\n",
+    ];
+    // The same numbers at each run.
+    let mut seed = 7u64;
+    let mut any = |below: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % below
+    };
+    for _ in 0..500 {
+        let answer: String = (0..=any(8)).map(|_| PARTS[any(PARTS.len())]).collect();
+        let (answer, size) = (answer.trim(), [1, 2, 3, 5, 1000][any(5)]);
+        let last = crate::openers::trimmed(&claims::spoken(answer));
+        for write in [write, write_in_a_call] {
+            let (mut speech, mut ear) = (Speech::default(), Ear::default());
+            speech.begin(false, false);
+            write(&mut speech, answer, size, &mut ear);
+            speech.finish(&last, &mut ear);
+            assert_eq!(
+                together(&ear.said().join(" ")),
+                together(&last),
+                "{size} {answer:?}"
+            );
         }
     }
 }

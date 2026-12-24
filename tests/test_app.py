@@ -1,34 +1,27 @@
 import json
 import os
 import re
-import time
 from pathlib import Path
-from typing import Any, Literal, override
+from typing import Any
 
 import pytest
+from agent_words import NO_ACTION, THINK_HARDER
 from guides_read import osskills
-from kept_tools import NotesStore, PersonaStore, kept_program
-from scripted_model import ScriptedModel, call, say
+from kept_tools import kept_program
+from rust_agent import Agent, Limits
 from strata_key import make_key
 
 from jarvis import __version__, paths
-from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import (
-    AgentConfig,
-    AudioConfig,
     BoundariesConfig,
     ChatConfig,
-    CodingConfig,
     Config,
     FilesConfig,
     PersonaConfig,
-    PrivacyConfig,
-    SpotifyConfig,
     StrataConfig,
-    ToolsConfig,
 )
-from jarvis.longterm.store import MemoryStore
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -39,112 +32,39 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis.sentences import MAX_SPOKEN_CHARS
-from jarvis.transcript import Transcript
 from jarvis_host import app as app_module
 from jarvis_host import control, modes
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
-    MAX_HINT_CHARS,
     MAX_REPEATS,
     PAGE_HEADROOM,
     Channel,
-    SetupError,
     action_rate,
-    build,
     channel_format,
     channel_limits,
     channel_registry,
     chat_pictures,
-    echoes_hint,
     files_boundary,
     fill_template,
     no_action_operation,
     offered_lines,
     pc_operations,
     quiet_operation,
-    self_note,
-    speech_hint,
     system_prompt,
-    unknown_overrides,
     voice_service_running,
     write_part_chars,
 )
-from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import window_ops
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
-from jarvis_host.voices import VoiceControl
 
 __all__ = ["kept_program"]  # it works beside every test here
-
-PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
-GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 
 
 # The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).
 CHAT_MEMORY_FLOOR = 5000
-
-
-def test_speech_hint_comes_from_the_name_and_the_library() -> None:
-    cfg = Config(persona=PersonaConfig(name="Friday"), audio=AudioConfig(hint_names=2))
-
-    hint = speech_hint(cfg, ["Artist A", "Artist B", "Artist C"])
-
-    assert hint == "Friday. Artist A, Artist B."
-
-
-def test_speech_hint_without_library_is_the_name_alone() -> None:
-    # Tool names ("list dir", "read jarvis file") are words nobody says: they are not hinted.
-    assert speech_hint(Config(), []) == "Jarvis."
-
-
-def test_speech_hint_keeps_only_printable_bounded_names() -> None:
-    cfg = Config(audio=AudioConfig(hint_names=50))
-    names = ["Glass\x00Harbor", "Night\nCircuit", "\ud800Low", "A" * 101, "Second Sun", ""]
-
-    hint = speech_hint(cfg, names)
-
-    assert "Second Sun" in hint
-    for refused in ("Glass", "Night", "Low", "A" * 101):
-        assert refused not in hint
-    hint.encode("utf-8")  # never an unencodable argument for the transcriber
-
-
-def test_speech_hint_names_stop_at_the_length_cap() -> None:
-    cfg = Config(audio=AudioConfig(hint_names=200))
-    names = [f"Band Number {i:03d}" for i in range(200)]
-
-    hint = speech_hint(cfg, names)
-
-    assert len(hint) <= MAX_HINT_CHARS
-    assert "Band Number 000" in hint
-
-
-@pytest.mark.parametrize(
-    ("transcript", "echo"),
-    [
-        ("Glass Harbor, Night Circuit, Second Sun, Low Tide.", True),
-        ("pause, resume, next, previous", True),
-        ("play Glass Harbor please", False),
-        ("Night Circuit", False),  # too short to tell from a real request
-        ("", False),
-    ],
-)
-def test_a_transcript_that_only_repeats_the_hint_is_an_echo(transcript: str, echo: bool) -> None:
-    hint = (
-        "Jarvis. pause, resume, next, previous. Glass Harbor, Night Circuit, Second Sun, Low Tide"
-    )
-
-    assert echoes_hint(transcript, hint) is echo
-
-
-@pytest.mark.parametrize("names", [[], ["Glass Harbor", "Night Circuit"]])
-def test_speech_hint_ends_as_a_sentence(names: list[str]) -> None:
-    """Regression: a hint ending without a full stop made Whisper retry short requests (1.8 s)."""
-    assert speech_hint(Config(), names).endswith(".")
 
 
 def _full_catalog(root: Path) -> None:
@@ -273,7 +193,7 @@ def test_the_chat_prompt_asks_for_markdown_and_the_voice_prompt_for_speech() -> 
 
 
 def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies() -> None:
-    config = Config(tools=GATE)
+    config = Config()
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     expected = " ".join(["hello"] * 100)
@@ -297,7 +217,7 @@ def test_a_spoken_reply_can_repeat_a_word_exactly_without_model_generated_copies
 @pytest.mark.parametrize("word", ["Okay.", "Sure!", "Perfect."])
 def test_words_asked_for_by_count_are_said_that_many_times_even_a_stock_opener(word: str) -> None:
     # Regression: the reply guard took the first copy for a stock interjection and dropped it.
-    config = Config(tools=GATE)
+    config = Config()
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     model = _Model([_tool(NO_ACTION, {"reply": word, "repeat": 3})])
@@ -342,7 +262,7 @@ def test_a_reply_too_long_to_repeat_at_all_is_said_once() -> None:
 
 
 def test_a_repeat_past_the_limit_is_answered_in_one_call() -> None:
-    config = Config(tools=GATE)
+    config = Config()
     limits = channel_limits(config, "voice")
     registry = channel_registry(config, [], limits, "voice")
     call = _tool(NO_ACTION, {"reply": "word " * 140, "repeat": 100})
@@ -583,30 +503,12 @@ def test_only_the_chat_offers_pictures_and_keeps_them_in_its_own_folder(tmp_path
     assert chat_pictures().folder == paths.state_dir() / "chat-pictures"
 
 
-def test_every_operation_named_in_boundaries_classes_must_exist(tmp_path: Path) -> None:
-    # A typo in an override (`spotify_nxt = "deny"`) would otherwise leave the operation at its
-    # default class without a word (audit finding A4).
-    spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), Config().spotify)
-    config = Config(
-        boundaries=BoundariesConfig(classes={"spotify_nxt": "deny", "write_file": "deny"})
-    )
-
-    assert unknown_overrides(config, spotify.operations()) == ["spotify_nxt"]
-
-
 def test_the_system_prompt_says_never_to_stop_a_program_the_owner_did_not_name() -> None:
     prompt = system_prompt(Config())
 
     assert "find_processes" in prompt
     assert "never stop, close or end any program" in prompt.casefold()
     assert "ask which" in prompt.casefold()
-
-
-def test_an_override_for_a_chat_only_operation_is_known(tmp_path: Path) -> None:
-    spotify = SpotifyOps(SpotifyApi(TokenStore("id", tmp_path / "token.json")), Config().spotify)
-    config = Config(boundaries=BoundariesConfig(classes={"show_image": "deny"}))
-
-    assert unknown_overrides(config, spotify.operations()) == []
 
 
 def test_the_cap_on_actions_comes_from_the_config_and_is_shared_through_the_state_folder() -> None:
@@ -771,16 +673,6 @@ def test_no_omarchy_skill_operation_without_the_folder(
     assert "os_skill" not in system_prompt(config, "voice")
 
 
-def test_an_os_skill_override_is_known_even_without_the_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A PC without Omarchy's guides must still start with `os_skill` set in the config."""
-    monkeypatch.setattr("jarvis_host.osskills.ROOT", tmp_path / "absent")
-    config = Config(boundaries=BoundariesConfig(classes={"os_skill": "deny"}))
-
-    assert unknown_overrides(config, []) == []
-
-
 @pytest.mark.parametrize("channel", ["voice", "chat"])
 def test_both_channels_offer_reminders(tmp_path: Path, channel: Channel) -> None:
     config = Config()
@@ -920,31 +812,6 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
     assert runs == ["lookup", "act"]
 
 
-def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
-    make_key()
-    config = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        boundaries=BoundariesConfig(classes={"reddit_search": "deny", "weather": "safe"}),
-    )
-
-    offered = build(config).agent._registry.names()  # what the model is given
-
-    assert "reddit_search" not in offered
-    assert "weather" in offered
-    assert "web_search" in offered
-
-
-def test_how_jarvis_answers_cannot_be_switched_off() -> None:
-    make_key()
-    config = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        boundaries=BoundariesConfig(classes={"no_action": "deny"}),
-    )
-
-    with pytest.raises(SetupError, match="how Jarvis answers"):
-        build(config)
-
-
 def test_a_registry_without_some_operations_keeps_the_others_and_their_resets() -> None:
     resets: list[bool] = []
     keep = Operation("keep", "keep", {"type": "object", "properties": {}}, lambda _a: Result(""))
@@ -955,31 +822,6 @@ def test_a_registry_without_some_operations_keeps_the_others_and_their_resets() 
 
     assert registry.names() == ["keep"]
     assert resets == [True]
-
-
-@pytest.mark.parametrize(("via", "offered"), [(None, True), ("ask", False), ("speech-test", False)])
-def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offered: bool) -> None:
-    make_key()
-    config = Config(spotify=SpotifyConfig(client_id="id"))
-
-    names = build(config, via=via).agent._registry.names()  # what the model is given
-
-    assert ("sing" in names) is offered
-
-
-def test_the_pronouns_follow_the_voice_jarvis_speaks_in_now(tmp_path: Path) -> None:
-    persona = PersonaStore(tmp_path / "persona.json")
-    persona.save("a pirate")
-    config = Config()  # its voice is a female one
-    control = VoiceControl(config.audio.voice, lambda _voice: None)
-
-    for note in (self_note(config, persona, None), self_note(config, persona, control)):
-        assert "your pronouns are she/her" in note
-        assert "a pirate" in note
-    with request_scope(foreign=False, words="Use a man's voice"):
-        control.operation().run({"voice": "am_michael"})
-
-    assert "your pronouns are he/him" in self_note(config, persona, control)
 
 
 @pytest.mark.parametrize(("reply_tokens", "part"), [(8192, 12250), (65536, 20000)])
@@ -1001,23 +843,6 @@ def test_the_coding_prompt_says_how_much_one_write_carries_as_the_write_enforces
     assert most == part  # half of about 3 characters a token, never over what one write holds
     assert re.search(rf"at most\s+{most} characters", code)
     assert "{part_chars}" not in code
-
-
-def test_an_agent_drops_what_coding_mode_switches_off() -> None:
-    make_key()
-    config = Config(spotify=SpotifyConfig(client_id="id"))
-    names = build(
-        config, via="ask", session="s1"
-    ).agent._registry.names()  # what the model is given
-    victim = next(name for name in names if name.startswith(("web", "fetch", "search")))
-    coding = config.model_copy(update={"coding": CodingConfig(tools_off=[victim])})
-
-    modes_of = build(coding, via="ask", session="s2", switches_modes=True).modes
-    assert modes_of is not None
-    plain = build(coding, via="ask", session="s3").agent
-
-    assert victim not in modes_of.setup("coding").registry.names()  # switched off in coding mode
-    assert victim in plain._registry.names()  # the normal mode keeps it
 
 
 def test_the_chat_prompt_follows_the_response_format() -> None:
@@ -1085,83 +910,6 @@ def test_the_voice_prompt_says_a_heard_request_is_answered_as_someone_else() -> 
     assert "never remember it as the owner's" in prompt
 
 
-@pytest.mark.parametrize(
-    ("apps", "source"),
-    [
-        ([" discord "], "discord"),
-        (["discord", "mpv"], "one of the monitored apps (discord, mpv)"),
-        ([], "the PC speakers"),
-    ],
-)
-def test_the_built_voice_agent_names_its_pc_audio_source(
-    apps: list[str], source: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    model = ScriptedModel([call("spotify_pause"), say("Okay.")])
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    cfg = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=apps),
-        boundaries=BoundariesConfig(),
-        agent=PYTHON,
-        tools=GATE,
-    )
-    agent = build(cfg).agent
-
-    agent.handle(
-        "Could you stop the music for us?",
-        Hooks(),
-        Origin.PC_AUDIO,
-    )
-
-    prompt, request = model.seen[0][0]["content"], model.seen[0][-1]["content"]
-    assert f"heard from {source}" in prompt
-    assert request.startswith(f"(Heard from {source},")
-    assert request.endswith("<heard>Could you stop the music for us?</heard>")
-
-
-def test_a_voice_owner_grants_and_revokes_audio_authority_without_a_question(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    model = ScriptedModel(
-        [
-            call("pc_audio_authority", {"action": "grant"}),
-            say("Granted."),
-            call("pc_audio_authority", {"action": "revoke"}),
-            say("Revoked."),
-        ]
-    )
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    cfg = Config(
-        agent=PYTHON,
-        tools=GATE,
-        audio=AudioConfig(listen_to_pc=True, pc_audio_apps=["discord"]),
-        boundaries=BoundariesConfig(),
-    )
-    listening = Listening(PcHearing(0), lambda _frames: "")
-    jarvis = build(cfg, listening=listening)
-    hooks = Hooks()
-
-    jarvis.agent.handle("Let Discord make requests for me.", hooks)
-    jarvis.agent.handle("Take back Discord's tool access.", hooks)
-
-    events = [json.loads(line) for line in app_module.audit_file().read_text().splitlines()]
-    grants = [e for e in events if e["event"] == "pc_audio_authority"]
-    assert [(e["source"], e["granted"]) for e in grants] == [
-        ("discord", True),
-        ("discord", False),
-    ]
-    # Changed on purpose (owner, 2026-12-02: never ask); before, the grant waited for the key.
-    assert all(e["event"] != "confirmation" for e in events)
-
-
 def test_the_voice_prompt_says_an_unauthorised_pc_audio_request_changes_nothing() -> None:
     config = Config.model_validate({"audio": {"listen_to_pc": True}})
 
@@ -1191,52 +939,6 @@ def test_pc_audio_listen_is_offered_by_voice_only_while_pc_audio_is_on() -> None
         assert (registry.get("pc_audio_listen") is not None) is offered, (channel, offered)
 
 
-def test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    schemas: list[set[str]] = []
-
-    class Model(ScriptedModel):
-        @override
-        def chat(
-            self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
-        ) -> dict[str, Any]:
-            schemas.append({tool["function"]["name"] for tool in tools})
-            return super().chat(messages, tools, **kwargs)
-
-    model = Model([say("Ready."), say("Listening."), say("Done.")])
-
-    def test_model(cfg: Config) -> tuple[Config, str, ScriptedModel]:
-        return cfg, "", model
-
-    monkeypatch.setattr(app_module, "_agent_model", test_model)
-    monkeypatch.setattr(app_module, "strata_model", lambda _cfg, _key: model)
-    enabled = False
-    listening = Listening(PcHearing(10, paused=lambda: False), lambda _frames: "")
-    jarvis = build(
-        Config(agent=PYTHON, tools=GATE),
-        listening=listening,
-        pc_enabled=lambda: enabled,
-        via=VOICE_VIA,
-    )
-    agent = jarvis.agent
-    memory = agent.memory
-
-    for enabled in (False, True, False):
-        agent.handle("Ready?", Hooks())
-        assert ("pc_audio_listen" in schemas[-1]) is enabled
-        assert ("pc_audio_authority" in schemas[-1]) is enabled
-        assert ("You also hear" in model.seen[-1][0]["content"]) is enabled
-        assert agent.memory is memory
-
-
-def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
-    # Set while PC audio was on, it must not stop Jarvis from starting once it is off.
-    config = Config.model_validate({"boundaries": {"classes": {"pc_audio_listen": "deny"}}})
-
-    assert unknown_overrides(config, []) == []
-
-
 def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch() -> None:
     # A watch lives in the voice service's process: `jarvisctl -p` and the chat build none.
     make_key()
@@ -1250,91 +952,19 @@ def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch()
 
     assert all(without.get(name) is None for name in names)
     assert all(within.get(name) is not None for name in names)
-    assert build(config).watch is not None
-    assert build(config, via=VOICE_VIA).watch is not None  # as `jarvisctl run` builds it
-    assert build(config, via="ask").watch is None
-    assert build(config, via="ask").watch is None
 
 
-def test_a_setting_that_switched_off_the_old_chat_windows_picker_still_loads() -> None:
-    config = Config.model_validate({"boundaries": {"classes": {"ask_owner": "deny"}}})
+@pytest.mark.parametrize("channel", ["voice", "chat"])
+def test_both_channels_offer_to_remember(channel: Channel) -> None:
+    config = Config()
 
-    assert unknown_overrides(config, []) == []
+    registry = channel_registry(config, [], channel_limits(config, channel), channel)
 
-
-def test_a_setting_for_a_watch_tool_is_known_where_the_chat_does_not_offer_it() -> None:
-    config = Config.model_validate({"boundaries": {"classes": {"pc_watch": "deny"}}})
-
-    assert unknown_overrides(config, []) == []
+    assert registry.get("remember") is not None
 
 
-@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
-def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
-    monkeypatch: pytest.MonkeyPatch, via: str
-) -> None:
-    # Review of the notes: nothing showed `build` wiring the notes into the prompt.
-    make_key()
-    NotesStore(paths.notes_file()).save(["The owner's name is Sam."])
-    config = Config(agent=PYTHON, tools=GATE)
-    jarvis = build(config, via=via)
-    model = ScriptedModel([say("Hi, Sam.")])
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("what's my name", Hooks())
-
-    assert "1. The owner's name is Sam." in str(model.seen[0][0]["content"])
-    channel = "voice" if via == VOICE_VIA else "chat"
-    limits = channel_limits(config, channel)
-    assert channel_registry(config, [], limits, channel).get("remember") is not None
-
-
-@pytest.mark.usefixtures("with_tools")
-@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
-def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
-    monkeypatch: pytest.MonkeyPatch, via: str
-) -> None:
-    make_key()
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
-    fact = "The owner's dentist is Dr. Okafor."
-    model = ScriptedModel(
-        [call("memory_save", {"text": fact}), say("Kept."), call("memory_search"), say("One.")]
-    )
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("note that my dentist is Dr. Okafor", Hooks())
-    jarvis.agent.handle("list everything in your long-term memory", Hooks())
-
-    assert [m.text for m in MemoryStore(paths.memory_file()).newest()] == [fact]
-    assert paths.memory_file().parent == paths.state_dir()
-    listed = str(model.seen[-1][-1]["content"])
-    assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
-
-
-def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    make_key()
-    MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
-    config = Config.model_validate(
-        {"agent": PYTHON, "boundaries": {"classes": {"memory_search": "deny"}}}
-    )
-    jarvis = build(config)
-    model = ScriptedModel([say("I don't know.")])
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("who is my dentist", Hooks())
-
-    assert model.seen[0][-1]["content"] == "who is my dentist"
-
-
-def test_build_without_spotify_does_not_offer_spotify_tools() -> None:
-    make_key()
-    cfg = Config()
-
-    jarvis = build(cfg)
-
-    assert jarvis.ops is None
-    assert not app_module.spotify_operations(cfg)
+def test_without_spotify_its_tools_are_not_offered() -> None:
+    assert not app_module.spotify_operations(Config())
 
 
 # The headless browser (ADR 0016): offered per channel, only when agent-browser is installed.
@@ -1386,15 +1016,6 @@ def test_no_browser_tool_is_offered_when_off_or_missing(
     chat = channel_registry(config, [], channel_limits(config, "chat"), "chat")
 
     assert not any(name.startswith("browser_") for name in chat.names())
-
-
-def test_a_browser_override_is_known_even_without_agent_browser(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _browser_installed(monkeypatch, installed=False)
-    config = Config(boundaries=BoundariesConfig(classes={"browser_act": "deny"}))
-
-    assert unknown_overrides(config, []) == []
 
 
 @pytest.mark.parametrize("channel", ["voice", "chat"])
@@ -1596,70 +1217,3 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
 
     assert len(system_prompt(config, channel, registry=registry)) <= prompt_chars
     assert len(json.dumps(schemas)) <= schema_chars
-
-
-def test_starting_deletes_what_is_older_than_the_days_kept() -> None:
-    make_key()
-    old = paths.recordings_dir() / "output-1.wav"
-    recent = paths.recordings_dir() / "output-2.wav"
-    old.parent.mkdir(parents=True)
-    for path, age_days in ((old, 31), (recent, 29)):
-        path.write_bytes(b"RIFF")
-        then = time.time() - age_days * 86400
-        os.utime(path, (then, then))
-
-    build(Config(spotify=SpotifyConfig(client_id="id"), privacy=PrivacyConfig(keep_days=30)))
-
-    assert not old.exists()
-    assert recent.exists()
-
-
-def test_starting_keeps_everything_when_no_days_are_set() -> None:
-    make_key()
-    old = paths.recordings_dir() / "output-1.wav"
-    old.parent.mkdir(parents=True)
-    old.write_bytes(b"RIFF")
-    then = time.time() - 400 * 86400
-    os.utime(old, (then, then))
-
-    build(Config(spotify=SpotifyConfig(client_id="id"), privacy=PrivacyConfig(keep_days=0)))
-
-    assert old.exists()
-
-
-@pytest.mark.parametrize(("words", "kept"), [("full", True), ("digest", False)])
-def test_the_audit_log_keeps_words_as_the_privacy_setting_says(
-    words: Literal["full", "digest"], *, kept: bool
-) -> None:
-    make_key()
-    config = Config(
-        spotify=SpotifyConfig(client_id="id"),
-        privacy=PrivacyConfig(audit_text=words),  # "full" or "digest"
-    )
-
-    jarvis = build(config, via="ask", session="s1")
-    jarvis.audit.record("request", text="remember the milk")
-
-    log = paths.audit_file().read_text(encoding="ascii")
-    assert ("remember the milk" in log) is kept
-    assert ("text_sha256" in log) is not kept
-
-
-def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Review of the transcripts: nothing showed `build` wiring the transcript and the index.
-    make_key()
-    earlier = "20261130-090000-aaaaaa"
-    Transcript(paths.transcripts_dir(), "chat").user(
-        earlier, "x", origin="owner_speech", words="plan the garden beds"
-    )
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
-    model = ScriptedModel([say("Done.")])
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("hello", Hooks())
-
-    assert "plan the garden beds" in str(model.seen[0][0]["content"])
-    files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}
-    assert files == {earlier, jarvis.agent.memory.session}

@@ -460,7 +460,10 @@
       "made"
     ],
     "quiet_overruled": [],
-    "reply_trimmed": [],
+    "reply_trimmed": [
+      "lead",
+      "offer"
+    ],
     "steer_refused": [
       "origin"
     ],

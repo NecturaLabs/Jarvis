@@ -10,14 +10,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from profile_chosen import choose
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 from strata_key import make_key
 from test_agent import Clock, Counter
 
 from jarvis import paths, profiles
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
 from jarvis_host.app import (
@@ -243,7 +244,7 @@ def test_the_sandbox_prompt_names_only_the_folders_the_sandbox_can_use(sandbox: 
 @pytest.mark.usefixtures("with_tools")
 def test_the_owner_writes_and_reads_a_file_in_the_sandbox_workspace(sandbox: None) -> None:
     del sandbox
-    config = Config(tools=ToolsConfig(gate="python"))  # Rust's refuses without its program
+    config = Config()
     registry = channel_registry(config, [], channel_limits(config, "chat"), "chat")
     model = ScriptedModel(
         [

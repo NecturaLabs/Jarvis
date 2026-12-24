@@ -304,5 +304,77 @@
     "offer": false,
     "program_state": false,
     "asked_meant": true
+  },
+  {
+    "text": "It's already running in the background. You can see it there.",
+    "trimmed": "It's already running in the background. You can see it there.",
+    "without_lead": "It's already running in the background. You can see it there.",
+    "may_lead": false,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "The player is open in the background.",
+    "trimmed": "The player is open in the background.",
+    "without_lead": "The player is open in the background.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "Both are still running on workspace 2.",
+    "trimmed": "Both are still running on workspace 2.",
+    "without_lead": "Both are still running on workspace 2.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": true,
+    "asked_meant": false
+  },
+  {
+    "text": "It is already open to visitors.",
+    "trimmed": "It is already open to visitors.",
+    "without_lead": "It is already open to visitors.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Elections are already running for a week.",
+    "trimmed": "Elections are already running for a week.",
+    "without_lead": "Elections are already running for a week.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "I can open it on workspace 1.",
+    "trimmed": "I can open it on workspace 1.",
+    "without_lead": "I can open it on workspace 1.",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
+  },
+  {
+    "text": "Sorry, do you mean the player?",
+    "trimmed": "Sorry, do you mean the player?",
+    "without_lead": "Sorry, do you mean the player?",
+    "may_lead": false,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": true
+  },
+  {
+    "text": "Which workspace?",
+    "trimmed": "Which workspace?",
+    "without_lead": "Which workspace?",
+    "may_lead": true,
+    "offer": false,
+    "program_state": false,
+    "asked_meant": false
   }
 ]

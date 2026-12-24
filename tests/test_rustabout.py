@@ -4,8 +4,8 @@ import json
 from typing import Any
 
 import pytest
+from rust_agent import Limits
 
-from jarvis.agent import Limits
 from jarvis.config import Config, ToolsConfig
 from jarvis.operations import OperationError
 from jarvis.policy import Origin

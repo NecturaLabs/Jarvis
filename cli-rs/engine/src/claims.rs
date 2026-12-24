@@ -14,6 +14,8 @@ macro_rules! pattern {
 }
 
 mod deeds;
+#[cfg(test)]
+mod deeds_tests;
 mod spoken;
 #[cfg(test)]
 mod tests;

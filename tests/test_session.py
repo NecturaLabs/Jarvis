@@ -7,13 +7,12 @@ import random
 import stat
 from typing import TYPE_CHECKING, Any, override
 
-import pytest
+from rust_agent import Agent, Limits
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import memory, paths
-from jarvis.agent import Agent, Hooks, Limits
+from jarvis import memory
 from jarvis.audit import AuditLog
-from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.memory import (
     Conversation,
     Turn,
@@ -26,13 +25,13 @@ from jarvis.memory import (
 )
 from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
-from jarvis_host.activity import VOICE_VIA
-from jarvis_host.app import chat_memory_file, shared_turns
 from jarvis_host.session import Session, SessionBusyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
+
+    import pytest
 
 NO = Hooks()
 
@@ -160,37 +159,10 @@ def test_a_request_heard_in_pc_audio_is_never_written_to_the_shared_conversation
     assert [turn.request for turn in saved.turns] == ["hello"]
 
 
-def test_the_chats_saved_conversation_becomes_the_shared_one_once() -> None:
-    chat_file = chat_memory_file()
-    chat_file.parent.mkdir(parents=True, exist_ok=True)
-    kept = Conversation(100_000, turns=[Turn("earlier", "Earlier reply.")])
-    kept.save(chat_file)
-    old = paths.shared_turns_file()
-    old.write_text("{}\n", encoding="utf-8")
-
-    session = shared_turns(Config(), VOICE_VIA)
-
-    assert session is not None
-    assert session.path == paths.conversation_file()
-    assert [turn.request for turn in _read(session.path)] == ["earlier"]
-    assert not old.exists()
-
-
 def _read(path: Path) -> list[Turn]:
     conversation = Conversation(100_000)
     conversation.load(path)
     return conversation.turns
-
-
-def test_sharing_off_keeps_no_conversation_in_a_file() -> None:
-    config = Config.model_validate({"channels": {"shared": False}})
-
-    assert shared_turns(config, VOICE_VIA) is None
-
-
-@pytest.mark.parametrize("via", [None, "ask", "web", "speech-test"])
-def test_only_the_voice_service_holds_the_conversation_in_the_file(via: str | None) -> None:
-    assert shared_turns(Config(), via) is None
 
 
 def test_plain_words_drop_markdown_but_keep_the_words() -> None:
@@ -339,35 +311,6 @@ def test_a_request_is_answered_while_the_other_side_holds_the_file(
     assert [turn.request for turn in _read(path)] == ["hello", "again"]
 
 
-def test_the_chats_conversation_is_carried_over_privately_and_not_left_behind() -> None:
-    chat_file = chat_memory_file()
-    chat_file.parent.mkdir(parents=True, exist_ok=True)
-    Conversation(100_000, turns=[Turn("earlier", "Earlier reply.")]).save(chat_file)
-
-    session = shared_turns(Config(), VOICE_VIA)
-
-    assert session is not None
-    assert stat.S_IMODE(session.path.stat().st_mode) == 0o600
-    assert not chat_file.exists()
-
-
-def test_an_agent_on_the_carried_over_conversation_remembers_it() -> None:
-    # Review: the chat's file had no revision, like a fresh agent, so it was never read and the
-    # first write replaced it.
-    chat_file = chat_memory_file()
-    chat_file.parent.mkdir(parents=True, exist_ok=True)
-    Conversation(100_000, turns=[Turn("my name is Sam", "Hi, Sam.")]).save(chat_file)
-    session = shared_turns(Config(), VOICE_VIA)
-    assert session is not None
-    model = ScriptedModel([say("Sam.")])
-    agent = Agent(model, Registry([]), "system", AuditLog(None), {}, shared=session)
-
-    agent.handle("what's my name?", NO)
-
-    assert "my name is Sam" in _said(model)
-    assert [turn.request for turn in _read(session.path)] == ["my name is Sam", "what's my name?"]
-
-
 def test_a_damaged_file_is_set_aside_by_a_side_that_holds_none_of_it(tmp_path: Path) -> None:
     # Review: neither side had read the session (both just started), so neither wrote again.
     path = tmp_path / "conversation.json"
@@ -378,19 +321,6 @@ def test_a_damaged_file_is_set_aside_by_a_side_that_holds_none_of_it(tmp_path: P
 
     assert [turn.request for turn in _read(path)] == ["hello"]
     assert list(tmp_path.glob("conversation.json.bad-*"))
-
-
-def test_the_old_turns_file_goes_even_when_the_chats_file_cannot_be_carried_over() -> None:
-    chat_file = chat_memory_file()
-    chat_file.parent.mkdir(parents=True, exist_ok=True)
-    chat_file.write_text("{}", encoding="utf-8")
-    chat_file.chmod(0o644)  # not private: not carried over
-    old = paths.shared_turns_file()
-    old.write_text("{}\n", encoding="utf-8")
-
-    shared_turns(Config(), VOICE_VIA)
-
-    assert not old.exists()
 
 
 def _page() -> Operation:

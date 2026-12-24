@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 from kept_tools import PersonaStore, kept_program
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import contract
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     OperationRefusedError,

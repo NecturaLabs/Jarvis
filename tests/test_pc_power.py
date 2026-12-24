@@ -9,11 +9,12 @@ import json
 from typing import Any
 
 import pytest
+from rust_agent import Agent
 from scripted_program import Canned
 from test_agent import Clock, ScriptedModel
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     Operation,
     OperationError,

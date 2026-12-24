@@ -168,9 +168,10 @@ impl<H: Host> Runtime<H> {
             return answer;
         }
         let spoken = claims::spoken(&answer);
-        let words = crate::openers::trimmed(&spoken);
+        let (words, lead, offer) = crate::openers::guarded(&spoken);
         if words.len() < spoken.trim_end().len() {
-            let _ = self.host.audit(&json!({"event":"reply_trimmed"}));
+            let lost = json!({"event":"reply_trimmed","lead":lead,"offer":offer});
+            let _ = self.host.audit(&lost);
         }
         words
     }
@@ -635,6 +636,7 @@ impl<H: Host> Runtime<H> {
                 text.truncate(at);
             }
             text.truncate(text.trim_end().len());
+            replies::close_code(&mut text);
             text.push_str("\n\nThat is as far as one reply goes. Ask me to go on.");
         }
         let thought = msg["reasoning_content"].as_str().filter(|s| !s.is_empty());

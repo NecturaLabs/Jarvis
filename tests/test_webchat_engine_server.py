@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from agent_words import LOOKED_ENOUGH, MAINTENANCE
 from turn_program import INSTEAD, RustEngine, require_turn
 from web_turn import AskedTurn
 from webchat_engine import REFUSED, Folders, ListModel, called, said, with_model
 
 from jarvis import config
-from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.pictures import Picture

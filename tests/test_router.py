@@ -6,11 +6,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent, Limits
 
 from jarvis import contract, offers
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach, Shortcut
@@ -21,7 +22,6 @@ from jarvis_host.app import (
     no_action_operation,
     offered_registry,
     system_prompt,
-    unknown_overrides,
 )
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.hearing import PcAudioAuthority
@@ -47,7 +47,7 @@ HOOKS = Hooks()
 
 def _full_config() -> Config:
     """Return a config whose registry offers every operation there is."""
-    config = Config(tools=ToolsConfig(gate="python"))  # Rust's gate refuses without its program
+    config = Config()
     return config.model_copy(
         update={
             "audio": config.audio.model_copy(update={"listen_to_pc": True}),
@@ -723,16 +723,6 @@ def test_a_tool_coding_mode_switches_off_is_not_in_its_toolbox(
 
     assert "web_search" not in toolbox_section(registry)
     assert "web_search" not in registry.names()
-
-
-def test_a_class_for_use_tools_is_not_an_unknown_name_in_all_mode() -> None:
-    config = Config().model_copy(
-        update={
-            "boundaries": Config().boundaries.model_copy(update={"classes": {"use_tools": "safe"}})
-        }
-    )
-
-    assert unknown_overrides(config, []) == []
 
 
 def _declared(name: str) -> ToolGroup | None:

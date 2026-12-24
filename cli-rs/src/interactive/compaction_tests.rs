@@ -376,6 +376,17 @@ fn a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times() -> R
             // Without a summary the oldest results give way and the newest stays whole.
             let last = results(requests.last().unwrap());
             assert!(last[0].contains("<persisted-output") && last[0].len() < 700);
+            // It was saved once: each later call names the same file.
+            let mut files: Vec<_> = requests
+                .iter()
+                .filter_map(|request| {
+                    let first = results(request).into_iter().next()?;
+                    Some(first.split_once("<persisted-output")?.1.to_owned())
+                })
+                .collect();
+            assert!(files.len() > 1);
+            files.dedup();
+            assert_eq!(files.len(), 1);
             assert!(last.last().unwrap().contains("MIDDLE15"));
         } else {
             assert!(

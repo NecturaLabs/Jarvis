@@ -7,17 +7,16 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 from looked_up import web_programs
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 from test_browser_ops import PREVIEW, Previews, Setup
 from test_web_addresses import Net
 from test_web_browser import PAGE_REFS, Page
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
-from jarvis.agent import Agent, CallShown, Hooks, Steer
-from jarvis.agent.limits import Limits
-from jarvis.agent.turn import kept_work
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import CallShown, Hooks, Steer
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -382,31 +381,6 @@ def test_a_call_whose_password_is_gone_types_nothing(tmp_path: Path) -> None:
     assert not [c for c in setup.fake.commands() if c[0] == "fill"]
 
 
-@pytest.mark.parametrize("text", ["herons near water", "gl1der wing& herons"])
-def test_ordinary_words_stay_readable_and_a_password_among_them_does_not(
-    tmp_path: Path, text: str
-) -> None:
-    setup = _setup(tmp_path)
-    _open(setup)
-    plain = _call("browser_act", {"element": "e2", "text": text})
-    transcript = Transcript(tmp_path / "talk", "chat")
-    agent, model, _ = _agent(tmp_path, setup, [SIGN_IN, ASK, plain, ASK, ASK], transcript)
-    agent.handle(f"Sign in with {PASSWORD}", Hooks())
-    setup.fake.page.attrs["e2", "type"] = "text"
-    shown: list[CallShown] = []
-    agent.handle("Look for herons there.", Hooks(call_shown=shown.append))
-    agent.handle("And now?", Hooks())
-    calls = repr([m["tool_calls"] for m in model.seen[-1] if m.get("tool_calls")])
-    kept = "".join(p.read_text() for p in (tmp_path / "talk").rglob("*.jsonl"))
-    asked = "\n".join(line for line in kept.splitlines() if '"tool_use"' in line)
-    for told in (calls, asked, repr(shown)):
-        assert (text in told) is (text == "herons near water")
-        assert "browser_act" in told
-        assert not _held(told)
-    order = [json.loads(line)["type"] for line in kept.splitlines()]
-    assert order[:4] == ["user", "assistant", "user", "assistant"]
-
-
 def test_a_picture_of_a_page_does_not_say_the_password(tmp_path: Path) -> None:
     setup = Setup(tmp_path, _page(), chat=True)
     setup.ops = BrowserOps(
@@ -439,9 +413,7 @@ def _png() -> bytes:
 def test_words_typed_into_a_page_are_not_kept_from_the_models_own_call() -> None:
     broken = _call("browser_act", {})
     broken["tool_calls"][0]["function"]["arguments"] = f'{{"text": "{PASSWORD}"'
-    answer = {"role": "tool", "tool_call_id": "c1", "content": "Done."}
-    work = kept_work([SIGN_IN, answer])
-    for kept in (work, assistant_content(SIGN_IN), assistant_content(broken)):
+    for kept in (assistant_content(SIGN_IN), assistant_content(broken)):
         assert "browser_act" in repr(kept)
         assert not _held(repr(kept))
     assert _held(repr(assistant_content(_call("web_search", {"query": PASSWORD}))))

@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from agent_words import MAINTENANCE, MODEL_OFF
 from front_server import Server
 from gateway_client import Computer, run_turn
 from web_accounts import Accounts, Identity, Use
 from web_site import COMPLETIONS, MODELS, TERMS_VERSION, USAGE, DiscordAuth, Site
 
 from jarvis import config
-from jarvis.agent.constants import MAINTENANCE, MODEL_OFF
 from jarvis.config import Config, ModelConfig
 from jarvis.model import ModelOffError, StrataModel
 from jarvis_host import enginelink

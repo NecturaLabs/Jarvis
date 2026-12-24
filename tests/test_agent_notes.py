@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from rust_agent import Agent, Limits
 from scripted_model import Clock, ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.memory import NOTED
 from jarvis.operations import (
     Notice,

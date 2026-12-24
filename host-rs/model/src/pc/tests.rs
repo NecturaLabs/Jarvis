@@ -560,6 +560,24 @@ fn each_mode_asks_with_its_own_settings_also_when_the_other_is_at_work() -> anyh
 }
 
 #[test]
+fn a_model_that_is_missing_is_the_one_of_the_mode() -> anyhow::Result<()> {
+    let mut pc = Pc::new("")?;
+    let normal = pc.serves("normal", Some(1), &json!({}), "")?;
+    let coding = pc.serves("coding", None, &json!({}), "")?;
+    pc.settings = vec![format!(
+        "[model]\nbase_url = \"{}\"\n\
+         [strata]\nrun_config = {normal:?}\ncoding_run_config = {coding:?}",
+        nowhere()?
+    )];
+    let fault = asks(&pc.server(Mode::Coding)?, hi()).unwrap_err();
+    assert_eq!(fault.kind, Kind::Missing);
+    assert!(fault.text.contains("coding/model.gguf"), "{fault:?}");
+    let fault = asks(&pc.server(Mode::Normal)?, hi()).unwrap_err();
+    assert_ne!(fault.kind, Kind::Missing, "{fault:?}");
+    Ok(())
+}
+
+#[test]
 fn what_never_ends_is_given_up_before_it_fills_the_memory() -> anyhow::Result<()> {
     let filler = "x".repeat(1 << 16);
     let piece = json!({"choices": [{"delta": {"content": filler}}]});

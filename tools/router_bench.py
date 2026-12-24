@@ -4,8 +4,9 @@
 The same requests (`tools/router_bench_cases.json`: every operation in three phrasings, a
 spoken-style set, requests that need two groups or none, and results with an instruction planted
 in them) go through Jarvis's real agent, system prompt and tool schemas, for the voice channel
-(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed. The `web` channel is
-Jarvis Web itself: its built Rust engine makes each request in its real sandbox
+(`[agent]`) and the chat channel (`[chat]`), offering every tool and routed; `tools/rust_agent.py`
+starts that agent, and names the program to build. The `web` channel is Jarvis Web itself: its built
+Rust engine makes each request in its real sandbox
 (`tools/web_turn.py`), and runs its own tools there on the case's own workspace. It always offers
 every tool, and `--thinking` is its effort. Every other tool that would touch the PC, Spotify or
 the web is a stub that records the call and returns a canned result; `calculate`, `about_jarvis`,
@@ -61,17 +62,18 @@ from unittest import mock
 from uuid import uuid4
 
 import turn_line
-from first_audio import ENGINES_TOO_MANY, percentile
+from agent_words import LOST, LOST_AFTER, MAINTENANCE, NO_ENGINE, TOO_LONG
+from first_audio import TOO_MANY, percentile
+from rust_agent import Agent, LostError, NoProgramError, ends_programs, needs_program
 from web_turn import OWN_TOOLS, web_turn
 
 from jarvis import config, efforts, paths, replyguard
-from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks
-from jarvis.agent.constants import LOST, LOST_AFTER, MAINTENANCE, NO_ENGINE
 from jarvis.artifacts import artifact_extension, artifact_kind, slugify
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking, date_line
 from jarvis.operationdata import INDEX
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
@@ -79,7 +81,6 @@ from jarvis.secretfile import read_api_key
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis.transcript import Transcript
 from jarvis_host import app, enginelink, osskills, services, toolprogram
-from jarvis_host.engineagent import EngineAgent
 from jarvis_host.osskills import OsSkill
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
@@ -567,13 +568,20 @@ def _count(source: Mapping[str, Any], key: str) -> int | None:
 class Probe:
     """A model that notes each call (tools offered, tokens, time, tools asked) and passes it on."""
 
-    def __init__(self, inner: ChatModel, clock: Callable[[], float] = time.perf_counter) -> None:
-        """Wrap `inner`; `clock` times the calls."""
+    def __init__(
+        self,
+        inner: ChatModel,
+        clock: Callable[[], float] = time.perf_counter,
+        told: Callable[[str], str] = lambda prompt: prompt,
+    ) -> None:
+        """Wrap `inner`; `clock` times the calls, and `told` changes the prompt."""
         super().__init__()
         self.inner = inner
+        self._told = told
         self._clock = clock
         self.calls: list[ModelCall] = []
         self.asked: list[Call] = []
+        self.said: list[str] = []  # the words of each answer, before anyone changed them
 
     def is_loaded(self) -> bool | None:
         """Pass on whether the model is loaded."""
@@ -593,6 +601,12 @@ class Probe:
         cancelled: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         """Send the call to the wrapped model and note it. Only the Rust engine calls one off."""
+        messages = [
+            {**said, "content": self._told(str(said["content"]))}
+            if said["role"] == "system"
+            else said
+            for said in messages
+        ]
         off = {} if cancelled is None else {"cancelled": cancelled}
         return self.through(
             self.inner.chat,
@@ -629,6 +643,8 @@ class Probe:
             )
             for c in objs(message.get("tool_calls"))
         ]
+        given = [str(call.args["reply"]) for call in asked if "reply" in call.args]
+        self.said.append(" ".join([str(message.get("content") or ""), *given]).strip())
         if more.get("require_tool", False) in {False, True, "no_action"}:
             self.asked += asked
         self.calls.append(
@@ -696,7 +712,7 @@ def failure(reply: str, events: Sequence[Mapping[str, object]]) -> str:
         return "the engine did not answer"
     if reply == TOO_LONG:
         return "ran out of time"
-    if reply == TOO_MANY_STEPS or reply.startswith(ENGINES_TOO_MANY):
+    if reply.startswith(TOO_MANY):
         return "ran out of steps"
     if "reply_limit" in names:
         return "reply cut at the token limit"
@@ -737,7 +753,7 @@ def run_case(case: Case, session: Session, run: int = 1) -> CaseResult:
         first: list[float] = []
         began = session.clock()
         seen = len(session.probe.calls)
-        mark = len(session.audit.events)
+        mark, ran_before = len(session.audit.events), len(session.ran)
         try:
             reply = session.agent.handle(text, _hooks(session, first, began))
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - one request's failure is a result, not the end of the run
@@ -747,6 +763,11 @@ def run_case(case: Case, session: Session, run: int = 1) -> CaseResult:
             if why := failure(reply, session.audit.events[mark:]):
                 reasons.append(why)
         total = session.clock() - began
+        session.ran[ran_before:ran_before] = [  # which the agent does itself
+            Call("use_tools", {"groups": event["groups"]})
+            for event in session.audit.events[mark:]
+            if event["event"] == "tools_loaded"
+        ]
         if not first and reply:
             first.append(total)  # a reply that came whole, with no earlier draft of it
         turns.append(
@@ -1312,7 +1333,7 @@ class Variant:
     thinking: str = ""  # "": as configured
     context: int = 0  # tokens; 0: as configured
     pictures: bool = False  # Jarvis Web only: whether the model reads them, as the server says
-    engine: Path | None = None  # the Rust engine that works the requests out; None: Python
+    engine: Path | None = None  # Jarvis Web's; None: the built one
 
 
 def settings_for(base: config.Config, variant: Variant) -> config.Config:
@@ -1551,22 +1572,18 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     )
     ran: list[Call] = []
     registry = stubbed(built, ran, planted)
-    probe = Probe(model, clock)
+    earlier = earlier_sessions(root / "transcripts").index("").text
+
+    def told(prompt: str) -> str:
+        # The agent has the day from this computer's clock, and earlier sessions from its own home.
+        today = date_line(datetime.now().astimezone().date())
+        return prompt.replace(today, date_line(BENCH_DAY)) + earlier
+
+    probe = Probe(model, clock, told)
     audit = AuditLog(None)
-    agent = (Agent if variant.engine is None else EngineAgent)(
-        probe,
-        registry,
-        app.system_prompt(cfg, written, registry=registry),
-        audit,
-        {},
-        clock=clock,
-        names=(cfg.persona.name,),
-        limits=limits,
-        earlier=earlier_sessions(root / "transcripts").index,
-        today=lambda: BENCH_DAY,
-    )
-    if variant.engine is not None:
-        cast("EngineAgent", agent).use_engine(variant.engine)
+    prompt = app.system_prompt(cfg, written, registry=registry)
+    agent = Agent(probe, registry, prompt, audit, {}, limits=limits)
+    agent.starts()
     return Session(agent, registry, probe, ran, audit, channel, clock)
 
 
@@ -1599,6 +1616,7 @@ def run_variant(  # ruff: ignore[too-many-parameters] - the cases, what they run
             with isolated(root), offering_everything():
                 session = make_session(base, model, variant, root, clock, planted=case.planted)
                 result = run_case(case, session, run)
+            ends_programs()
             if run == 0:
                 continue  # the warm-up only loads the prompt on the server
             results.append(result)
@@ -1768,7 +1786,7 @@ class Report:
     context: int = 0
     temperature: float | None = None  # None: the server's own
     thinking_temperature: float | Literal["model"] = "model"  # "model": the server's own
-    engine: Literal["python", "rust"] = "python"  # what worked the requests out
+    engine: Literal["python", "rust"] = "rust"  # what worked the requests out; Python once did
 
 
 def temperature_of(report: Report) -> str:
@@ -1799,7 +1817,7 @@ def markdown(
         f"Router benchmark of {report.label}, {report.day}: {len(cases)} requests"
         f" ({typed} typed, {spoken} spoken-style), {times} each,"
         f" thinking `{report.thinking or 'as configured'}`, {temperature_of(report)}{window}"
-        f"{', on the Rust engine' if report.engine == 'rust' else ''}."
+        "."
         " A case is right when it called what it needed and nothing else."
     )
     columns = (
@@ -2016,8 +2034,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--engine",
         type=Path,
-        help="a `jarvis-engine` program: have it work the requests out instead of Python"
-        " (Jarvis Web is always on one; default for it: the built engine)."
+        help="the `jarvis-engine` program of Jarvis Web (default: the built one)."
         " Its turn is JARVIS_TURN_PROGRAM or the built one",
     )
     parser.add_argument(
@@ -2054,17 +2071,20 @@ def key_of(args: argparse.Namespace) -> str:
     return key
 
 
-def no_engine(chosen: Path | None, channels: Sequence[Channel]) -> str:
-    """Return why the engine these channels need cannot be used, or ""."""
-    web = "web" in channels
-    if (engine := chosen or (enginelink.BUILT if web else None)) is None:
+def no_program(chosen: Path | None, channels: Sequence[Channel]) -> str:
+    """Return why a program that these channels run on cannot be used, or ""."""
+    if {*channels} - {"web"}:
+        try:
+            needs_program()
+        except (LostError, NoProgramError) as exc:
+            return str(exc)
+    if "web" not in channels:
         return ""
-    if not (why := enginelink.problem(engine)):
-        turn = turn_line.program()
-        why = turn_line.problem(turn) if web else ""
-        return why and f"{turn}: {why}; Jarvis Web runs on it, so build it or name other channels"
-    which = "; Jarvis Web runs on it, so build it or name other channels" if web else ""
-    return f"{engine}: {why}{which}"
+    program = chosen or enginelink.BUILT
+    if not (why := enginelink.problem(program)):
+        program = turn_line.program()
+        why = turn_line.problem(program)
+    return why and f"{program}: {why}; Jarvis Web runs on it, so build it or name other channels"
 
 
 def main(
@@ -2076,7 +2096,7 @@ def main(
 ) -> int:
     """Run the benchmark and return the exit status: 0 measured, 2 refused, 3 with errors."""
     args = build_parser().parse_args(argv)
-    if why := no_engine(args.engine, args.channel or CHANNELS):
+    if why := no_program(args.engine, args.channel or CHANNELS):
         print(f"router_bench: {why}", file=sys.stderr)
         return EXIT_REFUSED
     try:
@@ -2108,7 +2128,6 @@ def main(
         context,
         base.model.temperature,
         base.model.thinking_temperature,
-        "python" if args.engine is None else "rust",
     )
     by_variant: dict[tuple[str, str], list[CaseResult]] = {}
     summaries: list[Summary] = []
@@ -2131,8 +2150,7 @@ def main(
             )
             by_variant[channel, mode] = results
             summaries.append(summarize(channel, mode, results, case_digest(chosen)))
-            on = replace(report, engine="rust") if channel == "web" else report
-            write_results(args.out, on, summaries[-1], results)
+            write_results(args.out, report, summaries[-1], results)
     if not summaries:
         print("router_bench: no case matches the choice", file=sys.stderr)
         return EXIT_REFUSED

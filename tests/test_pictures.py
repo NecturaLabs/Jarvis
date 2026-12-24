@@ -192,20 +192,3 @@ def test_a_picture_counts_at_most_the_reader_budget() -> None:
 )
 def test_a_picture_whose_size_cannot_be_read_counts_the_whole_budget(url: str) -> None:
     assert tokens_of(url) == PICTURE_TOKENS
-
-
-def test_a_message_costs_its_words_and_each_picture_by_its_size() -> None:
-    from jarvis.agent.content import message_cost  # ruff: ignore[import-outside-top-level] - the agent's own counting
-
-    frame = prepare(_png(1280, 720), "frame").data_url()
-    words = {"role": "user", "content": "look"}
-    shown = {
-        "role": "user",
-        "content": [
-            {"type": "image_url", "image_url": {"url": frame}},
-            {"type": "image_url", "image_url": {"url": frame}},
-            {"type": "text", "text": "look"},
-        ],
-    }
-
-    assert message_cost(shown) == message_cost(words) + 2 * 40 * 23

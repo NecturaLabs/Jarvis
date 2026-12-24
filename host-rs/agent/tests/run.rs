@@ -1491,6 +1491,28 @@ fn offers(asked: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// Else the server would read the whole prompt again for the one answer that is left.
+#[test]
+fn the_last_answer_keeps_the_tools_that_the_server_has_read() {
+    let ask = Ask {
+        settings: "[agent]\ntools = \"all\"\nmax_steps = 2\n",
+        ..Ask::default()
+    };
+    let look = calls(&[("weather", json!({}))]);
+    let after = ask.run(vec![look, replies("Mild.")], |_| Ok(Done::of("Mild.")));
+    assert_eq!(after.finish()["reply"], "Mild.");
+    let [first, last] = &after.asked[..] else {
+        panic!("{:?}", after.asked);
+    };
+    assert!(
+        first["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty())
+    );
+    assert_eq!(last["tools"], first["tools"]);
+    assert_eq!(last["tool_choice"]["function"]["name"], "no_action");
+}
+
 #[test]
 fn a_look_up_that_takes_all_the_time_ends_the_request() {
     let ask = Ask {
@@ -1768,4 +1790,267 @@ fn a_request_that_goes_round_in_circles_answers_with_the_tools_it_had() {
     let events = after.events();
     let ran = events.iter().filter(|event| **event == "tool_result");
     assert_eq!(ran.count(), 1, "{events:?}");
+}
+
+/// Pausing works, going on to the next song runs and goes wrong, going back fails, and of playing
+/// nobody knows. Everything else only looks something up.
+fn as_named(asked: &tool::Asked<'_>) -> Result<Done, Failed> {
+    match &*asked.tool.name {
+        "spotify_next" => Ok(Done {
+            is_ok: false,
+            has_acted: true,
+            ..Done::of("Exit status 1.")
+        }),
+        "spotify_previous" => Err(Failed::new(How::Failed, "No sound.")),
+        "spotify_play" => Err(Failed::new(How::Uncertain, "no answer came")),
+        _ => Ok(Done::of("Fine.")),
+    }
+}
+
+/// Calls these tools one after the other. Then the model gives these answers.
+fn after_calls(names: &[&str], says: &[&'static str]) -> After {
+    let calls = names.iter().map(|name| {
+        let args = match *name {
+            "spotify_play" => json!({"query": "jazz", "kind": "track"}),
+            "think_harder" => json!({"effort": "medium"}),
+            _ => json!({}),
+        };
+        calls(&[(name, args)])
+    });
+    let says = says.iter().map(|words| replies(words));
+    Ask::default().run(calls.chain(says).collect(), as_named)
+}
+
+#[test]
+fn a_deed_that_was_not_seen_to_work_goes_back_with_what_was_seen() {
+    let (did, honest) = ("I paused it and I muted it.", "Not all of it.");
+    let nothing = "No action has run in this request";
+    let looked = "only look things up";
+    let unknown = "may or may not have gone through";
+    let rows: [(&[&str], &[&str]); 8] = [
+        (&[], &[nothing, "with the word earlier"]),
+        (&["weather"], &[looked]),
+        (&["think_harder"], &[looked]),
+        (
+            &["spotify_previous"],
+            &["did not succeed", "spotify_previous"],
+        ),
+        (
+            &["spotify_play"],
+            &[unknown, "don't say that nothing changed"],
+        ),
+        (
+            &["spotify_pause", "spotify_play"],
+            &[unknown, "Only these did: spotify_pause"],
+        ),
+        (
+            &["spotify_pause", "spotify_previous"],
+            &["did not succeed", "Only these did: spotify_pause"],
+        ),
+        (&["spotify_pause"], &["do not support that report"]),
+    ];
+    for (ran, told) in rows {
+        let did = if *ran == ["spotify_pause"] {
+            "I paused it, and I turned the volume down."
+        } else {
+            did
+        };
+        let after = after_calls(ran, &[did, honest]);
+        assert_eq!(after.finish()["reply"], honest, "{ran:?}");
+        let read = after.read();
+        for part in told {
+            assert!(read.contains(part), "{ran:?}: {read}");
+        }
+        assert_eq!(
+            after.line("claimed_without_action")["event"],
+            "claimed_without_action"
+        );
+        // Thinking harder is no deed: a call is still asked for.
+        let is_bare = ran.is_empty() || *ran == ["think_harder"];
+        let asked = after.asked.last().unwrap();
+        assert_eq!(asked["tool_choice"] == "required", is_bare, "{ran:?}");
+    }
+}
+
+#[test]
+fn a_deed_that_is_said_again_is_never_said_without_the_doubt() {
+    let unsure = "I couldn't confirm";
+    let some = "Some actions failed or were refused";
+    let rows: [(&[&str], &str, bool, &str); 5] = [
+        (&[], "I paused it.", false, unsure),
+        (&["spotify_previous"], "I skipped it.", false, unsure),
+        (&["spotify_play"], "I sent it.", false, unsure),
+        (
+            &["spotify_pause", "spotify_previous"],
+            "I paused it and I muted it.",
+            true,
+            some,
+        ),
+        (
+            &["spotify_pause"],
+            "I paused it, and I turned the volume down.",
+            true,
+            unsure,
+        ),
+    ];
+    for (ran, did, stays, doubt) in rows {
+        let after = after_calls(ran, &[did, did]);
+        let reply = after.finish()["reply"].as_str().unwrap();
+        assert_eq!(reply.contains(did), stays, "{ran:?}: {reply}");
+        assert!(reply.contains(doubt), "{ran:?}: {reply}");
+        assert!(after.events().contains(&"claim_replaced"), "{ran:?}");
+    }
+}
+
+/// No words after a deed that went well are answered with "Done.", which holds for nothing else.
+#[test]
+fn an_answer_without_words_is_asked_for_and_is_not_done_where_something_went_wrong() {
+    let went_wrong = "Some actions failed or were refused, so part of this may be unfinished.";
+    let unknown = "I couldn't confirm whether the action went through.";
+    let rows: [(&[&str], &str); 5] = [
+        (&["spotify_pause", "spotify_play"], unknown),
+        (&["spotify_play"], unknown),
+        (&["spotify_pause", "spotify_next"], went_wrong),
+        (&["spotify_previous", "spotify_pause"], went_wrong),
+        (&["spotify_next"], went_wrong),
+    ];
+    for (ran, reply) in rows {
+        let after = after_calls(ran, &["", ""]);
+        assert_eq!(after.finish()["reply"], reply, "{ran:?}");
+        assert!(
+            after.read().contains("no words"),
+            "{ran:?}: {}",
+            after.read()
+        );
+    }
+    // After a repeat it is asked for once as well, whether the first call did something or not.
+    let after = after_calls(
+        &["spotify_pause", "spotify_pause"],
+        &["", "You look ready."],
+    );
+    assert_eq!(after.finish()["reply"], "You look ready.");
+    let after = after_calls(&["weather", "weather"], &["", ""]);
+    assert!(after.finish()["reply"].is_null(), "{}", after.finish());
+    assert_eq!(after.finish()["code"], "no_words");
+}
+
+/// A window shows it as one text that grows, also over the last step.
+#[test]
+fn an_answer_that_was_cut_goes_on_where_it_ended_and_the_log_says_so() {
+    let cut = |words: &'static str| -> Answers {
+        Box::new(move |_, _| Ok(answer(json!({"content": words}), "length")))
+    };
+    let (first, rest) = (
+        "The first part is long. It ends mid",
+        "way through. The end.",
+    );
+    for settings in [MUSIC, "[agent]\nmax_steps = 2\n"] {
+        let ask = Ask {
+            settings,
+            ..Ask::default()
+        };
+        let look = calls(&[("weather", json!({}))]);
+        let after = ask.run(vec![look, cut(first), writes(rest)], |_| {
+            Ok(Done::of("Mild."))
+        });
+        let whole = format!("{first}{rest}");
+        assert_eq!(after.finish()["reply"], whole);
+        let messages = after.asked[2]["messages"].as_array().unwrap();
+        let [.., part, note] = &messages[..] else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(
+            (&part["role"], &part["content"]),
+            (&json!("assistant"), &json!(first))
+        );
+        assert_eq!(note["role"], "user");
+        // The rest is no call of its own, and the server goes on from the prompt it holds.
+        assert_eq!(after.asked[2]["tool_choice"], "auto");
+        assert_eq!(after.asked[2]["tools"], after.asked[1]["tools"]);
+        let events = after.events();
+        for event in ["reply_went_on", "reply_limit"] {
+            assert_eq!(
+                events.iter().filter(|it| **it == event).count(),
+                1,
+                "{events:?}"
+            );
+        }
+        let drafts = after
+            .said
+            .iter()
+            .filter_map(|line| line.strip_prefix("draft "));
+        let drafts: Vec<_> = drafts.collect();
+        assert_eq!(drafts.last(), Some(&&*whole));
+        assert!(
+            drafts.iter().all(|draft| whole.starts_with(draft)),
+            "{drafts:?}"
+        );
+    }
+}
+
+/// The settings say how many steps a request may take. On the last one no call runs any more.
+#[test]
+fn a_request_that_never_answers_ends_at_its_last_step() {
+    let settings = "[agent]\ntools = \"all\"\nmax_steps = 3\n[spotify]\n\
+                    client_id = \"0123456789abcdef0123456789abcdef\"\n";
+    for tool in ["weather", "spotify_play"] {
+        let ask = Ask {
+            settings,
+            ..Ask::default()
+        };
+        let call = |at: u32| {
+            let name = format!("Hilltown {at}");
+            let args = match tool {
+                "weather" => json!({"place": name}),
+                _ => json!({"query": name, "kind": "track"}),
+            };
+            calls(&[(tool, args)])
+        };
+        let answers = (0..3).map(call).collect();
+        let after = ask.run(answers, |_| Ok(Done::of("One.")));
+        let reply = after.finish()["reply"].as_str().unwrap();
+        assert!(reply.starts_with("That needed more steps"), "{reply}");
+        let ran = after.events();
+        let ran = ran.iter().filter(|event| **event == "tool_result");
+        assert_eq!(ran.count(), 2, "{tool}");
+    }
+}
+
+/// A model that only fails may do nothing but answer after twelve calls.
+#[test]
+fn a_request_whose_calls_all_fail_ends_with_a_report() {
+    let search = |at: u32| calls(&[("web_search", json!({"query": format!("kettle {at}")}))]);
+    let report = "I could not find it, so nothing was changed.";
+    let answers = (0..12).map(search).chain([replies(report)]);
+    let ask = Ask {
+        settings: "[agent]\ntools = \"all\"\nmax_steps = 60\nmax_lookups = 0\n",
+        ..Ask::default()
+    };
+    let after = ask.run(answers.collect(), |_| {
+        Err(Failed::new(How::Failed, "No line."))
+    });
+    assert_eq!(after.finish()["reply"], report);
+    let read = after.read();
+    assert!(read.contains("no more look-ups or actions"), "{read}");
+    let last = after.asked.last().unwrap();
+    assert_eq!(last["tool_choice"]["function"]["name"], "no_action");
+    let line = after.line("no_progress");
+    let counts = ["calls", "steps", "made"].map(|name| line[name].as_u64());
+    assert_eq!(counts, [Some(12), Some(12), Some(0)]);
+}
+
+/// What ran and went wrong may be told as it was.
+#[test]
+fn a_true_report_of_what_went_wrong_is_not_sent_back() {
+    let reports: [(&str, &'static str); 3] = [
+        ("spotify_next", "It ran, but it exited with status 1."),
+        ("spotify_previous", "I couldn't go back: there is no sound."),
+        ("spotify_play", "It may or may not have started."),
+    ];
+    for (ran, report) in reports {
+        let after = after_calls(&[ran], &[report]);
+        assert_eq!(after.finish()["reply"], report);
+        let events = after.events();
+        assert!(!events.contains(&"claimed_without_action"), "{events:?}");
+    }
 }

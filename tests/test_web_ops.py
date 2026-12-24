@@ -14,18 +14,18 @@ import httpx
 import pytest
 from looked_up import needs_program, ops_on, read_ahead, web_programs, wire
 from PIL import Image
+from rust_agent import Agent
 
 from jarvis import contract, pictures, wording
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import (
     ClockConfig,
     Config,
     OwnerConfig,
     ResearchConfig,
-    ToolsConfig,
     WeatherConfig,
 )
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -2226,23 +2226,6 @@ def test_a_page_telling_jarvis_to_act_reaches_the_model_as_data() -> None:
     assert reply == "Use citric acid, says kettles.example."
 
 
-def test_an_owner_deny_runs_nothing_and_is_audited() -> None:
-    net = Net()
-    model = Model(
-        [
-            _call("web_search", {"query": "kettle"}, "c1"),
-            {"role": "assistant", "content": "I can't search."},
-        ]
-    )
-    agent, audit = _agent(model, _ops(net).operations(), {"web_search": "deny"})
-
-    agent.handle("search for kettles", Hooks())
-
-    assert net.seen == []
-    calls = [e for e in audit.events if e["event"] == "tool_call"]
-    assert [(e["op"], e["verdict"]) for e in calls] == [("web_search", "deny")]
-
-
 def test_weather_does_not_stop_the_next_action() -> None:
     runs: list[str] = []
     model = Model(
@@ -2443,7 +2426,7 @@ def _wired(
 ) -> Registry:
     """Return a channel's registry as `build` makes it, its web tools answered by `net`."""
     wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
-    config = Config(tools=ToolsConfig(gate="python"))  # Rust's needs its program
+    config = Config()
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off
     )

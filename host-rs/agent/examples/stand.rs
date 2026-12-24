@@ -1,4 +1,4 @@
-//! Works out requests for `tests/on_rust.py`, where a test has its own tools, model and hooks.
+//! Works out requests for `tools/rust_agent.py`, where a test has its own tools, model and hooks.
 //!
 //! Both ends of the socket, which is standard input, say one JSON object per line. The first one says
 //! what the agent has: `{"modes": {name: {"tools", "prompt", "limits", "sees"}}, "front", "settings", "state",

@@ -2,9 +2,10 @@
 #![allow(dead_code, reason = "no test needs all of it")]
 
 use std::{
-    fs, io,
+    env, fs, io,
     net::{IpAddr, SocketAddr},
-    path::Path,
+    path::{Path, PathBuf},
+    process::Command,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -54,6 +55,29 @@ pub fn of_chat(mode: Mode, home: &Home) -> (Map<String, Value>, Vec<Operation>) 
     let ask = Ask::of_channel(Channel::Chat, mode == Mode::Coding, &values, &there);
     let tools = offered(&ask).unwrap();
     (values, tools)
+}
+
+/// The home folder of this test, run once more in a process of its own: a search finds the sessions by
+/// what the environment says. None in the first one.
+pub fn in_a_home_of_its_own(test: &str) -> Option<PathBuf> {
+    const MARK: &str = "JARVIS_TEST_HOME";
+    if let Some(home) = env::var_os(MARK) {
+        return Some(home.into());
+    }
+    let home = tempfile::tempdir().unwrap();
+    let mut again = Command::new(env::current_exe().unwrap());
+    again.args(["--exact", test]).env(MARK, home.path());
+    again.env("HOME", home.path());
+    for name in ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
+        again.env_remove(name);
+    }
+    let ended = again.output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout);
+    assert!(
+        ended.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+    None
 }
 
 impl Home {

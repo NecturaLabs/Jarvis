@@ -16,16 +16,17 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import numpy as np
 import pytest
+from agent_words import MODEL_MISSING, STOPPED
+from rust_agent import Agent as RealAgent
 from schedule_jobs import JobStore, schedule_program
 from scripted_model import ScriptedModel, call, say
 from test_sing_psola import Voice as SpeechVoice
 from test_sing_score import rows
 
 from jarvis import statusbell
-from jarvis.agent import MODEL_MISSING, STOPPED, Steer
-from jarvis.agent import Agent as RealAgent
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig, Config, ModelConfig
+from jarvis.hooks import Steer
 from jarvis.memory import Conversation, Turn
 from jarvis.model import Delta, StrataModel
 from jarvis.operations import Lyric, Operation, Registry, Result, Sound
@@ -62,7 +63,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
+    from jarvis.hooks import Hooks
     from jarvis.model import ChatModel
 
 __all__ = ["schedule_program"]  # it works beside every test here

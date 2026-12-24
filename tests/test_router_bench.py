@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, override
 import httpx
 import pytest
 import router_bench
+import rust_agent
 from guides_read import guides_program, osskills
 from prompt_size import web_request
 from router_bench import (
@@ -36,10 +37,10 @@ from router_bench import (
 from rust_reports import artifact_ops
 from test_agent import Clock, ScriptedModel
 from web_turn import HERE
-from webchat_engine import PROGRAM, built_tools, require_engine, require_sandbox
+from webchat_engine import PROGRAM, built_tools, require_sandbox
 
 from jarvis import config
-from jarvis.agent import Hooks
+from jarvis.hooks import Hooks
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
@@ -763,28 +764,6 @@ def test_a_variant_sends_a_warm_up_first_and_leaves_it_out() -> None:
     assert not model.replies
 
 
-def test_the_rust_engine_answers_the_cases_when_it_is_named() -> None:
-    require_engine()
-    cases = [c for c in load_cases(CASES_FILE) if c.id in {"plain_knowledge", "say_joke"}]
-    answers = [_say("366."), _say("Eight."), _say("Why did the chicken...")]
-    asked: list[object] = []
-
-    @dataclass
-    class Model(ScriptedModel):
-        @override
-        def chat(self, *args: Any, **more: Any) -> dict[str, Any]:
-            asked.append(more.pop("cancelled", None))
-            return super().chat(*args, **more)
-
-    results = router_bench.run_variant(
-        cases, config.Config(), Model(answers), Variant("chat", "all", engine=PROGRAM)
-    )
-
-    assert [r.outcome for r in results] == ["right", "right"]
-    assert len(asked) == 3
-    assert None not in asked  # only the engine calls a model call off
-
-
 @dataclass
 class Cancellable(ScriptedModel):
     """A scripted model that only the engine asks: it alone can call a model call off.
@@ -940,6 +919,21 @@ def test_jarvis_web_is_refused_without_an_engine_and_the_others_are_not(
     assert router_bench.main([*argv, "--channel", "web"], connector=answering()) == 2
     assert "Jarvis Web runs on it" in capsys.readouterr().err
     assert router_bench.main([*argv, "--channel", "chat"], connector=answering()) == 0
+
+
+def test_the_voice_and_the_chat_are_refused_without_the_agents_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(rust_agent, "PROGRAM", tmp_path / "stand")
+    argv = ["--base-url", "http://127.0.0.1:1/v1", "--key", "k", "--out", str(tmp_path / "out")]
+
+    code = router_bench.main(
+        [*argv, "--channel", "chat"],
+        connector=lambda *_: pytest.fail("the server is asked"),
+    )
+
+    assert code == 2
+    assert "stand is not built" in capsys.readouterr().err
 
 
 def test_a_case_leaves_nothing_of_the_environment_behind(tmp_path: Path) -> None:

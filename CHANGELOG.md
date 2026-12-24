@@ -1568,6 +1568,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis takes "Found the typo and fixed it." for a report of its own work, as it does "I found the typo and fixed it.",
+  and checks that it was done.
 - Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had
   refused every request of theirs, because it could not note that they were there.
 - The next request of a long chat in Jarvis Web begins with what the model's own count said of its size, not with an
@@ -1579,6 +1581,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   load it, instead of that there is no such tool.
 - A request goes on after a video that took longer than the request may. Jarvis watched it to the end and then said that
   the request had taken too long.
+- With the Rust agent, too, the audit log holds the stock opener and the stock offer that an answer lost.
+- The note that an answer reached the most one reply may hold no longer stands inside a block of code that the answer
+  was cut in: the block ends first.
 - Jarvis still gets a moment to say that a call failed when that was the last thing the request had time for.
 - Jarvis finds the system's libraries for what it runs in a sandbox where Debian and Ubuntu keep them, too: the checks and
   page previews of `jarvis`, the requests of Jarvis Web, downloads and videos.

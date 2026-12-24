@@ -13,13 +13,14 @@ import httpx
 import pytest
 from looked_up import needs_program, ops_on, web_programs
 from PIL import Image
+from rust_agent import Agent
 from test_agent import Clock, ScriptedModel
 from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timers
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -466,21 +467,6 @@ def test_no_act_without_an_open_page(tmp_path: Path) -> None:
     agent.handle("press it", Hooks())
 
     assert setup.fake.calls == []
-
-
-def test_acting_switched_off_runs_nothing_and_is_audited(tmp_path: Path) -> None:
-    setup = Setup(tmp_path)
-    _opened(setup)
-    agent, audit, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("No.")],
-        overrides={"browser_act": "deny"},
-    )
-
-    agent.handle("press search", Hooks())
-
-    assert setup.clicks() == []
-    call = next(e for e in audit.events if e["event"] == "tool_call")
-    assert call["verdict"] == "deny"
 
 
 @pytest.mark.parametrize(
