@@ -74,8 +74,9 @@
   {
     "why": "The plugin takes a message of several parts apart, which the tests look at one by one. The model reads the same bytes from both.",
     "covered_by": [
-      "tests/test_engineagent.py::test_the_model_reads_the_same_from_either_agent",
-      "tests/test_engineagent_wire.py::test_the_owners_words_join_a_request_and_those_of_pc_audio_do_not"
+      "host-rs/agent/tests/request.rs::words_that_were_added_are_remembered_with_their_request",
+      "host-rs/agent/tests/request.rs::a_memory_that_bears_on_a_request_follows_its_words",
+      "cli-rs/process/tests/process.rs::what_stands_beside_the_words_follows_them_also_with_a_picture"
     ],
     "tests": [
       "test_agent.py::test_words_the_owner_adds_while_it_works_are_remembered_with_the_request",

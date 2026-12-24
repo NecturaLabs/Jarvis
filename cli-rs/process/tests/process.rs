@@ -1453,6 +1453,32 @@ fn parts_keep_their_origin_and_pictures_reach_the_model() {
     }
 }
 
+#[test]
+fn what_stands_beside_the_words_follows_them_also_with_a_picture() {
+    let mut other = Other::new(false);
+    other.hello();
+    let picture = "data:image/png;base64,iVBORw0KGgo=";
+    let beside = "(Jarvis's note.)\n<data origin=\"memory\">Ann is the dentist.</data>";
+    let parts = json!([{"text":"Is this my dentist?","origin":"user"},
+        {"text":beside,"origin":"own"}]);
+    let whole = format!("Is this my dentist?\n\n{beside}");
+    let start = json!({"parts":parts,"abilities":{"channel":"voice","outside":"web"}});
+    other.start("r1", "", start);
+    let call = other.reply("Yes.");
+    assert_eq!(call["body"]["messages"][1]["content"], *whole);
+    other.next("finish");
+    let start = json!({"parts":parts,"vision":true,"pictures":[picture],
+        "abilities":{"channel":"voice","outside":"web","pictures":true}});
+    other.start("r2", "", start);
+    let call = other.reply("Yes.");
+    let asked = &call["body"]["messages"][1]["content"];
+    assert_eq!(asked[0]["image_url"]["url"], picture);
+    assert!(
+        asked[1]["text"].as_str().unwrap().starts_with(&whole),
+        "{asked}"
+    );
+}
+
 /// A command runs as the same user, so nothing but the system keeps it off this line.
 #[cfg(target_os = "linux")]
 #[test]
