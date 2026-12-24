@@ -162,6 +162,7 @@ mod tests {
         os::unix::fs::{PermissionsExt as _, symlink},
     };
 
+    use rustix::fs::{FileType, mknodat};
     use serde_json::Value;
 
     use super::*;
@@ -203,6 +204,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_a_file_of_one_name_is_opened_and_through_no_link() {
+        let home = tempfile::tempdir().unwrap();
+        let at = |name: &str| home.path().join(name);
+        fs::create_dir(at("real")).unwrap();
+        fs::write(at("real/a.md"), "words").unwrap();
+        let opened = open_regular(&at("real/a.md"), true).unwrap();
+        assert_eq!(io::read_to_string(opened).unwrap(), "words");
+
+        symlink(at("real/a.md"), at("a.md")).unwrap();
+        symlink(at("real"), at("link")).unwrap();
+        // To open a pipe for reading waits for a writer.
+        mknodat(CWD, at("pipe"), FileType::Fifo, Mode::RUSR, 0).unwrap();
+        for (name, why) in [
+            ("none.md", Refusal::Missing),
+            ("none/a.md", Refusal::Missing),
+            ("real", Refusal::Folder),
+            ("/", Refusal::Folder),
+            ("pipe", Refusal::NotRegular),
+            ("a.md", Refusal::Unopened),
+            ("link/a.md", Refusal::Swapped),
+        ] {
+            assert_eq!(open_regular(&at(name), false).unwrap_err(), why, "{name}");
+        }
+
+        fs::hard_link(at("real/a.md"), at("second.md")).unwrap();
+        let refused = open_regular(&at("second.md"), true).unwrap_err();
+        assert_eq!(refused, Refusal::Linked);
+        open_regular(&at("second.md"), false).unwrap();
     }
 
     #[test]
