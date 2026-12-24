@@ -6,13 +6,14 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import paths
 from jarvis.operations import Operation, Result
+from jarvis_host.services import said
 from jarvis_host.switching import switch_profile
 
 if TYPE_CHECKING:
     from jarvis.config import ToolsConfig
 
 NAME = "switch_profile"
-SERIOUS = "it moves Jarvis between the owner's own profile and the sandbox"
+SERIOUS = said("profile_serious")
 
 
 def _serious(args: dict[str, Any]) -> str:

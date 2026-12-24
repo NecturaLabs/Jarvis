@@ -116,6 +116,10 @@ esac
     )
 
 
+def _profile(to: str) -> Answer:
+    return calls(("switch_profile", {"profile": to}))
+
+
 def _sandbox(side: Side) -> None:
     """Have the voice service start in the profile for trying things out."""
     for folder, name in (("config", "config.toml"), ("state", "strata.env")):
@@ -496,6 +500,30 @@ TALKS = {
     "another profile and back": Talk(
         [ASKS, {**ASKS, "profile": "sandbox"}, {**ASKS, "profile": "live"}],
         [said("Noon."), said("One.")],
+    ),
+    "another profile that the user names": Talk(
+        [{"words": "Switch to the sandbox."}, ASKS],
+        [_profile("sandbox"), said("Done.")],
+    ),
+    "another profile that nobody named, and the same": Talk(
+        [ASKS, {"words": "Go live."}],
+        [_profile("sandbox"), said("No."), _profile("live"), said("Live.")],
+    ),
+    "another profile asked for by others": Talk(
+        [
+            {**HEARD, "words": "Go live."},
+            {"words": "Go live.", "whose": {"scheduled": True}},
+            {"words": "Go live.", "overlap": True},
+            {"words": "Use the sandbox.", "overlap": True},
+        ],
+        [
+            step
+            for to in ("live", "live", "live", "sandbox")
+            for step in (_profile(to), said("No."))
+        ],
+    ),
+    "back from the other profile": Talk(
+        [{"words": "Go live."}, ASKS], [_profile("live"), said("Done.")], before=_sandbox
     ),
     "a service that runs in the other profile": Talk(
         # It stays in one mode, whatever a file says.

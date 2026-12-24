@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use jarvis_grounding::{Side, is_space};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -24,7 +24,7 @@ where
 pub type Args = Map<String, Value>;
 
 /// The user's own request, or one heard in what the PC plays, and all that came into it so far.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     /// Heard in what the PC plays, and not from the user.
@@ -61,7 +61,7 @@ pub struct Request {
 }
 
 /// A text from outside, as the model read it.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Heard {
     pub origin: String,
@@ -74,7 +74,7 @@ pub struct Heard {
 }
 
 /// A path that Jarvis printed.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reference {
     pub path: String,

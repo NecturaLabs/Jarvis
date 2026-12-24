@@ -12,6 +12,7 @@ mod listed;
 mod media;
 mod memory;
 mod own;
+mod profile;
 mod schedule;
 mod screen;
 pub(crate) mod service;
@@ -36,6 +37,7 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
+        Box::new(profile::Profile),
         Box::new(calc::Calculator),
         Box::new(schedule::Schedule::new(place)),
         Box::new(memory::Memories::new(place, session)),
