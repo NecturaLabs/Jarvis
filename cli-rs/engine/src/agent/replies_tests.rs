@@ -126,3 +126,73 @@ fn going_on_takes_no_step_of_the_work() {
     });
     assert_eq!(said, "Part 0. Part 1. Part 2. Part 3. Part 4. Part 5. End.");
 }
+
+/// The note is never part of a quote, a list or a block of code that the cut left open.
+#[test]
+fn the_note_on_a_cut_answer_stands_apart_from_what_was_cut() {
+    for (text, closes) in [
+        ("> One\n> two", ""),
+        ("- an item\n- another", ""),
+        ("```\nlet a = 1;", "\n```"),
+        ("Two:\n```rust\na\n```\nand\n  ~~~~\n```\nb", "\n~~~~"),
+        ("````\n```\nb\n```", "\n````"),
+        ("```\na\n````\nIt is `b", ""),
+    ] {
+        let said = answer(vec![cut(text), cut("")], |_| {});
+        assert_eq!(said, format!("{text}{closes}{END}"));
+    }
+}
+
+/// A model can go on with the same words until the limit. No more copies are kept than said.
+#[test]
+fn an_answer_that_loops_is_said_and_kept_four_times_at_most() {
+    let row = "It might rain later. ";
+    let group = "Let me check the calendar. I see a meeting at noon. ";
+    let line = |words: &str| {
+        words
+            .split_inclusive(". ")
+            .last()
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    for (words, rest) in [(row, "It mi"), (group, "Let me")] {
+        let text = format!("The weather is mild. {}{rest}", words.repeat(9));
+        let mut call = calls(&[("no_action", json!({"reply":text}))]);
+        call["choices"][0]["finish_reason"] = json!("length");
+        // The arguments of a call end with the limit as well.
+        let part = json!({"reply":text}).to_string().replace("\"}", "");
+        call["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = json!(part);
+        for answer in [cut(&text), call] {
+            let (mut rt, _) = chat(vec![answer]);
+            rt.abilities.speaks = true;
+            let mut said = Vec::new();
+            let mut person = Hears(&mut said);
+            let reply = rt
+                .turn("Tell me", &AtomicBool::new(false), &mut person)
+                .unwrap();
+            assert!(
+                reply.starts_with("The weather is mild. ") && reply.ends_with(END),
+                "{reply}"
+            );
+            assert_eq!(reply.matches(&line(words)).count(), 4, "{reply}");
+            let said = said.join(" ");
+            assert_eq!(said.matches(&line(words)).count(), 4, "{said}");
+        }
+    }
+}
+
+/// Keeps what is said aloud.
+struct Hears<'a>(&'a mut Vec<String>);
+
+impl Interaction for Hears<'_> {
+    fn emit(&mut self, event: Value) {
+        if event["type"] == "say" {
+            self.0.extend(event["text"].as_str().map(str::to_owned));
+        }
+    }
+
+    fn approve(&mut self, _: Value) -> String {
+        "refuse".into()
+    }
+}

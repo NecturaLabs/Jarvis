@@ -198,6 +198,29 @@ pub(super) fn joined(before: &str, part: &str) -> String {
     format!("{before}{}", &part[again.unwrap_or(0)..])
 }
 
+/// Closes the block of code that a cut left open, so that what follows is not part of it.
+pub(super) fn close_code(text: &mut String) {
+    let mut open: Option<&str> = None;
+    for line in text.lines() {
+        let words = line.trim_start_matches(' ');
+        let of_one = |mark: char| words.len() - words.trim_start_matches(mark).len();
+        let marks = of_one('`').max(of_one('~'));
+        if line.len() - words.len() > 3 || marks < 3 {
+            continue;
+        }
+        let fence = &words[..marks];
+        match open {
+            None => open = Some(fence),
+            Some(first) if fence.starts_with(first) => open = None,
+            Some(_) => {}
+        }
+    }
+    if let Some(fence) = open.map(str::to_owned) {
+        text.push('\n');
+        text.push_str(&fence);
+    }
+}
+
 /// Where an answer that ends in the same words over and over should have stopped, if it does.
 pub(super) fn looped_at(text: &str) -> Option<usize> {
     const COPIES: usize = 4;

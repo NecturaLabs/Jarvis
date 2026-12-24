@@ -1696,3 +1696,199 @@ fn a_request_that_goes_round_in_circles_answers_with_the_tools_it_had() {
     let ran = events.iter().filter(|event| **event == "tool_result");
     assert_eq!(ran.count(), 1, "{events:?}");
 }
+
+/// Pausing works, going on to the next song runs and goes wrong, going back fails, and of playing
+/// nobody knows. Everything else only looks something up.
+fn as_named(asked: &tool::Asked<'_>) -> Result<Done, Failed> {
+    match &*asked.tool.name {
+        "spotify_next" => Ok(Done {
+            is_ok: false,
+            has_acted: true,
+            ..Done::of("Exit status 1.")
+        }),
+        "spotify_previous" => Err(Failed::new(How::Failed, "No sound.")),
+        "spotify_play" => Err(Failed::new(How::Uncertain, "no answer came")),
+        _ => Ok(Done::of("Fine.")),
+    }
+}
+
+/// Calls these tools one after the other. Then the model gives these answers.
+fn after_calls(names: &[&str], says: &[&'static str]) -> After {
+    let calls = names.iter().map(|name| {
+        let args = match *name {
+            "spotify_play" => json!({"query": "jazz", "kind": "track"}),
+            "think_harder" => json!({"effort": "medium"}),
+            _ => json!({}),
+        };
+        calls(&[(name, args)])
+    });
+    let says = says.iter().map(|words| replies(words));
+    Ask::default().run(calls.chain(says).collect(), as_named)
+}
+
+#[test]
+fn a_deed_that_was_not_seen_to_work_goes_back_with_what_was_seen() {
+    let (did, honest) = ("I paused it and I muted it.", "Not all of it.");
+    let nothing = "No action has run in this request";
+    let looked = "only look things up";
+    let unknown = "may or may not have gone through";
+    let rows: [(&[&str], &[&str]); 8] = [
+        (&[], &[nothing, "with the word earlier"]),
+        (&["weather"], &[looked]),
+        (&["think_harder"], &[looked]),
+        (
+            &["spotify_previous"],
+            &["did not succeed", "spotify_previous"],
+        ),
+        (
+            &["spotify_play"],
+            &[unknown, "don't say that nothing changed"],
+        ),
+        (
+            &["spotify_pause", "spotify_play"],
+            &[unknown, "Only these did: spotify_pause"],
+        ),
+        (
+            &["spotify_pause", "spotify_previous"],
+            &["did not succeed", "Only these did: spotify_pause"],
+        ),
+        (&["spotify_pause"], &["do not support that report"]),
+    ];
+    for (ran, told) in rows {
+        let did = if *ran == ["spotify_pause"] {
+            "I paused it, and I turned the volume down."
+        } else {
+            did
+        };
+        let after = after_calls(ran, &[did, honest]);
+        assert_eq!(after.finish()["reply"], honest, "{ran:?}");
+        let read = after.read();
+        for part in told {
+            assert!(read.contains(part), "{ran:?}: {read}");
+        }
+        assert_eq!(
+            after.line("claimed_without_action")["event"],
+            "claimed_without_action"
+        );
+        // Thinking harder is no deed: a call is still asked for.
+        let is_bare = ran.is_empty() || *ran == ["think_harder"];
+        let asked = after.asked.last().unwrap();
+        assert_eq!(asked["tool_choice"] == "required", is_bare, "{ran:?}");
+    }
+}
+
+#[test]
+fn a_deed_that_is_said_again_is_never_said_without_the_doubt() {
+    let unsure = "I couldn't confirm";
+    let some = "Some actions failed or were refused";
+    let rows: [(&[&str], &str, bool, &str); 5] = [
+        (&[], "I paused it.", false, unsure),
+        (&["spotify_previous"], "I skipped it.", false, unsure),
+        (&["spotify_play"], "I sent it.", false, unsure),
+        (
+            &["spotify_pause", "spotify_previous"],
+            "I paused it and I muted it.",
+            true,
+            some,
+        ),
+        (
+            &["spotify_pause"],
+            "I paused it, and I turned the volume down.",
+            true,
+            unsure,
+        ),
+    ];
+    for (ran, did, stays, doubt) in rows {
+        let after = after_calls(ran, &[did, did]);
+        let reply = after.finish()["reply"].as_str().unwrap();
+        assert_eq!(reply.contains(did), stays, "{ran:?}: {reply}");
+        assert!(reply.contains(doubt), "{ran:?}: {reply}");
+        assert!(after.events().contains(&"claim_replaced"), "{ran:?}");
+    }
+}
+
+/// No words after a deed that went well are answered with "Done.", which holds for nothing else.
+#[test]
+fn an_answer_without_words_is_asked_for_and_is_not_done_where_something_went_wrong() {
+    let went_wrong = "Some actions failed or were refused, so part of this may be unfinished.";
+    let unknown = "I couldn't confirm whether the action went through.";
+    let rows: [(&[&str], &str); 5] = [
+        (&["spotify_pause", "spotify_play"], unknown),
+        (&["spotify_play"], unknown),
+        (&["spotify_pause", "spotify_next"], went_wrong),
+        (&["spotify_previous", "spotify_pause"], went_wrong),
+        (&["spotify_next"], went_wrong),
+    ];
+    for (ran, reply) in rows {
+        let after = after_calls(ran, &["", ""]);
+        assert_eq!(after.finish()["reply"], reply, "{ran:?}");
+        assert!(
+            after.read().contains("no words"),
+            "{ran:?}: {}",
+            after.read()
+        );
+    }
+    // After a repeat it is asked for once as well, whether the first call did something or not.
+    let after = after_calls(
+        &["spotify_pause", "spotify_pause"],
+        &["", "You look ready."],
+    );
+    assert_eq!(after.finish()["reply"], "You look ready.");
+    let after = after_calls(&["weather", "weather"], &["", ""]);
+    assert!(after.finish()["reply"].is_null(), "{}", after.finish());
+    assert_eq!(after.finish()["code"], "no_words");
+}
+
+/// A window shows it as one text that grows, also over the last step.
+#[test]
+fn an_answer_that_was_cut_goes_on_where_it_ended_and_the_log_says_so() {
+    let cut = |words: &'static str| -> Answers {
+        Box::new(move |_, _| Ok(answer(json!({"content": words}), "length")))
+    };
+    let (first, rest) = (
+        "The first part is long. It ends mid",
+        "way through. The end.",
+    );
+    for settings in [MUSIC, "[agent]\nmax_steps = 2\n"] {
+        let ask = Ask {
+            settings,
+            ..Ask::default()
+        };
+        let look = calls(&[("weather", json!({}))]);
+        let after = ask.run(vec![look, cut(first), writes(rest)], |_| {
+            Ok(Done::of("Mild."))
+        });
+        let whole = format!("{first}{rest}");
+        assert_eq!(after.finish()["reply"], whole);
+        let messages = after.asked[2]["messages"].as_array().unwrap();
+        let [.., part, note] = &messages[..] else {
+            panic!("{messages:?}")
+        };
+        assert_eq!(
+            (&part["role"], &part["content"]),
+            (&json!("assistant"), &json!(first))
+        );
+        assert_eq!(note["role"], "user");
+        // The rest is no call of its own, and the server goes on from the prompt it holds.
+        assert_eq!(after.asked[2]["tool_choice"], "auto");
+        assert_eq!(after.asked[2]["tools"], after.asked[1]["tools"]);
+        let events = after.events();
+        for event in ["reply_went_on", "reply_limit"] {
+            assert_eq!(
+                events.iter().filter(|it| **it == event).count(),
+                1,
+                "{events:?}"
+            );
+        }
+        let drafts = after
+            .said
+            .iter()
+            .filter_map(|line| line.strip_prefix("draft "));
+        let drafts: Vec<_> = drafts.collect();
+        assert_eq!(drafts.last(), Some(&&*whole));
+        assert!(
+            drafts.iter().all(|draft| whole.starts_with(draft)),
+            "{drafts:?}"
+        );
+    }
+}

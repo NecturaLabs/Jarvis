@@ -12,7 +12,6 @@ from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 from jarvis import agent as agent_module
 from jarvis.agent import (
     MAX_STREAMED_CHARS,
-    UNDONE,
     Agent,
     Hooks,
     claims_action,
@@ -20,7 +19,6 @@ from jarvis.agent import (
     partial_reply,
 )
 from jarvis.agent.claims import streamed_words
-from jarvis.agent.constants import LOOPED
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import (
@@ -34,7 +32,6 @@ from jarvis.operations import (
 )
 from jarvis.replyguard import trimmed
 from jarvis.sentences import (
-    MAX_SAME_RUN,
     first_clause_end,
     sentence_end,
     split_sentences,
@@ -138,24 +135,6 @@ def test_an_answer_after_a_tool_streams_and_may_report_what_was_done() -> None:
 
     assert ear.heard == ["Paused it for you.", "It was at the chorus."]
     assert ear.when[0] < ear.when[-1]
-
-
-def test_a_claim_before_any_action_is_never_spoken_while_streaming() -> None:
-    counter = Counter()
-    model = ScriptedModel(
-        [
-            _call("no_action", {"reply": "Sure thing. Paused it for you. Anything else?"}),
-            _call("no_action", {"reply": "Paused it for you. Anything else?"}),
-        ]
-    )
-    ear = Ear(model)
-    agent, _ = _agent(model, [counter.op("pause")])
-
-    assert agent.handle("pause", ear.hooks()) == UNDONE
-
-    assert "Paused it for you." not in " ".join(ear.heard)
-    assert ear.heard[-1] == UNDONE
-    assert counter.runs == []
 
 
 def test_a_claim_past_the_actions_that_succeeded_waits_for_the_check_while_streaming() -> None:
@@ -891,10 +870,6 @@ def _cut_call(name: str, text: str) -> dict[str, Any]:
     return {**message, "finish_reason": "length"}
 
 
-def _cut_say(text: str) -> dict[str, Any]:
-    return {**_say(text), "finish_reason": "length"}
-
-
 # Words of a song: a hook sung many times in a row, a chorus that comes back again and again.
 _HOOK = "Keep the night alive"
 _CHORUS = "We run through the city lights\nWe never look behind\n" + f"{_HOOK}\n" * 6
@@ -973,23 +948,6 @@ def test_a_reply_the_model_ended_is_never_cut_however_it_repeats() -> None:
     assert "reply_repeated" not in _events(audit)
 
 
-@pytest.mark.parametrize("as_call", [True, False])
-def test_a_reply_that_loops_until_the_limit_is_cut_aloud_and_in_writing(*, as_call: bool) -> None:
-    # A small model can fall into repeating itself until the reply limit (#70).
-    looped = "The weather is mild. It might rain later. " + "It might rain later. " * 12 + "It mi"
-    model = ScriptedModel([_cut_call("no_action", looped) if as_call else _cut_say(looped)])
-    ear = Ear(model)
-    agent, audit = _agent(model, [])
-
-    reply = agent.handle("what's the weather?", ear.hooks())
-
-    assert reply.startswith("The weather is mild. It might rain later. It might rain later.")
-    assert reply.count("It might rain later.") == MAX_SAME_RUN
-    assert reply.endswith(f"\n\n_{LOOPED}_")
-    assert " ".join(ear.heard).count("It might rain later.") <= MAX_SAME_RUN
-    assert "reply_repeated" in _events(audit)
-
-
 def test_a_cut_reply_with_a_refrain_between_other_lines_says_it_was_cut() -> None:
     # Words with a refrain (a poem, a song, a list where one line comes back) repeat a line
     # between others; only a run of copies up to the cut is a loop.
@@ -1023,19 +981,6 @@ def test_a_list_where_one_line_comes_back_is_left_whole() -> None:
     assert "reply_repeated" not in _events(audit)
 
 
-def test_a_reply_that_loops_on_a_group_of_sentences_until_the_limit_is_cut() -> None:
-    group = "Let me check the calendar. I see a meeting at noon. "
-    looped = "Here is your day. " + group * 9 + "Let me"
-    model = ScriptedModel([_cut_call("no_action", looped)])
-    agent, audit = _agent(model, [])
-
-    reply = agent.handle("what's on today?", Ear(model).hooks())
-
-    assert reply.count("I see a meeting at noon.") == MAX_SAME_RUN
-    assert reply.endswith(f"\n\n_{LOOPED}_")
-    assert "reply_repeated" in _events(audit)
-
-
 def test_a_cut_reply_whose_copies_stopped_before_the_cut_did_not_loop() -> None:
     # A run of copies the model left for new words was meant, even in a reply the limit cut.
     text = "Here is your day. " + "I see a meeting at noon. " * 9 + "Then lunch with the team at"
@@ -1060,25 +1005,6 @@ def test_a_cut_reply_that_comes_back_to_one_sentence_between_others_was_cut_not_
 
     assert reply == f"{text} That is all."
     assert "reply_repeated" not in _events(audit)
-
-
-@pytest.mark.parametrize(
-    ("opening", "closing"),
-    [("> Quoted first line\n", ""), ("```\n", "\n```"), ("- an item\n", "")],
-)
-def test_the_loop_notice_is_set_apart_from_the_answer(opening: str, closing: str) -> None:
-    # The notice is Jarvis's own word on the reply, never part of a quote, list or code block.
-    looped = opening + "".join(
-        f"{'> ' if opening[0] == '>' else ''}Line again here\n" for _ in range(9)
-    )
-    model = ScriptedModel([_cut_call("no_action", looped)])
-    agent, _ = _agent(model, [])
-
-    reply = agent.handle("show me", Ear(model).hooks())
-
-    body, notice = reply.rsplit("\n\n", 1)
-    assert notice == f"_{LOOPED}_"
-    assert body.endswith(closing)
 
 
 def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> None:

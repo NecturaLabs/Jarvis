@@ -635,6 +635,7 @@ impl<H: Host> Runtime<H> {
                 text.truncate(at);
             }
             text.truncate(text.trim_end().len());
+            replies::close_code(&mut text);
             text.push_str("\n\nThat is as far as one reply goes. Ask me to go on.");
         }
         let thought = msg["reasoning_content"].as_str().filter(|s| !s.is_empty());
