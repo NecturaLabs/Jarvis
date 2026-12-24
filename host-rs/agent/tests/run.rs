@@ -411,6 +411,38 @@ fn calls_of_one_answer_run_at_once() {
     assert_eq!(after.turn.actions.len(), 2);
 }
 
+/// The log has each result when it is there, and the model reads them as it asked for them.
+#[test]
+fn results_are_read_in_the_order_of_the_calls_whichever_ends_first() {
+    let both = calls(&[("weather", json!({"when": "now"})), ("time_now", json!({}))]);
+    let has_ended = Arc::new(AtomicUsize::new(0));
+    let after = Ask::default().run(vec![both, replies("Good.")], move |asked| {
+        if asked.tool.name == "time_now" {
+            has_ended.store(1, Ordering::Release);
+            return Ok(Done::of("It is noon."));
+        }
+        let began = Instant::now();
+        while has_ended.load(Ordering::Acquire) == 0 && began.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(100)); // so that the other is noted
+        Ok(Done::of("It is mild."))
+    });
+    let messages = after.asked[1]["messages"].as_array().unwrap().iter();
+    let read = messages.filter(|message| message["role"] == "tool");
+    let read: Vec<_> = read
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert!(
+        read[0].contains("It is mild.") && read[1].contains("It is noon."),
+        "{read:?}"
+    );
+    let results = after.audit.iter();
+    let results = results.filter(|line| line["event"] == "tool_result");
+    let results: Vec<_> = results.map(|line| line["op"].as_str().unwrap()).collect();
+    assert_eq!(results, ["time_now", "weather"]);
+}
+
 #[test]
 fn someone_elses_words_change_nothing() {
     let ask = Ask {

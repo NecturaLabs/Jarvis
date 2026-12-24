@@ -101,7 +101,8 @@
   {
     "why": "The audit has each result when it is there. The model reads them in the order of its calls.",
     "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/run.rs::results_are_read_in_the_order_of_the_calls_whichever_ends_first",
+      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
     ],
     "tests": [
       "test_agent_parallel.py::test_results_keep_the_order_of_the_calls_whichever_finishes_first"
