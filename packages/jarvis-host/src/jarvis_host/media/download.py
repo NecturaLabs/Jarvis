@@ -8,7 +8,9 @@ notices) or, in the chat window, shown there. One job runs at a time in each pro
 
 Here is who may ask, and for which address: one the owner wrote or said in their own words of the
 request, never one from a page, a file or PC audio. Without the program nothing is downloaded, and
-the tool says so.
+the tool says so. A program that answers the voice service's requests itself (`[agent] program`)
+decides and downloads the same way (`host-rs/agent/src/groups/media.rs`); only how it ended is
+told here.
 """
 
 from __future__ import annotations
@@ -53,10 +55,6 @@ LIMITS: Final[dict[str, Any]] = contract.MEDIA["limits"]
 WITHIN_S: Final[float] = LIMITS["download_s"] + 600
 # How a file that sandboxed code made is opened: no link is followed and no pipe waited for.
 _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-NOT_GIVEN = (
-    "I only download from an address you said or typed yourself in this request. Say or paste "
-    "the address, and ask again."
-)
 
 
 def say(about: str, name: str, /, **fill: object) -> str:
@@ -93,12 +91,15 @@ def owner_address(args: dict[str, Any]) -> str:
             in their words.
     """
     request = refuse_unless_owner(
-        current_request(), "download that", allowed_outside=frozenset(), allow_overlap=False
+        current_request(),
+        say("download", "action"),
+        allowed_outside=frozenset(),
+        allow_overlap=False,
     )
     url = str(args["url"]).strip()
     given = is_one_word(url) and url in written_addresses(request)
     if urlsplit(url).scheme not in {"http", "https"} or not given:
-        raise OperationRefusedError(NOT_GIVEN)
+        raise OperationRefusedError(say("download", "not_given"))
     return url
 
 
@@ -162,11 +163,11 @@ class Downloads:
             log.exception("a download through the tool program failed")
             said = None
         if started:
-            self._ended((said or {}).get("line") or say("download", "failed"))
+            self.tell((said or {}).get("line") or say("download", "failed"))
         else:
             begun.put(said or {"failed": {"text": say("download", "failed")}})
 
-    def _ended(self, line: str) -> None:
+    def tell(self, line: str) -> None:
         """Say how a download ended."""
         if self._tell is None:
             announce.publish(line, announce.PROCESS)
@@ -179,9 +180,11 @@ class Downloads:
             Operation.of(
                 "media_download",
                 self._start,
-                spoken_summary=lambda args: (
-                    f"download the {args.get('kind', 'video')} from "
-                    f"{urlsplit(str(args.get('url', ''))).hostname or 'that address'}"
+                spoken_summary=lambda args: say(
+                    "download",
+                    "does",
+                    kind=args.get("kind", "video"),
+                    site=urlsplit(str(args.get("url", ""))).hostname or say("download", "that"),
                 ),
             ),
         )

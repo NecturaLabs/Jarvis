@@ -31,6 +31,7 @@ from jarvis.jsonutil import obj
 from jarvis.model import ModelError
 from jarvis.policy import Origin
 from jarvis_host import hostprogram, toolprogram
+from jarvis_host.media import download
 from jarvis_host.voicetools import VoiceTools
 
 if TYPE_CHECKING:
@@ -59,10 +60,10 @@ class _LostError(Exception):
 class _Line:
     """The program while it runs, with what it says in order."""
 
-    def __init__(self, path: Path, about: Mapping[str, object]) -> None:
+    def __init__(self, path: Path, service: Service) -> None:
         """Start the program at `path`. An `OSError` says why it cannot be used."""
         super().__init__()
-        process, self._link, reader = toolprogram.begin(path, agent=about)
+        process, self._link, reader = toolprogram.begin(path, agent=service.about)
         self._process = process
         self._link.settimeout(None)
         self.said: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
@@ -71,11 +72,14 @@ class _Line:
         # The same of the pictures it was asked about: whether one shows it, and what went wrong.
         self.seen: queue.SimpleQueue[tuple[object, object, object]] = queue.SimpleQueue()
         self.gone = threading.Event()
+        self.closing = False  # it is to end, as this process does
+        self._downloaded = service.downloaded
         threading.Thread(
             target=self._listen, args=(reader,), name="jarvis-voice-agent", daemon=True
         ).start()
 
     def _listen(self, reader: BinaryIO) -> None:
+        downloads = 0  # that go on
         with contextlib.suppress(OSError, ValueError), reader:
             for line in reader:
                 if not isinstance(said := json.loads(line), dict):
@@ -84,12 +88,19 @@ class _Line:
                     self.read.put((said.get("request"), said.get("read")))
                 elif said.get("type") == "seen":
                     self.seen.put((said.get("request"), said.get("shows"), said.get("error")))
+                elif said.get("type") == "download":
+                    ended = said.get("ended")  # in one line, long after its request
+                    downloads += 1 if ended is None else -1
+                    if ended is not None:
+                        self._downloaded(str(ended))
                 else:
                     self.said.put(said)
         self.gone.set()
         self.said.put(None)
         self.read.put((None, False))
         self.seen.put((None, None, "the program ended"))
+        if downloads > 0 and not self.closing:  # one at a time: it ended with the program
+            self._downloaded(download.say("download", "failed"))
 
     def send(self, kind: str, **fields: object) -> None:
         """Say something to the program. One that is gone is told by what it says last."""
@@ -277,6 +288,7 @@ class Service:
     authorized: Callable[[float | None], bool] = lambda _at: False
     live: Callable[[], Mapping[str, object]] = dict  # what differs from the settings by now
     sees: Callable[[], bool] = lambda: False  # whether the model can see pictures now
+    downloaded: Callable[[str], None] = lambda _line: None  # hears how a download ended
 
 
 class VoiceAgent:
@@ -298,7 +310,7 @@ class VoiceAgent:
         if self._line is None or self._line.gone.is_set():
             if self._line is not None:
                 self._line.cut()  # what is left of the one that ended
-            self._line = _Line(self._path, self._service.about)
+            self._line = _Line(self._path, self._service)
             self._lines[:] = [self._line]
         return self._line
 
@@ -443,4 +455,5 @@ class VoiceAgent:
 
 def _closes(lines: list[_Line]) -> None:
     for line in lines:
+        line.closing = True
         line.end()

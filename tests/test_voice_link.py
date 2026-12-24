@@ -4,7 +4,9 @@ A small script stands in for the program. What the program itself does is compar
 `test_voice_agent.py`.
 """
 
+import gc
 import json
+import queue
 import threading
 import time
 from dataclasses import replace
@@ -47,7 +49,9 @@ LINES: dict[str, Any] = json.loads(
     (Path(__file__).parents[1] / "contracts/voice_agent.json").read_text(encoding="utf-8")
 )
 ABOUT_A_REQUEST = {
-    kind: line for kind, line in LINES["from_agent"].items() if kind not in {"read", "seen"}
+    kind: line
+    for kind, line in LINES["from_agent"].items()
+    if kind not in {"read", "seen", "download"}
 }
 ABOUT = LINES["questions"]["tool"]["asks"]["about"]
 # How a script answers every request, after what it does with one.
@@ -102,11 +106,14 @@ def _agent(
     *ops: Operation,
     audit: Audit | None = None,
     authorized: Callable[[float | None], bool] = lambda _at: False,
+    downloaded: Callable[[str], None] = lambda _line: None,
 ) -> VoiceAgent:
     path = script if isinstance(script, Path) else script.path
     kept, tools = cast("AuditLog", audit or Audit()), Registry(ops)
     live = LINES["to_agent"]["ask"]["optional"]["live"]
-    service = Service(LINES["hello"], lambda: tools, authorized, lambda: live)
+    service = Service(
+        LINES["hello"], lambda: tools, authorized, lambda: live, downloaded=downloaded
+    )
     return VoiceAgent(path, kept, service)
 
 
@@ -752,3 +759,45 @@ def test_the_facts_of_a_call_are_those_of_the_tool() -> None:
     assert _step(tools, "facts") == {
         "said": {"serious": "it is loud", "unsteered": True, "withheld": ["a", "b"]}
     }
+
+
+# --- a download that goes on after its request ----------------------------------------------------
+
+BEGINS = "tell('download', ended=None)\n"
+
+
+def test_how_a_download_ended_is_told_after_its_request(program: Make) -> None:
+    ended = LINES["from_agent"]["download"]["ended"]
+    script = program(
+        f"{BEGINS}import threading\n"
+        f"over = {{'type': 'download', 'request': ask['request'], 'ended': {ended!r}}}\n"
+        "threading.Timer(0.5, say, [], over).start()\ndone()\n"
+    )
+    told: queue.SimpleQueue[str] = queue.SimpleQueue()
+    agent = _agent(script, downloaded=told.put)
+
+    assert agent.handle("Download it.", Hooks()) == "Noon."
+    assert told.empty()
+    assert told.get(timeout=5) == ended
+
+
+def test_a_download_that_ends_with_its_program_has_failed(program: Make) -> None:
+    told: queue.SimpleQueue[str] = queue.SimpleQueue()
+    script = program(f"{BEGINS}done()\nif ask['words'] == 'End.': break\n")
+    agent = _agent(script, downloaded=told.put)
+
+    assert agent.handle("End.", Hooks()) == "Noon."
+    assert told.get(timeout=5) == "The download failed."
+
+
+def test_a_download_ends_without_a_word_when_the_voice_service_does(program: Make) -> None:
+    told: list[str] = []
+    agent = _agent(program(f"{BEGINS}done()\n"), downloaded=told.append)
+    assert agent.handle("Download it.", Hooks()) == "Noon."
+
+    lines = [thread for thread in threading.enumerate() if thread.name == "jarvis-voice-agent"]
+    del agent
+    gc.collect()
+    for line in lines:
+        line.join(5)
+    assert told == []

@@ -29,6 +29,7 @@ use jarvis_operations::{Channel, Operation};
 use jarvis_program::log;
 use jarvis_services::Mode;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
+use jarvis_toolbox::Toolbox;
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1340,4 +1341,187 @@ fn a_report_is_changed_only_once_the_model_was_shown_all_that_changes() {
         (&*none.text, &*none.origin),
         ("No saved artifacts.", "tool_status")
     );
+}
+
+/// A download that ends when the test lets it.
+#[derive(Default)]
+struct Loads(Stop);
+
+impl Runner for Loads {
+    fn run(&self, _: Job, stop: Stop) -> scope::Later<'_, Result<Ran, Trouble>> {
+        Box::pin(async move {
+            while !self.0.is_set() {
+                if stop.is_set() {
+                    return Err(Trouble::Stopped { ended: true });
+                }
+                self.sleep(Duration::from_millis(5)).await;
+            }
+            Ok(Ran {
+                status: Some(1),
+                output: String::new(),
+                ended: true,
+            })
+        })
+    }
+}
+
+const TIDES: &str = "https://a.example/Tides";
+
+fn gives(words: &str) -> Request {
+    Request {
+        words: vec![words.into()],
+        ..Request::default()
+    }
+}
+
+#[test]
+fn a_download_goes_on_after_its_request_and_says_how_it_ended() {
+    let mut home = Tools::of_chat("");
+    let loads = Arc::new(Loads::default());
+    let here = jarvis_toolbox::Place::here("/usr/bin/true", Some(Arc::new(|_: &str| {})));
+    let here = jarvis_toolbox::Place {
+        runner: loads.clone(),
+        ..here
+    };
+    home.desk.toolbox = Arc::new(Toolbox::new(here, home.wire.clone()).unwrap());
+    let (says, told) = std::sync::mpsc::channel();
+    let tells = move |request: &str, ended: Option<&str>| {
+        says.send((request.to_owned(), ended.map(str::to_owned)))
+            .unwrap();
+    };
+    let groups: [Box<dyn Group>; 1] = [Box::new(groups::Downloads {
+        tells: Arc::new(tells),
+        sockets: home.home.folder.path().join("run"),
+    })];
+    let download = || {
+        let args = json!({"url": format!(" {TIDES}"), "kind": "audio"});
+        home.call_of(
+            &groups,
+            "media_download",
+            args,
+            gives(&format!("Get ({TIDES}).")),
+        )
+    };
+    let begun = download().unwrap();
+    assert!(
+        begun
+            .text
+            .starts_with("Started downloading the audio from a.example."),
+        "{}",
+        begun.text
+    );
+    assert!(begun.has_acted && begun.note.starts_with("It runs on its own"));
+    let request = home.desk.request.clone();
+    assert_eq!(told.recv().unwrap(), (request.clone(), None));
+
+    let busy = download().unwrap_err();
+    assert_eq!(busy.how, How::Failed);
+    assert!(busy.why.starts_with("a download is already running"));
+
+    home.desk.stop.set();
+    let soon = told.recv_timeout(Duration::from_millis(300));
+    assert!(soon.is_err(), "it ended with its request: {soon:?}");
+    loads.0.set();
+    let (of, ended) = told.recv_timeout(Duration::from_secs(10)).unwrap();
+    let ended = ended.unwrap();
+    assert_eq!(of, request);
+    assert!(
+        ended.starts_with("I couldn't download that sound"),
+        "{ended}"
+    );
+    assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn only_an_address_in_the_users_own_words_is_downloaded() {
+    let home = Tools::of_chat("");
+    let groups = groups::of_the_service(
+        Box::new(|_: &str, _: Value| Value::Null),
+        Arc::new(|_: &str, _: Option<&str>| panic!("a download began")),
+        &home.desk.values,
+        &home.desk.place,
+        "a",
+    );
+    let refused = |url: &str, request: Request| {
+        let args = json!({"url": url, "kind": "video"});
+        let refused = home.call_of(&groups, "media_download", args, request);
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.how, How::Refused, "{url}");
+        refused.why
+    };
+    for (url, words) in [
+        (TIDES, "Download that video."),
+        (TIDES, "Download https://a.example/Tides/2"),
+        (TIDES, "Download https://a.example/tides"),
+        (
+            "https://a.example/Tides\n",
+            "Download https://b.example/Tides",
+        ),
+        ("https://a.example/a b", "Download https://a.example/a b"),
+        ("file:///etc/passwd", "Download file:///etc/passwd"),
+        ("ftp://a.example/x", "Download ftp://a.example/x"),
+        ("a.example/Tides", "Download a.example/Tides"),
+    ] {
+        let why = refused(url, gives(words));
+        assert!(why.starts_with("I only download from an address"), "{why}");
+    }
+    let of = |change: fn(&mut Request)| {
+        let mut request = gives(TIDES);
+        change(&mut request);
+        request
+    };
+    for request in [
+        of(|it| it.foreign = true),
+        of(|it| (it.foreign, it.delegated) = (true, true)),
+        of(|it| it.scheduled = true),
+        of(|it| it.overlap = true),
+        of(|it| it.noted = "timed_out".into()),
+        of(|it| it.outside = BTreeSet::from(["web".into()])),
+    ] {
+        let why = refused(TIDES, request);
+        assert!(why.contains("download that"), "{why}");
+    }
+}
+
+/// Whatever the settings switch on, a tool that a front may be offered is done by somebody.
+#[test]
+fn every_tool_that_may_be_offered_has_a_group() {
+    let home = Home::new("");
+    let values = home.place.settings().unwrap().values;
+    let nobody = Box::new(|_: &str, _: Value| Value::Null);
+    let voice = groups::of_the_service(
+        nobody,
+        Arc::new(|_: &str, _: Option<&str>| {}),
+        &values,
+        &home.place,
+        "",
+    );
+    let ask = groups::all(&values, &home.place, "");
+    // Those of the request itself: how it goes on, and in which mode.
+    let own = ["think_harder", "switch_model", "use_tools", "no_action"];
+    // What only a voice service that runs has.
+    let running = ["authority", "recording", "voice_control", "watching"];
+    let is_in = |list: &Value, one: &str| list.as_array().into_iter().flatten().any(|it| it == one);
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/operations");
+    let (mut without, mut offered) = (Vec::new(), 0);
+    for file in fs::read_dir(folder).unwrap() {
+        let read = fs::read(file.unwrap().path()).unwrap();
+        let read: Value = serde_json::from_slice(&read).unwrap();
+        for (name, tool) in read["operations"].as_object().into_iter().flatten() {
+            let to = tool.get("offered").unwrap_or(&read["offered"]);
+            for (front, groups) in [("voice", &voice), ("ask", &ask)] {
+                let is_offered = !is_in(&to["not_to"], front)
+                    && (to["only_to"].is_null() || is_in(&to["only_to"], front))
+                    && (to["channel"].is_null() || to["channel"] == "voice")
+                    && (front == "voice" || !running.iter().any(|flag| is_in(&to["when"], flag)));
+                offered += usize::from(is_offered);
+                let has = own.contains(&&**name) || groups.iter().any(|group| group.has(name));
+                if is_offered && !has {
+                    without.push(format!("{front}: {name}"));
+                }
+            }
+        }
+    }
+    assert!(offered > 100, "{offered}");
+    assert!(without.is_empty(), "{without:?}");
 }

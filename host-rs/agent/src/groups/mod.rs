@@ -27,6 +27,7 @@ mod web;
 use std::sync::Arc;
 
 use jarvis_services::Place;
+pub use media::{Downloads, Tells};
 use serde_json::{Map, Value};
 
 use crate::tool::Group;
@@ -63,4 +64,25 @@ pub fn go_on(groups: &mut [Box<dyn Group>], before: &[Box<dyn Group>]) {
             group.go_on(memory);
         }
     }
+}
+
+/// The same for the voice service, with the tools that only it can do. `tells` hears of a download that
+/// goes on after its request.
+pub fn of_the_service(
+    asks: service::Asks,
+    tells: Tells,
+    values: &Map<String, Value>,
+    place: &Place,
+    session: &str,
+) -> Vec<Box<dyn Group>> {
+    // Before the others, of which one says that no voice service runs.
+    let mut all: Vec<Box<dyn Group>> = vec![
+        Box::new(service::Service(asks)),
+        Box::new(Downloads {
+            tells,
+            sockets: links::runtime(place),
+        }),
+    ];
+    all.extend(self::all(values, place, session));
+    all
 }

@@ -58,7 +58,7 @@ class _Downloads(download.Downloads):
         self.ended = threading.Event()
 
     @override
-    def _ended(self, line: str) -> None:
+    def tell(self, line: str) -> None:
         self.ends.append(line)
         self.ended.set()
 

@@ -498,6 +498,7 @@ impl Desk {
         setting: Value,
         session: &str,
         answers: impl Answers + 'static,
+        stop: &Stop,
     ) -> Running {
         let call = Call {
             request: self.request.clone(),
@@ -506,8 +507,7 @@ impl Desk {
             args,
             setting,
         };
-        self.toolbox
-            .begin(call, &self.stop, Arc::new(Back(answers)))
+        self.toolbox.begin(call, stop, Arc::new(Back(answers)))
     }
 
     /// Has the toolbox do a call and waits for it, `within` this time at most. `answers` has what
@@ -522,7 +522,7 @@ impl Desk {
         answers: impl Answers + 'static,
     ) -> Answer {
         let until = Instant::now() + within;
-        let running = self.begin(name, args, setting, session, answers);
+        let running = self.begin(name, args, setting, session, answers, &self.stop);
         wait(running, until)
     }
 
@@ -567,32 +567,62 @@ impl Desk {
         over: impl FnOnce(Answer) + Send + 'static,
     ) -> Result<Answer, Failed> {
         let until = Instant::now() + within;
-        let mut running = self.begin(name, args, setting, session, answers);
-        loop {
-            match look(running, until) {
-                Ok(ended) => {
-                    let Ok(said) = first.try_recv() else {
-                        return Ok(ended);
-                    };
-                    over(ended);
-                    return Ok(Answer::Said(said));
-                }
-                Err(goes_on) => running = goes_on,
-            }
-            if let Ok(said) = first.try_recv() {
-                let place = log::place();
-                // Without a thread to be had it ends here.
-                let _ = thread::Builder::new()
-                    .name("jarvis-ahead".into())
-                    .spawn(move || {
-                        log::write_to(place);
-                        over(wait(running, until));
-                    });
+        let running = self.begin(name, args, setting, session, answers, &self.stop);
+        first_of(running, until, &self.stop, first, over)
+    }
+
+    /// The same for one that is no part of the request: once it has begun, it goes on to its own end,
+    /// whatever becomes of the request.
+    #[expect(clippy::too_many_arguments, reason = "those of `look_up_first`")]
+    pub fn set_going(
+        &self,
+        name: &str,
+        args: Value,
+        setting: Value,
+        within: Duration,
+        session: &str,
+        answers: impl Answers + 'static,
+        first: &Receiver<Value>,
+        over: impl FnOnce(Answer) + Send + 'static,
+    ) -> Result<Answer, Failed> {
+        let (until, stop) = (Instant::now() + within, Stop::default());
+        let running = self.begin(name, args, setting, session, answers, &stop);
+        first_of(running, until, &stop, first, over)
+    }
+}
+
+/// Waits for the first word of a call, or for its end.
+fn first_of(
+    mut running: Running,
+    until: Instant,
+    stop: &Stop,
+    first: &Receiver<Value>,
+    over: impl FnOnce(Answer) + Send + 'static,
+) -> Result<Answer, Failed> {
+    loop {
+        match look(running, until) {
+            Ok(ended) => {
+                let Ok(said) = first.try_recv() else {
+                    return Ok(ended);
+                };
+                over(ended);
                 return Ok(Answer::Said(said));
             }
-            if self.stop.is_set() {
-                return Err(stopped());
-            }
+            Err(goes_on) => running = goes_on,
+        }
+        if let Ok(said) = first.try_recv() {
+            let place = log::place();
+            // Without a thread to be had it ends here.
+            let _ = thread::Builder::new()
+                .name("jarvis-ahead".into())
+                .spawn(move || {
+                    log::write_to(place);
+                    over(wait(running, until));
+                });
+            return Ok(Answer::Said(said));
+        }
+        if stop.is_set() {
+            return Err(stopped());
         }
     }
 }
