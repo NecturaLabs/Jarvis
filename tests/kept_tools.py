@@ -94,11 +94,9 @@ class MemoryStore(longterm.MemoryStore):
 class MemoryOps(rustmemory.MemoryOps):
     """The tools over the file of a store."""
 
-    def __init__(
-        self, store: MemoryStore, *, web: bool = False, person: str = "", **_zone: object
-    ) -> None:
+    def __init__(self, store: MemoryStore, *, person: str = "owner", **_zone: object) -> None:
         """Use the memories of `store`."""
-        super().__init__(_RUNS[0], store.file, web=web, person=person)
+        super().__init__(_RUNS[0], store.file, person=person)
 
     @override
     def recall(
@@ -112,17 +110,17 @@ class MemoryOps(rustmemory.MemoryOps):
 class NotesStore(notes.NotesStore):
     """The notes, with the program."""
 
-    def __init__(self, path: Path, *, person: str = "owner") -> None:
+    def __init__(self, path: Path) -> None:
         """Keep the notes in `path`."""
-        super().__init__(path, _RUNS[0], person=person)
+        super().__init__(path, _RUNS[0])
 
 
 class PersonaStore(persona.PersonaStore):
     """The style, with the program."""
 
-    def __init__(self, path: Path, *, person: str = "owner") -> None:
+    def __init__(self, path: Path) -> None:
         """Keep the style in `path`."""
-        super().__init__(path, _RUNS[0], person=person)
+        super().__init__(path, _RUNS[0])
 
     def save(self, style: str, language: str = "", *, heard: bool = False) -> None:
         """Keep these as the program writes them; both empty removes the file."""
@@ -136,11 +134,9 @@ class PersonaStore(persona.PersonaStore):
 class OwnerDetails(owner.OwnerDetails):
     """The user's details, with the program."""
 
-    def __init__(
-        self, path: Path | None = None, *, person: str = "owner", web: bool = False
-    ) -> None:
+    def __init__(self, path: Path | None = None) -> None:
         """Keep the details in the settings at `path`."""
-        super().__init__(path, program=_RUNS[0], person=person, web=web)
+        super().__init__(path, program=_RUNS[0])
 
 
 class TranscriptSearch(rustsessions.SessionSearch):

@@ -1389,7 +1389,7 @@ def test_web_standing_note_changes_must_match_the_requested_operation(
     expected: list[str],
 ) -> None:
     _workspace(monkeypatch, tmp_path)
-    notes = NotesStore(paths.notes_file(), person="user")
+    notes = NotesStore(paths.notes_file())
     notes.save(["Keep examples runnable."])
     model = _model([], ("keep_instruction", arguments), decision="PREFERENCE")
     answer(model, [], words, lambda _: None)
@@ -1405,7 +1405,7 @@ def test_a_wish_for_one_task_is_not_kept_for_all_chats(
     note = "Prefer concise replies."
     model = _model([], ("keep_instruction", {"note": note}), decision=decision)
     answer(model, [], note, lambda _: None)
-    kept = NotesStore(paths.notes_file(), person="user").notes()
+    kept = NotesStore(paths.notes_file()).notes()
     assert kept == ([note] if decision == "PREFERENCE" else [])
 
 

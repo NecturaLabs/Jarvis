@@ -58,19 +58,13 @@ def memory_store(
 def recalled(root: Path, words: str, tools: ToolsConfig) -> Recalled:
     """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
     language = PersonaStore(_state(root) / "persona.json").language
-    ops = memory_ops(
-        _state(root) / "memory.sqlite",
-        tools,
-        language=language,
-        web=True,
-        person="user",
-    )
+    ops = memory_ops(_state(root) / "memory.sqlite", tools, language=language, person="user")
     return ops.recall(words, include_outside=False)
 
 
 def notes_store(root: Path) -> NotesStore:
     """Return the standing instructions of the profile kept in `root` (`remember`)."""
-    return NotesStore(_state(root) / "notes.json", person="user")
+    return NotesStore(_state(root) / "notes.json")
 
 
 def entry(memory: Memory) -> dict[str, object]:

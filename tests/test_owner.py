@@ -35,7 +35,11 @@ from jarvis_host.owner import NAME, owner_note
 
 __all__ = ["kept_program"]  # it works beside every test here
 
-CASES = json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
+CASES = [  # those of an account are only Rust's
+    case
+    for case in json.loads(Path("contracts/cases/persona.json").read_text(encoding="utf-8"))[NAME]
+    if case.get("whose") != "account"
+]
 
 CONFIG = """\
 schema_version = {version}
@@ -293,8 +297,7 @@ def test_the_shared_cases(tmp_path: Path, case: dict[str, Any]) -> None:
         pc_overlap=known.pop("overlap", False),
         **known,
     )
-    web = case.get("whose") == "account"
-    op = OwnerDetails(path, person="user" if web else "owner", web=web).operation()
+    op = OwnerDetails(path).operation()
     with handling(request):
         try:
             done = op.run(dict(case["args"]))

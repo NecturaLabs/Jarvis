@@ -85,7 +85,7 @@ def _fill(root: Path, name: str) -> None:
     change_page(root, {"theme": "dark"})
     state = state_folder(root)
     MemoryStore(state / "memory.sqlite").save(f"The boat of {name} is green")
-    NotesStore(state / "notes.json", person="user").save([f"Call me {name}"])
+    NotesStore(state / "notes.json").save([f"Call me {name}"])
     spotify_path(root).write_text(f'{{"access_token": "{name}"}}')
     spotify_path(root).chmod(0o600)
     record = Transcript(transcript_folder(root), "web")

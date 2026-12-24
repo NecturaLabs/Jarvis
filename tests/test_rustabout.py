@@ -5,9 +5,8 @@ from typing import Any
 
 import pytest
 
-from jarvis import __version__
 from jarvis.agent import Limits
-from jarvis.config import Config, PersonaConfig, ToolsConfig
+from jarvis.config import Config, ToolsConfig
 from jarvis.operations import OperationError
 from jarvis.policy import Origin
 from jarvis_host import toolprogram
@@ -39,9 +38,6 @@ def _ops(
     program: Said,
     monkeypatch: pytest.MonkeyPatch,
     config: Config | None = None,
-    *,
-    web: bool = False,
-    reported_model: str | None = None,
 ) -> AboutOps:
     config = config or Config()
     monkeypatch.setattr(toolprogram, "shared", lambda _path: program)
@@ -51,8 +47,6 @@ def _ops(
         "chat",
         LIMITS,
         files_boundary(config),
-        web=web,
-        reported_model=reported_model,
     )
 
 
@@ -85,38 +79,16 @@ def test_a_refusal_with_words_of_the_file_is_marked_as_such(
     assert refused.value.origin is Origin.FILE
 
 
-def test_for_the_web_the_program_is_asked_for_no_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    program = Said({"done": "[audio]"})
-
-    with pytest.raises(OperationError, match="config is not set up"):
-        _ops(program, monkeypatch, web=True).read({"file": "config"})
-
-    assert program.asked == []
-
-
 @pytest.mark.parametrize("said", [None, {}, {"done": 5}, {"other": "x"}, TimeoutError()])
-@pytest.mark.parametrize("web", [False, True])
 def test_without_an_answer_the_model_is_told_to_go_on(
-    monkeypatch: pytest.MonkeyPatch, said: dict[str, Any] | TimeoutError | None, *, web: bool
+    monkeypatch: pytest.MonkeyPatch, said: dict[str, Any] | TimeoutError | None
 ) -> None:
-    asked = _ops(Said(said), monkeypatch, web=web)
+    asked = _ops(Said(said), monkeypatch)
 
     with pytest.raises(OperationError, match="could not be read just now"):
         asked.about({})
-    with pytest.raises(OperationError, match="not set up" if web else "could not be read just now"):
+    with pytest.raises(OperationError, match="could not be read just now"):
         asked.read({"file": "config"})
-
-
-def test_for_the_web_the_program_is_sent_what_diagnostics_shows_and_no_more(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    program = Said({"done": "x"})
-    config = Config(persona=PersonaConfig(name="Ada"))
-
-    _ops(program, monkeypatch, config, web=True, reported_model="some-model").about({})
-
-    sent = {"web": {"name": "Ada", "version": __version__, "context": 4321}}
-    assert program.asked == [("about_jarvis", {}, sent)]
 
 
 def test_the_program_is_sent_only_the_sections_it_tells_of(

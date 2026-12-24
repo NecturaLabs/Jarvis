@@ -245,20 +245,6 @@ def test_all_mode_prompt_bytes_are_the_ones_pinned_before_the_router(
     assert hashlib.sha256(text.encode()).hexdigest() == _PROMPT_SHA256[channel]
 
 
-def test_browser_chat_gets_diagram_and_exact_image_link_instructions_only_there() -> None:
-    phrases = (
-        "fenced `chart` JSON block",
-        "fenced `mermaid` block",
-        "`ascii` block",
-        "fenced `lyrics` block",
-    )
-    web = system_prompt(Config(), "chat", via="web")
-    for phrase in phrases:
-        assert phrase in web
-        assert phrase not in system_prompt(Config(), "chat")
-    assert "their exact Result URL" in web
-
-
 @pytest.mark.usefixtures("with_tools")
 @pytest.mark.parametrize("channel", ["voice", "chat"])
 def test_the_prompt_has_the_toolbox_only_when_routed(

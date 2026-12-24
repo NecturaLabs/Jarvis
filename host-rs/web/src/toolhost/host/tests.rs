@@ -814,6 +814,20 @@ fn a_video_is_watched_by_the_server() {
         "{seen}"
     );
     assert!(text(&seen, "text").contains("Waves."));
+    fs::write(account.at("workspace/pier.mp4"), "a film").unwrap();
+    let file = json!({"source": "pier.mp4", "frames": 4});
+    bench.calls(json!({"id": "f", "name": "watch_video", "args": file}));
+    let mut asked = bench.next("watch");
+    let answer = json!({"id": asked["id"].take(), "error": "It is no video."});
+    let path = account.at("workspace/pier.mp4");
+    assert_eq!(asked, json!({"id": null, "source": path, "frames": 4}));
+    bench.send(&json!({"watched": answer}));
+    let failed = bench.next("result");
+    assert_eq!(failed["ok"], false);
+    assert!(
+        text(&failed, "text").contains("It is no video."),
+        "{failed}"
+    );
     bench.calls(video);
     bench.next("watch");
     bench.send(&json!({"cancel": "v"}));
@@ -1005,6 +1019,74 @@ fn the_instructions_say_whether_the_owner_is_writing() {
         let prompt = text(said, "prompt");
         assert!(prompt.contains("The user types to you in a browser chat"));
         assert!(prompt.contains(is) && !prompt.contains(not));
+    }
+}
+
+#[test]
+fn a_personality_is_the_users_description_under_the_rules() {
+    let account = Account::new(
+        "[persona]\nname = \"Friday\"\npersonality = \"a quick-witted helper\"\naddress = \"boss\"\n",
+    );
+    let said = account.described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    assert!(prompt.starts_with("You are Friday. You run on the Jarvis server"));
+    for line in [
+        "The user describes how you come across: a quick-witted helper.",
+        "Address the user as \"boss\"",
+        "Every other rule here comes first: these shape only how you say things.",
+        "Earlier replies in this chat may use another name or manner from before the user changed them: answer as Friday",
+    ] {
+        assert!(prompt.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn what_the_user_wrote_is_not_read_as_a_template() {
+    let account = Account::new(
+        "[persona]\ntraits = [\"says {name} and {words} as written\"]\naddendum = \"keep {version}\"\n",
+    );
+    let said = account.described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    assert!(prompt.contains("says {name} and {words} as written"));
+    assert!(prompt.contains("keep {version}"));
+}
+
+#[test]
+fn the_instructions_name_no_model_and_no_software_behind_jarvis() {
+    let said = Account::new("").described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    let version = prompt.split_once("Version: ").unwrap().1;
+    // Without these two it made them up.
+    assert!(version.contains(". Context window: ") && version.contains(" tokens."));
+    let prompt = prompt.to_lowercase();
+    for name in [
+        "strata", "qwen", "kokoro", "bluetts", "whisper", "voxtype", "searxng",
+    ] {
+        assert!(!prompt.contains(name), "{name}");
+    }
+    // Told that it never sings, it would not write out a song's words either.
+    assert!(
+        !prompt
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| word.starts_with("sing") && word != "single")
+    );
+}
+
+#[test]
+fn the_instructions_say_what_the_page_can_show() {
+    let said = Account::new("").described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    for line in [
+        "fenced `chart` JSON block",
+        "fenced `mermaid` block",
+        "`ascii` block",
+        "fenced `lyrics` block",
+        "their exact Result URL",
+        "Never embed remote images in",
+        "or long research: keep a todo list with todo_write",
+        "Keep the list current",
+    ] {
+        assert!(prompt.contains(line), "{line}");
     }
 }
 

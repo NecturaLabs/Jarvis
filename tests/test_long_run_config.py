@@ -5,7 +5,7 @@ channel keeps its short limits. A guard against a run that goes nowhere replaces
 look-up caps (`no_progress_calls`).
 """
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -16,9 +16,6 @@ from jarvis.agent.constants import LONG_RUN_CEILING
 from jarvis.config import AgentConfig, ChatConfig, CodingChatConfig, CodingVoiceConfig, Config
 from jarvis_host import app
 from jarvis_host import modes as mode_state
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 FOUR_HOURS = 14400.0
 DAY = 86400.0
@@ -97,15 +94,7 @@ def test_a_limit_that_names_a_look_up_cap_still_adds_only_as_many_steps_as_look_
     assert limits.deeper == 4
 
 
-def test_the_todo_list_is_offered_to_the_web(tmp_path: Path) -> None:
-    del tmp_path
-    config: Any = Config()
-
-    registry = app.offered_registry(
-        config, [], "chat", coding=False, via="web", can_switch=False, voice_running=lambda: False
-    )
-
-    assert registry.get("todo_write") is not None
+def test_the_todo_list_is_offered_to_the_web() -> None:
     assert "todo_write" in offers.offer("web", "chat")
 
 
@@ -117,25 +106,3 @@ def test_the_voice_still_has_no_todo_list() -> None:
     )
 
     assert registry.get("todo_write") is None
-
-
-def _web_prompt(*, coding: bool) -> str:
-    config: Any = Config()
-    registry = app.offered_registry(
-        config, [], "chat", coding=coding, via="web", can_switch=False, voice_running=lambda: False
-    )
-    return app.system_prompt(config, "chat", coding=coding, registry=registry, via="web")
-
-
-def test_the_web_coding_prompt_asks_for_a_todo_list_kept_current() -> None:
-    prompt = _web_prompt(coding=True)
-
-    assert "todo_write" in prompt
-    assert "list current" in prompt  # coding mode names how it keeps the list
-
-
-def test_the_web_research_prompt_asks_for_a_todo_list_on_long_work() -> None:
-    prompt = _web_prompt(coding=False)
-
-    assert "todo_write" in prompt
-    assert "or long research: keep a todo list with todo_write" in prompt

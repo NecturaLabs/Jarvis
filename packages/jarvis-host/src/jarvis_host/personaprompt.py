@@ -1,12 +1,10 @@
 """The persona's lines in the system prompt: who Jarvis is and how it comes across.
 
 `identity_line` opens the prompt and `persona_block` sits under its rules
-(`jarvis_host.app.system_prompt`). A browser chat (`WEB_VIA`) is told the personality its user
-wrote as their description, not as what it is; the browser chat's local preview uses the same
-lines (`jarvis_host.webchat.chat`).
+(`jarvis_host.app.system_prompt`). The browser chat's local preview (`jarvis_host.webchat.preview`)
+is told the personality its user wrote as their description, not as what it is.
 """
 
-import re
 from typing import TYPE_CHECKING, Final
 
 from jarvis.contract import PROMPT
@@ -16,8 +14,6 @@ if TYPE_CHECKING:
 
     from jarvis.config import PersonaConfig
 
-WEB_VIA = "web"  # the browser chat's agent (`jarvis_host.webchat`), whose user writes the persona
-_OWNER_PHRASE = re.compile(r"\b([Tt])he(\s+)owner\b")
 _PERSONA: Final = PROMPT["persona"]
 _RULES: Final[dict[str, dict[str, str]]] = PROMPT["rules"]
 _DEFAULT_DESKTOP_PERSONALITY: Final[str] = _PERSONA["desktop"]
@@ -32,23 +28,10 @@ def web_personality(persona: PersonaConfig) -> str:
     return persona.personality
 
 
-def for_browser_user(text: str) -> str:
-    """Apply non-owner browser audience wording to shipped template text only."""
-    return _OWNER_PHRASE.sub(r"\1he\2user", text).replace("- Owner:", "- User:")
-
-
 def browser_audience(*, owner: bool) -> str:
     """Describe the verified browser audience; this instruction grants no tool authority."""
     said = PROMPT["audience"]
     return said["said"].format(audience=said["owner" if owner else "user"])
-
-
-def browser_wording(core: str, style: str, *, owner: bool) -> tuple[str, str]:
-    """Apply audience wording to shipped templates, never to supplied content or tool data."""
-    if not owner:
-        core = for_browser_user(core)
-        style = for_browser_user(style)
-    return core, f"{browser_audience(owner=owner)}\n\n{style}"
 
 
 def identity_line(persona: PersonaConfig, *, described: bool = False) -> str:
@@ -105,46 +88,31 @@ def voice_note(gender: str) -> str:
 
 
 ABILITIES: Final[list[list[str]]] = PROMPT["abilities"]["desktop"]
-WEB_ABILITIES: Final[list[list[str]]] = PROMPT["abilities"]["web"]
 PICTURES_SEEN: Final[str] = PROMPT["pictures"]["seen"]
-PICTURES_SEEN_WEB: Final[str] = PROMPT["pictures"]["seen_web"]
 PICTURES_UNSEEN: Final[str] = PROMPT["pictures"]["unseen"]
 HEARD_ALOUD: Final[str] = PROMPT["hearing"]["aloud"]
 PRINTED: Final[str] = PROMPT["hearing"]["printed"]
 
 
-def abilities_sentence(names: Iterable[str] | None, *, web: bool = False) -> str:
+def abilities_sentence(names: Iterable[str] | None) -> str:
     """Return the sentence naming what the offered tools can do."""
     offered = None if names is None else frozenset(names)
-    table = WEB_ABILITIES if web else ABILITIES
-    can = [what for tool, what in table if offered is None or tool in offered]
+    can = [what for tool, what in ABILITIES if offered is None or tool in offered]
     can.append(PROMPT["abilities"]["always"])
     listed = ", ".join(can[:-1]) + f" and {can[-1]}" if len(can) > 1 else can[0]
     return PROMPT["abilities"]["said"].format(listed=listed)
 
 
 SHARED_CHANNELS_RULE: Final[str] = PROMPT["shared_channels"]
-# Web chat never sings (its worker offers no `sing`), so its prompt has no word on singing.
-DESKTOP_SING_RULE: Final[str] = PROMPT["sing"]
-WEB_ABOUT_RULE: Final[str] = _RULES["about_rule"]["web"]
+SING_RULE: Final[str] = PROMPT["sing"]
 
 
-def undo_rule(*, web: bool, offered: frozenset[str] | None) -> str:
-    """Return the undo rule, matching desktop bytes exactly when `web` is False."""
-    queues = offered is None or "spotify_queue" in offered
-    kind = ("web" if queues else "web_without_queue") if web else "desktop"
-    return _RULES["undo_rule"][kind]
-
-
-def channel_prompt_fill(
-    *, web: bool, shared_channels: bool, offered: frozenset[str] | None
-) -> dict[str, str]:
-    """Return what fills the template's places that differ between the desktop and the web."""
+def channel_prompt_fill(*, shared_channels: bool, offered: frozenset[str] | None) -> dict[str, str]:
+    """Return what fills the template's places for the voice and the chat on this computer."""
     previews = offered is None or "browser_preview" in offered
     return {
-        **{rule: said["web" if web else "desktop"] for rule, said in _RULES.items()},
-        "undo_rule": undo_rule(web=web, offered=offered),
+        **{rule: said["desktop"] for rule, said in _RULES.items()},
         "site_check": PROMPT["site_check"] if previews else "",
         "shared_channels": SHARED_CHANNELS_RULE if shared_channels else "",
-        "sing_rule": "" if web else DESKTOP_SING_RULE,
+        "sing_rule": SING_RULE,
     }

@@ -338,16 +338,6 @@ def test_the_names_of_sections_are_the_files_words(tmp_path: Path) -> None:
     assert refused.value.origin is Origin.FILE
 
 
-def test_for_the_web_no_file_is_read_whoever_asks(tmp_path: Path) -> None:
-    config_file = tmp_path / "config.toml"
-    config_file.write_text("[audio]\n", encoding="utf-8")
-    asked = ops(Config(), "chat", LIMITS, files=lambda: {"config": config_file}, web=True)
-
-    assert asked.readable() == []
-    with pytest.raises(OperationError, match="config is not set up"):
-        asked.read({"file": "config"})
-
-
 def test_a_long_file_is_cut_to_the_channels_room(tmp_path: Path) -> None:
     config_file = tmp_path / "config.toml"
     config_file.write_text("[a]\n" + "x = 1\n" * 2000, encoding="utf-8")
@@ -518,26 +508,3 @@ def test_the_facts_say_to_give_only_what_was_asked() -> None:
     assert plain.splitlines()[-1] == (
         "Give only the facts the question asks for; leave the rest unsaid."
     )
-
-
-def test_web_facts_omit_host_paths_overrides_and_read_jarvis_file() -> None:
-    asked = ops(
-        Config(),
-        "chat",
-        LIMITS,
-        reported_model="fixture-model",
-        web=True,
-    )
-    assert [op.name for op in asked.operations()] == ["about_jarvis"]
-    text = asked.about({}).text
-    assert "browser chat" in text
-    assert "fixture-model" not in text  # Diagnostics names no model, so Jarvis cannot either
-    assert f"Version: {__version__}." in text
-    assert f"Context window: {LIMITS.context_tokens} tokens." in text
-    assert "300 seconds" not in text
-    assert "Strata" not in text
-    assert "tool calls" not in text
-    assert "/workspace" not in text
-    assert "config.toml" not in text
-    assert "read_jarvis_file" not in text
-    assert "Boundaries:" not in text

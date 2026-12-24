@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 from dataclasses import dataclass, replace
-from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -56,7 +55,7 @@ from jarvis_host import (
 )
 from jarvis_host import modes as mode_state
 from jarvis_host.about import about_ops
-from jarvis_host.agentmodes import AgentModes, ConversationModes, voice_modes
+from jarvis_host.agentmodes import AgentModes, voice_modes
 from jarvis_host.media import download, watch
 from jarvis_host.notes import notes_store
 from jarvis_host.owner import owner_details
@@ -85,14 +84,10 @@ from jarvis_host.personaprompt import (
     ABILITIES,
     HEARD_ALOUD,
     PICTURES_SEEN,
-    PICTURES_SEEN_WEB,
     PICTURES_UNSEEN,
     PRINTED,
-    WEB_VIA,
     abilities_sentence,
-    browser_audience,
     channel_prompt_fill,
-    for_browser_user,
     identity_line,
     persona_block,
     voice_note,
@@ -115,7 +110,7 @@ from jarvis_host.web.found import Found
 from jarvis_host.web.online import web_ops
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping, Sequence
+    from collections.abc import Callable, Collection, Mapping
 
     from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
     from jarvis.config_tools import ToolsConfig
@@ -183,32 +178,26 @@ def think_operation(limits: Limits) -> Operation | None:
     )
 
 
-def switch_operation(config: Config, *, coding: bool, reloads: bool = True) -> Operation:
+def switch_operation(config: Config, *, coding: bool) -> Operation:
     """Return the model's way to move a request to the other mode: coding, or back to normal.
 
     The model decides what counts as programming work; the agent then makes the switch and has
     the request answered again in the new mode. It changes what the PC runs: it is an action.
-    Where a switch loads no model (`reloads` off: the web chat, whose chats each keep a mode),
-    coding mode is also left by context, once the conversation has moved off programming.
     """
     remote = config.strata.mode == "remote"
-    title = (
-        ""
-        if coding or not reloads
-        else services.model_title(mode_state.effective(config, "coding"))
-    )
+    title = "" if coding else services.model_title(mode_state.effective(config, "coding"))
     return Operation.of(
         "switch_model",
         lambda args: Result(f"Switching to {args['mode']} mode.", mode=str(args["mode"])),
         {
             "to": "normal" if coding else "coding",
             "starts": not coding,
-            "ends": coding and reloads,
-            "moves_off": coding and not reloads,
+            "ends": coding,
+            "moves_off": False,
             "usual": "usual settings" if remote else "usual model",
             "title": f"{title}, " if title else "",
-            "chat": not reloads,
-            "remote": reloads and remote,
+            "chat": False,
+            "remote": remote,
         },
     )
 
@@ -297,9 +286,9 @@ def offered_lines(template: str, offered: frozenset[str] | None) -> str:
 _ABILITIES = ABILITIES
 
 
-def abilities(registry: Registry | None, *, web: bool = False) -> str:
+def abilities(registry: Registry | None) -> str:
     """Return the sentence that says what the model can do, from the tools `registry` offers."""
-    return abilities_sentence(None if registry is None else registry.names(), web=web)
+    return abilities_sentence(None if registry is None else registry.names())
 
 
 def _coding_channel(channel: Channel, registry: Registry | None) -> str:
@@ -308,30 +297,21 @@ def _coding_channel(channel: Channel, registry: Registry | None) -> str:
     return PROMPT["coding_by_voice"] if channel == "voice" else ""
 
 
-def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front-end options are keyword-only
+def system_prompt(
     config: Config,
     channel: Channel = "voice",
     *,
     coding: bool = False,
     registry: Registry | None = None,
     via: str | None = None,
-    reported_model: str | None = None,
-    web_owner: bool = False,
-    elsewhere: Collection[str] = (),
 ) -> str:
     """Render the shipped prompt for a channel with the owner's persona, skills and addendum.
 
     Voice asks for short spoken replies; chat for Markdown within its reply budget and format.
-    `elsewhere` names tools the model has that another program runs: a guide may need them too.
     """
-    web = via == WEB_VIA
-    user_audience = web
     prompts = files("jarvis").joinpath("prompts")
-    core = prompts.joinpath("core-web.md" if web else "core.md").read_text(encoding="utf-8")
+    core = prompts.joinpath("core.md").read_text(encoding="utf-8")
     style = prompts.joinpath(f"{channel}.md").read_text(encoding="utf-8")
-    if web:
-        style = "The user types to you in a browser chat. Reply in Markdown.\n{format}\n"
-        style += prompts.joinpath("chat-web.md").read_text(encoding="utf-8")
     words = int(round(config.chat.reply_tokens * WORDS_PER_TOKEN, -1))
     format_text = fill_template(
         prompts.joinpath(f"chat-{config.chat.response_format}.md")
@@ -339,56 +319,41 @@ def system_prompt(  # ruff: ignore[too-many-parameters, too-many-locals] - front
         .rstrip("\n"),
         {"words": str(words)},
     )
-    coding_file = "coding-web.md" if web else "coding.md"
-    coding_text = prompts.joinpath(coding_file).read_text(encoding="utf-8") if coding or web else ""
-    abilities_text = abilities(registry, web=web)
-    pictures_text = (
-        (PICTURES_SEEN_WEB if web else PICTURES_SEEN) if reads_pictures(config) else PICTURES_UNSEEN
-    )
-    if user_audience:
-        core = for_browser_user(core)
-        style = for_browser_user(style)
-        format_text = for_browser_user(format_text)
-        coding_text = for_browser_user(coding_text)
-        abilities_text = for_browser_user(abilities_text)
-        pictures_text = for_browser_user(pictures_text)
-    if web:
-        style = f"{browser_audience(owner=web_owner)}\n\n{style}"
+    coding_text = prompts.joinpath("coding.md").read_text(encoding="utf-8") if coding else ""
     guides = guides_for(config)
     offered = None if registry is None else frozenset(registry.names())
-    has = None if offered is None else offered.union(elsewhere)
     reads = offered is None or "read_skill" in offered
     fill = {
-        **channel_prompt_fill(web=web, shared_channels=config.channels.shared, offered=offered),
+        **channel_prompt_fill(shared_channels=config.channels.shared, offered=offered),
         "toolbox": toolbox_section(registry)
         if registry is not None and registry.get(USE_TOOLS) is not None
         else "",
-        "skills": guides.section(Prompt(channel, web=web, coding=coding, offered=has, reads=reads)),
-        "identity": identity_line(config.persona, described=web),
-        "persona": persona_block(config.persona, described=web, owner=not web),
+        "skills": guides.section(Prompt(channel, coding=coding, offered=offered, reads=reads)),
+        "identity": identity_line(config.persona),
+        "persona": persona_block(config.persona),
         "name": config.persona.name,
         "version": __version__,
         "context": str(channel_limits(config, channel).context_tokens),
-        "model": _served_model(config) if reported_model is None else reported_model,
+        "model": _served_model(config),
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
         "format": format_text,
         "pc_audio": _pc_audio_rule(config, channel),
-        "abilities": abilities_text,
-        "pictures_seen": pictures_text,
+        "abilities": abilities(registry),
+        "pictures_seen": PICTURES_SEEN if reads_pictures(config) else PICTURES_UNSEEN,
         "hearing": PRINTED if via == "ask" else HEARD_ALOUD,
         "front_end": PROMPT["front_end"].get(via, PROMPT["front_end"]["other"]),
         "coding_channel": _coding_channel(channel, registry),
         "where": PROMPT["where"][channel],
-        "workspace": PROMPT["workspace"]["web"] if web else _workspace_rule(config),
+        "workspace": _workspace_rule(config),
         "part_chars": str(write_part_chars(channel_limits(config, channel))),
     }
     text = core + "\n" + style + coding_text
     text = fill_template(offered_lines(text, offered), fill)
     text += guides.loaded().text("coding" if coding else channel)  # coding work has its own
     said = PROMPT["profile"]
-    where = said["web"] if web else said["desktop"].format(profile=paths.profile())
-    mode = "" if web else said["mode"].format(mode="coding" if coding else "normal")
+    where = said["desktop"].format(profile=paths.profile())
+    mode = said["mode"].format(mode="coding" if coding else "normal")
     text += said["said"].format(where=where, mode=mode)
     if addendum := config.persona.addendum.strip():
         text += PROMPT["addendum"]["own"].format(text=addendum)
@@ -490,12 +455,11 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
     shown: PictureCache | None = None,
     sessions: dict[str, browser.Browser] | None = None,
     coding: bool = False,
-    web_turn: bool = False,
 ) -> browserops.BrowserOps | None:
     """Return the headless browser's operations, or None when the channel does not offer them.
 
     Modes share a lazy browser through `sessions`. Public pages go through `online`.
-    Coding and Web can also preview a local build.
+    Coding can also preview a local build.
     """
     section = config.chat if channel == "chat" else config.agent
     program = shutil.which(browser.PROGRAM) if section.browser else None
@@ -512,11 +476,7 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         online.admit,
         page_chars=page_chars,
         shown=shown,
-        preview=preview_starter(config, program, allow_workspace_root=web_turn)
-        if coding or web_turn
-        else None,
-        act_preview_only=web_turn,
-        check_page=online.check_page if web_turn else None,
+        preview=preview_starter(config, program) if coding else None,
         why_not=online.why_not,
         addresses=online.addresses,
     )
@@ -526,11 +486,7 @@ preview_page = preview.preview_page
 
 
 def preview_starter(
-    config: Config,
-    program: str,
-    home: Path | None = None,
-    *,
-    allow_workspace_root: bool = False,
+    config: Config, program: str, home: Path | None = None
 ) -> Callable[[str], tuple[browser.Browser, str]]:
     """Return what starts a preview of the owner's own build at a path (ADR 0016)."""
     return lambda path: preview.open_preview(
@@ -539,7 +495,6 @@ def preview_starter(
         program,
         paths.runtime_dir() / "preview",
         idle_close_s=config.browser.idle_close_s,
-        allow_workspace_root=allow_workspace_root,
     )
 
 
@@ -712,22 +667,20 @@ def _decides(tools: ToolsConfig) -> Decides | None:
     return rustgate.decides(tools)
 
 
-def _offer(  # ruff: ignore[too-many-parameters] - what the flags are made from
+def _offer(
     config: Config,
     front: str | None,
     channel: Channel,
     limits: Limits,
     *,
     coding: bool,
-    previews: bool,
 ) -> offers.Offer:
     """Return the tools that belong to `front` on `channel` under these settings.
 
     The other flags of a rule say that something is there: without it no tool is made at all.
     """
     flags = {
-        "acts": previews or front != WEB_VIA,
-        "coding_shell": coding and front != WEB_VIA,  # the web has a shell of its own
+        "coding_shell": coding,
         "listen_to_pc": config.audio.listen_to_pc,
         "routed": limits.tools == "routed",
         "switches": switches_itself(config, channel),
@@ -759,22 +712,16 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     off: Collection[str] = (),
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
-    additional: Sequence[Operation] = (),
-    reported_model: str | None = None,
     front: str | None = None,
-    reloads: bool = True,
 ) -> Registry:
     """Return the operations for a channel, sized to its limits.
 
     Which of them `front` has, and their order, is in `contracts/operations/` (`offers`); None is
     the channel as such. Apply `off` before computing groups and skill prerequisites. Both modes can
-    share search results, browser sessions and the chat's todo list. Web uses only shipped guides,
-    with preview actions restricted to the private session. A registry reset forgets search results.
+    share search results, browser sessions and the chat's todo list. A registry reset forgets
+    search results.
     """
-    web_turn = front == WEB_VIA
-    offer = _offer(
-        config, front, channel, limits, coding=coding, previews="browser_preview" not in off
-    )
+    offer = _offer(config, front, channel, limits, coding=coding)
     room = limits.tool_text_chars - PAGE_HEADROOM
     pages = room if channel == "chat" else min(config.research.page_chars, room)
     web = config.model_copy(
@@ -784,11 +731,10 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
 
     def read_skill(offered: frozenset[str] | None = None) -> list[Operation]:
         values = skills.values_for(config, part_chars=write_part_chars(limits))
-        return guides.read_skill(limits.tool_text_chars, values, web=web_turn, offered=offered)
+        return guides.read_skill(limits.tool_text_chars, values, web=False, offered=offered)
 
     shown = chat_pictures() if channel == "chat" else None
-    person = "user" if web_turn else "owner"
-    memory = memory or memory_ops(paths.memory_file(), config.tools, web=web_turn)
+    memory = memory or memory_ops(paths.memory_file(), config.tools)
     online = web_ops(
         web,
         shown,
@@ -798,7 +744,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         owner=owner,
         memories=memory.like,
     )
-    online.check_sources = web_turn
     browsing = browser_ops(
         config,
         online,
@@ -807,7 +752,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         shown=shown,
         sessions=browsers,
         coding=coding,
-        web_turn=web_turn,
     )
     speech_voice = None if channel != "voice" or voice_control is None else voice_control.setting
     shell = (
@@ -818,12 +762,11 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             max_chars=limits.tool_text_chars,
             author=config.persona.name,
         )
-        if "run_command" in offer and not web_turn
+        if "run_command" in offer
         else None
     )
     ops = [
         *spotify,
-        *additional,
         *online.operations(),
         *(browsing.operations() if browsing is not None else []),
         *pc_operations(config, limits, shown=shown, watching=watching, address=online.address),
@@ -835,8 +778,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             limits,
             files_boundary(config),
             session_file=transcripts.current_file if transcripts is not None else lambda: None,
-            reported_model=reported_model,
-            web=web_turn,
         ).operations(),
         profileops.operation(config.tools),
         *download.downloads(config.tools).operations(),
@@ -865,13 +806,13 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         quiet_operation(),
         *([] if recording is None else [recording.operation()]),
         *([] if voice_control is None else [voice_control.operation()]),
-        (persona or persona_store(config.tools, person=person)).operation(spoken=not web_turn),
-        (notes or notes_store(config.tools, paths.notes_file(), person=person)).operation(),
+        (persona or persona_store(config.tools)).operation(),
+        (notes or notes_store(config.tools, paths.notes_file())).operation(),
         *memory.operations(),
-        (owner or owner_details(config.tools, person=person, web=web_turn)).operation(),
+        (owner or owner_details(config.tools)).operation(),
         (forgetter or Forgetter()).operation(),
         *(
-            [(transcripts or transcript_search(config.tools, web=web_turn)).operation(room=room)]
+            [(transcripts or transcript_search(config.tools)).operation(room=room)]
             if "search_transcripts" in offer
             else []
         ),
@@ -886,11 +827,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *sing_ops(config, channel, voice_running, speech_voice).operations(),
         *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
-        *(
-            [switch_operation(config, coding=coding, reloads=reloads)]
-            if "switch_model" in offer
-            else []
-        ),
+        *([switch_operation(config, coding=coding)] if "switch_model" in offer else []),
         no_action_operation(
             limits.reply_tokens * CHARS_PER_REPLY_TOKEN, allow_repeat=channel == "voice"
         ),
@@ -918,7 +855,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             *((todos.clear,) if todos is not None else ()),
             *((shell.reset,) if shell is not None else ()),
         ),
-        leaves=tuple(op.reset for op in (shell, browsing if web_turn else None) if op),
+        leaves=tuple(op.reset for op in (shell,) if op),
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
         beside=besidegate.beside(config.tools),
@@ -1094,16 +1031,12 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     found: Found | None = None,
     watching: ScreenWatch | None = None,
     todos: TodoList | None = None,
-    additional: Sequence[Operation] = (),
-    reported_model: str | None = None,
-    reloads: bool = True,
 ) -> Registry:
     """Return the operations an agent offers in a mode, without what is switched off.
 
     `config` is the mode's own (`mode_state.effective`). A tool switched off is not offered at all:
     by `boundaries.classes`, by coding mode's `tools_off`, one the caller (`via`) has no use for
-    (`offers`), and `switch_model` where the agent cannot switch. `reloads` says whether its switch
-    loads a model.
+    (`offers`), and `switch_model` where the agent cannot switch.
     """
     off: set[str] = {
         *switched_off(config),
@@ -1132,10 +1065,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         found=found,
         watching=watching,
         todos=todos,
-        additional=additional,
-        reported_model=reported_model,
         front=via,
-        reloads=reloads,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
     )
 
@@ -1212,7 +1142,7 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
     return voice_note(gender) + persona.note()
 
 
-def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
+def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each front end sets, and the setup of both modes
     config: Config,
     *,
     via: str | None = None,
@@ -1223,25 +1153,11 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     pc_enabled: Callable[[], bool] | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
-    model_client: StrataModel | None = None,
-    additional: Sequence[Operation] = (),
-    web_found: Found | None = None,
-    web_registry: Callable[[Registry], Registry] | None = None,
-    web_checks: Callable[[], str] = str,
-    web_owner: bool = False,
-    web_workspace_shell: bool = False,
-    web_elsewhere: Collection[str] = (),
-    coding_only: Sequence[Operation] = (),
-    conversation_mode: mode_state.Mode | None = None,
-    mode_changed: Callable[[str], None] = lambda _mode: None,
 ) -> Jarvis:
     """Assemble the agent from the config.
 
     `via` and `session` label audit events. With `switches_modes` it can change its mode.
     `model_off` says whether the model server was turned off, so that a request can say so.
-    Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
-    registry with the same per-request checks. `coding_only` adds tools just in Coding.
-    `web_elsewhere` are tools the program that asks the model has by itself.
 
     Raises:
         SetupError: the Spotify client ID or the Strata API key is missing, or
@@ -1250,13 +1166,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     """
     if config.strata.mode == "backend":
         raise SetupError(services.said("serves_only"))
-    own_mode = conversation_mode is not None
-    switches_modes = switches_modes and not own_mode and paths.profile() != paths.SANDBOX
-    if model_client is None:
-        config, key, model = _agent_model(config)
-        model = _knowing_when_off(model, model_off)
-    else:
-        model, key = model_client, ""
+    switches_modes = switches_modes and paths.profile() != paths.SANDBOX
+    config, key, model = _agent_model(config)
+    model = _knowing_when_off(model, model_off)
     privacy.expire_kept(config.privacy)
     ops = _spotify_ops(config)
     available = ops.operations()
@@ -1272,25 +1184,15 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     elsewhere = channel == "chat" or via == "ask"
     todos = TodoList() if channel == "chat" else None  # both modes share them: one conversation
     # Made before the agent, which is made below, after the operations.
-    web_turn = via == WEB_VIA
-    forgetter, transcripts = Forgetter(), transcript_search(config.tools, web=web_turn)
-    person = "user" if web_turn else "owner"
-    persona = persona_store(config.tools, person=person)  # one style for every front end
+    forgetter, transcripts = Forgetter(), transcript_search(config.tools)
+    persona = persona_store(config.tools)  # one style for every front end
     # One set of notes and one long-term memory for every front end; the memory's ranking follows
     # the language replies are in.
     notes, memory = (
-        notes_store(config.tools, paths.notes_file(), person=person),
-        memory_ops(
-            paths.memory_file(),
-            config.tools,
-            language=persona.language,
-            web=web_turn,
-            person=person,
-        ),
+        notes_store(config.tools, paths.notes_file()),
+        memory_ops(paths.memory_file(), config.tools, language=persona.language),
     )
-    owner = owner_details(
-        config.tools, person=person, web=web_turn
-    )  # read again from config once changed
+    owner = owner_details(config.tools)  # read again from config once changed
 
     audio_authority = (
         PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
@@ -1300,9 +1202,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         else None
     )
 
-    found = web_found or Found()
-
-    reported_model = model.probe().name or "a local model" if model_client is not None else None
+    found = Found()
 
     def setup(
         mode: mode_state.Mode,
@@ -1322,7 +1222,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             channel,
             coding=coding,
             via=via,
-            can_switch=switches_modes or own_mode,
+            can_switch=switches_modes,
             voice_running=voice_service_running if elsewhere else lambda: True,
             listening=listening,
             audio_authority=audio_authority if cfg.audio.listen_to_pc else None,
@@ -1338,29 +1238,10 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             found=found,
             watching=watch,
             todos=todos,
-            additional=(*additional, *(coding_only if coding else ())),
-            reported_model=reported_model,
-            reloads=not own_mode,
         )
         registry = hearing.gate_pc_tools(registry, pc_enabled)
-        if via == "web" and web_registry is not None:
-            registry = web_registry(registry)
-        prompt = system_prompt(
-            cfg,
-            channel,
-            coding=coding,
-            registry=registry,
-            via=via,
-            reported_model=reported_model,
-            web_owner=web_owner,
-            elsewhere=web_elsewhere,
-        )
-        client = (
-            model.with_mode_settings(cfg.model)
-            if model_client is not None
-            else _knowing_when_off(strata_model(cfg, key), model_off)
-        )
-        prompt += web_checks()
+        prompt = system_prompt(cfg, channel, coding=coding, registry=registry, via=via)
+        client = _knowing_when_off(strata_model(cfg, key), model_off)
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
     shared = shared_turns(config, via)
@@ -1369,23 +1250,15 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         if switches_modes
         else None
     )
-    agent_modes: AgentModes | ConversationModes | None
-    if own_mode:
-        agent_modes = ConversationModes(
-            setup, start=conversation_mode or "normal", changed=mode_changed
-        )
-    else:
-        agent_modes = voice_modes(
-            switcher,
-            setup,
-            pc_enabled=pc_enabled,
-            with_pc=lambda name, on: setup(name, pc_on=on),
-        )
-    start = conversation_mode or "normal"
-    normal = setup("normal") if agent_modes is None else agent_modes.setup(start)
-    # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`).
-    made = Agent if web_turn else partial(enginechoice.agent_for, config.agent)
-    agent = made(
+    agent_modes = voice_modes(
+        switcher,
+        setup,
+        pc_enabled=pc_enabled,
+        with_pc=lambda name, on: setup(name, pc_on=on),
+    )
+    normal = setup("normal") if agent_modes is None else agent_modes.setup("normal")
+    agent = enginechoice.agent_for(
+        config.agent,
         model,
         normal.registry,
         normal.system_prompt,
@@ -1395,9 +1268,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         audio_authorized=hearing.audio_permission(audio_authority, pc_enabled),
         live_setup=pc_enabled is not None,
         names=(config.persona.name,),
-        style=persona.web_note if web_turn else lambda: self_note(config, persona, voice_control),
+        style=lambda: self_note(config, persona, voice_control),
         notes=lambda: owner.note() + notes.note(),
-        language=str if web_turn else persona.language,
+        language=persona.language,
         limits=normal.limits,
         pictures=normal.pictures,
         actions=action_rate(config),
@@ -1407,11 +1280,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
         ),
         earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
-        recall=(
-            (lambda words: memory.recall(words, include_outside=False))
-            if web_turn and web_workspace_shell
-            else memory.recall
-        ),
+        recall=memory.recall,
     )
     forgetter.attach(agent)
     transcripts.attach(lambda: agent.memory.session)
@@ -1424,7 +1293,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         ops if config.spotify.client_id else None,
         lambda: speech_hint(config, ops.artist_names() if config.spotify.client_id else []),
         switcher,
-        agent_modes if isinstance(agent_modes, AgentModes) else None,
+        agent_modes,
         normal.pictures,
         watch,
         todos,

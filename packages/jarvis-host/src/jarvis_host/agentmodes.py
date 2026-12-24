@@ -1,6 +1,5 @@
-"""How an agent keeps its mode: Jarvis's shared one, or a conversation's own (`agent.Modes`)."""
+"""How an agent keeps Jarvis's shared mode (`agent.Modes`)."""
 
-import contextlib
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
@@ -8,7 +7,6 @@ from jarvis_host import modes as mode_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from contextlib import AbstractContextManager
 
     from jarvis.agent import Setup
     from jarvis.config import ChatConfig
@@ -96,60 +94,6 @@ class AgentModes:
         """Note a request answered in coding mode, so its idle time starts again."""
         if mode_state.current() == "coding":
             mode_state.mark_used()
-
-
-class ConversationModes:
-    """One conversation's own mode, switched without a model server (`agent.Modes`).
-
-    The web chat keeps each chat's mode with the chat: the agent starts in it, `switch_model` moves
-    it and the request is answered again there. Nothing loads and nothing is held, since every mode
-    uses the model client the agent was given; `changed` hears each switch.
-    """
-
-    def __init__(
-        self,
-        make: Callable[[mode_state.Mode], Setup],
-        *,
-        start: mode_state.Mode = "normal",
-        changed: Callable[[str], None] = lambda _mode: None,
-    ) -> None:
-        """Start in `start`; `make` builds each mode's setup, once."""
-        super().__init__()
-        self._make = make
-        self._mode: mode_state.Mode = start
-        self._changed = changed
-        self._made: dict[str, Setup] = {}
-
-    def current(self) -> str:
-        """Return the conversation's mode."""
-        return self._mode
-
-    def setup(self, mode: str) -> Setup:
-        """Return what the agent works with in `mode` (the normal mode's for an unknown one)."""
-        known: mode_state.Mode = "coding" if mode == "coding" else "normal"
-        if known not in self._made:
-            self._made[known] = self._make(known)
-        return self._made[known]
-
-    def switch(self, to: str, say: Callable[[str], None]) -> str:
-        """Move the conversation to `to`; return "" when done, else what to tell the owner."""
-        del say  # nothing loads, so there is nothing to say first
-        if to not in mode_state.MODES:
-            return f"There is no {to} mode."
-        self._mode = "coding" if to == "coding" else "normal"
-        self._changed(self._mode)
-        return ""
-
-    def used(self) -> None:
-        """Note nothing: the mode is the conversation's and never goes back by idling."""
-
-    def rest(self, say: Callable[[str], None]) -> None:
-        """Leave nothing: no model is held while the conversation is idle."""
-
-    @staticmethod
-    def answering() -> AbstractContextManager[object]:
-        """Return no mark: no other process switches this conversation's mode."""
-        return contextlib.nullcontext()
 
 
 def _pick_live_setup(

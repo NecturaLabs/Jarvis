@@ -127,12 +127,11 @@ def ask(  # ruff: ignore[too-many-parameters] - what one call says
     args: dict[str, Any],
     file: Path,
     *,
-    person: str,
     stopped: str,
     fields: tuple[str, ...] = ("text", "ok"),
     **more: str,
 ) -> dict[str, Any] | None:
-    """Return what the program did with a private `file` of `person` for the running request.
+    """Return what the program did with a private `file` of the owner for the running request.
 
     None when it did not take the call, and empty when nobody knows: it was sent and got no answer,
     or one without its `fields`. What the program refused, or could not do, is raised.
@@ -142,7 +141,7 @@ def ask(  # ruff: ignore[too-many-parameters] - what one call says
     asked = {
         "args": args,
         "request": known(request),
-        "whose": "account" if person == "user" else "owner",
+        "whose": "owner",
         **more,
     }
     try:
@@ -187,20 +186,18 @@ class MemoryOps:
         path: Path,
         *,
         language: Callable[[], str] = lambda: "",
-        web: bool = False,
-        person: str = "",
+        person: str = "owner",
     ) -> None:
         """Use `program` on the memories in `path`.
 
-        `person` is who they are of: the web chat's "user" with `web`, else the "owner". `language`
-        is the code replies are in ("": English).
+        `person` is who they are of: the "owner", or the "user" of an account of Jarvis Web.
+        `language` is the code replies are in ("": English).
         """
         super().__init__()
         self._program = program
         self._path = path
         self._language = language
-        self._web = web
-        self._person = person or ("user" if web else "owner")
+        self._person = person
 
     def _call(
         self,
@@ -211,11 +208,10 @@ class MemoryOps:
         only_reads: bool = False,
     ) -> dict[str, Any] | None:
         """Return the program's answer, None when it does not take the call, empty without one."""
-        theirs = self._web or self._person == "user"
         try:
             return self._program.call(
                 name,
-                {**args, "whose": "account" if theirs else "owner"},
+                {**args, "whose": "account" if self._person == "user" else "owner"},
                 session=SESSION,
                 within=WITHIN_S,
                 setting={"file": str(self._path.absolute()), "language": self._language()},
@@ -388,11 +384,10 @@ def memory_ops(
     tools: ToolsConfig,
     *,
     language: Callable[[], str] = lambda: "",
-    web: bool = False,
-    person: str = "",
+    person: str = "owner",
 ) -> MemoryOps:
     """Return the memory operations on `path`."""
-    return MemoryOps(program_of(tools), path, language=language, web=web, person=person)
+    return MemoryOps(program_of(tools), path, language=language, person=person)
 
 
 def program_of(tools: ToolsConfig) -> ToolProgram:

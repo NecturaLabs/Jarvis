@@ -19,6 +19,8 @@ from webchat_engine import ListModel, called, require_engine, said, with_model
 from jarvis import paths
 from jarvis.agent import Hooks
 from jarvis.config import AgentConfig, Config, ToolsConfig
+from jarvis.model import StrataModel
+from jarvis.secretfile import ensure_api_key
 from jarvis_host import toolprogram
 from jarvis_host.app import build
 from jarvis_host.toolprogram import ToolProgram
@@ -153,7 +155,10 @@ def _told(front: str, engine: str, folder: Path, monkeypatch: pytest.MonkeyPatch
     )
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     model = _Player([said("Hello.")])
-    jarvis = build(config, via=front, session="s", model_client=with_model(monkeypatch, model))
+    with_model(monkeypatch, model)
+    monkeypatch.setattr(StrataModel, "is_loaded", lambda _server: True)
+    ensure_api_key(paths.strata_key_file())
+    jarvis = build(config, via=front, session="s")
     jarvis.agent.handle("Hello.", Hooks())
     offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}
     results: list[str] = []
