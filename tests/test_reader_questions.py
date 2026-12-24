@@ -5,7 +5,8 @@ from __future__ import annotations
 import socket
 import threading
 import time
-from typing import TYPE_CHECKING, Any, override
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from test_web_browser import FakeAgentBrowser
@@ -250,6 +251,44 @@ def test_a_fault_is_logged_without_its_words(
     asker.answering.join(10)
     assert "RuntimeError at test_reader_questions.py:" in caplog.text
     assert "words of a page" not in caplog.text
+
+
+@pytest.mark.parametrize("what", ["look_up", "page"])
+def test_several_threads_may_ask_at_once_whether_the_program_left(what: str) -> None:
+    line, theirs = _pair()
+    found, faults = list[bool](), list[Exception]()
+
+    def asks(stopped: Callable[[], bool]) -> dict[str, Any]:
+        def often() -> None:
+            try:
+                found.extend([stopped() for _ in range(3000)])
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - for the test's own thread
+                faults.append(exc)
+
+        for _ in range(2):  # while the program waits, and once it left
+            threads = [threading.Thread(target=often) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            line.close()
+        return {}
+
+    ups = SimpleNamespace(look_up=lambda *about: asks(about[-1]))
+    if what == "look_up":
+        question = {"name": "web_read", "args": {}, "judged": False, "profile": "p"}
+        answer = entry.look_up
+    else:
+        question = {}
+
+        def looks(_ups: LookUps, _question: dict[str, Any], talk: Any) -> None:  # ruff: ignore[any-type] - the module's own class
+            asks(talk.stopped)
+
+        answer = questions.answers(looks)
+    answer(cast("Any", ups), {"request": "1a2b3c4d", **question}, theirs)
+
+    assert not faults
+    assert found == [False] * 12_000 + [True] * 12_000
 
 
 def test_a_stop_ends_a_browser_at_once(ups: LookUps, monkeypatch: pytest.MonkeyPatch) -> None:
