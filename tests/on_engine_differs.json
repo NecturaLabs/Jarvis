@@ -319,7 +319,6 @@
   {
     "why": "The engine sends no body without a message, so reading ahead ends in one. Nothing remembers it.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_the_start_of_a_request_is_read_ahead",
       "cli-rs/process/tests/process.rs::reading_ahead_asks_for_what_the_next_request_begins_with"
     ],
     "tests": [
