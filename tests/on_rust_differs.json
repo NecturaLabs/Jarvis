@@ -389,13 +389,11 @@
       "host-rs/agent/tests/kept.rs::a_spoken_conversation_stays_within_its_room"
     ],
     "tests": [
-      "test_agent_transcript.py::test_a_conversation_the_other_channel_forgot_resets_this_channels_operations",
       "test_agent_transcript.py::test_a_request_after_the_other_channel_forgot_starts_a_session_and_keeps_its_reply",
       "test_session.py::test_a_chat_reply_reaches_the_voice_as_plain_words",
       "test_session.py::test_a_spoken_request_never_shortens_what_the_chat_reads",
       "test_session.py::test_a_spoken_requests_memory_stays_within_its_own_budget",
-      "test_session.py::test_a_turn_not_written_while_the_file_was_busy_survives_the_other_sides_write",
-      "test_session.py::test_two_requests_answered_at_once_both_stay"
+      "test_session.py::test_a_turn_not_written_while_the_file_was_busy_survives_the_other_sides_write"
     ]
   },
   {
