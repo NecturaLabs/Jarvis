@@ -1320,6 +1320,7 @@ def _alive(pid: int) -> bool:
 
 # Where agent-browser (0.44) looks for a Chrome on Linux, under the home folder, after its own.
 _CHROME_IN_HOME: Final[list[str]] = _KNOWS["in_home"]  # `agent-browser install`, then others
+_CHROME_ON_PATH: Final[list[str]] = _KNOWS["on_path"]
 
 
 def chrome_path(home: Path) -> Path | None:
@@ -1332,6 +1333,16 @@ def chrome_path(home: Path) -> Path | None:
             if path.is_file():
                 return path
     return None
+
+
+def chrome_found(home: Path) -> bool:
+    """Return whether agent-browser has a Chrome to drive: its own, or one it falls back to.
+
+    `install.sh` asks this, and has agent-browser download one if not.
+    """
+    if any(shutil.which(name) for name in _CHROME_ON_PATH):
+        return True
+    return chrome_path(home) is not None
 
 
 def _daemon_timer(seconds: float, action: Callable[[], None]) -> threading.Timer:
