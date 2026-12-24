@@ -17,8 +17,8 @@ time as the program asks, by the owner's speech server, or by Voxtype with Jarvi
 file, and each frame is prepared for the model.
 
 Everything that comes back was made by anyone: the transcript and facts are outside text (web or
-file), the frames outside pictures. In the web chat, whose sandbox has no speech engine and no
-graphics card, the call is relayed to the server, which watches it here (`RELAY`).
+file), the frames outside pictures. The web chat's server watches what its users ask for here, too
+(`webchat/videos.py`).
 """
 
 from __future__ import annotations
@@ -69,7 +69,6 @@ MAX_FRAME_BYTES: Final[int] = LIMITS["frame_bytes"]
 WITHIN_S: Final = 3 * 3600.0
 VOXTYPE_SETTINGS = "voxtype-video.toml"
 LOCK_FILE = ".watching"  # in the work folder: one video at a time in all of Jarvis on this PC
-RELAY: Callable[[dict[str, Any]], Result] | None = None  # set by the web chat worker only
 NOT_WATCHED = say("watch", "not_one_to_watch")
 
 
@@ -131,8 +130,6 @@ class Watcher:
         path = None if link else self._readable(source)
         began = time.monotonic()
         try:
-            if RELAY is not None:  # the web chat's worker: its server watches it
-                return RELAY({**args, "source": url or str(path)})
             return self.watch_admitted(url, path, args)
         finally:
             request = current_request()

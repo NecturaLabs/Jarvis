@@ -22,7 +22,6 @@ from jarvis.operations import (
     OperationError,
     OperationRefusedError,
     OperationStoppedError,
-    Result,
     request_scope,
     validate_args,
 )
@@ -656,27 +655,6 @@ def test_a_stopped_request_stops_transcribing(tmp_path: Path) -> None:
         _op(watcher).run({"source": str(_file(tmp_path))})
 
     assert not list((tmp_path / "state" / "video").glob("watch-*"))
-
-
-def test_a_relayed_watch_goes_to_the_relay_once_allowed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    programs = _Programs()
-    watcher, admitted = _watcher(tmp_path, programs)
-    sent: list[dict[str, object]] = []
-
-    def relay(args: dict[str, object]) -> Result:
-        sent.append(args)
-        return Result("watched elsewhere", Origin.WEB)
-
-    monkeypatch.setattr(watch, "RELAY", relay)
-
-    result = _op(watcher).run({"source": URL, "frames": 4})
-
-    assert result.text == "watched elsewhere"
-    assert admitted == [URL]
-    assert sent == [{"source": URL, "frames": 4}]
-    assert programs.calls == []  # nothing runs here
 
 
 def test_jarvis_in_the_sandbox_profile_shares_the_live_watch_lock(

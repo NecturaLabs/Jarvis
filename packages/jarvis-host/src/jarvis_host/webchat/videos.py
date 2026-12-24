@@ -1,22 +1,17 @@
-"""`watch_video` in the web chat: the worker asks, the server watches.
+"""`watch_video` in the web chat: the tools of a request ask, the server watches.
 
-A profile's worker runs in a sandbox with no speech engine, no graphics card and no way to start
-the sandboxes FFmpeg and yt-dlp run in, so its `watch_video` (`media.watch.RELAY`) sends the
-call, already allowed by the worker's own checks, to the server as one `{"watch": …}` line, and
-waits for the `{"watched": …}` line the server writes back on its input. The server
-(`VideoHost`) checks the call again as it would any outside data: a web address, or a file in
-that profile's own workspace, opened one name at a time from the workspace following no link. It
-watches it here with the same `Watcher`, under the same one-at-a-time lock as Jarvis's own, and
-stops it when the turn is stopped. The worker checks the frames it gets back as any picture.
+They run in a sandbox with no speech engine, no graphics card and no way to start the sandboxes
+that FFmpeg and yt-dlp run in. So `jarvis-web tools` sends a call that it allowed as one
+`{"watch": …}` line and waits for the `{"watched": …}` line that comes back
+(`host-rs/agent/src/groups/media.rs`). The server (`VideoHost`) checks the call again as it would
+any outside data: a web address, or a file in that profile's own workspace, opened one name at a
+time from the workspace following no link. It watches it with the same `Watcher` as Jarvis's own
+tool, under the same one-at-a-time lock, and stops it when the turn is stopped.
 """
 
 import base64
-import binascii
 import functools
-import json
 import logging
-import queue
-import re
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -27,12 +22,9 @@ from jarvis.operations import (
     OperationRefusedError,
     OperationStoppedError,
     Result,
-    current_request,
     request_scope,
     validate_args,
 )
-from jarvis.pictures import Picture, PictureError, prepare
-from jarvis.policy import Origin
 from jarvis.web.page import is_one_word
 from jarvis_host.media import watch
 from jarvis_host.speechproc import client
@@ -42,93 +34,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-WORKSPACE = PurePosixPath("/workspace")  # the profile's workspace, as its worker sees it
-CHECK_S = 0.5  # how often the worker looks whether its request was stopped while it waits
-MAX_ANSWER_TEXT = 200_000
-GONE = "the chat's server did not answer, so the video was not watched."
-_FRAME_NAME = re.compile(r"frame at [0-9hms]{2,12}\Z")
-
-
-def ask_server(call: dict[str, Any]) -> None:
-    """Write the worker's `{"watch": …}` line, which the server reads."""
-    print(json.dumps({"watch": call}), flush=True)
-
-
-class VideoRelay:
-    """The worker's side: hands each call to the server and waits for what it found."""
-
-    def __init__(self, send: Callable[[dict[str, Any]], None] = ask_server) -> None:
-        """Send each call with `send`; the answers come through `answer`."""
-        super().__init__()
-        self._send = send
-        self._answers: queue.SimpleQueue[object] = queue.SimpleQueue()
-        self._calls = 0
-
-    def answer(self, event: object) -> None:
-        """Take the server's answer to a call (None: the server is gone, no answer comes)."""
-        self._answers.put(event)
-
-    def watch(self, args: dict[str, Any]) -> Result:
-        """Have the server watch `args`, already allowed, and return what it found (`answered`).
-
-        Raises:
-            OperationStoppedError: the request was stopped while it waited.
-        """
-        call = {key: args[key] for key in ("source", "start", "end", "frames") if key in args}
-        self._calls += 1
-        self._send({"id": self._calls, **call})
-        request = current_request()
-        while True:
-            try:
-                answer = self._answers.get(timeout=CHECK_S)
-            except queue.Empty:
-                if request is not None and request.cancelled():
-                    msg = "watching the video was stopped."
-                    raise OperationStoppedError(msg) from None
-                continue
-            # An answer to a call given up on earlier is not this one's.
-            if answer is None or (isinstance(answer, dict) and answer.get("id") == self._calls):
-                break
-        link = urlsplit(str(call["source"])).scheme in {"http", "https"}
-        return answered(answer, Origin.WEB if link else Origin.FILE)
-
-
-def answered(answer: object, origin: Origin) -> Result:
-    """Return the server's answer as the call's result, its frames checked again.
-
-    Raises:
-        OperationError: the answer is an error, or not one at all.
-        OperationRefusedError: the server refused the call.
-    """
-    if not isinstance(answer, dict):
-        raise OperationError(GONE)
-    error = answer.get("error")
-    if isinstance(error, str) and answer.get("refused") is True:
-        raise OperationRefusedError(error[:500])
-    if isinstance(error, str):
-        raise OperationError(error[:500])
-    text, note, looks = answer.get("text"), answer.get("note"), answer.get("looks")
-    if not isinstance(text, str) or not isinstance(note, str) or not isinstance(looks, list):
-        raise OperationError(GONE)
-    frames = []
-    for number, look in enumerate(looks[: watch.MAX_FRAMES], start=1):
-        frame = _frame(look, number)
-        if frame is not None:
-            frames.append(frame)
-    return Result(text[:MAX_ANSWER_TEXT], origin, looks=tuple(frames), note=note[:500])
-
-
-def _frame(look: object, number: int) -> Picture | None:
-    if not isinstance(look, dict) or not isinstance(look.get("data"), str):
-        return None
-    name = look.get("name")
-    name = name if isinstance(name, str) and _FRAME_NAME.fullmatch(name) else f"frame {number}"
-    try:
-        data = base64.b64decode(look["data"], validate=True)
-        return prepare(data, name, max_side=watch.FRAME_SIDE, drop_metadata=True)
-    except binascii.Error, PictureError:
-        log.warning("a frame the server sent could not be read as a picture")
-        return None
+WORKSPACE = PurePosixPath("/workspace")  # the profile's workspace, as its tools see it
 
 
 def encoded(result: Result) -> dict[str, Any]:
