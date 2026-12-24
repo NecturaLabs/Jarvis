@@ -163,8 +163,8 @@ class ArtifactOps:
         """Return what `made` makes of what the program did.
 
         Raises:
-            OperationError: the program refused it, or did not get to it. An `UncertainOutcomeError`
-                when it ended or hung with a write, which may be done.
+            OperationError: the program refused it, or did not get to it.
+            UncertainOutcomeError: it ended or hung with a write, which may be done.
         """
         if isinstance(content := args.get("content"), str):
             _check_size(content)
@@ -182,10 +182,13 @@ class ArtifactOps:
         done = answered(said, made, _refusal) if said is not None else None
         if done is not None:
             return done
+        path = args.get("path", ARTIFACTS_DIR)
         if not writes:
-            raise OperationError(SAID["unopened"].format(path=args.get("path", ARTIFACTS_DIR)))
-        uncertain = contract.FILES["written"]["uncertain"]
-        raise OperationError(uncertain) if said is None else UncertainOutcomeError(uncertain)
+            raise OperationError(SAID["unopened"].format(path=path))
+        written = contract.FILES["written"]
+        if said is None:  # it never had the call
+            raise OperationError(written["failed"].format(path=path))
+        raise UncertainOutcomeError(written["uncertain"])
 
 
 def _check_size(content: str) -> None:

@@ -19,6 +19,7 @@
     "comma": "a number can't start with a zero or hold a comma, so write 1000 and not 1,000",
     "brackets": "the expression has too many brackets inside brackets",
     "long": "the expression is too long",
+    "no_answer": "the program that works sums out did not answer",
     "characters": "the expression is too long (more than {most} characters)",
     "minus": "a % straight before a minus sign is unclear: write 7 % -3 for a remainder or 7% - 3",
     "double": "a double factorial is not worked out here; write (5!)! for a factorial of one",
