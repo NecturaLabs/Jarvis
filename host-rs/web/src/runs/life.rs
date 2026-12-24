@@ -102,7 +102,7 @@ type Starting =
 struct Drive {
     ticket: Ticket,
     /// The account's folder of runs, which no other server may use meanwhile.
-    lease: File,
+    lease: Lease,
     send: Send,
     /// Its file has it. A command needs none.
     is_saved: bool,
@@ -163,7 +163,7 @@ pub struct Cut {
 
 /// Why a cut request does not go on now.
 enum NotYet {
-    /// Another one of the account is before it.
+    /// Another one of the account is before it, here or in another program.
     Refused(Refused),
     Failed,
 }
@@ -981,7 +981,13 @@ impl Life {
         profile: &str,
         file: &Path,
     ) -> Result<bool, NotYet> {
-        let lease = block_in_place(|| lease(&run::folder(&self.root, profile)))?;
+        let lease = match block_in_place(|| lease(&run::folder(&self.root, profile))) {
+            // Another program has the account, as one that takes its time to stop.
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                return Err(NotYet::Refused(Refused::Busy));
+            }
+            taken => taken?,
+        };
         let before = block_in_place(|| meta_of(file));
         let queued = before.as_ref().and_then(queued);
         let asked = Asked::Recover { profile, file };
@@ -1131,13 +1137,23 @@ impl Life {
     }
 }
 
-/// Keeps every other server away from an account's runs until the file is closed.
-fn lease(folder: &Path) -> io::Result<File> {
+/// Keeps every other server away from an account's runs until it is dropped.
+#[derive(Debug)]
+struct Lease(File);
+
+impl Drop for Lease {
+    /// Closing the file is not enough: a program that is just being started may have it open as well.
+    fn drop(&mut self) {
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
+
+fn lease(folder: &Path) -> io::Result<Lease> {
     super::files::make(folder)?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let folder: File = rustix::fs::open(folder, flags, Mode::empty())?.into();
     flock(&folder, FlockOperation::NonBlockingLockExclusive)?;
-    Ok(folder)
+    Ok(Lease(folder))
 }
 
 /// The entry of the queue that a cut request was.
