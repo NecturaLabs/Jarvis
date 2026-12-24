@@ -323,6 +323,7 @@ impl Report {
         });
         let mut report = Self::default();
         let found = &mut report.found;
+        found.add(programs::starts(known));
         found.add(settings.part());
         found.add(model.map(Looks::part).unwrap_or_default());
         if let Some((wake, engines, needs)) = here {

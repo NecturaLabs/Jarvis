@@ -199,15 +199,17 @@ Two groups of tests start real scopes and sandboxes, so they need a user service
 
 The program `jarvis-ctl`, behind the command `jarvisctl`. The script
 [`packages/jarvis-host/scripts/jarvisctl`](../packages/jarvis-host/scripts/jarvisctl), which the package installs under
-that name, starts it, and starts Python where there is none.
+that name, starts it, and starts nothing in its place.
 It starts the program only in the `.venv` of a checkout: the checkout, the program and every folder between them belong to
 the user, and no one else, a group included, may write there.
 
-The program must also be the one that was put there, by the `SHA256SUMS` beside it. Where it is not, the script starts
-nothing, says to run `install.sh --programs` and ends with 127, for which systemd does not start a service again. Only
-`update` and `restart`, which mend an install, are Python's then. A program that was found whole is noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again
-once one of them changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within
-two seconds instead, and Python takes over when it does not. So does one on a PC whose `sha256sum` cannot run.
+The program must also be the one that was put there, by the `SHA256SUMS` beside it. A program that was found whole is
+noted in `.whole` beside it, with its size, inode and times and the start of the PC, and read again once one of them
+changed. A build without sums, such as one that Cargo made in the checkout, has to say its version within two seconds
+instead. So does one on a PC whose `sha256sum` cannot run.
+
+Where the program cannot be started, the script says why and what to run (`install.sh --programs`, or `chmod go-w` on
+what others may write to), and ends with 127, for which systemd does not start a service again.
 
 - `jarvis-ctl command <Python environment> <words…>` is `jarvisctl <words…>`. It answers every line itself, also for an
   agent (as one line of JSON) and in the `sandbox`. The words of the command line are in

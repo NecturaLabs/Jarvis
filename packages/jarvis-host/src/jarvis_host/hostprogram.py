@@ -151,7 +151,8 @@ def never_started(environment: Path) -> tuple[str, str]:
         way = [one for one in (*reversed(path.parents), path) if checkout in one.parents]
         links = (one for one in way if one.is_symlink() and checkout not in one.resolve().parents)
         link = next(links, path)
-        fix = _said("program_outside_fix", link=link)
+        installer = shlex.quote(str(checkout / "install.sh"))
+        fix = _said("program_outside_fix", link=link, installer=installer)
         return _said("program_outside", path=path, real=real), fix
     places = [one for one in (*reversed(real.parents), real) if one.is_relative_to(checkout)]
     found = [(place, place.stat()) for place in places]

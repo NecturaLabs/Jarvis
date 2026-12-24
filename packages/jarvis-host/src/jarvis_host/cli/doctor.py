@@ -772,10 +772,7 @@ def _program_check(what: str, path: Path, why: str, *, needed: str = "") -> _Che
     if is_damaged and checkouts:
         installer = shlex.quote(str(checkouts[0] / "install.sh"))
         fix = _say("program_damaged_fix", installer=installer)
-    said = needed or "program_wrong"
-    if is_damaged and path.name == CTL:
-        said = "program_stopped"
-    return [(False, _say(said, what=what, why=why), fix)], []
+    return [(False, _say(needed or "program_wrong", what=what, why=why), fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
