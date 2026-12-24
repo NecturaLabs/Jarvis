@@ -731,6 +731,8 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                     self.record("taken_over", if over.overlap { mark } else { json!({}) });
                 }
                 self.turn.adds(words);
+                // Once the PC's sound may have been in it, that holds for all of the request.
+                self.turn.request().overlap |= over.overlap;
                 for group in self.works.calls.groups {
                     group.heard(words);
                 }
