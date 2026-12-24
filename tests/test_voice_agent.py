@@ -1,12 +1,13 @@
 """The voice service's requests, answered by `jarvis-tools` as Python answers them."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from ask_sides import Answer, Side, built, calls, says, unlike
-from strata_fixture import engine_run_config
+from ask_sides import KEY, Answer, Side, built, calls, says, unlike
+from strata_fixture import engine_run_config, install_engine
 from voice_sides import Talk
 
 if TYPE_CHECKING:
@@ -20,6 +21,7 @@ ASKS = {"words": "What time is it?"}
 HEARD = {"words": "And <i>here</i>?", "whose": {"origin": "pc_audio"}}
 # Of this computer, so the tool refuses it before it reaches anyone.
 PAGE: dict[str, object] = {"url": "http://127.0.0.1:9/"}
+CODES = calls(("switch_model", {"mode": "coding"}))
 SUM = calls(("calculate", {"expression": "12 * 12"}))
 
 
@@ -66,6 +68,61 @@ def _view(side: Side) -> None:
     # As large as the chat's room was, so the voice reads its own summary.
     budgets = {"chat": 900_000}
     _saved(side, "conversation.json", turns=turns, views={"voice": view}, budgets=budgets)
+
+
+def _says_more(side: Side, *lines: str) -> None:
+    with (side.root / "config/jarvis-host/config.toml").open("a", encoding="utf-8") as out:
+        out.write("\n".join(["", "[coding.voice]", "auto = true", *lines, ""]))
+
+
+def _far(side: Side) -> None:
+    """Have the model's server be on another computer: a mode then changes nothing there."""
+    file = side.root / "config/jarvis-host/config.toml"
+    settings = file.read_text(encoding="utf-8")
+    line = settings.split("\n", 2)[1]  # what follows `[model]`
+    url = line.split('"')[1].removesuffix("/v1")
+    file.write_text(settings.replace(line, ""), encoding="utf-8")
+    served = ["[strata]", 'mode = "remote"', f'url = "{url}"', "allow_plain_http = true"]
+    _says_more(side, *served)
+    key = side.state / "strata-remote.json"
+    key.write_text(json.dumps({"key": KEY, "url": f"{url}/v1"}), encoding="utf-8")
+    key.chmod(0o600)
+
+
+def _off(side: Side) -> None:
+    """Have a model for coding, and the server's unit turned off: only its files change."""
+    usual = engine_run_config(side.root)
+    coder = usual.with_name("coder.json")
+    coder.write_text(usual.read_text(encoding="utf-8"), encoding="utf-8")
+    install_engine(side.root / "components")
+    _says_more(
+        side,
+        "[strata]",
+        f'run_config = "{usual}"',
+        f'coding_run_config = "{coder}"',
+        f'components_parent = "{side.root / "components"}"',
+        "min_free_ram_mib = 0",
+    )
+    control = side.root / "bin" / "systemctl"
+    said = "LoadState=loaded\\nActiveState=inactive\\nResult=success\\nConditionResult=yes\\n"
+    control.write_text(
+        f"""#!/bin/sh
+case "$*" in
+*is-active*) echo inactive; exit 3 ;;
+*show*) printf '{said}ConditionTimestampMonotonic=0\\n' ;;
+esac
+""",
+        encoding="utf-8",
+    )
+
+
+def _sandbox(side: Side) -> None:
+    """Have the voice service start in the profile for trying things out."""
+    for folder, name in (("config", "config.toml"), ("state", "strata.env")):
+        live = side.root / folder / "jarvis-host"
+        (own := live / "sandbox").mkdir(mode=0o700)
+        shutil.copy2(live / name, own / name)
+    (side.state / "profile").write_text("sandbox\n", encoding="utf-8")
 
 
 TALKS = {
@@ -399,6 +456,77 @@ TALKS = {
     ),
     "with a digest in the log": Talk(
         [ASKS], [SUM, said("144.")], '[privacy]\naudit_text = "digest"\n'
+    ),
+    "a request that goes on in coding mode": Talk(
+        [ASKS, ASKS, {**ASKS, "mode": "normal"}],
+        [CODES, said("Here."), said("Still here."), said("Back.")],
+        before=_far,
+    ),
+    "a request that goes back from coding mode": Talk(
+        [{**ASKS, "mode": "coding"}, ASKS],
+        [calls(("switch_model", {"mode": "normal"})), said("Back."), said("Still back.")],
+        before=_far,
+    ),
+    "a mode asked for twice, and after something was done": Talk(
+        [ASKS, {**ASKS, "mode": "normal", "words": "Remember the kettle."}],
+        [
+            *(CODES, CODES, said("Here.")),
+            *(calls(("remember", {"note": "The kettle."})), CODES, said("No.")),
+        ],
+        before=_far,
+    ),
+    "a mode asked for by others": Talk(
+        [HEARD, {**ASKS, "whose": {"scheduled": True}}, ASKS],
+        [CODES, said("No."), CODES, said("No."), said("Noon.")],
+        before=_far,
+    ),
+    "a coding mode that nobody used for long": Talk(
+        [{**ASKS, "mode": "coding 99999"}, ASKS], [said("Noon."), said("One.")], before=_far
+    ),
+    "a mode that somebody else changes": Talk(
+        [ASKS, {**ASKS, "mode": "coding"}, {"reads": "prime_if_changed"}, ASKS],
+        [said("Noon."), said("One."), said("Two.")],
+        before=_far,
+    ),
+    "a request that goes on in coding mode, with a model of its own": Talk(
+        [ASKS, ASKS, {**ASKS, "mode": "coding 99999"}],
+        [CODES, said("Here."), said("Still here."), said("Back.")],
+        before=_off,
+    ),
+    "another profile and back": Talk(
+        [ASKS, {**ASKS, "profile": "sandbox"}, {**ASKS, "profile": "live"}],
+        [said("Noon."), said("One.")],
+    ),
+    "a service that runs in the other profile": Talk(
+        # It stays in one mode, whatever a file says.
+        [
+            {**ASKS, "mode": "coding"},
+            {**ASKS, "profile": "live"},
+            {**ASKS, "profile": "sandbox"},
+        ],
+        [said("Noon."), said("One.")],
+        before=_sandbox,
+    ),
+    "another voice": Talk(
+        [
+            {**ASKS, "voice": "kokoro:bf_emma"},
+            {"reads": "prime_if_changed", "voice": "kokoro:bm_george"},
+            ASKS,
+        ],
+        [said("Noon."), ONE, said("One.")],
+    ),
+    "another voice after a call": Talk(
+        [HEARD, {**HEARD, "voice": "kokoro:bm_george"}, ASKS],
+        [said("Here."), said("There."), said("Noon.")],
+    ),
+    "PC audio that is switched on and off": Talk(
+        [
+            {**ASKS, "hears_pc": False},
+            {**ASKS, "hears_pc": True},
+            {"reads": "prime_if_changed"},
+            {**ASKS, "hears_pc": False},
+        ],
+        [said("Noon."), said("One."), said("Two.")],
     ),
 }
 

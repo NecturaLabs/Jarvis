@@ -48,16 +48,18 @@ _NO_SOUND: Final = "nothing can be played here."
 class VoiceTools:
     """What the program asks of the tools here, for one request."""
 
-    registry: Registry
+    registry: Callable[[], Registry]  # those of the mode that Jarvis is in now
     hooks: Hooks
     # What calls were bound to: JSON keeps no difference between some values that they compare.
     _bound: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
 
     def answer(self, asked: Mapping[str, Any]) -> dict[str, object]:
         """Return what the program is told of one step of a call: what came of it, or why not."""
-        op = self.registry.get(str(asked["name"]))
+        op = self.registry().get(str(asked["name"]))
         if op is None:
             return _failed("broken", "no such tool")
+        if op.offered is not None and not op.offered():  # switched off during the request
+            return _failed("refused", "it was switched off.")
         steps: dict[object, Callable[[Operation, dict[str, Any]], object]] = {
             "facts": _facts,
             "prepare": self._prepared,
@@ -76,7 +78,7 @@ class VoiceTools:
 
     def start_of(self, name: str, cut: str) -> dict[str, Any] | None:
         """Return the arguments with which a call that was cut runs after all."""
-        op = self.registry.get(name)
+        op = self.registry().get(name)
         return None if op is None or op.cut_args is None else op.cut_args(cut)
 
     @contextlib.contextmanager

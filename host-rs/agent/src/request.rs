@@ -15,7 +15,7 @@ use jarvis_records::{
     bytes, new_session,
     transcript::{Shown, Transcript},
 };
-use jarvis_services::{Mode, Place, mode};
+use jarvis_services::{Mode, Place, mode, profiles};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
 use jarvis_tools_memory::recall_limit;
@@ -40,7 +40,7 @@ use crate::{
     shared::Shared,
     shortcuts::{self, Reach},
     start::Asked,
-    talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
+    talk::{Live, Talk, Tools, as_said, given, kept, note, remembered, today},
     tool::{Desk, GATE, Group, Nobody, audited},
     turn::Turn,
 };
@@ -229,12 +229,14 @@ pub fn new_part() -> String {
 
 impl Jarvis<'_> {
     /// What a request works with in a mode. An error says what of the settings cannot be used.
-    pub fn setup(&self, mode: Mode) -> Result<Setup, String> {
+    fn setup(&self, mode: Mode, live: &Live) -> Result<Setup, String> {
+        let mut settings = self.settings.clone();
+        live.put_into(&mut settings["audio"]);
         Setup::of(
             self.front,
             mode,
             false,
-            self.settings,
+            &settings,
             self.place,
             self.version,
             &self.voice,
@@ -264,13 +266,17 @@ impl Jarvis<'_> {
     }
 
     /// The answer to a request that comes after the user chose another profile: this program still has the
-    /// folders of the one it was started in, so the model is not asked and nothing is kept.
-    pub fn stale(&self, chosen: &str, running: &str) -> String {
+    /// folders of the one it was started in, so the model is not asked and nothing is kept. Nothing otherwise.
+    pub fn stale(&self) -> Option<String> {
+        let (chosen, running) = (profiles::chosen(self.place), profiles::name(self.place));
+        if chosen == running {
+            return None;
+        }
         let why = json!({"reason": "environment changed", "running": running, "chosen": chosen});
         self.audit(String::new(), None)
             .record("request_refused", why);
         let with = [("chosen", chosen), ("running", running)];
-        fill(endings::said("stale"), &with)
+        Some(fill(endings::said("stale"), &with))
     }
 
     /// Forgets a conversation, and with it all that its tools keep and run.
@@ -308,26 +314,29 @@ impl Jarvis<'_> {
         }
     }
 
-    /// Puts a conversation into the mode that holds now. What runs on for it in the other one ends.
+    /// Puts a conversation into the mode that holds now, with what the voice service changed. What runs on
+    /// for it in the other mode ends.
     pub(crate) fn follow(&self, talk: &mut Talk) -> Result<Arc<Setup>, String> {
         let mode = self.modes.current();
-        if let Some(now) = talk.now.as_ref().filter(|now| now.mode == mode) {
+        let live = &talk.live;
+        let is_right = |it: &&Arc<Setup>| it.mode == mode && live.is_in(&it.values["audio"]);
+        if let Some(now) = talk.now.as_ref().filter(is_right) {
             return Ok(now.clone());
         }
-        let setup = match talk.made.iter().find(|setup| setup.mode == mode) {
+        let setup = match talk.made.iter().find(is_right) {
             Some(setup) => setup.clone(),
-            None => Arc::new(self.setup(mode)?),
+            None => Arc::new(self.setup(mode, live)?),
         };
-        if let Some(before) = talk.now.replace(setup.clone()) {
+        let before = talk.now.replace(setup.clone());
+        if let Some(before) = before.filter(|before| before.mode != mode) {
             let tools = talk.tools.iter().find(|(mode, _)| *mode == before.mode);
             if let Some((_, tools)) = tools {
                 let desk = self.desk(&before, String::new(), Stop::default());
                 tools.iter().for_each(|group| group.left(&desk));
             }
         }
-        if !talk.made.iter().any(|made| made.mode == mode) {
-            talk.made.push(setup.clone());
-        }
+        talk.made.retain(|made| made.mode != mode);
+        talk.made.push(setup.clone());
         Ok(setup)
     }
 

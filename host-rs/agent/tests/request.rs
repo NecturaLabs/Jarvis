@@ -22,8 +22,8 @@ use jarvis_agent::{
     groups,
     request::{Jarvis, Mark, Modes, Reply, Wish},
     run::{Hears, Over},
-    talk::Talk,
-    tool::{Asked, Done, Failed, Group},
+    talk::{Live, Talk},
+    tool::{Asked, Desk, Done, Failed, Group},
 };
 use jarvis_gate::{Args, OwnerOnly, Request};
 use jarvis_model::fault::Kind;
@@ -1061,6 +1061,54 @@ fn a_call_and_the_user_have_conversations_of_their_own() {
         .collect();
     let (own, heard) = (("owner_speech", false), ("pc_audio", true));
     assert_eq!(asked, [own, heard, heard, own, own]);
+}
+
+/// Tools that must be left alone: the mode of their conversation does not change.
+struct Stay;
+
+impl Group for Stay {
+    fn has(&self, _: &str) -> bool {
+        false
+    }
+
+    fn run(&self, _: &Asked<'_>) -> Result<Done, Failed> {
+        panic!("it has no tool");
+    }
+
+    fn left(&self, _: &Desk) {
+        panic!("what runs for the conversation was ended");
+    }
+}
+
+#[test]
+fn what_the_voice_service_changed_holds_from_the_next_request_on() {
+    fn stay(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Stay)]
+    }
+    let home = Home::new(SETTINGS);
+    let answers = ["One.", "Two.", "Three."].map(replies);
+    let given = |asked: &Value| {
+        let tools = asked["tools"].as_array().unwrap().iter();
+        let has_ears = tools
+            .clone()
+            .any(|it| it["function"]["name"] == "pc_audio_listen");
+        let says = asked["messages"][0]["content"].as_str().unwrap();
+        let is_said = |words| says.contains(words);
+        (has_ears, is_said("You also hear"), is_said("You are male"))
+    };
+    voice(&home, stay, answers.into(), |jarvis, talk, model| {
+        let mut asks = |voice: &str, hears_pc| {
+            talk.live = Live {
+                voice: voice.into(),
+                hears_pc,
+            };
+            says((jarvis, talk, model), "Go on.", Whose::default());
+            given(model.asked.lock().unwrap().last().unwrap())
+        };
+        assert_eq!(asks("", None), (false, false, false));
+        assert_eq!(asks("kokoro:bm_george", Some(true)), (true, true, true));
+        assert_eq!(asks("kokoro:bf_emma", Some(false)), (false, false, false));
+    });
 }
 
 #[test]

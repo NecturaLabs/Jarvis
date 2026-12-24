@@ -2,6 +2,7 @@
   "hello": {
     "python": "/usr/bin/python3",
     "version": "1.0.0",
+    "sandbox": false,
     "voice": {
       "authority": true,
       "recalls_s": 180,
@@ -21,17 +22,21 @@
         "commands": "any",
         "delegated": false,
         "scheduled": false,
-        "steered_by": ["web"]
+        "steered_by": ["web"],
+        "live": { "voice": "kokoro:bf_emma", "hears_pc": true }
       }
     },
-    "ahead": { "required": { "request": "a1", "what": "conversation" }, "optional": {} },
+    "ahead": {
+      "required": { "request": "a1", "what": "conversation" },
+      "optional": { "live": { "voice": "", "hears_pc": null } }
+    },
     "glance": {
       "required": {
         "request": "g1",
         "picture": "data:image/png;base64,iVBORw0KGgo=",
         "condition": "the download is done"
       },
-      "optional": {}
+      "optional": { "live": { "voice": "", "hears_pc": null } }
     },
     "spoken_over": { "required": { "request": "r1" }, "optional": {} },
     "stop": { "required": { "request": "r1" }, "optional": {} },

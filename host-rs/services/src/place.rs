@@ -87,13 +87,17 @@ impl Place {
     /// The place of the profile the user chose. `None` without a home folder, when a path is no text,
     /// and for a sandbox that holds a link: Python leaves that one, and says so.
     pub fn chosen(python: &Path) -> Option<Self> {
-        let folders = Folders::of_user()?;
-        let live = Self::new(&folders, false, python)?;
+        let live = Self::in_profile(python, false)?;
         if profiles::chosen(&live) != SANDBOX {
             return Some(live);
         }
-        let sandbox = Self::new(&folders, true, python)?;
-        profiles::link(&sandbox).is_none().then_some(sandbox)
+        Self::in_profile(python, true)
+    }
+
+    /// The place of a profile, whichever one is chosen now.
+    pub fn in_profile(python: &Path, sandbox: bool) -> Option<Self> {
+        let place = Self::new(&Folders::of_user()?, sandbox, python)?;
+        (!sandbox || profiles::link(&place).is_none()).then_some(place)
     }
 
     /// Reads the settings as they are now.

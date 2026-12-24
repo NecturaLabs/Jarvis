@@ -40,6 +40,7 @@ use crate::{
     run::{Hears, OWNER, Over},
     server::Servers,
     shortcuts::Reach,
+    talk::Live,
     tool::Group,
 };
 
@@ -53,6 +54,8 @@ pub struct About {
     /// The Python it runs in, and the version of the Jarvis that is installed there.
     pub python: PathBuf,
     pub version: String,
+    /// It runs in the profile for trying things out. That stays so until it ends, whatever is chosen.
+    pub sandbox: bool,
     pub voice: Voice,
 }
 
@@ -86,6 +89,8 @@ enum Said {
         /// Whether plain words may do without the model.
         #[serde(default)]
         commands: Reach,
+        #[serde(default)]
+        live: Live,
     },
     Stop {
         request: String,
@@ -94,14 +99,18 @@ enum Said {
     Ahead {
         request: String,
         what: What,
+        #[serde(default)]
+        live: Live,
     },
-    /// Words were said over the request. They wait until it asks for them.
     /// To look at a picture that a watch took.
     Glance {
         request: String,
         picture: String,
         condition: String,
+        #[serde(default)]
+        live: Live,
     },
+    /// Words were said over the request. They wait until it asks for them.
     SpokenOver {
         request: String,
     },
@@ -115,6 +124,7 @@ enum Said {
 struct Job {
     asks: Asks,
     now: Now,
+    live: Live,
 }
 
 /// What the service says of a request while it runs.
@@ -383,6 +393,7 @@ fn listen(
                 overlap,
                 wake_gap_s,
                 commands,
+                live,
             } => {
                 let is_foreign = origin == PC_AUDIO;
                 ensure!(is_foreign || origin == OWNER, "nobody else may ask");
@@ -409,16 +420,20 @@ fn listen(
                     commands,
                 };
                 let asks = Asks::Answer(wish);
-                if gives.send(Job { asks, now }).is_err() {
+                if gives.send(Job { asks, now, live }).is_err() {
                     bail!("nobody works any more");
                 }
             }
             Said::Ahead { request, .. } if lock(&link.running).is_some() => {
                 link.was_read(&request, None); // the request reads what it needs
             }
-            Said::Ahead { request, what } => {
+            Said::Ahead {
+                request,
+                what,
+                live,
+            } => {
                 let (asks, now) = (Asks::Ahead(request, what), Now::of(service));
-                if gives.send(Job { asks, now }).is_err() {
+                if gives.send(Job { asks, now, live }).is_err() {
                     bail!("nobody works any more");
                 }
             }
@@ -429,6 +444,7 @@ fn listen(
                 request,
                 picture,
                 condition,
+                live,
             } => {
                 let asks = Asks::Glance {
                     name: request,
@@ -436,7 +452,7 @@ fn listen(
                     condition,
                 };
                 let now = Now::of(service);
-                if gives.send(Job { asks, now }).is_err() {
+                if gives.send(Job { asks, now, live }).is_err() {
                     bail!("nobody works any more");
                 }
             }
@@ -546,7 +562,8 @@ fn answers(
     about: &About,
     toolbox: &Arc<Toolbox>,
 ) -> Result<(), String> {
-    let place = Place::chosen(&about.python).ok_or("the folders of Jarvis cannot be found")?;
+    let place = Place::in_profile(&about.python, about.sandbox)
+        .ok_or("the folders of Jarvis cannot be found")?;
     let mut settings = place.settings().map_err(|refused| refused.0)?.values;
     let servers = Servers::of(&mut settings, &place)?;
     let own = |values: &Map<String, Value>, place: &Place, session: &str| {
@@ -579,6 +596,7 @@ fn answers(
     };
     let mut talk = jarvis.talk()?;
     while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
+        talk.live.clone_from(&job.live);
         let wish = match &job.asks {
             Asks::Answer(wish) => wish,
             Asks::Ahead(name, what) => {
@@ -603,6 +621,12 @@ fn answers(
             request: &wish.name,
             now: &job.now,
         };
+        if let Some(text) = jarvis.stale() {
+            service.say(&text);
+            let outcome = "failed";
+            done(&service, &Reply { text, outcome });
+            continue;
+        }
         match jarvis.answer(&mut talk, wish, &service, &job.now.stop) {
             Ok(reply) => done(&service, &reply),
             Err(why) => lost(&job, link, &why),

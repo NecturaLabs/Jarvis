@@ -15,6 +15,7 @@ use jarvis_records::typed;
 use jarvis_services::Mode;
 use regex::Regex;
 use rustix::time::{ClockId, clock_gettime};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
@@ -50,6 +51,35 @@ const REPLIES: &str = "no_action";
 
 pub(crate) type Tools = Vec<Box<dyn Group>>;
 
+/// What the voice service changed since the settings were read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Live {
+    /// The voice that it speaks in. Empty for the one of the settings.
+    pub voice: String,
+    /// Whether it hears what the PC plays. None: as in the settings.
+    pub hears_pc: Option<bool>,
+}
+
+impl Live {
+    fn changes(&self) -> impl Iterator<Item = (&'static str, Value)> {
+        let voice = (!self.voice.is_empty()).then(|| ("voice", (*self.voice).into()));
+        let hears_pc = self.hears_pc.map(|is_on| ("listen_to_pc", is_on.into()));
+        voice.into_iter().chain(hears_pc)
+    }
+
+    /// Whether `[audio]` says the same.
+    pub(crate) fn is_in(&self, audio: &Value) -> bool {
+        self.changes().all(|(name, value)| audio[name] == value)
+    }
+
+    pub(crate) fn put_into(&self, audio: &mut Value) {
+        for (name, value) in self.changes() {
+            audio[name] = value;
+        }
+    }
+}
+
 pub struct Talk {
     pub conversation: Conversation,
     /// After so many seconds without a request it is forgotten. 0 is never.
@@ -76,6 +106,7 @@ pub struct Talk {
     pub(crate) call: Call,
     /// How Jarvis talked in the last request.
     pub(crate) style: Option<String>,
+    pub live: Live,
 }
 
 pub(crate) fn now() -> Duration {
@@ -106,6 +137,7 @@ impl Talk {
             shared: None,
             call: Call::default(),
             style: None,
+            live: Live::default(),
         }
     }
 

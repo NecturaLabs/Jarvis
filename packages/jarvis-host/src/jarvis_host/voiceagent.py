@@ -21,6 +21,7 @@ import socket
 import threading
 import time
 import weakref
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 from jarvis import logfiles
@@ -111,7 +112,7 @@ class _Line:
 class _Request:
     """One request at the program, with the hooks of whoever made it."""
 
-    def __init__(self, line: _Line, name: str, hooks: Hooks, tools: Registry) -> None:
+    def __init__(self, line: _Line, name: str, hooks: Hooks, tools: Callable[[], Registry]) -> None:
         super().__init__()
         self._tools = VoiceTools(tools, hooks)
         self._line, self._name, self._hooks = line, name, hooks
@@ -262,30 +263,25 @@ class _Request:
             self._line.send("answer", question=said["question"], said=answer)
 
 
+@dataclass(frozen=True, slots=True)
+class Service:
+    """What this voice service has for its requests. All but `about` may change while it runs."""
+
+    about: Mapping[str, object]  # what the program must know of it at its start
+    tools: Callable[[], Registry]  # of which the program asks for those that only it can do
+    # Whether the owner let those heard in PC audio act for them at a time.
+    authorized: Callable[[float | None], bool] = lambda _at: False
+    live: Callable[[], Mapping[str, object]] = dict  # what differs from the settings by now
+    sees: Callable[[], bool] = lambda: False  # whether the model can see pictures now
+
+
 class VoiceAgent:
     """Stands where `jarvis.agent.Agent` does for the voice service."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - what this service alone knows
-        self,
-        path: Path,
-        audit: AuditLog,
-        tools: Registry,
-        about: Mapping[str, object],
-        *,
-        authorized: Callable[[float | None], bool] = lambda _at: False,
-        sees: Callable[[], bool] = lambda: False,
-    ) -> None:
-        """Have the program at `path` answer. `about` is what it must know of this service.
-
-        Of `tools` it asks for those that only this service can do. `authorized` says whether the
-        owner let those heard in PC audio act for them at a time, and `sees` whether the model can
-        see pictures now.
-        """
+    def __init__(self, path: Path, audit: AuditLog, service: Service) -> None:
+        """Have the program at `path` answer what `service` hears."""
         super().__init__()
-        self._sees = sees
-        self._authorized = authorized
-        self._tools = tools
-        self._path, self._audit, self._about = path, audit, dict(about)
+        self._path, self._audit, self._service = path, audit, service
         self._answering, self._ahead = threading.Lock(), threading.Lock()
         self._looking = threading.Lock()
         self._names = map(str, itertools.count(1))  # of readings ahead and of pictures
@@ -298,7 +294,7 @@ class VoiceAgent:
         if self._line is None or self._line.gone.is_set():
             if self._line is not None:
                 self._line.cut()  # what is left of the one that ended
-            self._line = _Line(self._path, self._about)
+            self._line = _Line(self._path, self._service.about)
             self._lines[:] = [self._line]
         return self._line
 
@@ -322,7 +318,9 @@ class VoiceAgent:
             asked = {
                 "words": text,
                 "origin": origin.value,
-                "delegated": heard and not scheduled and self._authorized(hooks.pc_audio_at),
+                "delegated": heard
+                and not scheduled
+                and self._service.authorized(hooks.pc_audio_at),
                 "scheduled": scheduled,
                 "steered_by": sorted(steered_by),
                 "recording": hooks.input_recording,
@@ -330,14 +328,16 @@ class VoiceAgent:
                 "overlap": hooks.pc_overlap,
                 "wake_gap_s": hooks.pc_wake_gap_s,
                 "commands": hooks.commands.value,
+                "live": self._service.live(),
             }
             try:
                 line = self._running()
             except OSError as exc:
                 log.error("the program that answers cannot be used: %s", exc)  # ruff: ignore[logging-error-instead-of-exception] - the reason says it all
                 return self._lost(hooks, started=False)
+            request = _Request(line, labels["request"], hooks, self._service.tools)
             try:
-                reply, outcome = _Request(line, labels["request"], hooks, self._tools).run(**asked)
+                reply, outcome = request.run(**asked)
             except _LostError:
                 line.cut()
                 self._line = None
@@ -382,7 +382,7 @@ class VoiceAgent:
                 return None  # a request reads what it needs
             try:
                 line, name = self._running(), next(self._names)
-                line.send("ahead", request=name, what=what)
+                line.send("ahead", request=name, what=what, live=self._service.live())
             except OSError:
                 return False
             finally:
@@ -399,7 +399,7 @@ class VoiceAgent:
 
     def sees(self) -> bool:
         """Whether the model of the mode Jarvis is in can see pictures."""
-        return self._sees()
+        return self._service.sees()
 
     def glance(self, picture: Picture, condition: str) -> bool:
         """Return whether `picture` shows `condition`, for a watch (`Agent.glance`).
@@ -414,7 +414,13 @@ class VoiceAgent:
                 return False  # the watch drops what was seen below a request
             try:
                 line, name = self._running(), next(self._names)
-                line.send("glance", request=name, picture=picture.data_url(), condition=condition)
+                line.send(
+                    "glance",
+                    request=name,
+                    picture=picture.data_url(),
+                    condition=condition,
+                    live=self._service.live(),
+                )
             except OSError as exc:
                 raise ModelError(str(exc)) from exc
             finally:

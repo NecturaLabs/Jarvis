@@ -54,6 +54,15 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   still noticed before each request: what the file holds counts, and turns that it never had follow it.
 - A file that somebody deleted is a conversation that ended, so the tools forget what they kept of it, too.
 
+### The mode, the profile and what changes meanwhile
+
+- The program follows the mode that all of Jarvis shares, leaves a coding mode that nobody used for long, and changes
+  it for the user's own request, as `jarvisctl model` does.
+- The service says at the start which profile it runs in. After the user chose the other one, each request is answered
+  with that, without the model, until the service was started again.
+- The settings are read once, at the program's start. With each request, and with each reading ahead, the service says
+  what it changed since: the voice it speaks in, and whether it hears the PC's own sound.
+
 ### Reading ahead
 
 - At the wake word the service has the program ask the model for what the next request begins with. The question is the
