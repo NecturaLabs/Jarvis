@@ -119,7 +119,7 @@ mod tests {
             "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJ",
             "data:image/png;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEA",
             "data:image/png;base64,%%%",
-            "https://example.org/a.png",
+            "https://pictures.example/a.png",
         ] {
             assert_eq!(pictures(&[unread]), most, "{unread}");
         }
