@@ -1,16 +1,1 @@
-[
-  {
-    "why": "The case names what the engine does apart from what Python does.",
-    "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
-    ],
-    "tests": [
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[answers.json: a failed action is not reported as done]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[answers.json: thinking in the answer never reaches the user]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[languages.json: an action that began and failed is not done]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[speech.json: a deed that never happened is not said, and what was said is not said again]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[speech.json: after an action failed, no deed is said before the whole answer is checked]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[speech.json: an answer that repeats what was said before the call goes on after it]"
-    ]
-  }
-]
+[]

@@ -5,7 +5,7 @@ request; words heard in PC audio steer only a request PC audio began, and stay o
 steer stops the answer being written or played, and the model decides what the rest becomes.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from rust_agent import Agent, Limits
@@ -263,18 +263,6 @@ def test_a_steer_after_the_reply_gets_time_for_the_rest() -> None:
     assert agent.handle("talk", voice.hooks(until_heard=until_heard)) == "The rest."
 
 
-def test_typed_steering_still_joins_as_the_owners_words() -> None:
-    model = ScriptedModel([_say("Yes.")])
-    agent, audit = _agent(model, [])
-
-    typed = iter([["and quickly"]])
-    agent.handle("well?", Hooks(steer=lambda: next(typed, list[str]())))
-
-    steered = [e for e in audit.events if e["event"] == "steered"]
-    assert steered
-    assert steered[0]["origin"] == "owner_speech"
-
-
 def test_steer_is_exported_with_owner_speech_as_its_default_origin() -> None:
     assert Steer("x").origin is Origin.OWNER_SPEECH
     assert not Steer("x").heard
@@ -349,67 +337,6 @@ def test_pc_audio_no_longer_steers_a_call_the_owner_took_over() -> None:
     assert not any("transfer the money" in text for text in _texts(model, 0))
     refused = [e for e in audit.events if e["event"] == "steer_refused"]
     assert [e["origin"] for e in refused] == ["pc_audio"]
-
-
-def _typed(voice: Voice, shown: list[str]) -> Hooks:
-    """Hooks the way the web chat's worker gives them: shown in a window, typed steers."""
-    return replace(voice.hooks(), speak=None, preview=shown.append, steer_cuts_answer=False)
-
-
-def test_a_typed_steer_does_not_cut_an_answer_already_on_the_page() -> None:
-    first = "Chess began in India. It reached Persia. Then Europe took it up."
-    model = ScriptedModel([_say(first), _say("Unused.")])
-    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
-    shown: list[str] = []
-
-    def after_piece(_number: int) -> None:
-        if shown:  # typed once the answer's words are on the page
-            voice.when[0] = True
-
-    model.after_piece = after_piece
-    agent, audit = _agent(model, [])
-
-    reply = agent.handle("the history of chess", _typed(voice, shown))
-
-    assert reply == first  # finished whole, not set aside and written again
-    assert len(model.seen) == 1
-    assert voice.taken == 0  # the words wait: they go out as the next request
-    assert "answer_set_aside" not in [e["event"] for e in audit.events]
-
-
-def test_a_typed_steer_still_cuts_output_nothing_has_shown_yet() -> None:
-    model = ScriptedModel([_say("Chess began in India."), _say("Checkers came from Alquerque.")])
-    voice = Voice([Steer("make it about checkers", Origin.OWNER_SPEECH)])
-    model.during = lambda: voice.when.__setitem__(0, True)  # typed while the model thinks
-    agent, _ = _agent(model, [])
-
-    reply = agent.handle("the history of chess", _typed(voice, []))
-
-    assert reply == "Checkers came from Alquerque."
-    assert voice.taken == 1
-    assert _texts(model, 1)[-1].endswith("make it about checkers")
-
-
-def test_a_typed_steer_keeps_an_answer_written_as_the_reply_call() -> None:
-    # The live model answers through `no_action`'s `reply`: that call is the answer, not an action
-    # to set aside for the steer, so it must not be written again with the steer read.
-    first = "Chess began in India. It reached Persia. Then Europe took it up."
-    model = ScriptedModel([_call("no_action", {"reply": first}), _say("Unused.")])
-    voice = Voice([Steer("also name one famous player", Origin.OWNER_SPEECH)])
-    shown: list[str] = []
-
-    def after_piece(_number: int) -> None:
-        if shown:  # typed once the answer's words are on the page
-            voice.when[0] = True
-
-    model.after_piece = after_piece
-    agent, _ = _agent(model, [])
-
-    reply = agent.handle("the history of chess", _typed(voice, shown))
-
-    assert reply == first
-    assert len(model.seen) == 1
-    assert voice.taken == 0  # the words wait: they go out as the next request
 
 
 def test_a_spoken_steer_still_sets_a_reply_call_aside_and_the_model_answers_again() -> None:

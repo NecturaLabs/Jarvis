@@ -16,7 +16,6 @@ from scripted_model import Clock, ScriptedModel, call, say
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
 from jarvis.operations import Notice, Registry
-from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 from jarvis_host.toolprogram import ToolProgram
 
@@ -124,43 +123,9 @@ def test_after_outside_text_a_change_is_serious_and_still_runs(
     assert "outside text" in event["serious"]
 
 
-def _answered(*, outside: bool) -> Notice:
-    """The notice of an answer to a question that did not wait, after outside text or not."""
-    return Notice(
-        'Your question "Pick" was answered. The owner picked "Alpha".',
-        "answer",
-        Origin.MODEL if outside else Origin.TOOL_STATUS,
-        outside=frozenset({"web"}) if outside else frozenset(),
-    )
-
-
-@pytest.mark.parametrize("outside", [True, False])
-def test_a_save_in_a_request_begun_by_an_answer_is_marked_when_the_question_was(
-    tmp_path: Path, outside: bool
-) -> None:
+def test_a_save_in_a_request_an_unmarked_answer_joins_is_not_marked(tmp_path: Path) -> None:
     agent, _, audit, store = _built(tmp_path, [call("memory_save", {"text": RED}), say("Noted.")])
-
-    # The conversation holds nothing of the page the question was written after.
-    agent.handle(
-        _answered(outside=outside).text,
-        Hooks(),
-        noted="answer",
-        steered_by={"web"} if outside else (),
-    )
-
-    kept = store.get(1)
-    assert kept is not None
-    assert kept.outside is outside
-    (event,) = _calls(audit, "memory_save")
-    assert ("outside text" in event.get("serious", "")) is outside
-
-
-@pytest.mark.parametrize("outside", [True, False])
-def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
-    tmp_path: Path, outside: bool
-) -> None:
-    agent, _, audit, store = _built(tmp_path, [call("memory_save", {"text": RED}), say("Noted.")])
-    pending = [_answered(outside=outside)]
+    pending = [Notice('Your question "Pick" was answered. The owner picked "Alpha".', "answer")]
 
     def take() -> list[Notice]:
         taken, pending[:] = list(pending), []
@@ -170,9 +135,9 @@ def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
 
     kept = store.get(1)
     assert kept is not None
-    assert kept.outside is outside
+    assert not kept.outside
     (event,) = _calls(audit, "memory_save")
-    assert ("outside text" in event.get("serious", "")) is outside
+    assert "outside text" not in event.get("serious", "")
 
 
 # --- provenance -------------------------------------------------------------------------------

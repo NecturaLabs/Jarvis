@@ -7,7 +7,6 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from agent_words import PICTURES_OFF
 from kept_tools import TranscriptSearch, kept_program
 from rust_agent import Agent, Limits
 from scripted_model import ScriptedModel, call, say
@@ -16,7 +15,6 @@ from test_agent import Clock, Counter
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
 from jarvis.operations import Registry
-from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.transcript import Transcript, index_note, sessions
 from jarvis_host.app import no_action_operation
@@ -116,19 +114,6 @@ def test_turns_the_other_channel_added_leave_this_channels_operations_alone(
     chat.handle("thanks", NO)
 
     assert resets == []
-
-
-def test_a_picture_the_model_cannot_see_keeps_the_request_and_the_reply() -> None:
-    kept = Transcript(None, "chat")
-    agent = Agent(ScriptedModel([]), Registry([]), "system", AuditLog(None), {}, transcript=kept)
-    shot = Picture("shot.png", "image/png", b"\x89PNG", 1, 1)
-
-    assert agent.handle("what is this?", NO, pictures=[shot]) == PICTURES_OFF
-
-    kinds = [(r["type"], r.get("subtype")) for r in kept.records]
-    assert kinds == [("user", None), ("system", "reply")]
-    assert kept.records[-1]["content"] == PICTURES_OFF
-    assert {r["sessionId"] for r in kept.records} == {agent.memory.session}
 
 
 # --- earlier sessions are the owner's: search and index for their own requests only (ADR 0037) ---

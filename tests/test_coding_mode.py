@@ -13,7 +13,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 from jarvis import config, operations, paths
 from jarvis.audit import AuditLog
 from jarvis.config import Config
-from jarvis.hooks import Hooks, Steer
+from jarvis.hooks import Hooks
 from jarvis.model import TODAY
 from jarvis.operations import (
     Operation,
@@ -22,7 +22,6 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
@@ -197,7 +196,6 @@ def _agent(
     *,
     mode: str = "normal",
     refuse: str = "",
-    pictures: bool = False,
 ) -> tuple[Agent, _Modes]:
     normal = Setup(
         "normal prompt",
@@ -218,7 +216,6 @@ def _agent(
         {},
         limits=normal.limits,
         modes=kept,
-        pictures=pictures,
     )
     return agent, kept
 
@@ -328,17 +325,6 @@ def test_a_request_stopped_before_the_switch_is_made_does_not_switch() -> None:
     assert kept.mode == "normal"
 
 
-def test_no_switch_to_a_model_that_cannot_see_the_request_s_picture() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("It shows a cat.")])
-    agent, kept = _agent(model, pictures=True)
-
-    reply = agent.handle("build this", HOOKS, pictures=[Picture("a.png", "image/png", b"x", 1, 1)])
-
-    assert reply == "It shows a cat."
-    assert kept.switched == []
-    assert "cannot see the picture" in _tool_results(model.seen[1])[0]
-
-
 def test_a_request_answered_again_has_the_time_of_its_new_mode() -> None:
     left: list[float] = []
 
@@ -433,48 +419,6 @@ def test_a_request_heard_in_pc_audio_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert kept.mode == "normal"
-
-
-def test_a_request_the_owner_took_over_from_pc_audio_stays_theirs_in_the_new_mode() -> None:
-    later = [Steer("and the river", Origin.PC_AUDIO), Steer("yes, code it and note it")]
-    over: list[Steer] = []
-
-    def finds(_args: dict[str, Any]) -> Result:
-        over.extend(later)  # said while it runs, so before the model is asked again
-        return Result("Two notes.")
-
-    def steer() -> list[Steer]:
-        taken, over[:] = over[:], []
-        return taken
-
-    nothing = {"type": "object", "properties": {}, "additionalProperties": False}
-    look = Operation("find_notes", "Find notes.", nothing, finds, side_effect=False)
-    model = _Model(
-        [
-            _call("find_notes", {}),
-            _call("switch_model", {"mode": "coding"}),
-            _call("write_note", {}),
-            _reply("Noted."),
-        ]
-    )
-    write = Operation(
-        "write_note",
-        "Write a note.",
-        nothing,
-        lambda _args: over.append(Steer("and the sea", Origin.PC_AUDIO)) or Result("Written."),
-        spoken_summary=lambda _args: "write a note",
-    )
-    agent, kept = _agent(model, [look, write])
-
-    assert agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO) == "Noted."
-
-    assert kept.switched == ["coding"]
-    assert _tool_results(model.seen[-1])[-1].startswith("Written.")  # the owner asked for it
-    asked = json.dumps(model.seen[-1])
-    assert "and the sea" not in asked  # nobody else's words steer it any more
-    for heard in ("the harbour?", "and the river"):
-        assert asked.count(heard) == asked.count(f"<heard>{heard}</heard>") == 1
-    assert asked.count("yes, code it and note it") == 1
 
 
 def test_an_agent_follows_a_mode_switched_elsewhere_at_its_next_request() -> None:

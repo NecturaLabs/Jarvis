@@ -1,4 +1,7 @@
-"""The requests in `contracts/cases/agent`, which the Rust engine answers as well."""
+"""The requests in `contracts/cases/agent`, asked of the agent of the PC.
+
+The engine's own test `the_shared_requests_end_as_agreed` holds the engine to the same ends.
+"""
 
 import json
 import re
@@ -46,10 +49,26 @@ FILES = (
     "steering.json",
     "working.json",
 )
+# Words that somebody writes while a request runs, which only a window sends. The test of the engine
+# `the_shared_requests_end_as_agreed` has every case.
+WRITTEN = frozenset(
+    {
+        "words added after the page count",
+        "more words heard there join the request that began there",
+        "once the user takes it over, what was heard names no target",
+        "the user's words name the target of a request that they took over",
+        "words that were written are not misheard",
+        "words added while it works name a target",
+        "added words reach the model before its next step",
+        "words added during the last look-up come before the answer",
+        "words added after the last look-up get look-ups of their own",
+    }
+)
 CASES = [
     pytest.param(case, id=f"{name}: {case['name']}")
     for name in FILES
     for case in json.loads((FOLDER / name).read_text(encoding="utf-8"))
+    if case["name"] not in WRITTEN
 ]
 # The tools a case can name: whether each acts, and where its words come from.
 TOOLS = {
@@ -302,8 +321,8 @@ class Played:
 
 @pytest.mark.parametrize("case", CASES)
 def test_a_shared_request_ends_as_agreed(case: Json, tmp_path: Path) -> None:
-    """Hold the Python agent to the shared answer, or to the one it is known to give instead."""
-    expected = case["expect"] | case.get("python", {}).get("expect", {})
+    # The voice on the PC lets a file name no target.
+    expected = case["expect"] | case.get("strict", {}).get("expect", {})
     assert case.get("status", STATUS_LINES["es"]) == STATUS_LINES["es"]
     assert not Played(case, tmp_path).missed(expected)
 

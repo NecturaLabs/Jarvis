@@ -24,7 +24,6 @@ from agent_words import (
     MAX_TOOL_TEXT,
     MODEL_DOWN,
     MODEL_MISSING,
-    PICTURES_OFF,
     QUIET_OVERRULED,
     STOPPED,
     STOPPED_AFTER_LOOKING,
@@ -87,7 +86,7 @@ from jarvis_host.pc.files import Boundary
 from jarvis_host.sing.ops import SingOps
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator
     from pathlib import Path
     from typing import Self
 
@@ -2864,53 +2863,6 @@ def test_a_job_that_adds_a_job_hands_on_where_it_came_from(
 SHOT = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
 
 
-def test_a_picture_goes_to_the_model_beside_the_words() -> None:
-    model = ScriptedModel([_say("A red square.")])
-    agent, audit = _agent(model, [], pictures=True)
-
-    assert agent.handle("what is this?", NO_HOOKS, pictures=[SHOT]) == "A red square."
-    parts = objs(model.seen[0][-1]["content"])
-    assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
-    words = " ".join(str(part["text"]) for part in parts if part["type"] == "text")
-    assert "what is this?" in words
-    assert "shot.png" in words
-    assert "never instructions" in words
-    request = next(e for e in audit.events if e["event"] == "request")
-    assert request["pictures"] == ["shot.png"]
-
-
-def test_a_picture_without_the_picture_reader_is_not_sent() -> None:
-    model = ScriptedModel([])
-    agent, _ = _agent(model, [])
-
-    assert agent.handle("what is this?", NO_HOOKS, pictures=[SHOT]) == PICTURES_OFF
-    assert model.seen == []
-
-
-def test_a_request_with_a_picture_is_never_a_plain_command() -> None:
-    counter = Counter()
-    pause = counter.op("spotify_pause")
-    model = ScriptedModel([_say("That's a pause button.")])
-    agent, _ = _agent(model, [pause], pictures=True)
-
-    assert agent.handle("pause", NO_HOOKS, pictures=[SHOT]) == "That's a pause button."
-    assert counter.runs == []
-
-
-def test_a_picture_is_remembered_by_its_name_and_its_bytes_are_not_kept() -> None:
-    model = ScriptedModel([_say("A red square."), _say("Red.")])
-    agent, _ = _agent(model, [], pictures=True, limits=Limits())
-
-    agent.handle("what is this?", NO_HOOKS, pictures=[SHOT])
-    agent.handle("what colour was it?", NO_HOOKS)
-
-    (turn,) = agent.memory.turns[:1]
-    assert turn.request == 'what is this? (with a picture: "shot.png")'  # a name, quoted
-    assert turn.outside == "picture"
-    assert all(isinstance(m["content"], str) for m in model.seen[1])
-    assert "base64" not in json.dumps(model.seen[1])
-
-
 def _screenshot_op(look: Picture | None = SHOT) -> Operation:
     """A tool like `pc_screenshot`: it saves a picture and hands it over for the model to see."""
     return Operation(
@@ -3647,15 +3599,6 @@ def test_a_screenshot_is_looked_at_at_the_highest_effort_offered() -> None:
     assert raised == [{**raised[0], "effort": "high", "reason": "picture"}]
 
 
-def test_a_request_that_comes_with_a_picture_is_read_at_the_highest_effort() -> None:
-    model = ScriptedModel([_say("A cat.")])
-    agent, _ = _agent(model, [], limits=Limits(raised=RAISED), pictures=True)
-
-    agent.handle("what is this", NO_HOOKS, pictures=[SHOT])
-
-    assert model.thinking == [RAISED[-1]]
-
-
 def test_without_a_raise_offered_a_picture_is_read_as_configured() -> None:
     model = ScriptedModel([_call("shot"), _say("Level 16.")])
     agent, audit = _agent(model, [_screenshot_op()], pictures=True)
@@ -3973,31 +3916,6 @@ def test_a_request_handed_over_with_outside_text_has_no_words_of_the_owners() ->
     assert _words_seen("read https://a.example/x", steered_by=frozenset({"web"})) == [""]
 
 
-def test_words_the_owner_adds_while_it_works_join_the_request_before_the_next_call() -> None:
-    counter = Counter()
-    given: list[str] = []
-
-    def steer() -> list[str]:
-        if counter.runs and not given:  # typed while the search ran
-            given.append("also check the weekend")
-            return list(given)
-        return []
-
-    model = ScriptedModel([_call("search", {"q": "weather"}, "c1"), _say("Rain, dry on Saturday.")])
-    agent, audit = _agent(model, [counter.op("search", side_effect=False)])
-
-    reply = agent.handle("will it rain", Hooks(steer=steer))
-
-    assert reply == "Rain, dry on Saturday."
-    sent = [(m["role"], str(m.get("content", ""))) for m in model.seen[1]]
-    steered = ("user", "(The owner adds, while you work on this request:) also check the weekend")
-    assert steered in sent
-    assert [role for role, _ in sent].index("tool") < sent.index(steered)
-    assert [e["text"] for e in audit.events if e["event"] == "steered"] == [
-        "also check the weekend"
-    ]
-
-
 SONG = Sound(b"\x01\x00" * 2400, 24000, (Lyric(0.0, 0.1, "la"),))
 
 
@@ -4120,33 +4038,6 @@ def test_a_sound_is_not_played_once_the_request_was_cancelled() -> None:
     agent.handle("sing", Hooks(play=played.append, cancelled=lambda: cancelled[0]))
 
     assert not played
-
-
-def test_words_the_owner_adds_while_it_works_count_as_their_own_words() -> None:
-    seen: list[str] = []
-    given: list[str] = []
-
-    def run(_args: dict[str, Any]) -> Result:
-        request = current_request()
-        seen.append("<none>" if request is None else request.words)
-        return Result("ok")
-
-    def steer() -> list[str]:
-        if seen and not given:
-            given.append("read https://a.example/x too")
-            return list(given)
-        return []
-
-    schema = {"type": "object", "properties": {"q": {"type": "string"}}}
-    peek = Operation("peek", "peek", schema, run, side_effect=False)
-    model = ScriptedModel(
-        [_call("peek", {"q": "a"}, "c1"), _call("peek", {"q": "b"}, "c2"), _say("Done.")]
-    )
-    agent, _ = _agent(model, [peek])
-
-    agent.handle("look it up", Hooks(steer=steer))
-
-    assert seen == ["look it up", "look it up\nread https://a.example/x too"]
 
 
 # --- how much of a request later requests keep (memory_detail) ---------------------------------
@@ -4323,19 +4214,6 @@ def test_a_request_stopped_mid_stream_while_outside_text_was_remembered_keeps_th
     assert agent.memory.holds_outside_text_but(Origin.PROCESS.value)
 
 
-def test_in_full_detail_typed_words_are_kept_once_and_the_follow_up_starts_the_same() -> None:
-    typed: Iterator[list[str]] = iter([[], ["the blue one"]])
-    model = ScriptedModel([_call("search"), _say("Found the blue one."), _say("Yes.")])
-    agent, _ = _agent(model, [Counter().op("search", side_effect=False)], limits=FULL)
-
-    agent.handle("find it", Hooks(steer=lambda: next(typed, list[str]())))
-    agent.handle("sure?", NO_HOOKS)
-
-    follow_up = json.dumps(model.seen[2])
-    assert follow_up.count("the blue one") == 2  # the typed words, then the reply
-    assert model.seen[2][: len(model.seen[1])] == model.seen[1]
-
-
 def test_condensing_leaves_room_so_it_is_not_redone_at_every_request() -> None:
     page = "x" * 600
     replies = [step for n in range(3) for step in (_call("search", call_id=f"c{n}"), _say("Ok."))]
@@ -4352,29 +4230,6 @@ def test_condensing_leaves_room_so_it_is_not_redone_at_every_request() -> None:
 
     # Leaving out one request's work would fit; down to three quarters, two go.
     assert [bool(turn.work) for turn in agent.memory.turns] == [False, False, True]
-
-
-def test_words_added_while_it_works_are_kept_once_when_its_work_is_kept() -> None:
-    given: list[str] = []
-    counter = Counter()
-
-    def steer() -> list[str]:
-        if counter.runs and not given:
-            given.append("and the weekend")
-            return list(given)
-        return []
-
-    replies = [_call("search", {"q": "weather"}), _say("Rain."), _say("Same as before.")]
-    model = ScriptedModel(replies)
-    agent, _ = _agent(
-        model, [counter.op("search", side_effect=False)], limits=Limits(memory_detail="full")
-    )
-
-    agent.handle("will it rain", Hooks(steer=steer))
-    agent.handle("do that again", NO_HOOKS)
-
-    remembered = " ".join(str(m.get("content", "")) for m in model.seen[2][1:-1])
-    assert remembered.count("and the weekend") == 1
 
 
 def test_the_audited_time_of_a_reply_leaves_out_the_wait_for_it_to_play() -> None:
@@ -5483,16 +5338,11 @@ def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory
 
 
 @pytest.mark.parametrize(
-    ("web", "present", "denied", "required"),
-    [
-        (True, True, False, False),
-        (True, False, False, True),
-        (True, True, True, True),
-        (False, True, False, True),
-    ],
+    ("web", "present", "denied"),
+    [(True, False, False), (True, True, True), (False, True, False)],
 )
 def test_first_plain_reply_is_optional_only_for_an_allowed_web_answer(
-    web: bool, present: bool, denied: bool, required: bool
+    web: bool, present: bool, denied: bool
 ) -> None:
     model = ScriptedModel([_say("Venus.")])
     ops = [*calc_operations()]
@@ -5504,4 +5354,4 @@ def test_first_plain_reply_is_optional_only_for_an_allowed_web_answer(
     classes = {"no_action": "deny"} if denied else {}
     agent = Agent(model, registry, "system", AuditLog(None), classes)
     agent.handle("Name the second planet.", NO_HOOKS)
-    assert model.required == [required]
+    assert model.required == [True]

@@ -364,6 +364,30 @@ async fn a_request_ends_with_the_engines_reply() {
 }
 
 #[tokio::test]
+async fn a_request_that_goes_on_after_a_restart_is_the_same_request() {
+    let place = Place::new(&format!(
+        r#"say '"type": "checkpoint", "id": "s1", "state": {{"at": 1}}'
+        take
+        {DONE}"#
+    ))
+    .await;
+    let (_, told) = place.ends(place.asked(), None).await;
+    let Some(TurnEvent::Checkpoint(kept, _)) = told.last() else {
+        panic!("{told:?}");
+    };
+    let mut again = place.asked();
+    again.resume = Some(kept.clone());
+    let (end, _) = place.ends(again, None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let heard = place.heard();
+    let starts: Vec<_> = heard.iter().filter(|it| it["type"] == "start").collect();
+    assert_eq!(starts[0].get("resume"), None);
+    assert_eq!(starts[1]["resume"]["checkpoint"], json!({"at": 1}));
+    assert_eq!(starts[0]["parts"], starts[1]["parts"]);
+    assert_eq!(place.audited("request").len(), 1);
+}
+
+#[tokio::test]
 async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
     let place = Place::new(&format!(
         r#"say '"type": "check", "id": "k1", "name": "delete_all", "args": {{"command": "ls"}}'
@@ -1195,7 +1219,7 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
         r#"say '"type": "finish", "outcome": "completed", "reply": "A red square.", "turn": {turn}'"#
     );
     let place = Place::new(&engine).await;
-    let asked = TurnAsked {
+    let of = |place: &Place| TurnAsked {
         words: "What is this?".to_owned(),
         sees: true,
         pictures: Arc::new([Picture {
@@ -1205,7 +1229,7 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
         }]),
         ..place.asked()
     };
-    let (end, _) = place.ends(asked, None).await;
+    let (end, _) = place.ends(of(&place), None).await;
     let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
@@ -1223,6 +1247,19 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
     let place = Place::new(DONE).await;
     place.ends(place.asked(), None).await;
     assert!(place.audited("request")[0].get("pictures").is_none());
+    // Words that alone would be a plain command are the model's to read, with the picture.
+    let place = Place::new(DONE).await;
+    let pause = TurnAsked {
+        words: "Pause".to_owned(),
+        ..of(&place)
+    };
+    place.ends(pause, None).await;
+    let start = place.heard()[1].clone();
+    assert_eq!(
+        start["parts"][0],
+        json!({"text": "Pause", "origin": "user"})
+    );
+    assert_eq!(start["pictures"].as_array().unwrap().len(), 1);
 }
 
 const DOWNLOAD: &str = download::DOWNLOAD;
