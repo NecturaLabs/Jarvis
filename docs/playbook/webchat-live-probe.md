@@ -6,7 +6,7 @@ runs headless and silent, and touches only what the agent made.
 ## Sign in for an hour
 
 1. Add one row to `email_session` in the accounts database (`access.sqlite3` in the web chat's accounts
-   state folder): the SHA-256 hex digest of a fresh `secrets.token_urlsafe(32)` (`jarvis.webchat.auth._digest`),
+   state folder): the SHA-256 hex digest of a fresh `secrets.token_urlsafe(32)`,
    the owner's principal (the `email_account` row joined to `discord_access` with `owner = 1`) and
    now + 3600. Keep the token in a scratch file.
 2. Start a headless browser with the probe and the cookie:

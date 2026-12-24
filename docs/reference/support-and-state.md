@@ -139,7 +139,7 @@ Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` 
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
 song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` and
 `journalctl --user` (`cli/units.py` and `cli/lifecycle.py`), `xdg-open` (the login link, unless
-`--no-browser`), `wl-paste` (the chat's Ctrl+V, `chat/clipboard.py`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
+`--no-browser`), `wl-paste` (the chat's Ctrl+V, `cli-rs/terminal/src/platform.rs`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
 `systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`; with `[tools] commands = "rust"` `jarvis-tools` starts them). A program the owner asks
 to open (`open_app`, `pc/apps.py`) is started by Hyprland, not by Jarvis: Jarvis sends the command
 through Hyprland's socket.
@@ -287,7 +287,6 @@ those of the conversations.
 | File (state folder) | Module | Version | Newer or unreadable file |
 |---|---|---|---|
 | `conversation.json`, `chat-conversation.json` | `memory.py` | 1 | set aside |
-| `chat-archive/*.json` (a conversation's name and times) | `chat/archive.py` | 2 (1 is moved up) | skipped, kept in place |
 | `schedule.json` | `host-rs/schedule/` | 1 | kept in place; no reminder can be changed. A damaged one is set aside and a reminder in the new one says so; one with a damaged entry is copied, and the entry left out |
 | `notes.json` | `notes.py`, `host-rs/tools-memory/src/notes.rs` | 1 | set aside by the next change, under the lock |
 | `persona.json` | `persona.py`, `host-rs/tools-memory/src/persona.rs` | 1 | set aside by the next change, under the lock |
