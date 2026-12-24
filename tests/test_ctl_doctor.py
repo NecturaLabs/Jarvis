@@ -232,9 +232,11 @@ def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout:
     missing = checkout / "no-such-program"
     keep_file(paths.config_file(), f'[tools]\nprogram = "{missing}"\n')
     done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
-    [line] = said_of(done, "decides about tool calls")
+    [line] = said_of(done, SAID["program_voice"])
     why = SAID["program_missing"].format(path=missing)
-    assert line.startswith(f"FAIL {SAID['program_gate']}: {why}, so Jarvis makes no tool call  -> ")
+    assert line.startswith(
+        f"FAIL {SAID['program_voice']}: {why}, so Jarvis answers none of them  -> "
+    )
     host = shlex.quote(f"{checkout}/host-rs/Cargo.toml")
     assert f"--manifest-path {host} " in line
 

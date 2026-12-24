@@ -1525,6 +1525,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Python's agent loop and its check of tool calls, which `jarvis-tools` replaced. `program`, `engine` and
   `engine_program` under `[agent]` and `gate` under `[tools]` are no longer read; delete them from your settings.
+  The voice service and the program that answers now take about 63 MB together when idle, where they took about 73 MB.
 - The settings `server` and `start` under `[webchat]`: the program `jarvis-web` alone serves Jarvis Web. A configuration that
   still sets them loads, and `jarvisctl doctor` names them.
 - The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`,

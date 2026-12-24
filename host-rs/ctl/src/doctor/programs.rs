@@ -77,8 +77,8 @@ pub(super) fn all(known: &Known) -> Part {
         let what = say("program_tools", &[("names", &names)]);
         part.add(said(known, &what, &path, why.clone(), "program_tools_fail"));
     }
-    let what = say("program_gate", &[]);
-    part.add(said(known, &what, &path, why.clone(), "program_refuses"));
+    let what = say("program_voice", &[]);
+    part.add(said(known, &what, &path, why.clone(), "program_needed"));
     filters(known, why.as_deref(), &mut part);
     part
 }
