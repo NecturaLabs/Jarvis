@@ -213,7 +213,7 @@ def _alike(told: dict[str, Any]) -> dict[str, Any]:
     """Leave out what Python said otherwise on purpose: whose authorities."""
     accounts = told["accounts"]
     for of in (accounts, accounts["model"]):
-        assert of["certificates"] == "/etc/ssl/cert.pem"
+        assert of["certificates"] == "/etc/ssl/certs/ca-certificates.crt"
         of["certificates"] = "authorities"
     return told
 

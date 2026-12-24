@@ -26,7 +26,7 @@ use crate::{
 
 /// The certificate authorities of the system (ADR 0070): a connection to a provider, a site or a model
 /// server is trusted by them.
-pub const AUTHORITIES: &str = "/etc/ssl/cert.pem";
+pub const AUTHORITIES: &str = "/etc/ssl/certs/ca-certificates.crt";
 /// How long a model server on another computer may take to answer a call at all.
 const FAR_CONNECT_S: f64 = 2.0;
 /// Parts of a word that name nothing, and values that are never masked.

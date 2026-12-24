@@ -34,6 +34,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from jarvis.config import SpotifyConfig
+from jarvis.files import write_atomic
 from jarvis_host import hostprogram
 from jarvis_host.speechproc import wire
 from jarvis_host.webchat import behind, turn_front
@@ -105,9 +106,7 @@ def certificate(folder: Path, *names: str) -> tuple[Path, Path]:
 
 
 def _private(file: Path, words: str) -> Path:
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(words, encoding="utf-8")
-    file.chmod(0o600)
+    write_atomic(file, words, 0o600)
     return file
 
 

@@ -453,9 +453,7 @@ jobs:
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
           JARVIS_HELLO_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/hello
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
-        run: |
-          set -euo pipefail
-          uv run --no-sync pytest -q tests/test_webchat_serve.py
+        run: uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's program beside Python's commands
         env:
