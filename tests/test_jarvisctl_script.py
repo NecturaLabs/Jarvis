@@ -56,7 +56,12 @@ def _rust(command: Path) -> Path:
 def _run(command: Path, *words: str, **env: str) -> tuple[int, int, str]:
     """Return the process that was started, its exit code and what was said."""
     with subprocess.Popen(
-        [command, *words], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+        [command, *words],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        cwd=command.parent,  # a cut program is read as a script, whose bytes can name a file
     ) as started:
         said, wrong = started.communicate(timeout=20)
     assert not wrong
