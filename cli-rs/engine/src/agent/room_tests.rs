@@ -95,6 +95,65 @@ fn added_words_tasks_and_a_summary_outlive_more_summaries_and_a_restart() {
 }
 
 #[test]
+fn a_page_that_a_summary_took_in_stays_text_from_outside() {
+    let page = ("web_read", json!({"url":"https://example.org/tides"}));
+    let file = ("read_file", json!({"path":"tides.md"}));
+    for (first, outside) in [(page, "web"), (file, "")] {
+        let (mut rt, world) = reading(30, 16_384, NOTES);
+        rt.host.script.borrow_mut()[1] = Ok(calls(&[first]));
+        let mut ui = person(|_| "once");
+        rt.turn(
+            "Read https://example.org/tides and the files",
+            &AtomicBool::new(false),
+            &mut ui,
+        )
+        .unwrap();
+        let told = summaries(&ui.1);
+        assert!(told.iter().any(|event| event["failed"] == false));
+        assert_eq!(rt.host.conv.turns()[0]["outside"], outside);
+        let asked = world.asked.borrow();
+        let rows = asked.last().unwrap()["messages"].as_array().unwrap().iter();
+        let mut rows = rows.filter_map(|row| row["content"].as_str());
+        let notes = rows.find(|text| text.contains("The north pier")).unwrap();
+        let (before, _) = notes.split_once("## Requests").unwrap();
+        assert!(before.ends_with("<data origin=\"memory\">"), "{notes}");
+    }
+}
+
+/// The server counts the tokens that are only estimated here, and the next request goes by its count.
+#[test]
+fn a_chat_keeps_how_dense_the_server_says_its_words_are() {
+    let learned = |counts: Option<f64>| {
+        let mut estimate = 0;
+        let mut ratio = Value::Null;
+        // The first time says what is estimated, as both ask for the same.
+        for counts in [None, counts] {
+            let mut answer = say("High at noon.");
+            if let Some(counts) = counts {
+                let counted = (f64::from(estimate) * counts) as u64;
+                answer["usage"] = json!({"prompt_tokens":counted});
+            }
+            let (mut rt, world) = chat(vec![answer]);
+            let words = "When is high tide? ".repeat(400);
+            rt.turn(&words, &AtomicBool::new(false), &mut person(|_| "once"))
+                .unwrap();
+            let asked = world.asked.borrow();
+            let tools = asked[0]["tools"].to_string().chars().count();
+            let messages = asked[0]["messages"].as_array().unwrap();
+            estimate = (crate::conversation::message_chars(messages) + tools).div_ceil(3) as u32;
+            ratio = rt.host.conv.meta["token_ratio"].clone();
+        }
+        ratio.as_f64()
+    };
+    // With a little to spare, never less than a floor, and nothing of a count that cannot be.
+    for (counts, kept) in [(0.8, 0.84), (0.5, 0.7), (2.0, 2.1)] {
+        let ratio = learned(Some(counts)).unwrap();
+        assert!((ratio - kept).abs() < 0.01, "{counts}: {ratio}");
+    }
+    assert_eq!((learned(None), learned(Some(0.1))), (None, None));
+}
+
+#[test]
 fn work_that_no_summary_covers_stays_whole_while_it_fits() {
     // Due for a summary at a third of the window, and far from filling it.
     let (mut rt, world) = reading(12, 65_536, "It went well.");

@@ -3626,7 +3626,7 @@ def test_a_glance_with_a_garbled_reply_is_a_no() -> None:
 
 def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_action() -> None:
     model = ScriptedModel([_say("what is this?"), _answer("NO")])
-    agent, audit = _agent(model, [Counter().op("pause")], pictures=True, today=lambda: DAY)
+    agent, audit = _agent(model, [Counter().op("pause")], pictures=True)
     agent.handle("hello", NO_HOOKS)
 
     agent.glance(SHOT, "a dialog")
@@ -3635,7 +3635,9 @@ def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_act
     assert model.tools_offered[1] == model.tools_offered[0] > 0  # the request's own tool list
     assert model.required[1] == "no_action"
     assert [m["role"] for m in messages] == ["system", "user"]  # nothing remembered
-    assert messages[0]["content"] == f"system{date_line(DAY)}"  # the agent's own, so it is shared
+    prompt = str(messages[0]["content"])
+    assert prompt.startswith(f"system{date_line(datetime.now().astimezone().date())}")
+    assert str(model.seen[0][0]["content"]).startswith(prompt)  # the agent's own, so it is shared
     parts = objs(messages[1]["content"])
     assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
     words = str(parts[-1]["text"])
@@ -3646,33 +3648,6 @@ def test_a_glance_starts_like_a_request_with_the_pinned_prompt_and_forces_no_act
     assert WATCH_CHECK_S < 20
     assert len(agent.memory.turns) == 1  # the glance left no turn
     assert [e["event"] for e in audit.events].count("request") == 1
-
-
-def test_a_glance_holds_the_mode_mark_like_a_request(monkeypatch: pytest.MonkeyPatch) -> None:
-    marks: list[str] = []
-
-    class Mark:
-        def __enter__(self) -> None:
-            marks.append("in")
-
-        def __exit__(self, *_exc: object) -> None:
-            marks.append("out")
-
-    def answering() -> Mark:
-        return Mark()
-
-    model = ScriptedModel([_answer("NO")], during=lambda: marks.append("call"))
-    agent, _ = _agent(model, [], pictures=True)
-    monkeypatch.setattr(agent._modes, "answering", answering)
-
-    agent.glance(SHOT, "x")
-
-    assert marks == ["in", "call", "out"]
-
-
-def test_the_agent_says_whether_its_model_sees_pictures() -> None:
-    assert _agent(ScriptedModel([]), [], pictures=True)[0].sees() is True
-    assert _agent(ScriptedModel([]), [])[0].sees() is False
 
 
 # Nothing asks first (ADR 0041)

@@ -1570,6 +1570,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had
   refused every request of theirs, because it could not note that they were there.
+- What the model did for a request counts against the account's limits also when the program that made the reply is lost.
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - With `tools = "routed"`, Jarvis no longer gives up on a tool whose group is not loaded yet: the model is told how to

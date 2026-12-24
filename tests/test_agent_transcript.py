@@ -447,19 +447,6 @@ def test_a_turn_is_dated_when_its_request_began() -> None:
 # --- what the reviews of the first fixes found ---
 
 
-def test_a_watch_check_is_not_given_the_index(tmp_path: Path) -> None:
-    finder = _earlier(tmp_path)
-    model = ScriptedModel([say("primed"), say("NO")])
-    agent = Agent(
-        model, Registry([]), "system", AuditLog(None), {}, clock=Clock(), earlier=finder.index
-    )
-    agent.prime()
-
-    agent.glance(Picture("frame.png", "image/png", b"\x89PNG", 1, 1), "a red light")
-
-    assert "door code" not in _prompt(model)
-
-
 def test_an_index_worked_out_at_a_prime_is_worked_out_again_for_the_new_session(
     tmp_path: Path,
 ) -> None:

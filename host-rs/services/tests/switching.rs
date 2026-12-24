@@ -2,6 +2,8 @@
 //! server. `tests/test_ctl_switching.py` has the rest, where such a wait would take a minute.
 
 mod laid_out;
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
 
 use std::{
     fs::{self, Permissions},
@@ -78,12 +80,9 @@ fn home(home: &str, answers: &'static [usize]) -> Place {
         "state/jarvis-host/strata.env",
         &"STRATA_API_KEY=made-up\n".into(),
     );
-    laid_out::write(home, "bin/systemctl", &SYSTEMCTL.into());
-    fs::set_permissions(
-        format!("{home}/bin/systemctl"),
-        Permissions::from_mode(0o700),
-    )
-    .unwrap();
+    let systemctl = Path::new(home).join("bin/systemctl");
+    fs::create_dir_all(systemctl.parent().unwrap()).unwrap();
+    program::write(&systemctl, SYSTEMCTL.as_bytes(), "700");
     let folder = home.to_owned();
     thread::spawn(move || {
         while let Ok((mut asks, _)) = listener.accept() {
