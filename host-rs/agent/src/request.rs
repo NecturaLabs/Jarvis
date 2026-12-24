@@ -18,7 +18,6 @@ use jarvis_records::{
 use jarvis_services::{Mode, Place, mode, profiles};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
-use jarvis_tools_memory::recall_limit;
 use rustix::time::{ClockId, clock_gettime};
 use serde_json::{Map, Value, json};
 
@@ -1087,7 +1086,7 @@ fn recalled(works: &Works<'_>, turn: &mut Turn, words: &str, language: &str) -> 
     if !is_the_users || !has_tool || words.trim().is_empty() {
         return String::new();
     }
-    let within = recall_limit();
+    let within = works.calls.setup.limits.recall;
     let now = Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default();
     let until = (now + within.saturating_sub(ANSWERS)).as_secs_f64();
     let args = json!({

@@ -518,6 +518,7 @@ fn limits(of: &Value) -> Limits {
         max_lookups: count("max_lookups"),
         thorough_lookups: count("thorough_lookups"),
         thorough_seconds: seconds("thorough_seconds"),
+        recall: jarvis_tools_memory::recall_limit(),
     }
 }
 

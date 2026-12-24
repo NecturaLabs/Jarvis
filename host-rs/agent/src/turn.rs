@@ -40,6 +40,8 @@ pub struct Remembered {
 pub struct Turn {
     pub started: Instant,
     pub limit: Duration,
+    /// How much of `limit` was lent to say how a call went.
+    lent: Duration,
     pub request: Arc<Request>,
     /// Where the first outside text in it came from.
     pub outside: String,
@@ -132,6 +134,7 @@ impl Turn {
         Self {
             started: Instant::now(),
             limit: Duration::from_secs_f64(limits.max_seconds),
+            lent: Duration::ZERO,
             given: Arc::new(Given {
                 words: words.collect(),
                 ..Given::default()
@@ -249,7 +252,24 @@ impl Turn {
     /// Gives it back the time in which the user listened, and more for the words said over the answer.
     pub fn goes_on(&mut self, listened: Duration, limits: &Limits) {
         let more = self.started.elapsed() + Duration::from_secs_f64(limits.max_seconds);
-        self.limit = (self.limit + listened).max(more);
+        self.limit += listened;
+        if self.limit < more {
+            (self.limit, self.lent) = (more, Duration::ZERO);
+        }
+    }
+
+    /// Lets it answer for so many seconds at least, and returns how many come on top for that. Its time goes
+    /// on meanwhile: once that is over, nothing more is lent, so that quick calls end with it, too.
+    pub(crate) fn lends(&mut self, least: f64) -> Option<f64> {
+        let left = self.left();
+        let wants = least - left;
+        if left <= self.lent.as_secs_f64() || wants <= 0.0 {
+            return None;
+        }
+        let more = Duration::from_secs_f64(wants);
+        self.limit += more;
+        self.lent += more;
+        Some(wants)
     }
 
     /// The request, to note something in it. Calls that run keep it as it was.
@@ -368,4 +388,33 @@ pub fn found_above(wanted: &str, kept: &HashSet<String>) -> bool {
     let wanted = words_of(wanted);
     let is_kept = |word: &String| kept.contains(word) || kept.iter().any(|one| is_same(word, one));
     !wanted.is_empty() && wanted.iter().all(is_kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::limits::tests::limits;
+
+    /// After an action the model gets a while to say how it went. It gets that once its time is nearly over,
+    /// but no second time for what it does then.
+    #[test]
+    fn a_request_is_lent_time_only_while_it_has_some_of_its_own() {
+        let limits = limits(&json!({"max_seconds": 2.0}));
+        let mut turn = Turn::new(Request::default(), &limits, Remembered::default());
+        let lent = turn.lends(15.0).unwrap();
+        assert!((13.0..13.5).contains(&lent), "{lent}");
+        assert!(turn.lends(1.0).is_none(), "there is enough");
+        // A second later there is still some of its own, and two seconds after that there is none.
+        turn.started -= Duration::from_secs(1);
+        let lent = turn.lends(15.0).unwrap();
+        assert!((1.0..1.5).contains(&lent), "{lent}");
+        turn.started -= Duration::from_secs(2);
+        assert!(turn.left() > 10.0 && turn.lends(15.0).is_none());
+        // Words over the answer begin its time anew.
+        turn.started -= Duration::from_secs(12);
+        turn.goes_on(Duration::ZERO, &limits);
+        assert!(turn.lends(15.0).is_some());
+    }
 }
