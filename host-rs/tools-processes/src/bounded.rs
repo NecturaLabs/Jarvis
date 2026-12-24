@@ -66,6 +66,15 @@ impl<T> Work<T> {
     }
 }
 
+/// Whether anything that did not come back in time is still at it. For tests: they share one process, and
+/// so what hangs in it.
+#[doc(hidden)]
+pub fn hangs() -> bool {
+    let mut hanging = HANGING.lock().unwrap_or_else(PoisonError::into_inner);
+    hanging.retain(|_, thread| thread.strong_count() > 0);
+    !hanging.is_empty()
+}
+
 /// Does it and waits for it that long.
 pub fn within<T: Send + 'static>(
     what: impl Into<String>,

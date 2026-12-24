@@ -83,17 +83,28 @@ def hear_whole(line: wire.Wire, timeout: float | None) -> tuple[dict[str, Any], 
     return json.loads(came[:first]), bytes(came[first:])
 
 
+def has_left(held: socket.socket) -> bool:
+    """Say whether nobody waits at the other end of a question's socket any more.
+
+    The parts of a look-up ask this side by side, and a poll object serves one thread at a time.
+    """
+    if held.fileno() < 0:  # answered already
+        return True
+    left = select.poll()
+    left.register(held, select.POLLRDHUP)
+    return bool(left.poll(0))
+
+
 class _Talk:
     """The socket of one question, and whether somebody still waits at its other end."""
 
     def __init__(self, held: socket.socket) -> None:
         super().__init__()
         self.line = wire.Wire(held)
-        self._left = select.poll()
-        self._left.register(held, select.POLLRDHUP)
+        self._held = held
 
     def stopped(self) -> bool:
-        return bool(self._left.poll(0))
+        return has_left(self._held)
 
 
 def answers(
