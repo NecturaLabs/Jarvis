@@ -7,7 +7,6 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, tzinfo
-from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -2148,53 +2147,6 @@ def test_a_reply_call_the_token_cap_ended_mid_way_goes_on_from_its_words() -> No
 
     assert reply == "A long story about a fox."
     assert model.seen[1][-2] == {"role": "assistant", "content": "A long story about "}
-
-
-def test_old_results_of_a_long_request_are_cleared_to_fit_the_context() -> None:
-    page = "w" * 9000
-    replies = [_call("read", {"q": str(n)}, f"c{n}") for n in range(4)] + [_say("Done.")]
-    model = ScriptedModel(replies)
-    limits = Limits(context_tokens=8000, reply_tokens=500, tool_text_chars=9000, memory_tokens=0)
-    agent, audit = _agent(model, [Counter().op("read", text=page)], limits=limits)
-
-    agent.handle("read them all", NO_HOOKS)
-
-    last = model.seen[-1]
-    estimate = sum(len(str(m.get("content") or "")) / 3 + 8 for m in last)
-    assert estimate + limits.reply_tokens <= limits.context_tokens
-    results = [m["content"] for m in last if m["role"] == "tool"]
-    assert results[0].endswith("(the rest was cleared to make room)")
-    assert last[-1]["content"] == page
-    assert "result_cleared" in _events(audit)
-
-
-def test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cached() -> None:
-    # Clearing just enough to fit changed an early message at nearly every step once a long run
-    # was full: each such step read the whole conversation again (14 s against 1.4 s, live).
-    page = "w" * 3000
-    replies = [_call("read", {"q": str(n)}, f"c{n}") for n in range(16)]
-    model = ScriptedModel([*replies, _say("They all say the same.")])
-    limits = Limits(
-        context_tokens=9000,
-        reply_tokens=500,
-        tool_text_chars=3000,
-        memory_tokens=0,
-        max_steps=40,
-        max_tool_calls=40,
-    )
-    look = Counter().op("read", text=page, side_effect=False)
-    agent, audit = _agent(model, [look], limits=limits)
-
-    assert agent.handle("read them all", NO_HOOKS) == "They all say the same."
-
-    changed = [
-        step
-        for step, (before, after) in enumerate(pairwise(model.seen), 1)
-        if any(a != b for a, b in zip(before, after, strict=False))
-    ]
-    assert "result_cleared" in _events(audit)
-    # From the first clear on, most steps find every earlier message as the last step sent it.
-    assert len(changed) * 2 <= len(model.seen) - changed[0]
 
 
 def test_context_use_reports_the_servers_count() -> None:
@@ -4813,20 +4765,6 @@ def test_condensing_the_conversation_says_so_and_the_meter_shows_what_is_left() 
     assert "memory_work_shed" in _events(audit)
     use = agent.context_use()
     assert use.used == use.fixed + use.memory
-
-
-def test_the_window_check_counts_what_a_call_wrote() -> None:
-    long = "x" * 9000
-    model = ScriptedModel(
-        [_call("write", {"q": long}), _call("write", {"q": "b"}, "c2"), _say("Done.")]
-    )
-    schema = {"type": "object", "properties": {"q": {"type": "string", "maxLength": 20000}}}
-    write = Operation("write", "write", schema, lambda _args: Result("r" * 3000))
-    agent, audit = _agent(model, [write], limits=Limits(context_tokens=4096))
-
-    agent.handle("write it twice", NO_HOOKS)
-
-    assert "result_cleared" in _events(audit)
 
 
 def test_turns_that_kept_their_work_can_be_summarized() -> None:

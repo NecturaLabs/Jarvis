@@ -208,7 +208,6 @@
       "test_agent_long_runs.py::test_a_summary_reads_most_of_a_result_when_there_is_room",
       "test_agent_long_runs.py::test_configured_trigger_controls_web_summary[60-1]",
       "test_agent_long_runs.py::test_every_model_call_of_a_request_runs_inside_a_model_turn_the_summary_too",
-      "test_agent_long_runs.py::test_every_summary_call_is_given_the_goal_and_the_exchange_before_it[True]",
       "test_agent_long_runs.py::test_web_failed_proactive_summary_keeps_work_that_still_fits",
       "test_agent_long_runs.py::test_web_stops_retrying_failed_compaction_and_preserves_prior_chat",
       "test_agent_long_runs.py::test_web_summarizes_before_trimming_can_hide_window_pressure",

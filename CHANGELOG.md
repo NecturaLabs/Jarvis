@@ -1577,6 +1577,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   load it, instead of that there is no such tool.
 - A request goes on after a video that took longer than the request may. Jarvis watched it to the end and then said that
   the request had taken too long.
+- With the Rust agent, too, the audit log holds the stock opener and the stock offer that an answer lost.
 - The note that an answer reached the most one reply may hold no longer stands inside a block of code that the answer
   was cut in: the block ends first.
 - Jarvis still gets a moment to say that a call failed when that was the last thing the request had time for.

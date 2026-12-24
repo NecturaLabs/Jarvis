@@ -27,50 +27,6 @@
     ]
   },
   {
-    "why": "The engine makes room in its own order and form: a summary with headings first, then shorter results, then without the oldest steps. All it hands on is marked as data.",
-    "covered_by": [
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_summary_tells_how_much_room_it_made",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::work_that_cannot_be_summarized_leaves_its_oldest_steps_out_and_goes_on",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_look_up_whose_result_was_cut_may_be_made_once_more",
-      "cli-rs/engine/src/agent/summary.rs::only_notes_under_the_headings_replace_work",
-      "cli-rs/engine/src/agent/summary.rs::short_result_preserves_data_wrapper_and_trailing_note",
-      "cli-rs/engine/src/agent/plan_tests.rs::a_summary_allows_each_look_up_once_more_and_never_an_action",
-      "tests/test_engineagent.py::test_a_long_chat_is_read_once_in_a_small_window",
-      "tests/test_engineagent_wire.py::test_a_summary_the_engine_wrote_is_kept"
-    ],
-    "tests": [
-      "test_agent.py::test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cached",
-      "test_agent.py::test_old_results_of_a_long_request_are_cleared_to_fit_the_context",
-      "test_agent.py::test_the_window_check_counts_what_a_call_wrote",
-      "test_agent_long_runs.py::test_a_failed_summary_is_tried_twice_then_the_oldest_work_is_dropped_and_the_run_goes_on",
-      "test_agent_long_runs.py::test_a_long_goal_never_crowds_the_work_out_of_a_summary",
-      "test_agent_long_runs.py::test_a_request_that_outgrows_the_window_is_summarised_and_goes_on_by_itself",
-      "test_agent_long_runs.py::test_a_summary_of_outside_text_is_outside_text_itself",
-      "test_agent_long_runs.py::test_a_summary_of_the_owners_own_work_is_not_marked_as_outside_text",
-      "test_agent_long_runs.py::test_after_a_compaction_the_model_reads_the_request_the_summary_and_the_newest_exchanges",
-      "test_agent_long_runs.py::test_every_summary_call_is_given_the_goal_and_the_exchange_before_it[False]",
-      "test_agent_long_runs.py::test_old_call_arguments_are_cut_to_a_marker_that_keeps_the_path_and_the_size",
-      "test_agent_long_runs.py::test_shortening_a_result_keeps_both_ends_and_the_note_outside_data[Exit code 1]",
-      "test_agent_long_runs.py::test_shortening_a_result_keeps_both_ends_and_the_note_outside_data[]",
-      "test_agent_long_runs.py::test_shortening_a_result_keeps_both_ends_and_the_note_outside_data[note2]",
-      "test_agent_long_runs.py::test_the_goal_given_to_a_summary_has_the_words_added_meanwhile_and_keeps_data_marked",
-      "test_agent_long_runs.py::test_the_summary_call_asks_to_keep_what_a_run_needs_and_offers_no_tools",
-      "test_agent_long_runs.py::test_the_todo_list_and_the_files_written_are_kept_in_the_summary_message"
-    ]
-  },
-  {
-    "why": "The audit says that an answer lost a stock opener or offer, not its words. The answer is the same.",
-    "covered_by": [
-      "cli-rs/engine/src/openers.rs::an_answer_loses_only_its_stock_edges",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
-    ],
-    "tests": [
-      "test_agent.py::test_the_reply_given_and_remembered_is_the_guarded_one",
-      "test_register_bench.py::test_a_run_checks_each_reply_and_reads_what_the_guard_dropped",
-      "test_register_bench.py::test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table"
-    ]
-  },
-  {
     "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for"

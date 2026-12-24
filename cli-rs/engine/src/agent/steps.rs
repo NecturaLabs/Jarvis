@@ -168,9 +168,10 @@ impl<H: Host> Runtime<H> {
             return answer;
         }
         let spoken = claims::spoken(&answer);
-        let words = crate::openers::trimmed(&spoken);
+        let (words, lead, offer) = crate::openers::guarded(&spoken);
         if words.len() < spoken.trim_end().len() {
-            let _ = self.host.audit(&json!({"event":"reply_trimmed"}));
+            let lost = json!({"event":"reply_trimmed","lead":lead,"offer":offer});
+            let _ = self.host.audit(&lost);
         }
         words
     }
