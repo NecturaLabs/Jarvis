@@ -250,8 +250,9 @@ class Side:
 
     def files(self) -> list[tuple[str, str]]:
         """Each file but the logs with its rights, without the names a run makes up."""
-        logs, looks = self.state / "logs", self.state / "mode.lock"  # Python looks for an idle mode
-        found = [path for path in self.root.rglob("*") if path.is_file() and path != looks]
+        logs = self.state / "logs"
+        found = [path for path in self.root.rglob("*") if path.is_file()]
+        found = [path for path in found if path.name != "mode.lock"]  # Python looks for idle modes
         found = [path for path in found if logs not in path.parents]
         named = [
             (

@@ -64,8 +64,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   answer. Python keeps the microphone, the voice and the sounds. The conversation stays in its file, the model reads
   ahead at the wake word, and words said over an answer join the request, as before. Requests heard in the PC's sound
   keep their own conversation and their own limits, and so do scheduled ones. "Pause" and the other plain commands
-  still need no model, and a song whose call was too long for one answer still begins. It is not finished yet: leave
-  it at `"python"`.
+  still need no model, and a song whose call was too long for one answer still begins. It follows a change of the
+  mode, the profile, the voice and what Jarvis hears, from the next request on. It is not finished yet: leave it at
+  `"python"`.
+- A scheduled request that falls due after you chose another profile is listed as failed, no longer as completed: it is
+  not carried out.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on. When that
   call was to change something, Jarvis says that it may or may not have been done, and does not do it again.

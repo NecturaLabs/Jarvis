@@ -31,6 +31,10 @@ pub struct Shared<'a> {
 
 impl Modes for Shared<'_> {
     fn current(&self) -> Mode {
+        // The second profile never changes what the server serves, so it stays as it is.
+        if self.place.sandbox {
+            return Mode::Normal;
+        }
         mode::current(self.place)
     }
 

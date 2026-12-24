@@ -13,13 +13,17 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from jarvis import config, paths
+from jarvis import config, paths, profiles
 from jarvis.agent import Hooks, Steer
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
+from jarvis.secretfile import write_private_json
+from jarvis_host import modes
 from jarvis_host.app import Jarvis, build
 from jarvis_host.pc import hearing
+from jarvis_host.pc.hearing import Listening, PcHearing
+from jarvis_host.voices import VoiceControl
 
 
 class Voice:
@@ -137,21 +141,50 @@ def _looks(jarvis: Jarvis, condition: str) -> object:
         return "nobody knows"
 
 
+def _chooses(what: str, to: str) -> None:
+    """Have somebody else choose the mode, one used so many seconds ago, or the profile."""
+    if what == "profile":
+        paths.profile_file().write_text(f"{to}\n", encoding="utf-8")
+        return
+    mode, _, ago = to.partition(" ")
+    used = time.time() - float(ago or 0)
+    write_private_json(modes.state_file(), {"version": 1, "mode": mode, "used": used})
+
+
 def main() -> None:
     """Answer the requests of the file that is named, one after the other."""
     paths.select_app(paths.HOST_APP)
+    profiles.start_process()
     asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 
     voice = Voice({})
     # What the owner lets those heard in PC audio do is known to the service alone.
     vars(hearing)["audio_permission"] = lambda *_: lambda _at: bool(voice.asked.get("granted"))
 
+    listening = Listening(PcHearing(0), lambda _frames: "")
+    control = VoiceControl(config.load().audio.voice)
+
     def begun() -> Jarvis:
-        return build(config.load(), via="voice", switches_modes=True)
+        return build(
+            config.load(),
+            via="voice",
+            switches_modes=True,
+            listening=listening,
+            pc_enabled=lambda: live["hears_pc"],
+            voice_control=control,
+        )
+
+    live = {"hears_pc": config.load().audio.listen_to_pc}
 
     jarvis = begun()
     came: list[dict[str, object]] = []
     for asked in asks:
+        for what in ("mode", "profile"):
+            if what in asked:
+                _chooses(what, asked[what])
+        if "voice" in asked:
+            control.reload(lambda _before, voice=asked["voice"]: voice)
+        live["hears_pc"] = asked.get("hears_pc", live["hears_pc"])
         if "reads" in asked:
             came.append({"reads": getattr(jarvis.answers, asked["reads"])()})
             continue

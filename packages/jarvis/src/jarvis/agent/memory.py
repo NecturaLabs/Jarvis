@@ -102,6 +102,7 @@ class AgentMemory(AgentBase):
         )
         if hooks.speak is not None:
             hooks.speak(reply)
+        hooks.finished("failed")  # a scheduled request was not carried out
         return reply
 
     def _bind_session(self, *, foreign: bool) -> str:

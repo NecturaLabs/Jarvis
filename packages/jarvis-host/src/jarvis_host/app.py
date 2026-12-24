@@ -1223,20 +1223,31 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
 def _voice_agent(
     config: Config,
     audit: AuditLog,
-    tools: Registry,
     voice: Mapping[str, object],
-    authorized: Callable[[float | None], bool],
+    now: tuple[
+        Callable[[], Registry],
+        Callable[[float | None], bool],
+        Callable[[], Mapping[str, object]],
+    ],
 ) -> VoiceAgent:
-    """Return what has `jarvis-tools` answer the requests that the voice service hears."""
+    """Return what has `jarvis-tools` answer the requests that the voice service hears.
+
+    `now` tells what may change while the service runs, in the order of `voiceagent.Service`.
+    """
     from jarvis_host import toolprogram, voiceagent  # ruff: ignore[import-outside-top-level] - starting programs, kept out of a Jarvis that starts none
 
-    about = {"python": sys.executable, "version": __version__, "voice": voice}
+    about = {
+        "python": sys.executable,
+        "version": __version__,
+        "sandbox": paths.profile() == paths.SANDBOX,
+        "voice": voice,
+    }
     program = toolprogram.chosen(config.tools)
 
     def sees() -> bool:
         return reads_pictures(mode_state.effective(config, mode_state.current()))
 
-    return voiceagent.VoiceAgent(program, audit, tools, about, authorized=authorized, sees=sees)
+    return voiceagent.VoiceAgent(program, audit, voiceagent.Service(about, *now, sees))
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
@@ -1454,8 +1465,19 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         "speaks": voice_control is not None,
         "watches": watch is not None,
     }
+
+    def offered() -> Registry:
+        now = None if agent_modes is None else agent_modes.setup(agent_modes.current())
+        return (now or normal).registry
+
+    def live() -> dict[str, object]:
+        return {
+            "voice": "" if voice_control is None else voice_control.setting(),
+            "hears_pc": None if pc_enabled is None else pc_enabled(),
+        }
+
     by_voice = (
-        _voice_agent(config, audit, normal.registry, there, authorized) if by_program else None
+        _voice_agent(config, audit, there, (offered, authorized, live)) if by_program else None
     )
     if watch is not None:
         watch.attach(by_voice or agent)

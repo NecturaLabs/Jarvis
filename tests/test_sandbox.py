@@ -565,11 +565,13 @@ def test_a_process_that_runs_in_another_environment_than_the_choice_runs_no_requ
     agent = Agent(model, Registry([no_action_operation()]), "system", audit, {}, clock=Clock())
     profiles.switch(paths.SANDBOX, source="test")  # this process still runs in live
     spoken: list[str] = []
+    ended: list[str] = []
 
-    reply = agent.handle("hello", Hooks(speak=spoken.append))
+    reply = agent.handle("hello", Hooks(speak=spoken.append, finished=ended.append))
 
     assert reply == profiles.stale_reply()
     assert spoken == [reply]
+    assert ended == ["failed"]  # a scheduled request is not listed as carried out
     assert model.seen == []
     assert [e["event"] for e in audit.events] == ["request_refused"]
 

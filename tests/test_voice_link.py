@@ -33,7 +33,7 @@ from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import voiceagent
-from jarvis_host.voiceagent import VoiceAgent
+from jarvis_host.voiceagent import Service, VoiceAgent
 from jarvis_host.voicetools import VoiceTools
 
 if TYPE_CHECKING:
@@ -104,8 +104,10 @@ def _agent(
     authorized: Callable[[float | None], bool] = lambda _at: False,
 ) -> VoiceAgent:
     path = script if isinstance(script, Path) else script.path
-    kept = cast("AuditLog", audit or Audit())
-    return VoiceAgent(path, kept, Registry(ops), LINES["hello"], authorized=authorized)
+    kept, tools = cast("AuditLog", audit or Audit()), Registry(ops)
+    live = LINES["to_agent"]["ask"]["optional"]["live"]
+    service = Service(LINES["hello"], lambda: tools, authorized, lambda: live)
+    return VoiceAgent(path, kept, service)
 
 
 def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
@@ -425,8 +427,9 @@ def test_the_program_reads_ahead_before_the_first_request(
     assert agent.handle("Hi", Hooks()) == "Noon."
     assert script.starts == 1
     asked = script.told[1]  # after the hello
-    assert asked == {"type": "ahead", "request": asked["request"], "what": READS[name]}
-    assert set(asked) == {"type", *LINES["to_agent"]["ahead"]["required"]}
+    form = LINES["to_agent"]["ahead"]
+    assert (asked["type"], asked["what"]) == ("ahead", READS[name])
+    assert set(asked) == {"type", *form["required"], *form["optional"]}
 
 
 def test_nothing_is_read_ahead_while_a_request_or_another_reading_runs(program: Make) -> None:
@@ -482,7 +485,8 @@ def test_the_program_says_whether_a_picture_shows_it(program: Make, shows: bool)
     assert _agent(script).glance(DOT, "a dialog") is shows
 
     asked = script.told[1]  # after the hello
-    assert set(asked) == {"type", *LINES["to_agent"]["glance"]["required"]}
+    line = LINES["to_agent"]["glance"]
+    assert set(asked) == {"type", *line["required"], *line["optional"]}
     assert (asked["picture"], asked["condition"]) == (DOT.data_url(), "a dialog")
 
 
@@ -546,7 +550,7 @@ def _tools(run: Callable[[dict[str, Any]], Result], hooks: Hooks | None = None) 
 
 
 def _having(op: Operation, hooks: Hooks | None = None) -> VoiceTools:
-    return VoiceTools(Registry([op]), hooks or Hooks())
+    return VoiceTools(lambda: Registry([op]), hooks or Hooks())
 
 
 def _step(
@@ -577,6 +581,33 @@ def test_a_tool_of_the_service_runs_beside_the_request(program: Make) -> None:
     agent = _agent(script, _op(run))
 
     assert agent.handle("Hi", Hooks(quiet=goes_on.set)) == "Nothing."
+
+
+def test_a_tool_that_is_switched_off_during_a_request_does_nothing() -> None:
+    ran: list[object] = []
+
+    def run(args: dict[str, Any]) -> Result:
+        ran.append(args)
+        return Result("Done.")
+
+    tools = _having(replace(_op(run), offered=lambda: not ran))
+
+    assert _step(tools, "run")["said"]["ok"] is True
+    for step in ("facts", "prepare", "run"):
+        assert _step(tools, step)["failed"]["how"] == "refused"
+    assert len(ran) == 1
+
+
+def test_the_tools_are_those_of_the_mode_that_a_request_went_on_in() -> None:
+    modes = iter(["normal", "coding"])
+
+    def offered() -> Registry:
+        mode = next(modes)
+        return Registry([_op(lambda _: Result(mode))])
+
+    tools = VoiceTools(offered, Hooks())
+
+    assert [_step(tools, "run")["said"]["text"] for _ in range(2)] == ["normal", "coding"]
 
 
 def test_a_tool_reads_whose_the_request_is() -> None:
