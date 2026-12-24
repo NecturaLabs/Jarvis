@@ -268,6 +268,16 @@ fn the_web_is_read_where_the_server_lets_the_user_go_and_never_clicked() {
     let check = open(&format!("{SITE}check")).unwrap_err();
     assert_eq!(&*check.origin, "web");
     assert!(check.why.contains("browser challenge"), "{}", check.why);
+    // Neither the address that led to the screen nor the screen's own is opened again, also when the site
+    // would show a page by now.
+    for path in ["sent", "sent", "bay/check"] {
+        let sent = open(&format!("{SITE}{path}")).unwrap_err();
+        assert!(
+            sent.why.contains("browser challenge"),
+            "{path}: {}",
+            sent.why
+        );
+    }
 
     // A link leads where the call did not say, so the server is asked, and nothing stays open.
     let page = open(SITE).unwrap();
