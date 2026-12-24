@@ -183,7 +183,7 @@ fn how_an_answer_goes_is_told_at_each_step_and_its_pace_is_kept() {
         }
         if *step == 3 {
             thread::sleep(Duration::from_millis(500));
-            hear(Piece::Words(&"Both ".repeat(20)));
+            hear(Piece::Words(&"Both ".repeat(400)));
         }
         match *step {
             1 => calls(&[("spotify_pause", json!({}))])(&Stop::default(), Duration::ZERO),
@@ -216,7 +216,7 @@ fn how_an_answer_goes_is_told_at_each_step_and_its_pace_is_kept() {
         panic!("{went:?}");
     };
     assert_eq!((&*before.doing, &*written.doing), ("thinking", "reply"));
-    assert!(written.tokens >= before.tokens + 25, "{went:?}");
+    assert!(written.tokens >= before.tokens + 400, "{went:?}");
     let rate = went.last().unwrap().rate;
     assert!(rate > 0.0);
     let told = numbers(&home, "reply", "rate");
@@ -369,37 +369,40 @@ fn ordinary_words_that_were_typed_stay_readable_and_a_password_among_them_does_n
 /// The user hears why it takes longer, and an answer in another mode has the room of that mode.
 #[test]
 fn a_change_of_mode_is_told_and_the_request_begins_anew_there() {
-    let home = Home::new(SETTINGS);
-    let model = scripted(vec![
-        calls(&[("switch_model", json!({"mode": "coding"}))]),
-        replies("Here is how it will work."),
-    ]);
-    let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
-        vec![Box::new(Script(Box::new(|_| {
-            Ok(Done {
-                mode: "coding".into(),
-                ..Done::of("Switching.")
-            })
-        })))]
+    let most = |tokens: u64| {
+        let own = format!("[coding.voice]\nreply_tokens = {tokens}\n");
+        let home = Home::new(&SETTINGS.replace("[coding.voice]\n", &own));
+        let model = scripted(vec![
+            calls(&[("switch_model", json!({"mode": "coding"}))]),
+            replies("Here is how it will work."),
+        ]);
+        let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+            vec![Box::new(Script(Box::new(|_| {
+                Ok(Done {
+                    mode: "coding".into(),
+                    ..Done::of("Switching.")
+                })
+            })))]
+        };
+        let window = Window::default();
+        talks(&home, &groups, &model, |jarvis, talk| {
+            let wish = Wish::of("Build me a small game.");
+            let reply = jarvis.answer(talk, &wish, &window, &Stop::default());
+            assert_eq!(reply.unwrap().text, "Here is how it will work.");
+            let turns = talk.conversation.turns.iter();
+            let requests: Vec<_> = turns.map(|turn| &*turn.request).collect();
+            assert_eq!(requests, ["Build me a small game."]);
+        });
+        assert_eq!(*window.said.lock().unwrap(), ["Switching to coding mode."]);
+        let asked = model.asked.lock().unwrap();
+        let [normal, coding] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        let system = |body: &Value| body["messages"][0]["content"].clone();
+        assert_ne!(system(coding), system(normal));
+        coding["max_tokens"].as_u64().unwrap()
     };
-    let window = Window::default();
-    talks(&home, &groups, &model, |jarvis, talk| {
-        let wish = Wish::of("Build me a small game.");
-        let reply = jarvis.answer(talk, &wish, &window, &Stop::default());
-        assert_eq!(reply.unwrap().text, "Here is how it will work.");
-        let turns = talk.conversation.turns.iter();
-        let requests: Vec<_> = turns.map(|turn| &*turn.request).collect();
-        assert_eq!(requests, ["Build me a small game."]);
-    });
-    assert_eq!(*window.said.lock().unwrap(), ["Switching to coding mode."]);
-    let asked = model.asked.lock().unwrap();
-    let [normal, coding] = &asked[..] else {
-        panic!("{asked:?}");
-    };
-    let most = |body: &Value| body["max_tokens"].as_u64().unwrap();
-    assert!(most(coding) > most(normal), "{asked:?}");
-    let system = |body: &Value| body["messages"][0]["content"].clone();
-    assert_ne!(system(coding), system(normal));
+    assert_eq!(most(5000) - most(3000), 2000);
 }
 
 #[test]

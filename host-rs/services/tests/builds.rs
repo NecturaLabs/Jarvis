@@ -3,6 +3,9 @@
 //!
 //! The site here stands for GitHub, `curl`, `gh` and Cargo.
 
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
+
 use std::{
     collections::BTreeMap,
     fs::{self, Permissions},
@@ -53,7 +56,7 @@ fn write_sources(root: &Path, change: &str) {
     }
 }
 
-fn program(name: &str, digest: &str) -> String {
+fn says(name: &str, digest: &str) -> String {
     format!("#!/bin/sh\necho {name} 0.1.0 protocol 1 sources {digest}\n")
 }
 
@@ -61,8 +64,8 @@ fn program(name: &str, digest: &str) -> String {
 fn write_programs(folder: &Path, digest: &str, names: &[&str]) {
     for name in names {
         let path = folder.join(name);
-        write(&path, program(name, digest).as_bytes());
-        fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(folder).unwrap();
+        program::write(&path, says(name, digest).as_bytes(), "755");
     }
 }
 
@@ -148,7 +151,7 @@ fn ended(code: i32, out: &str, err: &str) -> Ended {
 
 impl Site {
     fn publish(&mut self, digest: &str, attested: Option<&Value>) {
-        let programs = NAMES.map(|name| (name, tar::EntryType::Regular, program(name, digest)));
+        let programs = NAMES.map(|name| (name, tar::EntryType::Regular, says(name, digest)));
         let mut files: Vec<_> = programs
             .iter()
             .map(|(name, kind, content)| (*name, *kind, &**content))
@@ -521,7 +524,7 @@ fn unusable_archives(folder: &Path) {
     let case = json!({"does": []});
     let mut computer = Computer::new(folder, &case);
     let second = computer.digests["second"].clone();
-    let good = NAMES.map(|name| program(name, &second));
+    let good = NAMES.map(|name| says(name, &second));
     let good = [0, 1, 2].map(|at| (NAMES[at], Regular, &*good[at]));
     let with = |at: usize, file| {
         let mut files = good.to_vec();
