@@ -332,6 +332,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
   programs to the checkout before it asks them for anything. Where others can write to the folders of the programs, it
   names each folder and the command that forbids it.
+- `jarvisctl update --apply` says that Jarvis is up to date only when its Python packages are, too. After a `git pull` by
+  hand they may not be: it then brings them up to date, restarts what ran and says so. The daily update uses your `uv`
+  when the one it was set up with is gone, and fails when there is none.
 - `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
   been written by another user. It says which of these it is and what to run, and ends with 127. After a
   `git pull` by hand it does the same, but `jarvisctl update` and `jarvisctl doctor` still work then.

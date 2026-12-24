@@ -214,6 +214,10 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
+With no newer commit, `--apply` asks `uv sync --locked --check` whether the checkout's `.venv` is the one its lockfile
+asks for, which it may not be after a `git pull` by hand. If it is not, `--apply` brings it up to date with the same steps
+and says so. If it is, nothing restarts. `jarvisctl update` only says which of the two it is.
+
 Before it moves the checkout, `--apply` gets the Rust programs of the new version ready, while the services still run
 ([ADR 0077](adr/0077-builds-of-the-rust-programs.md)). It downloads the build that this repository publishes for x64
 Linux and checks its SHA-256 and GitHub's attestation. That needs `curl` and `gh` (`sudo pacman -S github-cli`), but
