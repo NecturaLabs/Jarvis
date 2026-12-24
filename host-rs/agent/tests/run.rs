@@ -161,6 +161,8 @@ struct Ask {
     ends_at: Option<usize>,
     /// Words said over it before those steps.
     over: Vec<(usize, Over)>,
+    /// What may be said for when a weather is asked for, if anything else.
+    whens: Vec<String>,
 }
 
 impl Default for Ask {
@@ -176,6 +178,7 @@ impl Default for Ask {
             seconds: None,
             ends_at: None,
             over: Vec::new(),
+            whens: Vec::new(),
         }
     }
 }
@@ -191,7 +194,12 @@ impl Ask {
 
     fn with(self, answers: Vec<Answers>, group: impl Group + 'static) -> After {
         let home = Home::new(self.settings);
-        let setup: Setup = home.setup(Mode::Normal, false).unwrap();
+        let mut setup: Setup = home.setup(Mode::Normal, false).unwrap();
+        if !self.whens.is_empty() {
+            let mut tools = setup.tools.iter_mut();
+            let weather = tools.find(|tool| tool.name == "weather").unwrap();
+            weather.parameters["properties"]["when"]["enum"] = json!(self.whens);
+        }
         let mut desk: Desk = home.desk(Arc::new(Nowhere::default()));
         desk.stop = self.stop;
         let values = Value::Object(setup.values.clone());
@@ -902,6 +910,23 @@ fn a_call_made_again_is_kept_without_what_the_log_may_not_hold() {
     let text = &after.line("tool_repeated")["args"]["text"];
     assert_eq!(text["chars"], 22, "{text}");
     assert_eq!(text, &after.line("tool_call")["args"]["text"]);
+}
+
+#[test]
+fn why_a_call_does_not_fit_its_tool_is_kept_without_a_secret_in_it() {
+    // Made here, so that no file holds what looks like a key. The end of what is kept falls into it, and
+    // the part before it would not be known as a key any more.
+    let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    let most = tool::audited(&"x".repeat(5000)).len();
+    let ask = Ask {
+        whens: vec!["x".repeat(most - 43), key.clone()],
+        ..Ask::default()
+    };
+    let asks = calls(&[("weather", json!({"when": "soon"}))]);
+    let after = ask.run(vec![asks, replies("It is mild.")], nothing);
+    let reason = after.line("tool_rejected")["reason"].as_str().unwrap();
+    assert!(reason.starts_with("Not run: when must be"), "{reason}");
+    assert!(!reason.contains(&key[..10]), "{reason}");
 }
 
 #[test]

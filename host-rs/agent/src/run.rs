@@ -1347,7 +1347,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             }
             "invalid_arguments" => (
                 "tool_rejected",
-                json!({"reason": crate::tool::audited(words)}),
+                json!({"reason": crate::tool::audited(&jarvis_secrets::masked(words))}),
             ),
             "duplicate" => {
                 let args = args.as_object().cloned().unwrap_or_default();
