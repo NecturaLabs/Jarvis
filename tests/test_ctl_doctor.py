@@ -1,4 +1,4 @@
-"""`jarvisctl doctor` in Rust: it says of any setup what Python says of it, line by line.
+"""`jarvisctl doctor`: it says of any setup what Python said of it, line by line.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
@@ -19,7 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from difflib import unified_diff
 from functools import partial
 from pathlib import Path
@@ -38,6 +37,7 @@ from ctl_cases import (
     state,
     units,
 )
+from recorded_answers import recorded
 from strata_fixture import engine_run_config
 
 from jarvis import config, contract, paths
@@ -49,12 +49,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from ctl_cases import Units
+    from recorded_answers import Recorded
 
-__all__ = ["environment", "pytestmark", "state", "units"]
+__all__ = ["environment", "pytestmark", "recorded", "state", "units"]
 
 HERE = Path(sys.prefix).resolve()
-# More of them, or others: `JARVIS_DOCTOR_SETUPS=40-400`.
-FIRST, _, LAST = os.environ.get("JARVIS_DOCTOR_SETUPS", "0-40").partition("-")
 # The memory that is free changes from one look to the next.
 FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
 # Python's log repeats on the error stream what a check of its own says as well.
@@ -77,19 +76,16 @@ def ask_python(*words: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.parametrize("seed", range(int(FIRST), int(LAST)))
+@pytest.mark.parametrize("seed", range(40))
 def test_it_says_of_any_setup_what_python_says(
-    seed: int, host_namespace: None, stub_program: Callable[..., Path]
+    seed: int, host_namespace: None, stub_program: Callable[..., Path], recorded: Recorded
 ) -> None:
     del host_namespace
     words = ["doctor", *doctor_setups.make(random.Random(seed), stub_program)]  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same setups each time
     if seed % 3 == 0:
         words.append("--agent")
 
-    with ThreadPoolExecutor() as both:
-        python = both.submit(ask_python, *words)
-        got = ask_program(HERE, *words)
-        wanted = python.result()
+    got = ask_program(HERE, *words)
 
     def lines(done: subprocess.CompletedProcess[str]) -> list[str]:
         text = done.stdout
@@ -103,12 +99,13 @@ def test_it_says_of_any_setup_what_python_says(
 
     # A setup that both refuse as a whole says nothing of the checks: only those that mean to be.
     assert got.returncode != 2 or "mistyped" in paths.config_file().read_text(encoding="utf-8")
-    told, wants = lines(got), lines(wanted)
+    told = [str(recorded.plain(line)) for line in lines(got)]
+    wants = recorded.python(lambda: lines(ask_python(*words)))
     assert told == wants, "\n".join(unified_diff(wants, told, "Python", "Rust", n=0, lineterm=""))
 
 
-def test_both_say_when_nothing_failed(
-    host_namespace: None, stub_program: Callable[..., Path]
+def test_it_says_when_nothing_failed(
+    host_namespace: None, stub_program: Callable[..., Path], recorded: Recorded
 ) -> None:
     del host_namespace
     stub_program("systemctl", script="echo infinity")
@@ -133,11 +130,11 @@ def test_both_say_when_nothing_failed(
         folder.chmod(0o700)
     words = ["doctor", "--no-service", "--quick"]
 
-    got, wanted = ask_program(HERE, *words), ask_python(*words)
+    got = ask_program(HERE, *words)
 
     assert got.stdout.splitlines()[-1].endswith("none failed")
-    assert FREE.sub("", got.stdout) == FREE.sub("", wanted.stdout)
-    assert (got.returncode, wanted.returncode) == (0, 0)
+    recorded.same(FREE.sub("", got.stdout), lambda: FREE.sub("", ask_python(*words).stdout))
+    assert got.returncode == 0
 
 
 @pytest.fixture

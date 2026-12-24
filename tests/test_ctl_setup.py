@@ -1,8 +1,8 @@
-"""`jarvisctl setup` and `uninstall` in Rust do and say what Python does, as whole commands.
+"""`jarvisctl setup` and `uninstall` do and say what Python's did, as whole commands.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. The cases of
-`contracts/cases/setup.json` and `uninstall.json` are laid out once for each side by the same code,
-which puts the program in the place of Python's command.
+`contracts/cases/setup.json` and `uninstall.json` are laid out as for Python, with the program in
+the place of its command.
 """
 
 from __future__ import annotations
@@ -28,7 +28,8 @@ import services_cases
 import setup_cases
 import uninstall_cases
 from ctl_cases import NAMED, PYTHON, environment, pytestmark
-from test_ctl_lifecycle import COUNT, SEED, Both, Left, both, case_of
+from recorded_answers import recorded
+from test_ctl_lifecycle import COUNT, SEED, THREADS, Both, Left, both, case_of
 
 from jarvis import contract
 from jarvis_host import services, update
@@ -36,11 +37,11 @@ from jarvis_host.cli import setup, uninstall
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Callable
 
+    from recorded_answers import Recorded
     from services_cases import Case
 
-__all__ = ["both", "environment", "pytestmark"]
+__all__ = ["both", "environment", "pytestmark", "recorded"]
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "contracts" / "cases"
@@ -51,7 +52,6 @@ OURS = contract.SERVICES["units"]
 INSTALLED = "state/jarvis-host/checkout/.venv"  # where the installer puts it
 SETSID = shutil.which("setsid") or "setsid"  # it gives a command a terminal, and becomes it
 QUESTION = 'Type "yes" to uninstall: '
-ON_ITS_OWN = 7  # how the stand-in for Python ends
 
 
 def _of_the_checkout(venv: Path) -> list[Path]:
@@ -136,19 +136,6 @@ def _told(done: tuple[int, str, str]) -> int:
     return done[0]
 
 
-def _both_sides(
-    home: Path, monkeypatch: pytest.MonkeyPatch, ask: Callable[[Path, pytest.MonkeyPatch], Case]
-) -> tuple[Case, Case]:
-    """What Python's command answers in a home, and what the program does in the same."""
-    found: list[Case] = []
-    for side in (home / "python", home / "rust"):
-        side.mkdir()
-        with monkeypatch.context() as patch:
-            patch.setattr(services_cases, "PROCESSORS", os.cpu_count())
-            found.append(ask(side, patch))
-    return found[0], found[1]
-
-
 SETTING_GONE = "config: audio.speech_process is no longer read; remove it\n"
 # A name is looked up by the system, which no test may do. Who waits for whom is the library's test.
 ASKED = [case for case in SETUPS["cases"] if not {"names", "locked"} & case.keys()]
@@ -158,92 +145,83 @@ ASKED = [case for case in SETUPS["cases"] if not {"names", "locked"} & case.keys
 def test_a_setup_does_and_says_what_python_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], at: int
 ) -> None:
-    case, left = ASKED[at], [False]
+    case = ASKED[at]
+    asked = json.loads(json.dumps(case["asked"]).replace(services_cases.HOME, str(tmp_path)))
 
-    def ask(home: Path, patch: pytest.MonkeyPatch) -> Case:
-        if home.name == "rust":
-            of_python = setup.cmd_setup
-            asked = json.loads(json.dumps(case["asked"]).replace(services_cases.HOME, str(home)))
+    def runs(_args: argparse.Namespace) -> int:
+        words, stdin = _words("setup", asked), case.get("stdin", "")
+        return _told(_runs(tmp_path, tmp_path / "jarvis/.venv", words, stdin))
 
-            def runs(args: argparse.Namespace) -> int:
-                words, stdin = _words("setup", asked), case.get("stdin", "")
-                before = setup_cases.left(home, [])
-                done = _runs(home, home / "jarvis/.venv", words, stdin)
-                if done[0] == ON_ITS_OWN and "-m jarvis_host.cli" in done[1]:
-                    left[0] = True
-                    assert setup_cases.left(home, []) == before
-                    assert not (home / "calls").exists()
-                    return of_python(args)
-                return _told(done)
+    monkeypatch.setattr(setup, "cmd_setup", runs)
+    texts = [*SETUPS["texts"]]
+    given = {"runs": SETUPS["runs"], "texts": texts}
+    answer = setup_cases.answer(tmp_path, monkeypatch, capfd, case, given)
 
-            patch.setattr(setup, "cmd_setup", runs)
-        given = {"runs": SETUPS["runs"], "texts": []}
-        answer = setup_cases.answer(home, patch, capfd, case, given)
-        if home.name == "rust" and "speech_process" in case.get("settings", ""):
-            # Python says so as it reads the settings, which it did before the part asked here.
-            assert answer["err"].startswith(SETTING_GONE), case["about"]
-            answer["err"] = answer["err"].removeprefix(SETTING_GONE)
-        texts = given["texts"]
-        for name, entry in answer["left"].items():
-            if not name.endswith("/") and entry[0] != "link":
-                entry[1] = texts[entry[1]]
-        return answer
+    if "speech_process" in case.get("settings", ""):
+        # It says so as it reads the settings, which is before the part that is recorded.
+        assert answer["err"].startswith(SETTING_GONE), case["about"]
+        answer["err"] = answer["err"].removeprefix(SETTING_GONE)
+    assert _with_texts(answer, texts) == _with_texts(case["does"], texts), case["about"]
 
-    python, rust = _both_sides(tmp_path, monkeypatch, ask)
 
-    assert rust == python, case["about"]
-    if left[0]:  # Python says what is wrong with a value, and with settings it cannot read
-        assert (python["code"], python["calls"]) == (2, []), case["about"]
+def _with_texts(answer: Case, texts: list[str]) -> Case:
+    """The same with what is in each file, but for what the processors of the computer say."""
+    left = {
+        name: entry
+        if name.endswith("/") or entry[0] == "link"
+        else [entry[0], THREADS.sub("0", texts[entry[1]])]
+        for name, entry in answer["left"].items()
+    }
+    return answer | {"left": left}
 
 
 @pytest.mark.parametrize("at", range(len(GONE["cases"])))
 def test_an_uninstall_does_and_says_what_python_does(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], at: int
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    recorded: Recorded,
+    at: int,
 ) -> None:
     case = GONE["cases"][at]
     if not any(name.startswith(f"{INSTALLED}/") for name in case.get("files", {})):
-        # A program cannot run from an environment that is gone, so both run from another one.
+        # A program cannot run from an environment that is gone.
         case = {"runs_from": "jarvis/.venv"} | case
+    flags = dict.fromkeys(case.get("flags", []), True)
 
-    def ask(home: Path, patch: pytest.MonkeyPatch) -> Case:
+    def answer(side: str, *, of_python: bool) -> Case:
+        home = tmp_path / side
         told: list[Case] = []
-        if home.name == "rust":
-            of_python = uninstall.cmd_uninstall
+        home.mkdir()
+
+        def runs(_args: argparse.Namespace) -> int:
+            words, typed = _words("uninstall", flags), case.get("typed")
+            meanwhile = None if typed is None else case.get("meanwhile", {})
             venv = home / case.get("runs_from", INSTALLED)
+            done = _runs(home, venv, words, typed or "", meanwhile)
+            if "agent" in flags:
+                told.append(json.loads(done[1]))
+                return done[0]
+            return _told(done)
 
-            def runs(args: argparse.Namespace) -> int:
-                flags = dict.fromkeys(case.get("flags", []), True)
-                words, typed = _words("uninstall", flags), case.get("typed")
-                meanwhile = None if typed is None else case.get("meanwhile", {})
-                done = _runs(home, venv, words, typed or "", meanwhile)
-                if done[0] == ON_ITS_OWN and "-m jarvis_host.cli" in done[1]:
-                    assert not (home / "calls").exists()
-                    return of_python(args)
-                if "agent" in flags:
-                    told.append(json.loads(done[1]))
-                    return done[0]
-                return _told(done)
-
-            patch.setattr(uninstall, "cmd_uninstall", runs)
-        answer = uninstall_cases.answer(home, patch, capfd, case, GONE.get("runs", {}))
-        fields = answer.pop("answer")
+        with monkeypatch.context() as patch:
+            if not of_python:
+                patch.setattr(uninstall, "cmd_uninstall", runs)
+            gives = uninstall_cases.answer(home, patch, capfd, case, GONE.get("runs", {}))
+        fields = gives.pop("answer")
         if told:
             said = json.loads(json.dumps(told[0]).replace(str(home), services_cases.HOME))
             errors = "".join(f"{line}\n" for line in said.pop("errors", []))
-            assert (said.pop("command"), said.pop("ok")) == ("uninstall", answer["code"] == 0)
-            assert said.pop("exit") == answer["code"]
-            return answer | {"out": "", "err": errors, "answer": said}
-        if "agent" in case.get("flags", []):
-            return answer | {"out": "", "answer": fields or {}}
-        return answer
+            assert (said.pop("command"), said.pop("ok")) == ("uninstall", gives["code"] == 0)
+            assert said.pop("exit") == gives["code"]
+            gives |= {"out": "", "err": errors, "answer": said}
+        elif "agent" in flags:
+            gives |= {"out": "", "answer": fields or {}}
+        # What is wrong with a record that is no JSON, each side says in words of its own.
+        text = json.dumps(gives)
+        return json.loads(re.sub(r"is not JSON: .*?; the known", "is not JSON; the known", text))
 
-    # What is wrong with a record that is no JSON, each side says in words of its own.
-    python, rust = (
-        re.sub(r"is not JSON: .*?; the known", "is not JSON; the known", json.dumps(side))
-        for side in _both_sides(tmp_path, monkeypatch, ask)
-    )
-
-    assert rust == python, case["about"]
+    recorded.same(answer("home", of_python=False), lambda: answer("python", of_python=True))
 
 
 UNIT = "config/systemd/user/jarvis.service"
@@ -414,12 +392,10 @@ def test_a_setup_that_is_killed_is_finished_by_the_next(both: Both) -> None:
         assert _files(left) == _files(whole), verb
 
 
-def test_a_record_that_cannot_be_read_stays_when_nothing_is_added(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_record_that_cannot_be_read_stays_when_nothing_is_added(both: Both) -> None:
     both.settle = lambda left: left._replace(files=_files(left))
     record, later = "state/jarvis-host/installed.json", '{"version": 2, "units": ["a.service"]}'
-    left = both.same(capfd, {"files": {record: later}, "settings": ""}, "setup")
+    left = both.same({"files": {record: later}, "settings": ""}, "setup")
     assert left.files[record] == (later, "600")
 
 
@@ -451,30 +427,26 @@ def test_a_setup_waits_for_another_that_changes_the_mode(both: Both) -> None:
         assert (both.home / UNIT).exists()
 
 
-def test_without_systemd_both_say_so(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+def test_without_systemd_both_say_so(both: Both) -> None:
     both.has_systemctl = False
     both.settle = lambda left: left._replace(files=_files(left))
     installed: Case = {"files": {UNIT: services.jarvis_unit()}, "settings": ""}
     for agent in ([], ["--agent"]):
-        both.same(capfd, installed, "uninstall", "--yes", *agent)
-        both.same(capfd, case_of("setup"), "setup", "--enable", *agent)
+        both.same(installed, "uninstall", "--yes", *agent)
+        both.same(case_of("setup"), "setup", "--enable", *agent)
 
 
 @pytest.mark.parametrize("agent", [[], ["--agent"]])
-def test_the_sandbox_is_not_uninstalled_by_itself(
-    both: Both, capfd: pytest.CaptureFixture[str], agent: list[str]
-) -> None:
+def test_the_sandbox_is_not_uninstalled_by_itself(both: Both, agent: list[str]) -> None:
     case: Case = {"files": {UNIT: services.jarvis_unit()}, "settings": "", "sandbox": True}
-    both.same(capfd, case, "uninstall", "--yes", *agent)
-    left = both.same(capfd, case, "setup", *agent)
+    both.same(case, "uninstall", "--yes", *agent)
+    left = both.same(case, "setup", *agent)
     assert left.code == 2
     assert not left.calls
 
 
 @pytest.mark.parametrize("folder", ["config/jarvis-host", "config/systemd/user", "state"])
-def test_what_cannot_be_written_or_removed_is_said(
-    both: Both, capfd: pytest.CaptureFixture[str], folder: str
-) -> None:
+def test_what_cannot_be_written_or_removed_is_said(both: Both, folder: str) -> None:
     """The folder takes nothing new and lets nothing go."""
     both.settle = lambda left: left._replace(files=_files(left))
     lay_out, shut = both.lay_out, both.home / folder
@@ -490,7 +462,7 @@ def test_what_cannot_be_written_or_removed_is_said(
     case = case_of("setup", files={UNIT: services.jarvis_unit()})
     try:
         for words in (["setup"], ["uninstall", "--yes"], ["uninstall", "--yes", "--agent"]):
-            both.same(capfd, case, *words)
+            both.same(case, *words)
     finally:
         shut.chmod(0o700)
 
@@ -563,14 +535,14 @@ def _command(chance: random.Random, home: Path) -> list[str]:
     return words
 
 
-def test_homes_nobody_thought_of(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+def test_homes_nobody_thought_of(both: Both) -> None:
     both.settle = lambda left: left._replace(files=_files(left))
     for at in range(COUNT):
         chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up homes
         case, words = _home(chance), _command(chance, both.home)
         both.has_systemctl = chance.random() < 0.95
         both.stdin = chance.choice(["", "a-key-that-is-long-enough\n", "two words\n"])
-        both.same(capfd, case, *words)
+        both.same(case, *words)
 
 
 def test_a_key_typed_at_a_terminal_is_not_shown(both: Both) -> None:
@@ -616,8 +588,6 @@ def test_a_key_typed_at_a_terminal_is_not_shown(both: Both) -> None:
     ],
     ids=" ".join,
 )
-def test_an_agent_is_told_the_same(
-    both: Both, capfd: pytest.CaptureFixture[str], words: list[str]
-) -> None:
+def test_an_agent_is_told_the_same(both: Both, words: list[str]) -> None:
     both.settle = lambda left: left._replace(files=_files(left))
-    both.same(capfd, {}, *words)
+    both.same({}, *words)

@@ -1,4 +1,4 @@
-"""`jarvisctl update` in Rust does and says what Python does, as a whole command.
+"""`jarvisctl update` does and says what Python's did, as a whole command.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. The cases of
 `own-updates.json` and `stopped-updates.json`, which `test_own_update_cases.py` puts to Python, are
@@ -22,6 +22,7 @@ import own_update_cases
 import pytest
 import services_cases
 from ctl_cases import NAMED, pytestmark, without_a_library
+from recorded_answers import recorded
 
 from jarvis_host import update
 from jarvis_host.cli import entry
@@ -30,11 +31,12 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable
 
+    from recorded_answers import Recorded
     from services_cases import Case
 
     type Side = Callable[[Path, list[str]], subprocess.CompletedProcess[str]]
 
-__all__ = ["pytestmark"]
+__all__ = ["pytestmark", "recorded"]
 
 ROOT = Path(__file__).resolve().parent.parent
 CASES = ROOT / "contracts" / "cases"
@@ -53,7 +55,6 @@ WHOLE = [
         what in json.dumps(case | {"does": {}}) for what in ("free_kib", "meminfo", "/mode.lock")
     )
 ]
-REFUSED = {"settings that cannot be read", "settings with no name of a branch"}
 # A shell has a job it puts behind it ignore Ctrl+C, and the suite may be such a job.
 HEARS = ("/usr/bin/env", "--default-signal=INT")
 # How many threads read for the model server, by the processors of the computer.
@@ -119,20 +120,9 @@ def test_an_update_does_and_says_what_python_does(
     at: int,
 ) -> None:
     case: Case = RECORDED[name]["cases"][at]
-    of_python = update.command
 
-    def runs(args: argparse.Namespace, launch: update.Launch) -> int:
+    def runs(args: argparse.Namespace, _launch: update.Launch) -> int:
         done = _program(tmp_path, _words(args))
-        calls = (tmp_path / "calls").read_text(encoding="utf-8")
-        if "-m jarvis_host.cli" in calls:  # nothing was done yet
-            assert case["about"] in {
-                "settings that cannot be read",
-                "settings with no name of a branch",
-            }
-            assert (done.returncode, len(calls.splitlines())) == (9, 1), done
-            assert not (tmp_path / "state/jarvis-host/audit.jsonl").exists()
-            services_cases.write(tmp_path, "calls", "")
-            return of_python(args, launch)
         print(done.stdout, end="")
         print(done.stderr, end="", file=sys.stderr)
         return done.returncode
@@ -337,24 +327,27 @@ class _Killed:
 def _both_killed(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    recorded: Recorded,
     at: dict[str, Any],
     then: Callable[[_Killed], list[Case]],
 ) -> list[Case]:
-    """What `then` finds after the kill, which is the same in both languages."""
-    left: list[list[Case]] = []
-    for side in (_python, _program):
-        home = tmp_path / side.__name__
+    """What `then` finds after the kill, which is what it found after Python's."""
+
+    def finds(side: Side, name: str) -> list[Case]:
+        home = tmp_path / name
         home.mkdir()
         with monkeypatch.context() as patch:
             text = json.dumps(then(_Killed(home, patch, side, at)))
-        left.append(json.loads(text.replace(str(home), services_cases.HOME)))
-    assert left[1] == left[0]
-    return left[1]
+        return json.loads(THREADS.sub("0", text).replace(str(home), services_cases.HOME))
+
+    left = finds(_program, "home")
+    recorded.same(left, lambda: finds(_python, "python"))
+    return left
 
 
 @pytest.mark.parametrize("step", KILLED)
 def test_an_update_that_is_killed_is_finished_by_the_next(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded, step: str
 ) -> None:
     at = KILLED[step]
 
@@ -363,7 +356,7 @@ def test_an_update_that_is_killed_is_finished_by_the_next(
         found += [killed.runs("update", "--apply"), killed.found()]
         return [*found, killed.runs("update", "--apply")]
 
-    look, before, again, after, last = _both_killed(tmp_path, monkeypatch, at, then)
+    look, before, again, after, last = _both_killed(tmp_path, monkeypatch, recorded, at, then)
 
     assert before["note"] is not at.get("done", False)
     assert ("was cut short" in look["err"]) == before["note"]
@@ -382,7 +375,7 @@ CUT = KILLED["the environment"]
 
 
 def test_one_that_cannot_be_finished_goes_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded
 ) -> None:
     """The files of the services go back too, which the update that was killed had written."""
     unit = "config/systemd/user/jarvis.service"
@@ -394,7 +387,7 @@ def test_one_that_cannot_be_finished_goes_back(
         done = killed.runs("update", "--apply")
         return [{"written": written}, done, killed.found()]
 
-    written, done, after = _both_killed(tmp_path, monkeypatch, at, then)
+    written, done, after = _both_killed(tmp_path, monkeypatch, recorded, at, then)
 
     assert written["written"] == "newer\n"
     assert (done["code"], after["note"]) == (1, False)
@@ -405,7 +398,7 @@ def test_one_that_cannot_be_finished_goes_back(
 
 
 def test_one_that_fails_before_the_checkout_moves_is_still_unfinished(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded
 ) -> None:
     """The checkout is the old one again by then, and the environment is of the new version."""
 
@@ -417,7 +410,7 @@ def test_one_that_fails_before_the_checkout_moves_is_still_unfinished(
         return [*done, killed.runs("update", "--apply"), killed.found()]
 
     at = KILLED["the environment on the way back"]
-    done, found, again, after = _both_killed(tmp_path, monkeypatch, at, then)
+    done, found, again, after = _both_killed(tmp_path, monkeypatch, recorded, at, then)
 
     assert (done["code"], found["marker"], found["environment"]) == (1, "old\n", "new\n")
     assert found["note"]
@@ -427,13 +420,13 @@ def test_one_that_fails_before_the_checkout_moves_is_still_unfinished(
 
 
 def test_what_the_user_turned_off_since_stays_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded
 ) -> None:
     def then(killed: _Killed) -> list[Case]:
         stop = killed.runs("stop")
         return [stop, killed.runs("update", "--apply"), killed.found()]
 
-    stop, done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+    stop, done, after = _both_killed(tmp_path, monkeypatch, recorded, CUT, then)
 
     assert (stop["code"], done["code"], after["note"]) == (0, 0, False)
     assert after["environment"] == "new\n"
@@ -441,7 +434,7 @@ def test_what_the_user_turned_off_since_stays_off(
 
 
 def test_what_is_off_since_the_computer_started_again_stays_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded
 ) -> None:
     def then(killed: _Killed) -> list[Case]:
         file = killed.home / NOTE
@@ -450,7 +443,7 @@ def test_what_is_off_since_the_computer_started_again_stays_off(
         file.write_text(json.dumps(note | {"boot": "another"}), encoding="utf-8")
         return [killed.runs("update", "--apply"), killed.found()]
 
-    done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+    done, after = _both_killed(tmp_path, monkeypatch, recorded, CUT, then)
 
     assert (done["code"], after["environment"]) == (0, "new\n")
     assert after["left"]["jarvis.service"] == "inactive"
@@ -458,7 +451,7 @@ def test_what_is_off_since_the_computer_started_again_stays_off(
 
 @pytest.mark.parametrize("damaged", [False, True])
 def test_a_checkout_that_somebody_moved_since_gets_its_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded, damaged: bool
 ) -> None:
     """With a note that cannot be read, no more is known than that something is unfinished."""
 
@@ -490,7 +483,7 @@ def test_a_checkout_that_somebody_moved_since_gets_its_environment(
         done["err"] = re.sub(r"\(.*?\), so", "(), so", done["err"])  # each in words of its own
         return [done, killed.found()]
 
-    done, after = _both_killed(tmp_path, monkeypatch, CUT, then)
+    done, after = _both_killed(tmp_path, monkeypatch, recorded, CUT, then)
 
     assert (done["code"], after["note"], after["environment"]) == (0, False, "new\n")
     assert "jarvis: finished the update to " in done["out"]
@@ -523,14 +516,14 @@ def test_the_old_program_finishes_what_it_began(
 
 
 def test_the_plugins_come_first_and_never_stop_an_update(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded
 ) -> None:
     """Their folder is a file here, so nothing is asked of anybody."""
     settings = 'data_dir = "{home}/models"\n[plugins]\nmarketplaces = ["a/b"]\nenabled = ["c@b"]\n'
     case = BOTH_RAN | {"files": {"models/plugins": "a file"}}
-    ended: list[Case] = []
-    for side in (_python, _program):
-        home = tmp_path / side.__name__
+
+    def ends(side: Side, name: str) -> Case:
+        home = tmp_path / name
         home.mkdir()
         with monkeypatch.context() as patch:
             own_update_cases.lay_out(home, case, {})
@@ -542,12 +535,14 @@ def test_the_plugins_come_first_and_never_stop_an_update(
             found = own_update_cases.found(home)
             err = without_a_library(done.stderr)
             found |= {"code": done.returncode, "out": done.stdout, "err": err}
-        ended.append(json.loads(json.dumps(found).replace(str(home), services_cases.HOME)))
-    for end in ended:
+        end = json.loads(json.dumps(found).replace(str(home), services_cases.HOME))
         [plugin, applied] = end.pop("audited")
         assert [plugin["event"], plugin["result"]] == ["plugin", "failed"]
         assert [applied["event"], applied["result"]] == ["update", "applied"]
         # Why that is no folder, each side says in words of its own.
         assert end.pop("err").startswith("jarvis: plugin a/b: failed (")
-    assert ended[1] == ended[0]
-    assert ended[1]["code"] == 0
+        return end
+
+    ended = ends(_program, "home")
+    recorded.same(ended, lambda: ends(_python, "python"))
+    assert ended["code"] == 0

@@ -19,20 +19,22 @@ from ctl_cases import (
     state,
     voice_service,
 )
+from recorded_answers import recorded
 
 from jarvis import paths
-from jarvis_host.cli import start
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ["environment", "pytestmark", "state"]
+    from recorded_answers import Recorded
+
+__all__ = ["environment", "pytestmark", "recorded", "state"]
 
 
 @pytest.mark.usefixtures("state")
 @pytest.mark.parametrize("width", ["33", "80", "200"])
 def test_every_page_is_told_as_python_tells_it(
-    environment: Path, capsys: pytest.CaptureFixture[str], width: str
+    environment: Path, recorded: Recorded, width: str
 ) -> None:
     for page in PAGES:
         for words in (
@@ -44,7 +46,7 @@ def test_every_page_is_told_as_python_tells_it(
                 told = json.loads(ask_program(environment, *words, COLUMNS=width).stdout)
                 assert (told["command"], told["ok"]) == (page[0], True)
                 continue
-            told = json.loads(same_answer(environment, capsys, *words, COLUMNS=width).stdout)
+            told = json.loads(same_answer(environment, recorded, *words, COLUMNS=width).stdout)
             assert (told["command"], told["ok"]) == (page[0] if page else None, True)
 
 
@@ -52,9 +54,9 @@ def test_every_page_is_told_as_python_tells_it(
 @pytest.mark.parametrize("words", [["--version"], ["help"], ["--help"], ["status", "-h"]])
 @pytest.mark.parametrize("asked", ["1", " TRUE ", "0", "", "no", "\u0131"])
 def test_the_variable_asks_for_it_as_the_option_does(
-    environment: Path, capsys: pytest.CaptureFixture[str], words: list[str], asked: str
+    environment: Path, recorded: Recorded, words: list[str], asked: str
 ) -> None:
-    told = same_answer(environment, capsys, *words, "--agent").stdout
+    told = same_answer(environment, recorded, *words, "--agent").stdout
     said = ask_program(environment, *words, JARVIS_AGENT_FORMAT=asked)
 
     if asked.strip() in {"1", "TRUE"}:
@@ -64,13 +66,11 @@ def test_the_variable_asks_for_it_as_the_option_does(
 
 
 @pytest.mark.usefixtures("state")
-def test_without_a_command_an_agent_gets_the_status(
-    environment: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_without_a_command_an_agent_gets_the_status(environment: Path, recorded: Recorded) -> None:
     with voice_service(json.dumps(STATUS).encode() + b"\n"):
-        told = same_answer(environment, capsys, "--agent").stdout
-        assert same_answer(environment, capsys, JARVIS_AGENT_FORMAT="yes").stdout == told
-        assert same_answer(environment, capsys, "status", "--agent").stdout == told
+        told = same_answer(environment, recorded, "--agent").stdout
+        assert same_answer(environment, recorded, JARVIS_AGENT_FORMAT="yes").stdout == told
+        assert same_answer(environment, recorded, "status", "--agent").stdout == told
         keep_file(paths.config_dir() / "config.toml", OLD_SETTINGS)
         noted = json.loads(ask_program(environment, "--agent").stdout)
 
@@ -93,14 +93,11 @@ def test_without_a_command_an_agent_gets_the_status(
     ],
 )
 def test_what_waits_or_has_no_end_is_refused(
-    environment: Path, capsys: pytest.CaptureFixture[str], words: list[str]
+    environment: Path, recorded: Recorded, words: list[str]
 ) -> None:
     for line in (["--agent", *words], [*words, "--agent"]):
-        got = ask_program(environment, *line)
-        code = start.main(line)
-
-        said = capsys.readouterr()
-        assert (got.stdout, got.stderr, got.returncode) == (said.out, said.err, code)
+        got = same_answer(environment, recorded, *line)
+        assert not got.stderr
         assert "is interactive" in json.loads(got.stdout)["errors"][0]
 
 
@@ -117,9 +114,9 @@ def test_what_waits_or_has_no_end_is_refused(
     ],
 )
 def test_what_is_wrong_with_a_line_is_told(
-    environment: Path, capsys: pytest.CaptureFixture[str], words: list[str]
+    environment: Path, recorded: Recorded, words: list[str]
 ) -> None:
-    assert same_refusal(environment, capsys, *words, "--agent").returncode == 2
+    assert same_refusal(environment, recorded, *words, "--agent").returncode == 2
 
 
 @pytest.mark.usefixtures("state")
