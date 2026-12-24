@@ -1,4 +1,4 @@
-"""Requests of `jarvisctl -p` for sums, reminders, memory and guides, in Rust as in Python."""
+"""Requests of `jarvisctl -p` for sums, reminders, memory and guides."""
 
 import json
 import re
@@ -124,10 +124,7 @@ def test_what_a_request_about_what_jarvis_keeps_leaves(
     words: str, answers: list[Answer], environment: Path, tmp_path: Path
 ) -> None:
     asks = Asks(("-p", words), answers, settings=FILES, before=has_a_plan)
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
 
-    assert len(python.asked) == len(answers)
-    assert not unlike(known(rust), known(python))
-    assert kept(rust) == kept(python)
-    for one in (python, rust):
-        assert not unlike(*LEFT.of_this_test({**known(one), "kept": kept(one)}))
+    assert len(done.asked) == len(answers)
+    assert not unlike(*LEFT.of_this_test({**known(done), "kept": kept(done)}))

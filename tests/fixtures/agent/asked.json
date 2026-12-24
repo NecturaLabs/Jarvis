@@ -2775,7 +2775,7 @@
       {
        "role": "tool",
        "tool_call_id": "call_0",
-       "content": "<data origin=\"file\"><root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"\nengine_program = \"<engine>\"</data>"
+       "content": "<data origin=\"file\"><root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"</data>"
       }
      ],
      "max_tokens": "AS BEFORE",
@@ -2924,7 +2924,7 @@
      "event": "tool_result",
      "op": "read_jarvis_file",
      "ok": true,
-     "text": "<root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"\nengine_program = \"<engine>\"",
+     "text": "<root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"",
      "via": "ask",
      "session": "str"
     },
@@ -3118,7 +3118,7 @@
        {
         "type": "tool_result",
         "tool_use_id": "call_0",
-        "content": "<root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"\nengine_program = \"<engine>\"",
+        "content": "<root>/config/jarvis-host/config.toml:\n[agent]\ntools = \"all\"",
         "is_error": false
        }
       ]
@@ -5589,6 +5589,7 @@
     ["state/jarvis-host/audit.jsonl", "0o600"],
     ["state/jarvis-host/mode-answering.lock", "0o600"],
     ["state/jarvis-host/mode.json", "0o600"],
+    ["state/jarvis-host/mode.lock", "0o600"],
     ["state/jarvis-host/strata.env", "0o600"],
     ["state/jarvis-host/transcripts/.<x>.lock", "0o600"],
     ["state/jarvis-host/transcripts/<x>.jsonl", "0o600"]

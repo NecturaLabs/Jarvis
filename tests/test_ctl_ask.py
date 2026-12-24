@@ -1,6 +1,6 @@
-"""`jarvisctl -p` in Rust answers a request as Python does (`ask_sides.py`).
+"""`jarvisctl -p` answers a request and leaves what it is to leave (`ask_sides.py`).
 
-Needs the built programs: `JARVIS_CTL_PROGRAM`, `JARVIS_ENGINE_PROGRAM` and `JARVIS_TOOLS_PROGRAM`.
+Needs the built programs: `JARVIS_CTL_PROGRAM` and `JARVIS_TOOLS_PROGRAM`.
 """
 
 import json
@@ -17,7 +17,6 @@ from ask_sides import (
     KEY,
     LEFT,
     Asks,
-    Done,
     Side,
     built,
     calls,
@@ -190,17 +189,15 @@ def serves_a_giant(side: Side) -> None:
     ],
 )
 def test_what_a_request_leaves(asks: Asks, environment: Path, tmp_path: Path) -> None:
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
 
-    assert bool(python.asked) == bool(asks.answers)  # else both may have refused before that
-    assert not unlike(rust.all(), python.all())
-    for one in (python, rust):
-        assert not unlike(*LEFT.of_this_test(one.all()))
+    assert bool(done.asked) == bool(asks.answers)  # else it may have refused before that
+    assert not unlike(*LEFT.of_this_test(done.all()))
 
 
 def test_omarchys_guides_are_told_of_where_there_are_any(environment: Path, tmp_path: Path) -> None:
     """What a request leaves is kept without them, as not every computer has them."""
-    asked = _rust(tmp_path, environment, Asks(("-p", "Hello."), [says("Hello.")])).asked[0]
+    asked = Asks(("-p", "Hello."), [says("Hello.")]).ask(tmp_path, environment).asked[0]
 
     there = any(Path(OMARCHY["root"]).glob("*/SKILL.md"))
     offered = any(tool["function"]["name"] == "os_skill" for tool in asked["tools"])
@@ -218,15 +215,11 @@ def _waits(model: Model) -> bytes:
     return b"late"
 
 
-def _rust(tmp_path: Path, environment: Path, asks: Asks) -> Done:
-    return asks.ask("rs", tmp_path, environment)
-
-
 @pytest.mark.parametrize("sent", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 def test_a_signal_stops_the_request_and_ends_the_program_as_itself(
     environment: Path, tmp_path: Path, sent: signal.Signals
 ) -> None:
-    done = _rust(tmp_path, environment, Asks(("-p", "Hello."), [_waits], stops=sent))
+    done = Asks(("-p", "Hello."), [_waits], stops=sent).ask(tmp_path, environment)
 
     assert (done.code, done.out, done.err) == (-sent, "", "")
     assert done.took < 5
@@ -246,7 +239,7 @@ def test_a_signal_that_it_is_started_to_ignore_stops_nothing(
     environment: Path, tmp_path: Path, sent: signal.Signals
 ) -> None:
     """`nohup` has a program ignore a closed terminal, and a script has its jobs ignore Ctrl+C."""
-    side = Side("rs", tmp_path / "rs", environment)
+    side = Side(tmp_path / "own", environment)
     with serving([_takes_its_time]) as model:
         side.make(settings_of(), model.server_port, lambda _side: None)
         before = signal.signal(sent, signal.SIG_IGN)
@@ -265,7 +258,7 @@ def test_a_signal_that_it_is_started_to_ignore_stops_nothing(
 
 
 def test_a_reader_that_left_is_told_by_the_exit_code(environment: Path, tmp_path: Path) -> None:
-    side = Side("rs", tmp_path / "rs", environment)
+    side = Side(tmp_path / "own", environment)
     with serving([says("Hello.")]) as model:
         side.make(settings_of(), model.server_port, lambda _side: None)
         with side.start("-p", "Hello.") as started:
@@ -279,7 +272,7 @@ def test_a_reader_that_left_is_told_by_the_exit_code(environment: Path, tmp_path
 
 
 def test_what_a_killed_request_left_is_in_nobody_s_way(environment: Path, tmp_path: Path) -> None:
-    side = Side("rs", tmp_path / "rs", environment)
+    side = Side(tmp_path / "own", environment)
     with serving([_waits, says("Hello again.")]) as model:
         side.make(settings_of(), model.server_port, lambda _side: None)
         with side.start("-p", "Hello.") as killed:
@@ -294,7 +287,7 @@ def test_what_a_killed_request_left_is_in_nobody_s_way(environment: Path, tmp_pa
 
 
 def test_the_log_has_no_words_of_the_request(environment: Path, tmp_path: Path) -> None:
-    done = _rust(tmp_path, environment, Asks(("-p", "A quince."), [says("A medlar.")]))
+    done = Asks(("-p", "A quince."), [says("A medlar.")]).ask(tmp_path, environment)
 
     logs = list((done.side.state / "logs").rglob("*-print.jsonl"))
     text = "".join(log.read_text(encoding="utf-8") for log in logs)
@@ -304,17 +297,8 @@ def test_the_log_has_no_words_of_the_request(environment: Path, tmp_path: Path) 
 
 
 def test_an_agent_is_told_that_it_is_interactive(environment: Path, tmp_path: Path) -> None:
-    done = _rust(tmp_path, environment, Asks(("-p", "Hello.", "--agent"), []))
+    done = Asks(("-p", "Hello.", "--agent"), []).ask(tmp_path, environment)
 
     why = "-p is interactive: run it without --agent"
     answer = {"command": "print", "ok": False, "exit": 2, "errors": [why]}
     assert (json.loads(done.out), done.code) == (answer, 2)
-
-
-def test_python_answers_where_it_is_chosen(environment: Path, tmp_path: Path) -> None:
-    side = Side("rs", tmp_path / "rs", environment)
-    side.make('[agent]\nengine = "python"\n', 9, lambda _side: None)
-    with side.start("-p", "Hello.") as started:
-        out, _ = started.communicate(timeout=20)
-    assert started.returncode == 7
-    assert out.endswith(b"-m jarvis_host.cli -p Hello.\n")

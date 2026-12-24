@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ask_sides import WAIT_S, Answer, Side, nothing, serving, settings_of
+from frozen_agent import sent
 
 from jarvis import contract
 
@@ -77,7 +78,7 @@ class Spoke:
             "downloaded": [one["downloaded"] for one in self.came if "downloaded" in one],
             "seen": [one["seen"] for one in self.came if "seen" in one],
             "told": clean([_in_order(one["told"]) for one in self.came if "told" in one]),
-            "asked": _unnamed(clean(self.asked)),
+            "asked": _unnamed(clean(sent(self.asked))),
             "audit": self.side.audit(),
             "transcript": [_unnamed(self.side.lines(file)) for file in self._sessions()],
             "files": self.side.files(),
@@ -126,7 +127,7 @@ class Talk:
 
     def with_program(self, program: str, root: Path, checkout: Path) -> Spoke:
         """Have one program answer."""
-        side = Side(program, root / program, checkout)
+        side = Side(root / program, checkout)
         chosen = settings_of(self.settings).replace("[agent]", f'[agent]\nprogram = "{program}"', 1)
         with serving(self.answers, self.loaded) as model:
             side.make(chosen, model.server_port, self.before)

@@ -1,4 +1,4 @@
-"""Requests of `jarvisctl -p` that use the tools of this PC, in Rust as in Python (`ask_sides.py`).
+"""Requests of `jarvisctl -p` that use the tools of this PC (`ask_sides.py`).
 
 Whose words asked for what is judged over a whole request here. No program of the desktop is there
 to be reached: Hyprland, systemd, the sound and the screen are not those of the user.
@@ -62,10 +62,10 @@ SCREENS = json.dumps(
 
 
 class Desk:
-    """Stands in for Hyprland on one side, with windows that nobody has."""
+    """Stands in for Hyprland, with windows that nobody has."""
 
     def __init__(self, side: Side) -> None:
-        """Answer at the socket that the side's environment names."""
+        """Answer at the socket that the environment names."""
         place = side.root / "runtime/hypr/none"
         place.mkdir(parents=True)
         side.env["HYPRLAND_INSTANCE_SIGNATURE"] = "none"
@@ -118,7 +118,7 @@ class Desk:
 
 
 def has_a_desktop(side: Side, desks: list[Desk]) -> None:
-    """Give a side windows, a screen larger than a web picture may be, and a sound of its own."""
+    """Give a home windows, a screen larger than a web picture may be, and a sound of its own."""
     has_files(side)
     desks.append(Desk(side))
     screen = io.BytesIO()
@@ -137,7 +137,7 @@ def has_a_desktop(side: Side, desks: list[Desk]) -> None:
 
 
 def has_a_model_that_sees(side: Side, desks: list[Desk]) -> None:
-    """Give a side a desktop with a small screen, and a model that reads pictures."""
+    """Give a home a desktop with a small screen, and a model that reads pictures."""
     has_a_desktop(side, desks)
     Image.new("RGB", (60, 40), (9, 120, 40)).save(side.root / "screen.png")
     reader, run = side.root / "reader.gguf", side.root / "run.json"
@@ -149,7 +149,7 @@ def has_a_model_that_sees(side: Side, desks: list[Desk]) -> None:
         settings.write(f'[strata]\nrun_config = "{run}"\n')
 
 
-def drawn(found: dict[str, object]) -> object:
+def drawn(found: dict[str, object]) -> dict[str, object]:
     """Return what a request left, without what is in a picture and when it was made."""
     text = json.dumps(found, ensure_ascii=False)
     text = re.sub(r"(data:image/\w+;base64,)[\w+/=]+", r"\1", text)
@@ -251,17 +251,12 @@ def test_what_a_request_that_uses_the_pc_leaves(
     words: str, answers: list[Answer], settings: str, environment: Path, tmp_path: Path
 ) -> None:
     asks = Asks(("-p", words), answers, settings=settings, before=has_files)
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
 
-    assert len(python.asked) == len(answers)
-    assert not unlike(known(rust), known(python))
-    held = [side.side.root / "home/Documents" for side in (python, rust)]
-    texts = [
-        {file.name: file.read_text() for file in one.iterdir() if file.is_file()} for one in held
-    ]
-    assert texts[0] == texts[1]
-    for one in (python, rust):
-        assert not unlike(*LEFT.of_this_test({**known(one), "documents": texts[0]}))
+    assert len(done.asked) == len(answers)
+    documents = (done.side.root / "home/Documents").iterdir()
+    texts = {file.name: file.read_text() for file in documents if file.is_file()}
+    assert not unlike(*LEFT.of_this_test({**known(done), "documents": texts}))
 
 
 @pytest.mark.parametrize(
@@ -306,26 +301,22 @@ def test_what_a_request_that_uses_the_desktop_leaves(
     asks = Asks(
         ("-p", words), answers, settings=settings, before=lambda side: has_a_desktop(side, desks)
     )
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
     for desk in desks:
         desk.server.close()
 
-    assert len(python.asked) == len(answers)
-    assert not unlike(drawn(known(rust)), drawn(known(python)))
-    assert [re.findall(r"0x\d", " ".join(desk.told)) for desk in desks] == [told, told]
-    said = [side.side.root / "said" for side in (python, rust)]
-    assert len({file.read_text() if file.exists() else "" for file in said}) == 1
-    for one in (python, rust):
-        ran = one.side.clean(said[1].read_text() if said[1].exists() else "")
-        found = {**known(one), "programs": str(ran).splitlines()}
-        assert not unlike(*LEFT.of_this_test(cast("dict[str, object]", drawn(found))))
+    assert len(done.asked) == len(answers)
+    said = done.side.root / "said"
+    ran = str(done.side.clean(said.read_text() if said.exists() else "")).splitlines()
+    assert not unlike(*LEFT.of_this_test(drawn({**known(done), "programs": ran})))
+    assert [re.findall(r"0x\d", " ".join(desk.told)) for desk in desks] == [told]
     if not told:
-        assert "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.30" in said[1].read_text()
+        assert "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.30" in ran
         taken = "Took a screenshot of the screen: saved and copied to the clipboard."
-        read = rust.asked[-1]["messages"][-4]["content"]
+        read = done.asked[-1]["messages"][-4]["content"]
         assert taken in read
         assert "attached" not in read
-        assert (rust.side.root / "copied.png").read_bytes().startswith(b"\x89PNG")
+        assert (done.side.root / "copied.png").read_bytes().startswith(b"\x89PNG")
 
 
 def test_what_a_screenshot_shows_closes_no_window(environment: Path, tmp_path: Path) -> None:
@@ -343,13 +334,11 @@ def test_what_a_screenshot_shows_closes_no_window(environment: Path, tmp_path: P
         settings=FILES,
         before=lambda side: has_a_model_that_sees(side, desks),
     )
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
     for desk in desks:
         desk.server.close()
 
-    assert not unlike(drawn(known(rust)), drawn(known(python)))
-    assert [desk.told for desk in desks] == [[], []]
-    for one in (python, rust):
-        assert not unlike(*LEFT.of_this_test(cast("dict[str, object]", drawn(known(one)))))
-    assert "picture_seen" in json.dumps(rust.side.audit())
-    assert "read outside text (a picture)" in json.dumps(rust.asked[-1]["messages"])
+    assert not unlike(*LEFT.of_this_test(drawn(known(done))))
+    assert [desk.told for desk in desks] == [[]]
+    assert "picture_seen" in json.dumps(done.side.audit())
+    assert "read outside text (a picture)" in json.dumps(done.asked[-1]["messages"])
