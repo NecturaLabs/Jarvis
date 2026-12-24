@@ -124,6 +124,7 @@ impl Home {
             values: setup.values,
             limits: setup.limits,
             channel: Front::Ask.channel(),
+            is_service: false,
             offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             version: "1.2.3".into(),
             session: "a".into(),

@@ -209,6 +209,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         values: setup.values.clone(),
         limits: setup.limits.clone(),
         channel,
+        is_service: false,
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
         version: "1.2.3".into(),
         session: session.clone(),

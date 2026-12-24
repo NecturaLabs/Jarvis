@@ -536,6 +536,13 @@ TALKS = {
         [said("Noon."), said("One.")],
         before=_sandbox,
     ),
+    "a reminder, and a model that stops": Talk(
+        [{"words": "Remind me to stretch in an hour."}],
+        [
+            calls(("schedule_add", {"text": "stretch", "in_minutes": 60, "action": "remind"})),
+            *[b"no"] * 4,
+        ],
+    ),
     "what the user is called": Talk(
         [{"words": "Call me Sam."}, {"reads": "prime_if_changed"}, ASKS],
         [calls(("set_owner_details", {"name": "Sam"})), said("Hi, Sam."), ONE, said("Noon.")],

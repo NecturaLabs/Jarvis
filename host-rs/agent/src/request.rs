@@ -347,6 +347,7 @@ impl Jarvis<'_> {
             values: setup.values.clone(),
             limits: setup.limits.clone(),
             channel: self.front.channel(),
+            is_service: self.front == Front::Voice,
             offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             version: self.version.into(),
             session: String::new(),
