@@ -377,9 +377,9 @@ impl Api {
                 () = events(&mut talk, &text, &pieces, is_here) => {}
                 () = pieces.closed() => {}
             }
-            drop(pieces); // without its last word the reply ends as a broken one
             talk.over().await;
             drop(turn);
+            drop(pieces); // now the page hears the end; without its last word, of a broken reply
         });
         let pieces = Pieces {
             size: None,
