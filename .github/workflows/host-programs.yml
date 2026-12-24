@@ -127,6 +127,8 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/recorded_answers.py"
       - "tests/fixtures/jarvisctl/**"
+      - "tests/*voice_agent.py"
+      - "tests/voice_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
@@ -289,6 +291,8 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/recorded_answers.py"
       - "tests/fixtures/jarvisctl/**"
+      - "tests/*voice_agent.py"
+      - "tests/voice_*.py"
       - "tests/reader_plugin.py"
       - "tests/doctor_setups.py"
       - "tests/switching_setups.py"
@@ -447,7 +451,7 @@ jobs:
           set -euo pipefail
           command -v bwrap || { sudo apt-get update -q && sudo apt-get install -qy bubblewrap; }
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          uv run --no-sync pytest -q tests/test_ctl_*.py
+          uv run --no-sync pytest -q tests/test_ctl_*.py tests/test_voice_agent.py
 
       - name: The plugins' tests, with the program at work
         env:

@@ -762,7 +762,7 @@ fn a_video_of_the_users_is_seen_as_what_a_file_says() {
         of(|it| (it.foreign, it.delegated) = (true, true)),
         of(|it| it.scheduled = true),
     ] {
-        assert!(watch("~/Videos/once.mkv", request).is_ok());
+        watch("~/Videos/once.mkv", request).unwrap();
     }
 }
 
@@ -1097,7 +1097,14 @@ impl Program {
     fn new(name: &str) -> Self {
         let name = format!("{name}{}", std::process::id());
         let mut sleep = Command::new("/usr/bin/sleep");
-        Self(sleep.arg0(&name).arg("60").spawn().unwrap(), name)
+        let child = sleep.arg0(&name).arg("60").spawn().unwrap();
+        // It is there a moment before Linux gives it its command line, and so its name.
+        let line = format!("/proc/{}/cmdline", child.id());
+        let is_named = || fs::read(&line).unwrap().starts_with(name.as_bytes());
+        while !is_named() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Self(child, name)
     }
 
     fn call(&self) -> Value {

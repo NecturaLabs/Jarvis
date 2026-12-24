@@ -13,6 +13,7 @@ import functools
 import itertools
 import json
 import logging
+import os
 import queue
 import re
 import socket
@@ -33,7 +34,7 @@ from jarvis_host import hostprogram
 from jarvis_host.hostprogram import LAST_S, START_S, end, hang_up, log_level
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from jarvis.config import ToolsConfig
 
@@ -89,8 +90,13 @@ def chosen(settings: ToolsConfig) -> Path:
     return Path(settings.program).expanduser() if settings.program else BUILT
 
 
-def begin(path: Path) -> tuple[hostprogram.Process, socket.socket, BinaryIO]:
+def begin(
+    path: Path, *, agent: Mapping[str, object] | None = None
+) -> tuple[hostprogram.Process, socket.socket, BinaryIO]:
     """Start the program at `path` and wait until it is ready; return what reads its lines, too.
+
+    With `agent` it works out the requests of the voice service, which it is told that of
+    (`voiceagent`). Its tools then find in the environment what this process has there.
 
     Raises:
         OSError: it cannot be used, and why.
@@ -100,15 +106,19 @@ def begin(path: Path) -> tuple[hostprogram.Process, socket.socket, BinaryIO]:
     link, theirs = socket.socketpair()
     with theirs:
         try:
-            process = hostprogram.start(path, theirs, session=True)
+            process = hostprogram.start(
+                path, theirs, session=True, also=os.environ if agent is not None else {}
+            )
         except OSError as exc:
             link.close()
             msg = f"{path}: {exc.strerror}"
             raise OSError(msg) from exc
     link.settimeout(START_S)
     reader = link.makefile("rb")
+    hello: dict[str, Any] = {"versions": [PROTOCOL], "certificates": certifi.where()}
+    if agent is not None:
+        hello["agent"] = agent
     try:
-        hello = {"versions": [PROTOCOL], "certificates": certifi.where()}
         link.sendall(_line(type="hello", **hello, log_level=log_level()))
         hello = json.loads(reader.readline())
         ready = hello["type"] == "hello" and hello["version"] == PROTOCOL

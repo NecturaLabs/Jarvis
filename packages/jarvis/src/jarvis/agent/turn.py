@@ -53,7 +53,7 @@ def hold_outside(turn: TurnState, origins: frozenset[str]) -> None:
 
 
 _HEARD = f'<data origin="{Origin.PC_AUDIO.value}">'
-HEARD_NOT_KEPT = "(What was heard is not kept after the request that heard it.)"
+HEARD_NOT_KEPT: str = TEXTS["pc_audio"]["not_kept"]
 
 
 def kept_work(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

@@ -74,6 +74,8 @@ pub struct Done {
     pub has_acted: bool,
     /// Nobody knows whether it did something.
     pub is_uncertain: bool,
+    /// The user hears what it made, such as a verse of a song.
+    pub has_sounded: bool,
     /// The request is to end without a word.
     pub is_quiet: bool,
     /// The conversation is to be forgotten once the request has ended.
@@ -107,6 +109,7 @@ impl Default for Done {
             looks: Vec::new(),
             has_acted: false,
             is_uncertain: false,
+            has_sounded: false,
             is_quiet: false,
             forgets: false,
             is_truncated: false,
@@ -757,6 +760,11 @@ pub trait Group: Send + Sync {
         })
     }
 
+    /// The arguments of a call that was `cut`, up to where they make sense by themselves. None: they never do.
+    fn start_of(&self, _desk: &Desk, _tool: &str, _cut: &str) -> Option<Args> {
+        None
+    }
+
     /// Tells what of a result the model reads. True: it has now read all of the file that was shown.
     fn delivered(&self, _asked: &Asked<'_>, _read: &str) -> bool {
         false
@@ -802,6 +810,11 @@ pub trait Group: Send + Sync {
     /// Goes on with the `memory` of the mode before.
     fn go_on(&mut self, _memory: Arc<dyn Any + Send + Sync>) {}
 
-    /// The conversation is over, or goes on in another mode: what works on for it ends.
+    /// The conversation goes on in another mode: what works on for it in this one ends.
     fn left(&self, _desk: &Desk) {}
+
+    /// The conversation is over: what works on for it ends, and what is kept for it goes.
+    fn over(&self, desk: &Desk) {
+        self.left(desk);
+    }
 }

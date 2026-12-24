@@ -1,0 +1,95 @@
+{
+  "hello": {
+    "python": "/usr/bin/python3",
+    "version": "1.0.0",
+    "sandbox": false,
+    "voice": {
+      "authority": true,
+      "recalls_s": 180,
+      "records": true,
+      "speaks": true,
+      "watches": true
+    }
+  },
+  "to_agent": {
+    "ask": {
+      "required": { "request": "r1", "words": "What time is it?", "origin": "owner_speech" },
+      "optional": {
+        "recording": "/run/user/1000/request.wav",
+        "echo": "",
+        "overlap": true,
+        "wake_gap_s": 2.5,
+        "commands": "any",
+        "delegated": false,
+        "scheduled": false,
+        "steered_by": ["web"],
+        "live": { "voice": "kokoro:bf_emma", "hears_pc": true }
+      }
+    },
+    "ahead": {
+      "required": { "request": "a1", "what": "conversation" },
+      "optional": { "live": { "voice": "", "hears_pc": null } }
+    },
+    "glance": {
+      "required": {
+        "request": "g1",
+        "picture": "data:image/png;base64,iVBORw0KGgo=",
+        "condition": "the download is done"
+      },
+      "optional": { "live": { "voice": "", "hears_pc": null } }
+    },
+    "spoken_over": { "required": { "request": "r1" }, "optional": {} },
+    "stop": { "required": { "request": "r1" }, "optional": {} },
+    "answer": { "required": { "question": 1, "said": true }, "optional": {} }
+  },
+  "from_agent": {
+    "say": { "text": "It is noon." },
+    "answering": {},
+    "hush": {},
+    "quiet": {},
+    "still_ends": {},
+    "slow": { "tool": "web_read" },
+    "session": { "name": "s1" },
+    "cue": { "name": "waking" },
+    "read": { "read": true },
+    "seen": { "shows": true, "error": "" },
+    "row": { "event": { "event": "request" } },
+    "done": { "reply": "It is noon.", "outcome": "completed" }
+  },
+  "questions": {
+    "goes_on": { "asks": {}, "answers": [true, false] },
+    "narrate": { "asks": { "line": "Let me look." }, "answers": [true, false] },
+    "words": {
+      "asks": {},
+      "answers": [
+        [],
+        [{ "text": "And tomorrow?", "origin": "owner_speech", "heard": "It is", "overlap": false }]
+      ]
+    },
+    "until_heard": { "asks": {}, "answers": [true, false] },
+    "heard": { "asks": {}, "answers": ["It is", null] },
+    "cut_call": { "asks": { "name": "sing", "arguments": "{\"notes\": [" }, "answers": [{}, null] },
+    "tool": {
+      "asks": {
+        "step": "facts",
+        "name": "pc_watches",
+        "args": {},
+        "about": {
+          "foreign": false,
+          "delegated": false,
+          "scheduled": false,
+          "noted": "",
+          "words": "What do you watch?",
+          "said": "",
+          "outside": [],
+          "pc_overlap": false,
+          "time_left": 60.0
+        }
+      },
+      "answers": [
+        { "said": {} },
+        { "failed": { "how": "failed", "why": "It cannot.", "origin": "tool_status", "note": "" } }
+      ]
+    }
+  }
+}

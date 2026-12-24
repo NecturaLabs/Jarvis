@@ -577,7 +577,8 @@ class Agent(AgentSteps):
         """
         seconds = round(self._clock() - turn.started, 2)  # the answer, not its playing
         full = self._limits.memory_detail == "full"
-        work = kept_work(turn.messages[turn.first + 1 :]) if full else []
+        # A call's conversation keeps no work, so words that joined there stay in its words.
+        work = kept_work(turn.messages[turn.first + 1 :]) if full and not turn.foreign else []
         if turn.compactions and self._registry.web_root:
             # The continuation applies only to the in-flight task.
             work = [m for m in work if not (m["role"] == "user" and m.get("content") == CARRY_ON)]

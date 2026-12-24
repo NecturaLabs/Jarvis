@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 anyhow = "=1.0.105"
 base64 = "=0.23.1"
+fancy-regex = "=0.22.0"
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-engine = { path = "../../cli-rs/engine" }
 jarvis-engine-process = { path = "../../cli-rs/process" }

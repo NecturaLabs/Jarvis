@@ -12,13 +12,13 @@ use std::{
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
-    request::{Jarvis, Modes, Reply},
+    request::{Jarvis, Mark, Modes, Reply, Wish},
     run::Hears,
     server::Servers,
     tool::Group,
 };
 use jarvis_model::stand::{Does, KEY, Stand};
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_services::{Mode, Place, Strata, keys};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -65,7 +65,7 @@ impl Modes for Stays {
         Mode::Normal
     }
 
-    fn switch(&self, _: Mode, _: &dyn Fn()) -> Result<(), String> {
+    fn switch(&self, _: Mode, _: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
         Err("not here".into())
     }
 }
@@ -105,13 +105,16 @@ fn ask(home: &Home, stop: &Stop) -> Reply {
         version: "1",
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(place, Arc::new(Nowhere::default())).unwrap()),
-        groups: no_tools,
+        groups: &no_tools,
         models: &|setup, request| servers.asks(setup, request),
         modes: &Stays,
-        files: None,
+        voice: Voice::default(),
+        logs: None,
     };
-    let setup = jarvis.setup(Mode::Normal).unwrap();
-    jarvis.answer("Hello.", setup, &Quiet, stop).unwrap()
+    let mut talk = jarvis.talk().unwrap();
+    jarvis
+        .answer(&mut talk, &Wish::of("Hello."), &Quiet, stop)
+        .unwrap()
 }
 
 #[test]

@@ -31,6 +31,7 @@ HANGS_UP = b""  # the server ends the connection without a word
 type Answer = dict[str, Any] | bytes | Callable[[Model], object]
 KEY = "a-key-of-a-test"
 WAIT_S = 30.0
+PAUSE_S = 0.4  # between the parts of an answer that is written slowly
 # Python writes warnings of its log to the terminal too; the program writes them to the files alone.
 LOGGED = re.compile(r"^(WARNING|ERROR) \S+: .*\n", re.MULTILINE)
 # What differs from one run to the next, and says nothing of how a request was answered.
@@ -119,6 +120,9 @@ class _Answers(BaseHTTPRequestHandler):
         if isinstance(answer, bytes):
             self._give(500, answer)
             return
+        if "slowly" in answer:
+            self._write_slowly(answer["slowly"])
+            return
         why = "tool_calls" if answer.get("tool_calls") else "stop"
         usage = {"prompt_tokens": 1200, "completion_tokens": 20}
         if not body.get("stream"):
@@ -133,6 +137,20 @@ class _Answers(BaseHTTPRequestHandler):
         ]
         lines = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         self._give(200, f"{lines}data: [DONE]\n\n".encode(), "text/event-stream")
+
+    def _write_slowly(self, parts: list[str]) -> None:
+        """Send an answer as a model writes it, until nobody reads on."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.close_connection = True
+        with suppress(OSError):
+            for part in parts:
+                event = {"choices": [{"delta": {"role": "assistant", "content": part}}]}
+                self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+                time.sleep(PAUSE_S)
+            ends = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+            self.wfile.write(f"data: {json.dumps(ends)}\n\ndata: [DONE]\n\n".encode())
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -235,11 +253,19 @@ class Side:
 
     def files(self) -> list[tuple[str, str]]:
         """Each file but the logs with its rights, without the names a run makes up."""
-        logs, looks = self.state / "logs", self.state / "mode.lock"  # Python looks for an idle mode
-        found = [path for path in self.root.rglob("*") if path.is_file() and path != looks]
+        logs = self.state / "logs"
+        found = [path for path in self.root.rglob("*") if path.is_file()]
+        found = [path for path in found if path.name != "mode.lock"]  # Python looks for idle modes
         found = [path for path in found if logs not in path.parents]
         named = [
-            (re.sub(r"[0-9a-f-]{8,}|\d\d-\d\d-\d\d", "<x>", str(path.relative_to(self.root))), path)
+            (
+                re.sub(
+                    r"bad-\d{8}T\d{6}Z|[0-9a-f-]{8,}|\d\d-\d\d-\d\d",
+                    "<x>",
+                    str(path.relative_to(self.root)),
+                ),
+                path,
+            )
             for path in found
         ]
         return sorted((name, oct(path.stat().st_mode & 0o777)) for name, path in named)
@@ -297,8 +323,11 @@ def unlike(mine: object, theirs: object, at: str = "") -> list[str]:
 
 
 def settings_of(more: str = "") -> str:
-    """The settings of a request that both languages work out with the programs that were built."""
-    return f'[agent]\nengine_program = "{PROGRAM}"\n[tools]\nprogram = "{TOOLS}"\n{more}'
+    """The settings of a request that both languages work out with the programs that were built.
+
+    `more` may begin with settings of the agent.
+    """
+    return f'[tools]\nprogram = "{TOOLS}"\n[agent]\nengine_program = "{PROGRAM}"\n{more}'
 
 
 def nothing(_side: Side) -> None:

@@ -16,7 +16,7 @@ use jarvis_agent::{
     start::{Asked, Before},
     tool::Desk,
 };
-use jarvis_operations::{Ask, Channel, Front, Operation, There, offered, pc};
+use jarvis_operations::{Ask, Channel, Front, Operation, There, Voice, offered, pc};
 use jarvis_services::{Mode, Place};
 use jarvis_settings::folders::Folders;
 use jarvis_system::scope::{Runner, Stop, Systemd};
@@ -74,7 +74,15 @@ impl Home {
 
     pub fn setup(&self, mode: Mode, stays: bool) -> Result<Setup, String> {
         let settings = self.place.settings().unwrap().values;
-        Setup::of(Front::Ask, mode, stays, &settings, &self.place, "1.2.3")
+        Setup::of(
+            Front::Ask,
+            mode,
+            stays,
+            &settings,
+            &self.place,
+            "1.2.3",
+            &Voice::default(),
+        )
     }
 
     pub fn start(&self, language: &str) -> Value {
@@ -95,6 +103,7 @@ impl Home {
             language,
             is_heard: false,
             seconds: 0.2,
+            thinking: setup.limits.thinking.as_ref(),
         };
         setup.start(&before, asked)
     }

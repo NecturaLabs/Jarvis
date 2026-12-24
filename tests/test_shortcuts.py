@@ -1,8 +1,16 @@
 """Requests that skip the model must be exact; everything else is left to it."""
 
+import json
+from pathlib import Path
+
 import pytest
 
-from jarvis.shortcuts import Matched, Reach, Shortcut, match, normalise
+from jarvis.contract import SHORTCUTS as CONTRACT
+from jarvis.shortcuts import Matched, Reach, Shortcut, match, normalise, of
+
+CASES = json.loads(
+    (Path(__file__).parents[1] / "contracts/cases/shortcuts.json").read_text(encoding="utf-8")
+)
 
 SHORTCUTS = [
     ("pause", Shortcut(r"(?:pause|stop)(?: it| the music)?")),
@@ -88,3 +96,14 @@ def test_a_request_heard_without_the_wake_word_takes_only_a_multi_word_phrasing(
 
 def test_a_request_that_may_not_use_a_shortcut_matches_nothing() -> None:
     assert match("pause", SHORTCUTS, reach=Reach.NONE) is None
+
+
+def test_the_words_of_the_contract_mean_what_they_mean_in_rust() -> None:
+    tools = dict.fromkeys(said["tool"] for said in CONTRACT["says"])
+    known = [(tool, one) for tool in tools for one in of(tool)]
+    for case in CASES["cases"]:
+        means = case["means"] and Matched(case["means"]["tool"], case["means"]["args"])
+        few = None if case.get("few") else means
+        for reach, wanted in ((Reach.ANY, means), (Reach.MULTI_WORD, few), (Reach.NONE, None)):
+            found = match(case["said"], known, (CASES["name"],), reach=reach)
+            assert found == wanted, (case["said"], reach)

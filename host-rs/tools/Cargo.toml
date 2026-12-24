@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow = "=1.0.105"
+jarvis-agent = { path = "../agent" }
 jarvis-contracts = { path = "../../cli-rs/contracts" }
 jarvis-program = { path = "../program" }
 jarvis-system = { path = "../system" }

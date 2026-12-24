@@ -14,7 +14,7 @@ use super::{
     links::{Links, WEB, kept, of_a_place, say, text, withheld},
     stats::{entries, hyprland},
 };
-use crate::tool::{Asked, Done, Facts, Failed, Group, How, Nobody, OWN};
+use crate::tool::{Asked, Desk, Done, Facts, Failed, Group, How, Nobody, OWN};
 
 const OPENS: &str = "open_url";
 const WEATHER: &str = "weather";
@@ -240,5 +240,9 @@ impl Group for Web {
         if let Some(links) = Links::before(memory) {
             self.0 = links;
         }
+    }
+
+    fn over(&self, desk: &Desk) {
+        desk.toolbox.forget(&self.0.session);
     }
 }

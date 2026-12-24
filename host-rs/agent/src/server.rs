@@ -93,7 +93,7 @@ impl Servers {
     }
 
     /// Who answers the questions of a request in a mode.
-    pub fn asks(&self, setup: &Setup, request: &str) -> Result<Box<dyn Model>, String> {
+    pub fn asks(&self, setup: &Setup, request: &str) -> Result<Box<dyn Model + Send>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let known = kept.iter().find(|(mode, _)| *mode == setup.mode);
         let server = if let Some((_, server)) = known {

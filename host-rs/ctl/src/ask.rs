@@ -14,14 +14,15 @@ use std::{
 use jarvis_agent::{
     expire::expire,
     groups,
-    request::{Jarvis, Modes, Reply, new_part},
+    modes::Shared,
+    request::{Jarvis, Reply, Wish, new_part},
     run::{Hears, Progress},
     server::Servers,
 };
 use jarvis_logs::{Labels, LogFiles};
-use jarvis_operations::Front;
+use jarvis_operations::{Front, Voice};
 use jarvis_program::log;
-use jarvis_services::{Mode, Place, mode, signals::heard};
+use jarvis_services::{Place, signals::heard};
 use jarvis_settings::words::strip;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -39,6 +40,7 @@ use crate::{
     line::LINE,
     pace::Pace,
     status::{self, Settings},
+    switch,
 };
 
 /// Has this program answer, not Python, until its own is the usual one.
@@ -48,7 +50,7 @@ const LONGEST: u64 = 16 << 20;
 /// The exit code when there is nothing to answer, or nobody who could.
 const REFUSED: u8 = 2;
 /// Whom the web tools trust to say who a site is.
-const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
+pub const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 pub fn is_wanted() -> bool {
     env::var_os(WANTED).is_some_and(|wanted| wanted == "1")
@@ -164,30 +166,22 @@ fn worked_out(
         version,
         part: new_part(),
         toolbox: Arc::new(toolbox),
-        groups: groups::all,
+        groups: &groups::all,
         models: &|setup, request| servers.asks(setup, request),
-        modes: &Follows(place),
-        files: Some(&files),
+        modes: &Shared {
+            place,
+            values: &settings,
+            busy: switch::busy,
+        },
+        voice: Voice::default(),
+        logs: Some(&|labels| files.place(labels)),
     };
-    let setup = jarvis.setup(jarvis.modes.current())?;
+    let mut talk = jarvis.talk()?;
     let hears = Terminal {
         shows: io::stderr().is_terminal(),
         pace: Mutex::default(),
     };
-    jarvis.answer(words, setup, &hears, stop)
-}
-
-/// The mode that all of Jarvis is in.
-struct Follows<'a>(&'a Place);
-
-impl Modes for Follows<'_> {
-    fn current(&self) -> Mode {
-        mode::current(self.0)
-    }
-
-    fn switch(&self, _: Mode, _: &dyn Fn()) -> Result<(), String> {
-        Err("Changing the model is not possible from here yet.".into())
-    }
+    jarvis.answer(&mut talk, &Wish::of(words), &hears, stop)
 }
 
 /// Says how a request goes beside its reply.

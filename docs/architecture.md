@@ -90,7 +90,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
-| `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
+| `shortcuts.py` | Plain spoken commands, each one call without the model (`contracts/shortcuts.json`). | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
@@ -140,6 +140,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 |---|---|---|
 | `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
+| `voiceagent.py`, `voicetools.py` | Spoken requests answered by `jarvis-tools`. | Say whose words they are by anything but how they were heard. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
 | `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
@@ -159,7 +160,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `rvc.py` | Optional speech conversion of synthesized PCM. | Choose text; listen; train. |
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |
 | `voices.py`, `voicefallback.py` | Voice catalogue (`jarvisctl voice`) and language fallback. | List missing voices; play audio. |
-| `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
+| `session.py` | `Session`: the voice's conversation in its file (ADR 0035), with `program = "python"`. | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |

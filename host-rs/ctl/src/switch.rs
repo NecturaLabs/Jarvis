@@ -87,6 +87,13 @@ pub fn model(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> 
     }))
 }
 
+/// Whether the voice service is in a request.
+pub fn busy() -> bool {
+    let state = control::send("status", BUSY).and_then(|mut said| said.remove("state"));
+    let state = state.as_ref().and_then(Value::as_str);
+    matches!(state, Some("listening" | "thinking" | "speaking"))
+}
+
 /// Who asks at a terminal.
 struct Asks<'a> {
     call: &'a mut Call,
@@ -108,9 +115,7 @@ impl Talk for Asks<'_> {
 
 impl Asker for Asks<'_> {
     fn busy(&mut self) -> bool {
-        let state = control::send("status", BUSY).and_then(|mut said| said.remove("state"));
-        let state = state.as_ref().and_then(Value::as_str);
-        matches!(state, Some("listening" | "thinking" | "speaking"))
+        busy()
     }
 
     fn stopped(&self) -> bool {

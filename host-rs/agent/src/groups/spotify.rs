@@ -3,6 +3,7 @@
 //! told as it changes and said again with the next call.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
@@ -31,6 +32,7 @@ fn said(part: &str, name: &str) -> String {
 }
 
 pub struct Music {
+    /// Named by its login: every conversation and mode uses the one account.
     session: String,
     /// The settings and the login, as the toolbox takes them.
     given: Value,
@@ -43,6 +45,13 @@ pub struct Music {
 struct Held(Mutex<Option<(Memory, Instant)>>);
 
 impl Held {
+    /// What is held back for a login.
+    fn of(login: &str) -> Arc<Self> {
+        static ALL: LazyLock<Mutex<HashMap<String, Arc<Held>>>> = LazyLock::new(Mutex::default);
+        let mut all = ALL.lock().unwrap_or_else(PoisonError::into_inner);
+        all.entry(login.into()).or_default().clone()
+    }
+
     /// The same as of now.
     fn now(&self) -> Memory {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -65,7 +74,7 @@ impl Held {
 }
 
 impl Music {
-    pub fn new(values: &Map<String, Value>, place: &Place, session: &str) -> Self {
+    pub fn new(values: &Map<String, Value>, place: &Place) -> Self {
         let set = &values["spotify"];
         let names = [
             "client_id",
@@ -81,12 +90,13 @@ impl Music {
             .iter()
             .map(|name| ((*name).to_owned(), set[*name].clone()))
             .collect();
-        given["file"] = format!("{}/spotify-token.json", place.live_state()).into();
+        let login = format!("{}/spotify-token.json", place.live_state());
+        given["file"] = (*login).into();
         Self {
-            session: format!("spotify-{session}"),
+            session: format!("spotify-{login}"),
             given,
             may_others_change: set["playlist_changes_by_others"] == true,
-            held: Arc::default(),
+            held: Held::of(&login),
         }
     }
 
@@ -196,5 +206,21 @@ impl Answers for Asks {
     fn keep(&self, memory: &Memory) -> Later<'_, ()> {
         self.0.keep(memory.clone());
         Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_of_spotify_holds_for_every_conversation_of_its_login() {
+        let limited = Memory {
+            blocked: Some((60.0, false)),
+            ..Memory::default()
+        };
+        Held::of("/one/login").keep(limited);
+        assert!(Held::of("/one/login").now().blocked.is_some());
+        assert!(Held::of("/another/login").now().blocked.is_none());
     }
 }

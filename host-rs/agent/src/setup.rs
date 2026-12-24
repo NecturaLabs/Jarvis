@@ -2,7 +2,7 @@
 //! prompt that tells the model of them (`jarvis_host/app.py`, `setup`). All of it waits for the disk.
 
 use jarvis_operations::{
-    Ask, Channel, Front, Operation, There, always_offered, offered, pc, unknown_classes,
+    Ask, Channel, Front, Operation, There, Voice, always_offered, offered, pc, unknown_classes,
 };
 use jarvis_services::{
     Mode, Place, Role, Strata, keys, plugins, reads_pictures, said, said_of, workspace,
@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::{groups::guides::library, limits::Limits, mode, prompt::Asks};
 
+#[derive(Clone)]
 pub struct Setup {
     pub front: Front,
     pub mode: Mode,
@@ -64,9 +65,18 @@ pub fn key(strata: &Strata, place: &Place) -> Result<String, String> {
     }
 }
 
+/// The section of the settings with the limits of a front.
+pub(crate) fn section(front: Front) -> &'static str {
+    match front.channel() {
+        Channel::Voice => "agent",
+        Channel::Chat => "chat",
+    }
+}
+
 impl Setup {
     /// Of these settings, as they were read. One that `stays` keeps its mode, whatever mode the
-    /// user's requests are in, and never changes what the server serves. An error says in a few words what of them cannot be used.
+    /// user's requests are in, and never changes what the server serves. `voice` is what a running voice
+    /// service has. An error says in a few words what of them cannot be used.
     pub fn of(
         front: Front,
         mode: Mode,
@@ -74,6 +84,7 @@ impl Setup {
         settings: &Map<String, Value>,
         place: &Place,
         version: &str,
+        voice: &Voice,
     ) -> Result<Self, String> {
         let is_coding = mode == Mode::Coding;
         let mut values = if is_coding {
@@ -96,6 +107,7 @@ impl Setup {
         let there = There {
             // The second profile shares the model server and never changes what it serves.
             can_switch: !place.sandbox && !stays,
+            voice: voice.clone(),
             ..there
         };
         classes(settings, &there)?;
@@ -120,12 +132,8 @@ impl Setup {
             version,
         };
         let prompt = prompt.prompt();
-        let channel = match front.channel() {
-            Channel::Voice => "agent",
-            Channel::Chat => "chat",
-        };
         let empty = Map::new();
-        let section = values[channel].as_object().unwrap_or(&empty);
+        let section = values[section(front)].as_object().unwrap_or(&empty);
         Ok(Self {
             front,
             mode,
