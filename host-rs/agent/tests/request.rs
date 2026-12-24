@@ -1160,6 +1160,27 @@ impl Group for Hearing {
     }
 }
 
+/// The model may have asked what was meant before it tried anything. The words of a job were written, so
+/// its question stands.
+#[test]
+fn only_spoken_words_may_have_been_misheard() {
+    const ASKS: &str = "Did you mean the music player?";
+    let home = Home::new(SETTINGS);
+    let answers = [ASKS, "It is open.", ASKS].map(replies);
+    voice(&home, groups::all, answers.into(), |jarvis, talk, model| {
+        let mut asks = |whose| {
+            says((jarvis, talk, model), "Open the prayer.", whose);
+            talk.conversation.turns.last().unwrap().reply.clone()
+        };
+        assert_eq!(asks(Whose::default()), "It is open.");
+        let job = Whose {
+            is_scheduled: true,
+            ..Whose::default()
+        };
+        assert_eq!(asks(job), ASKS);
+    });
+}
+
 #[test]
 fn only_what_the_user_said_themselves_counts_as_their_words() {
     fn hearing(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {

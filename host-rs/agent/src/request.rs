@@ -920,7 +920,8 @@ impl Round<'_> {
             pictures: Vec::new(),
             instructions: begins.instructions.clone(),
             language: &begins.language,
-            is_heard: self.setup.front == Front::Voice,
+            // The words of a job were written.
+            is_heard: self.setup.front == Front::Voice && !asked.whose.is_scheduled,
             seconds: turn.left(),
             thinking: turn.thinking.as_ref(),
         };
