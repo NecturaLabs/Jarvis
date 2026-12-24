@@ -85,7 +85,8 @@ Python (ADR 0016). When the program ends, its socket closes and the reader close
   busy PC (2026-12-23), a first search took about 0.34 s, and a first page 0.57 s against 0.23 s before. Each further page
   took 60 ms against 46 ms.
 - **Bad:** 46 MiB more while searches are done and 85 MiB more with pages, until the minute is over.
-- **Bad:** Chrome itself asks for `www.google.com` when it starts, so the judge is asked about that, too.
+- **Bad:** Chrome itself asks for `www.google.com` when it starts. That is refused without a question while the page has not
+  been asked for (changed 2026-12-24). Should Chrome ask later than that, the judge is asked.
 
 ## Related
 

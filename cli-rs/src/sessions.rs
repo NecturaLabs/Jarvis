@@ -576,6 +576,18 @@ pub struct Session {
     /// What the user is told as it opens, when something was wrong.
     pub notice: Option<String>,
 }
+/// A call in which nobody asked anything leaves nothing behind, not even its lock.
+#[cfg(unix)]
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let (Some(root), Some(_), None) = (&self.root, &self.lease, &self.old)
+            && self.conv.meta["kind"] == CALLERS
+            && let Ok(directory) = ProfileDir::open(root, false)
+        {
+            let _ = directory.remove(&format!("{}.lock", self.conv.sid));
+        }
+    }
+}
 impl Session {
     pub fn new(folder: &Path, effort: &str) -> Self {
         Self {
@@ -1389,13 +1401,31 @@ mod tests {
             fs::set_permissions(&calls, fs::Permissions::from_mode(0o500))?;
             let told = open(&p, root.path());
             fs::set_permissions(&calls, fs::Permissions::from_mode(0o700))?;
-            let told = told?.notice.unwrap();
+            let told = told?.notice.clone().unwrap();
             assert!(told.starts_with("Old calls could not be deleted"), "{told}");
             assert!(told.contains(calls.to_str().unwrap()), "{told}");
             assert!(!files(&p, &old).is_empty());
             assert_eq!(open(&p, root.path())?.notice, None);
             assert!(files(&p, &old).is_empty());
         }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_call_in_which_nobody_asked_leaves_nothing() -> Result<()> {
+        let (_root, p, _) = fixture()?;
+        let quiet = Session::callers(&p, "low")?;
+        let quiet_id = quiet.conv.sid.clone();
+        assert!(!files(&p, &quiet_id).is_empty(), "it holds its lock");
+        drop(quiet);
+        assert!(files(&p, &quiet_id).is_empty());
+        let mut call = Session::callers(&p, "low")?;
+        call.save(&p)?;
+        let id = call.conv.sid.clone();
+        let kept = files(&p, &id).len();
+        drop(call);
+        assert_eq!(files(&p, &id).len(), kept);
         Ok(())
     }
 

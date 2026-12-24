@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "Optional microphone, wake listening and speech playback for the Jarvis client"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-gateway = { path = "../gateway", features = ["voice"] }

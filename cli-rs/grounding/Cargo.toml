@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "Whose words a value is in: the user's, or a text from outside"
 publish = false
 
+[lints]
+workspace = true
+
 [features]
 # What Python's gate reads otherwise than the terminal client (`Side::Host`).
 host = ["dep:caseless", "dep:unicode-properties"]

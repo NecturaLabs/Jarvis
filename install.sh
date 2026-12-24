@@ -210,6 +210,14 @@ put_in_use() {
   rm -rf -- "${kept}".* || :
 }
 
+# Says which files the checkout's links lead to now, so that a change of them can be seen.
+in_place() {
+  local name
+  for name in "${names[@]}"; do
+    stat -L -c '%n %d:%i:%s:%Y' -- "${release}/${name}" 2>/dev/null || :
+  done
+}
+
 # Has another build that is kept here, and is whole, get the wanted one.
 from_kept_build() {
   local folder said code=0
@@ -320,7 +328,7 @@ busy() {
 
 # Puts the Rust programs of `${checkout}` right. $3 is `new` for those of a new install.
 repair_programs() {
-  local state=$1 dry=$2 how=${3-} target builds release digest sums lock folder name why='' first in_use=0
+  local state=$1 dry=$2 how=${3-} target builds release digest sums lock folder name why='' first was in_use=0
   local -a names=() left
   umask 022
   [[ -f ${checkout}/contracts/programs.json ]] || die "no Jarvis checkout: ${checkout}"
@@ -363,6 +371,7 @@ repair_programs() {
     return 0
   fi
   workplace
+  was=$(in_place)
   for folder in "${builds}/${digest}" "${builds}/${digest}".*; do
     # The right one is here: only a link to it was wrong, or a repair was stopped.
     if [[ -d ${folder} ]] && is_build "${folder}"; then
@@ -376,7 +385,10 @@ repair_programs() {
       put_in_use "${work}/ready" || die 'the programs could not be put in place.'
     else
       printf 'The published build cannot be used: %s. Cargo builds them instead, which can take some minutes.\n' "${why}" >&2
-      from_cargo || die "the Rust programs were not repaired: ${why}. What was there is unchanged."
+      if ! from_cargo; then
+        [[ $(in_place) != "${was}" ]] || die "the Rust programs were not repaired: ${why}. What was there is unchanged."
+        die "the Rust programs were not repaired: ${why}. A build that is kept here put others in place, which are not of these sources."
+      fi
       put_in_use "${work}/built" || die 'the programs could not be put in place.'
     fi
   fi

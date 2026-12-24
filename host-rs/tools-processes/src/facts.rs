@@ -99,6 +99,7 @@ pub struct Rules {
     pub login_shell: String,
     pub session_scope: String,
     pub foreign_parent: String,
+    pub unread: String,
 }
 
 /// One of the texts that Python says as well.

@@ -167,6 +167,28 @@ impl Updated {
     }
 }
 
+/// Says for `jarvisctl doctor` whether Strata is current, by what a check found. `last` is what the
+/// audit log has as the result of the last update, and `is_off` whether the model server is off now:
+/// the next update waits for it.
+pub fn note(found: Result<Versions, NotUpdated>, last: &str, is_off: bool) -> String {
+    let versions = match found {
+        Err(why) => return of_updates("strata_unread", &[("why", &why.to_string())]),
+        Ok(versions) => versions,
+    };
+    let name = if versions.behind() {
+        "strata_behind"
+    } else {
+        "strata_current"
+    };
+    let waited = match last {
+        _ if is_off => of_updates("strata_server_off", &[]),
+        WAITING => of_updates("strata_waited", &[]),
+        _ => String::new(),
+    };
+    let about = [("versions", &*versions.to_string()), ("waited", &waited)];
+    of_updates(name, &about)
+}
+
 /// The Strata on this computer, and how it is asked.
 pub struct Installed<'a> {
     strata: &'a Strata,
@@ -218,24 +240,6 @@ impl<'a> Installed<'a> {
     pub fn check(&mut self) -> Result<Versions, NotUpdated> {
         let done = self.ask(&["update", "--check", "--json"], UPDATES.strata.check_s)?;
         Ok(Versions::of(&answer(&done, "update --check")?))
-    }
-
-    /// Says for `jarvisctl doctor` whether Strata is current. `last` is what the audit log has as
-    /// the result of the last update.
-    pub fn note(&mut self, last: &str) -> String {
-        match self.check() {
-            Err(why) => of_updates("strata_unread", &[("why", &why.to_string())]),
-            Ok(versions) if versions.behind() => {
-                let waited = match last {
-                    WAITING => of_updates("strata_waited", &[]),
-                    SERVER_OFF => of_updates("strata_server_off", &[]),
-                    _ => String::new(),
-                };
-                let about = [("versions", &*versions.to_string()), ("waited", &waited)];
-                of_updates("strata_behind", &about)
-            }
-            Ok(versions) => of_updates("strata_current", &[("versions", &versions.to_string())]),
-        }
     }
 
     /// Refuses while the model of the test start would not fit beside what runs (ADR 0029).

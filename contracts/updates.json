@@ -139,7 +139,7 @@
     "strata_unread": "note Strata update check failed: {why}",
     "strata_behind": "warning: Strata is out of date ({versions}){waited}; jarvisctl update --apply updates it and removes the old versions",
     "strata_waited": "; the last update waited for free memory, so close a game first",
-    "strata_server_off": "; the last update waited because the model server was off, so start it first",
+    "strata_server_off": "; it waits while the model server is off, so start that first",
     "strata_current": "note Strata: up to date ({versions})",
     "kept": "kept {what}: {why}",
     "still_named": "a Strata run config still names {path}",

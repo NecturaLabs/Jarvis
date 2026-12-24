@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "How Jarvis carries out a request, for any program around it"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "=1.0.105"
 jarvis-contracts = { path = "../contracts" }

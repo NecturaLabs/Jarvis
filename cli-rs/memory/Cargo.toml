@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "Long-term memory: the one file of facts the user asked Jarvis to keep, found again by their words"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }

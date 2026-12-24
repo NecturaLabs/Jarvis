@@ -467,6 +467,7 @@ mod tests {
         os::unix::fs::{PermissionsExt as _, symlink},
     };
 
+    use rustix::time::{ClockId, clock_gettime};
     use serde_json::json;
 
     use super::*;
@@ -546,14 +547,16 @@ mod tests {
         for name in 0..3000 {
             symlink(format!("{}", name + 1), folder.join(name.to_string())).unwrap();
         }
-        let began = Instant::now();
+        // Its own time at work, so that a busy PC does not count.
+        let worked = || clock_gettime(ClockId::ThreadCPUTime).tv_sec;
+        let began = worked();
         let found = home.list(
             &asked(json!({"path": "~/Documents/chain"})),
             &Stop::default(),
         );
         let found = found.unwrap();
         assert!(found.text.contains("(3000 items)"), "{}", found.text);
-        assert!(began.elapsed() < Duration::from_secs(4));
+        assert!(worked() - began < 4);
     }
 
     #[test]

@@ -18,7 +18,7 @@ import services_cases
 from jarvis import paths
 from jarvis.audit import AuditLog
 from jarvis_host import ramguard, services, strataupdate
-from jarvis_host.update import UpdateError, strata_notes
+from jarvis_host.update import UpdateError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -35,10 +35,11 @@ OURS = ("STRATA_DATA_DIR", "XDG_DATA_HOME", "PIPEWIRE_REMOTE", "PULSE_SERVER")
 class Stand:
     """Stands for the `strata` command."""
 
-    def __init__(self, answers: dict[str, object]) -> None:
+    def __init__(self, answers: dict[str, object], *, is_off: bool) -> None:
         """Answer each command as `answers` says, and one it does not name with `ok`."""
         super().__init__()
         self.answers = answers
+        self.is_off = is_off
         self.calls: list[object] = []
         self.tested: list[object] = []
 
@@ -72,6 +73,13 @@ class Stand:
         return subprocess.CompletedProcess(args, 0, f"a line\n{json.dumps(found)}\n", "")
 
 
+def _notes(cfg: Config, strata: Stand) -> list[str]:
+    try:
+        return strataupdate.doctor_notes(cfg, strata, lambda: strata.is_off)
+    except UpdateError as exc:
+        return [f"note Strata update check failed: {exc}"]
+
+
 def _step(cfg: Config, strata: Stand, step: list[object]) -> object:
     match step:
         case ["here"]:
@@ -80,7 +88,7 @@ def _step(cfg: Config, strata: Stand, step: list[object]) -> object:
             versions = strataupdate.check(cfg, strata)
             return [versions.describe(), versions.behind]
         case ["note"]:
-            return strata_notes(cfg, strata)
+            return _notes(cfg, strata)
         case ["update"]:
             done = strataupdate.update(cfg, strata)
             return [done.engine, done.control, sorted(done.unproven), done.changed]
@@ -140,7 +148,7 @@ def answer(
     _lay_out(home, patch, case)
     cfg = services_cases.settings(home, {"settings": STRATA + case.get("settings", "")})
     said = json.dumps(case.get("answers", {})).replace(services_cases.HOME, str(home))
-    strata = Stand(json.loads(said))
+    strata = Stand(json.loads(said), is_off=case.get("off", False))
     works = [
         subprocess.Popen(["/usr/bin/sleep", "60"], cwd=home / folder)
         for folder in case.get("works_in", [])

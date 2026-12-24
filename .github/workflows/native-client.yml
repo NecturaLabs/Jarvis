@@ -2,16 +2,20 @@ name: Native client
 
 on:
   workflow_dispatch:
-    inputs:
-      every_system:
-        description: Also build for ARM64, macOS and Windows, not for x64 Linux alone
-        type: boolean
-        default: false
   pull_request:
     branches: [dev]
     paths:
       - cli-rs/**
       - contracts/** # built into the client
+      - tools/web-client/** # the Windows installer
+      - .github/workflows/native-client.yml
+  # Work also lands on `dev` without a pull request.
+  push:
+    branches: [dev]
+    paths:
+      - cli-rs/**
+      - contracts/**
+      - tools/web-client/**
       - .github/workflows/native-client.yml
 
 permissions: {}
@@ -30,11 +34,10 @@ env:
 jobs:
   x86_64_windows:
     name: x86_64-pc-windows-msvc
-    if: inputs.every_system
     runs-on: windows-latest
     permissions:
       contents: read
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +72,6 @@ jobs:
 
   aarch64_macos:
     name: aarch64-apple-darwin
-    if: inputs.every_system
     runs-on: macos-latest
     permissions:
       contents: read
@@ -89,12 +91,11 @@ jobs:
 
   x86_64_macos:
     name: x86_64-apple-darwin
-    if: inputs.every_system
     runs-on: macos-15-intel
     permissions:
       contents: read
-    # GitHub's Intel runners are the slowest of the six.
-    timeout-minutes: 50
+    # GitHub's Intel and Windows runners are the slowest of the six.
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -110,7 +111,6 @@ jobs:
 
   aarch64_ubuntu:
     name: aarch64-unknown-linux-musl
-    if: inputs.every_system
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -130,11 +130,10 @@ jobs:
 
   aarch64_windows:
     name: aarch64-pc-windows-msvc
-    if: inputs.every_system
     runs-on: windows-11-arm
     permissions:
       contents: read
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,7 +149,6 @@ jobs:
 
   installer:
     name: Native installer (Windows)
-    if: inputs.every_system
     runs-on: windows-latest
     permissions:
       contents: read

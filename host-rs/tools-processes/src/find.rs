@@ -62,7 +62,7 @@ pub fn find(asked: &Asked, place: &Place) -> Result<Found, String> {
     if spoken.concat().chars().count() < limits.spoken_least {
         return Err(say("find", "no_name", &[]));
     }
-    let table = Table::read(&place.processes);
+    let table = Table::read_in_time(&place.processes);
     // Titles are an extra: without them the names stay.
     let windows = windows::read(place.socket.as_deref()).unwrap_or_default();
     let Matches { found, protected } = matches(&spoken, &table, &windows, place);

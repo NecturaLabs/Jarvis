@@ -41,6 +41,17 @@ describe("waiting for a first model turn", () => {
   });
 });
 
+describe("waiting for the model to load", () => {
+  test("it lasts until the model is at work, and a run that ends without one ends it", () => {
+    const loading = reduceRun(initialRun(), { type: "waiting" }, 5000);
+    expect(loading.starting).toBe(true);
+    // The chat's id comes while the model loads.
+    expect(reduceRun(loading, { type: "started", id: "a" }, 5100).starting).toBe(true);
+    expect(reduceRun(loading, { type: "step", kind: "progress", label: "Thinking", tokens: "12" }, 6000).starting).toBe(false);
+    expect(reduceRun(loading, { type: "error" }, 6000).starting).toBe(false);
+  });
+});
+
 describe("waiting between a run's own calls", () => {
   test("model_wait notes when the wait began and clears when it ends", () => {
     const waiting = reduceRun(initialRun(), { type: "model_wait", waiting: true, ahead: 2 }, 5000);

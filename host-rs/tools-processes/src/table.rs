@@ -1,9 +1,11 @@
 //! The processes of this PC, as Linux lists them in `/proc`.
 
 use std::{
+    cell::RefCell,
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use jarvis_tools_desktop::text::folded;
@@ -11,6 +13,7 @@ use jarvis_tools_web::text::is_space;
 use rustix::io::Errno;
 
 use crate::{
+    bounded::within,
     facts::FACTS,
     names::{file_name, from_bytes, last_part, printable},
 };
@@ -24,6 +27,8 @@ const SESSION: usize = 3;
 const FLAGS: usize = 6;
 const USED: [usize; 2] = [11, 12]; // in programs and in the kernel for them
 const STARTED: usize = 19;
+/// How long each command line is waited for once another hung. Linux gives one far sooner.
+const A_MOMENT: Duration = Duration::from_millis(50);
 
 pub struct Process {
     pub pid: u32,
@@ -68,9 +73,14 @@ pub struct Table {
     folder: PathBuf,
     processes: Vec<Process>,
     places: HashMap<u32, usize>,
+    /// How long command lines are waited for. Without it, for as long as they take.
+    wait: Option<Duration>,
+    /// Those that were read, with nothing for one that did not come in time.
+    lines: RefCell<HashMap<u32, Option<Vec<String>>>>,
 }
 
 impl Table {
+    /// To be read within a time from outside: a command line can hang in Linux itself.
     pub fn read(folder: &Path) -> Self {
         let named = fs::read_dir(folder).into_iter().flatten().flatten();
         let numbers = named.filter_map(|entry| {
@@ -79,6 +89,14 @@ impl Table {
             digits.then(|| name.parse().ok()).flatten()
         });
         Self::with(folder, numbers)
+    }
+
+    /// The same, which waits only so long for command lines, whatever hangs.
+    pub fn read_in_time(folder: &Path) -> Self {
+        Self {
+            wait: Some(Duration::from_secs_f64(FACTS.watch.process_s)),
+            ..Self::read(folder)
+        }
     }
 
     /// One process alone, if it could be read.
@@ -94,6 +112,8 @@ impl Table {
             folder: folder.to_owned(),
             places: places.map(|(place, one)| (one.pid, place)).collect(),
             processes,
+            wait: None,
+            lines: RefCell::default(),
         }
     }
 
@@ -116,13 +136,30 @@ impl Table {
         chain
     }
 
-    /// The words of its command line, without empty ones.
-    pub fn arguments(&self, pid: u32) -> Vec<String> {
-        let line = fs::read(self.file(pid, "cmdline")).unwrap_or_default();
-        line.split(|byte| *byte == 0)
-            .filter(|word| !word.is_empty())
-            .map(from_bytes)
-            .collect()
+    /// The words of its command line, without empty ones. Nothing when it hangs.
+    pub fn arguments(&self, pid: u32) -> Option<Vec<String>> {
+        if let Some(read) = self.lines.borrow().get(&pid) {
+            return read.clone();
+        }
+        let file = self.file(pid, "cmdline");
+        let read = match self.wait {
+            None => Some(words(&file)),
+            Some(wait) => self.words_in(wait, file),
+        };
+        self.lines.borrow_mut().insert(pid, read.clone());
+        read
+    }
+
+    /// The first that hangs may take all of `wait`, and each later one a moment.
+    fn words_in(&self, wait: Duration, file: PathBuf) -> Option<Vec<String>> {
+        let lines = self.lines.borrow();
+        let hung = lines.values().filter(|read| read.is_none()).count();
+        let wait = if hung == 0 { wait } else { A_MOMENT };
+        within(
+            format!("command line {}", file.display()),
+            wait,
+            move || words(&file),
+        )
     }
 
     /// The name of the file it runs.
@@ -156,7 +193,7 @@ impl Table {
     /// What it is called: its command, the file it runs, and the first word of its command line. A
     /// script has its own name too.
     pub fn names(&self, process: &Process) -> Vec<String> {
-        let arguments = self.arguments(process.pid);
+        let arguments = self.arguments(process.pid).unwrap_or_default();
         let mut names = vec![process.command.clone(), self.executable(process.pid)];
         if let Some(first) = arguments.first() {
             names.push(last_part(first.strip_prefix('-').unwrap_or(first)).to_owned());
@@ -179,7 +216,7 @@ impl Table {
     /// The one name a process is shown and asked about by.
     pub fn program(&self, process: &Process) -> String {
         const WINDOWS: &str = ".exe";
-        let arguments = self.arguments(process.pid);
+        let arguments = self.arguments(process.pid).unwrap_or_default();
         let first = arguments.first().map_or("", |first| last_part(first));
         let runs = self.executable(process.pid);
         let name = if folded(first).ends_with(WINDOWS) {
@@ -201,6 +238,15 @@ impl Table {
     fn file(&self, pid: u32, name: &str) -> PathBuf {
         self.folder.join(pid.to_string()).join(name)
     }
+}
+
+/// The words of a command line, without empty ones.
+fn words(file: &Path) -> Vec<String> {
+    let line = fs::read(file).unwrap_or_default();
+    line.split(|byte| *byte == 0)
+        .filter(|word| !word.is_empty())
+        .map(from_bytes)
+        .collect()
 }
 
 /// A file of `/proc`, empty once its process is gone.

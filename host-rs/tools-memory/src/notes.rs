@@ -120,7 +120,8 @@ fn drops(mut notes: Vec<Note>, note: &str, remove: usize) -> Vec<String> {
     if (1..=notes.len()).contains(&remove) {
         gone.push(notes.remove(remove - 1).text);
     }
-    let after = notes.len() + usize::from(!note.is_empty());
+    let is_new = !note.is_empty() && notes.iter().all(|kept| kept.text != note);
+    let after = notes.len() + usize::from(is_new);
     let over = after.saturating_sub(facts::notes().kept);
     gone.extend(notes.into_iter().take(over).map(|note| note.text));
     gone

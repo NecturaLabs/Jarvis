@@ -107,6 +107,9 @@ def test_it_finds_its_programs_through_a_link_and_without_a_path(
         "#!/bin/sh\nexit 0\n",
         "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 2 sources 5a\n",
         "#!/bin/sh\necho another 0.1.0 protocol 1 sources 5a\n",
+        # It says what it is, and then hangs or falls.
+        "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 1 sources 5a\nexec sleep 30\n",
+        "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 1 sources 5a\nkill -SEGV $$\n",
         "no file",
     ],
 )

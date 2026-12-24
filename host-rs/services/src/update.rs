@@ -15,12 +15,12 @@ use crate::{
     python::reason,
     ran::Ran,
     runner::Runner,
-    steps::{Steps, Trouble, failed, uv},
+    steps::{State, Steps, Trouble, failed, uv},
     strata::{Mode, Role, Strata},
-    strataupdate::Installed,
+    strataupdate::{self, Installed, Versions},
     timer,
     unfinished::{self, Moves, Unfinished},
-    units::UPDATE_TIMER,
+    units::{STRATA, UPDATE_TIMER},
     ways::{Call, Ended, Ways},
 };
 
@@ -464,6 +464,18 @@ pub struct Last {
     pub at: String,
 }
 
+/// The line of `jarvisctl doctor` about the updates of Strata. `None` without one of this computer.
+/// `last` is the result of its last update in the audit log.
+pub fn strata_note(steps: &mut Steps<'_>, strata: &Strata, last: &str) -> Option<String> {
+    let found = Installed::here(strata, steps.place, &mut *steps.ways)?.check();
+    let is_behind = found.as_ref().is_ok_and(Versions::behind);
+    let is_off = is_behind && {
+        let state = steps.settled(&steps.place.folders.home, STRATA);
+        matches!(state, Some(State::Inactive | State::Failed))
+    };
+    Some(strataupdate::note(found, last, is_off))
+}
+
 /// The lines of `jarvisctl doctor` about updates. Nothing is fetched for Jarvis: they go by the last
 /// time that was done. Strata is asked for its feed.
 ///
@@ -502,8 +514,7 @@ pub fn notes(
     ];
     let here = Strata::of(&settings, Mode::Normal);
     let last = strata.map(|last| &*last.result).unwrap_or_default();
-    let here = Installed::here(&here, steps.place, &mut *steps.ways);
-    lines.extend(here.map(|mut here| here.note(last)));
+    lines.extend(strata_note(steps, &here, last));
     if unfinished::is_left(steps.place) {
         let what = of_updates("cut_short", &[]);
         lines.push(of_updates("note_cut_short", &[("what", &what)]));

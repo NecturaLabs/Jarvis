@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 description = "The one rule for what a search, a place or a web address may carry off the PC"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 jarvis-secrets = { path = "../secrets" }

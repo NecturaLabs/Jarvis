@@ -214,7 +214,7 @@ impl Uninstall<'_> {
             checkouts.push(self.checkout());
         }
         for checkout in checkouts {
-            if checkout.join(".git").exists() {
+            if is_there(&checkout.join(".git")) {
                 plan.keep.push((checkout, said("keeps_checkout", &[])));
             }
         }
@@ -291,7 +291,9 @@ impl Uninstall<'_> {
             return None;
         }
         let named = venv.file_name().is_some_and(|name| name == ".venv");
-        if venv.is_symlink() || !named || !venv.join("pyvenv.cfg").is_file() {
+        // One that cannot be looked at stays, and the record with it.
+        let is_one = environment::hidden(&venv).is_some() || venv.join("pyvenv.cfg").is_file();
+        if venv.is_symlink() || !named || !is_one {
             let about = [("path", venv.display().to_string())];
             notes.push(said("gone_no_venv", &about));
             return None;
@@ -439,9 +441,10 @@ impl Uninstall<'_> {
     }
 }
 
-/// Whether there is anything at `path`, a link that leads nowhere included.
+/// Whether there is anything at `path`, a link that leads nowhere included. What cannot be looked at,
+/// as its folder may not be entered, is not gone.
 fn is_there(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+    environment::unseen(path).is_some() || fs::symlink_metadata(path).is_ok()
 }
 
 /// Whether `link` is a link to something below `folder`.

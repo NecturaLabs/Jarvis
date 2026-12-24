@@ -1549,6 +1549,24 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `install.sh --programs` no longer says that nothing changed when a kept build has put other programs in place.
+- `jarvisctl` leaves a command to Python when its Rust program prints its version and then hangs or crashes.
+- `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
+  and no longer once the server runs again.
+- `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
+  run still knows what is left.
+- Jarvis Web no longer loses an account's look and settings when they are read at the moment they are written
+  again.
+- With as many notes as Jarvis keeps, asking it to remember one that it has no longer names another note as
+  forgotten.
+- Finding or listing the running programs no longer waits without end for one that hangs. That one is named and not
+  stopped, as nobody can tell what it is.
+- With `jarvis --pc-audio`, an echo of Jarvis's own answer no longer opens a new ten seconds for requests without the
+  wake word; only the time it left goes on. The mode refuses a session folder that others may write to, and a call in
+  which nobody asked anything leaves no file behind.
+- A screenshot ends at once when you stop it, also while the clipboard program hangs.
+- While the model loads, the working line of Jarvis Web says so instead of "Thinking…". Colour-blind people can tell the
+  colours of its charts apart.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.

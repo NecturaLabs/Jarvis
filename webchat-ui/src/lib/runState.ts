@@ -15,6 +15,8 @@ export interface RunState {
   queuedPlace: number | null;
   /** When the run began to wait for the model between its own calls (ms), if it does. */
   modelBusySince: number | null;
+  /** The model server is still loading the model. */
+  starting: boolean;
   /** The model call the progress events count (the call's number in the request). */
   step: number;
   /** Tokens the current call has written so far. */
@@ -36,7 +38,7 @@ export function acceptedText(event: StreamEvent): string {
 
 export function initialRun(): RunState {
   return {
-    seq: 0, queuedPlace: null, modelBusySince: null, step: 0, streamed: 0,
+    seq: 0, queuedPlace: null, modelBusySince: null, starting: false, step: 0, streamed: 0,
     context: null, turns: undefined, todos: [], resumed: 0, compacting: null, run: null,
   };
 }
@@ -45,6 +47,11 @@ export function initialRun(): RunState {
 const PAST_THE_LINE = new Set<StreamEvent["type"]>([
   "started", "waiting", "step", "text", "audio", "done", "stopped", "error",
   "context", "compacted", "todos", "resumed",
+]);
+
+/** Events that show that the model is there, or that the run has ended without it. */
+const HAS_STARTED = new Set<StreamEvent["type"]>([
+  "step", "progress", "text", "context", "queued", "model_wait", "done", "stopped", "error",
 ]);
 
 /** Events after which a compaction is over: its own end, or the run going on. */
@@ -70,7 +77,10 @@ export function reduceRun(state: RunState, event: StreamEvent, now: number): Run
   if (state.compacting !== null && ENDS_COMPACTING.has(event.type) && !(event.type === "step" && event.kind === "status")) {
     state = { ...state, compacting: null };
   }
+  if (state.starting && HAS_STARTED.has(event.type)) state = { ...state, starting: false };
   switch (event.type) {
+    case "waiting":
+      return { ...state, starting: true };
     case "progress":
       return event.phase === "compacting" ? { ...state, compacting: compaction.running } : state;
     case "queued": {

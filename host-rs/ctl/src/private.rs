@@ -2,7 +2,7 @@
 
 use std::{
     fs::{self, Metadata},
-    io,
+    io::ErrorKind,
     os::unix::fs::MetadataExt as _,
     path::Path,
 };
@@ -38,16 +38,14 @@ pub fn text(path: &Path, longest: u64) -> Option<Option<String>> {
 
 /// The same, with what is wrong with the file.
 pub fn read(path: &Path, longest: u64) -> Result<Option<String>, String> {
-    match fs::symlink_metadata(path) {
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => return Ok(None),
-        found => found.map_err(|why| trouble(&why, &path.to_string_lossy()))?,
-    };
-    let opened = file::written(path).ok_or_else(|| not_own(path))?;
-    let found = opened.metadata();
-    if !found.is_ok_and(|found| is_own(&found) && found.len() <= longest) {
-        return Err(not_own(path));
-    }
-    let text = io::read_to_string(opened);
-    text.map(Some)
-        .map_err(|why| trouble(&why, &path.to_string_lossy()))
+    file::read_private_within(path, longest).map_err(|why| {
+        // One that cannot even be looked at is in a folder that is shut.
+        if let Err(why) = fs::symlink_metadata(path) {
+            return trouble(&why, &path.to_string_lossy());
+        }
+        match why.kind() {
+            ErrorKind::PermissionDenied | ErrorKind::FileTooLarge => not_own(path),
+            _ => trouble(&why, &path.to_string_lossy()),
+        }
+    })
 }

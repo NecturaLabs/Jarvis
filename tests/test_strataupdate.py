@@ -90,6 +90,11 @@ def cfg(tmp_path: Path) -> config.Config:
     return made
 
 
+def _runs() -> bool:
+    """Say that the model server is not off."""
+    return False
+
+
 def test_a_newer_engine_or_control_in_the_feed_is_out_of_date() -> None:
     behind = strataupdate.parse_check(_check(engine="available", control="available"))
     assert behind.behind
@@ -103,17 +108,17 @@ def test_doctor_says_out_of_date_up_to_date_or_why_it_could_not_tell(
     cfg: config.Config,
 ) -> None:
     behind = FakeStrata({"update --check": _check(engine="available")})
-    (note,) = strataupdate.doctor_notes(cfg, behind)
+    (note,) = strataupdate.doctor_notes(cfg, behind, _runs)
     assert note.startswith("warning: Strata is out of date (engine 0.1.66 → 0.1.69")
     assert "jarvisctl update --apply" in note
     assert behind.calls == [("update", "--check", "--json")]
     assert behind.envs[0]["STRATA_DATA_DIR"] == str(cfg.strata.home)
     assert behind.envs[0]["PIPEWIRE_REMOTE"] == "/nonexistent"
 
-    (note,) = strataupdate.doctor_notes(cfg, FakeStrata({"update --check": _check()}))
+    (note,) = strataupdate.doctor_notes(cfg, FakeStrata({"update --check": _check()}), _runs)
     assert note.startswith("note Strata: up to date")
 
-    (note,) = strataupdate.doctor_notes(cfg, FakeStrata({"update --check": 3}))
+    (note,) = strataupdate.doctor_notes(cfg, FakeStrata({"update --check": 3}), _runs)
     assert note.startswith("note Strata update check failed")
     assert "feed unreachable" in note
 
@@ -126,8 +131,8 @@ def test_nothing_is_asked_of_a_strata_that_is_not_here_or_on_another_machine(
     remote = config.Config(
         strata=config.StrataConfig(mode="remote", url="https://backend.example:18080")
     )
-    assert strataupdate.doctor_notes(absent, fake) == []
-    assert strataupdate.doctor_notes(remote, fake) == []
+    assert strataupdate.doctor_notes(absent, fake, _runs) == []
+    assert strataupdate.doctor_notes(remote, fake, _runs) == []
     assert fake.calls == []
 
 
@@ -274,19 +279,21 @@ def test_doctor_says_when_the_last_update_waited_for_memory(cfg: config.Config) 
     AuditLog(paths.audit_file()).record("strata-update", result="waiting")
     behind = FakeStrata({"update --check": _check(engine="available")})
 
-    (note,) = strataupdate.doctor_notes(cfg, behind)
+    (note,) = strataupdate.doctor_notes(cfg, behind, _runs)
 
     assert "waited for free memory" in note
 
 
-def test_doctor_says_when_the_last_update_waited_for_the_model_server(cfg: config.Config) -> None:
+def test_doctor_says_that_an_update_waits_while_the_model_server_is_off(cfg: config.Config) -> None:
     AuditLog(paths.audit_file()).record("strata-update", result="server off")
     behind = FakeStrata({"update --check": _check(engine="available")})
 
-    (note,) = strataupdate.doctor_notes(cfg, behind)
+    (off,) = strataupdate.doctor_notes(cfg, behind, lambda: True)
+    (runs,) = strataupdate.doctor_notes(cfg, behind, _runs)
 
-    assert "waited because the model server was off" in note
-    assert "memory" not in note
+    assert "it waits while the model server is off" in off
+    assert "memory" not in off
+    assert "off" not in runs  # somebody started it since the last update
 
 
 def _served(cfg: config.Config, tmp_path: Path, *names: str, coding: bool = False) -> config.Config:
