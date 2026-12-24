@@ -8,6 +8,7 @@ tools with `ops_on`: every request of the program then ends at the `httpx` clien
 import dataclasses
 import threading
 from typing import TYPE_CHECKING, Any, override
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
@@ -53,7 +54,7 @@ class Asked(WebOps):
         if RELAYED:
             return super().admit(url)
         self.addresses.listen()
-        here = url.startswith(("http://localhost", "http://127."))
+        here = urlsplit(url).hostname in {"localhost", "127.0.0.1"}
         if not here and url not in self._found.given and hides(url, whole=True):
             raise OperationRefusedError(contract.WEB["outgoing"]["said"]["secret"])
         if self.check_sources:
