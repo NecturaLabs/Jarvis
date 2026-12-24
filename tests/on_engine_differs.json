@@ -59,7 +59,7 @@
   {
     "why": "The engine takes in words typed before the model answers at once, so the request begins again with them known.",
     "covered_by": [
-      "tests/test_engineagent.py::test_words_said_over_an_answer_are_answered_too"
+      "host-rs/agent/tests/request.rs::words_added_before_a_change_of_mode_are_in_the_request_that_begins_again"
     ],
     "tests": [
       "test_coding_mode.py::test_words_typed_before_a_switch_are_in_the_request_answered_again"

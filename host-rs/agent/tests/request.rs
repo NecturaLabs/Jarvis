@@ -315,6 +315,60 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
 }
 
+/// Types these words once the model's first call is to be decided.
+struct Types {
+    steps: AtomicUsize,
+    words: Mutex<Option<&'static str>>,
+}
+
+impl Hears for Types {
+    fn before_a_step(&self) {
+        self.steps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.steps.load(Ordering::Relaxed) > 1 && self.words.lock().unwrap().is_some()
+    }
+
+    fn words(&self) -> Vec<Over> {
+        let words = self.words.lock().unwrap().take();
+        let over = words.map(|words| Over {
+            text: words.into(),
+            origin: "owner_speech".into(),
+            heard: String::new(),
+            overlap: false,
+        });
+        over.into_iter().collect()
+    }
+}
+
+#[test]
+fn words_added_before_a_change_of_mode_are_in_the_request_that_begins_again() {
+    let home = Home::new(SETTINGS);
+    let hears = Types {
+        steps: AtomicUsize::new(0),
+        words: Mutex::new(Some("Make it blue.")),
+    };
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        replies("Blue it is."),
+    ];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard((tools, Mode::Normal), &home, "Write a page.", answers, both);
+    assert_eq!(after.reply.text, "Blue it is.");
+    let again = after.asked[2]["messages"].as_array().unwrap();
+    let coding = home.setup(Mode::Coding, false).unwrap().prompt;
+    let prompt = again[0]["content"].as_str().unwrap();
+    assert!(prompt.starts_with(&coding.replace("1.2.3", "1")));
+    let words = again.iter().filter(|message| message["role"] == "user");
+    let words: String = words
+        .map(|message| message["content"].to_string())
+        .collect();
+    let (first, added) = (words.find("Write a page."), words.find("Make it blue."));
+    assert!(first.is_some() && first < added, "{words}");
+}
+
 /// Is stopped while it changes the mode, and only then takes longer than the voice service waits for a
 /// word.
 struct Slow<'a> {
