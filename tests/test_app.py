@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from agent_words import NO_ACTION, THINK_HARDER
-from guides_read import osskills
+from guides_read import guides_program, osskills
 from kept_tools import kept_program
 from rust_agent import Agent, Limits
 from strata_key import make_key
@@ -60,7 +60,7 @@ from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 
-__all__ = ["kept_program"]  # it works beside every test here
+__all__ = ["guides_program", "kept_program"]  # they work beside every test here
 
 
 # The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).

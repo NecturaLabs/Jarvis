@@ -1923,9 +1923,10 @@ def connect(
 
 
 def with_opener_bias(model: ChatModel, tokenizer: Path, bias: float) -> ChatModel:
-    """Return `model` sending Jarvis's bias against stock openers (`app.strata_model`) at `bias`.
+    """Return `model` sending Jarvis's bias against stock openers at `bias`.
 
-    Only a Strata client takes it; any other model is returned as it is.
+    `modelclient.strata_model` sends it for Jarvis. Only a Strata client takes it; any other
+    model is returned as it is.
     """
     if not isinstance(model, StrataModel):
         return model
