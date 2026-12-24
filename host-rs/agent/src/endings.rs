@@ -185,3 +185,33 @@ pub fn failed(
     };
     after_acting(turn, of_model(name))
 }
+
+#[cfg(test)]
+mod tests {
+    use jarvis_gate::Request;
+
+    use super::*;
+    use crate::{limits::tests::limits, turn::Remembered};
+
+    /// Nobody knows then how the rest went, but what was done is known.
+    #[test]
+    fn a_request_whose_engine_was_lost_says_what_it_did_first() {
+        let new = || {
+            Turn::new(
+                Request::default(),
+                &limits(&json!({})),
+                Remembered::default(),
+            )
+        };
+        let mut turn = new();
+        assert_eq!(lost(&mut turn), said("lost"));
+        assert!(turn.has_failed);
+        let mut turn = new();
+        turn.done.push("I paused it.".into());
+        (turn.has_tried, turn.has_succeeded) = (true, true);
+        assert_eq!(
+            lost(&mut turn),
+            format!("I paused it. {}", said("lost_after"))
+        );
+    }
+}

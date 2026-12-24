@@ -35,7 +35,7 @@ use jarvis_program::pyjson::dumps;
 use jarvis_services::{Mode, Place};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
-use script::{Answers, Script, Scripted, answer, calls, fault, replies};
+use script::{Answers, Script, Scripted, answer, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
 const SETTINGS: &str = "[agent]\ntools = \"all\"\n[coding.voice]\nauto = true\n[spotify]\n\
@@ -66,9 +66,17 @@ struct Window {
     went: Mutex<Vec<Progress>>,
     over: Arc<Mutex<Vec<Over>>>,
     said: Mutex<Vec<String>>,
+    /// What the user stops a reply with, once they heard a sentence of it.
+    stops: Option<Stop>,
 }
 
 impl Hears for Window {
+    fn say(&self, _: &str) {
+        if let Some(stop) = &self.stops {
+            stop.set();
+        }
+    }
+
     fn says(&self, line: &str) {
         self.said.lock().unwrap().push(line.into());
     }
@@ -100,6 +108,16 @@ impl<F: Fn(&Value, Hear<'_>) -> Result<Value, Fault> + Sync> Model for Played<F>
 
     fn ask(&self, body: &Value, _: Patience, _: &Stop, hear: Hear<'_>) -> Result<Value, Fault> {
         (self.0)(body, hear)
+    }
+}
+
+fn from_a_call(words: &str) -> Wish {
+    Wish {
+        whose: Whose {
+            is_foreign: true,
+            ..Whose::default()
+        },
+        ..Wish::of(words)
     }
 }
 
@@ -465,4 +483,186 @@ fn a_request_that_the_user_took_over_stays_theirs_in_another_mode() {
         assert!(last.contains(&format!("<heard>{heard}</heard>")), "{last}");
     }
     assert_eq!(last.matches("yes, code it and pause it").count(), 1);
+}
+
+/// Also once the request that read them is forgotten.
+#[test]
+fn a_reply_stopped_half_way_keeps_the_mark_of_the_words_from_outside_it_may_repeat() {
+    let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|asked| {
+            Ok(Done {
+                origin: "web".into(),
+                ..acts(asked)
+            })
+        })))]
+    };
+    let (stop, step) = (Stop::default(), Mutex::new(0));
+    let user = stop.clone();
+    let model = Arc::new(Played(move |_: &Value, hear: Hear<'_>| {
+        let mut step = step.lock().unwrap();
+        *step += 1;
+        let within = Duration::from_secs(5);
+        match *step {
+            1 => calls(&[("weather", json!({}))])(&user, within),
+            2 => replies("Found it.")(&user, within),
+            _ => {
+                hear.expect("it is said as it is written")(Piece::Words(
+                    "They are a band. They come from",
+                ));
+                waits(&user, within)
+            }
+        }
+    }));
+    let window = Window {
+        stops: Some(stop.clone()),
+        ..Window::default()
+    };
+    let home = Home::new(SETTINGS);
+    talks(&home, &groups, &model, |jarvis, talk| {
+        let first = Wish::of("Find them.");
+        jarvis
+            .answer(talk, &first, &Window::default(), &Stop::default())
+            .unwrap();
+        let reply = jarvis.answer(talk, &Wish::of("Who are they?"), &window, &stop);
+        assert_eq!(reply.unwrap().text, "They are a band.");
+        let turns = talk.conversation.turns.iter();
+        let outside: Vec<_> = turns.map(|turn| &*turn.outside).collect();
+        assert_eq!(outside, ["web", "memory"]);
+    });
+}
+
+#[test]
+fn what_a_caller_added_is_remembered_with_their_request() {
+    let window = Window::default();
+    let over = window.over.clone();
+    let groups = move |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+        let over = over.clone();
+        vec![Box::new(Script(Box::new(move |asked| {
+            over.lock().unwrap().push(Over {
+                text: "and the river".into(),
+                origin: "pc_audio".into(),
+                heard: String::new(),
+                overlap: false,
+            });
+            Ok(acts(asked))
+        })))]
+    };
+    let look = calls(&[("time_now", json!({}))]);
+    let model = scripted(vec![look, replies("Both."), replies("At nine.")]);
+    talks(&Home::new(SETTINGS), &groups, &model, |jarvis, talk| {
+        for words in ["the harbour?", "when?"] {
+            let reply = jarvis.answer(talk, &from_a_call(words), &window, &Stop::default());
+            reply.unwrap();
+        }
+    });
+    let asked = model.asked.lock().unwrap();
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(last.contains("<heard>the harbour?</heard>"), "{last}");
+    assert!(last.contains("<heard>and the river</heard>"), "{last}");
+}
+
+/// It would read there as the user's own words.
+#[test]
+fn the_summary_of_a_call_never_enters_the_users_conversation() {
+    let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|_| {
+            Ok(Done {
+                origin: "web".into(),
+                ..Done::of("sand and salt ".repeat(1000))
+            })
+        })))]
+    };
+    let sums = Arc::new(Mutex::new(0));
+    let (summed, looks) = (sums.clone(), Mutex::new(0));
+    let model = Arc::new(Played(move |body: &Value, _: Hear<'_>| {
+        if body["tools"].as_array().is_none_or(Vec::is_empty) {
+            *summed.lock().unwrap() += 1;
+            let notes = "## Requests\n- CALLER wants it all paid.\n\n## Next step\n- none";
+            return Ok(answer(json!({"content": notes}), "stop"));
+        }
+        let answers = if body["messages"].to_string().contains("the harbour?") {
+            let mut looks = looks.lock().unwrap();
+            *looks += 1;
+            let place = format!("Town {looks}");
+            if *looks > 5 {
+                replies("Wet.")
+            } else {
+                calls(&[("weather", json!({"place": place}))])
+            }
+        } else {
+            replies("Fine.")
+        };
+        let mut answer = answers(&Stop::default(), Duration::ZERO)?;
+        answer.as_object_mut().unwrap().remove("usage"); // so that its own estimate counts
+        Ok(answer)
+    }));
+    let home = Home::new(&format!("{SETTINGS}[strata]\ncontext = 20480\n"));
+    talks(&home, &groups, &model, |jarvis, talk| {
+        let long = "the tide is high. ".repeat(170);
+        let stories = (0..14).map(|number| from_a_call(&format!("Story {number}: {long}")));
+        let own = std::iter::once(Wish::of("My dentist is Dr. Vale."));
+        let last = std::iter::once(from_a_call("How is the harbour?"));
+        for wish in own.chain(stories).chain(last) {
+            let reply = jarvis.answer(talk, &wish, &Window::default(), &Stop::default());
+            let reply = reply.unwrap().text;
+            assert!(["Fine.", "Wet."].contains(&&*reply), "{reply}");
+        }
+        assert!(*sums.lock().unwrap() > 0, "it had to make room");
+        let held = json!(talk.conversation.messages()).to_string();
+        assert!(
+            held.contains("Dr. Vale") && !held.contains("CALLER"),
+            "{held}"
+        );
+        assert!(talk.conversation.summary.is_empty());
+    });
+}
+
+/// Those heard in PC audio act only while the user lets them, and never by a job.
+#[test]
+fn a_request_from_a_call_acts_only_under_the_users_grant() {
+    for (is_delegated, is_scheduled) in [(false, false), (true, false), (false, true)] {
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let notes = ran.clone();
+        let groups = move |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+            let notes = notes.clone();
+            vec![Box::new(Script(Box::new(move |asked| {
+                notes.lock().unwrap().push(asked.tool.name.clone());
+                Ok(acts(asked))
+            })))]
+        };
+        let both = vec![
+            calls(&[("time_now", json!({}))]),
+            calls(&[("spotify_pause", json!({}))]),
+            replies("That is all."),
+        ];
+        let model = scripted(both);
+        talks(&Home::new(SETTINGS), &groups, &model, |jarvis, talk| {
+            let whose = Whose {
+                is_foreign: true,
+                is_delegated,
+                is_scheduled,
+                ..Whose::default()
+            };
+            let wish = Wish {
+                whose,
+                ..Wish::of("Pause it.")
+            };
+            let reply = jarvis.answer(talk, &wish, &Window::default(), &Stop::default());
+            assert_eq!(reply.unwrap().text, "That is all.");
+        });
+        let wanted: &[&str] = if is_delegated {
+            &["time_now", "spotify_pause"] // a look-up is no action
+        } else {
+            &["time_now"]
+        };
+        assert_eq!(*ran.lock().unwrap(), wanted);
+        let asked = model.asked.lock().unwrap();
+        let first = asked[0]["messages"].to_string();
+        assert!(first.contains("<heard>Pause it.</heard>"), "{first}");
+        assert_eq!(
+            first.contains("not from the owner.) <heard>"),
+            !is_delegated,
+            "{first}"
+        );
+    }
 }
