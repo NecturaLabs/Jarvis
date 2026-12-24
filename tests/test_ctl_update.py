@@ -294,7 +294,8 @@ class _Killed:
         patch.setenv("HOME", str(home))
         uv = home / "bin/uv"  # it notes which version the environment is of
         ends = '[ "$1" = ready ] ||'
-        says = uv.read_text(encoding="utf-8").replace(ends, f"cp marker .venv/synced\n{ends}")
+        notes = '[ "$3" = --check ] || cp marker .venv/synced'
+        says = uv.read_text(encoding="utf-8").replace(ends, f"{notes}\n{ends}")
         uv.write_text(says, encoding="utf-8")
         if "verb" in at:
             does = home / f"units/{at['verb']}.does"

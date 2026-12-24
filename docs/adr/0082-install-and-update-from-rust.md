@@ -64,8 +64,9 @@ alike while the commands moved, but it needs all of Python's `jarvisctl` for goo
   `webchat serve` with `start = "python"`.
 - **A program of other sources than the checkout's does not guess.** It names the command that repairs it and ends with 127.
   `doctor` and `update` run all the same, because they are how one gets out of that, and Python still starts the services.
-- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` and `restart` do what needs none, and an
-  update is recorded as refused.
+- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` stops both services and says that the
+  settings are refused, and an update is recorded as refused. `restart` ends with 2 before it stops anything: the voice
+  service does not start with such settings, so one that runs would stay off.
 - **Where Python stopped with a traceback, the program says a sentence**: a broken log line, a model file that cannot be
   read, a home folder that is missing.
 
@@ -83,6 +84,9 @@ see that the Rust programs are there. Until now it started the new Python for th
 - **The old way in stays for one release after 1.0.** An installed Jarvis has the line that it runs in the new Python in
   its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, ends it when it is
   told to end, and does nothing else. An update that goes back to such a version reads that version's contract and asks its Python.
+- **Up to date means the environment, too.** With no newer commit, `update --apply` asks `uv sync --locked --check`. After a
+  pull by hand the answer may be no, and then the update runs from the commit to itself: the same steps, the same note
+  for one that is cut short, and what ran runs again. There is no older version to go back to, so a failure says to try again.
 - **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
 - **The script `jarvisctl` starts nothing in place of its program.** Without one that runs it started Python, and for a damaged
   one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`

@@ -223,7 +223,7 @@ impl<'a> Lifecycle<'a> {
     }
 
     /// Stops the voice service, then the model server, which frees the model. Returns the exit
-    /// code.
+    /// code. Also when the settings are refused, for what runs is no matter of theirs.
     pub fn stop(&mut self) -> i32 {
         if let Err(why) = unfinished::turned_off(self.place) {
             let why = trouble(&why, &unfinished::file(self.place));
@@ -237,7 +237,7 @@ impl<'a> Lifecycle<'a> {
         }
         let strata = match self.served() {
             Ok(strata) => strata,
-            Err(why) => return self.unread(&why),
+            Err(why) => return self.stop_what_runs(&why),
         };
         if strata.mode != Role::Local {
             return self.split(Action::Stop, &strata);
@@ -247,8 +247,30 @@ impl<'a> Lifecycle<'a> {
         code
     }
 
+    /// Stops both services without the settings, which would say which of them is on this computer.
+    fn stop_what_runs(&mut self, why: &Refused) -> i32 {
+        let mut args = vec!["stop"];
+        let units = [JARVIS, STRATA].into_iter();
+        args.extend(units.filter(|unit| self.systemd.state(unit) != "inactive"));
+        let code = match args.len() {
+            1 => 0,
+            _ => self.systemd.run(&args, self.talk),
+        };
+        match code {
+            0 => {
+                let about = [("why", why.0.clone())];
+                self.talk.warn(&said("stopped_all_the_same", &about));
+            }
+            _ => self.talk.warn(&why.0),
+        }
+        self.say_both();
+        code
+    }
+
     /// Restarts the voice service, and the model server too when its settings changed since it
     /// started. Returns the exit code.
+    ///
+    /// Settings that are refused stop nothing: the voice service would not start with them again.
     ///
     /// The server's files are written from the settings first. One that needs no restart keeps its
     /// model. No switch of modes is made meanwhile, and no request begins until the server is back.
@@ -256,16 +278,17 @@ impl<'a> Lifecycle<'a> {
     /// that it cut one off. It is also made when the locks cannot be opened, but not while
     /// another program holds the mode's lock.
     pub fn restart(&mut self) -> i32 {
-        if self.place.sandbox {
-            return self.restart_voice();
-        }
         let strata = match self.served() {
             Ok(strata) => strata,
             Err(why) => {
-                self.settings_left(&why);
-                return self.restart_voice();
+                let code = self.unread(&why);
+                self.talk.warn("nothing was restarted");
+                return code;
             }
         };
+        if self.place.sandbox {
+            return self.restart_voice();
+        }
         if strata.mode != Role::Local {
             return self.split(Action::Restart, &strata);
         }
