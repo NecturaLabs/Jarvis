@@ -15,6 +15,8 @@ mod fraction;
 mod instructions;
 #[cfg(target_os = "linux")]
 pub mod isolated;
+#[cfg(target_os = "linux")]
+pub mod layout;
 mod notes;
 mod process;
 mod provenance;

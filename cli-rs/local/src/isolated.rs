@@ -1,6 +1,12 @@
 //! The sole transferable check. It has no shell, host network or writable
 //! project, including while it is still a foreground command.
-use crate::{Dir, Local, digest, files::SKIP, process::Stage, trust};
+use crate::{
+    Dir, Local, digest,
+    files::SKIP,
+    layout::{self, Place},
+    process::Stage,
+    trust,
+};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -146,7 +152,9 @@ impl Check {
         Some(digest(serde_json::to_vec(&files).ok()?))
     }
 
-    fn sandbox(&self, root: &Path) -> Command {
+    /// The start of a check of the project in `root`, with the libraries where `system` has them.
+    fn sandbox(system: &Path, root: &Path) -> Command {
+        let places = layout::places(system, &["/lib", "/lib64"], &["/usr/lib"]);
         let mut command = Command::new("/usr/bin/prlimit");
         command
             .env_clear()
@@ -171,12 +179,9 @@ impl Check {
                 "--ro-bind",
                 "/usr/lib",
                 "/usr/lib",
-                "--symlink",
-                "usr/lib",
-                "/lib",
-                "--symlink",
-                "usr/lib",
-                "/lib64",
+            ])
+            .args(places.iter().flat_map(Place::options))
+            .args([
                 "--ro-bind",
                 "/usr/bin/prlimit",
                 "/usr/bin/prlimit",
@@ -220,8 +225,7 @@ impl Check {
     }
     pub fn prepare(&mut self, target: &Path, cancel: &AtomicBool) -> Option<Command> {
         if target.starts_with(&self.root)
-            || !self
-                .sandbox(target)
+            || !Self::sandbox(Path::new("/"), target)
                 .args(["-I", "-S", "-c", "pass"])
                 .status()
                 .ok()?
@@ -230,7 +234,7 @@ impl Check {
             return None;
         }
         self.revision = self.capture(Some(target), cancel)?;
-        let mut cmd = self.sandbox(target);
+        let mut cmd = Self::sandbox(Path::new("/"), target);
         cmd.args(["-m", "unittest"]);
         if self.discovery {
             cmd.arg("discover");
@@ -250,5 +254,39 @@ impl Check {
         crate::process::isolated_exit(child, self.deadline, cancel, || {
             self.authorized() && active()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    /// The options for the libraries, on a system whose /lib64 leads there.
+    fn libraries(lib64: &str) -> Vec<String> {
+        let system = tempfile::tempdir().unwrap();
+        let at = |name: &str| system.path().join(name);
+        fs::create_dir_all(at("usr/lib")).unwrap();
+        fs::create_dir_all(at("usr/lib64")).unwrap();
+        symlink("usr/lib", at("lib")).unwrap();
+        symlink(lib64, at("lib64")).unwrap();
+        let command = Check::sandbox(system.path(), Path::new("/made/project"));
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap().to_owned());
+        let args = args.skip_while(|arg| arg != "--clearenv").skip(1);
+        args.take_while(|arg| arg != "/usr/bin/prlimit").collect()
+    }
+
+    #[test]
+    fn a_check_finds_its_libraries_where_the_system_has_them() {
+        let of = |more: &str| {
+            let all =
+                format!("--ro-bind /usr/lib /usr/lib --symlink usr/lib /lib {more} --ro-bind");
+            all.split(' ').map(str::to_owned).collect::<Vec<_>>()
+        };
+        assert_eq!(libraries("usr/lib"), of("--symlink usr/lib /lib64"));
+        let own = "--symlink usr/lib64 /lib64 --ro-bind /usr/lib64 /usr/lib64";
+        assert_eq!(libraries("usr/lib64"), of(own));
     }
 }
