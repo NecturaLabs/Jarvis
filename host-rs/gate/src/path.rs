@@ -53,11 +53,6 @@ impl<'a> Pure<'a> {
         self.below(folder).is_some() && !self.has_dots()
     }
 
-    pub fn parent(mut self) -> Self {
-        self.parts.pop();
-        self
-    }
-
     pub fn name(&self) -> &'a str {
         self.parts.last().copied().unwrap_or_default()
     }
@@ -89,7 +84,5 @@ mod tests {
             assert_eq!(path.below(&root).as_deref(), below);
         }
         assert!(!root.join("../a").is_inside(&root));
-        assert_eq!(Pure::new("a/b").parent().text(), "a");
-        assert_eq!(Pure::new("a").parent().text(), ".");
     }
 }

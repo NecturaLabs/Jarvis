@@ -95,7 +95,7 @@ fn call(
     let mut request = json!({
         "foreign": false, "delegated": false, "scheduled": false, "overlap": false, "noted": "",
         "private": false, "words": [], "outside": [], "first_outside": null, "heard": [], "lost": [],
-        "keeps": 1_000_000, "printed": [], "before": {}, "inspected": [],
+        "keeps": 1_000_000, "printed": [], "before": {},
     });
     for (name, value) in asked["request"].as_object().into_iter().flatten() {
         request[name] = value.clone();
