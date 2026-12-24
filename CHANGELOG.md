@@ -1540,6 +1540,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The audit log of a Jarvis Web account keeps the words you add while Jarvis works, and says when a request came with
+  a picture.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.
