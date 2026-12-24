@@ -1,5 +1,5 @@
-"""The rest of the sandbox review (#116, ADR 0043): the shared model server, a stranded switch,
-links in the sandbox's folders, and announcements that cross from one profile to the other.
+"""The rest of the sandbox review (#116, ADR 0043): a stranded switch, links in the sandbox's
+folders, and announcements that cross from one profile to the other.
 """
 
 import json
@@ -11,23 +11,17 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from announcement_feed import subscribe
 from profile_chosen import choose
-from scripted_model import ScriptedModel, call, say
 from strata_key import make_key
 
 from jarvis import paths, profiles
-from jarvis.agent import Hooks
-from jarvis.config import AgentConfig, Config, ToolsConfig
+from jarvis.config import Config
 from jarvis_host import announce, control
-from jarvis_host.app import build, files_boundary
+from jarvis_host.app import files_boundary
 from jarvis_host.cli import run as cli_run
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-
-PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
-GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 
 
 @pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - `main` selects the profile, and it must not outlive the test
@@ -44,9 +38,6 @@ def sandbox() -> Iterator[None]:
     profiles.start_process()
     yield
     paths.select_profile(paths.LIVE)
-
-
-# --- #8: the sandbox never manages the model server it shares -----------------------------------
 
 
 # --- #7: a switch that never finished is finished ------------------------------------------------
@@ -112,39 +103,6 @@ def test_a_sandbox_without_links_starts_as_before(sandbox: None) -> None:
 
     assert paths.profile() == paths.SANDBOX
     assert profiles.linked(paths.sandbox_state_dir()) is None
-
-
-def test_read_jarvis_file_reads_nothing_of_lives_through_a_link_in_the_sandbox(
-    sandbox: None,
-) -> None:
-    del sandbox
-    paths.live_config_dir().mkdir(parents=True, exist_ok=True)
-    live_file = paths.live_config_dir() / "config.toml"
-    live_file.write_text('[persona]\nname = "LiveSecretName"\n', encoding="utf-8")
-    paths.config_file().symlink_to(live_file)  # made after the process started
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
-    model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(jarvis.agent, "_model", model)
-        jarvis.agent.handle("show my config", Hooks())
-
-    told = "\n".join(str(m["content"]) for m in model.seen[-1] if m["role"] == "tool")
-    assert "LiveSecretName" not in told
-
-
-def test_the_sandbox_reads_its_own_config_with_read_jarvis_file(
-    sandbox: None, with_tools: None
-) -> None:
-    del sandbox, with_tools
-    paths.config_file().write_text('[persona]\nname = "BoxName"\n', encoding="utf-8")
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
-    model = ScriptedModel([call("read_jarvis_file", {"file": "config"}), say("Done.")])
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(jarvis.agent, "_model", model)
-        jarvis.agent.handle("show my config", Hooks())
-
-    told = "\n".join(str(m["content"]) for m in model.seen[-1] if m["role"] == "tool")
-    assert "BoxName" in told
 
 
 def test_the_boundary_still_protects_lives_folders_from_the_sandbox(sandbox: None) -> None:

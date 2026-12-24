@@ -9,11 +9,12 @@ from typing import Any
 
 import pytest
 from run_commands import Ran, ShellOps, command_programs, for_real
+from rust_agent import Agent, Limits
 
 from jarvis import contract
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ShellConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,

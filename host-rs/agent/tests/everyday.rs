@@ -4,16 +4,14 @@
 mod home;
 
 use std::{
-    env,
     fs::{self, Permissions},
     os::unix::fs::PermissionsExt as _,
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
 
-use home::{Home, Nowhere, of_chat};
+use home::{Home, Nowhere, in_a_home_of_its_own, of_chat};
 use jarvis_agent::{
     groups,
     tool::{Asked, Desk, Done, Facts, Failed, Given, Group, How, Moment, Once, reported},
@@ -562,29 +560,6 @@ fn a_conversation_is_cleared_once_its_request_is_over() {
     for now in [due, heard] {
         assert_eq!(clear(&now).unwrap_err().how, How::Failed);
     }
-}
-
-/// The home folder of this test, run once more in a process of its own: a search finds the sessions by
-/// what the environment says. None in the first one.
-fn in_a_home_of_its_own(test: &str) -> Option<PathBuf> {
-    const MARK: &str = "JARVIS_TEST_HOME";
-    if let Some(home) = env::var_os(MARK) {
-        return Some(home.into());
-    }
-    let home = tempfile::tempdir().unwrap();
-    let mut again = Command::new(env::current_exe().unwrap());
-    again.args(["--exact", test]).env(MARK, home.path());
-    again.env("HOME", home.path());
-    for name in ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] {
-        again.env_remove(name);
-    }
-    let ended = again.output().unwrap();
-    let said = String::from_utf8_lossy(&ended.stdout);
-    assert!(
-        ended.status.success() && said.contains("1 passed"),
-        "{said}"
-    );
-    None
 }
 
 #[test]

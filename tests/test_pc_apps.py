@@ -10,13 +10,14 @@ from typing import ClassVar, Self, override
 
 import pytest
 from run_desktop import AppOps, PageOps, Placed, pc_programs
+from rust_agent import Agent
 from scripted_model import call, say
 from test_agent import ScriptedModel
 
 from jarvis import contract
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import AppConfig, Config
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
