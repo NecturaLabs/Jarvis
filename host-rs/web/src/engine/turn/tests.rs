@@ -1127,6 +1127,33 @@ async fn how_fast_the_model_wrote_is_told_of_all_its_answers() {
 }
 
 #[tokio::test]
+async fn a_look_up_is_shown_with_its_own_time_however_late_that_is_told() {
+    // The engine tells the results in the order of the calls, so a quick one waits for a slow one.
+    let call = r#"{"index": 0, "id": "c1", "type": "function", "function": {"name": "web_search", "arguments": "{\"query\": \"tides\"}"}}"#;
+    let engine = format!(
+        r#"say '"type": "model_call", "id": "m1", "body": {{"stream": true, "messages": []}}'
+        take
+        say '"type": "event", "event": {{"type": "call", "id": "c1", "name": "web_search"}}'
+        {}take
+        sleep 1
+        say '"type": "event", "event": {{"type": "result", "id": "c1", "outcome": "ok", "text": "High."}}'
+        {DONE}"#,
+        calls("q1", "web_search", 0)
+    );
+    let delta = format!(r#"{{"tool_calls": [{call}]}}"#);
+    let place = Place::with(&engine, SEARCHES, &delta).await;
+    let began = Instant::now();
+    let (_, told) = place.ends(owners(&place, "High water?"), None).await;
+    let took = began.elapsed().as_secs_f64();
+    let done = told.iter().find_map(|event| match event {
+        TurnEvent::Step(step) if step["kind"] == "tool_done" => step["seconds"].as_f64(),
+        _ => None,
+    });
+    let seconds = done.unwrap();
+    assert!(seconds + 0.9 < took, "{seconds} of {took}");
+}
+
+#[tokio::test]
 async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
     let turn = json!({"request": "What is this?", "reply": "A red square.", "outside": ""});
     let engine = format!(
