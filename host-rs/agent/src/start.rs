@@ -6,7 +6,6 @@ use std::path::Path;
 use jarvis_operations::{INDEX, Operation, core, groups};
 use jarvis_program::words::fill;
 use jarvis_services::Place;
-use jarvis_tools_memory::earlier;
 use jiff::civil::Date;
 use serde_json::{Map, Value, json};
 
@@ -60,10 +59,6 @@ pub struct Asked<'a> {
     /// How hard the model thinks at first.
     pub thinking: Option<&'a Thinking>,
 }
-
-/// The sessions of this program, and of its second profile, below the folder of the first.
-const SESSIONS: &str = "transcripts";
-const SANDBOX: &str = "sandbox";
 
 /// The name of the time zone of this PC.
 fn timezone() -> String {
@@ -132,20 +127,6 @@ impl Setup {
             notes::remembered(&state.join("notes.json"), "owner"),
         ];
         self.prompt.clone() + &said.concat()
-    }
-
-    /// The list of earlier sessions for the user's own request, but the one named. It follows the
-    /// instructions and stays as it is while a conversation goes on.
-    pub fn earlier(&self, place: &Place, session: &str) -> String {
-        if self.values["privacy"]["transcripts"] != true {
-            return String::new();
-        }
-        let own = Path::new(&place.state).join(SESSIONS);
-        if place.sandbox {
-            return earlier::note(&[(SANDBOX, &own)], session);
-        }
-        let second = Path::new(&place.state).join(SANDBOX).join(SESSIONS);
-        earlier::note(&[("live", &own), (SANDBOX, &second)], session)
     }
 
     /// Every tool that is offered. A tool that the settings switch off is not among them.

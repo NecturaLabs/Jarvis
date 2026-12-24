@@ -36,13 +36,13 @@ def put(state: Path, kept: str) -> None:
             path.mkdir()
 
 
-def folders(state: Path, whose: str) -> list[tuple[str, Path]]:
-    """Return what Python reads for `whose` sessions, each with its mark."""
+def folders(state: Path, whose: str) -> list[Path]:
+    """Return the folders that hold `whose` sessions."""
     own = state / paths.HOST_APP
-    sandbox = (paths.SANDBOX, own / paths.SANDBOX / "transcripts")
+    sandbox = own / paths.SANDBOX / "transcripts"
     if whose == "account":
-        return [(paths.LIVE, state / paths.USER_APP / "transcripts")]
-    return [sandbox] if whose == "sandbox" else [(paths.LIVE, own / "transcripts"), sandbox]
+        return [state / paths.USER_APP / "transcripts"]
+    return [sandbox] if whose == "sandbox" else [own / "transcripts", sandbox]
 
 
 def answer(finder: TranscriptSearch, call: dict[str, Any]) -> dict[str, object]:

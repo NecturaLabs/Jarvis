@@ -106,7 +106,11 @@ fn a_call_that_does_not_say_all_of_its_request_is_refused() {
         "/current",
     ] {
         for unknown in [None, Some(Value::Null), Some(json!("no")), Some(json!(0))] {
-            for args in [json!({"query": "heron"}), json!({"session": "0a1b2c"})] {
+            for args in [
+                json!({"query": "heron"}),
+                json!({"session": "0a1b2c"}),
+                json!({}),
+            ] {
                 let mut call = own();
                 call["args"] = args;
                 let (within, name) = fact.rsplit_once('/').unwrap();
@@ -125,7 +129,7 @@ fn a_call_that_does_not_say_all_of_its_request_is_refused() {
             }
         }
     }
-    assert_eq!(refused, 6 * 4 * 2);
+    assert_eq!(refused, 6 * 4 * 3);
 }
 
 #[test]
@@ -153,7 +157,11 @@ fn an_account_never_gets_the_owners_sessions() {
 #[test]
 fn a_search_ends_when_nobody_waits_for_it() {
     let state = one_session();
-    for args in [json!({"query": "heron"}), json!({"session": "0a1b2c"})] {
+    for args in [
+        json!({"query": "heron"}),
+        json!({"session": "0a1b2c"}),
+        json!({}),
+    ] {
         let mut call = own();
         call["args"] = args;
         let (asked, stop) = (Asked::deserialize(call).unwrap(), Stop::default());
@@ -167,7 +175,11 @@ fn a_search_ends_when_nobody_waits_for_it() {
 #[test]
 fn a_search_ends_when_its_time_is_over() {
     let state = one_session();
-    for args in [json!({"query": "heron"}), json!({"session": "0a1b2c"})] {
+    for args in [
+        json!({"query": "heron"}),
+        json!({"session": "0a1b2c"}),
+        json!({}),
+    ] {
         let mut call = own();
         call["args"] = args;
         let (asked, stop) = (Asked::deserialize(call).unwrap(), Stop::default());
@@ -259,53 +271,151 @@ fn a_text_ends_where_it_does_at_any_length() {
     }
 }
 
+/// A transcript of one request, with `more` in its record.
+fn begun(words: &str, more: &Value) -> Value {
+    let mut line = json!({"type": "user", "origin": "owner_speech", "message": {},
+        "timestamp": "2026-12-02T12:00:00Z", "words": words});
+    let line_of = line.as_object_mut().unwrap();
+    line_of.extend(more.as_object().unwrap().clone());
+    format!("{line}\n").into()
+}
+
+/// The request that names neither words nor a session.
+fn plain_look() -> Value {
+    let mut look = own();
+    look["args"] = json!({});
+    look
+}
+
+/// What a look comes to when it is allowed.
+fn listed(state: &Path, look: &Value) -> Value {
+    asked(state, look)["done"].take()
+}
+
 #[test]
-fn the_prompt_names_the_newest_sessions_by_the_users_own_words() {
+fn a_look_without_words_lists_the_newest_sessions_by_their_first_request() {
     let state = tempfile::tempdir().unwrap();
-    let folders = ["live", "sandbox"].map(|name| state.path().join(name));
-    let line = |words: &str, more: Value| {
-        let mut line = json!({"type": "user", "origin": "owner_speech", "message": {},
-            "timestamp": "2026-12-02T12:00:00Z", "words": words});
-        line.as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
-        format!("{line}\n")
-    };
+    let live = |name: &str| format!("jarvis-host/transcripts/{name}.jsonl");
     let long = "é".repeat(101);
-    for (folder, name, text) in [
-        (
-            0,
-            "20261201-120000-aaaaaa",
-            line("a\u{200b}b <c>\n\td", json!({})),
-        ),
-        (1, "20261203-120000-bbbbbb", line(&long, json!({}))),
-        (
-            0,
-            "20261202-120000-cccccc",
-            line("pasted", json!({"pasted": 9})) + &line("x", json!({})),
-        ),
-        (
-            0,
-            "20261204-120000-dddddd",
-            line("heard", json!({"origin": "pc_audio"})),
-        ),
-        (0, "20261205-120000-eeeeee", line("now", json!({}))),
+    let files = json!({
+        live("20261201-120000-aaaaaa"): begun("a\u{200b}b <c>\n\td", &json!({})),
+        live("20261202-120000-cccccc"): begun("read this: it was pasted", &json!({"pasted": 9})),
+        live("20261204-120000-dddddd"): begun("heard", &json!({"origin": "pc_audio"})),
+        live("20261204-130000-ffffff"): begun("a job", &json!({"scheduled": true})),
+        live("20261205-120000-eeeeee"): begun("now", &json!({})),
+        "jarvis-host/sandbox/transcripts/20261203-120000-bbbbbb.jsonl": begun(&long, &json!({})),
+    });
+    put(state.path(), files.as_object().unwrap());
+    let mut look = plain_look();
+    look["current"] = "20261205-120000-eeeeee".into();
+    let answer = listed(state.path(), &look);
+    let all = format!(
+        "The newest earlier sessions, each by its [tag] and the first thing asked in it:\n\
+         - Dec 2 [bbbbbb] (sandbox): {}...\n\
+         - Dec 2 [cccccc] (live): read this: it was pasted\n\
+         - Dec 2 [aaaaaa] (live): a b <c> d",
+        "é".repeat(100)
+    );
+    assert_eq!(answer["text"], all);
+    assert_eq!(answer["outside"], true);
+    // From the sandbox only its own are listed, and there is no other place to tell apart.
+    look["whose"] = "sandbox".into();
+    let answer = listed(state.path(), &look);
+    let text = answer["text"].as_str().unwrap();
+    assert!(text.contains("\n- Dec 2 [bbbbbb]: é"));
+    assert_eq!(text.lines().count(), 2);
+}
+
+/// Told by the first line that is a request of the user's own and says when it was.
+#[test]
+fn a_session_is_told_by_the_first_request_that_the_user_made() {
+    let zone = TimeZone::get("Asia/Tokyo").unwrap();
+    let first = |lines: &[Value]| {
+        let start: String = lines.iter().map(|line| line.as_str().unwrap()).collect();
+        first::request(start.as_bytes(), &zone)
+    };
+    let kettle = begun("kettle", &json!({"timestamp": "2026-12-02T23:30:00Z"}));
+    let told = Some(("Dec 3".to_owned(), "kettle".to_owned()));
+    for other in [
+        begun("added", &json!({"steering": true})),
+        begun("a result", &json!({"toolUseResult": {}})),
+        begun("a job", &json!({"scheduled": true})),
+        begun("heard", &json!({"origin": "pc_audio"})),
+        begun("no day", &json!({"timestamp": "soon"})),
+        begun(" \u{200b}\n", &json!({})),
+        "not a record\n".into(),
     ] {
-        std::fs::create_dir_all(&folders[folder]).unwrap();
-        std::fs::write(folders[folder].join(format!("{name}.jsonl")), text).unwrap();
+        assert_eq!(first(&[other.clone(), kettle.clone()]), told, "{other}");
     }
-    let both = [("live", &*folders[0]), ("sandbox", &*folders[1])];
-    let note = super::earlier::note(&both, "20261205-120000-eeeeee");
-    let (_, listed) = note.split_once("<data origin=\"transcript\">").unwrap();
-    let cut = "é".repeat(100);
-    assert_eq!(
-        listed,
-        format!(
-            "- Dec 2 [bbbbbb] (sandbox): {cut}...\n- Dec 2 [aaaaaa] (live): a b &lt;c&gt; d</data>"
-        )
-    );
-    assert_eq!(
-        super::earlier::note(&[("", &state.path().join("none"))], ""),
-        ""
-    );
+    let far = LIMITS.newest.lines;
+    let others = |count| vec![Value::from("{}\n"); count];
+    let after = |count| first(&[others(count), vec![kettle.clone()]].concat());
+    assert_eq!((after(far - 1), after(far)), (told, None));
+    // An older record of nothing but a paste.
+    let page = json!({"content": [{"type": "text", "text": "a page"}]});
+    let paste = begun("", &json!({"pasted": 6, "message": page}));
+    assert_eq!(first(&[paste, kettle]).unwrap().1, "a page");
+}
+
+#[test]
+fn a_list_that_ran_out_of_time_is_given_as_far_as_it_came() {
+    let too_slow = || Err(Failed::new(say("too_slow", &[])));
+    let stopped = || {
+        Err(Failed {
+            kind: Kind::Stopped,
+            text: String::new(),
+        })
+    };
+    let lines = ["- one".to_owned()];
+    let some = super::listed(&lines, too_slow()).unwrap();
+    assert!(some["text"].as_str().unwrap().ends_with(":\n- one"));
+    assert!(super::listed(&[], too_slow()).is_err());
+    assert!(super::listed(&lines, stopped()).is_err());
+}
+
+#[test]
+fn a_look_without_words_names_no_more_than_the_newest_few() {
+    let state = tempfile::tempdir().unwrap();
+    let names = (0..20).map(|day| format!("202611{:02}-120000-{day:06}", day + 1));
+    let files = names.map(|name| {
+        let path = format!("jarvis-host/transcripts/{name}.jsonl");
+        (path, begun("x", &json!({})))
+    });
+    put(state.path(), &files.collect());
+    let answer = listed(state.path(), &plain_look());
+    let lines: Vec<_> = answer["text"].as_str().unwrap().lines().skip(1).collect();
+    assert_eq!(lines.len(), LIMITS.newest.sessions);
+    assert_eq!(lines[0], "- Dec 2 [000019] (live): x");
+}
+
+#[test]
+fn a_look_without_words_says_when_there_is_no_earlier_session() {
+    let state = tempfile::tempdir().unwrap();
+    let answer = listed(state.path(), &plain_look());
+    assert_eq!(answer["text"], "No earlier session was found.");
+}
+
+#[test]
+fn only_the_users_own_request_lists_sessions() {
+    let state = tempfile::tempdir().unwrap();
+    let files = json!({
+        "jarvis-host/transcripts/20261201-120000-aaaaaa.jsonl": begun("private", &json!({})),
+    });
+    put(state.path(), files.as_object().unwrap());
+    let look = |who: [bool; 3]| {
+        let [owner_asked, heard, scheduled] = who;
+        let mut look = plain_look();
+        look["request"] =
+            json!({"owner_asked": owner_asked, "heard": heard, "scheduled": scheduled});
+        asked(state.path(), &look).to_string()
+    };
+    assert!(look([true, false, false]).contains("private"));
+    for who in [
+        [false, false, false],
+        [false, true, false],
+        [true, false, true],
+    ] {
+        let answer = look(who);
+        assert!(answer.contains("refused") && !answer.contains("private"));
+    }
 }

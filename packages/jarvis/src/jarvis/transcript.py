@@ -34,16 +34,12 @@ import time
 import uuid
 from compression import zstd
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
 from jarvis import contract
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs, unbroken_json
-from jarvis.operations import (
-    inert,
-    one_line,
-)
 from jarvis.policy import Origin
 from jarvis.posixutil import O_CLOEXEC, O_NOFOLLOW, O_NONBLOCK, flock_exclusive
 from jarvis.redact import TYPED, redact_value, untyped_call, untyped_message
@@ -58,9 +54,8 @@ SESSION_ID = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
 SUFFIX = ".jsonl"
 COLD_SUFFIX = ".jsonl.zst"  # a quiet session's transcript, compressed (`freeze_transcript`)
 COLD_LEVEL = 19
-_LIMITS: Final[dict[str, int]] = contract.SESSION_SEARCH["limits"]  # of a search and its answer
-_SAID: Final[dict[str, str]] = contract.SESSION_SEARCH["said"]
-MAX_THAWED = _LIMITS["thawed_bytes"]  # a compressed transcript that grows past this is not ours
+_LIMITS: Final[dict[str, Any]] = contract.SESSION_SEARCH["limits"]  # of a search and its answer
+MAX_THAWED: int = _LIMITS["thawed_bytes"]  # a compressed one that grows past this is not ours
 THAW_BYTES = 1024 * 1024  # unpacked at a time
 PICTURES = "pictures"
 MAX_BLOCK_CHARS = 1_000_000  # one block's text; a longer one is cut and says so
@@ -72,7 +67,6 @@ MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line can
 LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
-HEAD_BYTES = 4 * 1024 * 1024  # of a transcript's start, read for its first request
 _PRIVATE = 0o600
 _EXTENSIONS = {
     "image/png": ".png",
@@ -80,11 +74,6 @@ _EXTENSIONS = {
     "image/webp": ".webp",
     "image/gif": ".gif",
 }
-
-
-def tag(session: str) -> str:
-    """Return the short tag the index and search name `session` by: its six random hex digits."""
-    return session[-6:]
 
 
 def new_session_id(now: datetime | None = None) -> str:
@@ -227,8 +216,8 @@ class Transcript:
 
         `words` are the owner's own words of it (`Request.words`): none for a request heard in PC
         audio, a scheduled one or one begun by a note, and without the pastes that count as
-        outside data. Only they name a session in the index (`first_request`). `how` says how
-        the request came (`scheduled`, the `noted` kind, how many characters were `pasted`).
+        outside data. The list of sessions tells one by them. `how` says how the request came
+        (`scheduled`, the `noted` kind, how many characters were `pasted`).
         """
         content: list[dict[str, Any]] = [{"type": "text", "text": _cut(text)}]
         content.extend(self._picture(picture) for picture in pictures)
@@ -498,55 +487,6 @@ def _last_uuid(fd: int) -> str | None:
 # --- reading them back ------------------------------------------------------------------------
 
 
-def _read(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
-    """Return a transcript's lines, split at newlines only, and how much of `budget` that took.
-
-    At most `budget` bytes: its end (`tail`, where the newest records are) or its start, the
-    line cut by the budget left out. Only a regular file, never through a link; none when it
-    cannot be read.
-    """
-    if path.name.endswith(COLD_SUFFIX):
-        return _read_cold(path, budget, tail=tail)
-    try:
-        fd = os.open(path, os.O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-    except OSError:
-        return [], 0
-    try:
-        info = os.fstat(fd)
-        size = min(info.st_size, budget) if stat.S_ISREG(info.st_mode) else 0
-        start = info.st_size - size if tail else 0
-        data = os.pread(fd, size, start) if size > 0 else b""
-        # Whether the budget cut through a line: at the tail, unless a newline sits just before it.
-        cut = 0 < size < info.st_size and not (tail and os.pread(fd, 1, start - 1) == b"\n")
-    except OSError:
-        return [], 0
-    finally:
-        os.close(fd)
-    lines = data.split(b"\n")
-    if cut:
-        lines = lines[1:] if tail else lines[:-1]
-    return [line.decode("utf-8", "replace") for line in lines if line], len(data)
-
-
-def _read_cold(path: Path, budget: int, *, tail: bool) -> tuple[list[str], int]:
-    """Read a compressed transcript as `_read` reads one: in memory, the file left compressed.
-
-    One that comes to nothing took of the budget what was read and unpacked of it.
-    """
-    data, took = _thawed(path)
-    if data is None:
-        return [], took
-    size = min(len(data), budget)
-    part = data[len(data) - size :] if tail else data[:size]
-    lines = part.split(b"\n")
-    if 0 < size < len(data):  # the budget cut through a line, unless a newline sits at the cut
-        if tail and data[len(data) - size - 1 : len(data) - size] != b"\n":
-            lines = lines[1:]
-        elif not tail:
-            lines = lines[:-1]
-    return [line.decode("utf-8", "replace") for line in lines if line], max(len(part), took)
-
-
 def _regular_bytes(path: Path) -> bytes | None:
     """Return a regular file's bytes, never through a link; None when it cannot be read."""
     try:
@@ -565,14 +505,10 @@ def _regular_bytes(path: Path) -> bytes | None:
         os.close(fd)
 
 
-def _thawed(path: Path) -> tuple[bytes | None, int]:
-    """Return a compressed transcript's text, None when it cannot be read or is not ours.
-
-    With it comes the size of the file or, when there is no text, of what was unpacked if that is
-    more.
-    """
+def _thawed(path: Path) -> bytes | None:
+    """Return a compressed transcript's text, None when it cannot be read or is not ours."""
     if (packed := _regular_bytes(path)) is None:
-        return None, 0
+        return None
     decoder, rest = zstd.ZstdDecompressor(), packed
     parts, size = list[bytes](), 0
     try:
@@ -582,10 +518,8 @@ def _thawed(path: Path) -> tuple[bytes | None, int]:
             if decoder.needs_input:  # the file was cut off
                 break
     except zstd.ZstdError:
-        return None, max(size, len(packed))
-    if size > MAX_THAWED:
-        return None, size
-    return b"".join(parts), len(packed)
+        return None
+    return None if size > MAX_THAWED else b"".join(parts)
 
 
 def session_of(path: Path) -> str:
@@ -686,7 +620,7 @@ def _restore_locked(path: Path) -> bool:
     cold = path.with_name(f"{session_of(path)}{COLD_SUFFIX}")
     if path.exists() or not cold.is_file() or cold.is_symlink():
         return False
-    data, _ = _thawed(cold)
+    data = _thawed(cold)
     if data is None:
         raise OSError("Could not restore compressed transcript")
     write_atomic_bytes(path, data, _PRIVATE)
@@ -694,39 +628,12 @@ def _restore_locked(path: Path) -> bool:
     return True
 
 
-def sessions(folder: Path) -> list[Path]:
-    """Return the kept transcripts, newest session first; nothing when the folder cannot be read.
-
-    A folder that is a link is not read.
-    """
-    if folder.is_symlink():
-        return []
-    try:
-        named = {p: session_of(p) for p in folder.iterdir()}
-    except OSError:
-        return []
-    # A session restored while its compressed copy could not be removed is read once, as restored.
-    plain = {session for path, session in named.items() if path.name.endswith(SUFFIX)}
-    found = [
-        path
-        for path, session in named.items()
-        if session and (path.name.endswith(SUFFIX) or session not in plain)
-    ]
-    return sorted(found, key=session_of, reverse=True)
-
-
-def _mark(where: str) -> str:
-    return _SAID["where"].format(where=where) if where else ""
-
-
-EXCHANGE_CHARS = _LIMITS["exchanges"]  # of all the exchanges one call gives
-
-
+EXCHANGE_CHARS: int = _LIMITS["exchanges"]  # of all the exchanges one call gives
 SEARCH_NAME = "search_transcripts"
 
 
 class TranscriptSearch:
-    """The earlier sessions, for the prompt's index and `search_transcripts`.
+    """The earlier sessions, for `search_transcripts`.
 
     The host has the tool (`jarvis_host.rustsessions`). The session in progress is left out: the
     model already reads it. Only the owner's own request may search (not one heard in PC audio
@@ -735,19 +642,10 @@ class TranscriptSearch:
     caller's words, so it is `Origin.TRANSCRIPT`: private and outside text at once.
     """
 
-    def __init__(
-        self, folder: Path, label: str = "", others: Sequence[tuple[str, Path]] = ()
-    ) -> None:
-        """Search the transcripts kept in `folder` (the profile `label`), and in `others`.
-
-        `others` are `(environment, folder)` pairs read as well: live reads the sandbox's
-        (ADR 0043). With any, every result names the profile it was kept in.
-        """
+    def __init__(self, folder: Path) -> None:
+        """Know the session in progress by its file in `folder`."""
         super().__init__()
         self._folder = folder
-        self._label = label
-        self._others = tuple(others)
-        self._sources = ((label, folder), *self._others)
         self._current: Callable[[], str] = lambda: ""
 
     def attach(self, current: Callable[[], str]) -> None:
@@ -758,116 +656,3 @@ class TranscriptSearch:
         """Return the transcript of the session in progress, None before it has one."""
         session = self._current()
         return self._folder / f"{session}{SUFFIX}" if SESSION_ID.fullmatch(session) else None
-
-    def index(self, skip: str) -> Index:
-        """Return the prompt's index of the newest earlier sessions but `skip` (`index_note`)."""
-        return index_note(self._folder, skip, label=self._label, others=self._others)
-
-
-# --- the index of earlier sessions (ADR 0037) ---------------------------------------------------
-
-EARLIER_CHATS = contract.TEXTS["prompt"]["earlier_chats"]
-_EARLIER: Final = contract.PROMPT["earlier"]
-INDEX_SESSIONS: Final[int] = _EARLIER["most"]["sessions"]  # earlier sessions the prompt names
-INDEX_CHARS: Final[int] = _EARLIER["most"]["characters"]  # of each one's first request
-INDEX_LINES: Final[int] = _EARLIER["most"]["lines"]  # read of a transcript for its first request
-INDEX_FILES: Final[int] = _EARLIER["most"]["files"]  # transcripts looked through for them
-
-
-def _head(path: Path) -> list[str]:
-    """Return a transcript's first lines, none when it cannot be read."""
-    return _read(path, HEAD_BYTES, tail=False)[0][:INDEX_LINES]
-
-
-def first_request(path: Path) -> tuple[str, str] | None:
-    """Return when a session began and the owner's own words of its first request.
-
-    Only a request's `words` count (`Transcript.user`): a request heard in PC audio, a scheduled
-    one, one Jarvis began by itself or one that held a paste names no session.
-    """
-    for line in _head(path):
-        try:
-            record = obj(json.loads(line))
-        except ValueError, RecursionError:
-            continue
-        if record.get("type") != "user" or record.get("steering") or "message" not in record:
-            continue
-        if record.get("origin") != "owner_speech" or "toolUseResult" in record:
-            continue
-        if record.get("pasted"):
-            return None  # pasted text, of any length: not the owner's own words alone
-        if words := one_line(str(record.get("words", ""))):
-            cut = words if len(words) <= INDEX_CHARS else f"{words[:INDEX_CHARS]}..."
-            return str(record.get("timestamp", "")), cut
-    return None
-
-
-@dataclass(frozen=True, slots=True)
-class Index:
-    """The prompt's note naming earlier sessions (`text`, "" for none) and which it names."""
-
-    text: str = ""
-    sessions: frozenset[str] = frozenset()
-
-    def for_web(self) -> Index:
-        """Return it in the words of the web chat, whose user knows chats and no sessions."""
-        _, found, body = self.text.partition('<data origin="transcript">')
-        if not found:
-            return self
-        return Index(
-            f"\n\n{EARLIER_CHATS}\n{found}{body}",
-            self.sessions,
-        )
-
-
-def index_note(
-    folder: Path,
-    skip: str,
-    *,
-    zone: tzinfo | None = None,
-    label: str = "",
-    others: Sequence[tuple[str, Path]] = (),
-) -> Index:
-    """Return the system prompt's note naming the newest earlier sessions but `skip`.
-
-    Each is its date and the owner's own words of its first request: an index to search from
-    (`search_transcripts`), not their content. Even the owner's typed words can quote others, so
-    the list is data, read back from a transcript. With `others` (`(environment, folder)` pairs,
-    live's view of the sandbox, ADR 0043) the newest of all are named, each with its profile.
-    """
-    candidates = sorted(
-        (
-            (path, where)
-            for where, root in ((label, folder), *others)
-            for path in sessions(root)[:INDEX_FILES]
-        ),
-        key=lambda found: session_of(found[0]),
-        reverse=True,
-    )
-    listed: list[str] = []
-    named: set[str] = set()
-    for path, where in candidates:
-        if len(listed) >= INDEX_SESSIONS:
-            break
-        if session_of(path) == skip or (found := first_request(path)) is None:
-            continue
-        when, words = found
-        try:
-            day = datetime.fromisoformat(when).astimezone(zone)
-        except ValueError:
-            continue
-        listed.append(
-            _EARLIER["line"].format(
-                day=f"{day:%b} {day.day}",
-                tag=tag(session_of(path)),
-                where=_mark(where),
-                words=words,
-            )
-        )
-        named.add(session_of(path))
-    if not listed:
-        return Index()
-    text = _EARLIER["said"].format(
-        apart=_EARLIER["with_sandbox" if others else "alone"], listed=inert("\n".join(listed))
-    )
-    return Index(text, frozenset(named))

@@ -584,6 +584,12 @@ fn earlier_sessions_are_searched_and_the_one_in_progress_is_not() {
         whole.text.contains("That is the whole session"),
         "{whole:?}"
     );
+    let newest = search(json!({})).unwrap();
+    assert!(
+        newest.text.contains(tag) && !newest.text.contains("again"),
+        "{newest:?}"
+    );
+    assert_eq!(newest.origin, "transcript");
     let none = search(json!({"query": "teapot"})).unwrap();
     assert_eq!(none.origin, "tool_status");
     let looks_for = |args: Value| {

@@ -1943,6 +1943,20 @@
       "expect": [{"tool": "search_transcripts", "args": {"query": {"contains": "kettle"}}}]
     },
     {
+      "id": "search_transcripts_last_time",
+      "group": "core",
+      "set": "typed",
+      "turns": ["What did we talk about last time?"],
+      "expect": [{"tool": "search_transcripts"}]
+    },
+    {
+      "id": "say_search_transcripts_go_on",
+      "group": "core",
+      "set": "spoken",
+      "turns": ["let's go on with what we were planning in our last chat"],
+      "expect": [{"tool": "search_transcripts"}]
+    },
+    {
       "id": "index_coast_trip",
       "group": "core",
       "set": "typed",

@@ -23,7 +23,6 @@ from jarvis.policy import Origin
 from jarvis.transcript import (
     SUFFIX,
     Transcript,
-    index_note,
 )
 from jarvis_host import privacy
 
@@ -93,8 +92,7 @@ def test_a_sandbox_session_in_live_is_outside_text_that_cannot_steer_a_tool() ->
     _seed_both()
     search = TranscriptSearch(
         paths.transcripts_dir(),
-        label=paths.LIVE,
-        others=((paths.SANDBOX, paths.sandbox_state_dir() / "transcripts"),),
+        others=(paths.sandbox_state_dir() / "transcripts",),
     )
 
     with request_scope(foreign=False, words="what was said about anchovies"):
@@ -102,21 +100,6 @@ def test_a_sandbox_session_in_live_is_outside_text_that_cannot_steer_a_tool() ->
 
     assert "anchovies" in result.text
     assert result.origin is Origin.TRANSCRIPT
-
-
-def test_the_search_helpers_take_the_other_environments_folders_as_labelled_extras(
-    tmp_path: Path,
-) -> None:
-    own, other = tmp_path / "own", tmp_path / "other"
-    _keep(own, LIVE_SESSION, "alpha bravo")
-    _keep(other, BOX_SESSION, "alpha charlie")
-
-    plain = index_note(own, skip="").text
-    both = index_note(own, skip="", others=(("sandbox", other),)).text
-
-    assert "charlie" not in plain
-    assert "charlie" in both
-    assert "(sandbox)" in both
 
 
 # --- forgetting and the days kept -------------------------------------------------------------

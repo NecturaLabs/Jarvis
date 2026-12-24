@@ -55,26 +55,21 @@ fn prompt(bench: &Bench<'_>, talk: &mut Talk, words: &str, whose: Whose) -> Stri
     text(&bench.asked()[at][0], "content").into()
 }
 
+/// They are looked up when the user's words call for it, and are no part of what a request begins with.
 #[test]
-fn the_list_of_earlier_sessions_is_for_the_user_alone_and_stays_as_it_was() {
+fn no_request_begins_with_what_was_asked_in_other_sessions() {
     let home = Home::new(SETTINGS);
     session(&home, "20260102-030405-aaaaaa", "What is the door code?");
-    let answers = (0..5).map(|_| replies("Hm.")).collect();
+    let answers = (0..4).map(|_| replies("Hm.")).collect();
     voice(&home, &all_do(done), answers, |bench| {
         let mut talk = bench.talk(|_| {});
-        for whose in [heard(), due()] {
-            let others = prompt(bench, &mut talk, "What did they ask before?", whose);
-            assert!(!others.contains("door code"), "{others}");
+        for whose in [users(), heard(), due()] {
+            let before = prompt(bench, &mut talk, "What was asked before?", whose);
+            assert!(!before.contains("door code"), "{before}");
         }
-        let before = prompt(bench, &mut talk, "What did I ask before?", users());
-        let (_, listed) = before.split_once("<data origin=\"transcript\">").unwrap();
-        assert!(listed.contains("What is the door code?"), "{listed}");
-        // A list that changed below a conversation would have the server read all of it again.
-        session(&home, "20260103-030405-bbbbbb", "Is the kettle on?");
-        assert_eq!(prompt(bench, &mut talk, "And then?", users()), before);
         bench.jarvis.forget(&mut talk);
         let after = prompt(bench, &mut talk, "Something else.", users());
-        assert!(after.contains("Is the kettle on?"), "{after}");
+        assert!(!after.contains("door code"), "{after}");
     });
 }
 

@@ -177,8 +177,7 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "model" | "wake" | "start" | "stop" | "restart" | "setup"
-                | "update" => {
+                "model" | "wake" | "start" | "stop" | "restart" | "setup" | "update" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
                 name => {

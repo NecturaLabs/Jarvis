@@ -22,7 +22,7 @@ use jarvis_services::Place;
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
 use script::{Answers, calls, replies};
 use serde_json::{Value, json};
-use spoken::{Bench, With, audit, due, heard, last, text, users};
+use spoken::{Bench, With, audit, due, heard, last, users};
 
 const FRONTS: [Front; 2] = [Front::Voice, Front::Ask];
 /// What Jarvis keeps of what he is told.
@@ -79,12 +79,6 @@ fn read(home: &Home, words: &str, whose: Whose, made: &[(&str, Value)]) -> Vec<V
 fn brought(home: &Home, tool: &str, args: Value) -> String {
     let read = read(home, "What do you remember?", users(), &[(tool, args)]);
     last(&read).to_owned()
-}
-
-/// What the model reads before any request.
-fn prompt(home: &Home) -> String {
-    let read = read(home, "What do you remember?", users(), &[]);
-    text(&read[0], "content").to_owned()
 }
 
 /// Keeps a session that somebody held before.
@@ -183,12 +177,10 @@ fn the_sandbox_finds_nothing_that_the_user_keeps() {
                 bench.says(&mut bench.talk(|_| {}), "What do you know?", users());
                 bench.asked()
             });
-            let before = text(&seen[0][0], "content");
             let seen = json!(seen).to_string();
             for words in ["Tabitha", "tabbies", "4417"] {
                 assert_eq!(seen.contains(words), !home.place.sandbox, "{words}: {seen}");
             }
-            assert!(home.place.sandbox || before.contains("4417"), "{before}");
         }
     }
 }
@@ -233,37 +225,36 @@ fn the_list_of_earlier_sessions_marks_whose_they_are() {
     let Some((live, sandbox)) = with_sessions(test) else {
         return;
     };
-    let told = prompt(&live);
-    let (_, listed) = told.rsplit_once("<data origin=\"transcript\">").unwrap();
+    let list = |home| brought(home, "search_transcripts", json!({}));
+    let listed = list(&live);
     let line = |of: &str| listed.lines().find(|line| line.contains(of)).unwrap();
-    assert!(line("door code").contains("(live)"), "{listed}");
-    assert!(line("anchovies").contains("(sandbox)"), "{listed}");
-    let told = prompt(&sandbox);
+    assert!(line("door code").contains("[aaaaaa] (live)"), "{listed}");
+    assert!(line("anchovies").contains("[bbbbbb] (sandbox)"), "{listed}");
+    assert!(listed.contains("<data origin=\"transcript\">"), "{listed}");
+    let own = list(&sandbox);
     assert!(
-        told.contains("anchovies") && !told.contains("door code") && !told.contains("(live)"),
-        "{told}"
+        own.contains("anchovies") && !own.contains("door code") && !own.contains("(live)"),
+        "{own}"
     );
     fs::remove_dir_all(state(&sandbox).join("transcripts")).unwrap();
-    let told = prompt(&sandbox);
-    assert!(!told.contains("<data origin=\"transcript\">"), "{told}");
+    let none = list(&sandbox);
+    assert!(none.contains("No earlier session was found."), "{none}");
 }
 
 #[test]
 fn sessions_of_the_sandbox_are_for_the_user_alone() {
     let test = "sessions_of_the_sandbox_are_for_the_user_alone";
-    let Some((live, _)) = with_sessions(test) else {
+    let Some((live, sandbox)) = with_sessions(test) else {
         return;
     };
-    let search = ("search_transcripts", json!({"query": "anchovies"}));
-    for (whose, is_told) in [(users(), true), (heard(), false), (due(), false)] {
-        let read = read(
-            &live,
-            "What was said?",
-            whose,
-            std::slice::from_ref(&search),
-        );
-        let read = json!(read).to_string();
-        assert_eq!(read.contains("wants a pizza"), is_told, "{read}");
+    for args in [json!({"query": "anchovies"}), json!({})] {
+        let search = [("search_transcripts", args)];
+        for home in [&live, &sandbox] {
+            for (whose, is_told) in [(users(), true), (heard(), false), (due(), false)] {
+                let read = json!(read(home, "What was said?", whose, &search)).to_string();
+                assert_eq!(read.contains("wants a pizza"), is_told, "{read}");
+            }
+        }
     }
 }
 
@@ -405,6 +396,6 @@ fn the_sandbox_opens_no_file_of_the_users_profile() {
     }
     assert_eq!(opened(), [""; 0]);
     // It is seen when one is opened.
-    prompt(&live);
+    read(&live, "What do you remember?", users(), &[]);
     assert!(opened().contains(&"memory.sqlite".to_owned()));
 }

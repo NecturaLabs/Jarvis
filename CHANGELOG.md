@@ -24,8 +24,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
-  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)). While it runs, the voice service on
-  the same PC drops a request that is only a caller's voice from your speakers.
+  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)). While `jarvis --pc-audio` runs,
+  the voice service on the same PC drops a request that is what your speakers played.
 - `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
   The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - Every program of Jarvis now logs in one format, with a name for each event and one ID for a request in all of
@@ -40,6 +40,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt
   people counts also when it is told without a violent word. Your own requests are not judged.
   `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
+  The terms of use say so, and everyone must accept them again.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web share one copy of the speech models: `jarvis-speech.service` holds the voices, the
@@ -330,6 +331,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis is no longer told of your other chats unasked, in the voice, `jarvisctl -p` or Jarvis Web. It looks them up when
+  what you say calls for it, also when you name no word of them ("what did we talk about last time?"). A chat that began
+  with pasted text can now be found without a word to search for, too
+  ([ADR 0037](docs/adr/0037-memory-across-sessions.md), amended).
 - An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
   programs of its own goes back and says what to run: `git pull` in the checkout and then its `install.sh`.
 - `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
@@ -1528,7 +1533,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   people in a call talk to `jarvis --pc-audio` in the terminal client instead. The old command says so, exits 2 and
   changes nothing.
 - Gone with the listener: its recorders, its own wake word, the names it called a caller by and the
-  recordings of PC audio in the voice library. Recordings an earlier release made there are still read.
+  recording of PC audio into the voice library. Recordings an earlier release made there are still read.
 - Jarvis can no longer listen to the PC's sound for you (`pc_audio_listen`), and callers can no longer be given your
   tools. The settings `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
   `spotify.playlist_changes_by_others` are not read any more. A config file that has them still loads, and the log says to remove them.

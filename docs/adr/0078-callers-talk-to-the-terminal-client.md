@@ -104,7 +104,7 @@ PC audio left the voice service on 2026-12-23 (below).
 
 The voice service hears the microphone and nothing the PC plays. These went:
 
-- the listener, its recorders, its own wake word and the recordings of PC audio in the voice library;
+- the listener, its recorders, its own wake word and the recording of PC audio into the voice library;
 - `pc_audio_listen`, with the seconds of PC audio kept in memory;
 - the grant that gave callers the owner's tools, and the record of what they had opened. No setting or command gives
   them those tools. A caller's request opens, changes and stops nothing;

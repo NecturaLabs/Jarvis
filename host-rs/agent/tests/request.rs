@@ -1148,8 +1148,7 @@ fn a_glance_begins_as_a_request_does_and_is_no_part_of_the_conversation() {
         let own = instructions["content"].as_str().unwrap();
         let of_request = before["messages"][0]["content"].as_str().unwrap();
         assert!(of_request.starts_with(own));
-        // The earlier sessions are the user's own business.
-        assert!(of_request.contains("door code") && !own.contains("door code"));
+        assert!(!of_request.contains("door code"));
         assert_eq!(picture["content"][0]["image_url"]["url"], PICTURE);
         let words = picture["content"][1]["text"].as_str().unwrap();
         for needed in ["YES or NO", "outside data", "Condition: a dialog"] {

@@ -17,6 +17,6 @@ __all__ = ["kept_program"]  # it works beside every test here
 @pytest.mark.parametrize("case", CASES["asked"], ids=itemgetter("about"))
 def test_every_shared_case_is_answered(tmp_path: Path, case: dict[str, Any]) -> None:
     put(tmp_path, case["kept"])
-    (label, folder), *others = folders(tmp_path, case["call"].get("whose", "owner"))
+    folder, *others = folders(tmp_path, case["call"].get("whose", "owner"))
 
-    assert answer(TranscriptSearch(folder, label, others), case["call"]) == case["said"]
+    assert answer(TranscriptSearch(folder, others), case["call"]) == case["said"]

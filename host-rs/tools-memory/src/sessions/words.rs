@@ -47,6 +47,19 @@ pub struct Limits {
     /// Letters of all the exchanges one call gives, and those kept free of it for what stands around.
     pub exchanges: i64,
     pub head_room: i64,
+    pub newest: Newest,
+}
+
+/// The list of the newest sessions.
+#[derive(Deserialize)]
+pub struct Newest {
+    /// Sessions it names.
+    pub sessions: usize,
+    /// Bytes and lines of the start of one, read for the first request.
+    pub bytes: u64,
+    pub lines: usize,
+    /// Letters shown of that request.
+    pub words: usize,
 }
 
 pub fn refused(why: &str) -> &'static str {

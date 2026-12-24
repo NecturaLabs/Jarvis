@@ -198,7 +198,7 @@
       "contained": true
     },
     "search_transcripts": {
-      "description": "Search earlier sessions (voice and chat) only when the user explicitly refers to a past conversation or asks what was discussed earlier (this conversation you already know). Never call this or mention earlier sessions unprompted. `session`: a [tag] from the index or a hit, to read that session's exchanges.",
+      "description": "Look up earlier sessions (voice and chat) when the request calls for one: the user mentions something said, asked or done before that this conversation does not hold, or wants to go on with it. Otherwise never look, and never bring earlier sessions up. Without arguments: the newest sessions, each with its [tag]. `query`: finds words said in them. `session`: a [tag], to read that session's exchanges.",
       "offered": {"when": ["transcripts"]},
       "parameters": {
         "type": "object",
@@ -210,7 +210,7 @@
         "additionalProperties": false
       },
       "web": {
-        "description": "Only on explicit reference to past chats or voice sessions. Never mention them unprompted. Use a returned tag for session."
+        "description": "Look up other chats when the request calls for it: it mentions something said or made before that is not here. Otherwise never look or mention them. No arguments: the newest, by tag. query: words said in them. session: a tag, to read that chat."
       },
       "side_effect": false
     },

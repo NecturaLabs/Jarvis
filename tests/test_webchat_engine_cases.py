@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -20,7 +19,7 @@ from jarvis.jsonutil import obj, unbroken_json
 from jarvis.model import ModelError, StrataModel
 from jarvis.policy import Origin
 from jarvis.redact import TYPING, typed
-from jarvis.transcript import Transcript, index_note
+from jarvis.transcript import Transcript
 from jarvis_host.enginelink import ask_model, completion, failure
 from jarvis_host.webchat import seccomp
 
@@ -117,21 +116,6 @@ def _transcript(case: dict[str, Any]) -> str:
 def test_a_transcript_keeps_a_request_as_the_shared_cases_say() -> None:
     for case in CASES["transcripts"]:
         assert _transcript(case) == case["after"], case
-
-
-def _earlier(case: dict[str, Any]) -> str:
-    with TemporaryDirectory() as folder:
-        for name, text in case["files"].items():
-            packed = text.removeprefix("hex:")
-            data = text.encode() if packed == text else bytes.fromhex(packed)
-            Path(folder, name).write_bytes(data)
-        zone = ZoneInfo(case["zone"])
-        return index_note(Path(folder), case["but"], zone=zone).for_web().text
-
-
-def test_earlier_chats_are_named_as_the_shared_cases_say() -> None:
-    for case in CASES["earlier"]:
-        assert _earlier(case) == case["told"], case
 
 
 def _served(case: dict[str, Any], answer: Callable[[httpx.Request], httpx.Response]) -> StrataModel:

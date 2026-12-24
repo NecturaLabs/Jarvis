@@ -14,14 +14,13 @@ from test_agent import Clock, Counter
 
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
-from jarvis.operations import Registry
+from jarvis.operations import Registry, request_scope
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript, index_note, sessions
+from jarvis.transcript import Transcript
 from jarvis_host.app import no_action_operation
 from jarvis_host.session import Session
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from pathlib import Path
 
 __all__ = ["kept_program"]  # it works beside every test here
@@ -94,7 +93,7 @@ def test_turns_the_other_channel_added_leave_this_channels_operations_alone(
     assert resets == []
 
 
-# --- earlier sessions are the owner's: search and index for their own requests only (ADR 0037) ---
+# --- earlier sessions are the owner's: for their own requests only (ADR 0037) ---
 
 OLD = "20261130-090000-aaaaaa"
 SECRET = "4417"
@@ -118,7 +117,6 @@ def _searching(finder: TranscriptSearch, audit: AuditLog) -> tuple[Agent, Script
         audit,
         {},
         clock=Clock(),
-        earlier=finder.index,
     )
     finder.attach(lambda: agent.memory.session)
     return agent, model
@@ -173,7 +171,7 @@ def _prompt(model: ScriptedModel) -> str:
     return str(model.seen[-1][0]["content"])
 
 
-def _first(folder: Path, text: str, *, pasted: Sequence[str] = (), scheduled: bool = False) -> str:
+def _first(folder: Path, text: str, *, scheduled: bool = False) -> str:
     kept = Transcript(folder, "chat")
     agent = Agent(
         ScriptedModel([say("Ok.")]),
@@ -184,22 +182,26 @@ def _first(folder: Path, text: str, *, pasted: Sequence[str] = (), scheduled: bo
         clock=Clock(),
         transcript=kept,
     )
-    agent.handle(text, NO, pasted=pasted, scheduled=scheduled)
-    return index_note(folder, skip="").text
+    agent.handle(text, NO, scheduled=scheduled)
+    return _listed(folder)
+
+
+def _listed(folder: Path) -> str:
+    """Return what the owner's look without words lists."""
+    with request_scope(foreign=False, words="what did we do last time"):
+        return TranscriptSearch(folder).operation().run({}).text
 
 
 def test_a_scheduled_request_is_not_listed_as_the_owners(tmp_path: Path) -> None:
     assert "water the plants" not in _first(tmp_path, "water the plants", scheduled=True)
 
 
-def test_index_lines_are_one_printable_line_each(tmp_path: Path) -> None:
+def test_the_lines_of_the_list_are_one_printable_line_each(tmp_path: Path) -> None:
     Transcript(tmp_path, "chat").user(
         OLD, "x", origin="owner_speech", words="first\u2028second\x1b[31m\u202eevil"
     )
 
-    note = index_note(tmp_path, skip="").text
-
-    listed = note.split("\n")[-1]
+    listed = _listed(tmp_path).split("\n")[-1]
     assert "first second" in listed
     assert all(ch.isprintable() for ch in listed)
 
@@ -304,34 +306,10 @@ def test_forgetting_everything_leaves_no_transcript_behind(tmp_path: Path) -> No
     agent.forget()  # the conversation first, then the files
     _delete_all(tmp_path)
 
-    assert sessions(tmp_path) == []
+    assert list(tmp_path.iterdir()) == []
 
 
 # --- what the reviews of the first fixes found ---
-
-
-def test_an_index_worked_out_at_a_prime_is_worked_out_again_for_the_new_session(
-    tmp_path: Path,
-) -> None:
-    finder = _earlier(tmp_path)
-    model = ScriptedModel([say("primed"), say("Hi.")])
-    kept = Transcript(tmp_path, "voice")
-    agent = Agent(
-        model,
-        Registry([]),
-        "system",
-        AuditLog(None),
-        {},
-        clock=Clock(),
-        transcript=kept,
-        earlier=finder.index,
-    )
-    agent.prime()
-    _delete_all(tmp_path)  # everything deleted elsewhere between the prime and the request
-
-    agent.handle("hello", NO)
-
-    assert "door code" not in _prompt(model)
 
 
 def test_after_pc_audio_was_heard_thinking_and_arguments_are_kept_as_their_length() -> None:
@@ -412,7 +390,7 @@ def test_the_hooks_are_told_the_session_a_request_is_kept_in() -> None:
 def test_pc_audio_kept_in_a_transcript_comes_back_to_the_owner_as_marked_outside_data(
     tmp_path: Path,
 ) -> None:
-    """A caller's words never return as the owner's: not `words`, not the index, only data."""
+    """A caller's words never return as the owner's: not `words`, not in the prompt, only data."""
     kept = Transcript(tmp_path, "voice")
     heard = ScriptedModel([say("I heard you.")])
     caller = Agent(
@@ -423,11 +401,11 @@ def test_pc_audio_kept_in_a_transcript_comes_back_to_the_owner_as_marked_outside
 
     agent.handle("what was said about the door code", NO)
 
-    (path,) = sessions(tmp_path)
+    (path,) = tmp_path.glob("*.jsonl")
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     (user,) = [r for r in records if r["type"] == "user"]
     assert (user["origin"], user["words"]) == ("pc_audio", "")
-    assert "9182" not in _prompt(model)  # the index names no session by a caller's words
+    assert "9182" not in _prompt(model)
     result = next(m for m in model.seen[-1] if m["role"] == "tool")
     assert '<data origin="transcript">' in result["content"]
     assert "request heard in PC audio, not the owner: the door code is 9182" in result["content"]

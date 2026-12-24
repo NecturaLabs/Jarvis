@@ -1553,12 +1553,6 @@ def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path)
             assert len(remaining) == len(transcripts) - 1
             assert [p.stem for p in archived] == [deleted_session]
             assert not Chats(root / "chat.sqlite3").session(key)  # its session row went with it
-            # Deleted chats are excluded from earlier-session indexing and search_transcripts.
-            from jarvis.transcript import TranscriptSearch  # ruff: ignore[import-outside-top-level]
-
-            index = TranscriptSearch(transcript_folder(root)).index("")
-            assert deleted_session not in index.sessions
-            assert "never bring them up unprompted" in index.text
     finally:
         server.shutdown()
         server.server_close()

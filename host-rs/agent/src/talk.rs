@@ -95,8 +95,6 @@ pub struct Talk {
     pub(crate) now: Option<Arc<Setup>>,
     pub(crate) made: Vec<Arc<Setup>>,
     pub(crate) tools: Vec<(Mode, Tools)>,
-    /// The list of earlier sessions, and the session for which it was made.
-    pub(crate) earlier: Option<(String, String)>,
     pub(crate) ahead: Ahead,
     /// The file that a running voice service keeps it in.
     pub(crate) shared: Option<Shared>,
@@ -131,7 +129,6 @@ impl Talk {
             now: None,
             made: Vec::new(),
             tools: Vec::new(),
-            earlier: None,
             ahead: Ahead::default(),
             shared: None,
             call: Call::default(),

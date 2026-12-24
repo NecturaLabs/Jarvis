@@ -136,8 +136,8 @@ show the profile.
   (`~/.local/state/jarvis-host/sandbox/`). It starts from the defaults, never a copy of your config. It reads none
   of yours: no memory, transcripts, owner details or Spotify login, and Spotify, the browser and coding mode
   are not set up in it unless you do so in the sandbox's own config. Its memory is its own database and its
-  short-term memory is its own session transcripts. In the sandbox, `search_transcripts` and the index of
-  earlier sessions read only the sandbox's; in live they read both, each marked `(live)` or `(sandbox)`, and
+  short-term memory is its own session transcripts. In the sandbox, `search_transcripts` reads
+  only the sandbox's earlier sessions; in live it reads both, each marked `(live)` or `(sandbox)`, and
   the sandbox's are outside text. Run in live, `jarvisctl forget` and `privacy.keep_days` cover the
   sandbox's transcripts too (not its memory or notes: forget those while the sandbox is chosen).
 - **Shared, read-only.** The Strata server and its model, the microphone and speakers, and the downloaded
@@ -1088,7 +1088,7 @@ On speakers, speech from another app (a call, a video in the browser, a game's d
 Jarvis hears it as you: it can wake Jarvis and ask for things. While `jarvis --pc-audio` runs on this PC, the voice
 service compares each request with what the PC played meanwhile, and one that is the same sound gets the low note
 and no answer. Jarvis's own voice does not count, so you can talk over it. A caller who says only the wake word still gets the
-greeting. With headphones nothing reaches the microphone. On speakers,
+greeting. With headphones, none of what the PC plays reaches the microphone. On speakers,
 PipeWire's echo cancellation removes everything the PC plays from the microphone before Jarvis hears it. It
 is a change to your PipeWire setup, so Jarvis does not make it; to use it, save this as
 `~/.config/pipewire/pipewire.conf.d/60-jarvis-echo-cancel.conf`:
@@ -1382,7 +1382,7 @@ the hidden files under home stay shut unless you open them.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, what the removed `[acp]` front end kept (`acp-sessions`), the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`), never the voice library (`audio.keep_request_audio`). Each is deleted once it was last written more than that many days ago, when the voice service or `jarvisctl -p` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
-| `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis-host/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvisctl forget --everything` delete them. `false` keeps none and turns the search and the list off. |
+| `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis-host/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked. For your own requests only, and when they call for it, Jarvis lists the newest eight, searches them or reads one back (`search_transcripts`, [ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvisctl forget --everything` delete them. `false` keeps none and turns `search_transcripts` off. |
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
@@ -1508,8 +1508,8 @@ not know runs.
 
 Every microphone request counts as
 yours, whatever else plays ([ADR 0056](adr/0056-no-refusal-without-an-echo-check.md)): a voice from your speakers
-that says the wake word is obeyed too. Only while `jarvis --pc-audio` runs on this PC is a request that your speakers
-played dropped ([speakers](#speakers-and-other-apps-speech)).
+that says the wake word is obeyed too. While `jarvis --pc-audio` runs on this PC, a request that your speakers
+played is dropped ([speakers](#speakers-and-other-apps-speech)).
 
 Text from a web page, a file or a picture reaches the model marked as data, and the model is
 told never to follow it, but no question stands between such text and an action the model chooses. Switch off

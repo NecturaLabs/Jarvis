@@ -410,7 +410,7 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
 2. `voice/`: `handle_wake` calls `capture_utterance` (Silero `Vad` finds the end of speech) and
    `_reply` runs `audio.transcribe` (`voxtype transcribe`). Speech from the mic is tagged
    `Origin.OWNER_SPEECH`. The voice service listens to nothing the PC plays: the people in a call talk to
-   `jarvis --pc-audio` ([ADR 0078](../adr/0078-callers-talk-to-the-terminal-client.md)). A job kept from when it did
+   `jarvis --pc-audio` ([ADR 0078](../adr/0078-callers-talk-to-the-terminal-client.md)). A job scheduled from PC audio by an earlier release
    still runs as `Origin.PC_AUDIO` (`_run_due`). **Provenance is first attached here.**
 3. `voiceagent.py` hands the request to `jarvis-tools`, where `host-rs/agent` works it out from here on
    (`voice.rs`, `request.rs`): it records a `request` audit event.

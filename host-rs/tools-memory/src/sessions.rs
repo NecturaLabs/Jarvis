@@ -1,10 +1,10 @@
-//! `search_transcripts`: words of earlier sessions, or one of these read back (`jarvis/transcript.py`,
-//! ADR 0036).
+//! `search_transcripts`: words of earlier sessions, one of these read back, or a list of the newest
+//! (`jarvis/transcript.py`, ADR 0036 and 0037).
 //!
 //! The call names no folder, only whose sessions are meant. What was kept may be a page's or a caller's
 //! words, so it comes back as outside text.
 
-pub mod earlier;
+mod first;
 mod kept;
 mod matching;
 mod words;
@@ -15,6 +15,7 @@ use jarvis_program::raw::Raw;
 use jarvis_settings::{folders::Folders, words::quoted};
 use jarvis_system::{names::folded, scope::Stop, until::Until};
 use jarvis_tools_web::text::{cut, cut_inert, inert_chars, one_line};
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -114,7 +115,7 @@ fn answer(asked: &Asked, folders: &Folders, stop: &Stop, until: Until) -> Done {
     };
     let query = one_line(given(&asked.args, "query"));
     match given(&asked.args, "session") {
-        "" if query.is_empty() => Err(Failed::new(say("no_words", &[]))),
+        "" if query.is_empty() => search.newest(),
         "" => search.find(&query),
         short => search.session(short, &query),
     }
@@ -137,6 +138,15 @@ struct Hit {
 
 fn unread(_: std::io::Error) -> Failed {
     Failed::new(say("unread", &[]))
+}
+
+/// What a list of sessions tells. One that ran out of time is given as far as it came.
+fn listed(lines: &[String], ended: Result<(), Failed>) -> Done {
+    match ended {
+        Err(why) if why.kind == Kind::Stopped || lines.is_empty() => Err(why),
+        _ if lines.is_empty() => told(Told::done(say("no_sessions", &[]))),
+        _ => outside(say("newest_sessions", &[]) + "\n" + &lines.join("\n")),
+    }
 }
 
 /// Each word of a query, without its case.
@@ -171,6 +181,47 @@ impl Search<'_> {
         } else {
             String::new()
         }
+    }
+
+    fn newest(&self) -> Done {
+        let mut lines = Vec::new();
+        let ended = self.list(&mut lines);
+        listed(&lines, ended)
+    }
+
+    /// Adds a line for each of the newest sessions: its day, its tag and the first words the user asked
+    /// in it.
+    fn list(&self, lines: &mut Vec<String>) -> Result<(), Failed> {
+        let mut kept = Vec::new();
+        for (place, folder) in &self.places {
+            kept.push((self.mark(place), Kept::open(folder).map_err(unread)?));
+        }
+        let sessions = kept.iter().flat_map(|(mark, kept)| {
+            let newest = kept.sessions.iter().take(LIMITS.files);
+            newest.map(move |session| (mark, kept, session))
+        });
+        let others = sessions.filter(|(.., session)| session.name != self.current);
+        let mut others: Vec<_> = others.collect();
+        others.sort_by(|(.., one), (.., other)| other.name.cmp(&one.name));
+        let zone = TimeZone::system();
+        for (mark, kept, session) in others {
+            if lines.len() == LIMITS.newest.sessions {
+                break;
+            }
+            let start = kept.start(session, LIMITS.newest.bytes, &|| self.go_on().is_err());
+            self.go_on()?;
+            let Some((day, words)) = first::request(&start, &zone) else {
+                continue;
+            };
+            let with = [
+                ("day", &*day),
+                ("tag", session.tag()),
+                ("where", mark),
+                ("words", &words),
+            ];
+            lines.push(say("newest_line", &with));
+        }
+        Ok(())
     }
 
     fn find(&self, query: &str) -> Done {

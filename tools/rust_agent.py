@@ -214,9 +214,7 @@ def _failed(exc: Exception) -> dict[str, Any]:
 
 
 # What the program has by itself: its clocks, the user's files, and its own waits.
-OWN = frozenset(
-    ("clock", "earlier", "names", "notes", "recall", "still_waiting_s", "style", "today", "wall")
-)
+OWN = frozenset(("clock", "names", "notes", "recall", "still_waiting_s", "style", "today", "wall"))
 MARGIN = 512  # tokens that `host-rs/agent/src/room.rs` keeps free
 
 
@@ -236,7 +234,8 @@ class _Program:
             "PATH": os.environ["PATH"],
             "HOME": str(self.home),
             "LANG": "C.UTF-8",
-            "TZ": os.environ.get("TZ", ""),
+            # An empty one would be Greenwich, not the computer's own.
+            **{name: zone for name in ("TZ",) if (zone := os.environ.get(name))},
             "XDG_RUNTIME_DIR": str(self.home),
             **{f"XDG_{name.upper()}_HOME": path for name, path in home.items()},
         }
