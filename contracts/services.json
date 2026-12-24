@@ -248,6 +248,7 @@
     "server_shared": "{state}; the model server is shared and was left as it is",
     "unit_of_user": "{path} is not a unit Jarvis wrote, so it stays; move it away first",
     "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
+    "stopped_all_the_same": "Jarvis was stopped all the same, but its settings are refused: {why}",
     "settings_left": "the model server's settings were left as they were: {why}",
     "switch_backend": "Change the served model in the backend setup.",
     "switch_no_server": "Jarvis cannot ask this model server whether it answers: model.base_url must be an http:// address with localhost or an IP address, and a port, such as http://127.0.0.1:8080/v1, and the file with the key must be readable.",

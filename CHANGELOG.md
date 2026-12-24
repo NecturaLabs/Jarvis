@@ -332,6 +332,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
   programs to the checkout before it asks them for anything. Where others can write to the folders of the programs, it
   names each folder and the command that forbids it.
+- `jarvisctl stop` stops Jarvis and its model server also when the settings are refused, and says that they are.
+  `jarvisctl restart` then stops nothing, because the voice service would not start again.
 - `jarvisctl update --apply` says that Jarvis is up to date only when its Python packages are, too. After a `git pull` by
   hand they may not be: it then brings them up to date, restarts what ran and says so. The daily update uses your `uv`
   when the one it was set up with is gone, and fails when there is none.

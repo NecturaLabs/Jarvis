@@ -64,8 +64,9 @@ alike while the commands moved, but it needs all of Python's `jarvisctl` for goo
   `webchat serve` with `start = "python"`.
 - **A program of other sources than the checkout's does not guess.** It names the command that repairs it and ends with 127.
   `doctor` and `update` run all the same, because they are how one gets out of that, and Python still starts the services.
-- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` and `restart` do what needs none, and an
-  update is recorded as refused.
+- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` stops both services and says that the
+  settings are refused, and an update is recorded as refused. `restart` ends with 2 before it stops anything: the voice
+  service does not start with such settings, so one that runs would stay off.
 - **Where Python stopped with a traceback, the program says a sentence**: a broken log line, a model file that cannot be
   read, a home folder that is missing.
 

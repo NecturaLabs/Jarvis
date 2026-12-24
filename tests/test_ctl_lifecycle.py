@@ -271,7 +271,7 @@ def test_what_is_known_before_is_the_same(both: Both, command: str, agent: list[
     assert ("Job for" in left.out + left.err) == (command != "stop")
     wrong = {"config/jarvis-host/sandbox/config.toml": "[strata\n"}
     left = both.same(case_of(command, sandbox=True, files=wrong), command, *agent)
-    assert left.code == (2 if command == "start" else 0)
+    assert left.code == (0 if command == "stop" else 2)
 
 
 def _settings(chance: random.Random) -> str:
