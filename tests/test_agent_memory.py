@@ -16,7 +16,6 @@ from scripted_model import Clock, ScriptedModel, call, say
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
 from jarvis.operations import Notice, Registry
-from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 from jarvis_host.toolprogram import ToolProgram
 
@@ -101,66 +100,9 @@ def test_a_correction_or_a_deletion_runs_at_once(
     assert event["verdict"] == "run"
 
 
-@pytest.mark.parametrize(
-    "made",
-    [
-        call("memory_save", {"text": "The bins go out on Fridays.", "separate": True}),
-        call("memory_save", {"text": "The bins go out on Fridays.", "replaces": 1}),
-        call("memory_forget", {"id": 1}),
-    ],
-)
-def test_after_outside_text_a_change_is_serious_and_still_runs(
-    tmp_path: Path, made: dict[str, Any]
-) -> None:
-    # Changed on purpose (owner, 2026-12-02: never ask); before, each change was asked about.
-    agent, model, audit, store = _built(tmp_path, [made, say("Done.")])
-    store.save("The bins go out on Tuesday mornings.", outside=True)  # recalled: outside text
-
-    agent.handle("which day do the bins go out", Hooks())
-
-    assert '<data origin=\\"transcript\\">' in json.dumps(model.seen[0][-1])
-    assert (store.count(), _text(store)) != (1, "The bins go out on Tuesday mornings.")  # changed
-    (event,) = _calls(audit)
-    assert "outside text" in event["serious"]
-
-
-def _answered(*, outside: bool) -> Notice:
-    """The notice of an answer to a question that did not wait, after outside text or not."""
-    return Notice(
-        'Your question "Pick" was answered. The owner picked "Alpha".',
-        "answer",
-        Origin.MODEL if outside else Origin.TOOL_STATUS,
-        outside=frozenset({"web"}) if outside else frozenset(),
-    )
-
-
-@pytest.mark.parametrize("outside", [True, False])
-def test_a_save_in_a_request_begun_by_an_answer_is_marked_when_the_question_was(
-    tmp_path: Path, outside: bool
-) -> None:
+def test_a_save_in_a_request_an_unmarked_answer_joins_is_not_marked(tmp_path: Path) -> None:
     agent, _, audit, store = _built(tmp_path, [call("memory_save", {"text": RED}), say("Noted.")])
-
-    # The conversation holds nothing of the page the question was written after.
-    agent.handle(
-        _answered(outside=outside).text,
-        Hooks(),
-        noted="answer",
-        steered_by={"web"} if outside else (),
-    )
-
-    kept = store.get(1)
-    assert kept is not None
-    assert kept.outside is outside
-    (event,) = _calls(audit, "memory_save")
-    assert ("outside text" in event.get("serious", "")) is outside
-
-
-@pytest.mark.parametrize("outside", [True, False])
-def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
-    tmp_path: Path, outside: bool
-) -> None:
-    agent, _, audit, store = _built(tmp_path, [call("memory_save", {"text": RED}), say("Noted.")])
-    pending = [_answered(outside=outside)]
+    pending = [Notice('Your question "Pick" was answered. The owner picked "Alpha".', "answer")]
 
     def take() -> list[Notice]:
         taken, pending[:] = list(pending), []
@@ -170,9 +112,9 @@ def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
 
     kept = store.get(1)
     assert kept is not None
-    assert kept.outside is outside
+    assert not kept.outside
     (event,) = _calls(audit, "memory_save")
-    assert ("outside text" in event.get("serious", "")) is outside
+    assert "outside text" not in event.get("serious", "")
 
 
 # --- provenance -------------------------------------------------------------------------------

@@ -1034,6 +1034,8 @@ fn every_tool_is_done_by_a_group_or_by_the_host_itself() {
         let is_here = [&ENGINES[..], &WRITERS, &[SITES]].concat().contains(&name);
         let is_there = groups.iter().any(|group| group.has(name));
         assert!(is_here || is_there, "nobody does {name}");
+        // Another mode may have a model that cannot see the pictures of a request.
+        assert_ne!(name, "switch_model");
     }
 }
 

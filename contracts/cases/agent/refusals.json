@@ -375,14 +375,17 @@
       "refused": [],
       "outside": false
     },
-    "python": {
+    "strict": {
       "expect": {
         "ran": [
           "read_note"
         ],
+        "refused": [
+          "outside_target"
+        ],
         "outside": true
       },
-      "why": "The user's own files are theirs, so what they name can be acted on in the client and now in the web workspace. Voice on the PC keeps the refusal."
+      "why": "The user's own files are theirs, so what they name can be acted on in the client and in the web workspace. Voice on the PC keeps the refusal."
     }
   },
   {

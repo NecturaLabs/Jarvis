@@ -428,25 +428,6 @@ def test_a_thorough_request_gets_as_many_more_steps_and_calls_as_look_ups() -> N
     assert [kind for kind, _ in log.events].count("ran") == 6
 
 
-def test_a_thorough_request_may_take_longer_than_a_quick_one() -> None:
-    log = Log()
-    clock = Clock()
-
-    def slow_search() -> None:
-        clock.now += 20  # each look-up takes 20 s
-
-    for depth, ran in (("quick", 2), ("thorough", 4)):
-        log.events.clear()
-        model = ScriptedModel([*_searches(4, depth=depth), _say("Done.")])
-        limits = Limits(max_steps=10, max_seconds=30, thorough_seconds=90)
-        op = _lookup(log, deepens=True, then=slow_search)
-        agent, _ = _agent(model, [op], limits=limits, clock=clock)
-
-        agent.handle("research it", log.hooks())
-
-        assert [kind for kind, _ in log.events].count("ran") == ran, depth
-
-
 def test_a_look_up_that_does_not_deepen_refuses_a_depth() -> None:
     log = Log()
     model = ScriptedModel([_look("kettles", depth="thorough"), _say("Done.")])

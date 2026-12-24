@@ -1,4 +1,5 @@
-//! The requests in `contracts/cases/agent`.
+//! The requests in `contracts/cases/agent`, which `tests/test_agent_cases.py` asks
+//! of the agent of the PC as well.
 use super::{Other, tools};
 use serde_json::{Value, json};
 
@@ -144,7 +145,7 @@ fn deltas(message: &Value) -> Vec<Value> {
 }
 
 /// What came of a case, with the names its `expect` uses.
-fn play(other: &mut Other, request: &str, case: &Value) -> Value {
+fn play(other: &mut Other, request: &str, case: &Value, is_strict: bool) -> Value {
     let offers = case["tools"].as_array().unwrap().iter();
     let offers: Vec<_> = offers.map(|name| offer(name.as_str().unwrap())).collect();
     let words = case["request"].as_str().unwrap();
@@ -154,8 +155,8 @@ fn play(other: &mut Other, request: &str, case: &Value) -> Value {
     }
     let speaks = case["speaks"] == true;
     fields["abilities"] = json!({"channel":"voice","outside":"web","speaks":speaks,
-        "hears":case["hears"] == true,"status":case["status"]});
-    // Python writes the note with its words, and decides on every action by its grant.
+        "hears":case["hears"] == true,"status":case["status"],"strict_targets":is_strict});
+    // The other side writes the note with its words, and decides on every action by its grant.
     let (heard, granted) = (case["from"] == "pc_audio", case["granted"] == true);
     let note = if granted {
         "(Heard from the speakers, under the owner's authority.)"
@@ -354,13 +355,19 @@ fn the_shared_requests_end_as_agreed() {
     for (group, file) in FILES {
         let cases: Vec<Value> = serde_json::from_str(file).unwrap();
         for (n, case) in cases.iter().enumerate() {
-            let got = play(&mut other, &format!("{group}{n}"), case);
-            let missed = missed(&case["expect"], &got);
-            if !missed.is_empty() {
+            let got = play(&mut other, &format!("{group}{n}"), case, false);
+            let mut unmet = missed(&case["expect"], &got);
+            if let Some(strict) = case["strict"]["expect"].as_object() {
+                let mut expected = case["expect"].clone();
+                expected.as_object_mut().unwrap().extend(strict.clone());
+                let got = play(&mut other, &format!("{group}{n}-strict"), case, true);
+                unmet.extend(missed(&expected, &got));
+            }
+            if !unmet.is_empty() {
                 wrong.push(format!(
                     "{group}: {}\n  {}",
                     case["name"],
-                    missed.join("\n  ")
+                    unmet.join("\n  ")
                 ));
             }
         }

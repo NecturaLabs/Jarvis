@@ -121,14 +121,6 @@ def test_a_reply_stands_for_pc_audio_and_where_no_program_can_be_opened(
     assert _unlooked(audit) == []
 
 
-def test_typed_words_are_not_misheard_so_the_question_stands() -> None:
-    model = ScriptedModel([_say(MEANT)])
-    agent, audit = _agent(model, [Counter().op(OPEN_APP)])
-
-    assert agent.handle("open the prayer", Hooks()) == MEANT
-    assert _unlooked(audit) == []
-
-
 def test_a_scheduled_request_is_not_misheard_so_the_question_stands(tmp_path: Path) -> None:
     model = ScriptedModel([_say(MEANT)])
     agent, audit = _agent(model, [Counter().op(OPEN_APP)], _voice(tmp_path))

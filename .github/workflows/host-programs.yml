@@ -176,8 +176,6 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
-      - "tests/on_engine_differs.json"
-      - "tests/on_rust_differs.json"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -373,8 +371,6 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
-      - "tests/on_engine_differs.json"
-      - "tests/on_rust_differs.json"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -450,7 +446,7 @@ jobs:
           # Commands are offered only where their sandbox is.
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          cargo test --locked
+          JARVIS_NEEDS_SANDBOX=1 cargo test --locked # a test that finds no namespaces fails
           cargo build --release --locked --bins --examples
           mkdir dist
           cp target/release/jarvis-{ctl,engine,tools,web} dist/

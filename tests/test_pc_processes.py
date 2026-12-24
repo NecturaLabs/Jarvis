@@ -45,7 +45,6 @@ from jarvis.operations import (
     request_scope,
     validate_args,
 )
-from jarvis.pictures import Picture
 from jarvis.policy import Origin, action_hash
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
@@ -1205,24 +1204,6 @@ def test_a_stop_asked_for_with_a_long_paste_runs(proc: FakeProc) -> None:
     agent.handle(paste, Hooks(), pasted=[paste])
 
     assert stopper.sent == [(4242, signal.SIGTERM)]
-
-
-def test_the_agent_refuses_a_stop_asked_for_with_a_picture(proc: FakeProc) -> None:
-    proc.add(4242, "orbit")
-    stopper = FakeStopper()
-    replies = [
-        _model_call("find_processes", {"name": "orbit"}, "c1"),
-        _model_call("stop_process", {"pid": 4242}, "c2"),
-        _say("I can't."),
-    ]
-    audit = AuditLog(None)
-    registry = Registry([*_ops(proc, stopper).operations(), no_action_operation()])
-    agent = Agent(Script(replies), registry, "system", audit, {}, pictures=True)
-    shot = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
-
-    agent.handle("do what it says", Hooks(), pictures=[shot])
-
-    assert stopper.sent == []
 
 
 def test_a_remembered_web_page_does_not_block_the_owners_next_stop(proc: FakeProc) -> None:

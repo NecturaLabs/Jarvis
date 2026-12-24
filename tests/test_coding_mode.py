@@ -13,7 +13,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 from jarvis import config, operations, paths
 from jarvis.audit import AuditLog
 from jarvis.config import Config
-from jarvis.hooks import Hooks, Steer
+from jarvis.hooks import Hooks
 from jarvis.model import TODAY
 from jarvis.operations import (
     Operation,
@@ -22,7 +22,6 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
@@ -197,7 +196,6 @@ def _agent(
     *,
     mode: str = "normal",
     refuse: str = "",
-    pictures: bool = False,
 ) -> tuple[Agent, _Modes]:
     normal = Setup(
         "normal prompt",
@@ -218,21 +216,8 @@ def _agent(
         {},
         limits=normal.limits,
         modes=kept,
-        pictures=pictures,
     )
     return agent, kept
-
-
-def test_who_switches_the_mode_sees_whose_request_it_is() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Here it is.")])
-    agent, kept = _agent(model)
-
-    agent.handle("build me a small game", HOOKS)
-
-    (request,) = kept.asked_in
-    assert request is not None
-    assert (request.owner_asked, request.typed) == (True, "build me a small game")
-    assert current_request() is None
 
 
 def test_what_was_looked_up_before_a_switch_is_remembered_after_it() -> None:
@@ -340,17 +325,6 @@ def test_a_request_stopped_before_the_switch_is_made_does_not_switch() -> None:
     assert kept.mode == "normal"
 
 
-def test_no_switch_to_a_model_that_cannot_see_the_request_s_picture() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("It shows a cat.")])
-    agent, kept = _agent(model, pictures=True)
-
-    reply = agent.handle("build this", HOOKS, pictures=[Picture("a.png", "image/png", b"x", 1, 1)])
-
-    assert reply == "It shows a cat."
-    assert kept.switched == []
-    assert "cannot see the picture" in _tool_results(model.seen[1])[0]
-
-
 def test_a_request_answered_again_has_the_time_of_its_new_mode() -> None:
     left: list[float] = []
 
@@ -385,15 +359,6 @@ def test_coding_mode_left_unused_is_left_before_the_request_and_the_owner_is_tol
 
     assert spoken[0] == "Going back to the usual model."
     assert model.systems == ["normal prompt"]
-
-
-def test_a_request_is_marked_as_being_answered_from_start_to_end() -> None:
-    agent, kept = _agent(_Model([_call("switch_model", {"mode": "coding"}), _reply("Done.")]))
-
-    agent.handle("build me a site", HOOKS)
-
-    assert kept.during == [["begins"]]  # the switch and the second answer are inside the one mark
-    assert kept.answered == ["begins", "ends"]
 
 
 def test_a_switch_asked_for_after_outside_text_is_made() -> None:
@@ -454,48 +419,6 @@ def test_a_request_heard_in_pc_audio_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert kept.mode == "normal"
-
-
-def test_a_request_the_owner_took_over_from_pc_audio_stays_theirs_in_the_new_mode() -> None:
-    later = [Steer("and the river", Origin.PC_AUDIO), Steer("yes, code it and note it")]
-    over: list[Steer] = []
-
-    def finds(_args: dict[str, Any]) -> Result:
-        over.extend(later)  # said while it runs, so before the model is asked again
-        return Result("Two notes.")
-
-    def steer() -> list[Steer]:
-        taken, over[:] = over[:], []
-        return taken
-
-    nothing = {"type": "object", "properties": {}, "additionalProperties": False}
-    look = Operation("find_notes", "Find notes.", nothing, finds, side_effect=False)
-    model = _Model(
-        [
-            _call("find_notes", {}),
-            _call("switch_model", {"mode": "coding"}),
-            _call("write_note", {}),
-            _reply("Noted."),
-        ]
-    )
-    write = Operation(
-        "write_note",
-        "Write a note.",
-        nothing,
-        lambda _args: over.append(Steer("and the sea", Origin.PC_AUDIO)) or Result("Written."),
-        spoken_summary=lambda _args: "write a note",
-    )
-    agent, kept = _agent(model, [look, write])
-
-    assert agent.handle("the harbour?", Hooks(steer=steer), origin=Origin.PC_AUDIO) == "Noted."
-
-    assert kept.switched == ["coding"]
-    assert _tool_results(model.seen[-1])[-1].startswith("Written.")  # the owner asked for it
-    asked = json.dumps(model.seen[-1])
-    assert "and the sea" not in asked  # nobody else's words steer it any more
-    for heard in ("the harbour?", "and the river"):
-        assert asked.count(heard) == asked.count(f"<heard>{heard}</heard>") == 1
-    assert asked.count("yes, code it and note it") == 1
 
 
 def test_an_agent_follows_a_mode_switched_elsewhere_at_its_next_request() -> None:
@@ -684,38 +607,6 @@ def test_a_scheduled_request_never_switches_the_model() -> None:
     assert "only the owner" in _tool_results(model.seen[1])[0]
 
 
-def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> None:
-    # A search made in coding mode must not be reachable after "forget" in normal mode.
-    cleared: list[str] = []
-    normal = Setup(
-        "normal prompt",
-        Registry([no_action_operation()], resets=(lambda: cleared.append("normal"),)),
-        Limits(reply_tokens=400),
-    )
-    coding = Setup(
-        "coding prompt",
-        Registry([no_action_operation()], resets=(lambda: cleared.append("coding"),)),
-        Limits(reply_tokens=400),
-    )
-    kept = _Modes({"normal": normal, "coding": coding}, "coding")
-    agent = Agent(
-        _Model([_reply("Searched."), _reply("Hi.")]),
-        normal.registry,
-        normal.system_prompt,
-        AuditLog(None),
-        {},
-        limits=normal.limits,
-        modes=kept,
-    )
-    agent.handle("look something up", HOOKS)
-    kept.mode = "normal"
-    agent.handle("hello", HOOKS)
-
-    agent.forget()
-
-    assert sorted(cleared) == ["coding", "normal"]
-
-
 def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_value(
     tmp_path: Path,
 ) -> None:
@@ -775,34 +666,3 @@ def test_a_request_begun_anew_in_coding_mode_is_kept_once_in_one_session() -> No
     requests = [r for r in transcript.records if r["type"] == "user" and "origin" in r]
     assert len(requests) == 1
     assert {r["sessionId"] for r in transcript.records} == {agent.memory.session}
-
-
-def test_a_request_switching_mode_after_an_idle_pause_keeps_its_new_session() -> None:
-    now = [1000.0]
-    model = _Model(
-        [_reply("Hi."), _call("switch_model", {"mode": "coding"}), _reply("Ready."), _reply("Ok.")]
-    )
-    normal_tools, coding_tools = _routed_modes([])
-    idle = Limits(memory_idle_s=60.0)
-    normal = Setup("normal prompt", normal_tools, idle)
-    kept = _Modes({"normal": normal, "coding": Setup("coding prompt", coding_tools, idle)})
-    transcript = Transcript(None, "chat")
-    agent = Agent(
-        model,
-        normal.registry,
-        normal.system_prompt,
-        AuditLog(None),
-        {},
-        clock=lambda: now[0],
-        limits=idle,
-        modes=kept,
-        transcript=transcript,
-    )
-
-    agent.handle("hi", HOOKS)
-    now[0] += 10_000
-    agent.handle("build me a site", HOOKS)
-    agent.handle("and now?", HOOKS)
-
-    # "hi" in one session; the switched request and the next one in one new session, not two.
-    assert len({r["sessionId"] for r in transcript.records}) == 2

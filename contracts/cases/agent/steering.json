@@ -30,12 +30,6 @@
       ],
       "kept": "Look it up\nUse metres",
       "outside": true
-    },
-    "python": {
-      "expect": {
-        "kept": "Look it up\n(The owner adds, while you work on this request:) Use metres"
-      },
-      "why": "The engine wins: the chat keeps what the user wrote."
     }
   },
   {
