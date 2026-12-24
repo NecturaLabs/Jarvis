@@ -19,7 +19,7 @@ use std::{
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_gate::Args;
-use jarvis_outgoing::Given;
+use jarvis_outgoing::{Given, canonical};
 use jarvis_pictures::{MANY_SIDE, PC_PIXELS, PICTURE, SHOWN_SIDE, Wrong, prepare_within};
 use jarvis_program::{log, words::fill};
 use jarvis_reader::{Question, Reader, Told};
@@ -225,11 +225,12 @@ impl Links {
     }
 
     /// Notes that a verification screen stood in the place of these pages.
-    pub fn challenged(&self, addresses: &[&str]) {
+    pub fn challenged(&self, addresses: [&str; 2]) {
         let mut known = lock(&self.known);
-        for address in addresses {
-            if !known.challenges.iter().any(|one| one == address) {
-                known.challenges.push((*address).into());
+        for address in addresses.into_iter().filter(|address| !address.is_empty()) {
+            let address = canonical(address, false);
+            if !known.challenges.contains(&address) {
+                known.challenges.push(address);
             }
         }
     }

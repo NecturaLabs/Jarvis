@@ -14,6 +14,7 @@ from jarvis.operations import Operation, Result, validate_args
 
 FOLDER = Path(__file__).resolve().parent.parent / "contracts" / "operations"
 CODE = Path(__file__).resolve().parent.parent / "packages"
+RUST = CODE.parent / "host-rs"
 SHAPES = {"object", "string", "integer", "number", "boolean", "array"}
 
 
@@ -63,6 +64,9 @@ def test_no_operation_of_the_contract_suggests_a_second_agent() -> None:
 def test_every_operation_is_built_from_the_contract_and_none_is_left_over() -> None:
     code = "\n".join(file.read_text(encoding="utf-8") for file in CODE.glob("*/src/**/*.py"))
     assert not re.search(r"(?<![\w.])Operation\((?!\))", code.replace("class Operation", ""))
+    # Jarvis Web's server does some in Rust alone.
+    rust = [file.read_text(encoding="utf-8") for file in RUST.glob("*/src/**/*.rs")]
+    code = "\n".join([code, *rust])
     quoted = {name for name in operationdata.NAMES if f'"{name}"' in code}
     assert set(operationdata.NAMES) == quoted
 

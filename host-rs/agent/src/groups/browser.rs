@@ -366,15 +366,17 @@ impl Browsing {
 
     // --- reading --------------------------------------------------------------------------------
 
-    /// Words what a page shows: its address, a part of its text and the elements it offers.
+    /// Words what a page shows: its address, a part of its text and the elements it offers. `named` is the
+    /// address that led there, if one did just now.
     fn page(
         &self,
         asked: &Asked<'_>,
         state: &mut State,
         view: View,
         part: usize,
+        named: &str,
     ) -> Result<Done, Failed> {
-        self.may_show(state, &view)?;
+        self.may_show(state, &view, named)?;
         let names = view.elements.iter().map(|Element(_, _, name)| &**name);
         let texts: Vec<_> = std::iter::once(&*view.text).chain(names).collect();
         let is_preview = state.preview.is_some();
@@ -458,12 +460,12 @@ impl Browsing {
 
     /// Refuses a page of the web that is a verification screen, or on a site that the server does not let
     /// this user reach. A page can move on by itself, so each one that is shown comes by here.
-    fn may_show(&self, state: &mut State, view: &View) -> Result<(), Failed> {
+    fn may_show(&self, state: &mut State, view: &View, named: &str) -> Result<(), Failed> {
         if !self.is_of_web() || state.preview.is_some() {
             return Ok(());
         }
         if is_verification(&view.title, &view.text) {
-            self.shared.links.challenged(&[&view.url]);
+            self.shared.links.challenged([named, &view.url]);
             let words = links::say("answers", "challenge", &[]);
             return Err(failed(words).said_by("web", ""));
         }
@@ -631,7 +633,7 @@ impl Browsing {
         if url.is_empty() && link.is_empty() {
             let view = self.view(asked, &mut state);
             let view = view.ok_or_else(|| failed(say("nothing_on", &[])))?;
-            return self.page(asked, &mut state, view, part);
+            return self.page(asked, &mut state, view, part, "");
         }
         let address = if link.is_empty() {
             // The preview's own server is in nobody's search, and its browser reaches nothing else.
@@ -664,7 +666,7 @@ impl Browsing {
         };
         let view = self.seen(asked, &mut state, opens(&address), false);
         let view = view.map_err(|trouble| trouble.of("unopened"))?;
-        self.page(asked, &mut state, view, part)
+        self.page(asked, &mut state, view, part, &address)
     }
 
     fn preview(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
@@ -697,7 +699,7 @@ impl Browsing {
         let opens = json!({"do": "open", "url": address});
         let page = match self.seen(asked, state, opens, false) {
             Ok(view) => {
-                let page = self.page(asked, state, view, part)?;
+                let page = self.page(asked, state, view, part, "")?;
                 if self.is_of_web() {
                     self.observed(asked, state, page, None, "")
                 } else {
@@ -717,7 +719,7 @@ impl Browsing {
         self.reopened(asked, &mut state)?;
         let view = self.view(asked, &mut state);
         let view = view.ok_or_else(|| failed(say("nothing_open", &[])))?;
-        self.may_show(&mut state, &view)?;
+        self.may_show(&mut state, &view, "")?;
         let part = part(asked.args);
         let shoots = json!({"do": "screenshot", "part": part});
         let shot = self.told(asked, &mut state, shoots, false);
@@ -902,7 +904,7 @@ impl Browsing {
         };
         let view = self.seen(asked, &mut state, what, acts);
         let view = view.map_err(|trouble| trouble.of("undone"))?;
-        let page = self.page(asked, &mut state, view, 1)?;
+        let page = self.page(asked, &mut state, view, 1, "")?;
         let Some(before) = before else {
             return Ok(page);
         };
@@ -1212,6 +1214,10 @@ fn leads(args: &Args) -> String {
 }
 
 fn act_summary(args: &Args) -> String {
+    let action = args.get("action").and_then(Value::as_str);
+    if let Some(action) = action.filter(|action| *action != "element") {
+        return format!("preview {action}");
+    }
     let words = text(args, "text");
     let asked = GATE["tools"]["asked"].as_str().unwrap_or_default();
     if !words.is_empty() && !args.contains_key(asked) {
@@ -1389,5 +1395,8 @@ mod tests {
             of(json!({"element": "e1", "text": "a"})),
             "type into the page"
         );
+        // Nothing is clicked by what the user's own page is tried with.
+        let wheel = json!({"action": "wheel", "dy": 400, "page": "http://127.0.0.1:4/"});
+        assert_eq!(of(wheel), "preview wheel");
     }
 }

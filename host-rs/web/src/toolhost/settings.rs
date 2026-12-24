@@ -25,7 +25,7 @@ const VIDEOS: &str = "watch_video";
 const SHELL_S: u64 = 300;
 const LONGEST_SHELL_S: u64 = 3600;
 /// What reads a PDF. Without one of them none is made black.
-const READ_PDF: [&str; 6] = [
+pub const READ_PDF: [&str; 6] = [
     "bwrap",
     "prlimit",
     "pdftotext",
