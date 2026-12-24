@@ -1894,13 +1894,17 @@ def test_forgetting_deletes_and_leaves_what_it_does_in_python(
         assert left == before
 
 
+def _names(folder: Path) -> set[str]:
+    return {path.name for path in folder.iterdir()}
+
+
 def test_no_request_begins_while_all_is_forgotten(
     environment: Path, state: Path, units: Units
 ) -> None:
     """What it says of the first thing it deleted finds no room, so it stands still there."""
     units("inactive", "inactive")
     _remember(state)
-    there = tree_of(state)
+    there = _names(state)
     out, told = os.pipe()
     with subprocess.Popen(
         [NAMED, "command", environment, "forget", "--everything"],
@@ -1923,16 +1927,18 @@ def test_no_request_begins_while_all_is_forgotten(
         assert forgets.stdin is not None
         forgets.stdin.write(b"forget everything\n")
         forgets.stdin.flush()
-        until = time.monotonic() + 20
-        while tree_of(state) == there and time.monotonic() < until:
-            time.sleep(0.01)
-        some = tree_of(state)
+        until, some = time.monotonic() + 20, there
+        while time.monotonic() < until:
+            before, some = some, _names(state)
+            if before == some != there:
+                break
+            time.sleep(0.1)
         with (state / "mode-answering.lock").open("rb") as lock, pytest.raises(BlockingIOError):
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         with os.fdopen(out, "rb") as rest:
             rest.read()
         assert forgets.wait(20) == 0
-    assert set(tree_of(state)) < set(some) < set(there)
+    assert _names(state) < some < there
 
 
 @pytest.mark.parametrize(
