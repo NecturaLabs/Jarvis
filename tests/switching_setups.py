@@ -10,6 +10,7 @@ import contextlib
 import json
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -20,10 +21,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 from strata_fixture import engine_run_config, install_engine, touch
 
 from jarvis import config, config_migrate, paths
-from jarvis.audit import AuditLog
 from jarvis_host import modes, services
-from jarvis_host.cli.common import strata_client
-from jarvis_host.cli.units import StrataUnits
 
 if TYPE_CHECKING:
     import random
@@ -120,13 +118,12 @@ class Machine:
     on_request: Callable[[], None] = lambda: None
     on_load: Callable[[], None] = lambda: None
     leaves: bool = False  # the server goes with a load it was asked for
+    goes_on: bool = False  # a load is still under way when the server answers
 
     def __post_init__(self) -> None:
         """Start the server."""
         self.folder.mkdir()
-        self._server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), type("Handler", (_Handler,), {"machine": self})
-        )
+        self._server = _Listener(("127.0.0.1", 0), type("Handler", (_Handler,), {"machine": self}))
         self._server.daemon_threads = False  # closing waits for them: a killed switch leaves one
         self._thread = threading.Thread(
             target=self._server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
@@ -185,6 +182,15 @@ class Machine:
         return [line for line in self.read("calls").splitlines() if line.startswith(CHANGES)]
 
 
+class _Listener(ThreadingHTTPServer):
+    """Says nothing of a caller that is gone: a test looks at what is said."""
+
+    @override
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
+
 class _Handler(BaseHTTPRequestHandler):
     """Answers as the model server does, as far as a switch asks it."""
 
@@ -214,7 +220,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.machine.keep("state", "failed")
             self.close_connection = True
             return
-        self.machine.keep("model", "loaded")
+        self.machine.keep("model", "loading" if self.machine.goes_on else "loaded")
         self._answer(HTTPStatus.OK, {"ok": True})
 
     def _gone(self) -> bool:
@@ -325,11 +331,6 @@ class Setup:
         if broken:
             self.missing = broken
             self.text(folder, machine.port)
-
-
-def python_switcher() -> modes.Switcher:
-    """Return the switch of modes as Python's own processes have it."""
-    return modes.Switcher(config.load(), StrataUnits(), strata_client, AuditLog(None))
 
 
 def in_step(machine: Machine) -> bool:

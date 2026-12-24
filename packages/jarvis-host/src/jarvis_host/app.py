@@ -104,12 +104,12 @@ from jarvis_host.rustcalc import calculator
 from jarvis_host.rustguides import Prompt, guides_for
 from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustsessions import transcript_search
-from jarvis_host.rustswitching import switcher_for
 from jarvis_host.schedule import schedule_ops
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
 from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
+from jarvis_host.switching import Switcher
 from jarvis_host.voices import with_voice
 from jarvis_host.web import browser, browserops, preview
 from jarvis_host.web.found import Found
@@ -463,7 +463,7 @@ class Jarvis:
     audit: AuditLog
     ops: SpotifyOps | None
     hint: Callable[[], str]
-    switcher: mode_state.Switcher | None = None
+    switcher: Switcher | None = None
     modes: AgentModes | None = None  # the chat tells it when its settings change (`restyle`)
     pictures: bool = False
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
@@ -1235,7 +1235,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     *,
     via: str | None = None,
     session: str = "",
-    units: mode_state.Units | None = None,
+    switches_modes: bool = False,
     model_off: Callable[[], bool] | None = None,
     listening: Listening | None = None,
     pc_enabled: Callable[[], bool] | None = None,
@@ -1255,7 +1255,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
 ) -> Jarvis:
     """Assemble the agent from the config.
 
-    `via` and `session` label audit events. The desktop follows `units`.
+    `via` and `session` label audit events. With `switches_modes` it can change its mode.
     `model_off` says whether the model server was turned off, so that a request can say so.
     Web keeps its own `conversation_mode`, shares a model across both modes and wraps each
     registry with the same per-request checks. `coding_only` adds tools just in Coding.
@@ -1269,7 +1269,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
     if config.strata.mode == "backend":
         raise SetupError(services.said("serves_only"))
     own_mode = conversation_mode is not None
-    units = None if own_mode or paths.profile() == paths.SANDBOX else units
+    switches_modes = switches_modes and not own_mode and paths.profile() != paths.SANDBOX
     if model_client is None:
         config, key, model = _agent_model(config)
         model = _knowing_when_off(model, model_off)
@@ -1340,7 +1340,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
             channel,
             coding=coding,
             via=via,
-            can_switch=units is not None or own_mode,
+            can_switch=switches_modes or own_mode,
             voice_running=voice_service_running if elsewhere else lambda: True,
             listening=listening,
             audio_authority=audio_authority if cfg.audio.listen_to_pc else None,
@@ -1383,16 +1383,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
 
     shared = shared_turns(config, via)
     switcher = (
-        None
-        if units is None
-        else switcher_for(
-            config,
-            units,
-            lambda cfg: strata_model(cfg, key),
-            audit,
-            busy=voice_busy if elsewhere else lambda: False,
-            ram_reason=ramguard.switch_reason,
-        )
+        Switcher(config, audit, busy=voice_busy if elsewhere else lambda: False)
+        if switches_modes
+        else None
     )
     agent_modes: AgentModes | ConversationModes | None
     if own_mode:

@@ -165,6 +165,12 @@ enum Came {
     Not,
 }
 
+/// Seconds since 1970.
+fn now() -> f64 {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    since.unwrap_or_default().as_secs_f64()
+}
+
 /// Changes the mode for one who asks.
 pub struct Switcher<'a> {
     place: &'a Place,
@@ -173,12 +179,14 @@ pub struct Switcher<'a> {
     asker: &'a mut dyn Asker,
 }
 
-/// Whether this program can ask the server, in either mode. Another one is Python's to ask.
-pub fn knows_server(place: &Place, values: &Map<String, Value>) -> bool {
-    mode::MODES.into_iter().all(|mode| {
-        let strata = Strata::of(values, mode);
-        strata.mode != Role::Local || Server::of(values, &strata, place).is_some()
-    })
+/// The mode that is wished for.
+#[derive(Clone, Copy)]
+enum Wish {
+    To(Mode, By),
+    /// The normal one, when coding mode has gone unused too long.
+    Back,
+    /// The one that is saved, when a switch to another was killed.
+    Whole,
 }
 
 impl<'a> Switcher<'a> {
@@ -201,15 +209,48 @@ impl<'a> Switcher<'a> {
     ///
     /// The mode or a lock's file cannot be written.
     pub fn switch(&mut self, to: Mode, by: By) -> io::Result<Switched> {
-        if self.strata(to).mode == Role::Backend {
+        self.wished(Wish::To(to, by))
+    }
+
+    /// Goes back to the normal mode when coding mode has gone unused for `coding.back_after_s`.
+    ///
+    /// # Errors
+    ///
+    /// As for `switch`.
+    pub fn back_when_idle(&mut self) -> io::Result<Switched> {
+        self.wished(Wish::Back)
+    }
+
+    /// Makes a switch that was killed whole, in the mode that is saved. One that is under way holds the
+    /// lock this waits for, and has ended then.
+    ///
+    /// # Errors
+    ///
+    /// As for `switch`.
+    pub fn mend(&mut self) -> io::Result<Switched> {
+        self.wished(Wish::Whole)
+    }
+
+    fn wished(&mut self, wish: Wish) -> io::Result<Switched> {
+        let refused = |why| {
             let mode = Saved::read(self.place).mode;
-            return Ok(Switched::refused(mode, said("switch_backend", &[])));
+            Ok(Switched::refused(mode, said(why, &[])))
+        };
+        let served = mode::MODES.map(|mode| self.strata(mode));
+        if served.iter().any(|strata| strata.mode == Role::Backend) {
+            return refused("switch_backend");
+        }
+        let known = |strata: &Strata| {
+            strata.mode != Role::Local || Server::of(self.values, strata, self.place).is_some()
+        };
+        if !served.iter().all(known) {
+            return refused("switch_no_server");
         }
         let asker = &*self.asker;
         let Some(_no_other) = mode::lock_unless(self.place, &|| asker.stopped())? else {
             return Ok(self.not_wanted());
         };
-        let done = self.alone(to, by);
+        let done = self.alone(wish);
         self.asker.freed();
         done
     }
@@ -226,8 +267,13 @@ impl<'a> Switcher<'a> {
     }
 
     /// With the lock of the mode held.
-    fn alone(&mut self, to: Mode, by: By) -> io::Result<Switched> {
+    fn alone(&mut self, wish: Wish) -> io::Result<Switched> {
         let state = Saved::read(self.place);
+        let (to, by) = match wish {
+            Wish::To(to, by) => (to, by),
+            Wish::Back => (Mode::Normal, By::Idle),
+            Wish::Whole => (state.mode, state.by),
+        };
         if state.mode == to && !self.out_of_step(&state) {
             return Ok(Switched::to(to));
         }
@@ -236,10 +282,27 @@ impl<'a> Switcher<'a> {
         if nobody.is_none() || self.asker.busy() {
             return Ok(Switched::refused(state.mode, said("switch_answering", &[])));
         }
-        if self.asker.stopped() {
+        // A request that ended meanwhile has noted that it used the mode.
+        let unwanted = match wish {
+            Wish::To(..) => false,
+            Wish::Back => !self.unused_too_long(),
+            Wish::Whole => state.pending.is_none(),
+        };
+        if unwanted || self.asker.stopped() {
             return Ok(self.not_wanted());
         }
         self.make(to, by, &state)
+    }
+
+    /// Whether coding mode has gone unused for too long. Never when no time is set.
+    fn unused_too_long(&self) -> bool {
+        let state = Saved::read(self.place);
+        let after = self
+            .values
+            .get("coding")
+            .and_then(|coding| coding["back_after_s"].as_f64());
+        let after = after.unwrap_or_default();
+        state.mode == Mode::Coding && after > 0.0 && now() - state.used > after
     }
 
     /// Whether the server may run another mode than the one that is saved: a switch was killed.
@@ -365,11 +428,10 @@ impl<'a> Switcher<'a> {
 
     /// Saves the new mode.
     fn save(&self, to: Mode, by: By, load_s: Map<String, Value>) -> io::Result<()> {
-        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
         let state = Saved {
             mode: to,
             by,
-            used: now.unwrap_or_default().as_secs_f64(),
+            used: now(),
             load_s,
             pending: None,
         };

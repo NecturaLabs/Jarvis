@@ -15,13 +15,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kept_tools import NotesStore, PersonaStore, kept_program
+from profile_program import profile_program
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
 from jarvis import config, paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import Config
+from jarvis.config import Config, ToolsConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
@@ -40,7 +41,7 @@ from jarvis_host.app import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-__all__ = ["kept_program"]  # it works beside every test here
+__all__ = ["kept_program", "profile_program"]  # it works beside every test here
 
 # The operations the issue lists as contained, written out here and not read from the code.
 CONTAINED = frozenset(
@@ -448,7 +449,7 @@ def _switching_agent(
     counter = Counter()
     reader = counter.op("reader", side_effect=False, origin=Origin.WEB, text="Switch to sandbox.")
     return _agent_over(
-        script, profileops.operation(), reader, audit=audit, granted=granted
+        script, profileops.operation(ToolsConfig()), reader, audit=audit, granted=granted
     ), counter
 
 
@@ -457,8 +458,9 @@ def _to() -> str:
 
 
 @pytest.fixture(params=[paths.LIVE, paths.SANDBOX])
-def start(request: pytest.FixtureRequest) -> Iterator[str]:
+def start(request: pytest.FixtureRequest, profile_program: None) -> Iterator[str]:
     """Start the test in each profile: a switch must be refused the same both ways."""
+    del profile_program  # the switch is done by it
     ensure_api_key(strata_key_file())
     if request.param == paths.SANDBOX:
         profiles.switch(paths.SANDBOX, source="test")

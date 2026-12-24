@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import httpx
 import pytest
-from gateway_client import CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
+from gateway_client import ACCEPTED, CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
 from looked_up import Made, html, needs_program, web_programs, wire
 from waiting import wait_until
 from webchat_engine import FilterProgram, require_sandbox
@@ -1529,9 +1529,13 @@ def test_chat_socket_admission_cap(served: Served) -> None:
         c_sock.close()
 
     with contextlib.ExitStack() as opened:
-        for _ in range(8):
+
+        def is_admitted() -> bool:
             ws = opened.enter_context(served.computer().chat())
-            assert ws.receive() == {"type": "ready", "version": 1}
+            return ws.status == ACCEPTED and ws.receive() == {"type": "ready", "version": 1}
+
+        for _ in range(8):
+            assert wait_until(is_admitted)  # a socket of the test before may still be closing
         with served.computer().chat() as refused:
             assert refused.status == 503
 

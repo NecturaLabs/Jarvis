@@ -10,7 +10,6 @@ import signal
 import threading
 import time
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import first_audio
@@ -504,8 +503,7 @@ def test_a_request_makes_the_same_calls_at_every_effort(
         chosen = chosen.model_copy(
             update={"coding": chosen.coding.model_copy(update={"voice": coding})}
         )
-        units = cast("Any", SimpleNamespace())
-        agent = app.build(chosen, via="ask", session="s1", units=units).agent
+        agent = app.build(chosen, via="ask", session="s1", switches_modes=True).agent
 
         assert agent.handle("what time is it?", Hooks()) == "It is noon."
 

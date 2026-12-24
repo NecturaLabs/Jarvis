@@ -100,14 +100,19 @@ reach the program's address check. That sandbox holds the program read-only and 
 
 ## Amendment (2026-12-23): the switches of mode and profile
 
-`jarvis-tools` can also make the model's switches, `switch_model` and `switch_profile` (`[tools] switching`, off by
-default).
+`jarvis-tools` makes every switch that Python asks for: the model's `switch_model` and `switch_profile`, the `/model` of
+a chat, the way back to the normal mode when coding mode went unused, and the repair of a switch that was killed.
+Without the program nothing is switched.
 
 - The program decides again whose request it is, with the rules of the gate, before it changes anything.
 - Only Python knows whether the voice service is in the middle of a request, and it holds the request's own mark. So
   the program asks it during the call, and Python answers from what it holds. The audit log stays with Python.
 - A switch the program had begun is never made a second time. When the program ends during one, Python puts the
-  files on the saved mode and says which mode that is.
+  files on the saved mode, through the program started anew, and says which mode that is.
+- Python says for whom a switch is, never the model. Whether coding mode is still unused, and whether a killed switch
+  still has to be repaired, is looked at again with the locks held.
+- `tests/fixtures/switching/ends.json` holds what Python's own switch left of 120 made-up homes before it was removed.
+  The program is held to it.
 
 ## Amendment (2026-12-23): what Jarvis says of itself
 

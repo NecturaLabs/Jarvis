@@ -22,7 +22,7 @@ use jarvis_agent::{
 use jarvis_logs::{Labels, LogFiles};
 use jarvis_operations::{Front, Voice};
 use jarvis_program::log;
-use jarvis_services::{Place, signals::heard, switching};
+use jarvis_services::{Place, signals::heard};
 use jarvis_settings::words::strip;
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -80,7 +80,7 @@ pub fn answer(words: &str, for_agent: bool, environment: &Path) -> Option<Answer
     let place = Place::chosen(&environment.join(PYTHON))?;
     let version = installed(environment)?;
     let Settings { values, notes } = status::settings(&place)?;
-    if values["agent"]["engine"] != "rust" || !switching::knows_server(&place, &values) {
+    if values["agent"]["engine"] != "rust" {
         return None;
     }
     let words = words.to_owned();

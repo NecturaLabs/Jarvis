@@ -71,6 +71,7 @@ if TYPE_CHECKING:
         WakeWord,
     )
     from jarvis_host.rvc import RvcSpeech
+    from jarvis_host.switching import Switcher
     from jarvis_host.voice import Acknowledgements, VoiceLoop
     from jarvis_host.voicelibrary import VoiceLibrary
     from jarvis_host.wakeclips import WakeClips
@@ -811,7 +812,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         jarvis = build(
             cfg,
             via=VOICE_VIA,
-            units=StrataUnits(),
+            switches_modes=True,
             model_off=StrataUnits.turned_off,
             listening=listening,
             pc_enabled=lambda: pc_mute.enabled,
@@ -999,7 +1000,7 @@ class _Notices:
 
 
 def _start_model_worker(  # ruff: ignore[too-many-parameters] - the voice service's parts
-    switcher: modes.Switcher | None,
+    switcher: Switcher | None,
     loop: VoiceLoop,
     stop: threading.Event,
     warm_at_start: Callable[[], None],
@@ -1025,7 +1026,7 @@ def _start_model_worker(  # ruff: ignore[too-many-parameters] - the voice servic
 
 
 def _back_when_idle(  # ruff: ignore[too-many-parameters] - the voice service's parts
-    switcher: modes.Switcher,
+    switcher: Switcher,
     loop: VoiceLoop,
     stop: threading.Event,
     warm_at_start: Callable[[], None],
@@ -1068,7 +1069,7 @@ def _keep_server(keeper: strataguard.Keeper) -> None:
         log.exception("could not check the model server")
 
 
-def _check_mode_idle(switcher: modes.Switcher) -> None:
+def _check_mode_idle(switcher: Switcher) -> None:
     """Keep warming and later idle checks available when the mode files cannot be opened.
 
     The way back makes a switch whole that was killed half way. Without one that is done here.

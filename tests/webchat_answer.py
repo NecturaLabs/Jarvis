@@ -6,14 +6,16 @@ The test sets up what a profile has as it does for Python: `config.load`, the wo
 
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 import pytest
 from turn_program import python_answers, require_turn
 from web_turn import AskedTurn, web_turn
-from webchat_engine import PROGRAM, require_sandbox
+from webchat_engine import PROGRAM, TOOLS, require_sandbox, require_tools
 
 from jarvis import paths
 from jarvis.contract import TEXTS
+from jarvis_host import toolprogram
 from jarvis_host.webchat.steering import Steering
 
 if TYPE_CHECKING:
@@ -61,6 +63,7 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
     """
     require_sandbox()
     require_turn()
+    require_tools()
     turn = turn or AskedTurn(run_id=run_id, sites=sites or [], web_owner=True)
     if not isinstance(steers, Steering):
         words_to_add, steers = steers, Steering()
@@ -74,21 +77,22 @@ def answer(  # ruff: ignore[too-many-parameters] - what a request of the web has
             _no_unknown_tool(messages)
         return ask(messages, tools, **how)
 
-    reply = web_turn(
-        model,
-        history,
-        words,
-        program=PROGRAM,
-        profile=Path.home() / "profiles" / "p1",
-        kept=paths.state_dir(),
-        turn=turn,
-        draft=draft,
-        steering=steers,
-        browser=BROWSER if browser else None,
-        through=through,
-        chat=python_answers(model),
-        **more,
-    )
+    with mock.patch.object(toolprogram, "BUILT", TOOLS):
+        reply = web_turn(
+            model,
+            history,
+            words,
+            program=PROGRAM,
+            profile=Path.home() / "profiles" / "p1",
+            kept=paths.state_dir(),
+            turn=turn,
+            draft=draft,
+            steering=steers,
+            browser=BROWSER if browser else None,
+            through=through,
+            chat=python_answers(model),
+            **more,
+        )
     if remembered is not None:
         change = turn.site_change if isinstance(turn, AskedTurn) else None
         kept = {"memory": turn.memory, "summary": turn.summary, "site_change": change}

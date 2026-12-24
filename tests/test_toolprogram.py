@@ -474,9 +474,6 @@ def test_a_long_line_without_its_end_is_looked_through_quickly(program: Make, th
     assert time.monotonic() - started < 10
 
 
-# --- the web tools when it fails ------------------------------------------------------------------
-
-
 # --- the setting ----------------------------------------------------------------------------------
 
 
@@ -490,8 +487,9 @@ def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -
     script = program(_SILENT)
     config = Config(tools=PYTHON.model_copy(update={"program": str(script.path)}))
     always = (
-        "web tools, what of a page is told, videos, files, windows and programs, long-term memory, "
-        "commands, processes, artifacts, documents, sums, reminders, guides and facts about Jarvis"
+        "web tools, what of a page is told, videos, files, windows and programs, long-term "
+        "memory, commands, processes, artifacts, documents, sums, reminders, guides, facts about "
+        "Jarvis and switching"
     )
 
     assert doctor.tools_program_check(config) == (

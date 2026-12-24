@@ -10,8 +10,8 @@ from jarvis.config_webchat import whole_path
 class ToolsConfig(BaseModel):
     """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
 
-    `spotify` is every Spotify operation and `switching` the changes of mode and profile the model
-    makes. What has no switch is always the program's: web search, pages, Reddit, the weather and
+    `spotify` is every Spotify operation. What has no switch is always the program's: the changes
+    of mode and profile, web search, pages, Reddit, the weather and
     the time, sums, videos, the user's files, shell commands, windows,
     programs, the volume, media players and power, how the PC is doing, the
     documents of Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes,
@@ -26,7 +26,6 @@ class ToolsConfig(BaseModel):
 
     spotify: Literal["python", "rust"] = "rust"
     gate: Literal["python", "compare", "rust"] = "rust"
-    switching: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
@@ -35,5 +34,4 @@ class ToolsConfig(BaseModel):
         return cls(
             spotify="python",
             gate="python",
-            switching="python",
         )

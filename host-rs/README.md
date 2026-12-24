@@ -105,7 +105,7 @@ that `[tools]` gives to Rust, as it does by default ([configuration](../docs/con
 | `tools-spotify/src/consent.rs` | The page at Spotify that asks the user, with `state` and PKCE, for every sign-in |
 | `tools-spotify/src/tokens.rs` | The saved login, made and renewed under the lock Python takes too |
 | `tools-spotify/src/world.rs`, `facts.rs`, `failed.rs`, `log.rs` | Time and chance, the shared facts, failures, the log |
-| `toolbox/src/switching.rs` | `switch_model` and `switch_profile`: whose request it is, and what Python is asked meanwhile |
+| `toolbox/src/switching.rs` | `switch_model` and `switch_profile`: for whom it is, whose request it is, and what Python is asked meanwhile |
 | `toolbox/src/documents.rs` | One PDF, Word or Excel file made, changed or redacted for Jarvis Web, by `cli-rs/documents` |
 | `tools-artifacts/src/lib.rs` | `call`, one call about what Jarvis saves under `artifacts/` and its answer |
 | `tools-artifacts/src/changes.rs`, `shown.rs`, `files.rs` | What a page is made from or changed to, what the model is shown of it in parts, and the files |
@@ -288,7 +288,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |
 | `services/src/server.rs` | What the model server says of its model, and the asking to load or unload it |
-| `services/src/switching.rs` | The switch of modes, for `jarvisctl model` and the model's `switch_model`: whole, or put back |
+| `services/src/switching.rs` | The switch of modes, for `jarvisctl model` and all that Python asks for: whole, or put back; the way back when idle and the repair of a killed one |
 | `services/src/profiles.rs` | The choice between live and the sandbox, with its folders, audit and note |
 | `services/src/files.rs` | Files written whole, and private ones |
 | `services/src/saving.rs` | Saves settings under the lock Python takes, too |

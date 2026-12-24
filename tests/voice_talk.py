@@ -16,7 +16,6 @@ from jarvis import config, paths
 from jarvis.agent import Hooks
 from jarvis.policy import Origin
 from jarvis_host.app import build
-from jarvis_host.cli.units import StrataUnits
 
 
 class Voice:
@@ -93,7 +92,7 @@ def main() -> None:
     """Answer the requests of the file that is named, one after the other."""
     paths.select_app(paths.HOST_APP)
     asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    jarvis = build(config.load(), via="voice", units=StrataUnits())
+    jarvis = build(config.load(), via="voice", switches_modes=True)
     came: list[dict[str, object]] = []
     for asked in asks:
         voice = Voice(asked)
