@@ -216,6 +216,8 @@
   {
     "why": "The engine keeps the list of tasks and writes the reminder of open ones. Showing it is no tool call for the audit.",
     "covered_by": [
+      "cli-rs/process/tests/process.rs::a_reply_with_open_tasks_goes_back_after_new_work_and_stands_when_it_comes_again",
+      "cli-rs/process/tests/process.rs::a_list_of_tasks_stays_with_the_chat_and_through_a_summary",
       "cli-rs/engine/src/agent/plan_tests.rs::unfinished_work_reminds_once_for_plain_and_explicit_answers",
       "cli-rs/engine/src/agent/plan_tests.rs::plan_replaces_normalized_tasks_and_clears_without_granting_access"
     ],

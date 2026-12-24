@@ -1594,6 +1594,65 @@ fn long_chat(length: usize) -> Value {
     json!({"data":{"turns":[turn(1),turn(2),turn(3)],"touched":["a.md"]},"meta":{"title":"Tides"}})
 }
 
+/// The list is the engine's own: nobody is asked about it, and it is no call for the audit.
+#[test]
+fn a_list_of_tasks_stays_with_the_chat_and_through_a_summary() {
+    let mut other = Other::new(false);
+    other.hello();
+    let tasks = json!([{"content":"Read it","status":"completed"},
+        {"content":"Write it","status":"in_progress"}]);
+    let long = long_chat(4000);
+    let start = json!({"tools":tools(&["todo_write"], "here"),"chat":long.clone()});
+    other.start("r1", "Fix it", start);
+    other.calls("todo_write", json!({"todos":tasks}));
+    other.reply("Writing it next."); // goes back once, as a task is open
+    let call = other.reply("Working on it.");
+    let read = call["body"]["messages"].to_string();
+    assert!(read.contains("Open tasks remaining: 1"), "{read}");
+    let rest = other.rest();
+    assert!(rest.iter().all(|line| line["type"] != "audit"), "{rest:?}");
+    let done = rest.last().unwrap();
+    assert_eq!(done["reply"], "Working on it.");
+    let mut chat = done["chat"].clone();
+    assert_eq!(chat["data"]["plan"], tasks);
+    chat["data"]["turns"] = long["data"]["turns"].clone();
+    other.start("r2", "", json!({"parts":[],"compact":"","chat":chat}));
+    other.reply("Requests: fix it.\nNext step: write it.");
+    let done = other.next("finish");
+    assert_eq!(done["compacted"], true);
+    assert_eq!(done["chat"]["data"]["plan"], tasks);
+}
+
+#[test]
+fn a_reply_with_open_tasks_goes_back_after_new_work_and_stands_when_it_comes_again() {
+    let test = definition("test", false, json!({"origin":"own"}));
+    let mut offers = tools(&["todo_write", "no_action"], "here");
+    offers.as_array_mut().unwrap().push(test);
+    let mut other = Other::new(false);
+    other.hello();
+    other.start("r1", "Build it", json!({"tools":offers}));
+    let mut asks = |name: &str, args: Value| {
+        let call = other.next("model_call");
+        other.asks_for(&call, name, &args);
+        let read = call["body"]["messages"].to_string();
+        if name == "test" {
+            let ask = other.next("tool_call");
+            other.answer(&ask, "tool_result", found("All passed."));
+        }
+        read
+    };
+    let task = |content: &str, status: &str| json!({"content":content,"status":status});
+    let todos = json!([task("Write", "completed"), task("Test", "in_progress")]);
+    asks("todo_write", json!({"todos":todos}));
+    asks("no_action", json!({"reply":"Say go on and I run them."}));
+    let read = asks("test", json!({"query":"all"}));
+    assert!(read.contains("Open tasks remaining: 1"), "{read}");
+    asks("no_action", json!({"reply":"Waiting on you."}));
+    let read = asks("no_action", json!({"reply":"Still waiting on you."}));
+    assert_eq!(read.matches("Open tasks remaining: 1").count(), 2, "{read}");
+    assert_eq!(other.next("finish")["reply"], "Still waiting on you.");
+}
+
 #[test]
 fn the_user_can_have_the_chat_summarized() {
     let mut other = Other::new(false);
