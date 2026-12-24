@@ -377,6 +377,7 @@ class OnRust(Agent):
         if any((pictures, noted, typed, resume)):
             pytest.fail("on_rust: a request that no voice makes")
         program = self._started()
+        _ = self.memory  # a tool may look at it, and the program answers nothing else meanwhile
         chosen = program.home / "state/jarvis-host/profile"
         chosen.parent.mkdir(parents=True, exist_ok=True)
         chosen.write_text(profiles.chosen())
@@ -477,8 +478,8 @@ class OnRust(Agent):
     @property
     @override
     def memory(self) -> Conversation:
-        """The conversation as the program has it."""
-        if self.program is not None and self._has_changed:
+        """The conversation as the program has it, or had it when the request that runs began."""
+        if self.program is not None and self._has_changed and self.now is None:
             self._has_changed = False
             file = self.program.home / "conversation.json"
             self.program.do("save", file=str(file))

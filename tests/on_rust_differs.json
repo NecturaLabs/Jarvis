@@ -365,13 +365,15 @@
     ]
   },
   {
-    "why": "The test has Python's agent work with a program that decides for it. Here the agent is that program.",
+    "why": "The agent works out a sum itself, so Python's tool program is not asked for it. All other calls of the test go there.",
     "covered_by": [
-      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says"
+      "host-rs/agent/tests/everyday.rs::a_sum_is_written_as_the_settings_and_the_voice_have_it"
     ],
     "tests": [
       "test_tools_default.py::test_the_program_answers_a_call_of_each_group[ask-python]",
-      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[jarvis-python]"
+      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[ask-rust]",
+      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[jarvis-python]",
+      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[jarvis-rust]"
     ]
   },
   {
