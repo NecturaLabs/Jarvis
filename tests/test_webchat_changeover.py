@@ -114,6 +114,8 @@ def test_a_request_the_line_and_the_queue_go_on(changeover: _Changeover) -> None
     assert [item["text"] for item in waiting] == ["Two", "Three"]
     assert second.worker.began.count("One") == 1
     assert "Two" not in second.worker.began  # nobody is known to be signed in who sent it
+    # An answer is there to read a moment before its request has let go of the account.
+    assert wait_until(lambda: not second.side.site.chat.holds(second.side.kept["tester profile"]))
     for item in waiting:
         sent = second.ask("/api/queue/send", {"chat": chat, "id": item["id"]})
         assert sent.status_code == 200, sent.text

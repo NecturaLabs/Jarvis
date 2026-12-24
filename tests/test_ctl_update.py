@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import own_update_cases
 import pytest
 import services_cases
-from ctl_cases import NAMED, pytestmark
+from ctl_cases import NAMED, pytestmark, without_a_library
 
 from jarvis_host import update
 from jarvis_host.cli import entry
@@ -324,7 +324,8 @@ class _Killed:
 
     def runs(self, *words: str) -> Case:
         done = self.side(self.home, list(words))
-        return {"code": done.returncode, "out": done.stdout, "err": done.stderr}
+        err = without_a_library(done.stderr)
+        return {"code": done.returncode, "out": done.stdout, "err": err}
 
     def found(self) -> Case:
         synced = self.home / "jarvis/.venv/synced"
@@ -539,7 +540,8 @@ def test_the_plugins_come_first_and_never_stop_an_update(
             patch.setenv("HOME", str(home))
             done = side(home, ["update", "--apply"])
             found = own_update_cases.found(home)
-            found |= {"code": done.returncode, "out": done.stdout, "err": done.stderr}
+            err = without_a_library(done.stderr)
+            found |= {"code": done.returncode, "out": done.stdout, "err": err}
         ended.append(json.loads(json.dumps(found).replace(str(home), services_cases.HOME)))
     for end in ended:
         [plugin, applied] = end.pop("audited")

@@ -6,7 +6,7 @@ import stat
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from run_commands import Ran, ShellOps
+from run_commands import Ran, ShellOps, command_programs
 from test_agent import Clock, Counter, ScriptedModel
 from told_about import facts, needs_program, told_about
 from worked_files import FileOps, kept_program
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-__all__ = ["kept_program", "told_about"]
+__all__ = ["command_programs", "kept_program", "told_about"]
 
 
 @pytest.fixture

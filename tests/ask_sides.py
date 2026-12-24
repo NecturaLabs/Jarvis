@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Self, cast, override
 
-from ctl_cases import NAMED
+from ctl_cases import NAMED, without_a_library
 from webchat_engine import PROGRAM, TOOLS
 
 if TYPE_CHECKING:
@@ -258,7 +258,7 @@ class Done:
         return {
             "code": self.code,
             "out": self.side.clean(self.out),
-            "err": self.side.clean(LOGGED.sub("", self.err)),
+            "err": self.side.clean(LOGGED.sub("", without_a_library(self.err))),
             "asked": self.side.clean(self.asked),
             "audit": self.side.audit(),
             "transcript": self.side.transcript(),
