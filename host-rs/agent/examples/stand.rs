@@ -27,6 +27,7 @@ use std::{
 
 use jarvis_agent::{
     ahead::What,
+    call::Whose,
     groups,
     limits::{Limits, Thinking},
     model::{Model, Patience, Piece},
@@ -534,6 +535,12 @@ fn wish(of: &Value) -> Wish {
             wake_gap_s: beside["wake_gap_s"].as_f64(),
         }),
         commands: serde_json::from_value(of["commands"].clone()).unwrap_or_default(),
+        whose: Whose {
+            is_foreign: of["origin"] == "pc_audio",
+            is_delegated: of["delegated"] == true,
+            is_scheduled: of["scheduled"] == true,
+            steered_by: Given::names(&of["steered_by"]).into_iter().collect(),
+        },
     }
 }
 

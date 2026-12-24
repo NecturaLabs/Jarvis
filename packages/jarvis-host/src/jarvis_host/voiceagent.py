@@ -258,13 +258,20 @@ class VoiceAgent:
     """Stands where `jarvis.agent.Agent` does for the voice service."""
 
     def __init__(
-        self, path: Path, audit: AuditLog, tools: Registry, about: Mapping[str, object]
+        self,
+        path: Path,
+        audit: AuditLog,
+        tools: Registry,
+        about: Mapping[str, object],
+        authorized: Callable[[float | None], bool] = lambda _at: False,
     ) -> None:
         """Have the program at `path` answer. `about` is what it must know of this service.
 
-        Of `tools` it asks for those that only this service can do.
+        Of `tools` it asks for those that only this service can do. `authorized` says whether the
+        owner let those heard in PC audio act for them at a time.
         """
         super().__init__()
+        self._authorized = authorized
         self._tools = tools
         self._path, self._audit, self._about = path, audit, dict(about)
         self._answering, self._ahead = threading.Lock(), threading.Lock()
@@ -293,13 +300,18 @@ class VoiceAgent:
     ) -> str:
         """Answer one request and return the reply (`Agent.handle`).
 
-        A request whose program is lost is not made again: its tools may have done something.
+        Whose it is goes by how the service heard it, and is said beside the words. A request whose
+        program is lost is not made again: its tools may have done something.
         """
-        del steered_by, scheduled
-        with logfiles.request_labels(channel="voice", source="mic") as labels, self._answering:
+        heard = origin is Origin.PC_AUDIO
+        source = "job" if scheduled else "pc" if heard else "mic"
+        with logfiles.request_labels(channel="voice", source=source) as labels, self._answering:
             asked = {
                 "words": text,
                 "origin": origin.value,
+                "delegated": heard and not scheduled and self._authorized(hooks.pc_audio_at),
+                "scheduled": scheduled,
+                "steered_by": sorted(steered_by),
                 "recording": hooks.input_recording,
                 "echo": hooks.pc_echo,
                 "overlap": hooks.pc_overlap,

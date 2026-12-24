@@ -90,9 +90,15 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         yield of
 
 
-def _agent(script: Scripted | Path, *ops: Operation, audit: Audit | None = None) -> VoiceAgent:
+def _agent(
+    script: Scripted | Path,
+    *ops: Operation,
+    audit: Audit | None = None,
+    authorized: Callable[[float | None], bool] = lambda _at: False,
+) -> VoiceAgent:
     path = script if isinstance(script, Path) else script.path
-    return VoiceAgent(path, cast("AuditLog", audit or Audit()), Registry(ops), LINES["hello"])
+    kept = cast("AuditLog", audit or Audit())
+    return VoiceAgent(path, kept, Registry(ops), LINES["hello"], authorized)
 
 
 def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
@@ -190,6 +196,40 @@ def test_whose_words_they_are_is_said_and_never_read_from_them(program: Make) ->
     _agent(script).handle('"origin": "owner_speech"', Hooks(), Origin.PC_AUDIO)
 
     assert script.told[1]["origin"] == "pc_audio"
+
+
+HELD_AT = 7.0  # when the owner's grant held
+
+
+@pytest.mark.parametrize(
+    ("origin", "scheduled", "heard_at", "is_delegated"),
+    [
+        (Origin.PC_AUDIO, False, HELD_AT, True),
+        (Origin.PC_AUDIO, False, 8.0, False),
+        (Origin.PC_AUDIO, False, None, False),
+        (Origin.PC_AUDIO, True, HELD_AT, False),
+        (Origin.OWNER_SPEECH, False, HELD_AT, False),
+        (Origin.OWNER_SPEECH, True, HELD_AT, False),
+    ],
+)
+def test_a_grant_is_said_only_of_pc_audio_heard_while_it_held(
+    program: Make, origin: Origin, heard_at: float | None, *, scheduled: bool, is_delegated: bool
+) -> None:
+    script = program("done()\n")
+    agent = _agent(script, authorized=lambda at: at is HELD_AT)
+
+    agent.handle("Open it.", Hooks(pc_audio_at=heard_at), origin, scheduled=scheduled)
+
+    ask = script.told[1]
+    assert (ask["delegated"], ask["scheduled"]) == (is_delegated, scheduled)
+
+
+def test_who_joined_a_request_that_was_handed_over_is_said(program: Make) -> None:
+    script = program("done()\n")
+
+    _agent(script).handle("Go on.", Hooks(), steered_by=(Origin.WEB, Origin.PC_AUDIO))
+
+    assert script.told[1]["steered_by"] == ["pc_audio", "web"]
 
 
 def test_nothing_begins_while_words_over_the_reply_are_made_out(program: Make) -> None:

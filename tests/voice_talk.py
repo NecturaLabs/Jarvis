@@ -17,6 +17,7 @@ from jarvis import config, paths
 from jarvis.agent import Hooks, Steer
 from jarvis.policy import Origin
 from jarvis_host.app import Jarvis, build
+from jarvis_host.pc import hearing
 
 
 class Voice:
@@ -27,7 +28,8 @@ class Voice:
 
         With `makes_out`, seconds and whether they were a stop, words are said there that have to be
         made out first. `over` holds words that are said over the request: `at` a thing told and its
-        number, their `text`, and with it what else a `Steer` has.
+        number, their `text`, and with it what else a `Steer` has. `whose` is what `handle` is told
+        of whose request it is; with `granted`, the owner let those heard in PC audio act for them.
         """
         super().__init__()
         self.asked = asked
@@ -127,6 +129,10 @@ def main() -> None:
     paths.select_app(paths.HOST_APP)
     asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 
+    voice = Voice({})
+    # What the owner lets those heard in PC audio do is known to the service alone.
+    vars(hearing)["audio_permission"] = lambda *_: lambda _at: bool(voice.asked.get("granted"))
+
     def begun() -> Jarvis:
         return build(config.load(), via="voice", switches_modes=True)
 
@@ -144,7 +150,9 @@ def main() -> None:
             jarvis = begun()
         voice = Voice(asked)
         began = time.monotonic()
-        reply = jarvis.answers.handle(asked["words"], voice.hooks(), Origin.OWNER_SPEECH)
+        whose: dict[str, Any] = {"origin": "owner_speech", **asked.get("whose", {})}
+        whose["origin"] = Origin(whose["origin"])
+        reply = jarvis.answers.handle(asked["words"], voice.hooks(), **whose)
         took = time.monotonic() - began
         came.append({"reply": reply, "told": voice.told, "took": took})
     print(json.dumps(came))

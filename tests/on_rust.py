@@ -365,9 +365,7 @@ class OnRust(Agent):
         typed: str = "",
         resume: Mapping[str, object] | None = None,
     ) -> str:
-        if origin == Origin.PC_AUDIO:
-            pytest.fail("on_rust: words of PC audio")
-        if any((pictures, steered_by, scheduled, noted, typed, resume)):
+        if any((pictures, noted, typed, resume)):
             pytest.fail("on_rust: a request that no voice makes")
         program = self._started()
         persona = program.state / "persona.json"
@@ -390,6 +388,13 @@ class OnRust(Agent):
             "echo": hooks.pc_echo,
             "beside": beside,
             "commands": hooks.commands.value,
+            # As `jarvis_host.voiceagent` tells whose they are.
+            "origin": origin.value,
+            "delegated": origin is Origin.PC_AUDIO
+            and not scheduled
+            and self._audio_authorized(hooks.pc_audio_at),
+            "scheduled": scheduled,
+            "steered_by": sorted(steered_by),
         }
         has = {
             "shows": hooks.speak is not None or hooks.draft is not None,

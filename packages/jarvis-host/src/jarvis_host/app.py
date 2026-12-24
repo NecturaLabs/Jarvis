@@ -1221,13 +1221,18 @@ def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl
 
 
 def _voice_agent(
-    config: Config, audit: AuditLog, tools: Registry, voice: Mapping[str, object]
+    config: Config,
+    audit: AuditLog,
+    tools: Registry,
+    voice: Mapping[str, object],
+    authorized: Callable[[float | None], bool],
 ) -> VoiceAgent:
     """Return what has `jarvis-tools` answer the requests that the voice service hears."""
     from jarvis_host import toolprogram, voiceagent  # ruff: ignore[import-outside-top-level] - starting programs, kept out of a Jarvis that starts none
 
     about = {"python": sys.executable, "version": __version__, "voice": voice}
-    return voiceagent.VoiceAgent(toolprogram.chosen(config.tools), audit, tools, about)
+    program = toolprogram.chosen(config.tools)
+    return voiceagent.VoiceAgent(program, audit, tools, about, authorized)
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes
@@ -1317,6 +1322,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         and AUDIO_AUTHORITY not in switched_off(config)
         else None
     )
+    authorized = hearing.audio_permission(audio_authority, pc_enabled)
 
     found = web_found or Found()
 
@@ -1414,7 +1420,7 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         audit,
         config.boundaries.classes,
         pc_audio_source=config.audio.pc_audio_source,
-        audio_authorized=hearing.audio_permission(audio_authority, pc_enabled),
+        audio_authorized=authorized,
         live_setup=pc_enabled is not None,
         names=(config.persona.name,),
         style=persona.web_note if web_turn else lambda: self_note(config, persona, voice_control),
@@ -1457,5 +1463,5 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         normal.pictures,
         watch,
         todos,
-        _voice_agent(config, audit, normal.registry, there) if by_program else None,
+        _voice_agent(config, audit, normal.registry, there, authorized) if by_program else None,
     )

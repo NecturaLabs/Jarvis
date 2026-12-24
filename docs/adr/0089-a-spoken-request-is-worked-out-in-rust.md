@@ -28,6 +28,24 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
 - `program` under `[agent]` chooses: `"python"` is the loop as it was, `"rust"` this program. Python then keeps an agent
   only to look at pictures for watches.
 
+### Whose request it is
+
+- Beside the words the service says how they were heard: from the microphone, in the PC's own sound, or for a schedule.
+  It says as well whether the owner's grant for PC audio held when they were heard, and who else had joined a request
+  that was handed over. The program refuses a request whose marks make no sense together, such as a grant for a
+  schedule.
+- Only the owner's own words count as asked for. The words of PC audio, with a grant or without, and those of a
+  schedule never do.
+- Each part that joins a request keeps its own origin. A request that somebody heard in PC audio joined follows the
+  rules for PC audio from there on. When the owner's words take over a call's request and the call's sound ran over
+  them, the program holds that against them: nothing serious is done.
+
+### A call's conversation
+
+- What is heard in PC audio has a conversation of its own, which is kept in memory only and never written to the
+  file. It is forgotten five minutes after its last answer, with the owner's own conversation, and in another style.
+- A request of the owner soon after an answer to a call is shown that exchange, marked as heard from others.
+
 ### The conversation
 
 - The program keeps the conversation in the file of ADR 0035, `conversation.json`, with the same lock, and Python opens

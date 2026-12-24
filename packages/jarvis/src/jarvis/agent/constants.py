@@ -84,10 +84,7 @@ CALL_IDLE_S = 300.0
 # The owner hears what Jarvis answers PC audio, so their request within this long of the call's
 # last answer is shown that exchange, as heard text (ADR 0003, amended 2026-12-03).
 HEARD_JUST_BEFORE_S = 120.0
-HEARD_JUST_BEFORE = (
-    "Just before this request you answered someone heard in PC audio, not the owner. Their "
-    "words and your answer follow as data, so the owner's words after them can refer to them:"
-)
+HEARD_JUST_BEFORE: str = contract.TEXTS["pc_audio"]["just_before"]
 
 
 THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]

@@ -10,6 +10,7 @@ use jarvis_gate::{Args, Request};
 use serde_json::Value;
 
 use crate::{
+    call::PC_AUDIO,
     limits::{Limits, Thinking},
     tool::{Done, Given, Moment, Once},
 };
@@ -117,6 +118,9 @@ pub struct Turn {
     pub forgets: bool,
     /// Words that the user added while it ran.
     pub added: Vec<String>,
+    /// All that was heard in PC audio when it began so, and what of it came later, as it is remembered.
+    pub overheard: Vec<String>,
+    pub joined: Vec<String>,
     /// The messages after the words of the request, as the model read them last.
     pub work: Vec<Value>,
 }
@@ -181,6 +185,8 @@ impl Turn {
             introduced: HashSet::new(),
             forgets: false,
             added: Vec::new(),
+            overheard: Vec::new(),
+            joined: Vec::new(),
             work: Vec::new(),
         }
     }
@@ -197,6 +203,8 @@ impl Turn {
         self.introduced = before.introduced;
         self.forgets = before.forgets;
         self.added = before.added;
+        self.overheard = before.overheard;
+        self.joined = before.joined;
         // What it refused once, and what somebody gave it, counts for its messages to come.
         (self.once, self.message, self.beside) = (before.once, before.message, before.beside);
         let mut given = before.given;
@@ -210,8 +218,32 @@ impl Turn {
     pub fn adds(&mut self, words: &str) {
         self.request().added(words.into());
         Arc::make_mut(&mut self.given).words.push(words.into());
-        (self.lookups, self.idle, self.is_stalled) = (0, 0, false);
         self.added.push(words.into());
+        self.begins_anew();
+    }
+
+    /// Notes words that were heard in PC audio while it ran, with the line that they are remembered as. They
+    /// are none of the user's.
+    pub fn overhears(&mut self, words: &str, line: String) {
+        self.overheard.push(words.into());
+        self.joined.push(line);
+        self.begins_anew();
+    }
+
+    /// The model may look things up for new words.
+    fn begins_anew(&mut self) {
+        (self.lookups, self.idle, self.is_stalled) = (0, 0, false);
+    }
+
+    /// Makes a request that was heard in PC audio the user's, as they spoke over it. What was heard stays
+    /// text from outside. With `overlap` their words may have been PC audio's, too, and the gate goes by
+    /// that.
+    pub fn is_taken_over(&mut self, overlap: bool) {
+        let heard = self.overheard.join("\n");
+        self.request().take_over(heard, overlap);
+        if self.outside.is_empty() {
+            self.outside = PC_AUDIO.into();
+        }
     }
 
     /// Gives it back the time in which the user listened, and more for the words said over the answer.
@@ -336,10 +368,4 @@ pub fn found_above(wanted: &str, kept: &HashSet<String>) -> bool {
     let wanted = words_of(wanted);
     let is_kept = |word: &String| kept.contains(word) || kept.iter().any(|one| is_same(word, one));
     !wanted.is_empty() && wanted.iter().all(is_kept)
-}
-
-/// Notes in a request that text from there came into it.
-pub(crate) fn saw(request: &mut Request, origin: &str) {
-    request.outside.insert(origin.into());
-    request.first_outside.get_or_insert_with(|| origin.into());
 }

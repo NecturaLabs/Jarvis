@@ -85,6 +85,7 @@ impl Jarvis<'_> {
             return;
         };
         let audit = self.audit(String::new(), None);
+        talk.follow_style(&setup, Path::new(&self.place.state), &audit);
         if what == What::Conversation {
             self.fresh(talk, false, &audit);
         }
@@ -154,7 +155,7 @@ impl Jarvis<'_> {
         let groups = if seen.is_empty() {
             Vec::new()
         } else {
-            talk.goes_on_with(setup)
+            talk.goes_on_with(setup, false)
         };
         let persona = Path::new(&self.place.state).join("persona.json");
         let asked = Asked {

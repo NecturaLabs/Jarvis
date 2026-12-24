@@ -9,7 +9,7 @@ use std::{
 };
 
 use jarvis_contracts::Json;
-use jarvis_gate::{Args, Heard, Request};
+use jarvis_gate::{Args, Request};
 use jarvis_operations::groups;
 use jarvis_records::typed;
 use jarvis_services::Mode;
@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::{
     ahead::Ahead,
+    call::{Call, brought},
     calls::origins,
     conversation::{self, Conversation, Exchange, whole},
     endings,
@@ -33,12 +34,11 @@ use crate::{
 };
 
 /// The origins of outside text that a request does not read itself but remembers.
-const MEMORY: &str = "memory";
+pub(crate) const MEMORY: &str = "memory";
 const LISTING: &str = "process";
 /// How a request and its reply went, in the voice's own conversation.
 const VOICE: &str = "voice";
-/// Characters of what the look-ups of a request asked for.
-const MOST_LOOKED: usize = 900;
+const SCHEDULED: &str = "scheduled";
 /// A result of a search in other conversations begins so.
 const OF_OTHERS: &str = "<data origin=\"transcript\"";
 /// And one with what was heard in PC audio, which is kept no longer than its request (ADR 0015).
@@ -55,7 +55,7 @@ pub struct Talk {
     /// After so many seconds without a request it is forgotten. 0 is never.
     idle: f64,
     /// When the last request ended, by a clock that also runs while the PC sleeps.
-    last: Option<Duration>,
+    pub(crate) last: Option<Duration>,
     /// How many tokens the server counts for each that is counted here.
     pub(crate) ratio: f64,
     /// The tokens of what each of its requests begins with.
@@ -72,9 +72,13 @@ pub struct Talk {
     pub(crate) ahead: Ahead,
     /// The file that a running voice service keeps it in.
     pub(crate) shared: Option<Shared>,
+    /// What was said by others whom the voice service hears in PC audio.
+    pub(crate) call: Call,
+    /// How Jarvis talked in the last request.
+    pub(crate) style: Option<String>,
 }
 
-fn now() -> Duration {
+pub(crate) fn now() -> Duration {
     Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default()
 }
 
@@ -100,6 +104,8 @@ impl Talk {
             earlier: None,
             ahead: Ahead::default(),
             shared: None,
+            call: Call::default(),
+            style: None,
         }
     }
 
@@ -125,6 +131,7 @@ impl Talk {
 
     /// Forgets the conversation when nobody went on with it for long. True when there was one.
     pub(crate) fn expire(&mut self) -> bool {
+        self.call.expire();
         let is_over = |last: Duration| (now() - last).as_secs_f64() > self.idle;
         if self.shared.is_some() || self.idle <= 0.0 || !self.last.is_some_and(is_over) {
             return false;
@@ -137,16 +144,31 @@ impl Talk {
     /// Gives the conversation the room that it has beside the rest of a question.
     pub(crate) fn makes_room(&mut self, limits: &Limits) {
         self.conversation.budget = for_memory(limits, self.fixed, self.ratio);
+        self.call.conversation.budget = self.conversation.budget;
+    }
+
+    /// The conversation that a request is given: the user's, or that of a call.
+    pub(crate) fn given(&mut self, is_call: bool) -> &mut Conversation {
+        if is_call {
+            &mut self.call.conversation
+        } else {
+            &mut self.conversation
+        }
     }
 
     /// The groups of tools that a request begins with when it goes on with the conversation.
-    pub(crate) fn goes_on_with(&self, setup: &Setup) -> Vec<String> {
+    pub(crate) fn goes_on_with(&self, setup: &Setup, is_call: bool) -> Vec<String> {
         if !setup.limits.is_routed {
             return Vec::new();
         }
         let groups = groups(&setup.tools);
         let is_there = |name: &&String| groups.iter().any(|group| group.name == **name);
-        self.loaded.iter().filter(is_there).cloned().collect()
+        let loaded = if is_call {
+            &self.call.loaded
+        } else {
+            &self.loaded
+        };
+        loaded.iter().filter(is_there).cloned().collect()
     }
 
     /// What the engine is given of the conversation, of which a request reads what was `seen`.
@@ -184,12 +206,10 @@ impl Talk {
         let is_own = outside.is_empty();
         let name = Exchange::new_name();
         let how = self.shared.as_ref().map_or("", |_| VOICE);
-        let actions = turn.earlier.iter().chain(&turn.actions).cloned();
+        let is_job = turn.request.scheduled && !how.is_empty();
         self.conversation.turns.push(Exchange {
             request,
             reply,
-            actions: actions.collect::<Vec<_>>().join("; "),
-            looked: newest(&turn.looked),
             is_private: turn.request.private && !is_own,
             work: turn.work.clone(),
             thought: if is_own && !turn.is_stopped {
@@ -200,28 +220,13 @@ impl Talk {
             outside,
             when,
             name: name.clone(),
-            said: how.into(),
+            said: if is_job { SCHEDULED } else { how }.into(),
             answered: how.into(),
+            ..Exchange::did(turn)
         });
         self.last = Some(now());
         name
     }
-
-    /// Keeps of a reply that was cut off only what was heard, unless a summary has it already.
-    pub(crate) fn was_heard(&mut self, name: &str, reply: String) {
-        let mut turns = self.conversation.turns.iter_mut();
-        if let Some(turn) = turns.find(|turn| turn.name == name && !name.is_empty()) {
-            turn.reply = reply;
-            turn.work.clear();
-        }
-    }
-}
-
-/// The newest look-ups that fit, each of them whole.
-fn newest(looked: &[String]) -> String {
-    let fits = |from: &usize| looked[*from..].join("; ").chars().count() <= MOST_LOOKED;
-    let from = (0..looked.len()).find(fits).unwrap_or(looked.len());
-    looked[from..].join("; ")
 }
 
 /// Notes in a request what of the conversation before it came from outside.
@@ -237,14 +242,7 @@ pub(crate) fn note(request: &mut Request, conversation: &Conversation) {
     let is_private = conversation.holds_private();
     let private = is_private.then_some("memory-private");
     for origin in mark.into_iter().chain(private) {
-        let heard = Heard {
-            origin: origin.into(),
-            text: String::new(),
-            listing: false,
-            entries: Vec::new(),
-            prose: String::new(),
-        };
-        request.saw(heard, HashSet::new());
+        brought(request, origin, String::new());
     }
     request.private |= is_private;
 }

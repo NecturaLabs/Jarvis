@@ -5,6 +5,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
+from jarvis import contract
 from jarvis.agent.calls import AgentCalls
 from jarvis.agent.claims import call_markup, own_words, partial_reply
 from jarvis.agent.constants import (
@@ -186,10 +187,8 @@ class AgentSteps(AgentCalls):
             turn.cues.settle()
 
     def _audio_note(self, *, delegated: bool) -> str:
-        source = inert(self._pc_audio_source)
-        if delegated:
-            return f"(Heard from {source}, under the owner's authority.)"
-        return f"(Heard from {source}, not from the owner.)"
+        note = contract.TEXTS["pc_audio"]["from_granted" if delegated else "from_others"]
+        return note.format(source=inert(self._pc_audio_source))
 
     def _take_steering(self, turn: TurnState, hooks: Hooks) -> None:
         """Add the words said or typed while the request ran, each as whose they are.

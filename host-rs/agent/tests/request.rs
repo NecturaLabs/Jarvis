@@ -5,6 +5,7 @@ mod script;
 
 use std::{
     fs, io,
+    os::unix::fs::PermissionsExt as _,
     path::Path,
     sync::{
         Arc, Mutex,
@@ -17,13 +18,14 @@ use std::{
 use home::{Home, Nowhere};
 use jarvis_agent::{
     ahead::What,
+    call::Whose,
     groups,
     request::{Jarvis, Mark, Modes, Reply, Wish},
     run::{Hears, Over},
     talk::Talk,
     tool::{Asked, Done, Failed, Group},
 };
-use jarvis_gate::{Args, OwnerOnly};
+use jarvis_gate::{Args, OwnerOnly, Request};
 use jarvis_model::fault::Kind;
 use jarvis_operations::{Front, Voice};
 use jarvis_services::{Mode, Place, mode};
@@ -862,6 +864,178 @@ fn a_later_request_is_held_to_what_an_earlier_one_read() {
             [ran, on_shell]
         );
     }
+}
+
+/// Asks for something, and gives what the model was asked first for it.
+fn says(
+    (jarvis, talk, model): (&Jarvis<'_>, &mut Talk, &Scripted),
+    words: &str,
+    whose: Whose,
+) -> String {
+    let wish = Wish {
+        whose,
+        ..Wish::of(words)
+    };
+    model.asked.lock().unwrap().clear();
+    jarvis
+        .answer(talk, &wish, &Quiet, &Stop::default())
+        .unwrap();
+    model.asked.lock().unwrap()[0]["messages"].to_string()
+}
+
+fn foreign() -> Whose {
+    Whose {
+        is_foreign: true,
+        ..Whose::default()
+    }
+}
+
+#[test]
+fn a_call_and_the_user_have_conversations_of_their_own() {
+    let home = Home::new(&format!("{SETTINGS}[channels]\nshared = true\n"));
+    let answers = ["Amber.", "Beryl.", "Coral.", "Dusk.", "Ebony."].map(replies);
+    let state = Path::new(&home.place.state);
+    voice(&home, tools, answers.into(), |jarvis, talk, model| {
+        let mut ask = |words: &str, whose| says((jarvis, talk, model), words, whose);
+        ask("What is the first?", Whose::default());
+        let file = || fs::read_to_string(state.join("conversation.json")).unwrap();
+        let before = file();
+        assert!(before.contains("Amber."));
+
+        let first = ask("And the second?", foreign());
+        assert!(!first.contains("Amber."), "{first}");
+        assert!(first.contains("not from the owner.) <heard>And the second?</heard>"));
+        let second = ask("And the third?", foreign());
+        assert!(
+            second.contains("Beryl.") && !second.contains("Amber."),
+            "{second}"
+        );
+        assert_eq!(file(), before, "nothing of a call is ever in the file");
+
+        // The user heard the last of it, and may ask about that at once.
+        let next = ask("Say it again.", Whose::default());
+        assert!(
+            next.contains("Amber.") && next.contains("<said>Coral.</said>"),
+            "{next}"
+        );
+        assert!(!next.contains("Beryl."), "{next}");
+        let after = ask("Thanks.", Whose::default());
+        assert!(
+            after.contains("Dusk.") && !after.contains("Coral."),
+            "{after}"
+        );
+        for heard in ["Beryl.", "Coral.", "the second?", "the third?"] {
+            assert!(!file().contains(heard), "{heard}");
+        }
+    });
+    let kept = lines(&state.join("transcripts")).unwrap();
+    let asked = kept.iter().filter(|line| line["type"] == "user");
+    let asked: Vec<_> = asked
+        .map(|line| (line["origin"].as_str().unwrap(), line["words"] == ""))
+        .collect();
+    let (own, heard) = (("owner_speech", false), ("pc_audio", true));
+    assert_eq!(asked, [own, heard, heard, own, own]);
+}
+
+#[test]
+fn a_call_is_forgotten_with_the_conversation_and_in_another_style() {
+    let home = Home::new(SETTINGS);
+    let answers = ["Amber.", "Beryl.", "Coral.", "Dusk."].map(replies);
+    voice(&home, tools, answers.into(), |jarvis, talk, model| {
+        says((jarvis, talk, model), "What is the first?", foreign());
+        jarvis.forget(talk);
+        let asked = says((jarvis, talk, model), "And the second?", foreign());
+        assert!(!asked.contains("Amber."), "{asked}");
+        let state = Path::new(&home.place.state);
+        let file = state.join("persona.json");
+        fs::write(&file, r#"{"style": "a pirate", "version": 1}"#).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let asked = says((jarvis, talk, model), "And the third?", foreign());
+        assert!(!asked.contains("Beryl."), "{asked}");
+        let asked = says((jarvis, talk, model), "And the fourth?", foreign());
+        assert!(asked.contains("Coral."), "{asked}");
+    });
+    let audit = lines(Path::new(&home.place.state)).unwrap();
+    let cleared = audit
+        .iter()
+        .find(|line| line["event"] == "call_memory_cleared");
+    assert_eq!(cleared.unwrap()["reason"], "style");
+}
+
+/// Whose the gate and the tools hold each request for.
+static WHOSE: Mutex<Vec<Request>> = Mutex::new(Vec::new());
+
+/// What the tools hear as the user's own words.
+struct Hearing;
+
+impl Group for Hearing {
+    fn has(&self, tool: &str) -> bool {
+        tool == "time_now"
+    }
+
+    fn heard(&self, words: &str) {
+        assert_eq!(words, "Mine.");
+    }
+
+    fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
+        WHOSE.lock().unwrap().push((*asked.moment.request).clone());
+        Ok(Done::of("Noon."))
+    }
+}
+
+#[test]
+fn only_what_the_user_said_themselves_counts_as_their_words() {
+    fn hearing(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Hearing)]
+    }
+    let home = Home::new(SETTINGS);
+    let job = || Whose {
+        is_scheduled: true,
+        ..Whose::default()
+    };
+    let requests = [
+        ("Mine.", Whose::default()),
+        ("Theirs.", foreign()),
+        ("A job's.", job()),
+        (
+            "A job's of them.",
+            Whose {
+                is_foreign: true,
+                ..job()
+            },
+        ),
+        (
+            "Handed over.",
+            Whose {
+                steered_by: ["shell".into(), "web".into()].into(),
+                ..Whose::default()
+            },
+        ),
+    ];
+    let time = || calls(&[("time_now", json!({}))]);
+    let answers = requests.iter().flat_map(|_| [time(), replies("Noon.")]);
+    voice(&home, hearing, answers.collect(), |jarvis, talk, model| {
+        for (words, whose) in requests {
+            says((jarvis, talk, model), words, whose);
+        }
+    });
+    let seen = std::mem::take(&mut *WHOSE.lock().unwrap());
+    let whose = seen
+        .iter()
+        .map(|it| (&*it.words[0], it.foreign, it.scheduled));
+    assert_eq!(
+        whose.collect::<Vec<_>>(),
+        [
+            ("Mine.", false, false),
+            ("", true, false),
+            ("", false, true),
+            ("", true, true),
+            ("", false, false)
+        ]
+    );
+    let last = seen.last().unwrap();
+    assert!(last.private && last.outside.contains("web"));
+    assert_eq!(last.first_outside.as_deref(), Some("shell"));
 }
 
 /// What the gate is told of outside text at each call of the weather.

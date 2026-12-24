@@ -16,6 +16,7 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 REPLY = "It is noon. The sun is high. Have a good day."
 
 ASKS = {"words": "What time is it?"}
+HEARD = {"words": "And <i>here</i>?", "whose": {"origin": "pc_audio"}}
 # Of this computer, so the tool refuses it before it reaches anyone.
 PAGE: dict[str, object] = {"url": "http://127.0.0.1:9/"}
 SUM = calls(("calculate", {"expression": "12 * 12"}))
@@ -214,6 +215,105 @@ TALKS = {
         [{**ASKS, "over": [{"at": ["until heard?", 1], "text": "And at sea?"}]}, ASKS],
         [said("It is noon."), SUM, said("There too."), said("Noon.")],
         'memory_detail = "condensed"\n',
+    ),
+    "a call beside the owner": Talk(
+        [ASKS, HEARD, HEARD, ASKS, HEARD, ASKS],
+        [said(f"Answer {at}.") for at in range(6)],
+        "[audio]\nlisten_to_pc = true\n",
+    ),
+    "a call that begins": Talk([HEARD, ASKS, ASKS], [said("One."), said("Two."), said("Three.")]),
+    "a call without a grant": Talk(
+        [{**HEARD, "words": "Note that I like tea."}, HEARD, ASKS],
+        [
+            calls(("remember", {"text": "Likes tea"})),
+            calls(("volume", {"level": 5})),
+            calls(("switch_model", {"mode": "coding"})),
+            said("I may not."),
+            said("Noon."),
+            said("One."),
+        ],
+    ),
+    "a call with a grant": Talk(
+        [{**HEARD, "granted": True, "words": "Note that I like tea."}, HEARD, ASKS],
+        [calls(("remember", {"text": "Likes tea"})), said("Noted."), said("Noon."), said("One.")],
+    ),
+    "a call that is spoken over by itself": Talk(
+        [
+            {
+                **HEARD,
+                "over": [
+                    {"at": ["until heard?", 1], "text": "And <b>there</b>?", "origin": "pc_audio"}
+                ],
+            },
+            HEARD,
+            ASKS,
+        ],
+        [said("One."), SUM, said("Two."), said("Three."), said("Four.")],
+    ),
+    "a call that the owner takes over": Talk(
+        [
+            {
+                **HEARD,
+                "words": "Note that I like tea.",
+                "over": [
+                    {
+                        "at": ["until heard?", 1],
+                        "text": "Go ahead.",
+                        "heard": "I",
+                        "pc_overlap": True,
+                    },
+                    {"at": ["until heard?", 2], "text": "And lamps.", "origin": "pc_audio"},
+                ],
+            },
+            HEARD,
+            ASKS,
+        ],
+        [
+            said("I may not."),
+            calls(("remember", {"text": "Likes tea"})),
+            said("One."),
+            said("Two."),
+            said("Three."),
+            said("Four."),
+        ],
+    ),
+    "a call that is stopped": Talk(
+        [{**HEARD, "stops_at": ["until heard?", 1], "heard": "It is"}, HEARD, ASKS],
+        [said("It is noon. It is sunny."), said("Two."), said("Three.")],
+    ),
+    "a call whose model is down": Talk([HEARD, HEARD, ASKS], [b"no", said("Two."), said("Three.")]),
+    "a job": Talk(
+        [ASKS, {**ASKS, "whose": {"scheduled": True}, "words": "Tell the time."}, ASKS],
+        [said("One."), SUM, said("Two."), said("Three.")],
+    ),
+    "a job after what others wrote": Talk(
+        [
+            {
+                **ASKS,
+                "whose": {"scheduled": True, "steered_by": ["web", "file"]},
+                "words": "Note that I like tea.",
+            },
+            ASKS,
+        ],
+        [calls(("remember", {"text": "Likes tea"})), said("One."), said("Two.")],
+    ),
+    "a job of a call": Talk(
+        [
+            {**ASKS, "whose": {"scheduled": True, "origin": "pc_audio"}, "granted": True},
+            HEARD,
+            ASKS,
+        ],
+        [calls(("remember", {"text": "Likes tea"})), said("One."), said("Two."), said("Three.")],
+    ),
+    "a call without transcripts": Talk(
+        [HEARD, ASKS, HEARD],
+        [said("One."), said("Two."), said("Three.")],
+        "[privacy]\ntranscripts = false\n",
+    ),
+    "a call in memory alone": Talk(
+        [ASKS, HEARD, HEARD, ASKS],
+        [said("One."), said("Two."), said("Three."), said("Four.")],
+        "[channels]\nshared = false\n",
     ),
     "in memory alone": Talk(
         [ASKS, {**ASKS, "restarts": True}],

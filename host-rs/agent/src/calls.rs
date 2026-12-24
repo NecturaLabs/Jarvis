@@ -12,12 +12,13 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     audit::Audit,
+    call::brought,
     gate::{Ready, Refused, Rules, logged},
     limits::{Limits, Thinking},
     setup::Setup,
     start::part,
     tool::{Asked, Desk, Done, Failed, Group, How, Moment, Reference, is_trusted, prefix},
-    turn::{PICTURE, Turn, found_above, saw},
+    turn::{PICTURE, Turn, found_above},
 };
 
 pub(crate) const THINKS: &str = "think_harder";
@@ -62,6 +63,11 @@ pub(crate) fn said(name: &str) -> &'static str {
 pub(crate) fn origins(list: &str) -> Vec<&'static str> {
     let list = ORIGINS[list].as_array().into_iter().flatten();
     list.filter_map(Value::as_str).collect()
+}
+
+/// Whether text from there is private to the user.
+pub(crate) fn is_private(origin: &str) -> bool {
+    is_among("private", origin)
 }
 
 fn is_among(list: &str, origin: &str) -> bool {
@@ -571,7 +577,7 @@ impl Calls<'_> {
         if matches!(&*turn.outside, "" | "process") || is_among("on_the_pc", &turn.outside) {
             turn.outside = PICTURE.into();
         }
-        saw(turn.request(), PICTURE);
+        brought(turn.request(), PICTURE, String::new());
         let names: Vec<_> = done.looks.iter().map(|(name, _)| name).collect();
         self.audit
             .record("picture_seen", json!({"pictures": names}));

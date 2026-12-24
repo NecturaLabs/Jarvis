@@ -114,16 +114,32 @@ impl Transcript {
 
     /// Keeps the words of a request with its pictures.
     pub fn request(&self, words: &str, pictures: &[Picture]) -> anyhow::Result<()> {
+        self.request_of(words, words, OWN, false, pictures)
+    }
+
+    /// The same of a request that may be somebody else's: only the `own` of its words are the user's.
+    pub fn request_of(
+        &self,
+        words: &str,
+        own: &str,
+        origin: &str,
+        is_scheduled: bool,
+        pictures: &[Picture],
+    ) -> anyhow::Result<()> {
         let text = json!({"type": "text", "text": cut(words)});
         let pictures = pictures.iter().map(|it| self.picture(it));
         let content: Vec<_> = std::iter::once(text).chain(pictures).collect();
-        self.write(json!({
+        let mut record = json!({
             "type": "user",
-            "origin": OWN,
+            "origin": origin,
             // By these a chat is named in the list of earlier ones.
-            "words": cut(words),
+            "words": cut(own),
             "message": {"role": "user", "content": content},
-        }))
+        });
+        if is_scheduled {
+            record["scheduled"] = true.into();
+        }
+        self.write(record)
     }
 
     /// Notes that the conversation was forgotten. A transcript that is gone stays gone.
@@ -141,11 +157,16 @@ impl Transcript {
         self.write(json!({"type": "system", "subtype": "speech", "kind": kind, "file": file}))
     }
 
-    /// Keeps words that were added while the request ran.
+    /// Keeps words that the user added while the request ran.
     pub fn added(&self, words: &str) -> anyhow::Result<()> {
+        self.added_by(words, OWN)
+    }
+
+    /// The same of words that may be somebody else's.
+    pub fn added_by(&self, words: &str, origin: &str) -> anyhow::Result<()> {
         self.write(json!({
             "type": "user",
-            "origin": OWN,
+            "origin": origin,
             "words": "",
             "message": {"role": "user", "content": [{"type": "text", "text": cut(words)}]},
             "steering": true,

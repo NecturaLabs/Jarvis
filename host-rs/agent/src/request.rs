@@ -13,7 +13,7 @@ use jarvis_operations::{Front, Voice};
 use jarvis_program::{log, words::fill};
 use jarvis_records::{
     bytes, new_session,
-    transcript::{OWN, Shown, Transcript},
+    transcript::{Shown, Transcript},
 };
 use jarvis_services::{Mode, Place, mode};
 use jarvis_system::scope::Stop;
@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     audit::{Audit, rules},
+    call::{self, Whose, brought},
     calls::Calls,
     conversation::{self, Conversation},
     endings,
@@ -41,7 +42,7 @@ use crate::{
     start::Asked,
     talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
     tool::{Desk, GATE, Group, Nobody, audited},
-    turn::{Turn, saw},
+    turn::Turn,
 };
 
 const SEARCHES_MEMORY: &str = "memory_search";
@@ -96,6 +97,7 @@ pub struct Jarvis<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Wish {
     pub words: String,
+    pub whose: Whose,
     /// What the logs call the request. Empty for a new name.
     pub name: String,
     /// The recording of a microphone, by its name, and what a check of its echo found.
@@ -126,7 +128,14 @@ impl Wish {
 
     /// The line of the audit log that begins the request.
     fn told(&self) -> Value {
-        let mut line = json!({"text": self.words, "origin": OWN});
+        let whose = &self.whose;
+        let mut line = json!({"text": self.words, "origin": whose.origin()});
+        if whose.is_delegated {
+            line["delegated"] = true.into();
+        }
+        if !whose.steered_by.is_empty() {
+            line["steered_by"] = json!(whose.steered_by);
+        }
         if !self.recording.is_empty() {
             line["input_recording"] = (*self.recording).into();
         }
@@ -150,6 +159,7 @@ pub struct Reply {
 
 /// Keeps the messages of a request in its session.
 struct Session {
+    name: String,
     transcript: Option<Transcript>,
     mode: Mutex<Mode>,
 }
@@ -195,8 +205,8 @@ impl Keeps for Session {
         self.keep(|it| it.result(call, &shown));
     }
 
-    fn added(&self, words: &str) {
-        self.keep(|it| it.added(words));
+    fn added(&self, words: &str, origin: &str) {
+        self.keep(|it| it.added_by(words, origin));
     }
 }
 
@@ -275,6 +285,7 @@ impl Jarvis<'_> {
             keeps.keep(Transcript::cleared);
         }
         talk.conversation.clear();
+        talk.call.conversation.clear();
         self.reset(talk);
         audit.record("memory_cleared", json!({}));
         if let Some(shared) = &mut talk.shared {
@@ -364,6 +375,11 @@ impl Jarvis<'_> {
         let is_kept = self.keeps_transcripts() && !session.is_empty();
         let state = Path::new(&self.place.state);
         Session {
+            name: if is_kept {
+                session.into()
+            } else {
+                String::new()
+            },
             transcript: is_kept
                 .then(|| Transcript::on_pc(state, session, self.front.name()).ok())
                 .flatten(),
@@ -389,8 +405,10 @@ impl Jarvis<'_> {
         }
     }
 
-    fn log(&self, request: &str, session: &str) -> Option<log::Place> {
+    fn log(&self, request: &str, session: &str, whose: &Whose) -> Option<log::Place> {
         let source = match self.front {
+            _ if whose.is_scheduled => "job",
+            _ if whose.is_foreign => "pc",
             Front::Voice => "mic",
             _ => "typed",
         };
@@ -413,7 +431,6 @@ impl Jarvis<'_> {
         hears: &dyn Hears,
         stop: &Stop,
     ) -> Result<Reply, String> {
-        let words = &*wish.words;
         let recorded = |event: &Value| hears.recorded(event);
         let name = if wish.name.is_empty() {
             random::<4>()
@@ -421,7 +438,7 @@ impl Jarvis<'_> {
             wish.name.clone()
         };
         let audit = self.audit(name, hears.records().then_some(&recorded));
-        log::write_to(self.log(&audit.request, ""));
+        log::write_to(self.log(&audit.request, "", &wish.whose));
         let mark = Mark {
             place: self.place,
             stop,
@@ -434,20 +451,18 @@ impl Jarvis<'_> {
         let mut before: Option<(Turn, Session)> = None;
         loop {
             let setup = self.follow(talk)?;
+            talk.follow_style(&setup, Path::new(&self.place.state), &audit);
             audit.record("request", wish.told());
             let (before_it, keeps) = match before.take() {
                 Some((turn, keeps)) => (Some(turn), keeps),
-                None => (None, self.opened(talk, words, &audit, &setup)),
+                None => (None, self.opened(talk, wish, &audit, &setup)),
             };
             keeps.is_in(setup.mode);
-            log::write_to(self.log(&audit.request, &talk.conversation.session));
-            hears.session(if self.keeps_transcripts() {
-                &talk.conversation.session
-            } else {
-                ""
-            });
+            log::write_to(self.log(&audit.request, &keeps.name, &wish.whose));
+            hears.session(&keeps.name);
             let asked = Words {
-                words,
+                words: &wish.words,
+                whose: &wish.whose,
                 when,
                 overlap: wish.beside.is_some_and(|it| it.overlap),
                 commands: wish.commands,
@@ -480,11 +495,16 @@ impl Jarvis<'_> {
 
     /// Brings a conversation up to date: with its file, and with what is forgotten by now.
     pub(crate) fn fresh(&self, talk: &mut Talk, needs_session: bool, audit: &Audit<'_>) {
+        self.expires(talk, audit);
+        self.reads(talk, needs_session, audit);
+    }
+
+    /// Forgets what nobody went on with for long, with what the tools kept of it.
+    fn expires(&self, talk: &mut Talk, audit: &Audit<'_>) {
         if talk.expire() {
             self.reset(talk);
             audit.record("memory_expired", json!({}));
         }
-        self.reads(talk, needs_session, audit);
     }
 
     /// Reads the file of a conversation again, if somebody else changed it.
@@ -517,16 +537,24 @@ impl Jarvis<'_> {
         }
     }
 
-    /// Brings a conversation up to date for a request, and keeps the request in its session.
-    fn opened(&self, talk: &mut Talk, words: &str, audit: &Audit<'_>, setup: &Setup) -> Session {
-        self.fresh(talk, self.keeps_transcripts(), audit);
-        let session = &mut talk.conversation.session;
+    /// Brings a conversation up to date for a request, and keeps the request in its session. One that was
+    /// heard in PC audio reads nothing of the user's: it is kept in their session, but never gives them one.
+    fn opened(&self, talk: &mut Talk, wish: &Wish, audit: &Audit<'_>, setup: &Setup) -> Session {
+        let (words, whose) = (&*wish.words, &wish.whose);
+        if whose.is_foreign {
+            self.expires(talk, audit);
+        } else {
+            self.fresh(talk, self.keeps_transcripts(), audit);
+        }
+        let is_the_calls = whose.is_foreign && talk.conversation.session.is_empty();
+        let session = &mut talk.given(is_the_calls).session;
         if self.keeps_transcripts() && session.is_empty() {
             *session = new_session().unwrap_or_default();
         }
+        let keeps = self.session(session);
         self.lists_earlier(talk, setup);
-        let keeps = self.session(&talk.conversation.session);
-        keeps.keep(|it| it.request(words, &[]));
+        let own = whose.own(words);
+        keeps.keep(|it| it.request_of(words, own, whose.origin(), whose.is_scheduled, &[]));
         keeps
     }
 
@@ -543,17 +571,22 @@ impl Jarvis<'_> {
         }
     }
 
-    /// The prompt with all that follows it.
+    /// The prompt with all that follows it, as the user's own request begins.
     pub(crate) fn instructions(&self, talk: &Talk, setup: &Setup) -> String {
         let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
-        let today = jiff::ZonedDateTime::now().date();
-        setup.instructions(self.place, today) + earlier
+        self.instructions_of_any(setup) + earlier
+    }
+
+    /// The same without the list of earlier sessions, which is for nobody else.
+    fn instructions_of_any(&self, setup: &Setup) -> String {
+        setup.instructions(self.place, jiff::ZonedDateTime::now().date())
     }
 }
 
-/// What the user asks, and when they did.
+/// What is asked, by whom and when.
 struct Words<'a> {
     words: &'a str,
+    whose: &'a Whose,
     when: f64,
     overlap: bool,
     commands: Reach,
@@ -602,6 +635,8 @@ enum Came {
 struct Begins {
     instructions: String,
     language: String,
+    /// What somebody else was just answered.
+    just_before: String,
     /// What long-term memory holds on the request, once it was asked.
     beside: Option<String>,
 }
@@ -627,17 +662,24 @@ impl Round<'_> {
     ) -> Result<Came, String> {
         let (jarvis, setup) = (self.jarvis, self.setup);
         let desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
-        self.tools.iter().for_each(|group| group.heard(asked.words));
+        let own = asked.whose.own(asked.words);
+        if !own.is_empty() {
+            self.tools.iter().for_each(|group| group.heard(own));
+        }
         let rules = Rules::of(&Value::Object(setup.values.clone()), jarvis.place)
             .map_err(|error| error.to_string())?;
         let model = (jarvis.models)(setup, &self.audit.request)?;
-        let instructions = jarvis.instructions(talk, setup);
+        let mut instructions = jarvis.instructions(talk, setup);
         talk.ahead.known = Some((instructions.clone(), setup.mode));
         talk.fixed = fixed(&instructions, &setup.tools);
         talk.makes_room(&setup.limits);
-        let seen = talk.conversation.fitted();
+        let is_call = asked.whose.is_foreign;
+        let seen = talk.given(is_call).fitted();
         let has_switched = before.is_some();
-        let mut turn = self.begun(talk, asked, before, &seen, &rules);
+        let (mut turn, just_before) = self.begun(talk, asked, before, &seen, &rules);
+        if turn.request.foreign || turn.request.scheduled {
+            instructions = jarvis.instructions_of_any(setup);
+        }
         let switch = |to: &str| {
             let to = if to == "coding" {
                 Mode::Coding
@@ -669,6 +711,7 @@ impl Round<'_> {
         let mut begins = Begins {
             instructions,
             language: notes::language(&persona),
+            just_before,
             beside: None,
         };
         let (mut done, ran) = self.plain(&works, &mut turn, asked).unzip();
@@ -679,7 +722,7 @@ impl Round<'_> {
                 if begins.beside.is_none() {
                     let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
                     talk.ahead.is_over(self.stop, left);
-                    let beside = recalled(&works, &mut turn, asked.words, &begins.language);
+                    let beside = recalled(&works, &mut turn, own, &begins.language);
                     begins.beside = Some(beside.trim_matches('\n').into());
                 }
                 let mut start = self.start(&turn, &seen, talk, asked, &begins);
@@ -705,10 +748,13 @@ impl Round<'_> {
                     let loaded = loaded.filter_map(Value::as_str).map(str::to_owned);
                     turn.loaded = loaded.collect();
                 }
-                talk.folded(chat, &seen);
+                if !is_call {
+                    talk.folded(chat, &seen);
+                }
             }
             let is_lost = ended.as_ref().is_some_and(|it| it.finish.is_none());
-            let text = done.unwrap_or_else(|| self.ending(ended, &mut turn, talk, &seen));
+            let text =
+                done.unwrap_or_else(|| self.ending(ended, &mut turn, talk, (&seen, is_call)));
             if turn.is_said || self.stop.is_set() {
                 break text;
             }
@@ -726,7 +772,8 @@ impl Round<'_> {
             turn.goes_on(began.elapsed(), &setup.limits);
         };
         let name = self.close(talk, asked, &text, &mut turn);
-        if turn.has_answered {
+        let is_foreign = turn.request.foreign;
+        if turn.has_answered && !is_foreign {
             let fits = Fits {
                 model: &*model,
                 limits: &setup.limits,
@@ -743,10 +790,11 @@ impl Round<'_> {
             self.audit
                 .record("reply_cut", json!({"heard": audited(&heard)}));
             self.keeps.keep(|it| it.heard(&heard));
-            talk.was_heard(&name, as_said(&heard, true));
+            talk.given(is_foreign)
+                .was_heard(&name, as_said(&heard, true));
             text = heard;
         }
-        if !turn.forgets {
+        if !turn.forgets && !is_foreign {
             jarvis.keeps(talk, self.audit);
         }
         let outcome = endings::outcome(&turn);
@@ -767,7 +815,8 @@ impl Round<'_> {
         Some(works.plain(turn, meant))
     }
 
-    /// The request as it begins, with what the conversation before it brings into it.
+    /// The request as it begins, with what the conversation before it brings into it, and what somebody else
+    /// was answered just before it.
     fn begun(
         &self,
         talk: &mut Talk,
@@ -775,30 +824,52 @@ impl Round<'_> {
         before: Option<Turn>,
         seen: &Conversation,
         rules: &Rules,
-    ) -> Turn {
+    ) -> (Turn, String) {
         let limits = &self.setup.limits;
-        let messages = seen.messages();
-        let request = Request {
-            words: vec![asked.words.into()],
+        let whose = asked.whose;
+        let is_call = whose.is_foreign;
+        let mut messages = seen.messages();
+        let mut request = Request {
+            foreign: is_call,
+            delegated: whose.is_delegated,
+            scheduled: whose.is_scheduled,
+            // Nobody else's words are ever among them. The first are what the request began with.
+            words: vec![whose.own(asked.words).into()],
             keeps: kept_of_outside(),
-            overlap: asked.overlap,
+            overlap: asked.overlap && !is_call,
             ..Request::default()
         };
+        whose.note(&mut request);
+        let just_before = if is_call || whose.is_scheduled {
+            String::new()
+        } else {
+            talk.just_before(&mut request)
+        };
+        if !just_before.is_empty() {
+            messages.push(json!({"role": "user", "content": just_before}));
+        }
         let mut turn = Turn::new(request, limits, remembered(&messages, rules));
+        if is_call {
+            turn.overheard = vec![asked.words.into()];
+            if !whose.is_scheduled {
+                turn.heard = asked.words.into();
+            }
+        }
+        turn.outside = whose.steered_by.first().cloned().unwrap_or_default();
         turn.introduced = std::mem::take(&mut talk.introduced);
         Arc::make_mut(&mut turn.given).remembered = given(&messages, self.tools);
         if let Some(before) = before {
             turn.go_on_from(before);
         }
         if !messages.is_empty() {
-            note(turn.request(), &talk.conversation);
-            turn.loaded = talk.goes_on_with(self.setup);
+            note(turn.request(), talk.given(is_call));
+            turn.loaded = talk.goes_on_with(self.setup, is_call);
             if !turn.loaded.is_empty() {
                 self.audit
                     .record("tools_kept", json!({"groups": turn.loaded}));
             }
         }
-        turn
+        (turn, just_before)
     }
 
     /// What the engine is given of it.
@@ -811,20 +882,26 @@ impl Round<'_> {
         begins: &Begins,
     ) -> Value {
         // With words that joined it before it went on in this mode.
-        let words = std::iter::once(asked.words).chain(turn.added.iter().map(String::as_str));
-        let mut parts: Vec<_> = words
-            .map(|words| json!({"text": words, "origin": "user"}))
-            .collect();
-        let beside = begins.beside.as_deref().unwrap_or_default();
-        if !beside.trim().is_empty() {
-            parts.push(json!({"text": beside, "origin": "own"}));
-        }
+        let is_granted = turn.request.delegated;
+        let heard = turn.overheard.iter();
+        let heard = heard.map(|words| call::part(self.setup, is_granted, words));
+        let first = (!asked.whose.is_foreign).then_some(asked.words);
+        let words = first
+            .into_iter()
+            .chain(turn.added.iter().map(String::as_str));
+        let words = words.map(|words| json!({"text": words, "origin": "user"}));
+        let beside = [Some(&begins.just_before), begins.beside.as_ref()];
+        let beside = beside
+            .into_iter()
+            .flatten()
+            .filter(|it| !it.trim().is_empty());
+        let beside = beside.map(|words| json!({"text": words, "origin": "own"}));
+        let parts = heard.chain(words).chain(beside).collect();
         let before = talk.before(seen, turn.loaded.clone());
-        let session = &talk.conversation.session;
-        let is_kept = self.jarvis.keeps_transcripts() && !session.is_empty();
+        let session = &*self.keeps.name;
         let asked = Asked {
             request: &self.audit.request,
-            session: is_kept.then_some(session),
+            session: (!session.is_empty()).then_some(session),
             parts,
             pictures: Vec::new(),
             instructions: begins.instructions.clone(),
@@ -841,19 +918,27 @@ impl Round<'_> {
     fn close(&self, talk: &mut Talk, asked: &Words<'_>, text: &str, turn: &mut Turn) -> String {
         let took = turn.started.elapsed();
         talk.introduced = std::mem::take(&mut turn.introduced);
-        turn.work = if self.setup.limits.keeps_work {
+        let is_foreign = turn.request.foreign;
+        turn.work = if self.setup.limits.keeps_work && !is_foreign {
             kept(std::mem::take(&mut turn.work))
         } else {
             Vec::new()
         };
         let mut name = String::new();
-        if turn.has_answered || !turn.has_failed {
-            name = talk.remember(
-                with_added(asked.words, turn),
-                as_said(text, turn.is_stopped),
-                turn,
-                asked.when,
-            );
+        let request = if asked.whose.is_foreign {
+            let note = call::note(self.setup, asked.whose.is_delegated);
+            with_added(&call::heard(&note, asked.words), turn)
+        } else {
+            with_added(asked.words, turn)
+        };
+        let reply = as_said(text, turn.is_stopped);
+        if is_foreign {
+            if turn.has_answered {
+                name = talk.call.remember(request, reply, turn);
+                talk.call.loaded.clone_from(&turn.loaded);
+            }
+        } else if turn.has_answered || !turn.has_failed {
+            name = talk.remember(request, reply, turn, asked.when);
             talk.loaded.clone_from(&turn.loaded);
         }
         let digits = |value: f64, places: usize| -> Value {
@@ -879,7 +964,7 @@ impl Round<'_> {
         ended: Option<Ended>,
         turn: &mut Turn,
         talk: &mut Talk,
-        seen: &Conversation,
+        (seen, is_call): (&Conversation, bool),
     ) -> String {
         let stopped = |turn: &mut Turn| {
             turn.is_stopped = true;
@@ -947,7 +1032,7 @@ impl Round<'_> {
         let with = (&self.setup.limits, self.audit);
         match &ended.failure {
             Some(why) => endings::failed(turn, why, self.audit, |turn, counted| {
-                talk.overflowed(turn, counted, seen, with)
+                talk.overflowed(turn, counted, seen, is_call, with)
             }),
             None => endings::without_answer(turn, text("code"), self.audit),
         }
@@ -956,26 +1041,27 @@ impl Round<'_> {
 
 /// The words of a request, with those that joined it and that its work does not have.
 fn with_added(words: &str, turn: &Turn) -> String {
-    let mut all = words.to_owned();
-    for added in &turn.added {
-        let line = format!("{} {added}", conversation::added());
-        let is_there = |message: &Value| {
+    let is_there = |added: &str| {
+        turn.work.iter().any(|message| {
             let words = message["content"].as_str().unwrap_or_default();
-            message["role"] == "user" && words.contains(&**added)
-        };
-        if !turn.work.iter().any(is_there) {
-            all += "\n";
-            all += &line;
-        }
-    }
-    all
+            message["role"] == "user" && words.contains(added)
+        })
+    };
+    let label = conversation::added();
+    let own = turn.added.iter().filter(|added| !is_there(added));
+    let own = own.map(|added| format!("{label} {added}"));
+    let heard = turn.joined.iter().filter(|line| !is_there(line)).cloned();
+    let lines = std::iter::once(words.to_owned()).chain(own).chain(heard);
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// What long-term memory holds on the user's words, for this request alone. Nothing when that takes long,
 /// or when its tool is switched off.
 fn recalled(works: &Works<'_>, turn: &mut Turn, words: &str, language: &str) -> String {
     let Calls { desk, audit, .. } = works.calls;
-    if works.calls.tool(SEARCHES_MEMORY).is_none() || words.trim().is_empty() {
+    let is_the_users = !turn.request.foreign && !turn.request.scheduled;
+    let has_tool = works.calls.tool(SEARCHES_MEMORY).is_some();
+    if !is_the_users || !has_tool || words.trim().is_empty() {
         return String::new();
     }
     let within = recall_limit();
@@ -1007,7 +1093,7 @@ fn recalled(works: &Works<'_>, turn: &mut Turn, words: &str, language: &str) -> 
         }
         let request = turn.request();
         request.private = true;
-        saw(request, FROM_BEFORE);
+        brought(request, FROM_BEFORE, String::new());
     }
     audit.record("memory_recall", line);
     text

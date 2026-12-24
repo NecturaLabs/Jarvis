@@ -36,7 +36,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
+    call::{self, PC_AUDIO},
     calls::{Admitted, Calls, Told, Wanted, unknown},
+    conversation,
     gate::Ready,
     model::{Model, Patience, Piece},
     room::{cost, tokens},
@@ -61,7 +63,7 @@ const PACE: Duration = Duration::from_millis(500);
 const MOST_THOUGHT: usize = 1500;
 const REPLIES: &str = "no_action";
 /// The origin of the user's own words.
-const OWNER: &str = "owner_speech";
+pub(crate) const OWNER: &str = "owner_speech";
 /// How often the front hears of a tool that a request which is over still waits for.
 const STILL_ENDS: Duration = Duration::from_secs(5);
 /// Calls that are ways to go on, and no actions.
@@ -94,7 +96,7 @@ pub struct Progress {
 #[serde(deny_unknown_fields)]
 pub struct Over {
     pub text: String,
-    /// Whose they are, by how they were heard: `owner_speech`, or else nobody's who may ask for anything.
+    /// Whose they are, by how they were heard: `owner_speech`, or `pc_audio`.
     pub origin: String,
     /// What was heard of the answer before them.
     pub heard: String,
@@ -170,7 +172,7 @@ pub trait Keeps: Sync {
     fn answer(&self, message: &Value, step: u64, seconds: f64, is_overheard: bool);
     fn result(&self, call: &str, tool: &str, text: &str, is_ok: bool, origin: &str);
     /// Words that joined the request.
-    fn added(&self, words: &str);
+    fn added(&self, words: &str, origin: &str);
 }
 
 /// What a request is worked out with.
@@ -707,18 +709,35 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             if words.is_empty() {
                 continue;
             }
+            let is_own = over.origin == OWNER;
+            let request = &self.turn.request;
+            let (is_foreign, is_granted) = (request.foreign, request.delegated);
             let about = json!({"text": crate::tool::audited(words), "origin": over.origin});
-            if over.origin != OWNER {
+            // Nobody else has a say in a request of the user's, or in one that they took over.
+            if !is_own && !(over.origin == PC_AUDIO && is_foreign) {
                 self.record("steer_refused", about);
                 continue;
             }
             self.record("steered", about);
             if let Some(keeps) = self.works.keeps {
-                keeps.added(words);
+                keeps.added(words, &over.origin);
             }
-            self.turn.adds(words);
-            for group in self.works.calls.groups {
-                group.heard(words);
+            let mut note = String::new();
+            if is_own {
+                if is_foreign {
+                    self.turn.is_taken_over(over.overlap);
+                    let mark = json!({"pc_overlap": true});
+                    self.record("taken_over", if over.overlap { mark } else { json!({}) });
+                }
+                self.turn.adds(words);
+                for group in self.works.calls.groups {
+                    group.heard(words);
+                }
+            } else {
+                note = call::note(self.works.calls.setup, is_granted);
+                let heard = call::heard(&note, words);
+                let line = format!("{} {heard}", conversation::heard_more());
+                self.turn.overhears(words, line);
             }
             let id = random();
             self.unread.insert(id.clone());
@@ -727,9 +746,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 id,
                 text: words.into(),
                 heard: over.heard.trim().into(),
-                origin: Origin::User,
-                note: String::new(),
-                granted: false,
+                origin: if is_own {
+                    Origin::User
+                } else {
+                    Origin::PcAudio
+                },
+                note,
+                granted: !is_own && is_granted,
                 typed: String::new(),
                 outside: false,
             });

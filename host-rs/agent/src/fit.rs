@@ -82,13 +82,14 @@ impl Talk {
         self.conversation.fold(count, summary);
     }
 
-    /// Makes room after the server found a request too long. The oldest of the conversation goes until it
-    /// fits. False when it would not fit without any conversation, and then nothing goes.
+    /// Makes room after the server found a request too long. The oldest of the conversation that it was
+    /// given goes until it fits. False when it would not fit without any conversation, and then nothing goes.
     pub(crate) fn overflowed(
         &mut self,
         turn: &Turn,
         counted: Option<u64>,
         seen: &Conversation,
+        is_call: bool,
         (limits, audit): (&Limits, &Audit<'_>),
     ) -> bool {
         if let Some(counted) = counted {
@@ -105,10 +106,10 @@ impl Talk {
                 return false;
             }
             let over = ((counted as f64 - room as f64) / self.ratio).max(0.0) as u64;
-            let least = self.conversation.cost().saturating_sub(over);
-            self.conversation.budget = self.conversation.budget.min(least);
+            let given = self.given(is_call);
+            given.budget = given.budget.min(given.cost().saturating_sub(over));
         }
-        let dropped = self.conversation.drop_to_fit(false);
+        let dropped = self.given(is_call).drop_to_fit(false);
         self.makes_room(limits);
         audit.record("memory_trimmed", json!({"turns": dropped}));
         true

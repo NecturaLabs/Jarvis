@@ -17,7 +17,7 @@ use jarvis_system::state::{State, Unread};
 use regex::{Captures, Regex};
 use serde_json::{Map, Value, json};
 
-use crate::room::cost;
+use crate::{room::cost, turn::Turn};
 
 /// The latest turns, which no summary takes in.
 const RECENT: usize = 2;
@@ -26,6 +26,8 @@ const SHED_TO: f64 = 0.75;
 const VERSION: u64 = 1;
 /// Of the thinking behind a reply, what a later request reads.
 pub const LONGEST_THOUGHT: usize = 1500;
+/// Characters of what the look-ups of a request asked for.
+const MOST_LOOKED: usize = 900;
 /// Seconds since 1970 after any real time.
 const LATEST: f64 = 1e11;
 const ROLES: [&str; 3] = ["assistant", "tool", "user"];
@@ -71,6 +73,11 @@ pub(crate) fn added() -> &'static str {
     &ADDED[0]
 }
 
+/// What begins words that were heard in PC audio while it ran.
+pub(crate) fn heard_more() -> &'static str {
+    &ADDED[3]
+}
+
 /// What the conversation of the voice and the chat says of how a turn was asked and answered.
 pub(crate) fn marks() -> impl Iterator<Item = &'static str> {
     let marks = ["answered", "asked"].map(|marks| SAID[marks].as_object());
@@ -78,7 +85,7 @@ pub(crate) fn marks() -> impl Iterator<Item = &'static str> {
     marks.filter_map(Value::as_str)
 }
 
-fn inert(text: &str) -> String {
+pub(crate) fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")
 }
 
@@ -116,6 +123,16 @@ impl Exchange {
         bytes::random::<8>()
             .map(|random| bytes::hex(&random))
             .unwrap_or_default()
+    }
+
+    /// What a request did, with nothing else of it.
+    pub(crate) fn did(turn: &Turn) -> Self {
+        let actions: Vec<_> = turn.earlier.iter().chain(&turn.actions).cloned().collect();
+        Self {
+            actions: actions.join("; "),
+            looked: newest(&turn.looked),
+            ..Self::default()
+        }
     }
 
     /// The messages the model reads of it.
@@ -234,6 +251,13 @@ impl Exchange {
         turn.is_private |= origins.iter().any(|origin| PRIVATE.contains(origin));
         turn
     }
+}
+
+/// The newest look-ups that fit, each of them whole.
+fn newest(looked: &[String]) -> String {
+    let fits = |from: &usize| looked[*from..].join("; ").chars().count() <= MOST_LOOKED;
+    let from = (0..looked.len()).find(fits).unwrap_or(looked.len());
+    looked[from..].join("; ")
 }
 
 /// How a turn was asked or answered, as the model reads it. Nothing where that is not known.
@@ -435,6 +459,15 @@ impl Conversation {
 
     pub fn holds_private(&self) -> bool {
         self.is_summary_private || self.turns.iter().any(|turn| turn.is_private)
+    }
+
+    /// Keeps of the reply to a request only what was heard of it, unless a summary has it already.
+    pub(crate) fn was_heard(&mut self, name: &str, reply: String) {
+        let mut turns = self.turns.iter_mut();
+        if let Some(turn) = turns.find(|turn| turn.name == name && !name.is_empty()) {
+            turn.reply = reply;
+            turn.work.clear();
+        }
     }
 
     /// The summary as the model reads it, or nothing without one.

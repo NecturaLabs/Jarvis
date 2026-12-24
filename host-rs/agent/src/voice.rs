@@ -8,7 +8,7 @@
 //! the service then says that the request got lost and starts another program for the next one.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     io::{self, BufRead as _, BufReader, Read as _, Write as _},
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::PathBuf,
@@ -32,11 +32,12 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     ahead::What,
+    call::{PC_AUDIO, Whose},
     endings,
     groups::{self, service},
     modes::Shared,
     request::{Beside, Jarvis, Reply, Wish},
-    run::{Hears, Over},
+    run::{Hears, OWNER, Over},
     server::Servers,
     shortcuts::Reach,
     tool::Group,
@@ -64,6 +65,15 @@ enum Said {
         words: String,
         /// Whose words they are.
         origin: String,
+        /// The user let those they hear act for them when the words were said.
+        #[serde(default)]
+        delegated: bool,
+        /// A job fell due.
+        #[serde(default)]
+        scheduled: bool,
+        /// Where text from outside came from that may have steered the request.
+        #[serde(default)]
+        steered_by: BTreeSet<String>,
         #[serde(default)]
         recording: String,
         #[serde(default)]
@@ -344,18 +354,30 @@ fn listen(
                 request,
                 words,
                 origin,
+                delegated,
+                scheduled,
+                steered_by,
                 recording,
                 echo,
                 overlap,
                 wake_gap_s,
                 commands,
             } => {
-                ensure!(origin == "owner_speech", "nobody else may ask yet");
+                let is_foreign = origin == PC_AUDIO;
+                ensure!(is_foreign || origin == OWNER, "nobody else may ask");
+                let may_be = is_foreign && !scheduled;
+                ensure!(may_be || !delegated, "a grant for nobody");
                 let now = Now::of(service);
                 let before = lock(&link.running).replace((request.clone(), now.clone()));
                 ensure!(before.is_none(), "a second request came during one");
                 let wish = Wish {
                     words,
+                    whose: Whose {
+                        is_foreign,
+                        is_delegated: delegated,
+                        is_scheduled: scheduled,
+                        steered_by,
+                    },
                     name: request,
                     recording,
                     echo,
@@ -760,10 +782,16 @@ mod tests {
         let beside = wish(&jobs).beside.unwrap();
         assert!(beside.overlap && beside.wake_gap_s == Some(2.5));
         assert_eq!(wish(&jobs).commands, Reach::Any);
-        let other = ASK.replace("owner_speech", "pc_audio");
+        let other = ASK.replace("owner_speech", "web");
+        // Nobody can let the user act for the user, or a job for somebody it was heard from.
+        let granted = ASK.replace("}", r#", "delegated": true}"#);
+        let job = granted.replace("owner_speech", "pc_audio");
+        let job = job.replace("}", r#", "scheduled": true}"#);
         for (lines, gave) in [
             (&[ASK, ASK] as &[&str], 1),
             (&[&other], 0),
+            (&[&granted], 0),
+            (&[&job], 0),
             (&["{}"], 0),
             (&["not JSON"], 0),
             (&[r#"{"type": "ask", "request": "r", "words": "Hi"}"#], 0),
@@ -772,6 +800,34 @@ mod tests {
             let (read, jobs) = Ends::new().hears(lines);
             assert!(read.is_err(), "{lines:?}");
             assert_eq!(jobs.len(), gave, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn whose_a_request_is_comes_beside_its_words() {
+        let ask =
+            r#"{"type": "ask", "request": "r", "words": "owner_speech", "origin": "pc_audio""#;
+        for (more, is_delegated, is_scheduled) in [
+            ("}", false, false),
+            (r#", "delegated": true}"#, true, false),
+            (
+                r#", "scheduled": true, "steered_by": ["web"]}"#,
+                false,
+                true,
+            ),
+        ] {
+            let (read, jobs) = Ends::new().hears(&[&format!("{ask}{more}")]);
+            read.unwrap();
+            let Asks::Answer(wish) = &jobs[0].asks else {
+                panic!("nobody asked for that")
+            };
+            let whose = &wish.whose;
+            assert!(whose.is_foreign);
+            assert_eq!(
+                (whose.is_delegated, whose.is_scheduled),
+                (is_delegated, is_scheduled)
+            );
+            assert_eq!(whose.steered_by.len(), usize::from(is_scheduled));
         }
     }
 
