@@ -30,7 +30,7 @@ use jarvis_agent::{
     limits::{Limits, Thinking},
     model::{Model, Patience, Piece},
     request::{Beside, Jarvis, Mark, Modes, Wish},
-    run::{Hears, Progress},
+    run::{Hears, Over, Progress},
     setup::Setup,
     talk::Talk,
     tool::{Asked, Desk, Done, Facts, Failed, Group, How},
@@ -382,6 +382,19 @@ impl Hears for Told<'_> {
 
     fn heard(&self) -> Option<String> {
         self.tell("heard_reply", json!([])).as_str().map(Into::into)
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.has["steers"] == true && self.tell("steering", json!([])) == true
+    }
+
+    fn words(&self) -> Vec<Over> {
+        let said = self.tell("steer", json!([]));
+        serde_json::from_value(said).unwrap_or_default()
+    }
+
+    fn until_heard(&self) -> bool {
+        self.tell("until_heard", json!([])) == true
     }
 
     fn condensed(&self, line: &str) {

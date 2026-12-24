@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
+from engine_messages import apart
 from webchat_engine import PROGRAM
 
 import jarvis.agent
@@ -52,8 +53,6 @@ READS = frozenset(
     {"0", "45", "47"}
 )  # the system calls that wait for input: read, recvfrom, recvmsg
 GAVE_UP: list[str] = []  # each costs `GIVE_UP_S`, so the end of a run names them
-# The engine puts messages of the user that follow each other into one; the tests look at each.
-APART = re.compile(r"\n+(?=\((?:The owner adds|Jarvis's note)|System check:)")
 
 
 def _pending(line: Line, which: int) -> int:
@@ -205,18 +204,11 @@ class _Paced:
         if "cancelled" in getattr(getattr(chat, "__code__", None), "co_varnames", ()):
             more["cancelled"] = cancelled
         return model.chat(
-            [part for message in messages for part in _apart(message)],
+            [part for message in messages for part in apart(message)],
             tools,
             on_delta=None if on_delta is None else partial(tell, on_delta=on_delta),
             **more,
         )
-
-
-def _apart(message: dict[str, Any]) -> list[dict[str, Any]]:
-    content = message["content"] if message["role"] == "user" else None
-    if not isinstance(content, str):
-        return [message]
-    return [{**message, "content": part} for part in APART.split(content)]
 
 
 class OnEngine(EngineAgent):

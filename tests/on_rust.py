@@ -29,12 +29,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
+from engine_messages import apart
 
 import jarvis.agent
 from jarvis import model as models
 from jarvis import operations
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
+from jarvis.agent.hooks import Steer
 from jarvis.memory import Conversation
 from jarvis.operations import (
     OperationError,
@@ -323,7 +325,10 @@ class OnRust(Agent):
         persona.parent.mkdir(parents=True, exist_ok=True)
         persona.touch(0o600)  # one that others may read is not taken
         persona.write_text(json.dumps({"version": 1, "language": self._language()}))
+        self._counts_actions(program, before=True)
         self.now, self.context = hooks, copy_context()
+        if hooks.steering is not Hooks.steering and not hooks.steer_cuts_answer:
+            pytest.fail("on_rust: words that a window's user typed meanwhile")
         beside = None
         if hooks.pc_overlap is not None:
             beside = {"overlap": hooks.pc_overlap, "wake_gap_s": hooks.pc_wake_gap_s}
@@ -339,6 +344,7 @@ class OnRust(Agent):
             "drafts": hooks.draft is not None,
             "progress": hooks.progress is not None,
             "records": True,
+            "steers": hooks.steer is not tuple or hooks.steering is not Hooks.steering,
         }
         over = threading.Event()
         watch = threading.Thread(target=self._watch, args=(hooks, over), daemon=True)
@@ -349,6 +355,7 @@ class OnRust(Agent):
             over.set()
             watch.join()
             self.now = None
+        self._counts_actions(program, before=False)
         self._keep_events()
         self._has_changed = True
         if self._memory_file is not None:  # the program's own file has other tests
@@ -356,6 +363,18 @@ class OnRust(Agent):
         with contextlib.suppress(Exception):
             hooks.finished(done["outcome"])
         return str(done["text"])
+
+    def _counts_actions(self, program: _Program, *, before: bool) -> None:
+        """Have the program count in the file of the test, or from what the test counted."""
+        shared: Path | None = getattr(self._actions, "_path")  # ruff: ignore[getattr-with-constant] - only the test's own count has it
+        own = program.home / "state/jarvis-host/actions.json"
+        if shared is not None:
+            source, to = (shared, own) if before else (own, shared)
+            if source.exists():
+                shutil.copy(source, to)
+        elif before and (taken := getattr(self._actions, "_own")):  # ruff: ignore[getattr-with-constant] - as above
+            own.write_text(json.dumps({"taken": taken}))
+            own.chmod(0o600)
 
     def _keep_events(self) -> None:
         if self.program is not None:
@@ -371,8 +390,9 @@ class OnRust(Agent):
 
     @override
     def forget(self) -> None:
-        super().forget()
         self._started().do("forget")
+        super().forget()
+        self._has_changed = True
         self._keep_events()
 
     @property
@@ -449,6 +469,8 @@ class OnRust(Agent):
             from jarvis.agent.hooks import Progress  # ruff: ignore[import-outside-top-level]
 
             about = [Progress(*about)]
+        if name == "steer":  # as `jarvis_host.voiceagent` tells them
+            return [_over(one) for one in hooks.steer()]
         hook: Callable[..., object] | None = getattr(hooks, name)
         with contextlib.suppress(Exception):  # it never ends the request
             return None if hook is None else hook(*about)
@@ -481,16 +503,20 @@ class OnRust(Agent):
             if hooks is not None and hooks.cancelled():
                 program.tell({"do": "stop"})
                 raise models.ModelCancelledError
+            if hooks is not None and hooks.steering():
+                until = time.monotonic() + GIVE_UP_S
+                while hooks.steering() and time.monotonic() < until:  # the program looks for them
+                    time.sleep(0.001)
+                raise models.ModelCancelledError
 
         chat: Any = self._model.chat
         names = getattr(getattr(chat, "__code__", None), "co_varnames", ())
         if "cancelled" in names:
             given["cancelled"] = lambda: False
         tools = body.get("tools") or []
+        messages = [part for message in body["messages"] for part in apart(message)]
         try:
-            answer = chat(
-                body["messages"], tools, on_delta=tell if asked["streams"] else None, **given
-            )
+            answer = chat(messages, tools, on_delta=tell if asked["streams"] else None, **given)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - as `Agent` has it
             kind = next((name for sort, name in FAULTS if isinstance(exc, sort)), "lost")
             tokens = getattr(exc, "prompt_tokens", None)
@@ -565,6 +591,12 @@ class OnRust(Agent):
         names = self._registry.names()
         found = {name: self._registry.get(name) for name in names}
         return {name: op for name, op in found.items() if op is not None}
+
+
+def _over(steer: str | Steer) -> dict[str, object]:
+    said = steer if isinstance(steer, Steer) else Steer(steer)
+    about = {"origin": said.origin.value, "heard": said.heard, "overlap": said.pc_overlap}
+    return {"text": said.text, **about}
 
 
 def _key(op: Operation, args: dict[str, Any]) -> str:
