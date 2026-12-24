@@ -11,16 +11,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 
-from jarvis.agent import Agent, Hooks
-from jarvis.agent.limits import Limits
 from jarvis.audit import AuditLog
-from jarvis.callgate import CallGate
 from jarvis.grounding import MAX_HEARD, named
-from jarvis.operations import FileReference, Operation, Registry, Request, Result
+from jarvis.hooks import Hooks
+from jarvis.operations import FileReference, Operation, Registry, Result
 from jarvis.policy import Origin
-from jarvis.ratelimit import ActionRate
 from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
@@ -584,23 +582,6 @@ def test_what_the_owner_named_is_told_by_its_kind(
     value: str, said: str, *, path: bool, ran: bool
 ) -> None:
     assert named(value, said, path=path) is ran
-
-
-def test_the_web_chat_keeps_its_own_rule_for_what_it_no_longer_holds() -> None:
-    """Its paths have one (`workspace_source`); a note after a long search is its user's wish."""
-    remember = Operation(
-        "remember",
-        "remember",
-        {"type": "object", "properties": {"note": {"type": "string"}}},
-        _done,
-    )
-    request = Request(foreign=False, typed="Look into tides and keep the gist", keeps=100)
-    request.saw("web", "Low water at three. " * 10)
-    assert request.lost_sources
-    for root, refused in (("/workspace", False), ("", True)):
-        gate = CallGate(AuditLog(None), {}, ActionRate(None), root)
-        answer = gate.outside_refused(remember, {"note": "Spring floods come late"}, request)
-        assert (answer is not None) is refused
 
 
 @pytest.mark.parametrize("second", [f"{MINE}/site/b.txt", f"{HOME}/plans/b.txt"])

@@ -34,10 +34,12 @@ from router_bench import (
     isolated,
     key_of,
     make_session,
+    no_program,
     offering_everything,
     run_case,
     with_opener_bias,
 )
+from rust_agent import ends_programs
 
 from jarvis import config, replyguard
 
@@ -100,6 +102,9 @@ def main(
 ) -> int:
     """Run the sessions and return the exit status."""
     args = build_parser().parse_args(argv)
+    if why := no_program(None, ("voice",)):
+        print(f"conv_bench: {why}", file=sys.stderr)
+        return EXIT_REFUSED
     try:
         key = key_of(argparse.Namespace(key=None, key_file=args.key_file))
         model, _ = connector(args.base_url, key, args.model, args.timeout)
@@ -121,6 +126,7 @@ def main(
             with isolated(root), offering_everything():
                 session = make_session(config.Config(), model, variant, root, clock)
                 result = run_case(case, session, number)
+            ends_programs()
             failed += result.outcome == "error"
             turns = [
                 {"first_s": t.first_s, "total_s": round(t.total_s, 2), "calls": len(t.model_calls)}

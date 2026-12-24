@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from agent_words import MAINTENANCE, STOPPED
 from PIL import Image
 from waiting import wait_until
 from web_site import Site
 
-from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import chaterrors, turn_worker

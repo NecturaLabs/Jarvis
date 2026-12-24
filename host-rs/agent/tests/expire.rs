@@ -45,3 +45,21 @@ fn nothing_behind_a_link_is_deleted() {
     fs::rename(away.join("sandbox"), state.join("sandbox")).unwrap();
     assert_eq!(expire(&home.place, &json!({"keep_days": 30}), now), 1);
 }
+
+#[test]
+fn what_is_older_than_the_days_kept_goes_and_without_days_all_stays() {
+    let now = SystemTime::now();
+    for (days, stay) in [(30, [false, true]), (0, [true, true])] {
+        let home = Home::new("");
+        let kept = Path::new(&home.place.state).join("recordings");
+        fs::create_dir_all(&kept).unwrap();
+        let files = [31, 29].map(|age| {
+            let file = kept.join(format!("output-{age}.wav"));
+            let then = now - Duration::from_secs(age * 86_400);
+            File::create(&file).unwrap().set_modified(then).unwrap();
+            file
+        });
+        expire(&home.place, &json!({"keep_days": days}), now);
+        assert_eq!(files.map(|file| file.exists()), stay, "{days} days");
+    }
+}

@@ -13,7 +13,6 @@ from typing import Any
 import httpx
 import pytest
 
-from jarvis.agent.claims import model_failure
 from jarvis.config import Config, ModelConfig
 from jarvis.jsonutil import obj
 from jarvis.model import ModelContextError, ModelError, StrataModel
@@ -105,11 +104,9 @@ def test_why_there_is_no_answer_is_said_as_the_shared_cases_say(
     error = failed.value
     assert str(error).startswith(case["kept"].replace("FILE", str(file)))
     assert enginelink.failure(error).get("passing") == case["passing"]
+    assert isinstance(error, ModelContextError) == (case["words"] is None)
     if isinstance(error, ModelContextError):
-        assert case["words"] is None
         assert error.prompt_tokens == case.get("prompt_tokens")
-    else:
-        assert model_failure(error) == case["words"]
     if case["kept"].startswith("not enough free memory"):
         said = [json.loads(line) for line in ramguard.paths.audit_file().read_text().splitlines()]
         assert [obj(event)["where"] for event in said] == ["model load"]

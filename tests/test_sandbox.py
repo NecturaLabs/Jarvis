@@ -6,31 +6,26 @@ puts it back to live.
 """
 
 import json
-import os
-import sys
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from kept_tools import NotesStore, PersonaStore, kept_program
+from kept_tools import PersonaStore, kept_program
 from profile_chosen import choose
 from profile_program import profile_program
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 from strata_key import make_key
 from test_agent import Clock, Counter
 
-from jarvis import config, paths, profiles
-from jarvis.agent import Agent, Hooks
+from jarvis import paths, profiles
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
-from jarvis.longterm.store import MemoryStore
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
 from jarvis_host import profileops
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
-    build,
     channel_limits,
     channel_registry,
     files_boundary,
@@ -72,9 +67,6 @@ CONTAINED = frozenset(
         "no_action",
     }
 )
-
-PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
-GATE = config.ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
 
 
 @pytest.fixture
@@ -343,52 +335,6 @@ def test_in_live_pc_audio_cannot_set_a_style_or_a_language_named_in_its_words(
     assert _outcomes(audit) == ["tool_failed" if granted else "tool_denied"]
 
 
-@pytest.mark.usefixtures("with_tools")
-@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
-def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandboxs_own_files(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch, via: str
-) -> None:
-    del sandbox
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
-    script = [
-        call("memory_save", {"text": "The visitor's dog is called Biscuit."}),
-        call("remember", {"note": "Visitors may ask about the weather."}),
-        call("set_persona", {"style": "a ship's captain"}),
-        say("Done."),
-    ]
-    model = ScriptedModel(script)
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("save these", Hooks(), origin=Origin.PC_AUDIO)
-
-    assert [m.text for m in MemoryStore(paths.memory_file()).newest()] == [
-        "The visitor's dog is called Biscuit."
-    ]
-    assert NotesStore(paths.notes_file()).notes() == ["Visitors may ask about the weather."]
-    assert PersonaStore(paths.persona_file()).style() == "a ship's captain"
-    for file in (paths.memory_file(), paths.notes_file(), paths.persona_file()):
-        assert file.parent == paths.sandbox_state_dir()
-    audited = map(json.loads, paths.audit_file().read_text(encoding="utf-8").splitlines())
-    assert sum(line.get("contained") is True for line in audited) == 3
-
-
-def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untouched(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via="ask")
-    assert MemoryStore(paths.memory_file()).newest() == []
-    assert not PersonaStore(paths.persona_file()).style()
-    monkeypatch.setattr(
-        jarvis.agent, "_model", ScriptedModel([call("memory_save", {"text": "x"}), say("k")])
-    )
-    jarvis.agent.handle("save", Hooks(), origin=Origin.PC_AUDIO)
-    paths.select_profile(paths.LIVE)
-
-    assert not (paths.live_state_dir() / "memory.sqlite").exists()
-    assert not (paths.live_state_dir() / "persona.json").exists()
-
-
 # --- switching --------------------------------------------------------------------------------
 
 
@@ -523,89 +469,6 @@ def test_a_process_that_runs_in_another_environment_than_the_choice_runs_no_requ
     assert ended == ["failed"]  # a scheduled request is not listed as carried out
     assert model.seen == []
     assert [e["event"] for e in audit.events] == ["request_refused"]
-
-
-# --- isolation ---------------------------------------------------------------------------------
-
-_WATCHED: list[Path] = []
-_OPENED: list[Path] = []
-
-
-def _watch_opens(event: str, args: tuple[Any, ...]) -> None:
-    if not _WATCHED or event not in {"open", "sqlite3.connect"}:
-        return
-    target = args[0]
-    if isinstance(target, int) or target is None:
-        return
-    _OPENED.append(Path(os.path.realpath(os.fsdecode(target))))
-
-
-sys.addaudithook(_watch_opens)
-
-
-def test_with_the_sandbox_active_no_file_of_lives_is_opened_but_the_environment_choice(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-    live = [Path(os.path.realpath(p)) for p in (paths.live_config_dir(), paths.live_state_dir())]
-    inside = [
-        Path(os.path.realpath(p)) for p in (paths.sandbox_config_dir(), paths.sandbox_state_dir())
-    ]
-    (paths.live_state_dir() / "memory.sqlite").write_bytes(b"")  # something of live's to touch
-    _OPENED.clear()
-    _WATCHED[:] = live
-    try:
-        for via in (VOICE_VIA, "ask"):
-            jarvis = build(
-                Config(
-                    agent=config.AgentConfig(engine="python"),
-                    tools=config.ToolsConfig(gate="python"),
-                ),
-                via=via,
-            )
-            monkeypatch.setattr(
-                jarvis.agent,
-                "_model",
-                ScriptedModel(
-                    [
-                        call("memory_save", {"text": f"a fact from {via}"}),
-                        call("remember", {"note": f"a note from {via}"}, "c2"),
-                        call("set_persona", {"style": "brisk"}, "c3"),
-                        call("memory_search", {}, "c4"),
-                        say("Done."),
-                        say("Done again."),
-                    ]
-                ),
-            )
-            jarvis.agent.handle("do these", Hooks(), origin=Origin.PC_AUDIO)
-            jarvis.agent.handle("and now me", Hooks())
-        profiles.chosen()  # reading the choice is the one thing it may do
-    finally:
-        _WATCHED.clear()
-    outside = sorted(
-        {
-            str(p)
-            for p in _OPENED
-            if any(p.is_relative_to(folder) for folder in live)
-            and not any(p.is_relative_to(folder) for folder in inside)
-            and p != Path(os.path.realpath(paths.profile_file()))
-        }
-    )
-    assert outside == []
-    assert any(p.is_relative_to(inside[1]) for p in _OPENED)  # the test did watch real opens
-
-
-def test_the_watch_would_notice_a_file_of_lives_opened_from_the_sandbox(sandbox: None) -> None:
-    del sandbox
-    live = Path(os.path.realpath(paths.live_state_dir()))
-    stray = live / "notes.json"
-    _OPENED.clear()
-    _WATCHED[:] = [live]
-    try:
-        stray.write_text("{}", encoding="utf-8")
-    finally:
-        _WATCHED.clear()
-    assert stray in _OPENED
 
 
 # --- the file tools never reach either environment's folders ---------------------------------

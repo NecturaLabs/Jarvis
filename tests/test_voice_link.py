@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import pytest
+from agent_words import LOST, NO_ENGINE
 from scripted_program import scripts
 
-from jarvis.agent import Hooks, Steer
-from jarvis.agent.constants import LOST, NO_ENGINE
+from jarvis import logfiles
+from jarvis.hooks import Hooks, Steer
 from jarvis.model import ModelError
 from jarvis.operations import (
     Operation,
@@ -636,6 +637,19 @@ def test_a_tool_waits_for_the_line_about_a_model_that_loads(program: Make) -> No
 
     assert _agent(script, _op(run)).handle("Sing", Hooks(waking=waking)) == "Noon."
     assert heard == ["One moment.", "a song"]
+
+
+def test_a_line_about_a_model_that_loads_knows_its_request(program: Make) -> None:
+    script = program("tell('cue', name='waking')\ntell('cue', name='still_waiting')\ndone()\n")
+    heard: list[str] = []
+
+    def line() -> None:
+        heard.append(logfiles.current().get("request", ""))
+
+    with logfiles.request_labels(channel="voice", source="mic", request="0f3c5a7e"):
+        _agent(script).handle("Hi", Hooks(waking=line, still_waiting=line))
+
+    assert heard == ["0f3c5a7e", "0f3c5a7e"]
 
 
 def test_a_tool_that_is_switched_off_during_a_request_does_nothing() -> None:

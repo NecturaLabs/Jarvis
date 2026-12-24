@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 
 import pytest
+from rust_agent import Limits
 from told_about import Ops, facts, needs_program, ops, told_about
 from told_about import shown as without_secrets
 
 from jarvis import __version__, contract, paths
-from jarvis.agent import Limits
 from jarvis.config import (
     AudioConfig,
     BoundariesConfig,
