@@ -494,9 +494,9 @@ behind it, over the same socket and with the same messages, for what only that o
   start with a line that names the file. The Python server made some of them at the first request for them and failed
   that request. Files that others could read are for the user alone from then on. The files of `--tls-cert` and
   `--tls-key` are read before anything is made, and the program says that it listens only once it does.
-- **The certificate authorities are the system's** (`/etc/ssl/cert.pem`), not those of Python's `certifi`. They come with the
-  system's updates, and what the user trusts counts here, too. There is no setting for the file: a made-up one would
-  vouch for whoever signs people in.
+- **The certificate authorities are the system's** (`/etc/ssl/certs/ca-certificates.crt`, as for the other programs), not
+  those of Python's `certifi`. They come with the system's updates, and what the user trusts counts here, too. There is
+  no setting for the file: a made-up one would vouch for whoever signs people in.
 - **`rcgen` makes the certificate of `--https`.** It was in the lock for tests already and brings no other library. The
   certificate has the same names, dates and key as Python's, and each of the two keeps what the other made.
 - **The program writes its own log lines,** to a file beside the Python server's of the same day and to the journal, by
