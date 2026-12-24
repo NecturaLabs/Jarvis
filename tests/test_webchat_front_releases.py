@@ -682,7 +682,9 @@ def test_two_who_release_the_same_site_at_once_lose_no_change(rust: Side) -> Non
 
     def releases(who: str) -> None:
         for at in range(40):
-            write(rust, "web", {"index.html": f"{who} {at}"})
+            # In one step, so that the page is never empty.
+            write(rust, "", {who: f"{who} {at}"})
+            (files_of(rust) / who).replace(files_of(rust) / "web/index.html")
             reply = rust.send(update("web", {"action": "release", "revision": "NOW"})(rust))
             if b" 200 " in reply[:15]:
                 made.append(body(reply)["site"]["revision"])
@@ -695,6 +697,8 @@ def test_two_who_release_the_same_site_at_once_lose_no_change(rust: Side) -> Non
     for thread in threads:
         thread.join(30)
     known = {SAID["changed"], TEXTS["files"]["busy"]}
+    # The other one may put a new page there while this one is read.
+    known.add(SAID["unreadable"].format(path="index.html"))
     assert set(refused) <= known, refused
     assert sorted(made) == list(range(2, len(made) + 2))
     assert len(made) > 20
