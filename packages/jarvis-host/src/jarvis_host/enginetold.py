@@ -271,8 +271,9 @@ class EngineTold(EngineCalls):
         turn = work.turn
         turn.limit_s += seconds
         if more:
-            now = self._clock() - turn.started
-            turn.limit_s = max(turn.limit_s, now + self._limits.max_seconds)
+            anew = self._clock() - turn.started + self._limits.max_seconds
+            if turn.limit_s < anew:
+                turn.limit_s, turn.lent_s = anew, 0.0
 
 
 def _row(entry: Mapping[str, Any]) -> dict[str, object]:

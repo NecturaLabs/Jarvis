@@ -632,4 +632,6 @@ mod refusal_tests;
 #[cfg(test)]
 mod replies_tests;
 #[cfg(test)]
+mod room_tests;
+#[cfg(test)]
 mod speech_tests;

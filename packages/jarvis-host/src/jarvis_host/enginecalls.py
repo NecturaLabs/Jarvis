@@ -287,15 +287,17 @@ class EngineCalls(EngineGiven):
     def _more(self, turn: TurnState, *, deeper: bool) -> dict[str, float]:
         """Return how much more the request may do: a thorough one (#120), or only its answer.
 
-        Once a call ran in time, the model gets the time to say how it went.
+        Once a call ran in time, the model gets the time to say how it went. The request's own time
+        goes on meanwhile: once that is over, nothing more is lent, so that quick calls end with it.
         """
         limits = self._limits
         if not deeper:
             left = turn.limit_s - (self._clock() - turn.started)
             wants = (AFTER_ACTION_CALL_S if turn.succeeded else MIN_CALL_S) - left
-            if left <= 0 or wants <= 0:
+            if left <= turn.lent_s or wants <= 0:
                 return {}
             turn.limit_s += wants
+            turn.lent_s += wants
             return {"seconds": wants}
         deep = limits.thorough_lookups
         return {

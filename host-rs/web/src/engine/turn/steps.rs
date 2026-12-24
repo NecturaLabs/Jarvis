@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     sync::LazyLock,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use jarvis_contracts::CHOICES;
@@ -71,7 +71,14 @@ static ADDRESS: LazyLock<Option<Regex>> =
 
 /// The steps that began, by the name of their call. A model may give two calls the same one.
 #[derive(Default)]
-pub struct Steps(HashMap<String, VecDeque<(u64, Instant)>>);
+pub struct Steps(HashMap<String, VecDeque<Open>>);
+
+struct Open {
+    id: u64,
+    began: Instant,
+    /// How long it took, once that is known before the engine tells its end.
+    took: Option<Duration>,
+}
 
 /// `raw` as it is shown: words as they are, anything else as JSON.
 fn value(raw: &Value) -> String {
@@ -239,20 +246,34 @@ impl Events {
         let words = words.into_iter().filter(|(_, words)| !words.is_empty());
         step.extend(words.map(|(name, words)| (name.to_owned(), words.into())));
         let open = self.open.0.entry(key.to_owned()).or_default();
-        open.push_back((self.count, Instant::now()));
+        open.push_back(Open {
+            id: self.count,
+            began: Instant::now(),
+            took: None,
+        });
         self.step(step).await
+    }
+
+    /// The tool is done with this call. The engine tells the ends in the order of the calls, so one
+    /// that ran beside a slower one would be shown with the time of that.
+    pub fn is_done(&mut self, key: &str) {
+        let mut open = self.open.0.get_mut(key).into_iter().flatten();
+        if let Some(open) = open.find(|open| open.took.is_none()) {
+            open.took = Some(open.began.elapsed());
+        }
     }
 
     /// A call that began has ended, by the engine's `result` event.
     pub async fn returned(&mut self, key: &str, op: &str, event: &Object) -> Result<(), Unheard> {
         let open = self.open.0.get_mut(key).and_then(VecDeque::pop_front);
-        let Some((id, began)) = open else {
+        let Some(Open { id, began, took }) = open else {
             return Ok(());
         };
         let words = |name: &str| event.get(name).and_then(Value::as_str).unwrap_or_default();
         let (outcome, text) = (how(words("outcome")), words("text"));
         let ok = outcome == "done";
-        let seconds = (began.elapsed().as_secs_f64() * 10.0).round_ties_even() / 10.0;
+        let took = took.unwrap_or_else(|| began.elapsed());
+        let seconds = (took.as_secs_f64() * 10.0).round_ties_even() / 10.0;
         let done = json!({
             "kind": "tool_done",
             "step_id": id,
