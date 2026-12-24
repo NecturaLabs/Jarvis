@@ -98,7 +98,8 @@
       "cli-rs/engine/src/agent/limits_tests.rs::words_added_during_the_last_answer_are_answered",
       "host-rs/web/src/runs/turn.rs::words_added_as_the_reply_ends_wait_for_the_next_request",
       "host-rs/agent/tests/request.rs::only_spoken_words_may_have_been_misheard",
-      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says"
+      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says",
+      "cli-rs/process/tests/process.rs::a_note_in_a_request_with_a_picture_needs_the_users_own_words"
     ],
     "tests": [
       "test_agent.py::test_a_picture_goes_to_the_model_beside_the_words",
@@ -193,7 +194,8 @@
       "cli-rs/src/interactive/slash_tests.rs::long_turn_summarizes_in_prompt_only_with_safe_failure_fallback",
       "host-rs/model/src/calls.rs::each_call_has_a_turn_of_its_own_in_the_order_they_came",
       "host-rs/web/src/engine/turn/tests.rs::a_request_can_be_stopped_while_it_waits_for_the_model",
-      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says"
+      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says",
+      "host-rs/web/src/engine/turn/start.rs::a_budget_that_is_none_is_left_out"
     ],
     "tests": [
       "test_agent.py::test_first_plain_reply_is_optional_only_for_an_allowed_web_answer[True-True-False-False]",
@@ -261,7 +263,8 @@
       "host-rs/agent/tests/window.rs::what_a_request_begins_with_is_read_ahead_once_after_it_changed",
       "host-rs/agent/tests/window.rs::ordinary_words_that_were_typed_stay_readable_and_a_password_among_them_does_not",
       "host-rs/agent/tests/request.rs::what_the_voice_service_changed_holds_from_the_next_request_on",
-      "host-rs/agent/tests/request.rs::a_request_goes_on_in_the_mode_it_asked_for"
+      "host-rs/agent/tests/request.rs::a_request_goes_on_in_the_mode_it_asked_for",
+      "host-rs/agent/tests/window.rs::a_change_of_mode_is_told_and_the_request_begins_anew_there"
     ],
     "tests": [
       "test_agent.py::test_a_front_end_is_shown_each_call_in_full_around_its_audit_events",
@@ -432,7 +435,9 @@
       "host-rs/agent/tests/groups.rs::what_a_file_says_is_data_and_what_jarvis_did_to_it_is_not",
       "host-rs/agent/tests/groups.rs::a_program_is_stopped_only_by_a_number_that_the_model_has_read",
       "host-rs/agent/tests/groups.rs::a_report_is_changed_only_once_the_model_was_shown_all_that_changes",
-      "host-rs/agent/tests/desk/mod.rs::a_window_is_closed_only_by_a_number_that_the_model_has_read"
+      "host-rs/agent/tests/desk/mod.rs::a_window_is_closed_only_by_a_number_that_the_model_has_read",
+      "host-rs/agent/tests/groups.rs::an_address_with_a_key_opens_when_somebody_gave_it",
+      "host-rs/agent/tests/groups.rs::every_tool_that_may_be_offered_has_a_group"
     ],
     "tests": [
       "test_tools_default.py::test_the_program_answers_a_call_of_each_group[ask-python]",

@@ -373,6 +373,9 @@ mod tests {
                 kept,
                 "{percent}"
             );
+            // The engine goes by it.
+            let told = &super::limits(&budgets, 60)["compact_percent"];
+            assert_eq!(*told == 70, kept, "{percent}");
         }
     }
 

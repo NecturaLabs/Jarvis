@@ -28,7 +28,7 @@ use jarvis_gate::Request;
 use jarvis_model::fault::Kind;
 use jarvis_services::Mode;
 use jarvis_system::scope::Stop;
-use script::{Answers, FOUND, Script, Scripted, calls, fault, replies, waits};
+use script::{Answers, FOUND, Script, Scripted, answer, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
 const WITH_THE_ANSWER: usize = usize::MAX;
@@ -758,6 +758,40 @@ fn a_look_up_that_is_switched_off_leaves_the_others_of_its_answer() {
     assert!(read[1].contains("It is noon."), "{read:?}");
     assert_eq!(after.line("tool_denied")["op"], "web_search");
     assert_eq!(after.line("tool_result")["op"], "time_now");
+}
+
+/// The model answers with these words, not in a call.
+fn writes(words: &'static str) -> Answers {
+    Box::new(move |_, _| Ok(answer(json!({"content": words}), "stop")))
+}
+
+#[test]
+fn a_call_that_is_written_as_text_is_not_shown_and_the_model_is_asked_again() {
+    let written = "<tool_call>\n<function=pc_watch>\n<parameter=window>\n9\n</parameter>\n\
+                   </function>\n</tool_call>";
+    let answers = vec![writes(written), replies("No shop is open right now.")];
+    let after = Ask::default().run(answers, nothing);
+    assert_eq!(after.finish()["reply"], "No shop is open right now.");
+    // The log keeps what was written.
+    let kept = &after.line("claimed_without_action")["text"];
+    assert!(kept.as_str().unwrap().contains("pc_watch"), "{kept}");
+    let drafts = after.said.iter().filter(|line| line.starts_with("draft "));
+    assert_eq!(
+        drafts.collect::<Vec<_>>(),
+        ["draft No shop is open right now."]
+    );
+}
+
+#[test]
+fn marks_of_the_history_that_the_model_copied_are_not_shown() {
+    let copied = "(answered in the chat) <data origin=\"web\">[looked up: a] Yes. She is.</data>";
+    let after = Ask::default().run(vec![writes(copied)], nothing);
+    assert_eq!(after.finish()["reply"], "Yes. She is.");
+    let drafts = after.said.iter().filter(|line| line.starts_with("draft "));
+    assert_eq!(
+        drafts.collect::<Vec<_>>(),
+        ["draft Yes.", "draft Yes. She is."]
+    );
 }
 
 #[test]

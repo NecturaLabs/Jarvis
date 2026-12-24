@@ -1,6 +1,8 @@
+#[path = "../../../../cli-rs/tests/program/mod.rs"]
+mod program;
+
 use std::{
-    fs::{self, File, Permissions},
-    os::unix::fs::PermissionsExt as _,
+    fs::{self, File},
     path::PathBuf,
     sync::mpsc::{Sender, channel},
     thread,
@@ -104,8 +106,8 @@ impl Pc {
 
     fn systemctl(&self, does: &str) -> std::io::Result<()> {
         let program = self.file("bin/systemctl");
-        fs::write(&program, format!("#!/bin/sh\n{does}\n"))?;
-        fs::set_permissions(program, Permissions::from_mode(0o700))
+        program::write(&program, format!("#!/bin/sh\n{does}\n").as_bytes(), "700");
+        Ok(())
     }
 
     /// Serves a model of this size, with this vocabulary and template.

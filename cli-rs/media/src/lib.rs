@@ -2,6 +2,9 @@
 mod attachments;
 mod files;
 mod process;
+#[cfg(all(test, unix))]
+#[path = "../../tests/program/mod.rs"]
+mod program;
 mod site;
 
 #[cfg(target_os = "linux")]

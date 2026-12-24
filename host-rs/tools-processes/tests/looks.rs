@@ -7,13 +7,13 @@
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
+
 use std::{
     fs,
     io::{Read as _, Write as _},
-    os::unix::{
-        fs::{PermissionsExt as _, symlink},
-        net::UnixListener,
-    },
+    os::unix::{fs::symlink, net::UnixListener},
     path::{Path, PathBuf},
     process::Command,
     sync::{
@@ -488,8 +488,8 @@ fn hyprland(folder: &Folder, name: &str, time: Duration) -> PathBuf {
 }
 
 fn grim(folder: &Folder, script: &str) {
-    let path = folder.write("grim", &format!("#!/bin/bash\n{script}\n"));
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let script = format!("#!/bin/bash\n{script}\n");
+    program::write(&folder.0.join("grim"), script.as_bytes(), "700");
 }
 
 /// A look at the window of `orbit`, for a freeze and for something in its picture.

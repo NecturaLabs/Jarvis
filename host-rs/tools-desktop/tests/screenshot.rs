@@ -4,13 +4,14 @@
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
 mod common;
+#[path = "../../../cli-rs/tests/program/mod.rs"]
+mod program;
 
 use std::{
     collections::BTreeMap,
     fs,
     os::unix::fs::PermissionsExt as _,
     path::Path,
-    process::Command,
     thread,
     time::{Duration, Instant},
 };
@@ -87,14 +88,8 @@ impl Desk {
         self.0.0.join(name)
     }
 
-    /// Written by another process: a program that another test starts would hold a file that this one
-    /// writes, and nothing runs a file that is open to be written.
     fn program(&self, name: &str, script: &str) {
-        let text = self.at("script");
-        fs::write(&text, script).unwrap();
-        let mut install = Command::new("/usr/bin/install");
-        install.args(["-m", "700"]).args([&text, &self.at(name)]);
-        assert!(install.status().unwrap().success());
+        program::write(&self.at(name), script.as_bytes(), "700");
     }
 
     fn setting(&self) -> Value {
