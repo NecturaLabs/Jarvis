@@ -18,7 +18,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `profileops.py`
 
-**Owns.** `switch_profile`: serious in both directions, so the gate refuses PC audio (granted or not), a scheduled job and a request made over PC audio; the tool itself refuses a request that read outside text. It writes the choice and the restart note.
+**Owns.** `switch_profile`: serious in both directions, so the gate refuses PC audio, a scheduled job and a request made over PC audio; the tool itself refuses a request that read outside text. It writes the choice and the restart note.
 
 **Must not.** Switch for anyone but the owner's own request.
 
@@ -79,11 +79,9 @@ Threads in the `jarvisctl run` process:
 | Thread | Does |
 |---|---|
 | Main | `VoiceLoop.run`: mic frames, wake, capture, transcribe, agent, speech. One request at a time. |
-| `jarvis-capture-read` | `Microphone._read`: moves `pw-record` output into a bounded queue. The microphone and each PC-audio capture have their own. |
-| `jarvis-pc-audio-mix` | Reads one app stream's recorder for `AppAudio`, which mixes them; one per recorder. |
-| `jarvis-pw-graph` | `GraphWatch`: follows `pw-dump --monitor`. |
+| `jarvis-capture-read` | `Microphone._read`: moves `pw-record` output into a bounded queue. |
+| `jarvis-playing` | `playing.py`: keeps the last seconds of what the PC plays in memory, for the echo check, only while `jarvis --pc-audio` runs. |
 | `jarvis-voxtype-status` | `VoxtypeWatch`: follows `voxtype status`. |
-| `jarvis-pc-listen` | `VoiceLoop._watch_pc` captures requests into a first-in, first-out queue for the main thread when `audio.listen_to_pc` is on. Named app streams can submit requests while the loop is busy. The all-output monitor captures when idle to avoid Jarvis's own voice. Frames also go to `PcHearing` for an active listen or recall. |
 | `jarvis-speech` | `Speaker._work`: synthesizes queued sentences in order and hands them to one `pw-play` while they keep coming. |
 | `jarvis-barge-in` | `VoiceLoop._watch_speech`: reads the mic for the wake word while Jarvis works or speaks, with `audio.barge_in` on. |
 | `jarvis-azure-wake` | `AzureWake._read`: reads the Azure helper's `ready` and `wake` lines. Only with `audio.wake_engine = "azure"`. `jarvis-azure-wake-err` drains its error output. |
@@ -129,7 +127,7 @@ The per-connection threads of the three loopback servers (`web/proxy.py`, `web/p
 Spotify login's in `spotify/auth.py`) are started by `socketserver` as daemon threads, under Python's
 own names.
 
-Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` (find app streams: one long-lived `pw-dump --monitor` while PC audio is listened to),
+Child processes Jarvis starts: `pw-record` (microphone, and the default output while `jarvis --pc-audio` runs), `pw-dump` (whether another program plays audio),
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
 song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` (`cli/units.py`), `wl-paste` (the chat's Ctrl+V, `cli-rs/terminal/src/platform.rs`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
 `systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`; with `[tools] commands = "rust"` `jarvis-tools` starts them). A program the owner asks
@@ -159,14 +157,12 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `Feed._lock` | Nothing: it is made and never taken. |
 | `VoiceLoop._watch_lock` (`voice/`) | The barge-in watcher thread: starting one, and ending and joining it. |
 | `VoiceLoop._hearing` | Held while the watcher hears a request said over Jarvis; the agent's `cancelled` hook waits for it. |
-| `VoiceLoop._pc_hearing` | Held while PC audio's watcher hears words said over a request PC audio began; the agent's `cancelled` hook waits for it too, after `_hearing`. |
 | `VoiceLoop._holds_lock` | How many watchers hold the speech, so the last one lets it go (`_hold_speech`, `_release_speech`). |
 | `VoiceLoop._steer_lock` | The words said over the request in flight, waiting for its agent (`_steers`), and whether it takes them. |
 | `VoiceLoop._words_lock` | The working line: what was said or asked in the request, and the lines queued. |
 | `EarlyTranscript._lock` | The early transcription: the last pause, the run and the capture its result is for. |
 | `_Screens.lock` | The lines the screen checks found, waiting to be said. |
 | `Speaker._lock` (`audio/speaker.py`, `Condition`) | The speech queue, what is playing or held, the failure to report, the player and the synthesizer; `wait` and the speech thread wait on it. |
-| `GraphWatch._changed` (`Condition`) | PipeWire's objects and their version; `wait_changed` waits on it. |
 | `PausableMic._lock` | Pause, resume, stop and reopen of the microphone. |
 | `Microphone._stop_lock` | A capture's process, reader thread and end mark, changed together. |
 | `AzureWake._lock` | The wake positions the helper's reader queued. |
@@ -202,10 +198,8 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `_Server._lock` | The proxy server's pending and checked connections. |
 | `_Budget._lock` | The bytes a connection may still pass. |
 | `ScreenWatch._lock` (`pc/watch.py`) | The watches, the next number and whether a check runs. |
-| `PcHearing._changed` (`pc/hearing.py`, `Condition`) | The recalled frames, the listen in progress and whether hearing stopped. |
 | `ProcessOps._lock` (`pc/processes.py`) | The processes listed for the request. |
 | `WindowOps._lock` (`pc/windows.py`) | The windows listed for the request. |
-| `CallerSpawns._lock` (`pc/spawned.py`) | What requests heard in PC audio opened. |
 | `Ledger._lock` (`pc/workspace.py`) | Reading and writing the record of Jarvis's files. |
 
 `espeak.clauses` also runs under Piper's own phonemizer lock (`espeak.lock()`), which Jarvis does not make.
@@ -223,10 +217,8 @@ Where one lock is held while another is taken; take them in this order.
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
 | `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
 | `VoiceLoop._hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock`, `_holds_lock`, `_steer_lock` | `VoiceLoop._hold_for_request` |
-| `VoiceLoop._pc_hearing` | `Speaker._lock`, `EarlyTranscript._lock`, `AuditLog._lock`, `_holds_lock`, `_steer_lock` | `VoiceSteer._held_for_pc` |
 | `VoiceLoop._holds_lock` | `Speaker._lock` | `_hold_speech`, `_release_speech` |
 | `VoiceLoop._words_lock` | `Speaker._lock` | `VoiceLoop._queue_working` |
-| `PcHearing._changed` | `VoiceLoop._hearing`, through the request's `cancelled` check; `PcHearing._changed` is also taken again by its own holder | `PcHearing.listen`, `PcHearing.stop` |
 | `RvcSpeech._lock` of a voice being switched to | `VoiceLoop._hearing`, through the request's `cancelled` check | `RvcSpeech.start`, from `_load_voice` (`cli/run.py`) |
 | `Hub._lock` | `Subscription._ready` | `Hub.publish`, `subscribe` |
 | `Browser._lock` | `EgressProxy._lock`, `_IN_USE_LOCK` | The browser's commands, `Browser._shut` |
@@ -283,8 +275,7 @@ those of the conversations.
 | `persona.json` | `persona.py`, `host-rs/tools-memory/src/persona.rs` | 1 | set aside by the next change, under the lock |
 | `mode.json` | `modes.py` | 1 | set aside |
 | `model-digests.json` (the SHA-256 of each model file `jarvisctl doctor` read whole, with its size, times and inode; only on Btrfs, ext4, XFS and tmpfs, where a change always shows in the times) | `host-rs/ctl/src/doctor/digests.rs` | 1 | not used; the files are read again and it is written anew |
-| `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
-| `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
+| `mutes.json` (the mute of the microphone) | `mutes.py` | 1 | set aside; nothing is muted |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
 | `strata-unproven.json` | `services/src/strataupdate.rs` | 1 | set aside |
 | `update-unfinished.json` | `services/src/unfinished.rs` | 1 | brings all to the commit that is checked out |
@@ -305,7 +296,7 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 
 - the policy engine: `host-rs/gate/`, `host-rs/agent/`, `policy.py`, `gatewire.py`, `operations.py`, `shortcuts.py` and
   `ratelimit.py`;
-- the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
+- the refusals that stand in for asking (ADR 0041): the PC-audio refusal and the serious check in
   `host-rs/gate/`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py`, `redact.py` (secret masking) and the export `host-rs/ctl/src/archive.rs`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`, `host-rs/tools-spotify/src/consent.rs` and

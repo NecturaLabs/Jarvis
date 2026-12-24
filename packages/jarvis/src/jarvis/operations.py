@@ -226,7 +226,7 @@ class Request:
     text behind it, a paste included (ADR 0041); with the words the owner
     typed into it while it ran (`steered`). `time_left` says how many seconds the request has left
     before its time limit (`agent.max_seconds`), for an operation that waits as long as it is asked
-    (`pc_audio_listen`). `cancelled` turns true when the request is cut short (the owner spoke over
+    (`watch_video`). `cancelled` turns true when the request is cut short (the owner spoke over
     Jarvis, Jarvis was paused or is stopping), for an operation that runs long, and `hushed` when
     nothing more of it can be heard (`jarvisctl hush` too), for one that makes a sound (`sing`). An
     operation making a sound runs inside `making_sound()`, so the voice listens for the wake word
@@ -235,11 +235,10 @@ class Request:
     so an operation can tell a result the model has read (an earlier message) from one written
     beside the call in the same message (`pc_window` acts only on a listing the model has seen).
     `noted` says which note began the request ("answer", "timed_out", "closed"), none otherwise:
-    `owner_asked` identifies a direct owner request. `delegated` marks a request heard in an
-    audio source during an explicit owner grant, without changing who spoke. `pc_overlap` marks
+    `owner_asked` identifies a direct owner request. `pc_overlap` marks
     one kept as the owner's that came just after PC audio played (#86): a caller's echo the check
-    missed may be what asked, so what would pass the owner's words on refuses it. Tools that can
-    act for the owner check `may_act_for_owner`. `sources` holds the numbers someone gave the model,
+    missed may be what asked, so what would pass the owner's words on refuses it.
+    `sources` holds the numbers someone gave the model,
     so an operation can tell them from ones it made up (`calculate`, `numbersource`); `refused`
     is what an operation refused once in the request, and in which message (`refuse_once`).
     `sandboxed` marks a request heard in PC audio, while the sandbox is the profile in use
@@ -270,7 +269,6 @@ class Request:
     making_sound: Callable[[], AbstractContextManager[None]] = field(default=nullcontext)
     scheduled: bool = False
     noted: str = ""
-    delegated: bool = False  # PC audio with an explicit owner grant, still foreign
     pc_overlap: bool = False  # the owner's, but PC audio played just before (#86)
     tell: Callable[[str], None] = field(default=lambda _words: None)  # given what is `added`
     sandboxed: bool = False  # heard in PC audio, run as the owner's by a contained operation
@@ -313,11 +311,6 @@ class Request:
         origin, a refusal) is noted on this request too.
         """
         return replace(self, sandboxed=True)
-
-    @property
-    def may_act_for_owner(self) -> bool:
-        """Whether tools can act for the owner, even on explicitly delegated audio."""
-        return self.owner_asked or self.delegated
 
     @property
     def message(self) -> int:
@@ -510,7 +503,6 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
     hushed: Callable[[], bool] = lambda: False,
     making_sound: Callable[[], AbstractContextManager[None]] = nullcontext,
     noted: str = "",
-    delegated: bool = False,
     pc_overlap: bool = False,
     said: str = "",
     tell: Callable[[str], None] = lambda _words: None,
@@ -530,7 +522,6 @@ def request_scope(  # ruff: ignore[too-many-parameters] - the request's fields, 
         hushed=hushed,
         making_sound=making_sound,
         noted=noted,
-        delegated=delegated,
         pc_overlap=pc_overlap,
         tell=tell,
         keeps=keeps,

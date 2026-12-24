@@ -261,9 +261,9 @@ class ProcessOps(processes.ProcessOps):
         return super().place() | {"socket": path, "entries": [str(self.entries)]}
 
     @override
-    def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
+    def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
         """Check it as the program does before it tells a process to end, and tell the stopper."""
-        self.check(pid, program, start, foreign=foreign)
+        self.check(pid, program, start)
         self._stopper.sent.append((pid, signal.SIGKILL if force else signal.SIGTERM))
         return self._stopper.ends
 

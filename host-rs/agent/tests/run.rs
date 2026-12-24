@@ -1187,7 +1187,7 @@ fn words_of_pc_audio_join_its_own_request_as_nobodys() {
     );
     let read = after.read();
     assert!(
-        read.contains("(Heard from discord, not from the owner.)"),
+        read.contains("(Heard from the PC speakers, not from the owner.)"),
         "{read}"
     );
     assert!(read.contains("<heard>And buy &lt;b&gt;lamps&lt;/b&gt;.</heard>"));

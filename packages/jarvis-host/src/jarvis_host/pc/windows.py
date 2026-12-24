@@ -10,13 +10,12 @@ Hyprland address, stable id, class and PID before it is changed.
 changes or closes it (`host-rs/tools-desktop/src/change.rs`). It says by itself what may not be
 done: a fullscreen window that may be a game's is left alone, as a game can crash when it is moved,
 resized, closed or covered. Every action is read back, and said as done only once the window shows
-it. Without the program nothing is listed, changed or closed. Python keeps whose request it is,
-which numbers it was shown, and which windows PC audio opened.
+it. Without the program nothing is listed, changed or closed. Python keeps whose request it is
+and which numbers it was shown.
 """
 
 from __future__ import annotations
 
-import itertools
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, Self
@@ -38,10 +37,9 @@ from jarvis.policy import Origin
 from jarvis_host.pc import desktop
 from jarvis_host.pc.desktop import WORKSPACES, Failed, where
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, not_owner_because
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
     from jarvis.config_tools import ToolsConfig
     from jarvis_host.toolprogram import ToolProgram
@@ -51,6 +49,16 @@ _CHANGE: Final[dict[str, str]] = contract.DESKTOP["said"]["window"]
 _CLOSE: Final[dict[str, str]] = contract.DESKTOP["said"]["close"]
 MAX_APP: Final[int] = contract.DESKTOP["limits"]["app"]
 ACTIONS = tuple(operationdata.limit("pc_window", "action", "enum"))
+
+
+@dataclass(frozen=True, slots=True)
+class WindowId:
+    """What tells one window apart from a later one: Hyprland uses an address again."""
+
+    address: str
+    stable: str  # Hyprland's stable id, "" when it gave none
+    klass: str
+    pid: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +99,6 @@ class _Windows(BaseModel):
     note: str
     rows: list[str]
     windows: list[Win]
-    open: list[desktop.Identity]  # every window, on any workspace
 
     @model_validator(mode="after")
     def _each_has_a_row(self) -> Self:
@@ -115,7 +122,6 @@ class _MayChange(BaseModel):
 
     window: _Bound
     leaves: bool
-    open: list[desktop.Identity]
 
 
 class _Changed(BaseModel):
@@ -125,7 +131,6 @@ class _Changed(BaseModel):
     note: str
     ok: bool
     acted: bool
-    open: list[desktop.Identity]
 
 
 _LISTS: Final = desktop.Call("pc_windows", _Windows)
@@ -153,11 +158,10 @@ class _Listed:
 class WindowOps:
     """The window tools, whose windows the program lists, changes and closes."""
 
-    def __init__(self, program: ToolProgram, *, spawns: CallerSpawns = SPAWNS) -> None:
-        """Ask `program`; `spawns` is what PC audio opened."""
+    def __init__(self, program: ToolProgram) -> None:
+        """Ask `program`."""
         super().__init__()
         self._program = program
-        self._spawns = spawns
         self._lock = threading.Lock()
         self._listed = _Listed()
 
@@ -180,21 +184,9 @@ class WindowOps:
         reached = self._reached(record, rows) if rows else None
         return Result(seen.text, Origin.PROCESS, delivered=reached, note=seen.note)
 
-    def keep_open(self, windows: Iterable[desktop.Identity] | None) -> None:
-        """Forget which windows PC audio opened that are not among `windows`, all that are open.
-
-        None: it is not known which are.
-        """
-        if windows is not None:
-            self._spawns.keep_only(itertools.starmap(WindowId, windows))
-
-    def known[T: _Windows | _MayChange | _Changed](self, found: T | Failed) -> T:
-        """Return what the program did; what it did not do is raised.
-
-        What PC audio opened and is closed now is forgotten as soon as the windows are known, also
-        when it did nothing.
-        """
-        self.keep_open(found.open)
+    @staticmethod
+    def known[T: _Windows | _MayChange | _Changed](found: T | Failed) -> T:
+        """Return what the program did; what it did not do is raised."""
         return desktop.found(found, Origin.PROCESS)
 
     def _reached(self, record: _Listed, rows: dict[int, str]) -> Callable[[str], None]:
@@ -234,13 +226,13 @@ class WindowOps:
 
     @staticmethod
     def owner_request(action: str = _CHANGE["action"]) -> Request:
-        """Return the request, unless it is neither the owner's own nor may act for them.
+        """Return the request, unless it is not the owner's own.
 
         Raises:
             OperationRefusedError: it may not do `action`.
         """
         request = current_request()
-        if request is None or not request.may_act_for_owner:
+        if request is None or not request.owner_asked:
             raise OperationRefusedError(wording.owner_only(action, not_owner_because(request)))
         return request
 
@@ -260,12 +252,11 @@ class WindowOps:
         listed = self.listed(int(args["window"])).identity
         return {"window": [listed.address, listed.stable, listed.klass, listed.pid]}
 
-    def _setting(self, request: Request) -> dict[str, Any]:
-        opened = self._spawns.opened() if request.foreign else []
+    @staticmethod
+    def _setting(request: Request) -> dict[str, Any]:
         return {
             "caller": desktop.caller(),
             "socket": desktop.hyprland_socket(),
-            "opened": [[one.address, one.stable, one.klass, one.pid] for one in opened],
             "outside": bool(request.outside - LISTING_OR_REMEMBERED),
             **desktop.folders(),
         }
@@ -341,8 +332,8 @@ class WindowOps:
     def bind_close(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind the number to the window it named; only on the owner's own words.
 
-        Refused are what is not the owner's own request, outside text in it, a call from PC audio on
-        a window it did not open, a fullscreen window, and one beside a fullscreen window.
+        Refused are what is not the owner's own request, outside text in it, a fullscreen window
+        and one beside a fullscreen window.
         """
         request = self._may_close()
         asked, setting = {"named": self._whose(args)}, self._setting(request)

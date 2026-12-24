@@ -122,7 +122,7 @@ fn model(place: &Place, args: ToMode, setting: &Setting, stop: &Stop, asks: &dyn
     let Some(to) = Mode::named(&args.mode) else {
         return error(sentence("switch_no_mode", &[("to", args.mode)]));
     };
-    let owns = |request: &Request| !request.scheduled && (!request.foreign || request.delegated);
+    let owns = |request: &Request| !request.scheduled && !request.foreign;
     if setting.by == Wants::Model && !setting.request.as_ref().is_some_and(owns) {
         return error(sentence("switch_not_owner", &[]));
     }
@@ -206,7 +206,6 @@ fn profile(place: &Place, args: &ToProfile, request: Option<&Request>, id: &str)
     };
     let owner = OwnerOnly {
         action: "switch profiles".into(),
-        allow_delegated: false,
         allow_scheduled: false,
         allow_overlap: false,
         // Text of earlier turns does not refuse it: voice and chat share one session. The user's words

@@ -38,7 +38,6 @@ struct Case {
     action: String,
     workspace: Option<String>,
     caller: Value,
-    opened: Value,
     /// The windows while it is looked at, and when it is done.
     first: String,
     then: String,
@@ -116,30 +115,20 @@ fn ask(
     (said, ran)
 }
 
-/// The answer as the cases have it: every open window beside it, when Python looked at them.
-fn plain(mut said: Value, case: &Value) -> Value {
-    let what = if said["done"].is_object() {
-        "done"
-    } else {
-        "failed"
-    };
-    let open = said[what].as_object_mut().unwrap().remove("open").unwrap();
+/// The answer as the cases have it.
+fn plain(mut said: Value) -> Value {
     if let Some(window) = said["done"].get("window").cloned() {
         said["done"].as_object_mut().unwrap().remove("window");
         for name in ["app", "title", "address"] {
             said["done"][name] = window[name].clone();
         }
     }
-    said["open"] = if case["open"].is_null() {
-        Value::Null
-    } else {
-        open
-    };
     said
 }
 
 fn changes_as_said(folders: &[PathBuf], case: &Case) -> Result<(), String> {
-    let setting = json!({"caller": case.caller, "opened": case.opened, "outside": false, "entries": folders, "until": later(60.0)});
+    let setting =
+        json!({"caller": case.caller, "outside": false, "entries": folders, "until": later(60.0)});
     let mut args = json!({"named": case.named});
     let (check, act) = if case.close {
         ("check_close", "pc_window_close")
@@ -163,7 +152,7 @@ fn changes_as_said(folders: &[PathBuf], case: &Case) -> Result<(), String> {
         false,
     );
     let bound = checked["done"]["window"].clone();
-    let checked = plain(checked, &case.checked);
+    let checked = plain(checked);
     if checked != case.checked || !ran.is_empty() {
         return first(&checked, &case.checked);
     }
@@ -172,7 +161,7 @@ fn changes_as_said(folders: &[PathBuf], case: &Case) -> Result<(), String> {
     }
     args["bound"] = bound;
     let (done, ran) = ask(act, args, &setting, &case.then, case.told.clone(), false);
-    let done = plain(done, &case.done);
+    let done = plain(done);
     if done != case.done {
         return first(&done, &case.done);
     }
@@ -247,11 +236,11 @@ fn takes(after: &[String]) -> Told {
 }
 
 fn user() -> Value {
-    json!({"foreign": false, "delegated": false, "sandboxed": false, "noted": "", "scheduled": false, "overlap": false})
+    json!({"foreign": false, "sandboxed": false, "noted": "", "scheduled": false, "overlap": false})
 }
 
 fn setting() -> Value {
-    json!({"caller": user(), "opened": [], "outside": false, "entries": [], "until": later(60.0)})
+    json!({"caller": user(), "outside": false, "entries": [], "until": later(60.0)})
 }
 
 fn moving(place: &str) -> Value {
@@ -319,45 +308,24 @@ fn what_is_too_late_or_not_wanted_any_more_is_not_done() {
 
 /// Python says who asks and what the request read, and when it does not, nobody may.
 #[test]
-fn only_the_user_changes_and_closes_a_window_that_others_did_not_open() {
+fn only_the_user_changes_and_closes_a_window() {
     let open = listed(&[window(&json!({}))]);
     let moved = listed(&[window(&json!({"workspace": {"address": "3"}}))]);
-    let own = json!([["0xa1", "1a", "org.omarchy.editor", 7]]);
-    let other = json!([["0xa1", "1b", "org.omarchy.editor", 7]]);
-    let who = |more: Value| {
+    let who = |name: &str, value: Value| {
         let mut caller = user();
-        for (name, value) in more.as_object().unwrap() {
-            caller[name] = value.clone();
-        }
+        caller[name] = value;
         caller
     };
-    let heard = json!({"foreign": true, "delegated": true});
-    for (caller, opened, outside, may_move, may_close) in [
-        (user(), json!([]), json!(false), true, true),
-        (user(), json!([]), json!(true), true, false),
-        (user(), json!([]), Value::Null, true, false),
-        (who(heard.clone()), own.clone(), json!(false), true, true),
-        (who(heard.clone()), other, json!(false), false, false),
-        (who(heard), json!([]), json!(false), false, false),
-        (
-            who(json!({"foreign": true})),
-            own,
-            json!(false),
-            false,
-            false,
-        ),
-        (
-            who(json!({"noted": "closed"})),
-            json!([]),
-            json!(false),
-            false,
-            false,
-        ),
-        (Value::Null, json!([]), json!(false), false, false),
+    for (caller, outside, may_move, may_close) in [
+        (user(), json!(false), true, true),
+        (user(), json!(true), true, false),
+        (user(), Value::Null, true, false),
+        (who("foreign", json!(true)), json!(false), false, false),
+        (who("noted", json!("closed")), json!(false), false, false),
+        (Value::Null, json!(false), false, false),
     ] {
         let mut setting = setting();
         setting["caller"] = caller.clone();
-        setting["opened"] = opened;
         setting["outside"] = outside.clone();
         if outside.is_null() {
             setting.as_object_mut().unwrap().remove("outside");

@@ -21,7 +21,6 @@ def request_fields(request: Request, tool: str, *, private: bool = False) -> dic
     before = request.before.get(tool)  # of the other tools nothing is compared
     return {
         "foreign": request.foreign,
-        "delegated": request.delegated,
         "scheduled": request.scheduled,
         "overlap": request.pc_overlap,
         "noted": request.noted,

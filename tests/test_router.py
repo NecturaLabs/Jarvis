@@ -24,7 +24,6 @@ from jarvis_host.app import (
     system_prompt,
 )
 from jarvis_host.osskills import OsSkill
-from jarvis_host.pc.hearing import PcAudioAuthority
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import window_ops
@@ -50,7 +49,6 @@ def _full_config() -> Config:
     config = Config()
     return config.model_copy(
         update={
-            "audio": config.audio.model_copy(update={"listen_to_pc": True}),
             "shell": config.shell.model_copy(update={"enabled": True}),
             "coding": config.coding.model_copy(
                 update={
@@ -96,9 +94,6 @@ def _registry(
         channel_limits(config, channel),
         channel,
         watching=watch,
-        audio_authority=PcAudioAuthority(
-            config.audio, tmp_path / "audio-authority.json", AuditLog(None)
-        ),
         recording=recording,
         voice_control=VoiceControl(config.audio.voice),
         coding=coding,
@@ -208,8 +203,9 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # for `ask_owner`, which only that window showed.
 # Changed on purpose again (2026-12-23, ADR 0085): the chat prompt no longer calls a standalone HTML
 # page an artifact. And (2026-12-24): both say what `&lt;` and `&gt;` stand for in outside text.
+# Changed on purpose again (2026-12-24, ADR 0078): the voice prompt names `jarvis --pc-audio`.
 _PROMPT_SHA256 = {
-    "voice": "7166007ffe1b21d660e98ed37df3ba4c5e64286db76578b2c1b7c55b6375dd4d",
+    "voice": "154b9e13ce34aadb4cb796f33330c6e2d338c81154dafe7843000afd4db977a8",
     "chat": "dfa8b87fd15832fb6e2a243c31f549b594cdd1926b7a05dc9a59f6b79998f6dc",
 }
 

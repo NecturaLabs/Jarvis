@@ -5,7 +5,6 @@ use std::{collections::HashMap, path::Path};
 use jarvis_tools_desktop::{
     game,
     hyprland::{listing, workspace},
-    windows::Identity,
 };
 use serde_json::Value;
 
@@ -18,7 +17,6 @@ pub struct Window {
     pub fullscreen: bool,
     /// Hyprland lists it as a game's.
     pub game: bool,
-    pub identity: Identity,
 }
 
 impl Window {
@@ -54,7 +52,6 @@ pub fn read(socket: Option<&Path>) -> Option<Vec<Window>> {
             workspace: workspace(client, "workspace").filter(|name| !name.is_empty()),
             fullscreen: is_full("fullscreen") || is_full("fullscreenClient"),
             game: game::is_marked(client),
-            identity: Identity::of(client),
         }
     });
     Some(windows.collect())

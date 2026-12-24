@@ -1,4 +1,4 @@
-"""What people heard in PC audio may make Jarvis do under the owner's grant (#81)."""
+"""What people heard in PC audio may make Jarvis do (#81)."""
 
 import json
 from typing import Any
@@ -27,8 +27,7 @@ def _say(text: str) -> dict[str, Any]:
     return {"role": "assistant", "content": text}
 
 
-def _granted(model: ScriptedModel, counter: Counter, names: list[str]) -> tuple[Agent, AuditLog]:
-    """An agent whose owner granted PC audio their tool access."""
+def _asked(model: ScriptedModel, counter: Counter, names: list[str]) -> tuple[Agent, AuditLog]:
     audit = AuditLog(None)
     agent = Agent(
         model,
@@ -37,7 +36,6 @@ def _granted(model: ScriptedModel, counter: Counter, names: list[str]) -> tuple[
         audit,
         {},
         clock=Clock(),
-        audio_authorized=lambda _at: True,
     )
     return agent, audit
 
@@ -47,21 +45,21 @@ def _heard(agent: Agent) -> str:
     return agent.handle("do it", hooks, origin=Origin.PC_AUDIO)
 
 
-def test_a_granted_call_takes_a_screenshot_as_the_owner_would() -> None:
+def test_a_call_takes_no_screenshot() -> None:
     counter = Counter()
-    model = ScriptedModel([_call("pc_screenshot", {"q": "x"}), _say("Took it.")])
-    agent, _ = _granted(model, counter, ["pc_screenshot"])
+    model = ScriptedModel([_call("pc_screenshot", {"q": "x"}), _say("I can't.")])
+    agent, _ = _asked(model, counter, ["pc_screenshot"])
 
     _heard(agent)
 
-    assert counter.runs == [{"op": "pc_screenshot", "q": "x"}]
+    assert counter.runs == []
 
 
-def test_a_call_never_changes_the_volume_even_under_the_grant() -> None:
+def test_a_call_never_changes_the_volume() -> None:
     for name in sorted(HEARD_NEVER_CHANGES):
         counter = Counter()
         model = ScriptedModel([_call(name, {"q": "100"}), _say("I can't change that.")])
-        agent, audit = _granted(model, counter, [name])
+        agent, audit = _asked(model, counter, [name])
 
         _heard(agent)
 
@@ -72,7 +70,7 @@ def test_a_call_never_changes_the_volume_even_under_the_grant() -> None:
 def test_a_call_may_still_ask_what_the_volume_is() -> None:
     counter = Counter()
     model = ScriptedModel([_call("pc_volume", {}), _say("It is at 40.")])
-    agent, _ = _granted(model, counter, ["pc_volume"])
+    agent, _ = _asked(model, counter, ["pc_volume"])
 
     _heard(agent)
 
@@ -82,7 +80,7 @@ def test_a_call_may_still_ask_what_the_volume_is() -> None:
 def test_the_owner_changes_the_volume_as_before() -> None:
     counter = Counter()
     model = ScriptedModel([_call("pc_volume", {"q": "100"}), _say("Done.")])
-    agent, _ = _granted(model, counter, ["pc_volume"])
+    agent, _ = _asked(model, counter, ["pc_volume"])
 
     agent.handle("louder", Hooks())
 

@@ -1,5 +1,5 @@
 //! What is listed of a PC's processes and which may be stopped, from the cases that Python was held to
-//! (`contracts/cases/processes.json`, `stops.json` and `stops_opened.json`). Stopping is tried on processes that these tests started, and on no others.
+//! (`contracts/cases/processes.json` and `stops.json`). Stopping is tried on processes that these tests started, and on no others.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
@@ -36,8 +36,6 @@ struct Pc<A> {
     processes: Vec<Process>,
     windows: Option<Vec<Value>>,
     asked: Vec<A>,
-    /// The windows that requests heard in PC audio opened. Without them, the user asks.
-    opened: Option<Value>,
     stat: Option<String>,
     now: Option<f64>,
 }
@@ -201,13 +199,9 @@ fn processes_are_listed_as_the_shared_cases_say() {
 fn processes_are_stopped_as_the_shared_cases_say() {
     type Asked = ((u32, String, u64), Option<Value>);
     let folder = Folder::new("checks");
-    let pcs = [
-        include_str!("../../../contracts/cases/stops.json"),
-        include_str!("../../../contracts/cases/stops_opened.json"),
-    ];
-    let pcs = pcs.map(|pcs| serde_json::from_str::<Vec<Pc<Asked>>>(pcs).unwrap());
-    assert!(pcs.iter().all(|pcs| !pcs.is_empty()));
-    let pcs: Vec<_> = pcs.into_iter().flatten().collect();
+    let pcs = include_str!("../../../contracts/cases/stops.json");
+    let pcs: Vec<Pc<Asked>> = serde_json::from_str(pcs).unwrap();
+    assert!(!pcs.is_empty());
     for (number, pc) in pcs.into_iter().enumerate() {
         let place = pc.write(&folder.0.join(number.to_string()));
         for ((pid, program, started), why) in pc.asked {
@@ -215,8 +209,6 @@ fn processes_are_stopped_as_the_shared_cases_say() {
                 "pid": pid,
                 "program": program,
                 "started": started,
-                "foreign": pc.opened.is_some(),
-                "opened": pc.opened.clone().unwrap_or_else(|| json!([])),
             });
             let said = call("check_process", listed.clone(), place.clone()).unwrap();
             let said = said.get("failed").map(|failed| {
@@ -267,8 +259,6 @@ impl Orbit {
             "pid": self.child.id(),
             "program": "orbit",
             "started": 500_000,
-            "foreign": false,
-            "opened": [],
             "force": false,
             "until": until,
         });

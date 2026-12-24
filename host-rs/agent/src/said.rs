@@ -33,7 +33,8 @@ pub struct Said {
     pub model: Words,
     pub profile: Words,
     pub addendum: Words,
-    pub pc_audio: Words,
+    /// What the voice hears of the PC's own sound: nothing. The chat never hears a sound.
+    pub pc_audio: String,
     pub toolbox: Words,
     pub persona: Persona,
     pub voice: Voice,

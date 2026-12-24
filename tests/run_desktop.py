@@ -26,7 +26,7 @@ from rust_relay import RELAYED, Nowhere, Relay, World
 
 from jarvis.operations import OperationError
 from jarvis_host.pc import apps, screenshot, windows
-from jarvis_host.pc.spawned import SPAWNS, WindowId
+from jarvis_host.pc.windows import WindowId
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from jarvis.config import AppConfig
     from jarvis.operations import Result
     from jarvis.pictures import PictureCache
-    from jarvis_host.pc.spawned import CallerSpawns
     from jarvis_host.pc.windows import Win
 
 # An editor that is installed, and no game.
@@ -396,8 +395,6 @@ class WindowOps(windows.WindowOps):
     def __init__(
         self,
         desktop: Desktop,
-        *,
-        spawns: CallerSpawns = SPAWNS,
         **_time: object,  # a test's clock: the program waits for real
     ) -> None:
         """Serve `desktop`."""
@@ -407,7 +404,7 @@ class WindowOps(windows.WindowOps):
         PC.ends.append(served.close)
         self.desktop, self.socket = desktop, served.path
         place = {"socket": str(served.path), "entries": [str(folder)], "steam": []}
-        super().__init__(_At(**place), spawns=spawns)
+        super().__init__(_At(**place))
 
 
 class ScreenshotOps(screenshot.ScreenshotOps):
@@ -446,20 +443,19 @@ def _on(fake: object, installed: Mapping[str, AppConfig]) -> _At:
 class AppOps(apps.AppOps):
     """`open_app` of one test. Its clock goes on by as much as the program took."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - what a test says of its PC
+    def __init__(
         self,
         listed: Mapping[str, AppConfig],
         fake: object,
         *,
         clock: Any = None,  # ruff: ignore[any-type] - a test's own
         sleep: object = None,
-        spawns: CallerSpawns = SPAWNS,
         installed: Callable[[], Mapping[str, AppConfig]] | None = None,
     ) -> None:
         """Serve `fake`."""
         del sleep
         at = _on(fake, {} if installed is None else installed())
-        super().__init__(at, listed, installed=installed is not None, spawns=spawns)
+        super().__init__(at, listed, installed=installed is not None)
         self._time = clock
 
     @override

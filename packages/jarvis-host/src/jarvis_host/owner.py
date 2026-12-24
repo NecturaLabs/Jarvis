@@ -7,10 +7,10 @@ says them in any words and Jarvis saves them with `set_owner_details`. The Rust 
 file, comments included. The details that are set are read into every request's instructions, by
 voice and in the chat, so they hold across conversations and restarts.
 
-Only the owner's own request may change them: a request heard in PC audio, even under the owner's
-authority, or a scheduled one may not. With outside text in the request or the conversation it
-remembers, a call is serious (ADR 0033), as `remember`'s is: it is refused for a request PC audio
-played over. Nothing asks first (ADR 0041).
+Only the owner's own request may change them: a request heard in PC audio or a scheduled one may
+not. With outside text in the request or the conversation it remembers, a call is serious (ADR
+0033), as `remember`'s is: it is refused for a request PC audio played over. Nothing asks first (ADR
+0041).
 """
 
 import logging

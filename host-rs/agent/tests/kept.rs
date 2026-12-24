@@ -210,33 +210,17 @@ fn the_audit_log_has_words_only_as_the_user_allows() {
 }
 
 #[test]
-fn who_is_heard_is_named_by_the_programs_that_are_listened_to() {
-    for (apps, source) in [
-        ("[\" discord \"]", "discord"),
-        (
-            "[\"discord\", \"mpv\"]",
-            "one of the monitored apps (discord, mpv)",
-        ),
-        ("[]", "the PC speakers"),
-    ] {
-        let home = Home::new(&format!(
-            "[audio]\nlisten_to_pc = true\npc_audio_apps = {apps}\n"
-        ));
-        voice(&home, &groups::all, vec![replies("Hm.")], |bench| {
-            let mut talk = bench.talk(|_| {});
-            bench.says(&mut talk, "Could you stop the music for us?", heard());
-            let asked = &bench.asked()[0];
-            let prompt = text(&asked[0], "content");
-            assert!(prompt.contains(&format!("heard from {source}")), "{prompt}");
-            let said = last(asked);
-            assert!(
-                said.starts_with(&format!("(Heard from {source},")),
-                "{said}"
-            );
-            let words = "<heard>Could you stop the music for us?</heard>";
-            assert!(said.ends_with(words), "{said}");
-        });
-    }
+fn who_is_heard_in_a_call_is_told_apart_from_the_user() {
+    let home = Home::new(SETTINGS);
+    voice(&home, &groups::all, vec![replies("Hm.")], |bench| {
+        let mut talk = bench.talk(|_| {});
+        bench.says(&mut talk, "Could you stop the music for us?", heard());
+        let asked = &bench.asked()[0];
+        let said = last(asked);
+        assert!(said.starts_with("(Heard "), "{said}");
+        let words = "<heard>Could you stop the music for us?</heard>";
+        assert!(said.ends_with(words), "{said}");
+    });
 }
 
 #[test]
@@ -535,21 +519,10 @@ fn a_conversation_is_forgotten_by_the_tools_of_every_mode_it_was_in() {
     assert!(over.len() == 2 && over[0] != over[1], "{over:?}");
 }
 
-/// Neither who is heard on this PC nor a job changes the mode of the user's Jarvis, unless the user let
-/// those they hear act for them.
+/// Neither who is heard on this PC nor a job changes the mode of the user's Jarvis.
 #[test]
 fn only_a_request_of_the_user_changes_the_mode() {
-    let delegated = Whose {
-        is_delegated: true,
-        ..heard()
-    };
-    let cases = [
-        (users(), true),
-        (delegated, true),
-        (heard(), false),
-        (due(), false),
-    ];
-    for (whose, is_changed) in cases {
+    for (whose, is_changed) in [(users(), true), (heard(), false), (due(), false)] {
         let coding = calls(&[("switch_model", json!({"mode": "coding"}))]);
         let whom = format!("{whose:?}");
         let tools = all_do(|asked: &Asked<'_>| {

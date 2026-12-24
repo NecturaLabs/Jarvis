@@ -44,7 +44,6 @@ pub struct Music {
     session: String,
     /// The settings and the login, as the toolbox takes them.
     given: Value,
-    may_others_change: bool,
     held: Arc<Held>,
     speech: Arc<Client>,
 }
@@ -104,7 +103,6 @@ impl Music {
         Self {
             session: format!("spotify-{login}"),
             given,
-            may_others_change: set["playlist_changes_by_others"] == true,
             held: Held::of(&login),
             speech,
         }
@@ -114,21 +112,17 @@ impl Music {
         asked.tool.name == LIBRARY && asked.args.get("change").is_none_or(|it| it != "unlike")
     }
 
-    /// Only the user's own request, made now, changes a playlist, unless they let others.
+    /// Only the user's own request, made now, changes a playlist.
     fn may_change(&self, asked: &Asked<'_>) -> Result<(), Failed> {
         if self.given["playlist_changes"] != true {
             return Err(Failed::new(How::Failed, said("library", "changes_off")));
         }
         let rule = OwnerOnly {
             action: "change a playlist".into(),
-            allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: false,
             allowed_outside: None,
         };
-        if self.may_others_change {
-            return Ok(());
-        }
         asked.moment.allows(&rule)
     }
 

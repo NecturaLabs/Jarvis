@@ -42,7 +42,7 @@ class Voice:
         With `makes_out`, seconds and whether they were a stop, words are said there that have to be
         made out first. `over` holds words that are said over the request: `at` a thing told and its
         number, their `text`, and with it what else a `Steer` has. `whose` is what `handle` is told
-        of whose request it is; with `granted`, the owner let those heard in PC audio act for them.
+        of whose request it is.
         """
         super().__init__()
         self.asked = asked
@@ -166,14 +166,13 @@ def main() -> None:
 
     voice = Voice({})
     control = VoiceControl(config.load().audio.voice)
-    hears_pc = config.load().audio.listen_to_pc
 
     def begun() -> VoiceAgent:
         """Put it together as the voice service does, with the watches as its only own tools."""
         cfg = config.load()
         audit = AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}, privacy=cfg.privacy)
         watch = ScreenWatch(window_ops(cfg.tools), process_ops(cfg.tools), audit=audit)
-        has = {"authority": True, "recalls_s": 0, "records": True, "speaks": True, "watches": True}
+        has = {"records": True, "speaks": True, "watches": True}
         about = {
             "python": sys.executable,
             "version": __version__,
@@ -183,9 +182,7 @@ def main() -> None:
         service = Service(
             about,
             lambda: Registry(watch.operations()),
-            # What the owner lets those heard in PC audio do is known to the service alone.
-            lambda _at: bool(voice.asked.get("granted")),
-            lambda: {"voice": control.setting(), "hears_pc": hears_pc},
+            lambda: {"voice": control.setting()},
             lambda: reads_pictures(modes.effective(cfg, modes.current())),
             download.downloads(cfg.tools).tell,
         )
@@ -201,7 +198,6 @@ def main() -> None:
         _chooses(asked)
         if "voice" in asked:
             control.reload(lambda _before, voice=asked["voice"]: voice)
-        hears_pc = asked.get("hears_pc", hears_pc)
         if "reads" in asked:
             came.append({"reads": getattr(agent, asked["reads"])()})
             continue

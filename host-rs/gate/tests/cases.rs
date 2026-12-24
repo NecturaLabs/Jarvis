@@ -90,7 +90,6 @@ fn request(case: &Value) -> Request {
     let is = |key: &str| case[key] == true;
     let mut request = Request {
         foreign: is("foreign"),
-        delegated: is("delegated"),
         scheduled: is("scheduled"),
         overlap: is("overlap"),
         noted: text(&case["noted"]),
@@ -144,7 +143,7 @@ fn told(cases: &Value, case: &Value) -> Value {
     }
     if let Some(given) = tool["owner_only"].as_object().cloned() {
         let mut only = json!({
-            "allow_delegated": false, "allow_scheduled": false, "allow_overlap": true,
+            "allow_scheduled": false, "allow_overlap": true,
             "allowed_outside": null,
         });
         only.as_object_mut().unwrap().extend(given);

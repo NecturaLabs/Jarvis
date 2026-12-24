@@ -95,7 +95,6 @@ struct Audio {
     follow_up_s: f64,
     barge_in: bool,
     listen_when_locked: bool,
-    listen_to_pc: bool,
 }
 
 #[derive(Deserialize)]
@@ -209,7 +208,6 @@ impl Audio {
             ("follow_up", &seconds(self.follow_up_s)),
             ("barge_in", &yes(self.barge_in)),
             ("locked", &yes(self.listen_when_locked)),
-            ("pc_audio", &yes(self.listen_to_pc)),
         ];
         say("wake", &about)
     }

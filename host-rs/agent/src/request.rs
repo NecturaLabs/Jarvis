@@ -129,9 +129,6 @@ impl Wish {
     fn told(&self) -> Value {
         let whose = &self.whose;
         let mut line = json!({"text": self.words, "origin": whose.origin()});
-        if whose.is_delegated {
-            line["delegated"] = true.into();
-        }
         if !whose.steered_by.is_empty() {
             line["steered_by"] = json!(whose.steered_by);
         }
@@ -847,7 +844,6 @@ impl Round<'_> {
         let mut messages = seen.messages();
         let mut request = Request {
             foreign: is_call,
-            delegated: whose.is_delegated,
             scheduled: whose.is_scheduled,
             // Nobody else's words are ever among them. The first are what the request began with.
             words: vec![whose.own(asked.words).into()],
@@ -907,9 +903,8 @@ impl Round<'_> {
         begins: &Begins,
     ) -> Value {
         // With words that joined it before it went on in this mode.
-        let is_granted = turn.request.delegated;
         let heard = turn.overheard.iter();
-        let heard = heard.map(|words| call::part(self.setup, is_granted, words));
+        let heard = heard.map(|words| call::part(words));
         let first = (!asked.whose.is_foreign).then_some(asked.words);
         let words = first
             .into_iter()
@@ -952,7 +947,7 @@ impl Round<'_> {
         };
         let mut name = String::new();
         let request = if asked.whose.is_foreign {
-            let note = call::note(self.setup, asked.whose.is_delegated);
+            let note = call::note();
             with_added(&call::heard(&note, asked.words), turn)
         } else {
             with_added(asked.words, turn)

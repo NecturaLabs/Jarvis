@@ -30,7 +30,6 @@ PRE_ROLL_FRAMES = 5
 # The wake word's tail is kept only when speech follows it within this many frames (160 ms):
 # then the request was said straight after the wake word and may start inside the tail.
 TAIL_GAP_FRAMES = 2
-WAKE_DEDUPE_S = 2.0
 # How long the owner has to start a request after the wake word said over Jarvis's speech, which
 # is held meanwhile: with no request by then, the reply goes on from the sentence it cut. LiveKit
 # Agents resumes after the same 2 s (`false_interruption_timeout`).
@@ -44,14 +43,13 @@ BARGE_SPEECH_S = 0.5
 # Trailing silence after which a request is transcribed early, while the end of speech is still
 # waited for (`audio.end_silence_s`); the result is used only when nothing more was said.
 EARLY_AFTER_S = 0.3
-PC_ECHO_WAIT_S = 2 * FRAME_S  # give the PC wake detector two frames to catch up to the mic
 SCREEN_GRACE_S = 10.0  # no screen check starts this soon after a request, speech or a line
 SCREEN_LOCK_CACHE_S = 5.0  # how long the answer to "is the screen locked" is kept
-PAUSED_POLL_S = 1.0  # how often a paused PC-audio watcher looks whether Jarvis was resumed
 SCREEN_LOCK_MAX_S = 60.0  # the longest it is kept while the screen stays locked (it doubles)
 SORRY_INTERNAL = "Something went wrong on my side, so that request stopped."
 UNHEARD = "I can't reach what turns speech into text."
 NO_SPEECH = "no speech"  # why a capture that timed out before any speech ended
+ECHO = "the PC played it"  # why a capture that is what the speakers played is no request
 END_OF_SPEECH = "end of speech"  # why a capture that ended on trailing silence ended
 WAKING = "One moment, waking up."
 STILL_WAITING = "Still loading the model."
@@ -83,9 +81,8 @@ class State(StrEnum):
 
 
 # A wake word alone is greeted aloud, never the same way twice running, and the request after it
-# is taken without another wake word. Heard in PC audio (the owner's choice, 2026-11-28), a bare
-# wake word is greeted at once; at the microphone the chime plays at once and the greeting follows
-# when nothing is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
+# is taken without another wake word. The chime plays at once and the greeting follows when nothing
+# is said for `audio.wake_greeting_s` (the owner, 2026-12-01: too little was said aloud
 # when Jarvis heard its name, so an owner who waited after it thought it had not heard).
 GREETINGS = (
     "Yes?",
@@ -97,8 +94,8 @@ GREETINGS = (
     "Here. What do you need?",
     "Hi, I'm listening.",
 )
-# Greetings that name the owner, mixed in with those above when a name is set, at the microphone
-# or in PC audio (the owner, 2026-12-03): some greetings say it, not every one.
+# Greetings that name the owner, mixed in with those above when a name is set (the owner,
+# 2026-12-03): some greetings say it, not every one.
 NAMED_GREETINGS = (
     "Yes, {name}?",
     "Hi {name}, I'm listening.",
@@ -111,10 +108,3 @@ def greetings(name: str) -> list[str]:
     """Return the greetings to choose from: the plain ones, and with a name those naming it."""
     name = name.strip()
     return [*GREETINGS, *(line.format(name=name) for line in NAMED_GREETINGS if name)]
-
-
-PC_PROMPT_WAIT_S = 10.0
-# How long a microphone request taken as PC audio waits for a PC capture still going, to see
-# whether it holds the same words (#115): about a request's trailing silence and a little more.
-PC_LINK_WAIT_S = 3.0
-MAX_PC_REQUESTS = 16  # bound the RAM held by requests from outside the microphone

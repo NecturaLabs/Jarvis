@@ -3,8 +3,7 @@
 `jarvis-tools` takes the picture with `grim` (`host-rs/tools-desktop/src/screenshot.rs`): the whole
 screen as it shows now, or one window by its Hyprland id, which works for a window on a workspace
 that is not on screen, so the owner's view never changes. No window is moved, resized or focused.
-Only the owner's own request takes one, or a request heard in PC audio while the owner's grant is on
-(`Request.may_act_for_owner`); without the grant it is refused.
+Only the owner's own request takes one.
 
 The program saves the picture as a PNG where Omarchy saves screenshots, named as Omarchy names them,
 and copies it to the clipboard. Python shows it in the chat. The model is told what was taken; where
@@ -57,7 +56,6 @@ class _Taken(BaseModel):
     path: str
     what: str
     copied: bool
-    open: list[desktop.Identity] | None  # every window, when a listed one was taken
 
 
 _TAKES: Final = desktop.Call("pc_screenshot", _Taken)
@@ -105,7 +103,7 @@ class ScreenshotOps:
             UncertainOutcomeError: another picture than the one asked for was named.
         """
         request = current_request()
-        refuse_unless_owner(request, _SAID["action"], allow_delegated=True, allow_scheduled=True)
+        refuse_unless_owner(request, _SAID["action"], allow_scheduled=True)
         stamp = self._now().strftime("%Y-%m-%d_%H-%M-%S")  # as Omarchy names them
         folder = self._folder.absolute()
         setting = {
@@ -117,9 +115,7 @@ class ScreenshotOps:
             "until": desktop.until(BEGIN_S),
         }
         missing = _SAID["failed"].format(why=_SAID["error"])
-        done = _TAKES.act(self._program, self._asked(args, stamp), setting, missing)
-        self._windows.keep_open(done.open)
-        taken = desktop.found(done)
+        taken = desktop.found(_TAKES.act(self._program, self._asked(args, stamp), setting, missing))
         path = Path(taken.path)
         if path.parent != folder or not _is_named(path.name, stamp):
             raise UncertainOutcomeError(desktop.LOST)

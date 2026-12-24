@@ -8,21 +8,19 @@ import time
 from typing import TYPE_CHECKING, Literal
 
 from jarvis import logfiles
-from jarvis.policy import Origin
 from jarvis_host.audio import (
     AudioError,
     OverSpeech,
 )
 from jarvis_host.voice.capture import (
-    same_wake,
     why_no_request,
     with_lead,
 )
 from jarvis_host.voice.constants import (
     BARGE_SPEECH_S,
+    ECHO,
     FRAME_S,
     MIN_REQUEST_SPEECH_S,
-    PC_ECHO_WAIT_S,
     RESUME_AFTER_S,
     STEER_POLL_S,
     State,
@@ -161,8 +159,6 @@ class VoiceWatch(VoiceHearing):
     def _stopped_by_wake(self, frames: Iterator[NDArray[np.int16]], *, speaking: bool) -> bool:
         """Act on a wake word heard while Jarvis works or speaks; True when listening is over."""
         wake_at = self._clock()
-        if self._direct_pc_wake(wake_at) or self._echo_over_owner_reply(wake_at):
-            return False
         self._keep_clip(wake_at)
         # Spoken to while it speaks or works, Jarvis stops to listen: with a request, it answers
         # that; without, it goes on.
@@ -225,12 +221,11 @@ class VoiceWatch(VoiceHearing):
         Words the request in flight takes (`_steer_with`) steer it: what was not heard of the
         speech is dropped, the agent goes on with them, and listening goes on. Words it cannot
         take end it, and are answered next as a request of their own. With nothing said within
-        `RESUME_AFTER_S` (or too little), or words it may not take (PC audio over the owner's
-        reply), the speech goes on from the sentence it cut, as it does when the microphone
-        fails meanwhile. `lead` is speech that already held it (`_held_on_speech`), kept as the
-        words' start. Meanwhile the agent waits at its next step (`_cancelled_once_heard`). When
-        the owner's dictation starts meanwhile, it takes what was said, and Jarvis says nothing
-        more of this request.
+        `RESUME_AFTER_S` (or too little), the speech goes on from the sentence it cut, as it
+        does when the microphone fails meanwhile. `lead` is speech that already held it
+        (`_held_on_speech`), kept as the words' start. Meanwhile the agent waits at its next step
+        (`_cancelled_once_heard`). When the owner's dictation starts meanwhile, it takes what was
+        said, and Jarvis says nothing more of this request.
         """
         started = time.perf_counter()
         heard: Utterance | Literal["failed"] | None = "failed"
@@ -273,7 +268,8 @@ class VoiceWatch(VoiceHearing):
 
     def _end_held_clip(self, heard: Utterance | Literal["failed"] | None, wake_at: float) -> None:
         """End the clip of a wake whose held speech brought no request."""
-        if heard is None:  # dictation took what was said: its audio is dictation
+        # Dictation took what was said, or the PC played it: the audio is not said to Jarvis.
+        if heard is None or (isinstance(heard, Utterance) and heard.reason == ECHO):
             self._drop_clip(wake_at)
             self._drop_recording(wake_at)
         else:
@@ -321,14 +317,10 @@ class VoiceWatch(VoiceHearing):
         del samples, wake_at, capture_s
         return None
 
-    def _open_steering(self, origin: Origin, *, overlap: bool) -> None:
-        """Let the request now in flight take words said over it; `origin` says whose it is.
-
-        `overlap` is its `pc_overlap`: words heard with that mark when the request lacks it are a
-        request of their own, so they keep the refusals it brings.
-        """
+    def _open_steering(self) -> None:
+        """Let the request now in flight take words said over it."""
         with self._steer_lock:
-            self._steerable, self._steer_origin, self._steer_overlap = True, origin, overlap
+            self._steerable = True
 
     def _close_steering(self) -> None:
         """Take no more words into the request in flight: from now, they are their own request."""
@@ -424,15 +416,6 @@ class VoiceWatch(VoiceHearing):
         log.debug("heard over the held speech in %.2f s", time.perf_counter() - started)
         return heard
 
-    def _echo_over_owner_reply(self, wake_at: float) -> bool:
-        """Give the PC stream a chance to identify a mic wake as an echo before stopping speech."""
-        if self._pc is None or self._reply_origin is not Origin.OWNER_SPEECH:
-            return False
-        self._pc_woke.clear()
-        if not same_wake(self._pc_wake_at, wake_at):
-            self._pc_woke.wait(PC_ECHO_WAIT_S)
-        return same_wake(self._pc_wake_at, wake_at)
-
     def _heard_over_speech(self, frame: NDArray[np.int16]) -> bool:
         wake = self._wake
         return wake.heard_over_speech(frame) if isinstance(wake, OverSpeech) else wake.heard(frame)
@@ -467,17 +450,14 @@ class VoiceWatch(VoiceHearing):
                 # owner's request follows the wake word, so nothing is dropped then.
                 self._mic.drain()
                 self._wake.reset()
-                pc = self._pc
-                if pc is not None and not self._cfg.pc_audio_apps:
-                    pc.audio.drain()
 
     def _cancelled_once_heard(self) -> bool:
         """Say whether the request must stop, once a request said over the speech is heard out.
 
-        It is the agent's `cancelled` hook: while a watcher (the microphone's, or PC audio's over
-        a reply to PC audio) holds the speech to hear what follows the wake word, the agent waits
-        here, so it takes no step before it knows whether it must stop or take words that steer
-        it. Only the agent's own thread calls it, never a watcher.
+        It is the agent's `cancelled` hook: while the watcher holds the speech to hear what
+        follows the wake word, the agent waits here, so it takes no step before it knows whether
+        it must stop or take words that steer it. Only the agent's own thread calls it, never the
+        watcher.
         """
-        with self._hearing, self._pc_hearing:
+        with self._hearing:
             return self._cancelled()

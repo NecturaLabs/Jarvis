@@ -40,7 +40,6 @@ pub fn caller(asked: &Asked<'_>) -> Value {
 fn whose(request: &Request, is_contained: bool) -> Value {
     json!({
         "foreign": request.foreign,
-        "delegated": request.delegated,
         "sandboxed": is_contained,
         "noted": request.noted,
         "scheduled": request.scheduled,
@@ -57,12 +56,11 @@ pub fn folders(desk: &Desk) -> [(&'static str, Value); 2] {
     [("entries", stats::entries(desk).into()), ("steam", steam)]
 }
 
-/// What only the user's own request does, or one that they let act for them. `outside` is the text of
+/// What only the user's own request does. `outside` is the text of
 /// others that does not matter, where any does.
 pub fn owner_only(action: String, outside: Option<Vec<String>>) -> OwnerOnly {
     OwnerOnly {
         action,
-        allow_delegated: true,
         allow_scheduled: true,
         allow_overlap: true,
         allowed_outside: outside,
@@ -186,7 +184,7 @@ mod tests {
     #[test]
     fn the_toolbox_is_told_whose_request_it_is() {
         let usual = json!({
-            "foreign": false, "delegated": false, "sandboxed": false,
+            "foreign": false, "sandboxed": false,
             "noted": "", "scheduled": false, "overlap": false,
         });
         let is = |request: Request, name: &str| {
@@ -200,7 +198,6 @@ mod tests {
         #[rustfmt::skip]
         let () = {
             is(Request { foreign: true, ..no() }, "foreign");
-            is(Request { delegated: true, ..no() }, "delegated");
             is(Request { scheduled: true, ..no() }, "scheduled");
             is(Request { overlap: true, ..no() }, "overlap");
         };

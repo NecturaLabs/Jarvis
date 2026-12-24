@@ -4,8 +4,8 @@ Off unless `[shell] enabled` is set (ADR 0002): a shell cannot be bounded by com
 it is never part of what Jarvis can do by default, and `deny` in `[boundaries.classes]` still
 switches it off. When on, a call runs at once, unasked (ADR 0041); a serious one
 (`jarvis_host.pc.serious`) is refused when heard in PC audio or just after it. Only the owner's own
-request, with no outside text in it, may run one: not PC audio, even under the owner's grant, and
-not a scheduled job.
+request, with no outside text in it, may run one: not PC audio, and not a
+scheduled job.
 
 `jarvis-tools` runs it (ADR 0080): it starts the command in its scope, ends it and says how it went.
 Without the program nothing runs. Python keeps whose request it is, the folder a command is bound
@@ -264,9 +264,8 @@ class ShellOps:
         """Refuse unless the owner's own words, alone, asked for it.
 
         `refuse_unless_owner` raises `OperationError` for a request that is not the owner's (PC
-        audio, under the owner's grant too, or a scheduled job) or that outside text came into.
-        The grant hands PC audio the owner's tools, but never the shell: nothing asks first any
-        more (ADR 0041), and a shell command the owner did not say is refused.
+        audio or a scheduled job) or that outside text came into. Nothing asks first any more
+        (ADR 0041), so a shell command the owner did not say is refused.
         """
         refuse_unless_owner(
             current_request(),

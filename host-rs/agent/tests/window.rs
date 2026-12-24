@@ -383,7 +383,6 @@ fn what_a_request_begins_with_is_read_ahead_once_after_it_changed() {
         for voice in ["kokoro:bm_george", "kokoro:bf_emma"] {
             talk.live = Live {
                 voice: voice.into(),
-                hears_pc: Some(true),
             };
             assert_eq!([reads(talk), reads(talk)], [Some(true), None], "{voice}");
         }
@@ -682,10 +681,10 @@ fn the_summary_of_a_call_never_enters_the_users_conversation() {
     });
 }
 
-/// Those heard in PC audio act only while the user lets them, and never by a job.
+/// Those heard in PC audio only look things up, by a job too.
 #[test]
-fn a_request_from_a_call_acts_only_under_the_users_grant() {
-    for (is_delegated, is_scheduled) in [(false, false), (true, false), (false, true)] {
+fn a_request_from_a_call_does_not_act() {
+    for is_scheduled in [false, true] {
         let ran = Arc::new(Mutex::new(Vec::new()));
         let notes = ran.clone();
         let groups = move |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
@@ -704,7 +703,6 @@ fn a_request_from_a_call_acts_only_under_the_users_grant() {
         talks(&Home::new(SETTINGS), &groups, &model, |jarvis, talk| {
             let whose = Whose {
                 is_foreign: true,
-                is_delegated,
                 is_scheduled,
                 ..Whose::default()
             };
@@ -715,20 +713,11 @@ fn a_request_from_a_call_acts_only_under_the_users_grant() {
             let reply = jarvis.answer(talk, &wish, &Window::default(), &Stop::default());
             assert_eq!(reply.unwrap().text, "That is all.");
         });
-        let wanted: &[&str] = if is_delegated {
-            &["time_now", "spotify_pause"] // a look-up is no action
-        } else {
-            &["time_now"]
-        };
-        assert_eq!(*ran.lock().unwrap(), wanted);
+        assert_eq!(*ran.lock().unwrap(), ["time_now"]); // a look-up is no action
         let asked = model.asked.lock().unwrap();
         let first = asked[0]["messages"].to_string();
         assert!(first.contains("<heard>Pause it.</heard>"), "{first}");
-        assert_eq!(
-            first.contains("not from the owner.) <heard>"),
-            !is_delegated,
-            "{first}"
-        );
+        assert!(first.contains("not from the owner.) <heard>"), "{first}");
     }
 }
 

@@ -323,17 +323,6 @@
       "side_effect": false,
       "contained": true
     },
-    "pc_audio_authority": {
-      "description": "Grant or revoke owner-level tool access for people heard on the monitored audio. A grant stays on until revoked. Call only when the owner's own words in this request ask to grant or revoke it: never to check it, after a refusal, or to get another tool working.",
-      "offered": {"channel": "voice", "when": ["authority"]},
-      "parameters": {
-        "type": "object",
-        "properties": {"action": {"type": "string", "enum": ["grant", "revoke"]}},
-        "required": ["action"],
-        "additionalProperties": false
-      },
-      "prepares": true
-    },
     "use_tools": {
       "description": "Ask for the tools of the groups in your toolbox that the request needs, before calling them. Name every group the request needs in one call. They are offered from your next reply to the end of this request. Never needed for what no_action answers.",
       "offered": {"when": ["routed"], "always": true},

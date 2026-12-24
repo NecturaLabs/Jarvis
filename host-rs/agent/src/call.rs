@@ -19,7 +19,7 @@ use crate::{
     audit::Audit,
     calls::is_private,
     conversation::{Conversation, Exchange, inert},
-    notes, prompt,
+    notes,
     setup::Setup,
     talk::{MEMORY, Talk, now, today},
     turn::Turn,
@@ -38,8 +38,6 @@ const JUST_BEFORE: Duration = Duration::from_mins(2);
 pub struct Whose {
     /// Heard in what the PC plays.
     pub is_foreign: bool,
-    /// The user let those they hear there act for them when the words were said.
-    pub is_delegated: bool,
     /// A job fell due: its words are the model's.
     pub is_scheduled: bool,
     /// Where text from outside came from that may have steered it before.
@@ -87,14 +85,9 @@ pub(crate) fn brought(request: &mut Request, origin: &str, text: String) {
 }
 
 /// Whose words were heard in PC audio, as the model reads it before them.
-pub(crate) fn note(setup: &Setup, is_delegated: bool) -> String {
-    let how = if is_delegated {
-        "from_granted"
-    } else {
-        "from_others"
-    };
-    let source = inert(&prompt::pc_source(&setup.values["audio"]));
-    fill(WORDS.at(how).words(), &[("source", &source)])
+pub(crate) fn note() -> String {
+    let source = WORDS.at("speakers").words();
+    fill(WORDS.at("from_others").words(), &[("source", source)])
 }
 
 /// Words heard in PC audio with that note, as a later request reads them.
@@ -103,12 +96,12 @@ pub(crate) fn heard(note: &str, words: &str) -> String {
 }
 
 /// The same as the engine takes them.
-pub(crate) fn part(setup: &Setup, is_delegated: bool, words: &str) -> Value {
+pub(crate) fn part(words: &str) -> Value {
     json!({
         "text": words,
         "origin": PC_AUDIO,
-        "note": note(setup, is_delegated),
-        "granted": is_delegated,
+        "note": note(),
+        "granted": false,
     })
 }
 

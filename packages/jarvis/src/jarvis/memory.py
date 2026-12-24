@@ -67,9 +67,6 @@ NOTED = TEXTS["request"]["note"].replace("the user", "the owner")
 # owner's words, and outside data like the request they joined.
 HEARD_STEERED: str = TEXTS["request"]["heard_more"]
 _WRAPPED_ORIGIN = re.compile(r'<data origin="([a-z_]{1,32})">')
-# Results that may hold the owner's own data: the turn is marked private. A shell command's output
-# can be any file the owner's user can read, and PC audio heard for the owner (`pc_audio_listen`)
-# what people said in a call.
 # How a request of the shared conversation was made: by the owner aloud or in the chat, or by a job
 # the owner set up earlier, whose words the model wrote then (never the owner's own).
 HOW: dict[str, str] = _SAID["asked"]

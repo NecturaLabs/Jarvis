@@ -683,13 +683,9 @@ def test_no_request_but_the_owners_own_reads_a_session(tmp_path: Path) -> None:
     _exchange(kept, EARLIER, "plan a trip to the coast", "Friday.")
     op = TranscriptSearch(tmp_path).operation()
 
-    for foreign, delegated, noted in (
-        (True, True, ""),
-        (False, False, "timed_out"),
-        (False, False, "closed"),
-    ):
+    for foreign, noted in ((True, ""), (False, "timed_out"), (False, "closed")):
         with (
-            request_scope(foreign=foreign, delegated=delegated, noted=noted),
+            request_scope(foreign=foreign, noted=noted),
             pytest.raises(OperationRefusedError),
         ):
             op.run(validate_args(op, {"session": "aaaaaa"}))

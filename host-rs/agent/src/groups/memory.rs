@@ -265,7 +265,7 @@ impl Memories {
 /// The conversation is cleared by whoever has it, once the request is over.
 fn clear(asked: &Asked<'_>) -> Result<Done, Failed> {
     let (moment, said) = (asked.moment, &WORDS["conversation"]);
-    let may_ask = moment.is_the_users() || moment.request.delegated;
+    let may_ask = moment.is_the_users();
     if !may_ask || moment.request.scheduled {
         return Err(Failed::new(How::Failed, word(&said["refused"])));
     }

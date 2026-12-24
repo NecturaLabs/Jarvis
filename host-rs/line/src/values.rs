@@ -59,7 +59,6 @@ pub(crate) fn read<'a>(kind: &str, value: &'a str) -> Result<Cow<'a, str>, Strin
                 _ => Err(format!("a speed from {least} to {most}, such as 1.25")),
             }
         }
-        "app_names" => named(value, "").ok_or_else(|| LINE.said["app_names"].clone()),
         "wake_names" => {
             named(value, &LINE.shown.wake_suffix).ok_or_else(|| LINE.said["wake_names"].clone())
         }

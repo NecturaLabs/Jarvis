@@ -29,26 +29,26 @@ const M = load("Model.js");
 // ---- the status a line carries ------------------------------------------
 eq("a status line is read field by field",
   M.parseLine('{"status": {"ok": true, "state": "listening", "paused": false, "model": "loaded", "mode": "coding", "profile": "sandbox", "extra": 1}}'),
-  { kind: "status", status: { state: "listening", paused: false, model: "loaded", mode: "coding", profile: "sandbox", micMuted: false, pcMuted: false, hearsPc: false } });
+  { kind: "status", status: { state: "listening", paused: false, model: "loaded", mode: "coding", profile: "sandbox", micMuted: false } });
 eq("a failed status request is unavailable",
   M.normalizeStatus({ ok: false, error: "status failed; see the log" }).state, "unavailable");
 eq("an unknown state is unreadable, never passed on",
   M.normalizeStatus({ state: "<b>owned</b>" }).state, "unreadable");
 eq("unknown values are dropped",
   M.normalizeStatus({ state: "idle", model: "huge", mode: 3, profile: "work" }),
-  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false, pcMuted: false, hearsPc: false });
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false });
 eq("paused only when it is true", M.normalizeStatus({ state: "paused", paused: "yes" }).paused, false);
-eq("the mutes and whether PC audio is heard are read",
-  M.normalizeStatus({ state: "idle", mic_muted: true, pc_muted: true, hears_pc: true }),
-  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: true, pcMuted: true, hearsPc: true });
+eq("the microphone's mute is read",
+  M.normalizeStatus({ state: "idle", mic_muted: true }),
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: true });
 eq("a mute only when it is true",
-  M.normalizeStatus({ state: "idle", mic_muted: "yes", pc_muted: 1, hears_pc: "true" }),
-  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false, pcMuted: false, hearsPc: false });
-const on = M.normalizeStatus({ state: "idle", hears_pc: true });
-const old = M.normalizeStatus({ state: "thinking", pc_muted: true });
-eq("a Jarvis about to restart ends neither the restart nor PC audio's new setting",
+  M.normalizeStatus({ state: "idle", mic_muted: "yes" }),
+  { state: "idle", paused: false, model: "", mode: "", profile: "", micMuted: false });
+const on = M.normalizeStatus({ state: "idle" });
+const old = M.normalizeStatus({ state: "thinking" });
+eq("a Jarvis about to restart does not end the restart",
   M.statusUpdate({ starting: true, startingFrom: 3, connection: 3, status: on }, old),
-  { link: "up", status: { ...old, hearsPc: true, pcMuted: false }, starting: true });
+  { link: "up", status: old, starting: true });
 eq("the Jarvis that comes back ends the restart",
   M.statusUpdate({ starting: true, startingFrom: 3, connection: 4, status: on }, old),
   { link: "up", status: old, starting: false });
@@ -62,8 +62,6 @@ eq("an idle Jarvis with the microphone muted shows muted",
   M.liveState(M.normalizeStatus({ state: "idle", mic_muted: true })), "muted");
 eq("a muted microphone does not hide a reminder being said",
   M.liveState(M.normalizeStatus({ state: "speaking", mic_muted: true })), "speaking");
-eq("muted PC audio alone leaves the state as it is",
-  M.liveState(M.normalizeStatus({ state: "idle", pc_muted: true })), "idle");
 eq("muted has its own face", M.face("muted").key, "state.muted");
 eq("a status that is not an object is unreadable", M.normalizeStatus([1]).state, "unreadable");
 for (const state of M.STATES) eq(`every state of control.STATES has a face: ${state}`, M.face(state) === M.FACES.unreadable, false);
@@ -74,7 +72,7 @@ eq("the alive line is read", M.parseLine('{"alive": true}'), { kind: "alive" });
 eq("a selected choice is marked with a check, not the checks' stethoscope", M.GLYPH.selected !== M.GLYPH.check, true);
 
 eq("a one-off status answer", M.statusReply('{"ok": true, "state": "speaking", "paused": false, "model": "loaded", "profile": "live"}'),
-  { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live", micMuted: false, pcMuted: false, hearsPc: false });
+  { state: "speaking", paused: false, model: "loaded", mode: "", profile: "live", micMuted: false });
 eq("an answer that is not JSON", M.statusReply("nope"), null);
 
 // ---- the rest of the stream ----------------------------------------------

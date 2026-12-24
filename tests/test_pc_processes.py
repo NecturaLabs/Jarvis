@@ -9,7 +9,6 @@ import re
 import signal
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
@@ -47,11 +46,11 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin, action_hash
 from jarvis_host.app import no_action_operation
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
 # The program is told not to stop, and no test does it itself (`run_processes.py`).
 __all__ = ["pc_programs"]
@@ -1493,151 +1492,25 @@ def test_the_listing_hints_are_beside_the_data_not_in_it(proc: FakeProc) -> None
     assert "stop_process takes one PID" in result.note
 
 
-# --- what a request heard in PC audio may stop, and what is spared (PCD-1, PCD-6, PCD-14) ---
-
-
-def _with_spawns(
-    proc: FakeProc,
-    spawns: CallerSpawns,
-    stopper: FakeStopper,
-    windows: Callable[[], list[Any] | None] = list,
-) -> ProcessOps:
-    return ProcessOps(
-        proc=proc.root,
-        uid=OWNER,
-        self_pid=SELF,
-        windows=windows,
-        stopper=stopper,
-        clock=lambda: NOW,
-        ticks_per_s=TICKS,
-        sleep=lambda _s: None,
-        page_size=PAGE,
-        cpus=1,
-        spawns=spawns,
-    )
-
-
-def test_a_call_may_not_stop_the_owners_program_that_got_the_pid_its_own_had(
-    proc: FakeProc,
-) -> None:
-    # The call opened a program as PID 4242 that has ended; the owner's own program has it now.
-    spawns = CallerSpawns(started=lambda _pid: 100)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=0)
-    proc.add(4242, "bigsavegame", start=900_000)
+def test_a_call_stops_no_program(proc: FakeProc) -> None:
+    proc.add(4242, "orbit", start=900_000)
     stopper = FakeStopper()
-    ops = _with_spawns(proc, spawns, stopper)
+    ops = _ops(proc, stopper=stopper)
+    with request_scope(foreign=False):
+        _find(ops, "orbit")
+        bound = _bind(ops, 4242)
 
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "bigsavegame")
-        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
+    with request_scope(foreign=True):
+        _find(ops, "orbit")
+        with pytest.raises(OperationRefusedError, match="heard in PC audio"):
             _bind(ops, 4242)
+        with pytest.raises(OperationRefusedError, match="heard in PC audio"):
+            ops.stop(bound)
 
     assert stopper.sent == []
 
 
-def test_a_call_may_stop_the_program_it_opened(proc: FakeProc) -> None:
-    proc.add(4242, "orbit", start=900_000)
-    spawns = CallerSpawns(started=lambda _pid: 900_000)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
-    stopper = FakeStopper()
-    ops = _with_spawns(proc, spawns, stopper)
-
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "orbit")
-        result = ops.stop(_bind(ops, 4242))
-
-    assert result.ok
-    assert stopper.sent == [(4242, signal.SIGTERM)]
-
-
-def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: FakeProc) -> None:
-    # A single-instance program (a tray app) only showed a window: its process is the owner's.
-    proc.add(4242, "orbit", start=500_000)
-    spawns = CallerSpawns(started=lambda _pid: 500_000)
-    spawns.add(WindowId("0xaa", "aa", "orbit", 4242), since=899_990)
-    ops = _with_spawns(proc, spawns, FakeStopper())
-
-    with request_scope(foreign=True, delegated=True):
-        _find(ops, "orbit")
-        with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
-            _bind(ops, 4242)
-
-    assert WindowId("0xaa", "aa", "orbit", 4242) in spawns.opened()  # its window is the call's
-
-
-# What a stop asked for in PC audio is judged by: the processes, Hyprland's windows and the windows
-# that were opened from PC audio; and what each listed process is answered.
-OPENED_CASES: Final = Path("contracts/cases/stops_opened.json")
-OPENED: Final[list[dict[str, Any]]] = json.loads(OPENED_CASES.read_text(encoding="utf-8"))
-
-
-def _case_ops(case: dict[str, Any], proc: FakeProc, stopper: FakeStopper) -> ProcessOps:
-    """Return the tools on the PC of a shared case; `case["windows"]` is read at each look."""
-    for one in case["processes"]:
-        proc.add(
-            one["pid"],
-            one["command"],
-            ppid=one["parent"],
-            uids=tuple(one["users"]) if "users" in one else None,
-            argv=one.get("args"),
-            session=one.get("session", 0),
-        )
-    spawns = CallerSpawns(started=lambda _pid: 500_000)
-    for window in case["opened"]:
-        spawns.add(WindowId(*window), since=0)
-
-    return _with_spawns(proc, spawns, stopper, lambda: case["windows"])
-
-
-def _refusal(run: Callable[[], object]) -> list[str] | None:
-    try:
-        run()
-    except OperationError as exc:
-        kind = "refused" if isinstance(exc, OperationRefusedError) else "operation"
-        return [kind, str(exc), exc.note, exc.origin.value]
-    return None
-
-
-@pytest.mark.parametrize("case", OPENED, ids=[case["about"] for case in OPENED])
-def test_a_call_stops_a_program_only_with_windows_that_were_opened_for_a_call(
-    case: dict[str, Any], proc: FakeProc
-) -> None:
-    for (pid, program, start), why in case["asked"]:
-        stopper = FakeStopper()
-        ops = _case_ops(case, proc, stopper)
-
-        with request_scope(foreign=True, delegated=True):
-            assert program in _find(ops, program)
-            assert _refusal(lambda ops=ops, pid=pid: _bind(ops, pid)) == why
-
-            # The same once more, when it shows only at the look just before the signal.
-            shown, case["windows"] = case["windows"], []
-            bound = _bind(ops, pid)
-            assert bound["started"] == start
-            case["windows"] = shown
-            assert _refusal(lambda ops=ops, bound=bound: ops.stop(bound)) == why
-        assert stopper.sent == ([] if why else [(pid, signal.SIGTERM)])
-
-
-def test_the_owner_stops_a_program_with_any_windows(proc: FakeProc) -> None:
-    case = next(case for case in OPENED if case["about"] == "one window was, another was not")
-    stopper = FakeStopper()
-    ops = _case_ops(case, proc, stopper)
-
-    with request_scope(foreign=False):
-        _find(ops, "orbit")
-        ops.stop(_bind(ops, 4242))
-
-    assert stopper.sent == [(4242, signal.SIGTERM)]
-
-
-def test_a_rust_program_that_stops_processes_is_held_to_the_same_cases() -> None:
-    crate = Path("host-rs/tools-processes")
-    code = [path.read_text(encoding="utf-8") for path in crate.glob("src/**/*.rs")]
-    tests = [path.read_text(encoding="utf-8") for path in crate.glob("tests/**/*.rs")]
-
-    stops = any("stop_process" in text or "pidfd" in text for text in code)
-    assert not stops or any(OPENED_CASES.name in text for text in tests)
+# --- what is spared (PCD-6) ---
 
 
 @pytest.mark.parametrize(

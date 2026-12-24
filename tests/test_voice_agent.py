@@ -148,10 +148,6 @@ NOT_TO_DOWNLOAD = {
     "that was not given": ({"words": "Download the video on that page."}, "I only download"),
     "of another": ({"words": "Download http://127.0.0.1:9/waves."}, "I only download"),
     "heard in PC audio": ({**HEARD, **GIVES}, "only the owner can ask for this"),
-    "heard in PC audio with a grant": (
-        {**GIVES, "granted": True, "whose": {"origin": "pc_audio"}},
-        "download that",
-    ),
     "over PC audio": ({**GIVES, "overlap": True}, "download that"),
     "that fell due": ({**GIVES, "whose": {"scheduled": True}}, "download that"),
     "after a page": ({**GIVES, "whose": {"steered_by": ["web"]}}, "download that"),
@@ -343,10 +339,9 @@ TALKS = {
     "a call beside the owner": Talk(
         [ASKS, HEARD, HEARD, ASKS, HEARD, ASKS],
         [said(f"Answer {at}.") for at in range(6)],
-        "[audio]\nlisten_to_pc = true\n",
     ),
     "a call that begins": Talk([HEARD, ASKS, ASKS], [said("One."), said("Two."), said("Three.")]),
-    "a call without a grant": Talk(
+    "a call that asks for changes": Talk(
         [{**HEARD, "words": "Note that I like tea."}, HEARD, ASKS],
         [
             calls(("remember", {"text": "Likes tea"})),
@@ -356,10 +351,6 @@ TALKS = {
             said("Noon."),
             said("One."),
         ],
-    ),
-    "a call with a grant": Talk(
-        [{**HEARD, "granted": True, "words": "Note that I like tea."}, HEARD, ASKS],
-        [calls(("remember", {"text": "Likes tea"})), said("Noted."), said("Noon."), said("One.")],
     ),
     "a call that is spoken over by itself": Talk(
         [
@@ -423,7 +414,7 @@ TALKS = {
     ),
     "a job of a call": Talk(
         [
-            {**ASKS, "whose": {"scheduled": True, "origin": "pc_audio"}, "granted": True},
+            {**ASKS, "whose": {"scheduled": True, "origin": "pc_audio"}},
             HEARD,
             ASKS,
         ],
@@ -615,15 +606,6 @@ TALKS = {
     "another voice after a call": Talk(
         [HEARD, {**HEARD, "voice": "kokoro:bm_george"}, ASKS],
         [said("Here."), said("There."), said("Noon.")],
-    ),
-    "PC audio that is switched on and off": Talk(
-        [
-            {**ASKS, "hears_pc": False},
-            {**ASKS, "hears_pc": True},
-            {"reads": "prime_if_changed"},
-            {**ASKS, "hears_pc": False},
-        ],
-        [said("Noon."), said("One."), said("Two.")],
     ),
 }
 

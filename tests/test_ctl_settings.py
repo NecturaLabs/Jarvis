@@ -55,7 +55,6 @@ transcribe_languages = [
   "he",
 ]
 speech_speed = 1.5
-listen_to_pc = false
 
 [audio.rvc]
 directory = "/voices"
@@ -126,13 +125,6 @@ CHANGES: list[list[str]] = [
     ["tools", "it's", "on", "--agent"],
     ["tools", "spotify_play", "off"],
     ["tools", "no_action", "off"],
-    ["pc-audio", "on"],
-    ["pc-audio", "off", "--agent"],
-    ["pc-audio", "--apps", "firefox, Discord"],
-    ["pc-audio", "on", "--all-output"],
-    ["pc-audio", "--authority", "on"],
-    ["pc-audio", "on", "--apps=mpv", "--authority=on", "--agent"],
-    ["pc-audio", "--authority", "off"],
     ["wake", "azure"],
     ["wake", "azure", "--model", "~/words/../hey.table"],
     ["wake", "livekit", "--words", "hey_jarvis.onnx, yo_jarvis", "--agent"],
@@ -388,7 +380,7 @@ def test_a_model_that_only_its_file_tells_of_is_read(
 )
 @pytest.mark.parametrize(
     "words",
-    [["speed", "1.2"], ["voice", "heart", "--agent"], ["pc-audio", "on"], ["pc-audio", "off"]],
+    [["speed", "1.2"], ["voice", "heart", "--agent"]],
     ids=" ".join,
 )
 def test_the_running_service_takes_the_change_or_says_why_not(
@@ -403,9 +395,9 @@ def test_the_running_service_takes_the_change_or_says_why_not(
     assert not any("restart" in call for call in left.asked)
 
 
-@pytest.mark.parametrize("words", [["pc-audio", "off"], ["speed", "2", "--agent"]], ids=" ".join)
+@pytest.mark.parametrize("words", [["speed", "2"], ["speed", "2", "--agent"]], ids=" ".join)
 def test_a_running_service_that_has_no_room_was_not_told(two: Home, words: list[str]) -> None:
-    """The user must not read "off" while a service still listens."""
+    """The user must not read that it is done while the service goes on as before."""
     two.keep()
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)
     place = str(paths.runtime_dir() / "control.sock")
@@ -456,9 +448,6 @@ def test_only_a_running_service_is_restarted_and_never_the_model(
         ["speed", "nan"],
         ["speed", "1", "2"],
         ["tools", "weather", "ask"],
-        ["pc-audio", "--apps", "a,,b"],
-        ["pc-audio", "--apps", "a", "--all-output"],
-        ["pc-audio", "--all-output", "--apps=a"],
         ["wake", "--words", ""],
         ["wake", "--words", "a b"],
         ["wake", "--words", "a,a"],
@@ -485,20 +474,14 @@ def test_a_file_that_is_wrong_is_refused(two: Home) -> None:
         assert two.program(*words).code == 2, words
 
 
-@pytest.mark.parametrize(
-    "words", [["pc-audio", "on"], ["pc-audio", "--authority", "on"]], ids=" ".join
-)
-def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(
-    two: Home, words: list[str]
-) -> None:
-    name = "mutes.json" if words[-2] == "pc-audio" else "pc-audio-authority.json"
-    keep_file(paths.state_dir() / name, '{"version": 2}')
+def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(two: Home) -> None:
+    keep_file(paths.state_dir() / "mutes.json", '{"version": 2}')
     two.keep()
 
-    left = two.program(*words)
+    left = two.program("speed", "2")
 
     assert left.code == 0
-    assert CONFIG in left.files or "--authority" in words
+    assert CONFIG in left.files
 
 
 def test_a_file_that_somebody_holds_is_not_changed(
@@ -633,7 +616,7 @@ def _tools_there(chance: random.Random, two: Home) -> str:
     limits += ["tool_text_chars = 3000", "reply_tokens = 300", 'thinking_max = "none"']
     names = ["weather", "sing", "run_command", "spotify_play", "set_voice", "use_tools", "gone"]
     sections = {
-        "audio": some(
+        "audio": some(  # an old file still has the two that nothing reads
             "listen_to_pc = true",
             chance.choice(['pc_audio_apps = ["mpv"]', 'pc_audio_apps = ["mpv", "discord", "a"]']),
             'voice = "kokoro:bf_emma"',
@@ -730,7 +713,7 @@ def made_up_file(chance: random.Random) -> tuple[str, list[str]]:
         'wake_words = ["yo_jarvis"]',
         "wake_thresholds = {yo_jarvis = 0.7}",
         "wake_threshold = 0.55",
-        "listen_to_pc = true",
+        "listen_to_pc = true",  # an old file still has these two, which nothing reads
         'pc_audio_apps = ["mpv", "discord"]',
         'azure_keyword_model = "/a b/c.table"',
     ]

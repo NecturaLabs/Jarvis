@@ -19,7 +19,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.pc.desktop import application_dirs
 from jarvis_host.pc.processes import WITHIN_S, ProcessOps, process_ops
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -42,20 +41,17 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
 
 
 _PROC = Path("/nonexistent/proc")
-# As the program is told of a process: as it was listed, and that the user asks.
+# As the program is told of a process: as it was listed.
 _LISTED: dict[str, object] = {
     "pid": 4242,
     "program": "orbit",
     "started": 500_000,
-    "foreign": False,
-    "opened": [],
 }
 
 
-def _ops(script: Scripted, spawns: CallerSpawns = SPAWNS) -> ProcessOps:
+def _ops(script: Scripted) -> ProcessOps:
     return ProcessOps(
         script.link,
-        spawns=spawns,
         proc=_PROC,
         uid=OWNER,
         self_pid=SELF,
@@ -135,9 +131,9 @@ def test_the_settings_name_the_program(program: Make) -> None:
     assert script.starts == 1
 
 
-def _stopped(ops: ProcessOps, *, force: bool = False, foreign: bool = False) -> Result:
+def _stopped(ops: ProcessOps, *, force: bool = False) -> Result:
     """Stop the process that a request was shown, from its listing on."""
-    with request_scope(foreign=foreign, delegated=foreign) as request:
+    with request_scope(foreign=False) as request:
         ops.find({"name": "orbit"})
         request.next_message()
         return ops.stop(ops.prepare({"pid": 4242, "force": force}))
@@ -162,18 +158,6 @@ def test_the_program_stops_the_process_it_is_told_and_only_it(
     until = call["args"].pop("until")
     assert 0 < until - time.clock_gettime(time.CLOCK_BOOTTIME) <= WITHIN_S / 2
     assert (call["name"], call["args"]) == ("stop_process", {**_LISTED, "force": force})
-
-
-def test_the_program_learns_which_windows_a_call_may_close(program: Make) -> None:
-    spawns = CallerSpawns(started=lambda _pid: 500_000)
-    spawns.add(WindowId("0xa1", "a1", "orbit", 4242), since=0)
-    script = program(f"{_MAY}answer(hear(), done={{'ended': True}})\nhear()\n")
-
-    assert _stopped(_ops(script, spawns), foreign=True).ok
-
-    heard = {"foreign": True, "opened": [["0xa1", "a1", "orbit", 4242]]}
-    for call in script.told[2:4]:
-        assert call["args"].items() >= (_LISTED | heard).items()
 
 
 @pytest.mark.parametrize("before", [_FOUND, _MAY], ids=["check", "stop"])
@@ -207,7 +191,7 @@ def test_a_process_is_not_told_to_stop_again_when_the_program_ended_with_the_cal
     script = program(_ends_with_the_call(left))
 
     with pytest.raises(UncertainOutcomeError, match="orbit may or may not have been told"):
-        _ops(script).end(4242, "orbit", 500_000, force=False, foreign=False)
+        _ops(script).end(4242, "orbit", 500_000, force=False)
 
     asked = [call["name"] for call in script.told if "name" in call]
     assert asked == ["stop_process", "watch_target"]
@@ -227,16 +211,16 @@ def test_a_process_that_is_gone_has_ended_though_the_program_did_not_say_so(
 ) -> None:
     ops = _ops(program(_ends_with_the_call(left)))
 
-    assert ops.end(4242, "orbit", 500_000, force=False, foreign=False)
+    assert ops.end(4242, "orbit", 500_000, force=False)
 
 
 def test_without_the_program_nothing_is_stopped(program: Make) -> None:
     ops = _ops(_absent(program))
 
     with pytest.raises(OperationError, match="nothing was stopped"):
-        ops.check(4242, "orbit", 500_000, foreign=False)
+        ops.check(4242, "orbit", 500_000)
     with pytest.raises(OperationError, match="nothing was stopped"):
-        ops.end(4242, "orbit", 500_000, force=False, foreign=False)
+        ops.end(4242, "orbit", 500_000, force=False)
 
 
 @pytest.mark.parametrize("own", [True, False])

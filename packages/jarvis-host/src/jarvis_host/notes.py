@@ -6,8 +6,8 @@ call") can go with it. The owner says what to remember in any words; the model w
 short note and calls `remember`. The notes are kept in a private file and added to the system
 prompt of every request, by voice and in the chat, so they hold across conversations, the
 summary, the idle reset and restarts: the way a coding agent keeps its memory file apart from its
-transcript. Only the owner's own request may write or remove one: a request heard in PC audio,
-even under the owner's authority, or a scheduled one may not. With outside text in the request or
+transcript. Only the owner's own request may write or remove one: a request heard in PC audio
+or a scheduled one may not. With outside text in the request or
 the conversation it remembers, a call is serious (ADR 0033): it is refused for a request PC audio
 played over. Nothing asks first (ADR 0041).
 

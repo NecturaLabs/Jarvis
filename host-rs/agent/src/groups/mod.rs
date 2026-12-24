@@ -19,7 +19,6 @@ pub(crate) mod service;
 mod shell;
 mod shown;
 mod sound;
-mod spawned;
 mod spotify;
 mod stats;
 mod web;

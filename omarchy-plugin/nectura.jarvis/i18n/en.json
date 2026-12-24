@@ -26,7 +26,7 @@
   "detail.coding": "Coding",
 
   "explain.paused": "The microphone and the model are free until you resume.",
-  "explain.muted": "Jarvis hears nothing from the microphone. The model stays loaded; reminders, PC audio and the chat go on.",
+  "explain.muted": "Jarvis hears nothing from the microphone. The model stays loaded; reminders and the chat go on.",
   "explain.loading": "The model is on its way into memory; Jarvis answers once it's in.",
   "explain.modelDown": "The model server isn't answering. Restart Jarvis, or press Check to see why.",
   "explain.modelMissing": "The model file is missing. Press Check to see where it should be.",
@@ -41,12 +41,8 @@
   "listen.resume": "Resume listening (P)",
   "listen.label": "Listening",
   "mute.mic": "Microphone",
-  "mute.pc": "PC audio",
   "mute.micOn": "Mute microphone (M)",
   "mute.micOff": "Unmute microphone (M)",
-  "mute.pcOn": "Mute PC audio (A)",
-  "mute.pcOff": "Unmute PC audio (A)",
-  "mute.pcNever": "Enable PC audio (A)",
 
   "action.hush": "Hush",
   "action.hushHint": "Cut this reply short (S)",
@@ -129,7 +125,6 @@
   "failed.mode": "The mode didn't change. Open the log to see why.",
   "failed.voice": "The voice didn't change. Open the log to see why.",
   "failed.speed": "The speed didn't change. Open the log to see why.",
-  "failed.pcAudio": "PC audio didn't turn on. Open the log to see why.",
   "failed.timeout": "Jarvis didn't answer within a minute of starting. Press Check, or open the log.",
   "failed.command": "Jarvis didn't take that. Is it still running?",
   "failed.slow": "That took too long and was stopped. Open the log to see why."

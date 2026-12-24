@@ -1,6 +1,5 @@
 """`pc_screenshot`: grim and the clipboard faked, the picture saved where screenshots go."""
 
-import contextlib
 import io
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +13,6 @@ from jarvis.operations import OperationError, request_scope
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis_host.pc.screenshot import save_folder
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 
 __all__ = ["pc_programs"]
 
@@ -169,27 +167,6 @@ def test_a_listed_window_is_taken_by_its_id_and_named_as_other_programs_words(
     assert "the kitty window, on workspace 2" in result.text
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_taking_a_listed_window_forgets_what_a_call_opened_and_is_closed(
-    desktop: FakeDesktop, tmp_path: Path, *, fails: bool
-) -> None:
-    spawns = CallerSpawns()
-    windows = WindowOps(desktop, spawns=spawns)
-    shots = ScreenshotOps(
-        windows, tmp_path, capture=Grim(desktop, fails=fails), copy=lambda _: True, now=lambda: NOW
-    )
-
-    with request_scope(foreign=False):
-        seen(windows)
-        spawns.add(gone := WindowId("0xc1", "c1", "kitty", 0), since=0)
-        spawns.add(still := desktop.open[0].identity, since=0)
-        with pytest.raises(OperationError) if fails else contextlib.nullcontext():
-            shots.screenshot({"of": "window", "window": 1})
-
-    assert gone not in spawns.opened()
-    assert still in spawns.opened()
-
-
 def test_a_window_number_must_come_from_this_requests_listing(
     desktop: FakeDesktop, tmp_path: Path
 ) -> None:
@@ -330,19 +307,6 @@ def test_a_request_heard_in_pc_audio_takes_no_screenshot(
 
     assert grim.calls == []
     assert copied == []
-
-
-def test_a_call_heard_under_the_owners_grant_takes_a_screenshot(
-    desktop: FakeDesktop, tmp_path: Path
-) -> None:
-    grim = Grim(desktop)
-    shots, _, copied = _ops(desktop, tmp_path, grim)
-
-    with request_scope(foreign=True, delegated=True):
-        shots.screenshot({"of": "screen"})
-
-    assert grim.calls == [[]]
-    assert len(copied) == 1
 
 
 def test_a_workspace_under_a_shown_special_workspace_is_made_from_its_windows(

@@ -161,8 +161,8 @@ pub fn tools(known: &Known) -> Part {
     let values = &known.values;
     let audio = &values["audio"];
     let mut part = Part::default();
-    // Who is playing: the source of the PC's audio, and follow-ups that are shut over it.
-    let graph = audio["listen_to_pc"] == true || audio["follow_up_over_audio"] != true;
+    // Who is playing: follow-ups are shut over it.
+    let graph = audio["follow_up_over_audio"] != true;
     let graph = graph.then_some(&KNOWS.graph_tool);
     for tool in KNOWS.tools.iter().chain(graph) {
         let about = [("tool", &**tool)];

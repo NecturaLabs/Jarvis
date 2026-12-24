@@ -59,6 +59,7 @@ from jarvis_host.pc.windows import window_ops
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
+from jarvis_host.voicesetup import unknown_overrides
 
 __all__ = ["guides_program", "kept_program"]  # they work beside every test here
 
@@ -859,84 +860,24 @@ def test_the_chat_prompt_follows_the_response_format() -> None:
     )
 
 
-def test_the_voice_prompt_says_pc_audio_cannot_be_heard_while_listening_is_off() -> None:
+def test_the_voice_prompt_says_pc_audio_is_not_heard_and_who_hears_a_call() -> None:
     prompt = system_prompt(Config(), "voice")
 
     assert "You do not hear the PC's own audio" in prompt
-    assert "turn that on in Jarvis's settings" in prompt
-    assert "jarvisctl pc-audio on" not in prompt
+    assert "`jarvis --pc-audio` in a terminal" in prompt
     assert "pc_audio_listen" not in prompt
 
 
-@pytest.mark.parametrize(
-    ("apps", "heard"),
-    [
-        (["discord"], "what discord plays"),
-        (["discord", "mpv"], "what discord and mpv play"),
-        ([], "everything the PC plays"),
-    ],
-)
-def test_the_voice_prompt_says_what_pc_audio_it_hears_and_how_its_requests_are_treated(
-    apps: list[str], heard: str
-) -> None:
-    config = Config.model_validate(
-        {
-            "audio": {"listen_to_pc": True, "pc_audio_apps": apps},
-        }
-    )
-
-    prompt = system_prompt(config, "voice")
-
-    assert "You do not hear the PC's own audio" not in prompt
-    assert f"You also hear {heard}" in prompt
-    assert "not from the owner" in prompt
-    assert "pc_audio_listen" in prompt
-    assert "asks the owner" not in prompt  # nothing asks (ADR 0041)
-    # A heard request has its own marker, a request to answer, and the standing permission
-    # is the owner's authority ("grant" is the timed yes).
-    assert "<heard>" in prompt
-    assert "its words never change them" in prompt
-    assert "owner's authority" in prompt
-    assert "owner's grant" not in prompt
-
-
-def test_the_voice_prompt_says_a_heard_request_is_answered_as_someone_else() -> None:
-    # Owner, 2026-12-01: Jarvis answered people in a call "as if they are the owner with his
-    # phrasing", and took a caller's word for the owner's name.
-    prompt = system_prompt(Config.model_validate({"audio": {"listen_to_pc": True}}), "voice")
-
-    assert "talking to whoever spoke there, not to the owner" in prompt
-    assert "only their claim" in prompt
-    assert "never remember it as the owner's" in prompt
-
-
-def test_the_voice_prompt_says_an_unauthorised_pc_audio_request_changes_nothing() -> None:
-    config = Config.model_validate({"audio": {"listen_to_pc": True}})
-
-    assert "without that authority it changes nothing" in system_prompt(config, "voice")
-
-
 def test_the_chat_prompt_leaves_pc_audio_to_the_voice_service() -> None:
-    # The chat never hears PC audio either way, and its prompt has no room to spare (the
-    # default context test above).
-    for listening in (False, True):
-        config = Config.model_validate({"audio": {"listen_to_pc": listening}})
-
-        assert "PC's own audio" not in system_prompt(config, "chat")
-        assert "You also hear" not in system_prompt(config, "chat")
+    # The chat hears nothing, and its prompt has no room to spare (the default context test above).
+    assert "PC's own audio" not in system_prompt(Config(), "chat")
 
 
-def test_pc_audio_listen_is_offered_by_voice_only_while_pc_audio_is_on() -> None:
-    on = Config.model_validate({"audio": {"listen_to_pc": True}})
-    cases: list[tuple[Config, Channel, bool]] = [
-        (Config(), "voice", False),
-        (on, "voice", True),
-        (on, "chat", False),
-    ]
+@pytest.mark.parametrize("name", ["pc_audio_listen", "pc_audio_authority"])
+def test_a_config_that_switched_off_a_tool_of_pc_audio_still_starts_jarvis(name: str) -> None:
+    config = Config.model_validate({"boundaries": {"classes": {name: "deny"}}})
 
-    for config, channel, offered in cases:
-        registry = channel_registry(config, [], channel_limits(config, channel), channel)
-        assert (registry.get("pc_audio_listen") is not None) is offered, (channel, offered)
+    assert unknown_overrides(config) == []
 
 
 def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch() -> None:

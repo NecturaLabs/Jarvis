@@ -19,10 +19,10 @@ real tokens (Spotify or Strata), recordings or personal data; redact them from l
 ## What counts as a vulnerability
 
 A bug is a vulnerability when it crosses a security boundary that code enforces: something untrusted, such as
-speech heard in PC audio, text from the web, a file or Spotify metadata, gets an action past a refusal, or
+speech in a call, text from the web, a file or Spotify metadata, gets an action past a refusal, or
 gains access or control it should not have. Examples: bypassing the policy engine or a tool the owner switched
-off, a request heard in PC audio that changes something without the owner's grant, a serious action run for
-a caller, a scheduled request or one made while PC audio played, a file read or written outside its roots, a
+off, someone in a call who reaches a tool that `jarvis --pc-audio` does not list, a serious action run for
+a scheduled request, a file read or written outside its roots, a
 Spotify or Strata credential readable by another user or sent off the machine, or a request that leaves this
 PC for a host that is not a local one. Code that could be more robust without crossing a boundary is a normal bug, for
 example a misheard command that the owner can see in the audit log, or a crash: report it in the
@@ -60,31 +60,21 @@ so outside text that steers the model into an action the boundaries allow (a bro
 changed, a note reworded from a page) is a known, accepted risk, not a vulnerability, except where a
 refusal below says otherwise. What exists today and what is in scope:
 
-- **Whose speech is whose.** Speech from the microphone is the owner's. Speech heard in PC audio (a call, a
-  video) is someone else's: it is only listened to when the owner turns `listen_to_pc` on, it changes
-  nothing unless the owner granted PC audio authority, it may never make a serious call (a power change, a
-  scheduled request, a change to memory), run a shell command or change how Jarvis talks (`set_persona`),
-  granted or not, and it stays out of the owner's conversation history. A reply language changes only when
-  the owner's own words name it. A serious call or a shell command from a microphone request that came while
-  PC audio played (checked with `listen_to_pc` on), and a serious call from a scheduled request, are
-  refused too. With `listen_to_pc` off, or PC audio muted, there is no echo check, and nothing is refused for
-  other audio playing: a microphone request is the owner's, and a voice from the speakers that says the wake
-  word is obeyed, a serious call included ([ADR 0056](docs/adr/0056-no-refusal-without-an-echo-check.md)). See [ADR 0003](docs/adr/0003-pc-audio-is-not-the-owner.md) and
-  [ADR 0031](docs/adr/0031-pc-audio-authority.md). Known limit: only the apps in `pc_audio_apps` are
-  known as PC audio. On speakers, speech from another app that reaches the microphone is heard as the owner's;
-  headphones or PipeWire echo cancellation ([docs/configuration.md](docs/configuration.md), "Speakers and
-  other apps' speech") close that gap.
+- **Whose speech is whose.** Speech from the microphone is the owner's, and the voice service listens to nothing
+  else. The people in a call are never the owner. They talk to `jarvis --pc-audio`, a mode of the terminal client that
+  is off by default and has a fixed list of tools, checked in the client and again on the server
+  ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)). A request that they scheduled through an earlier
+  release still counts as theirs. It changes nothing. A reply language changes only when the owner's own words name it.
+  A serious call from a scheduled request is refused. Known limit: a voice from the speakers that says the wake word is
+  obeyed, a serious call included
+  ([ADR 0056](docs/adr/0056-no-refusal-without-an-echo-check.md)). Only while `jarvis --pc-audio` runs on the same PC does the voice
+  service drop a request that is what the PC plays. Headphones or PipeWire echo cancellation
+  ([docs/configuration.md](docs/configuration.md), "Speakers and other apps' speech") close that gap.
 - **The sandbox.** [ADR 0043](docs/adr/0043-sandbox-environment.md): a second environment with its own
-  config and state folders, switched to only by the owner's own request (never PC audio, granted or not,
-  a scheduled job, a request made just after PC audio played or one that read outside text). In it, a
-  request heard in PC audio, granted or not, may run only the operations declared `contained`, which change
-  only the sandbox's own files or read the web, and four reads that touch nothing of the PC; the gate refuses
-  everything else, read-only tools included, and every serious call. The sandbox's file tools reach none of
-  the owner's files. A search never carries private text (a file, a command's output) for a caller heard in
-  PC audio, in live too. What a caller stores is marked as theirs and reaches a later request as data
-  or as their words, never as the owner's; a switch needs the owner's own words naming the environment. The sandbox never stops, restarts or reconfigures
+  config and state folders, switched to only by the owner's own request (never a scheduled job or a request that
+  read outside text), in words that name the environment. The sandbox's file tools reach none of the owner's files. The sandbox never stops, restarts or reconfigures
   the shared model server, holds no link into live's folders, and its announcements do not cross to live's windows.
-  Known limit: `sing` and `set_voice` start the owner's installed audio workers there. Accepted: a caller's words reach the web tools in the sandbox, so they go to the search provider.
+  Known limit: `sing` and `set_voice` start the owner's installed audio workers there.
   In scope: any way for the sandbox to read or write a file of live's, for a contained operation to act
   on the PC, or for anyone but the owner's own request to switch.
 - **Outside text is data.** Song, artist and playlist names from Spotify, web pages and files are wrapped as
@@ -92,7 +82,7 @@ refusal below says otherwise. What exists today and what is in scope:
   conversation. The host restricts shell commands and stopping a program to the
   owner's own words. A chat paste is the owner's own words. Forgetting the conversation, or its expiry
   after the idle time, also forgets the addresses its searches returned, so a page from before can no longer
-  be read, by a PC-audio request either.
+  be read.
 - **A call outside text steered is refused in code.** Once a request has read outside text (a page, a file,
   command output, a skill, Spotify, PC audio, a shared picture), a side-effecting call is refused when a
   string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that

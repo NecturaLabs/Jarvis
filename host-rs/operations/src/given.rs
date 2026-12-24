@@ -1,7 +1,7 @@
 //! What fills the open places of a definition, from the settings and what is there.
 
 use jarvis_program::python::{general, text_of};
-use jarvis_settings::{voices, words::strip};
+use jarvis_settings::voices;
 use jarvis_tools_guides::shelf::{most_file_parts, most_parts};
 use serde_json::{Map, Value, json};
 
@@ -51,7 +51,6 @@ pub fn given(name: &str, ask: &Ask<'_>, limits: &Limits, has: &impl Fn(&str) -> 
             "files": there.guides.files(ask.by_voice(), ask.coding),
             "parts": most_file_parts(limits.tool_text_chars),
         }),
-        "pc_audio_listen" => json!({"heard": heard(ask), "recall": there.voice.recalls_s}),
         "pc_screenshot" | "pc_watch" | "pc_window" | "pc_windows" => {
             json!({"workspaces": workspaces()})
         }
@@ -156,25 +155,6 @@ fn languages() -> String {
     let spoken = spoken.into_iter().flatten();
     let spoken = spoken.map(|(code, language)| format!("{code} {}", text_of(&language["name"])));
     spoken.collect::<Vec<_>>().join(", ")
-}
-
-/// Whose audio PC audio is, as the settings have it.
-fn heard(ask: &Ask<'_>) -> String {
-    let apps = ask
-        .setting("audio", "pc_audio_apps")
-        .as_array()
-        .into_iter()
-        .flatten();
-    let apps = apps.filter_map(|app| Some(strip(app.as_str()?)));
-    let apps: Vec<_> = apps.filter(|app| !app.is_empty()).collect();
-    let (sentence, apps) = match apps.split_last() {
-        None => ("heard_all", String::new()),
-        Some((only, [])) => ("heard_one", (*only).to_owned()),
-        Some((last, before)) => ("heard_some", format!("{} and {last}", before.join(", "))),
-    };
-    let sentence = elsewhere(&format!("texts.pc_audio.{sentence}")).map(text_of);
-    let sentence = sentence.unwrap_or_default();
-    jarvis_program::words::fill(&sentence, &[("apps", &apps)])
 }
 
 fn switch(ask: &Ask<'_>) -> Value {

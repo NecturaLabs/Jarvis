@@ -290,8 +290,6 @@ class Service:
 
     about: Mapping[str, object]  # what the program must know of it at its start
     tools: Callable[[], Registry]  # of which the program asks for those that only it can do
-    # Whether the owner let those heard in PC audio act for them at a time.
-    authorized: Callable[[float | None], bool] = lambda _at: False
     live: Callable[[], Mapping[str, object]] = dict  # what differs from the settings by now
     sees: Callable[[], bool] = lambda: False  # whether the model can see pictures now
     downloaded: Callable[[str], None] = lambda _line: None  # hears how a download ended
@@ -340,9 +338,6 @@ class VoiceAgent:
             asked = {
                 "words": text,
                 "origin": origin.value,
-                "delegated": heard
-                and not scheduled
-                and self._service.authorized(hooks.pc_audio_at),
                 "scheduled": scheduled,
                 "steered_by": sorted(steered_by),
                 "recording": hooks.input_recording,

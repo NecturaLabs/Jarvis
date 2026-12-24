@@ -269,7 +269,6 @@ def test_what_a_request_that_uses_the_pc_leaves(
                     ("pc_screenshot", {"of": "screen"}),
                     ("pc_volume", {"delta": -10}),
                     ("pc_media", {"action": "pause"}),
-                    ("pc_audio_listen", {"seconds": 5}),
                 ),
                 says("Done."),
             ],
@@ -297,7 +296,7 @@ def test_what_a_request_that_uses_the_desktop_leaves(
     words: str, answers: list[Answer], told: list[str], environment: Path, tmp_path: Path
 ) -> None:
     desks: list[Desk] = []
-    settings = f"{FILES}[audio]\nlisten_to_pc = true\n"
+    settings = FILES
     asks = Asks(
         ("-p", words), answers, settings=settings, before=lambda side: has_a_desktop(side, desks)
     )
@@ -313,7 +312,7 @@ def test_what_a_request_that_uses_the_desktop_leaves(
     if not told:
         assert "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.30" in ran
         taken = "Took a screenshot of the screen: saved and copied to the clipboard."
-        read = done.asked[-1]["messages"][-4]["content"]
+        read = done.asked[-1]["messages"][-3]["content"]
         assert taken in read
         assert "attached" not in read
         assert (done.side.root / "copied.png").read_bytes().startswith(b"\x89PNG")

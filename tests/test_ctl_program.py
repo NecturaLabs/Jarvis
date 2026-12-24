@@ -51,7 +51,6 @@ from strata_key import make_remote_key
 from jarvis import __version__, config, contract, paths
 from jarvis.secretfile import write_private, write_private_json
 from jarvis_host import modes, services
-from jarvis_host.pc.hearing import save_authority
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -1116,12 +1115,8 @@ def test_without_a_command_what_runs_is_told(
 
     lines = same_answer(environment, recorded).stdout.splitlines()
 
-    assert lines[:3] == [
-        first,
-        "pc audio: off",
-        "Spotify login: run jarvisctl spotify-login",
-    ]
-    assert len(lines) == (4 if voice == "active" else 5)
+    assert lines[:2] == [first, "Spotify login: run jarvisctl spotify-login"]
+    assert len(lines) == (3 if voice == "active" else 4)
     assert len(model_server.asked) == (server == "active")
 
 
@@ -1163,37 +1158,6 @@ def test_on_a_terminal_the_live_log_follows(
     assert ("live log" in said[0], "here" in said[0]) == (terminal, terminal)
 
 
-@pytest.mark.parametrize("listens", ["false", "true"])
-@pytest.mark.parametrize("apps", [[], ["discord"], [" Zoom ", "discord", "zoom"], ["Ä-Ruf"]])
-@pytest.mark.parametrize("given", [None, "for these", "for others", "taken back"])
-def test_what_is_heard_on_the_pc_is_told(
-    environment: Path,
-    state: Path,
-    units: Units,
-    recorded: Recorded,
-    *,
-    listens: str,
-    apps: list[str],
-    given: str | None,
-) -> None:
-    units("inactive", "inactive")
-    paths.config_dir().mkdir(parents=True, exist_ok=True)
-    (paths.config_dir() / "config.toml").write_text(
-        f"[audio]\nlisten_to_pc = {listens}\npc_audio_apps = {json.dumps(apps)}\n",
-        encoding="utf-8",
-    )
-    if given:
-        heard = config.load().audio
-        if given == "for others":
-            heard = heard.model_copy(update={"pc_audio_apps": ("other",)})
-        save_authority(heard, state / "pc-audio-authority.json", granted=given != "taken back")
-
-    line = same_answer(environment, recorded).stdout.splitlines()[1]
-
-    assert ("authority on" in line) is (given == "for these")
-    assert line.startswith("pc audio: on (") is (listens == "true")
-
-
 @pytest.mark.parametrize(
     ("days", "said"),
     [
@@ -1222,7 +1186,7 @@ def test_how_long_the_spotify_login_lasts_is_told(
 
     shown = same_answer(environment, recorded).stdout
 
-    assert shown.splitlines()[2] == said
+    assert shown.splitlines()[1] == said
 
 
 @pytest.mark.parametrize("token", ["access_token", "refresh_token"])
@@ -1244,12 +1208,12 @@ def test_a_spotify_login_without_one_of_its_tokens_lasts_nobody_knows_how_long(
     assert ("Spotify login (expiry unknown" in done.stdout, done.returncode) == (True, 0)
 
 
-@pytest.mark.parametrize("name", ["pc-audio-authority.json", "spotify-token.json"])
 @pytest.mark.parametrize("holds", ["", "[]", '{"version": 2}', "open to others", "a link"])
 def test_a_private_file_that_is_not_as_written_gives_nothing(
-    environment: Path, state: Path, units: Units, name: str, holds: str
+    environment: Path, state: Path, units: Units, holds: str
 ) -> None:
     units("inactive", "inactive")
+    name = "spotify-token.json"
     assert ask_program(environment).returncode == 0
     write_private(state / name, holds)
     if holds == "open to others":
@@ -1261,7 +1225,7 @@ def test_a_private_file_that_is_not_as_written_gives_nothing(
 
     done = ask_program(environment)
 
-    assert ("authority on" in done.stdout, done.returncode) == (False, 0)
+    assert ("Spotify login (expiry unknown" in done.stdout, done.returncode) == (True, 0)
 
 
 @pytest.mark.usefixtures("state")
@@ -1321,11 +1285,35 @@ def test_the_wake_words_and_their_models_are_told(
 
 
 @pytest.mark.usefixtures("state")
-@pytest.mark.parametrize("command", ["speed", "pc-audio", "wake"])
+@pytest.mark.parametrize(
+    "words",
+    [
+        [],
+        ["on"],
+        ["off"],
+        ["--authority", "on"],
+        ["--apps", "discord,firefox"],
+        ["on", "--all-output"],
+    ],
+    ids=" ".join,
+)
+def test_the_old_pc_audio_command_names_what_replaced_it_and_changes_nothing(
+    environment: Path, words: list[str]
+) -> None:
+    done = ask_program(environment, "pc-audio", *words)
+
+    assert (done.returncode, done.stdout) == (2, "")
+    assert len(done.stderr.splitlines()) == 1
+    assert "`jarvis --pc-audio`" in done.stderr
+    assert not (paths.config_dir() / "config.toml").exists()
+
+
+@pytest.mark.usefixtures("state")
+@pytest.mark.parametrize("command", ["speed", "wake"])
 def test_a_setting_is_shown_and_not_changed(
     environment: Path, recorded: Recorded, command: str
 ) -> None:
-    _set_audio("speech_speed = 1\nlisten_to_pc = true\n")
+    _set_audio("speech_speed = 1\n")
     before = (paths.config_dir() / "config.toml").read_bytes()
 
     assert same_answer(environment, recorded, command).returncode == 0
@@ -1335,17 +1323,6 @@ def test_a_setting_is_shown_and_not_changed(
     (paths.config_dir() / "config.toml").write_text("[audio]\nspeech_speed = 9\n")
     done = ask_program(environment, command)
     assert (done.returncode, done.stderr.startswith("jarvis: ")) == (2, True)
-
-
-@pytest.mark.usefixtures("state")
-def test_an_app_name_that_breaks_a_line_is_told_to_an_agent_in_two(
-    environment: Path, recorded: Recorded
-) -> None:
-    _set_audio('listen_to_pc = true\npc_audio_apps = ["a\u2028b"]\n')
-
-    assert "a\u2028b" in same_answer(environment, recorded, "pc-audio").stdout
-    told = json.loads(same_answer(environment, recorded, "pc-audio", "--agent").stdout)
-    assert [line[-1] for line in told["output"]] == ["a", ")"]
 
 
 @contextlib.contextmanager
@@ -1384,7 +1361,7 @@ def _acting(reply: bytes | None) -> Generator[list[bytes]]:
         [],
         *(
             [*words, *agent]
-            for words in (["speed"], ["wake"], ["pc-audio"], ["status"])
+            for words in (["speed"], ["wake"], ["status"])
             for agent in ([], ["--agent"])
         ),
         ["status", "--json"],

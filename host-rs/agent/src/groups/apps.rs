@@ -2,7 +2,7 @@
 //! stopped (`pc/apps.py`, `pc/processes.py`).
 //!
 //! A process is stopped only by the number that this request was shown for the name the user said, and
-//! only while it is still that process. A request heard in PC audio stops only what such a one opened.
+//! only while it is still that process.
 
 use std::{sync::Arc, time::Duration};
 
@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{
     desktop::{self, PROCESS},
     listed::{self, FACTS, Listed, say},
-    spawned, stats,
+    stats,
 };
 use crate::tool::{Answer, Asked, Done, Failed, Group, How, Nobody, OWN, prefix};
 
@@ -65,11 +65,6 @@ fn open(asked: &Asked<'_>) -> Result<Done, Failed> {
     may_open(asked)?;
     let args = json!(asked.args);
     let done = desktop::act(asked, OPENS, args, setting(asked), &not_opened(asked), OWN)?;
-    for window in of_others(&done, asked.moment.request.foreign) {
-        let started = spawned::process_of(window).and_then(|pid| started(asked, pid).ok()?);
-        let since = done["since"].as_u64().unwrap_or(u64::MAX);
-        spawned::add(window.clone(), started, since);
-    }
     Ok(opened(&done))
 }
 
@@ -89,12 +84,6 @@ fn opened(done: &Value) -> Done {
         has_acted: !is_ok,
         ..Done::of(text(done, "text"))
     }
-}
-
-/// The windows that somebody heard in PC audio had opened. What the user had opened stays theirs alone.
-fn of_others(done: &Value, is_foreign: bool) -> &[Value] {
-    let opened = done["opened"].as_array().filter(|_| is_foreign);
-    opened.map_or(&[], Vec::as_slice)
 }
 
 fn ask(asked: &Asked<'_>, name: &str, args: Value, within: Duration) -> Answer {
@@ -122,7 +111,7 @@ fn not_stopped(failed: &Value) -> Failed {
     Failed::new(how, text(failed, "text")).said_by(text(failed, "origin"), text(failed, "note"))
 }
 
-/// Only the user's own request stops a program, or one that they let act for them. What it read of the
+/// Only the user's own request stops a program. What it read of the
 /// programs themselves does not matter, nor what it remembers: the user asks now.
 fn may_stop(asked: &Asked<'_>) -> Result<(), Failed> {
     let outside = Some(desktop::listing_or_remembered());
@@ -130,14 +119,12 @@ fn may_stop(asked: &Asked<'_>) -> Result<(), Failed> {
     asked.moment.allows(&rule)
 }
 
-/// The process as it was bound, with what decides whether its windows may close.
-fn bound(is_foreign: bool, args: &Args) -> Value {
+/// The process as it was bound.
+fn bound(args: &Args) -> Value {
     json!({
         "pid": args.get("pid"),
         "program": args.get("program"),
         "started": args.get("started"),
-        "foreign": is_foreign,
-        "opened": if is_foreign { spawned::windows() } else { Vec::new() },
     })
 }
 
@@ -171,15 +158,10 @@ impl Apps {
         let mut args = asked.args.clone();
         let pid = args.get("pid").and_then(Value::as_u64).unwrap_or_default();
         let shown = self.listed.get(asked.moment, pid, "stop")?;
-        // A number that a program of theirs had may be of one of the user's now.
-        let is_foreign = asked.moment.request.foreign;
-        if is_foreign && !spawned::has_process(pid, shown.started) {
-            return Err(Failed::new(How::Refused, say("not_heards", &[])));
-        }
         args.insert("program".into(), shown.program.into());
         args.insert("started".into(), shown.started.into());
         args.insert("window".into(), shown.title.into());
-        let said = ask(asked, "check_process", bound(is_foreign, &args), WITHIN);
+        let said = ask(asked, "check_process", bound(&args), WITHIN);
         let said = said.read(&say("no_windows", &[]))?;
         if said["failed"].is_object() {
             return Err(not_stopped(&said["failed"]));
@@ -193,7 +175,7 @@ impl Apps {
         let program = program.and_then(Value::as_str).unwrap_or_default();
         let number = |name: &str| args.get(name).and_then(Value::as_u64).unwrap_or_default();
         self.listed.get(asked.moment, number("pid"), "stop")?;
-        let mut told = bound(asked.moment.request.foreign, args);
+        let mut told = bound(args);
         told["force"] = json!(args.get("force") == Some(&true.into()));
         // It is told nothing later than that, long before nobody waits for it any more.
         told["until"] = json!(Until::after(WITHIN / 2));
@@ -311,16 +293,7 @@ impl Group for Apps {
 mod tests {
     use serde_json::json;
 
-    use jarvis_gate::Args;
-
-    use super::{bound, of_others, opened};
-
-    #[test]
-    fn the_toolbox_is_told_for_whom_a_program_is_stopped() {
-        assert_eq!(bound(true, &Args::new())["foreign"], true);
-        assert_eq!(bound(false, &Args::new())["foreign"], false);
-        assert_eq!(bound(false, &Args::new())["opened"], json!([]));
-    }
+    use super::opened;
 
     #[test]
     fn what_a_program_says_of_itself_is_not_jarviss_word() {
@@ -328,12 +301,5 @@ mod tests {
         assert_eq!(said(true).origin, "process");
         assert_eq!(said(false).origin, "tool_status");
         assert!(opened(&json!({"ok": false})).has_acted);
-    }
-
-    #[test]
-    fn what_the_user_had_opened_is_never_anothers_to_close() {
-        let done = json!({"opened": [["0x1", "1a", "kitty", 7]], "since": 3});
-        assert!(of_others(&done, false).is_empty());
-        assert_eq!(of_others(&done, true).len(), 1);
     }
 }

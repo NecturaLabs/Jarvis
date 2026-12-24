@@ -24,7 +24,6 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.pc import desktop
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.pc.windows import WindowOps
 from jarvis_host.toolprogram import ToolProgram
 
@@ -35,17 +34,14 @@ if TYPE_CHECKING:
 
     type Act = Callable[[WindowOps], object]
 
-OWN: Final = WindowId("0xa1", "1a", "editor", 7)
-OPEN: Final = [["0xa1", "1a", "editor", 7]]
 WINDOW: Final = {"address": "0xa1", "stable": "1a", "app": "editor", "title": "Notes"}
-MAY: Final = {"window": WINDOW, "leaves": False, "open": OPEN}
-DONE: Final = {"text": "Done.", "note": "", "ok": True, "acted": False, "open": OPEN}
+MAY: Final = {"window": WINDOW, "leaves": False}
+DONE: Final = {"text": "Done.", "note": "", "ok": True, "acted": False}
 FAILED: Final = {
     "kind": "operation",
     "text": "Not now.",
     "note": "",
     "outside": False,
-    "open": OPEN,
 }
 MOVE: Final = {"program": "editor", "action": "move", "workspace": "3"}
 BOUND: Final = {**MOVE, **WINDOW}
@@ -59,13 +55,6 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
     monkeypatch.setattr(desktop, "steam_roots", list)
     with scripts(tmp_path, monkeypatch) as make:
         yield make
-
-
-def _ops(link: ToolProgram, *opened: WindowId) -> WindowOps:
-    spawns = CallerSpawns()
-    for window in opened:
-        spawns.add(window, since=0)
-    return WindowOps(link, spawns=spawns)
 
 
 def _change(ops: WindowOps) -> object:
@@ -97,7 +86,7 @@ def test_what_may_have_been_done_is_not_done_again(
     script = program(body)
 
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError):
-        act(_ops(script.link))
+        act(WindowOps(script.link))
 
     assert len([call for call in script.told if call.get("type") == "tool_call"]) == 1
 
@@ -107,7 +96,7 @@ def test_what_may_have_been_done_is_not_done_again(
 def test_a_title_in_what_may_have_been_done_is_not_jarviss_own_word(
     program: Make, act: Act, body: str
 ) -> None:
-    ops = _ops(program(body).link)
+    ops = WindowOps(program(body).link)
     name = "pc_window" if act is _change else "pc_window_close"
     (op,) = (one for one in ops.operations() if one.name == name)
     with request_scope(foreign=False), pytest.raises(UncertainOutcomeError) as lost:
@@ -133,7 +122,7 @@ def test_nothing_is_done_when_the_program_did_not_begin(
             request_scope(foreign=False),
             pytest.raises(OperationError, match=r"the listed window was not (changed|closed)"),
         ):
-            act(_ops(link))
+            act(WindowOps(link))
 
 
 @ACTS
@@ -150,7 +139,7 @@ def test_a_request_that_is_cut_short_stops_the_program(program: Make, act: Act) 
         request_scope(foreign=False, cancelled=stopped.is_set),
         pytest.raises(OperationStoppedError),
     ):
-        act(_ops(script.link))
+        act(WindowOps(script.link))
 
 
 @ACTS
@@ -159,7 +148,7 @@ def test_the_program_is_told_until_when_it_may_begin(program: Make, act: Act) ->
     began = time.clock_gettime(time.CLOCK_BOOTTIME)
 
     with request_scope(foreign=False), pytest.raises(OperationError, match="Not now"):
-        act(_ops(script.link))
+        act(WindowOps(script.link))
 
     call = script.told[-1]
     # A fullscreen window's move goes on for at most 25 seconds after that, and its last look.
@@ -173,7 +162,7 @@ def test_a_change_is_looked_at_and_then_done_to_that_window(program: Make) -> No
         reply(hear(), {{'done': {MAY!r}}})
         reply(hear(), {{'done': {DONE!r}}})
     """)
-    ops = _ops(script.link)
+    ops = WindowOps(script.link)
 
     with request_scope(foreign=False):
         bound = ops.bind(dict(MOVE))
@@ -186,7 +175,7 @@ def test_a_change_is_looked_at_and_then_done_to_that_window(program: Make) -> No
     assert (look["name"], look["args"]) == ("check_window", asked)
     assert (change["name"], change["args"]) == ("pc_window", {**asked, "bound": WINDOW})
     setting = look["setting"]
-    assert (setting["opened"], setting["outside"]) == ([], False)
+    assert setting["outside"] is False
     assert setting["entries"] == ["/entries"]
     assert setting["caller"]["overlap"] is False
 
@@ -196,7 +185,7 @@ def test_a_close_is_looked_at_and_then_done_to_that_window(program: Make) -> Non
         reply(hear(), {{'done': {MAY!r}}})
         reply(hear(), {{'done': { ({**DONE, "ok": False, "acted": True})!r}}})
     """)
-    ops = _ops(script.link)
+    ops = WindowOps(script.link)
 
     with request_scope(foreign=False):
         bound = ops.bind_close({"program": "editor"})
@@ -210,27 +199,9 @@ def test_a_close_is_looked_at_and_then_done_to_that_window(program: Make) -> Non
     assert close["args"] == {"named": {"program": "editor"}, "bound": WINDOW}
 
 
-def test_the_program_is_told_what_pc_audio_opened_and_what_is_closed_is_forgotten(
-    program: Make,
-) -> None:
-    script = program(f"while True: reply(hear(), {{'failed': {FAILED!r}}})")
-    gone = WindowId("0xb1", "", "gone", 1)
-    ops = _ops(script.link, OWN, gone)
-
-    with request_scope(foreign=True, delegated=True, pc_overlap=True):
-        for _ in range(2):
-            with pytest.raises(OperationError, match="Not now"):
-                ops.bind(dict(MOVE))
-
-    first, second = (call["setting"] for call in script.told[-2:])
-    assert sorted(first["opened"]) == [*OPEN, ["0xb1", "", "gone", 1]]
-    assert second["opened"] == OPEN
-    assert (first["caller"]["foreign"], first["caller"]["overlap"]) == (True, True)
-
-
 def test_the_program_is_told_that_the_request_read_outside_text(program: Make) -> None:
     script = program(f"while True: reply(hear(), {{'failed': {FAILED!r}}})")
-    ops = _ops(script.link)
+    ops = WindowOps(script.link)
 
     with request_scope(foreign=False) as request:
         for origin in (Origin.PROCESS, Origin.WEB):  # a listing of ours counts as none
@@ -243,7 +214,7 @@ def test_the_program_is_told_that_the_request_read_outside_text(program: Make) -
 
 def test_a_game_leaves_fullscreen_once_the_model_has_read_what_it_risks(program: Make) -> None:
     script = program(f"while True: reply(hear(), {{'done': { ({**MAY, 'leaves': True})!r}}})")
-    ops, args = _ops(script.link), {"program": "editor", "action": "fullscreen_off"}
+    ops, args = WindowOps(script.link), {"program": "editor", "action": "fullscreen_off"}
 
     with request_scope(foreign=False) as request:
         request.note_action()
@@ -255,7 +226,7 @@ def test_a_game_leaves_fullscreen_once_the_model_has_read_what_it_risks(program:
 
 def test_the_program_is_not_asked_for_what_python_refuses(program: Make) -> None:
     script = program("reply(hear(), None)")
-    ops = _ops(script.link)
+    ops = WindowOps(script.link)
     closing = {"program": "editor", **WINDOW}
 
     for foreign, noted in ((True, ""), (False, "closed")):
@@ -293,7 +264,7 @@ def test_the_program_is_not_asked_for_what_python_refuses(program: Make) -> None
     ],
 )
 def test_a_window_that_nobody_looked_at_is_not_bound(program: Make, said: object) -> None:
-    ops = _ops(program(f"while True: reply(hear(), {said!r})").link)
+    ops = WindowOps(program(f"while True: reply(hear(), {said!r})").link)
 
     with request_scope(foreign=False):
         for bind, args in ((ops.bind, dict(MOVE)), (ops.bind_close, {"program": "editor"})):

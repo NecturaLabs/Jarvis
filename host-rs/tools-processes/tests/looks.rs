@@ -270,7 +270,7 @@ fn a_process_that_hangs_leaves_the_others_to_be_found_and_is_never_stopped() {
     assert!(text.contains("orbit: 3 processes"), "{text}");
 
     let of = json!({
-        "pid": 4242, "program": "orbit", "started": 500, "foreign": false, "opened": [],
+        "pid": 4242, "program": "orbit", "started": 500,
     });
     let pc: Arc<dyn Pc> = Arc::new(Test(|| Err(Unknown::NoAnswer)));
     let checked = call("check_process", of, setting, &pc, &Stop::default()).unwrap();

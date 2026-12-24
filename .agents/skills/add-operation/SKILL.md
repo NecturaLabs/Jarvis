@@ -53,7 +53,7 @@ The remaining host registration steps apply only to host operations.
   - `contained` only when the effect stays inside the profile's own folders or the call only reads from
     the web ([ADR 0043](../../../docs/adr/0043-sandbox-environment.md)): in the sandbox, PC audio then runs it with
     no grant. Never on a PC operation, Spotify, the browser, files or the shell, or a serious call;
-  - `"side_effect": false` only for a pure read (a request heard in PC audio without the owner's grant may still
+  - `"side_effect": false` only for a pure read (a request heard in PC audio may still
     run it; a side effect is refused there);
   - `clamped`: the amounts (a volume, a count, a timer's minutes) that run at the nearest end of their range
     instead of being refused (owner, 2026-12-02), each with both a `minimum` and a `maximum`; never a number

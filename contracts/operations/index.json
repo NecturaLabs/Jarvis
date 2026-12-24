@@ -11,12 +11,10 @@
   },
   "flags": {
     "acts": "A page can be clicked in: on the web only while browser_preview is on",
-    "authority": "The voice service can be told that PC audio may ask",
     "browser": "The channel has the browser, and its program is installed",
     "coding_shell": "Coding mode, with its shell on and bwrap installed",
     "documents": "Files may be read and written, so documents may be made",
     "keeps": "A command may stay running in the background",
-    "listen_to_pc": "PC audio is heard",
     "os_guides": "Omarchy has a guide for the channel",
     "own_files": "One of Jarvis's own files may be read",
     "pdf": "What reads a PDF is installed, and commands may be run",
@@ -36,10 +34,8 @@
   },
   "classes": {
     "flags": [
-      "authority",
       "browser",
       "coding_shell",
-      "listen_to_pc",
       "os_guides",
       "recording",
       "routed",
@@ -49,7 +45,9 @@
       "voice_control",
       "watching"
     ],
-    "names": ["ask_owner", "site_manage", "workspace_download"]
+    "names": [
+      "ask_owner", "pc_audio_authority", "pc_audio_listen", "site_manage", "workspace_download"
+    ]
   },
   "answer": {
     "token_characters": 3,
@@ -100,7 +98,7 @@
     "pc_screenshot", "pc_watch", "pc_watches", "pc_watch_stop", "open_app", "open_url",
     "pc_power", "pc_shell", "calculate", "about_jarvis", "read_jarvis_file", "switch_profile",
     "media_download", "watch_video", "schedule_add", "schedule_list", "schedule_cancel",
-    "read_skill", "os_skill", "pc_audio_listen", "pc_audio_authority", "stay_quiet",
+    "read_skill", "os_skill", "stay_quiet",
     "voice_record", "set_voice", "set_persona", "remember", "memory_save", "memory_search",
     "memory_forget", "set_owner_details", "forget_conversation", "search_transcripts",
     "todo_write", "artifact_create", "artifact_update", "artifact_list", "artifact_delete",

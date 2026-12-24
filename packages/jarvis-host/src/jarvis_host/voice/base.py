@@ -1,9 +1,7 @@
 """The bottom of `VoiceLoop`'s layer chain: its state, collaborators and shared helpers."""
 
 import collections
-import functools
 import logging
-import queue
 import threading
 from typing import TYPE_CHECKING, Protocol
 
@@ -15,22 +13,14 @@ from jarvis_host.audio import (
     KeepsDetections,
     NotesDetections,
 )
-from jarvis_host.echo import PcEcho
-from jarvis_host.mutes import PcMute
-from jarvis_host.voice.capture import (
-    EarlyTranscript,
-    same_wake,
-)
+from jarvis_host.voice.capture import EarlyTranscript
 from jarvis_host.voice.constants import (
-    MAX_PC_REQUESTS,
     SLEPT_S,
     State,
     time_asleep,
 )
 from jarvis_host.voice.parts import (
     MicWake,
-    PcListener,
-    PcRequest,
     ScreenChecks,
     Steering,
     Transcription,
@@ -50,6 +40,7 @@ if TYPE_CHECKING:
     from jarvis.config import AudioConfig
     from jarvis.hooks import Hooks
     from jarvis_host.audio import Detection
+    from jarvis_host.playing import Playing
     from jarvis_host.schedule import Due, Job, Outcome
     from jarvis_host.voice.acklines import Acknowledgements
     from jarvis_host.voicelibrary import VoiceLibrary
@@ -113,9 +104,6 @@ class VoiceBase:
 
     _greeted = ""  # the last greeting a bare wake word got
 
-    _pc_wake_at: float | None = None  # when PC audio last held the wake word
-
-    _reply_at: float | None = None
     _reply_origin: Origin | None = None  # origin of a request being answered aloud
 
     _state = State.IDLE
@@ -135,12 +123,10 @@ class VoiceBase:
         cfg: AudioConfig,
         transcribe: Callable[[NDArray[np.int16]], str],
         prewarm: Callable[[], object] = lambda: None,
-        pc: PcListener | None = None,
         *,
         prime: Callable[[], bool | None] = lambda: None,
         speech_model_cached: Callable[[], bool | None] = lambda: None,
         clock: Callable[[], float] = boot_clock,
-        pc_retry_s: float = 1.0,
         dictating: Callable[[], bool | None] = lambda: False,
         meeting: Callable[[], bool] = lambda: False,
         media_playing: Callable[[], bool | None] = lambda: False,
@@ -148,8 +134,6 @@ class VoiceBase:
         paused: Callable[[], bool] = lambda: False,
         until_resumed: Callable[[], None] = lambda: None,
         mic_muted: Callable[[], bool] = lambda: False,
-        pc_mute: PcMute | None = None,
-        live_pc: bool = False,
         reopen: Callable[[], bool] | None = None,
         locked: Callable[[], bool] = lambda: False,
         asleep_s: Callable[[], float] = time_asleep,
@@ -163,16 +147,16 @@ class VoiceBase:
         clips: WakeClips | None = None,
         acknowledgements: Acknowledgements | None = None,
         library: VoiceLibrary | None = None,
+        playing: Playing | None = None,
     ) -> None:
         """Wire the loop to its parts.
 
-        `pc` also takes requests heard in PC audio. `prewarm` loads the model and warms the
+        `prewarm` loads the model and warms the
         speech model's file at any wake word; after it, at the microphone's wake word only,
         `prime` has the model read what the owner's request will start with
         (`VoiceAgent.prime_conversation`: True read, False failed, None nothing done).
         `speech_model_cached` says whether the speech model's file is in memory, for
-        `voice_timing` (None: unknown). `clock` times wake words for telling one request heard
-        twice from two.
+        `voice_timing` (None: unknown). `clock` times wake words.
         `dictating` says whether the owner's own dictation is recording or transcribing, and None
         when that is not known: a wake word heard meanwhile is ignored (and said to `audit`), and
         no follow-up is taken (also while the answer is unknown). `meeting` says whether a Voxtype
@@ -181,14 +165,12 @@ class VoiceBase:
         known); no follow-up is taken then either, as what it plays is not the owner speaking to
         Jarvis. `paused` says whether
         `jarvisctl pause` let go of the microphone: a request in flight then ends without an
-        apology, and PC audio is not listened to; `until_resumed` returns once it is over.
+        apology; `until_resumed` returns once it is over.
         `mic_muted` says whether the owner muted the microphone (its frames are silence then): no
-        wake word is looked for in them and no follow-up is listened for. While `pc_mute` is on,
-        PC audio is not listened to, as while paused, and no echo check runs on a microphone
-        request (ADR 0056).
+        wake word is looked for in them and no follow-up is listened for.
         `reopen` starts the microphone again after its capture ended on its own (PipeWire
         restarted, the microphone unplugged) and answers False once Jarvis is stopping; without
-        it, that end ends the loop. While `locked` is true, a wake word or a PC request is
+        it, that end ends the loop. While `locked` is true, a wake word is
         ignored (it is asked only then). `asleep_s` is how long the PC has slept since boot: when
         it grows, the loop listens afresh and calls `after_sleep`.
         `due` takes the reminders and scheduled requests whose time came (`JobStore.take_due`);
@@ -199,30 +181,25 @@ class VoiceBase:
         `watching` makes the screen watches' checks, one at a time on a thread of their own, only
         while the loop is idle (nothing said or heard, not dictating or paused); the lines they
         make are said between requests.
-        `clips` keeps the audio of each microphone wake and how it ended (`audio.keep_wake_clips`);
-        a wake PC audio heard too is never kept.
+        `clips` keeps the audio of each wake and how it ended (`audio.keep_wake_clips`).
         `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
         or until they are made, the cues stand in.
-        `library` keeps every request, microphone and PC audio alike, from its wake through what
-        was transcribed (`audio.keep_request_audio`, ADR 0044).
+        `library` keeps every request from its wake through what was transcribed
+        (`audio.keep_request_audio`, ADR 0044).
         """
         super().__init__()
         if clips is not None and isinstance(wake, KeepsDetections):
             wake.keep_audio(clips.peak)
-        if library is not None:  # its scores; the library keeps the audio itself
-            for detector in (wake, None if pc is None else pc.wake):
-                if isinstance(detector, NotesDetections):
-                    detector.note_detections()
+        if library is not None and isinstance(wake, NotesDetections):
+            wake.note_detections()  # its scores; the library keeps the audio itself
         self._clips = clips
         self._library = library
         # The recording of each microphone activation whose request has not ended, by wake time.
         self._recordings: dict[float, Recording] = {}
-        # The last frames read at the microphone and in PC audio: each activation's lead-in.
+        # The last frames read at the microphone: each activation's lead-in.
         self._mic_ring: collections.deque[NDArray[np.int16]] | None = None
-        self._pc_ring: collections.deque[NDArray[np.int16]] | None = None
         if library is not None:
             self._mic_ring = collections.deque(maxlen=LEAD_FRAMES)
-            self._pc_ring = collections.deque(maxlen=LEAD_FRAMES)
         self._agent = agent
         self._mic = (
             mic
@@ -245,20 +222,15 @@ class VoiceBase:
         self._first_call: tuple[int, int] | None = None
         # What the transcription of the request in flight had to work with, for `voice_timing`.
         self._transcription: Transcription | None = None
-        self._pc = pc
-        self._live_pc = live_pc
-        self._pc_changed = threading.Event()
-        self._pc_frames = threading.Lock()
         self._clock = clock
-        self._pc_retry_s = pc_retry_s
         self._dictating = dictating
         self._meeting = meeting
         self._media_playing = media_playing
         self._audit = audit
+        self._playing = playing  # what the PC plays, to tell a caller's voice from the owner's
         self._paused = paused
         self._until_resumed = until_resumed
         self._mic_muted = mic_muted
-        self._pc_mute = pc_mute or PcMute(clock=clock)
         self._reopen = reopen
         self._locked = locked
         self._due, self._ran, self._begin = due, ran, begin
@@ -278,28 +250,14 @@ class VoiceBase:
         self._answered = False  # the last request was the owner's and was answered by voice
         self._said_nothing = False  # the last reply had no words, or the owner asked for quiet
         self._should_stop: Callable[[], bool] = lambda: False
-        self._pc_heard: queue.Queue[PcRequest] = queue.Queue(maxsize=MAX_PC_REQUESTS)
-        self._pc_queued_at: float | None = None
-        self._pc_generation = 0  # advanced when a pause or suspend invalidates captures
-        self._pc_woke = threading.Event()
-        self._pc_capture_at: float | None = None  # wake already being captured directly
-        self._pc_captured_at: float | None = None  # when the last PC capture ended
-        self._pc_capture_ended = threading.Event()  # set while no PC capture is going on (#115)
-        self._pc_capture_ended.set()
-        # The PC audio kept to compare microphone requests with (#86).
-        self._pc_echo = PcEcho(clock) if pc is not None or live_pc else None
         self._mic_wake: MicWake | None = None
-        self._pc_speech: int = 0  # PC speech frames heard while waiting for a follow-up
         self._chiming: threading.Thread | None = None
         self._cue_at: float | None = None  # when the wake chime's player started (`clock`)
         # Listens while Jarvis works or speaks, with the event that ends it (one per watcher).
         self._watcher: tuple[threading.Thread, threading.Event] | None = None
         # `_hearing` is held while the wake watcher holds the speech to hear whether a request
         # follows: the agent waits at its next step meanwhile, so nothing is done under a stop.
-        # `_pc_hearing` is the same for PC audio's watcher, while it hears words said over a
-        # reply to PC audio (`VoiceSteer`).
         self._watch_lock, self._hearing = threading.Lock(), threading.Lock()
-        self._pc_hearing = threading.Lock()
         # How many watchers hold the speech now, and whether one of them took words that steer
         # the request: the last to let it go resumes it, or drops the rest when one did.
         self._holds_lock = threading.Lock()
@@ -310,11 +268,7 @@ class VoiceBase:
         self._steer_lock = threading.Lock()
         self._steer_added = threading.Event()
         self._steers: list[Steering] = []
-        # Whether the request in flight takes words said over it, whose request it is, and
-        # whether it came just after PC audio played (`pc_overlap`).
-        self._steerable = False
-        self._steer_origin: Origin | None = None
-        self._steer_overlap = False
+        self._steerable = False  # whether the request in flight takes words said over it
         self._barged_at: float | None = None  # when the owner spoke over Jarvis
         self._making = False  # an operation is making a sound: listen for the wake word
         self._first_words: float | None = None
@@ -422,63 +376,15 @@ class VoiceBase:
         """Whether Jarvis is paused (`jarvisctl pause`): it holds no microphone and no model."""
         return self._paused()
 
-    @property
-    def pc_echo(self) -> PcEcho | None:
-        """The PC audio kept to compare microphone requests with; None without PC audio (#86)."""
-        return self._pc_echo if self._pc is not None else None
-
-    def _pc_off(self) -> bool:
-        """Whether PC audio is not listened to now: Jarvis is paused, or the owner muted it."""
-        return self._paused() or not self._pc_mute.heard_since(None)
-
-    def _echo(self, since: float | None) -> PcEcho | None:
-        """The PC audio kept for the echo check of speech since `since` (None: now).
-
-        None without PC audio, and when PC audio was muted at any time since then: what it kept
-        misses that time, so no echo check runs on the speech (ADR 0056).
-        """
-        if not self._pc_mute.heard_since(since):
-            return None
-        return self._pc_echo
-
     def _cancelled(self) -> bool:
-        return (
-            self._should_stop()
-            or self._paused()
-            or self._barged_at is not None
-            or (
-                self._reply_origin is Origin.PC_AUDIO
-                and not self._pc_mute.heard_since(self._reply_at)
-            )
-        )
+        return self._should_stop() or self._paused() or self._barged_at is not None
 
-    def _heard_on_pc(self, wake_at: float) -> bool:
-        mic = self._mic_wake
-        return (mic is not None and mic.at == wake_at and mic.echoed) or same_wake(
-            self._pc_wake_at, wake_at
-        )
-
-    def note_pc_wake(self, wake_at: float) -> None:
-        """Note PC audio held the wake word at `wake_at`: a microphone wake then is not kept."""
-        self._pc_wake_at = wake_at
-        self._pc_woke.set()
-        mic = self._mic_wake
-        if mic is not None and same_wake(mic.at, wake_at):
-            mic.echoed = True
-        if self._clips is not None:  # a wake PC audio heard too is not kept
-            self._clips.drop(functools.partial(same_wake, wake_at))
-        if self._library is not None:  # an activation it began is kept, and marked
-            for at, recording in list(self._recordings.items()):
-                recording.heard_in_pc_audio |= same_wake(wake_at, at)
-            self._library.heard_in_pc(functools.partial(same_wake, wake_at))
-
-    def _keep_clip(self, wake_at: float, *, clip: bool = True) -> None:
+    def _keep_clip(self, wake_at: float) -> None:
         """Hold the audio of a microphone wake for its clip, and open its activation's recording.
 
-        Never one while the owner dictates: that audio is dictation. Its clip is held only with
-        `clip`, and never for one PC audio heard too; its recording keeps that it was. The
-        recording's lead-in is the ring of frames read (`TappedMic`), so Azure's wakes, which
-        report no score, are recorded too.
+        Never one while the owner dictates: that audio is dictation. The recording's
+        lead-in is the ring of frames read (`TappedMic`), so Azure's wakes, which report no score,
+        are recorded too.
         """
         wake = self._wake
         if (self._clips is None and self._library is None) or self._dictating() is True:
@@ -489,22 +395,16 @@ class VoiceBase:
         if self._library is not None:
             self._open_recording(wake_at, detection)
         clips = self._clips
-        if clips is None or not clip or detection is None or not detection.frames:
-            return
-        clips.heard(wake_at, detection)
-        # Asked once it is held: a PC wake noted after this drops it itself (`note_pc_wake`).
-        if self._heard_on_pc(wake_at):
-            self._drop_clip(wake_at)
+        if clips is not None and detection is not None and detection.frames:
+            clips.heard(wake_at, detection)
 
     def _open_recording(self, wake_at: float, detection: Detection | None) -> None:
         """Start the voice library's recording of the microphone activation at `wake_at`."""
         ring = self._mic_ring
         recording = Recording(
-            "mic",
             [] if ring is None else list(ring),
             detection=detection,
             wake_at=wake_at,
-            origin=Origin.OWNER_SPEECH.value,
         )
         opened = {**self._recordings, wake_at: recording}
         self._recordings = dict(list(opened.items())[-MAX_OPEN:])
@@ -535,17 +435,11 @@ class VoiceBase:
                 continue
             if outcome is not None:
                 recording.outcome = outcome
-            recording.heard_in_pc_audio |= self._heard_on_pc(at)
             library.keep(recording)  # written on the library's own thread
 
     def _drop_recording(self, wake_at: float) -> None:
         """Forget, unwritten, the recording of the activation at `wake_at` (dictation took it)."""
         self._recordings.pop(wake_at, None)
-
-    def _keep_pc_unanswered(self, request: PcRequest) -> None:
-        """Keep the recording of a PC-audio request dropped before it was answered."""
-        if request.recording is not None and self._library is not None:
-            self._library.keep(request.recording)
 
     def _drop_clip(self, wake_at: float) -> None:
         """Forget, unwritten, the clip of the wake at `wake_at`."""
@@ -560,12 +454,12 @@ class VoiceBase:
     def _note_wake_end(self, outcome: RequestEnd) -> None:
         """Note how the microphone wake whose request is being handled ends, for its clip.
 
-        Its recording in the voice library keeps it as it is: a dropped duplicate is one.
+        Its recording in the voice library keeps it too.
         """
         mic = self._mic_wake
         if mic is None:
             return
-        mic.outcome = "no_request" if outcome == "duplicate" else outcome
+        mic.outcome = outcome
         recording = self._recordings.get(mic.at)
         if recording is not None:
             recording.outcome = outcome
@@ -591,7 +485,6 @@ class VoiceBase:
         log.info("back from sleep after %.0f s: listening afresh", slept)
         self._wake.reset()
         self._mic.drain()  # frames from before the sleep
-        self._discard_pc_requests("the PC slept meanwhile")
         self._after_sleep()
         return True
 
@@ -624,25 +517,3 @@ class VoiceBase:
             return False
         log.info("%s was ignored: the screen is locked (audio.listen_when_locked is off)", what)
         return True
-
-    def _discard_pc_requests(self, reason: str, *, keep: bool = True) -> None:
-        """Drop every queued PC-audio request; `keep` keeps their recordings as unanswered."""
-        self._pc_generation += 1
-        self._pc_wake_at = self._pc_queued_at = None
-        if self._pc_echo is not None:  # paused or asleep: what it played is over
-            self._pc_echo.forget()
-        while True:
-            try:
-                dropped = self._pc_heard.get_nowait()
-            except queue.Empty:
-                return
-            log.info("dropped a PC audio request: %s", reason)
-            if dropped.answered is not None:
-                dropped.answered.set()
-            if keep:
-                self._keep_pc_unanswered(dropped)
-
-    def _direct_pc_wake(self, wake_at: float) -> bool:
-        return same_wake(self._pc_capture_at, wake_at) or (
-            not self._pc_heard.empty() and same_wake(self._pc_queued_at, wake_at)
-        )

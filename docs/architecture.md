@@ -44,11 +44,11 @@ See [Voice and audio](reference/voice-and-audio.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `pc.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, PC audio, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
-| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `apps.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, app capture, wake words, VAD, denoising, speech-to-text | Edit Voxtype's config or drive its daemon. |
+| `voice/`: `loop.py`, `constants.py`, `parts.py`, `capture.py`, `base.py`, `hearing.py`, `watch.py`, `speech.py`, `acknowledge.py`, `acklines.py`, `request.py`, `steer.py`, `serve.py`, `due.py`, `screens.py` | `VoiceLoop` in layers: states, steering, acks, due jobs, screen watch | Decide what an operation may do; touch a device directly. |
+| `audio/`: `speaker.py`, `base.py`, `graph.py`, `mic.py`, `wake.py`, `vad.py`, `warm.py`, `cardroom.py`, `stt.py`, `speechserver.py`, `textlang.py`, `clean.py`, `fbank.py`; `audioerror.py` | Mic, wake words, VAD, denoising, speech-to-text | Edit Voxtype's config or drive its daemon. |
 | `azure_wake_helper.py` | The Azure keyword program: audio in, `wake` out (ADR 0010). | Import Jarvis or be imported; use the network. |
-| `echo.py` | Whether a microphone request is PC audio the speakers played; last 10 s in RAM. | Write or transcribe audio. |
-| `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop; clip PC audio. |
+| `echo.py`, `playing.py` | Whether a microphone request is what the speakers played, while `jarvis --pc-audio` runs. | Write or transcribe audio; record at any other time. |
+| `wakeclips.py`, `voicelibrary.py` | If set: wake clips (ADR 0038), requests (ADR 0044). | Hold up the voice loop. |
 | `espeak.py` | espeak-ng: phonemes for Kokoro, how a name sounds. | Call espeak without Piper's lock. |
 | `kokoro.py`, `wordtimes.py`, `bluetts.py`, `pockettts.py`, `pocket_tone.py`, `speakable.py`, `vendor/renikud_onnx.py`, `pcm.py` | Synthesis, voice EQ, sayable words. | Play audio; download. |
 | `speechproc/`: `server.py`, `client.py`, `wire.py`, `engine.py`, `bank.py`, `turns.py`, `dictation.py`, `base.py`, `remote.py` | The speech models, in `jarvisctl speech` ([0069](adr/0069-one-speech-process.md)). | Log words; answer another user. |
@@ -189,7 +189,6 @@ See [PC operations](reference/pc-tools.md).
 | `pc/files.py`, `boundary.py` | File operations and their boundaries. | Go outside the roots or follow a link. |
 | `pc/desktop.py` | How the desktop's tools ask the program. | Do a tool's work itself. |
 | `pc/apps.py` | `open_app`: a program from `[apps]` or installed. `open_url`: an address in the owner's browser. | Start an unlisted program; pick a workspace; open an address for others. |
-| `pc/spawned.py` | `CallerSpawns`: what PC-audio requests opened. | Hold what the owner opened. |
 | `pc/windows.py` | Window tools. | Act on an unlisted window. |
 | `pc/screenshot.py` | `pc_screenshot`, shown in the chat. | Move, focus or resize anything. |
 | `pc/watch.py` | `pc_watch`: a condition watched. | Act or keep a picture. |
@@ -201,7 +200,6 @@ See [PC operations](reference/pc-tools.md).
 | `pc/power.py` | `pc_power`: suspend, restart, shut down, cancel. | Act from PC audio or a scheduled request. |
 | `pc/stats.py` | `pc_stats`: what runs short. | Change anything. |
 | `pc/volume.py` | `pc_volume`: the output's volume. | Change one program's volume. |
-| `pc/hearing.py` | `pc_audio_listen` and the PC-audio grant. | Open its own capture; write audio. |
 | `pc/media.py` | `pc_media`: other MPRIS players. | Open a player; seek. |
 
 ### Support
@@ -216,7 +214,7 @@ See [PC operations](reference/pc-tools.md).
 | `webchat/`: `sandbox.py`, `childio.py`, `seccomp.py`, `workspaces.py`, `verification.py`, `steering.py`, `profile.py`, `profilefiles.py`, `images.py`, `reply_images.py`, `videos.py` | Workspaces, a profile and its files | Follow a link in a profile. |
 | `webchat/`: `speech.py` | Speech for the page | Load a model. |
 | `webchat/`: `auth.py`, `usage.py` | The files of accounts, for `jarvisctl` | [Testers](testers.md) |
-| `profiles.py`, `profileops.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |
+| `profiles.py`, `profileops.py` | Live or sandbox, `switch_profile`. | Switch for anyone but the owner. |
 | `files.py` | Atomic writes. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
 | `redact.py` | Secrets masked in the audit log. | Mask what the model reads. |

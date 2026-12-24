@@ -130,7 +130,6 @@ impl Commands {
             } else {
                 say_coding("action", &[])
             },
-            allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: false,
             allowed_outside: is_shell.then(Vec::new),
@@ -141,7 +140,6 @@ impl Commands {
     fn may_power(asked: &Asked<'_>) -> Result<(), Failed> {
         asked.moment.allows(&OwnerOnly {
             action: desktop::say("power", "action", &[]),
-            allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: true,
             allowed_outside: None,

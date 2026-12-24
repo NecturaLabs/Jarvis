@@ -7,7 +7,7 @@ with the tools themselves in `test_pc_windows.py`, `test_pc_apps.py` and `test_p
 
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Final, override
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from scripted_program import scripts
@@ -24,7 +24,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.pc import desktop
 from jarvis_host.pc.apps import AppOps, PageOps
-from jarvis_host.pc.spawned import CallerSpawns, WindowId
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -42,29 +41,14 @@ OPENED: Final = {
     "spoken": "Opened editor.",
     "ok": True,
     "outside": False,
-    "opened": [["0xa1", "1a", "editor", 7]],
-    "since": 42,
 }
 FAILED: Final = {
     "kind": "operation",
     "text": "Not now.",
     "note": "",
     "outside": False,
-    "open": None,
 }
 URL: Final = "https://a.example/"
-
-
-class _Spawns(CallerSpawns):
-    """Keeps what PC audio opened."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.added: list[tuple[WindowId, int]] = []
-
-    @override
-    def add(self, window: WindowId, *, since: int) -> None:
-        self.added.append((window, since))
 
 
 @pytest.fixture
@@ -74,8 +58,8 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         yield make
 
 
-def _apps(link: ToolProgram, spawns: CallerSpawns | None = None) -> AppOps:
-    return AppOps(link, {"editor": EDITOR}, spawns=spawns or _Spawns())
+def _apps(link: ToolProgram) -> AppOps:
+    return AppOps(link, {"editor": EDITOR})
 
 
 def _open_app(link: ToolProgram) -> object:
@@ -158,18 +142,14 @@ def test_the_program_is_told_until_when_it_may_begin(program: Make, act: Act) ->
     assert 0 < until < desktop.WITHIN_S[call["name"]] - (17 if "app" in call["name"] else 5)
 
 
-@pytest.mark.parametrize("foreign", [False, True])
-def test_what_pc_audio_opened_is_noted(program: Make, *, foreign: bool) -> None:
-    spawns = _Spawns()
+def test_what_was_opened_is_told_and_said(program: Make) -> None:
     script = program(f"reply(hear(), {{'done': {OPENED!r}}})")
 
-    with request_scope(foreign=foreign, delegated=foreign):
-        result = _apps(script.link, spawns).open_app({"app": "editor", "where": "1"})
+    with request_scope(foreign=False):
+        result = _apps(script.link).open_app({"app": "editor", "where": "1"})
 
     assert (result.text, result.spoken, result.ok) == (OPENED["text"], OPENED["spoken"], True)
     assert result.origin is Origin.TOOL_STATUS
-    window = WindowId("0xa1", "1a", "editor", 7)
-    assert spawns.added == ([(window, 42)] if foreign else [])
 
 
 def test_a_programs_own_name_is_outside_text_and_an_unsure_end_is_told(program: Make) -> None:

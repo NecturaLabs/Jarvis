@@ -215,7 +215,7 @@ fn volume_players_and_power_are_changed_as_the_cases_say() {
 }
 
 fn user() -> Value {
-    json!({"foreign": false, "delegated": false, "sandboxed": false, "noted": "", "scheduled": false, "overlap": false})
+    json!({"foreign": false, "sandboxed": false, "noted": "", "scheduled": false, "overlap": false})
 }
 
 /// Each change with the one command that it sends.
@@ -306,8 +306,6 @@ fn only_the_users_own_words_change_the_power() {
         caller[name] = value;
         caller
     };
-    let mut heard = who("foreign", json!(true));
-    heard["delegated"] = json!(true);
     let mut unsaid = user();
     unsaid.as_object_mut().unwrap().remove("overlap");
     for (caller, may_change, may_cancel) in [
@@ -316,7 +314,7 @@ fn only_the_users_own_words_change_the_power() {
         (unsaid, false, true),
         (who("scheduled", json!(true)), false, false),
         (who("noted", json!("closed")), false, false),
-        (heard, false, false),
+        (who("foreign", json!(true)), false, false),
         (Value::Null, false, false),
     ] {
         for (action, may) in [("shut_down", may_change), ("cancel", may_cancel)] {

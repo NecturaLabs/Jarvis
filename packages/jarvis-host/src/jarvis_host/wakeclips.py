@@ -44,8 +44,7 @@ type WakeEnd = Literal["no_request", "cut_off", "answered"]  # how a wake ended
 
 KEPT = 200  # the newest clips kept
 AFTER_FRAMES = math.ceil(RATE / FRAME)  # the microphone kept after a wake: about a second
-# A clip is written this long after its wake ended, so that PC audio reporting the same wake late
-# (`voice.WAKE_DEDUPE_S`) can still drop it.
+# A clip is written this long after its wake ended, so that the second after the wake is whole.
 SETTLE_S = 2.0
 MAX_PENDING = 8  # the most wakes held in memory at once
 NEAR_KEPT = 200  # the newest near-miss clips kept, counted apart from the wakes
@@ -234,7 +233,7 @@ class WakeClips:
     def close(self) -> None:
         """Take no more wakes; write those settled, and drop the rest unwritten.
 
-        A wake not yet `settle_s` past its end may still be one PC audio is about to report.
+        A wake not yet `settle_s` past its end may lack part of the second after it.
         """
         with self._lock:
             self._closing.set()

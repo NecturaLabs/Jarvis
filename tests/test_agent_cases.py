@@ -68,7 +68,7 @@ CASES = [
     pytest.param(case, id=f"{name}: {case['name']}")
     for name in FILES
     for case in json.loads((FOLDER / name).read_text(encoding="utf-8"))
-    if case["name"] not in WRITTEN
+    if case["name"] not in WRITTEN and "granted" not in case  # only the terminal client is let act
 ]
 # The tools a case can name: whether each acts, and where its words come from.
 TOOLS = {
@@ -130,8 +130,6 @@ class Played:
             AuditLog(None),
             {},
             limits=limits,
-            pc_audio_source="the speakers",
-            audio_authorized=lambda _at: bool(case.get("granted")),
             language=lambda: "es" if "status" in case else "",
             shared=Session(folder / "chat.json", "voice") if case.get("hears") else None,
         )

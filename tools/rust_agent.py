@@ -31,7 +31,6 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import contract, operations, paths, profiles
 from jarvis import model as models
-from jarvis.config import PC_SPEAKERS
 from jarvis.hooks import ContextUse, Hooks, Progress, Steer
 from jarvis.limits import Limits
 from jarvis.memory import Conversation, tokens
@@ -386,8 +385,6 @@ class Agent:
         audit: AuditLog,
         overrides: Mapping[str, str],
         *,
-        pc_audio_source: str = PC_SPEAKERS,
-        audio_authorized: Callable[[float | None], bool] = lambda _at: False,
         live_setup: bool = False,
         language: Callable[[], str] = lambda: "",
         limits: Limits | None = None,
@@ -413,7 +410,6 @@ class Agent:
         self._audit, self._overrides = audit, overrides
         self._limits: Limits = limits or Limits()
         self._pictures, self._actions = pictures, actions or ActionRate(None)
-        self._pc_audio_source, self._audio_authorized = pc_audio_source, audio_authorized
         self._language, self._transcript = language, transcript
         self._modes: Modes = modes or _OneMode()
         self._mode, self._live_setup = "normal", live_setup
@@ -508,7 +504,6 @@ class Agent:
                         "max_actions": self._actions.limit,
                         "actions_window_s": self._actions.window_s,
                     },
-                    "audio": {"pc_audio_apps": _apps(self._pc_audio_source)},
                 },
             }
             self.program = _Program(self, first, state)
@@ -567,9 +562,6 @@ class Agent:
             "commands": hooks.commands.value,
             # As `jarvis_host.voiceagent` tells whose they are.
             "origin": origin.value,
-            "delegated": origin is Origin.PC_AUDIO
-            and not scheduled
-            and self._audio_authorized(hooks.pc_audio_at),
             "scheduled": scheduled,
             "steered_by": sorted(steered_by),
         }
@@ -946,14 +938,6 @@ def _all(registry: Registry) -> list[Operation]:
     return [op for op in found if op is not None]
 
 
-def _apps(source: str) -> list[str]:
-    """Return the programs that PC audio is heard from, by how the agent names them."""
-    if source == PC_SPEAKERS:
-        return []
-    several = re.search(r"\((.+)\)$", source)
-    return several[1].split(", ") if several else [source]
-
-
 def _over(steer: str | Steer) -> dict[str, object]:
     said = steer if isinstance(steer, Steer) else Steer(steer)
     about = {"origin": said.origin.value, "heard": said.heard, "overlap": said.pc_overlap}
@@ -984,7 +968,6 @@ def _request(asked: dict[str, Any], hooks: Hooks, known: Request | None) -> Requ
         making_sound=hooks.making_sound,
         scheduled=said["scheduled"],
         noted=said["noted"],
-        delegated=said["delegated"],
         pc_overlap=said["overlap"],
     )
     request.outside.update(said["outside"])

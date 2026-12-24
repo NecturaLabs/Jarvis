@@ -47,7 +47,6 @@ def sandbox() -> Iterator[None]:
 def _agent_over(
     script: list[dict[str, Any]],
     *ops: Operation,
-    granted: bool = False,
     audit: AuditLog | None = None,
 ) -> Agent:
     return Agent(
@@ -57,7 +56,6 @@ def _agent_over(
         audit or AuditLog(None),
         {},
         clock=Clock(),
-        audio_authorized=lambda _at: granted,
     )
 
 
@@ -68,16 +66,14 @@ def _hear(agent: Agent) -> None:
 # --- blocking 1: the sandbox reads no host file, and private text does not leave in a search ---
 
 
-@pytest.mark.parametrize("granted", [False, True])
 def test_in_the_sandbox_pc_audio_cannot_use_a_read_only_operation_that_is_not_contained(
-    sandbox: None, granted: bool
+    sandbox: None,
 ) -> None:
     del sandbox
     counter, audit = Counter(), AuditLog(None)
     agent = _agent_over(
         [call("read_file", {"q": "~/notes.txt"}), say("No.")],
         counter.op("read_file", side_effect=False),
-        granted=granted,
         audit=audit,
     )
 
@@ -89,16 +85,14 @@ def test_in_the_sandbox_pc_audio_cannot_use_a_read_only_operation_that_is_not_co
     ]
 
 
-@pytest.mark.parametrize("granted", [False, True])
-def test_in_the_sandbox_a_grant_does_not_open_the_pc_to_pc_audio(
-    sandbox: None, granted: bool
+def test_in_the_sandbox_the_pc_is_not_open_to_pc_audio(
+    sandbox: None,
 ) -> None:
     del sandbox
     counter = Counter()
     agent = _agent_over(
         [call("open_app", {"q": "terminal"}), say("No.")],
         counter.op("open_app"),
-        granted=granted,
     )
 
     _hear(agent)
@@ -106,20 +100,8 @@ def test_in_the_sandbox_a_grant_does_not_open_the_pc_to_pc_audio(
     assert counter.runs == []
 
 
-def test_in_live_a_grant_still_lets_pc_audio_act() -> None:
-    counter = Counter()
-    agent = _agent_over(
-        [call("open_app", {"q": "terminal"}), say("Done.")], counter.op("open_app"), granted=True
-    )
-
-    _hear(agent)
-
-    assert counter.runs == [{"op": "open_app", "q": "terminal"}]
-
-
-@pytest.mark.parametrize("granted", [False, True])
 def test_in_the_sandbox_pc_audio_reads_the_pcs_stats_and_volume_but_never_sets_it(
-    sandbox: None, granted: bool
+    sandbox: None,
 ) -> None:
     """Read-only looks at the PC are the sandbox's to give (the owner, 2026-12-03)."""
     del sandbox
@@ -136,7 +118,6 @@ def test_in_the_sandbox_pc_audio_reads_the_pcs_stats_and_volume_but_never_sets_i
             counter.op("pc_volume"),
             parameters={"type": "object", "properties": {"percent": {"type": "integer"}}},
         ),
-        granted=granted,
         audit=audit,
     )
 
@@ -186,7 +167,6 @@ def test_the_sandbox_reads_no_file_of_the_owners_with_the_real_file_tools(
             AuditLog(None),
             {},
             clock=Clock(),
-            audio_authorized=lambda _at: True,
         )
         if who is None:
             agent.handle("read it", Hooks())
@@ -305,7 +285,7 @@ def test_in_the_sandbox_private_text_does_not_go_into_a_search(
     assert [r["op"] for r in counter.runs] == ["read_file"]
 
 
-def test_in_live_ungranted_pc_audio_does_not_send_private_text_into_a_search() -> None:
+def test_in_live_pc_audio_does_not_send_private_text_into_a_search() -> None:
     counter = Counter()
     agent = _agent_over(
         [
@@ -355,17 +335,14 @@ def test_in_live_the_prompt_says_live() -> None:
 # --- Spotify playback in the sandbox, never its volume (the owner, 2026-12-03) ----------------
 
 
-@pytest.mark.parametrize("granted", [False, True])
 def test_in_the_sandbox_pc_audio_plays_queues_and_controls_spotify(
-    sandbox: None, granted: bool
+    sandbox: None,
 ) -> None:
     del sandbox
     counter = Counter()
     names = ("spotify_play", "spotify_queue", "spotify_pause", "spotify_next")
     script = [call(name, {"q": name}, f"c{i}") for i, name in enumerate(names)]
-    agent = _agent_over(
-        [*script, say("Done.")], *(counter.op(name) for name in names), granted=granted
-    )
+    agent = _agent_over([*script, say("Done.")], *(counter.op(name) for name in names))
 
     _hear(agent)
 
@@ -379,7 +356,6 @@ def test_in_the_sandbox_no_one_sets_spotifys_volume(sandbox: None, who: Origin |
     agent = _agent_over(
         [call("spotify_set_volume", {"q": "90"}), say("No.")],
         counter.op("spotify_set_volume"),
-        granted=True,
         audit=audit,
     )
 

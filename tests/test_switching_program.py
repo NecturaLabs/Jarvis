@@ -301,7 +301,6 @@ def test_without_the_program_nothing_is_switched(
 OUTSIDE = {str(Origin.WEB)}
 PROFILE_REFUSED: dict[str, dict[str, Any]] = {
     "PC audio": {"foreign": True},
-    "PC audio that was granted": {"foreign": True, "delegated": True},
     "a schedule": {"scheduled": True},
     "just after PC audio": {"pc_overlap": True},
     "what the web said": {"outside": OUTSIDE},

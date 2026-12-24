@@ -42,13 +42,14 @@ holds transcripts too: the same rule applies.
   `tool_repeated`, and a request that outgrows the window is `request_compacted`. Logs from before Python's agent went
   (2026-12-24) also have `tool_duplicates_dropped`, `result_cleared` and `reply_repeated`.
 - **Start time:** `service_ready` holds the seconds of each start phase and their `total` (a start over 2 s is slow).
-- **Refusals and safety:** `tool_denied` and `tool_rejected` with their `reason` (a switched-off tool, PC audio
-  without the grant, a serious call heard in PC audio, just after it or from a scheduled job), and the `serious`
+- **Refusals and safety:** `tool_denied` and `tool_rejected` with their `reason` (a switched-off tool, PC audio,
+  a serious call made just after it or from a scheduled job), and the `serious`
   mark on `tool_call`. Nothing asks before an action (ADR 0041), so there are no `confirmation` events after
   2026-12-02; older ones in the log are from before. Words said over a running request are `steered` (with
   their `origin`) or `steer_refused` (PC audio over the owner's request, `reason` `owner_request`, or refused by
   the agent), `taken_over` marks a request PC audio began that the owner's words made theirs, and
-  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03).
+  `answer_set_aside` counts answers they stopped (ADR 0008, 2026-12-03) `echo_dropped` is a request that the PC itself played,
+  while `jarvis --pc-audio` ran (ADR 0078).
 - **Memory:** `memory_summarized`, `memory_trimmed`, `memory_cleared`, `conversation_read`,
   `conversation_merged`, `request_too_long`.
 

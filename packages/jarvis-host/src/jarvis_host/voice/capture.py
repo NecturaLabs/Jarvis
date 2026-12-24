@@ -22,7 +22,6 @@ from jarvis_host.voice.constants import (
     NO_SPEECH,
     PRE_ROLL_FRAMES,
     TAIL_GAP_FRAMES,
-    WAKE_DEDUPE_S,
 )
 from jarvis_host.voice.parts import Utterance, VadModel
 
@@ -209,11 +208,6 @@ class _EarlyRun:
     stop: StopRun = field(default_factory=StopRun)
     out: list[str | AudioError] = field(default_factory=list[str | AudioError])
     thread: threading.Thread = field(default_factory=threading.Thread)
-
-
-def same_wake(first: float | None, second: float) -> bool:
-    """Whether two wake words heard at these times are one, heard twice."""
-    return first is not None and abs(first - second) <= WAKE_DEDUPE_S
 
 
 @dataclass(slots=True)

@@ -2948,9 +2948,9 @@ def test_the_request_event_says_what_pc_audio_did_around_a_microphone_request() 
     assert "pc_overlap" not in second  # PC audio is not listened to: nothing to say
 
 
-def test_pc_audio_without_the_owners_grant_changes_nothing() -> None:
-    # Regression: with nothing asked, a caller in a call kept playing music after the owner
-    # revoked PC audio's authority, since the question it needed was waved through.
+def test_pc_audio_changes_nothing() -> None:
+    # Regression: with nothing asked, a caller in a call kept playing music, since the question it
+    # needed was waved through.
     counter = Counter()
     model = ScriptedModel([_call("spotify_resume"), _say("Only the owner can ask for that.")])
     agent, audit = _agent(model, [counter.op("spotify_resume")])
@@ -2961,24 +2961,6 @@ def test_pc_audio_without_the_owners_grant_changes_nothing() -> None:
     tool = next(m for m in model.seen[1] if m["role"] == "tool")
     assert tool["content"].startswith("Refused: the owner has not let requests heard in PC audio")
     assert any(e.get("reason") == "heard without the owner's grant" for e in audit.events)
-
-
-def test_pc_audio_under_the_owners_grant_runs_unasked() -> None:
-    counter = Counter()
-    model = ScriptedModel([_call("spotify_pause"), _say("Paused.")])
-    agent = Agent(
-        model,
-        Registry([counter.op("spotify_pause"), no_action_operation()]),
-        "system",
-        AuditLog(None),
-        {},
-        clock=Clock(),
-        audio_authorized=lambda _at: True,
-    )
-
-    agent.handle("pause", Hooks(pc_audio_at=1.0), Origin.PC_AUDIO)
-
-    assert counter.runs == [{"op": "spotify_pause"}]
 
 
 def test_pc_audio_may_still_look_things_up() -> None:

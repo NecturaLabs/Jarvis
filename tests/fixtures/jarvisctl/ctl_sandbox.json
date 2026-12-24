@@ -1,43 +1,37 @@
 {
  "answers": {
   "test_a_command_answers_from_the_sandbox[words0-Spotify]": [
-   [0, {"lines": ["jarvis: stopped   model server: stopped", "pc audio: on (discord; authority off: callers may change nothing)", "Spotify login (182 days left)", "All commands: jarvisctl help", "Jarvis is not running; start it with: jarvisctl start", ""]}]
+   [0, {"lines": ["jarvis: stopped   model server: stopped", "Spotify login (182 days left)", "All commands: jarvisctl help", "Jarvis is not running; start it with: jarvisctl start", ""]}]
   ],
   "test_a_command_answers_from_the_sandbox[words1-profile: sandbox]": [
    [1, "jarvis: not running, model: server unreachable, profile: sandbox\n"]
   ],
-  "test_a_command_answers_from_the_sandbox[words10-sandbox]": [
-   [0, "{now, shown} INFO jarvis.a: sandbox\n"]
-  ],
-  "test_a_command_answers_from_the_sandbox[words11-sandbox]": [
-   [0, "{\"command\": \"logs\", \"count\": 1, \"records\": [{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"sandbox\"}], \"ok\": true, \"exit\": 0}\n"]
-  ],
-  "test_a_command_answers_from_the_sandbox[words12-not running]": [
+  "test_a_command_answers_from_the_sandbox[words10-not running]": [
    [1, "jarvis: not running (start it with `jarvisctl start`)\n"]
   ],
   "test_a_command_answers_from_the_sandbox[words2-\"profile\": \"sandbox\"]": [
    [0, "{\"state\": \"unavailable\", \"paused\": false, \"model\": \"unreachable\", \"running\": false, \"profile\": \"sandbox\"}\n"]
   ],
   "test_a_command_answers_from_the_sandbox[words3-\"profile\": \"sandbox\"]": [
-   [0, "{\"command\": \"status\", \"ok\": true, \"exit\": 0, \"state\": \"unavailable\", \"paused\": false, \"model\": \"unreachable\", \"running\": false, \"profile\": \"sandbox\"}\n"]
+   [0, "{\"command\": \"status\", \"ok\": true, \"exit\": 0, \"state\": \"unavailable\", \"paused\": false, \"model\": \"unreachable\", \"running\": false, \"profile\": \"sandbox\", \"errors\": [\"config: audio.listen_to_pc is no longer read; remove it\"]}\n"]
   ],
   "test_a_command_answers_from_the_sandbox[words4-1.3]": [
    [0, "speech speed: 1.3\n"]
   ],
   "test_a_command_answers_from_the_sandbox[words5-1.3]": [
-   [0, "{\"command\": \"speed\", \"speech_speed\": 1.3, \"default\": 1.0, \"ok\": true, \"exit\": 0}\n"]
+   [0, "{\"command\": \"speed\", \"speech_speed\": 1.3, \"default\": 1.0, \"ok\": true, \"exit\": 0, \"errors\": [\"config: audio.listen_to_pc is no longer read; remove it\"]}\n"]
   ],
-  "test_a_command_answers_from_the_sandbox[words6-pc audio]": [
-   [0, "pc audio: on (discord; authority off: callers may change nothing)\n"]
-  ],
-  "test_a_command_answers_from_the_sandbox[words7-pc audio]": [
-   [0, "{\"command\": \"pc-audio\", \"ok\": true, \"exit\": 0, \"output\": [\"pc audio: on (discord; authority off: callers may change nothing)\"], \"errors\": []}\n"]
-  ],
-  "test_a_command_answers_from_the_sandbox[words8-wake word]": [
+  "test_a_command_answers_from_the_sandbox[words6-wake word]": [
    [0, {"lines": ["wake word: LiveKit hey_jarvis, yo_jarvis (threshold 0.5)", "  on  hey_jarvis (no file {own}/data/jarvis-host/wake/hey_jarvis.onnx)", "  on  yo_jarvis (no file {own}/data/jarvis-host/wake/yo_jarvis.onnx)", ""]}]
   ],
-  "test_a_command_answers_from_the_sandbox[words9-wake word]": [
-   [0, "{\"command\": \"wake\", \"ok\": true, \"exit\": 0, \"output\": [\"wake word: LiveKit hey_jarvis, yo_jarvis (threshold 0.5)\", \"  on  hey_jarvis (no file {own}/data/jarvis-host/wake/hey_jarvis.onnx)\", \"  on  yo_jarvis (no file {own}/data/jarvis-host/wake/yo_jarvis.onnx)\"], \"errors\": []}\n"]
+  "test_a_command_answers_from_the_sandbox[words7-wake word]": [
+   [0, "{\"command\": \"wake\", \"ok\": true, \"exit\": 0, \"output\": [\"wake word: LiveKit hey_jarvis, yo_jarvis (threshold 0.5)\", \"  on  hey_jarvis (no file {own}/data/jarvis-host/wake/hey_jarvis.onnx)\", \"  on  yo_jarvis (no file {own}/data/jarvis-host/wake/yo_jarvis.onnx)\"], \"errors\": [\"config: audio.listen_to_pc is no longer read; remove it\"]}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words8-sandbox]": [
+   [0, "{now, shown} INFO jarvis.a: sandbox\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words9-sandbox]": [
+   [0, "{\"command\": \"logs\", \"count\": 1, \"records\": [{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"sandbox\"}], \"ok\": true, \"exit\": 0}\n"]
   ],
   "test_a_service_in_the_other_profile_is_told_as_being_moved[live]": [
    [0, "{\"state\": \"idle\", \"paused\": false, \"model\": \"ready\", \"profile\": \"live\", \"note\": \"\\u05e9 \\u2028\", \"level\": 0.5, \"running\": true, \"switching_to\": \"sandbox\"}\n"]

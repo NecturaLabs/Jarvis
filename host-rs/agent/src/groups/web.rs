@@ -81,7 +81,6 @@ impl Web {
     fn page(&self, asked: &Asked<'_>) -> Result<String, Failed> {
         asked.moment.allows(&OwnerOnly {
             action: say_page("action", &[]),
-            allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: true,
             allowed_outside: None,

@@ -133,8 +133,17 @@ RETIRED: dict[str, tuple[str, ...]] = {
     ),
     "acp": ("push_to_t3", "t3_command", "t3_provider"),  # `jarvisctl acp` is gone (ADR 0088)
     "agent": ("program", "engine", "engine_program"),  # `jarvis-tools` works out every request
-    # Requests queue instead of the one; the speech process is always used.
-    "audio": ("pc_audio_cooldown_s", "speech_process"),
+    # Requests queue instead of the first, the speech process is always used, and PC audio is the
+    # terminal client's.
+    "audio": (
+        "pc_audio_cooldown_s",
+        "speech_process",
+        "listen_to_pc",
+        "pc_audio_apps",
+        "pc_audio_name",
+        "pc_audio_recall_s",
+    ),
+    "spotify": ("playlist_changes_by_others",),
     # `jarvis-tools` does it, whatever they say.
     "tools": (
         "calculate",

@@ -50,7 +50,7 @@ def test_every_file_is_read_and_defines_an_operation_once() -> None:
         for name in json.loads((FOLDER / f"{file}.json").read_text(encoding="utf-8"))["operations"]
     ]
     assert sorted(names) == sorted(set(names)) == sorted(operationdata.DEFINED)
-    assert len(names) > 90
+    assert len(names) >= 90
 
 
 def test_no_operation_of_the_contract_suggests_a_second_agent() -> None:

@@ -23,7 +23,7 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host import announce, control, voice
 from jarvis_host.audio import FRAME, AudioError, MicPausedError, PausableMic
-from jarvis_host.mutes import Mutes, PcMute, Saved
+from jarvis_host.mutes import Mutes, Saved
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -832,12 +832,12 @@ class MutableMic(Mic):
         return changed
 
 
-def _muting(mic: MutableMic, *, hears_pc: bool = True) -> tuple[Mutes, list[Saved]]:
+def _muting(mic: MutableMic) -> tuple[Mutes, list[Saved]]:
     kept: list[Saved] = []
-    return Mutes(mic, PcMute(enabled=hears_pc), keep=kept.append), kept
+    return Mutes(mic, keep=kept.append), kept
 
 
-def test_a_mute_touches_only_its_input_and_leaves_the_model_loaded() -> None:
+def test_a_mute_touches_only_the_microphone_and_leaves_the_model_loaded() -> None:
     loop, mic, model, later = Loop(), MutableMic(), Model(), Later()
     muting, kept = _muting(mic)
     controls = control.Controls(loop, mic, model, background=later, mutes=muting)
@@ -845,16 +845,15 @@ def test_a_mute_touches_only_its_input_and_leaves_the_model_loaded() -> None:
     assert controls("mute_mic") == {
         "changed": True,
         "mic_muted": True,
-        "pc_muted": False,
-        "hears_pc": True,
+        "pc_muted": False,  # the panel of an earlier release wants both
+        "hears_pc": False,
     }
-    assert controls("mute_pc")["pc_muted"]
     later.run()
     assert (model.unloads, model.warms, loop.hushes) == (0, 0, 0)
     assert not mic.paused
-    assert kept == [Saved(mic=True), Saved(mic=True, pc=True)]
+    assert kept == [Saved(mic=True)]
     status = controls("status")
-    assert (status["state"], status["mic_muted"], status["pc_muted"]) == ("idle", True, True)
+    assert (status["state"], status["mic_muted"]) == ("idle", True)
 
 
 def test_an_unmute_hears_the_input_again() -> None:
@@ -865,19 +864,6 @@ def test_an_unmute_hears_the_input_again() -> None:
     assert controls("unmute_mic")["changed"]
     assert not controls("unmute_mic")["changed"]
     assert not controls("status")["mic_muted"]
-
-
-def test_a_mute_of_pc_audio_jarvis_does_not_listen_to_is_refused() -> None:
-    mic = MutableMic()
-    muting, kept = _muting(mic, hears_pc=False)
-    controls = control.Controls(Loop(), mic, Model(), background=Later(), mutes=muting)
-
-    reply = controls("mute_pc")
-
-    assert reply["ok"] is False
-    assert "listen_to_pc" in str(reply["error"])
-    assert kept == []
-    assert controls("status")["hears_pc"] is False
 
 
 def test_the_mutes_reach_jarvis_over_the_socket() -> None:
@@ -899,32 +885,6 @@ def test_the_mutes_reach_jarvis_over_the_socket() -> None:
     assert kept == [Saved(mic=True)]
 
 
-def test_a_kept_pc_audio_mute_can_be_lifted_while_pc_audio_is_off() -> None:
-    mic = MutableMic()
-    pc = PcMute(enabled=False, on=True)
-    controls = control.Controls(
-        Loop(),
-        mic,
-        Model(),
-        background=Later(),
-        mutes=Mutes(mic, pc, keep=[].append),
-    )
-
-    assert controls("unmute_pc")["changed"]
-    assert not pc.on
-
-
-def test_a_mute_refused_is_audited() -> None:
-    audit = AuditLog(None)
-    mic = MutableMic()
-    muting, _kept = _muting(mic, hears_pc=False)
-    control.Controls(Loop(), mic, Model(), audit, background=Later(), mutes=muting)("mute_pc")
-
-    assert [(e["command"], e.get("refused")) for e in audit.events] == [
-        ("mute_pc", "not listened to")
-    ]
-
-
 def test_a_mute_without_mutes_is_refused() -> None:
     controls = control.Controls(Loop(), Mic(), Model(), background=Later())
 
@@ -938,7 +898,7 @@ def test_the_mutes_are_commands_the_socket_takes_and_each_change_is_audited() ->
     muting, _kept = _muting(mic)
     controls = control.Controls(Loop(), mic, Model(), audit, background=Later(), mutes=muting)
 
-    for command in ("mute_mic", "mute_mic", "unmute_mic", "mute_pc", "unmute_pc"):
+    for command in ("mute_mic", "mute_mic", "unmute_mic"):
         assert command in control.COMMANDS
         controls(command)
 
@@ -946,8 +906,6 @@ def test_the_mutes_are_commands_the_socket_takes_and_each_change_is_audited() ->
         ("mute_mic", True),
         ("mute_mic", False),
         ("unmute_mic", True),
-        ("mute_pc", True),
-        ("unmute_pc", True),
     ]
 
 

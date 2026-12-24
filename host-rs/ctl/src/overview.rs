@@ -13,7 +13,6 @@ use jarvis_services::{
     systemd::Systemd,
     units::{JARVIS, STRATA},
 };
-use jarvis_settings::words::strip;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -26,8 +25,6 @@ use crate::{
 };
 
 const DAY: f64 = 86_400.0;
-/// The version of the saved authority over what is heard on the PC.
-const GRANT: u64 = 1;
 /// How many days Spotify honours a login.
 static LOGIN_DAYS: LazyLock<Option<f64>> = LazyLock::new(|| {
     let spotify = include_str!("../../../contracts/spotify.json");
@@ -48,7 +45,6 @@ pub fn answer(settings: &Map<String, Value>, place: &Place) -> Answer {
     let model = model.map_or_else(String::new, |state| said("model", &[("state", &state)]));
     let shown = |state| LINE.overview.units.get(state).unwrap_or(state);
     let services = [("jarvis", &**shown(&voice)), ("server", &**shown(&server))];
-    let audio = audio(&settings["audio"], Path::new(&place.state));
     let login = Login::of(place);
     let login = match login.is_well {
         true => login.what,
@@ -56,7 +52,6 @@ pub fn answer(settings: &Map<String, Value>, place: &Place) -> Answer {
     };
     let mut lines = vec![
         said("services", &services) + &model,
-        said("pc_audio", &[("summary", &audio)]),
         login,
         said("help", &[]),
     ];
@@ -77,47 +72,6 @@ pub fn answer(settings: &Map<String, Value>, place: &Place) -> Answer {
 /// The sentence `name` of the overview.
 pub fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&LINE.overview.said[name], about)
-}
-
-/// Whether the PC's sound is listened to, of which programs, and whether callers have authority.
-pub fn audio(settings: &Value, state: &Path) -> String {
-    let apps = settings["pc_audio_apps"].as_array().into_iter().flatten();
-    let apps: Vec<&str> = apps.filter_map(Value::as_str).collect();
-    let granted = granted(&apps, &state.join("pc-audio-authority.json")).unwrap_or(false);
-    if settings["listen_to_pc"] != true {
-        let name = if granted {
-            "audio_off_granted"
-        } else {
-            "audio_off"
-        };
-        return said(name, &[]);
-    }
-    let name = if granted {
-        "audio_on_granted"
-    } else {
-        "audio_on"
-    };
-    let mut named = apps.join(", ");
-    if named.is_empty() {
-        named = said("all_audio", &[]);
-    }
-    said(name, &[("apps", &named)])
-}
-
-/// Whether the saved authority is on for these programs. One given for others is off. `None` for a
-/// file that is not as Jarvis writes it, which gives none.
-fn granted(apps: &[&str], saved: &Path) -> Option<bool> {
-    let Some(text) = private::text(saved, private::SHORT)? else {
-        return Some(false);
-    };
-    let saved: Map<String, Value> = serde_json::from_str(&text).ok()?;
-    if saved.get("version")?.as_u64()? != GRANT {
-        return None;
-    }
-    let mut now: Vec<_> = apps.iter().map(|app| strip(app).to_lowercase()).collect();
-    now.sort_unstable();
-    now.dedup();
-    Some(saved.get("granted") == Some(&true.into()) && saved.get("apps") == Some(&now.into()))
 }
 
 /// The login at Spotify, as it was saved.

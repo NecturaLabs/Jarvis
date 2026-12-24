@@ -68,8 +68,6 @@ pub struct Taken {
     /// Whether those hold a program's own words.
     pub names_program: bool,
     pub copied: bool,
-    /// Every window, when a listed one was looked for among them.
-    pub open: Option<Vec<Identity>>,
 }
 
 /// Takes one picture, saves it and copies it. Once it is too late, or nobody wants it any more, it begins
@@ -81,17 +79,13 @@ pub fn take(
     going: &Going,
 ) -> Result<Taken, Failed> {
     may_act(setting.caller.as_ref(), &say("screenshot", "action", &[]))?;
-    let mut open = None;
     let camera = Camera {
         environment: &setting.environment,
         largest: setting.largest,
         desktop,
         going,
     };
-    match camera.taken(asked, &setting.folder, &mut open) {
-        Ok(taken) => Ok(Taken { open, ..taken }),
-        Err(failed) => Err(Failed { open, ..failed }),
-    }
+    camera.taken(asked, &setting.folder)
 }
 
 /// What a watch looks at.
@@ -177,13 +171,8 @@ fn read_picture(data: &[u8]) -> Result<Picture, Failed> {
 }
 
 impl Camera<'_> {
-    fn taken(
-        &self,
-        asked: &Asked,
-        folder: &Path,
-        open: &mut Option<Vec<Identity>>,
-    ) -> Result<Taken, Failed> {
-        let (data, what, names_program) = self.take(asked, open)?;
+    fn taken(&self, asked: &Asked, folder: &Path) -> Result<Taken, Failed> {
+        let (data, what, names_program) = self.take(asked)?;
         read_picture(&data)?;
         self.go_on()?;
         let path = save(folder, &asked.stamp, &data)?;
@@ -193,7 +182,6 @@ impl Camera<'_> {
             what,
             names_program,
             copied,
-            open: None,
         })
     }
 
@@ -213,11 +201,7 @@ impl Camera<'_> {
     }
 
     /// The picture, what it shows, and whether that names a program.
-    fn take(
-        &self,
-        asked: &Asked,
-        open: &mut Option<Vec<Identity>>,
-    ) -> Result<(Vec<u8>, String, bool), Failed> {
+    fn take(&self, asked: &Asked) -> Result<(Vec<u8>, String, bool), Failed> {
         let window = match asked.of {
             Of::Screen => return Ok((self.grim(&[])?, say("screenshot", "screen", &[]), false)),
             Of::Workspace => {
@@ -234,9 +218,7 @@ impl Camera<'_> {
             }
             Of::Window => {
                 let listed = asked.window.as_ref().ok_or_else(|| needs("which_window"))?;
-                let windows = self.desktop.windows()?;
-                *open = Some(windows.iter().map(Window::identity).collect());
-                still(listed, windows)?
+                still(listed, self.desktop.windows()?)?
             }
             Of::ActiveWindow => {
                 let windows = self.desktop.windows()?;

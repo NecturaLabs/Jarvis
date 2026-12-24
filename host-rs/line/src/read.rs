@@ -567,12 +567,8 @@ mod tests {
                 "tools: argument setting: invalid choice: 'b' (choose from 'on', 'off', 'default')",
             ),
             (
-                "pc-audio --apps x --all-output",
-                "pc-audio: argument --all-output: not allowed with argument --apps",
-            ),
-            (
-                "pc-audio --apps ,",
-                "pc-audio: argument --apps: name at least one app and no empty names (to hear all PC audio use --all-output)",
+                "setup --backend --local",
+                "setup: argument --local: not allowed with argument --backend",
             ),
             (
                 "wake --words a,.onnx",
@@ -658,9 +654,7 @@ mod tests {
             (site.action, site.value("account")),
             (Some("tier"), Some("me"))
         );
-        let apps = asked(&["pc-audio", "--apps", " a , b"]);
-        assert_eq!(apps.value("--apps"), Some("a,b"));
-        let words = asked(&["wake", "--words", "one.onnx, two"]);
+        let words = asked(&["wake", "--words", " one.onnx , two"]);
         assert_eq!(words.value("--words"), Some("one,two"));
     }
 

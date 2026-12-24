@@ -1,4 +1,4 @@
-"""The control socket: `jarvisctl status`, `pause`, `resume`, `hush` and the mutes reach Jarvis.
+"""The control socket: `jarvisctl status`, `pause`, `resume`, `hush` and the mute reach Jarvis.
 
 `jarvisctl run` serves a Unix socket in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600) and
 answers only processes of the same user (`SO_PEERCRED`). Each connection carries one JSON line
@@ -19,11 +19,9 @@ tell a quiet Jarvis from one that stopped answering. A subscriber that cannot ke
 its oldest lines (a `{"dropped": n}` line says how many) and never slows the voice loop; at most
 `MAX_SUBSCRIBERS` stream at once. The same same-user rule as every request applies.
 
-`mute_mic`, `unmute_mic`, `mute_pc` and `unmute_pc` are the owner's mutes (`jarvis_host.mutes`):
-each
-stops or starts Jarvis hearing one input and touches nothing else, the model included. The status
-says which are on (`mic_muted`, `pc_muted`) and whether PC audio is listened to at all
-(`hears_pc`).
+`mute_mic` and `unmute_mic` are the owner's mute (`jarvis_host.mutes`): it stops or starts Jarvis
+hearing the microphone and touches nothing else, the model included. The status says whether it is
+on (`mic_muted`).
 
 The public state, which the Omarchy bar reads (#14), is one of `STATES`.
 """
@@ -43,29 +41,22 @@ from jarvis import contract, paths, statusbell
 from jarvis.jsonutil import obj
 from jarvis.paths import runtime_dir
 from jarvis_host import announce, modes
-from jarvis_host.mutes import Input, MuteError, Mutes
 from jarvis_host.unixsocket import listen, peer_credentials
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
     from pathlib import Path
 
+    from jarvis_host.mutes import Mutes
 
 log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
-RELOAD_PC_AUDIO = "reload_pc_audio"
 RELOAD_SPEECH = "reload_speech"
-# Each mute command: the input it names, and whether it mutes it.
-MUTES: dict[str, tuple[Input, bool]] = {
-    "mute_mic": ("mic", True),
-    "unmute_mic": ("mic", False),
-    "mute_pc": ("pc", True),
-    "unmute_pc": ("pc", False),
-}
+MUTES: dict[str, bool] = {"mute_mic": True, "unmute_mic": False}  # whether it mutes
 # What `jarvisctl` says of the commands and of a service that does not answer.
 SAID: Final[dict[str, str]] = contract.jarvisctl()["control"]
-COMMANDS = ("status", "pause", "resume", "hush", RELOAD_PC_AUDIO, RELOAD_SPEECH, *MUTES)
+COMMANDS = ("status", "pause", "resume", "hush", RELOAD_SPEECH, *MUTES)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
@@ -180,7 +171,6 @@ class Controls:
         prime_conversation: Callable[[], bool | None] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
         mutes: Mutes | None = None,
-        reload_pc_audio: Callable[[], bool] | None = None,
         reload_speech: Callable[[], None] | None = None,
         background: Callable[[Callable[[], object]], None] = _in_background,
         nobody_answering: Callable[[], AbstractContextManager[bool]] = modes.nobody_answering,
@@ -193,15 +183,13 @@ class Controls:
         (`VoiceAgent.prime`), so the first request does not wait for that; `prime_if_changed` and
         `prime_conversation` read ahead at a wake word what the request will start with
         (`VoiceAgent.prime_if_changed`, `VoiceAgent.prime_conversation`).
-        `mutes` are the owner's mutes of the microphone and PC audio; without them, a mute
-        command is refused.
+        `mutes` is the owner's mute of the microphone; without it, a mute command is refused.
         """
         super().__init__()
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._prime_conversation = prime_conversation
         self._remote_status = remote_status
         self._mutes = mutes
-        self._reload_pc_audio = reload_pc_audio
         self._reload_speech = reload_speech
         self._loop = loop
         self._mic = mic
@@ -226,10 +214,8 @@ class Controls:
                 self._loop.hush()
                 self._audit.record("control", command="hush")
                 return {}
-            case _ if command in {RELOAD_PC_AUDIO, RELOAD_SPEECH}:
-                return (
-                    self._apply_pc_audio() if command == RELOAD_PC_AUDIO else self._apply_speech()
-                )
+            case _ if command == RELOAD_SPEECH:
+                return self._apply_speech()
             case _ if command in MUTES:
                 return self._mute(command)
             case _:
@@ -242,26 +228,12 @@ class Controls:
         self._audit.record("control", command=RELOAD_SPEECH)
         return {}
 
-    def _apply_pc_audio(self) -> dict[str, Any]:
-        """Apply the saved PC-audio switch and notify the status subscribers."""
-        if self._reload_pc_audio is None or self._mutes is None:
-            return {"ok": False, "error": "this Jarvis cannot reload PC audio"}
-        changed = self._reload_pc_audio()
-        statusbell.ring()
-        self._audit.record("control", command=RELOAD_PC_AUDIO, changed=changed)
-        return {"changed": changed, **self._mutes.status()}
-
     def _mute(self, command: str) -> dict[str, Any]:
-        """Mute or unmute the input `command` names; the model and the rest go on as they were."""
+        """Mute or unmute the microphone; the model and the rest go on as they were."""
         if self._mutes is None:
             self._audit.record("control", command=command, refused="no mutes")
             return {"ok": False, "error": "this Jarvis has no mutes"}
-        what, on = MUTES[command]
-        try:
-            changed = self._mutes.set(what, on=on)
-        except MuteError as exc:
-            self._audit.record("control", command=command, refused="not listened to")
-            return {"ok": False, "error": str(exc)}
+        changed = self._mutes.set(on=MUTES[command])
         statusbell.ring()
         self._audit.record("control", command=command, changed=changed)
         return {"changed": changed, **self._mutes.status()}

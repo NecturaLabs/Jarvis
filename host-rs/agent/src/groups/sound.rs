@@ -1,5 +1,4 @@
-//! The volume of the PC and its media players (`pc/volume.py`, `pc/media.py`). What the PC plays is heard by the
-//! voice service alone (`pc/hearing.py`), so a request of a program says why it is not.
+//! The volume of the PC and its media players (`pc/volume.py`, `pc/media.py`).
 
 use jarvis_gate::Args;
 use jarvis_tools_desktop::players::names;
@@ -10,7 +9,6 @@ use crate::tool::{Asked, Done, Failed, Group, How, OWN};
 
 const VOLUME: &str = "pc_volume";
 const MEDIA: &str = "pc_media";
-const HEARS: &str = "pc_audio_listen";
 /// What talks to the sound server and the media players needs to find them.
 const SOUND: [&str; 5] = [
     "PATH",
@@ -97,19 +95,6 @@ fn media(asked: &Asked<'_>) -> Result<Done, Failed> {
     })
 }
 
-/// Only the voice service hears what the PC plays. Who may not ask for it is told that first.
-fn hear(asked: &Asked<'_>) -> Failed {
-    let mut rule = desktop::owner_only(say("hearing", "action", &[]), None);
-    rule.allow_scheduled = false;
-    let request = &asked.moment.request;
-    let is_anothers = request.foreign && !request.delegated || request.scheduled;
-    let refused = rule.refuses(request, false).filter(|_| is_anothers);
-    match refused {
-        Some(why) => Failed::new(How::Refused, why),
-        None => Failed::new(How::Failed, say("hearing", "no_service", &[])),
-    }
-}
-
 /// What a change of the volume does, once it is bound.
 fn asked_of_volume(args: &Args) -> String {
     let number = |name: &str| args.get(name).map(Value::to_string).unwrap_or_default();
@@ -147,7 +132,7 @@ fn asked_of_media(args: &Args) -> String {
 
 impl Group for Sound {
     fn has(&self, tool: &str) -> bool {
-        [VOLUME, MEDIA, HEARS].contains(&tool)
+        [VOLUME, MEDIA].contains(&tool)
     }
 
     fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
@@ -167,8 +152,7 @@ impl Group for Sound {
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         match &*asked.tool.name {
             VOLUME => volume(asked),
-            MEDIA => media(asked),
-            _ => Err(hear(asked)),
+            _ => media(asked),
         }
     }
 

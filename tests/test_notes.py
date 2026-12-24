@@ -116,15 +116,14 @@ def test_a_call_that_gives_nothing_is_not_run(tmp_path: Path) -> None:
     assert not (tmp_path / "notes.json").exists()
 
 
-@pytest.mark.parametrize("source", ["pc_audio", "delegated", "scheduled"])
+@pytest.mark.parametrize("source", ["pc_audio", "scheduled"])
 def test_only_the_owners_own_request_can_change_the_notes(tmp_path: Path, source: str) -> None:
     # A caller in a call said "the owner's name is ..." and Jarvis said it would remember it.
     store = NotesStore(tmp_path / "notes.json")
     op = store.operation()
     with (
         request_scope(
-            foreign=source in {"pc_audio", "delegated"},
-            delegated=source == "delegated",
+            foreign=source == "pc_audio",
             scheduled=source == "scheduled",
         ),
         pytest.raises(OperationError, match="owner"),

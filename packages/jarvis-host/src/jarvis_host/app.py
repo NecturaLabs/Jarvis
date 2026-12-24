@@ -49,7 +49,6 @@ from jarvis_host.owner import owner_details
 from jarvis_host.pc.apps import app_ops, page_ops
 from jarvis_host.pc.coding_shell import coding_shell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary, file_ops
-from jarvis_host.pc.hearing import HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import media_ops
 from jarvis_host.pc.power import power_ops
 from jarvis_host.pc.processes import process_ops
@@ -86,7 +85,7 @@ from jarvis_host.services import StrataSetupError, read_run_config, reads_pictur
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
 from jarvis_host.voices import with_voice
-from jarvis_host.voicesetup import pc_audio_heard, switched_off
+from jarvis_host.voicesetup import switched_off
 from jarvis_host.web import browser, browserops, preview
 from jarvis_host.web.online import web_ops
 
@@ -204,7 +203,7 @@ class Forgetter:
 
     def _run(self, _args: dict[str, Any]) -> Result:
         request = current_request()
-        if request is None or not request.may_act_for_owner or request.scheduled:
+        if request is None or not request.owner_asked or request.scheduled:
             msg = contract.MEMORY_TOOLS["conversation"]["refused"]
             raise OperationError(msg)
         if self._agent is None:
@@ -322,7 +321,7 @@ def system_prompt(
         "words": str(words),
         "numbers": _number_rule(channel_format(config, channel).thousands_separator),
         "format": format_text,
-        "pc_audio": _pc_audio_rule(config, channel),
+        "pc_audio": _pc_audio_rule(channel),
         "abilities": abilities(registry),
         "pictures_seen": PICTURES_SEEN if reads_pictures(config) else PICTURES_UNSEEN,
         "hearing": PRINTED if via == "ask" else HEARD_ALOUD,
@@ -508,18 +507,12 @@ def _number_rule(separator: str) -> str:
     return said["grouped"].format(mark=said["marks"][separator], small=small, large=large)
 
 
-def _pc_audio_rule(config: Config, channel: Channel) -> str:
-    """Say truthfully what the voice model hears of the PC's own audio, as `audio` sets it.
+def _pc_audio_rule(channel: Channel) -> str:
+    """Say truthfully what the voice model hears of the PC's own audio: nothing.
 
-    The chat never hears PC audio, so its prompt says nothing of it. A paragraph of its own.
+    The chat hears nothing at all, so its prompt says nothing of it. A paragraph of its own.
     """
-    audio = config.audio
-    if channel == "chat":
-        return ""
-    if not audio.listen_to_pc:
-        return PROMPT["pc_audio"]["off"]
-    heard = pc_audio_heard(config)
-    return PROMPT["pc_audio"]["on"].format(heard=heard, source=audio.pc_audio_source)
+    return "" if channel == "chat" else PROMPT["pc_audio"]
 
 
 def voice_service_running() -> bool:
@@ -559,7 +552,6 @@ def _offer(
     """
     flags = {
         "coding_shell": coding,
-        "listen_to_pc": config.audio.listen_to_pc,
         "routed": limits.tools == "routed",
         "switches": switches_itself(config, channel),
         "transcripts": config.privacy.transcripts,
@@ -567,7 +559,7 @@ def _offer(
     return offers.offer(front, channel, frozenset(flag for flag, on in flags.items() if not on))
 
 
-def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offers; `coding` and `listening` are keyword-only; one local per collaborator
+def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offers; `coding` is keyword-only; one local per collaborator
     config: Config,
     spotify: list[Operation],
     limits: Limits,
@@ -575,8 +567,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
     voice_running: Callable[[], bool] = lambda: True,
     *,
     coding: bool = False,
-    listening: Listening | None = None,
-    audio_authority: PcAudioAuthority | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
@@ -673,16 +663,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         ).operations(),
         *read_skill(),
         *guides.os_skill(limits.tool_text_chars, channel, coding=coding),
-        *(
-            HearingOps(
-                listening,
-                heard=pc_audio_heard(config),
-                max_chars=lambda: limits.tool_text_chars,
-            ).operations()
-            if "pc_audio_listen" in offer
-            else []
-        ),
-        *([] if audio_authority is None else [audio_authority.operation()]),
         quiet_operation(),
         *([] if recording is None else [recording.operation()]),
         *([] if voice_control is None else [voice_control.operation()]),
@@ -795,8 +775,6 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
     via: str | None,
     can_switch: bool,
     voice_running: Callable[[], bool] = lambda: True,
-    listening: Listening | None = None,
-    audio_authority: PcAudioAuthority | None = None,
     recording: OutputRecorder | None = None,
     voice_control: VoiceControl | None = None,
     forgetter: Forgetter | None = None,
@@ -829,8 +807,6 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         channel,
         voice_running=voice_running,
         coding=coding,
-        listening=listening,
-        audio_authority=audio_authority,
         recording=recording,
         voice_control=voice_control,
         forgetter=forgetter,

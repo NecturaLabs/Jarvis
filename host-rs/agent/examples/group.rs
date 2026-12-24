@@ -93,7 +93,7 @@ fn call(
         Err(why) => return json!({"wrong": why}),
     };
     let mut request = json!({
-        "foreign": false, "delegated": false, "scheduled": false, "overlap": false, "noted": "",
+        "foreign": false, "scheduled": false, "overlap": false, "noted": "",
         "private": false, "words": [], "outside": [], "first_outside": null, "heard": [], "lost": [],
         "keeps": 1_000_000, "printed": [], "before": {},
     });

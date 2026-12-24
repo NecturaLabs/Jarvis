@@ -90,7 +90,6 @@ class VoiceTools:
         until = time.monotonic() + float(about["time_left"])
         with request_scope(
             foreign=about["foreign"] is not False,
-            delegated=about["delegated"] is True,
             scheduled=about["scheduled"] is not False,
             noted=str(about["noted"]),
             words=str(about["words"]),

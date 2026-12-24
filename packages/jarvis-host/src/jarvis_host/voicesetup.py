@@ -15,15 +15,12 @@ from typing import TYPE_CHECKING, Any
 
 from jarvis import __version__, offers, paths
 from jarvis.audit import AuditLog
-from jarvis.contract import TEXTS
 from jarvis.operations import Operation, Registry
 from jarvis.policy import OpClass
 from jarvis_host import modes as mode_state
 from jarvis_host import privacy, services, toolprogram, voiceagent
 from jarvis_host.media import download
 from jarvis_host.modelclient import SetupError, chosen_model
-from jarvis_host.pc import hearing
-from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import window_ops
@@ -96,16 +93,6 @@ def echoes_hint(transcript: str, hint: str) -> bool:
     return any(primed[i : i + len(heard)] == heard for i in range(len(primed) - len(heard) + 1))
 
 
-def pc_audio_heard(config: Config) -> str:
-    """Say whose audio PC audio is, as `audio.pc_audio_apps` sets it ("what discord plays")."""
-    apps = list(config.audio.pc_audio_app_names)
-    if not apps:
-        return TEXTS["pc_audio"]["heard_all"]
-    if len(apps) == 1:
-        return TEXTS["pc_audio"]["heard_one"].format(apps=apps[0])
-    return TEXTS["pc_audio"]["heard_some"].format(apps=", ".join(apps[:-1]) + " and " + apps[-1])
-
-
 def switched_off(config: Config) -> set[str]:
     """Return the operations `boundaries.classes` sets to `deny`: they are not even offered."""
     return {name for name, cls in config.boundaries.classes.items() if cls == OpClass.DENY.value}
@@ -144,8 +131,6 @@ def hint_of(config: Config, ops: SpotifyOps | None) -> Callable[[], str]:
 class Parts:
     """What the service's own tools work on."""
 
-    listening: Listening
-    pc_enabled: Callable[[], bool]  # whether PC audio is listened to now
     recording: OutputRecorder
     voice_control: VoiceControl
 
@@ -163,27 +148,16 @@ class Jarvis:
     watch: ScreenWatch
 
 
-def service_tools(
-    config: Config, parts: Parts, authority: PcAudioAuthority | None, watch: ScreenWatch
-) -> Registry:
+def service_tools(config: Config, parts: Parts, watch: ScreenWatch) -> Registry:
     """Return what only the voice service can do (`host-rs/agent/src/groups/service.rs`)."""
-    voice = parts.voice_control.setting
-
-    def room() -> int:
-        return mode_state.effective(config, mode_state.current()).agent.tool_text_chars
-
-    heard = HearingOps(parts.listening, heard=pc_audio_heard(config), max_chars=room)
     tools: list[Operation] = [
-        *heard.operations(),
-        *([] if authority is None else [authority.operation()]),
         parts.recording.operation(),
         parts.voice_control.operation(),
         *watch.operations(),
-        *sing_ops(config, voice).operations(),
+        *sing_ops(config, parts.voice_control.setting).operations(),
     ]
     off = switched_off(config)
-    registry = Registry([tool for tool in tools if tool.name not in off])
-    return hearing.gate_pc_tools(registry, parts.pc_enabled)
+    return Registry([tool for tool in tools if tool.name not in off])
 
 
 def build(config: Config, parts: Parts, model_off: Callable[[], bool] | None = None) -> Jarvis:
@@ -202,13 +176,7 @@ def build(config: Config, parts: Parts, model_off: Callable[[], bool] | None = N
     _check_overrides(config)
     audit = AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}, privacy=config.privacy)
     watch = ScreenWatch(window_ops(config.tools), process_ops(config.tools), audit=audit)
-    authority = (
-        None
-        if AUDIO_AUTHORITY in switched_off(config)
-        else PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
-    )
-    tools = service_tools(config, parts, authority, watch)
-    agent = _agent(config, audit, parts, authority, tools)
+    agent = _agent(config, audit, parts, service_tools(config, parts, watch))
     watch.attach(agent)
     ops = spotify(config)
     switches = paths.profile() != paths.SANDBOX
@@ -223,21 +191,13 @@ def build(config: Config, parts: Parts, model_off: Callable[[], bool] | None = N
     )
 
 
-def _agent(
-    config: Config,
-    audit: AuditLog,
-    parts: Parts,
-    authority: PcAudioAuthority | None,
-    tools: Registry,
-) -> VoiceAgent:
+def _agent(config: Config, audit: AuditLog, parts: Parts, tools: Registry) -> VoiceAgent:
     """Return what has `jarvis-tools` answer the requests that the voice service hears."""
     about = {
         "python": sys.executable,
         "version": __version__,
         "sandbox": paths.profile() == paths.SANDBOX,
         "voice": {
-            "authority": authority is not None,
-            "recalls_s": int(parts.listening.hearing.recall_s),
             "records": True,
             "speaks": True,
             "watches": True,
@@ -245,7 +205,7 @@ def _agent(
     }
 
     def live() -> Mapping[str, Any]:
-        return {"voice": parts.voice_control.setting(), "hears_pc": parts.pc_enabled()}
+        return {"voice": parts.voice_control.setting()}
 
     def sees() -> bool:
         return reads_pictures(mode_state.effective(config, mode_state.current()))
@@ -253,7 +213,6 @@ def _agent(
     service = voiceagent.Service(
         about,
         lambda: tools,
-        hearing.audio_permission(authority, parts.pc_enabled),
         live,
         sees,
         download.downloads(config.tools).tell,

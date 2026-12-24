@@ -663,9 +663,9 @@ class Speaker:
         self._last_rate = 0  # the rate the voice made its last sound at; 0 before any
         self._opened = 0.0
         self._written_s = 0.0
-        # Every cue player running: cues can overlap (a wake chime from the PC-audio watcher's
-        # thread beside the loop's own), and `stop` ends each of them.
+        # Every cue player running: cues can overlap, and `stop` ends each of them.
         self._chimes: set[subprocess.Popen[bytes]] = set()
+        self._clips: set[subprocess.Popen[bytes]] = set()  # those of them that say a line
         self._chimes_lock = threading.Lock()
         self._cues = {kind: render_cue(kind, cue_level) for kind in CUES}
         self._voice = 0  # raised by `set_synthesizer`
@@ -684,6 +684,14 @@ class Speaker:
         playing = self._proc is not None and self._player_run == self._run
         dropped = self._taken_run not in {None, self._run}  # hushed while the worker is at it
         return self._pending > dropped or playing or self._held
+
+    @property
+    def sounding(self) -> bool:
+        """Whether Jarvis's own voice is playing now: a reply, a song or a line.
+
+        A cue is none, nor is a reply that was hushed or held: what is said over those is another's.
+        """
+        return (self._proc is not None and self._player_run == self._run) or bool(self._clips)
 
     @property
     def interruptible(self) -> bool:
@@ -1203,7 +1211,9 @@ class Speaker:
             self._proc = None  # a guard still running out keeps its end: the tail may be heard
             self._lock.notify_all()
 
-    def _play(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
+    def _play(
+        self, pcm: bytes, rate: int, started: Callable[[], None] | None, *, speaks: bool
+    ) -> None:
         cmd = self._player(rate)
         if self._stopped.is_set():
             return
@@ -1214,6 +1224,8 @@ class Speaker:
             raise AudioError(msg) from exc
         with self._chimes_lock:
             self._chimes.add(proc)
+            if speaks:
+                self._clips.add(proc)
         if started is not None:
             started()
         if self._stopped.is_set():  # a stop that came while the player was starting
@@ -1231,6 +1243,7 @@ class Speaker:
         finally:
             with self._chimes_lock:
                 self._chimes.discard(proc)
+                self._clips.discard(proc)
 
     def chime(self, kind: Cue = "listening", started: Callable[[], None] | None = None) -> None:
         """Play a short cue (`CUES`) and return once it has played.
@@ -1240,7 +1253,7 @@ class Speaker:
         word ended with no request; "failed", a low falling pair, a request failed; "thinking", one
         soft note, Jarvis is still working. `started` is called as the player starts.
         """
-        self._play(self._cues[kind], CUE_RATE, started)
+        self._play(self._cues[kind], CUE_RATE, started, speaks=False)
 
     def play_clip(self, pcm: bytes, rate: int, started: Callable[[], None] | None = None) -> None:
         """Play int16 mono `pcm` at `rate` on a player of its own, as a cue is; return once played.
@@ -1248,7 +1261,7 @@ class Speaker:
         It is not queued: what is queued plays beside it, and `hush` does not end it (`stop`
         does). `started` is called as the player starts.
         """
-        self._play(pcm, rate, started)
+        self._play(pcm, rate, started, speaks=True)
 
     def stop(self) -> None:
         """Stop speaking now and for good (Jarvis is shutting down); safe from any thread.

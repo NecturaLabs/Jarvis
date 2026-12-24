@@ -1142,7 +1142,6 @@ STUBS: dict[str, Stub] = {
         lambda a: f"PC volume is now {a.get('percent', 50)}%{' (muted)' if a.get('mute') else ''}."
     ),
     "pc_media": _say("Done: the media player was told."),
-    "pc_audio_listen": _say("Heard a song with a singer and a steady beat.", Origin.PC_AUDIO),
     "sing": _say("Sang it."),
     "switch_profile": _of(
         lambda a: f"Switched to the {a.get('profile')} profile. Say so in a few words."
@@ -1346,7 +1345,6 @@ def settings_for(base: config.Config, variant: Variant) -> config.Config:
     return base.model_copy(
         update={
             section: changed,
-            "audio": base.audio.model_copy(update={"listen_to_pc": True}),
             "shell": base.shell.model_copy(update={"enabled": True}),
             "spotify": base.spotify.model_copy(update={"playlist_changes": True}),
             **(

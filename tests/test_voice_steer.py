@@ -14,13 +14,10 @@ from test_voice import (
     CFG,
     REQUEST,
     SILENCE,
-    SPEECH,
     WAKE,
     Agent,
     Clock,
-    Idle,
     Mic,
-    PcAudio,
     Playing,
     Vad,
     Wake,
@@ -28,12 +25,11 @@ from test_voice import (
 )
 
 from jarvis.audit import AuditLog
-from jarvis.hooks import Steer
 from jarvis.operations import Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 from jarvis_host.audioerror import SpeechServerError
-from jarvis_host.voice import UNHEARD, PcListener, VoiceLoop
+from jarvis_host.voice import UNHEARD, VoiceLoop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -45,9 +41,6 @@ if TYPE_CHECKING:
     from jarvis.config import AudioConfig
     from jarvis.hooks import Hooks
 
-PC_APPS = CFG  # PC audio listens to named apps (`audio.pc_audio_apps`), as by default
-EVERY_OUTPUT = CFG.model_copy(update={"pc_audio_apps": []})
-
 
 def _voice(
     agent: Agent | RealAgent,
@@ -55,7 +48,6 @@ def _voice(
     speaker: Speaker,
     words: Iterator[str],
     *,
-    pc: PcAudio | None = None,
     cfg: AudioConfig = CFG,
     clock: Clock | None = None,
     audit: AuditLog | None = None,
@@ -72,9 +64,7 @@ def _voice(
         speaker,
         cfg,
         transcribe,
-        pc=None if pc is None else PcListener(pc, Wake(), Vad()),
         clock=clock or Clock(),
-        pc_retry_s=0,
         audit=audit,
         locked=locked,
     )
@@ -199,106 +189,6 @@ def test_words_over_a_reply_that_the_speech_server_missed_are_said_to_be_lost() 
     assert len(agent.calls) == 1
     assert speaker.said == ["Once upon a time.", UNHEARD]
     assert len(asked) == 2  # the words over the reply once, not again as a request of their own
-
-
-def test_pc_audio_never_steers_the_owners_reply_and_the_reply_goes_on() -> None:
-    # The microphone heard the wake word first; PC audio heard it too while the words were heard
-    # out, so they are PC audio's: the owner's reply resumes, and the refusal is audited.
-    audit = AuditLog(None)
-    speaker = Playing()
-    pc_woke = threading.Event()
-    seen: list[bool] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        assert hooks.speak is not None
-        hooks.speak("Here is your answer.")
-        until(lambda: speaker.resumed == 1)()
-        seen.append(hooks.steering())
-        speaker.release.set()
-        return ""
-
-    pc = PcAudio(until(lambda: speaker.held == 1), WAKE, pc_woke.set)
-    mic = Mic(*REQUEST, until(lambda: speaker.busy), WAKE, until(pc_woke.is_set), *REQUEST[1:])
-    words = iter(("what time is it", "delete my files"))
-    agent = Agent(reply)
-
-    _run(_voice(agent, mic, speaker, words, pc=pc, cfg=EVERY_OUTPUT, audit=audit))
-
-    assert seen == [False]
-    assert agent.calls == [("what time is it", Origin.OWNER_SPEECH)]
-    assert (speaker.held, speaker.resumed, speaker.hushed) == (1, 1, 0)
-    refused = [e for e in audit.events if e["event"] == "steer_refused"]
-    assert [(e["origin"], e["reason"]) for e in refused] == [("pc_audio", "owner_request")]
-
-
-def test_pc_audio_steers_a_reply_pc_audio_began() -> None:
-    speaker = Playing()
-    steers: list[str | Steer] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        assert hooks.speak is not None
-        hooks.speak("Here's the answer.")
-        until(hooks.steering)()
-        steers.extend(hooks.steer())
-        return "Shorter, then."
-
-    pc_request = [WAKE, SPEECH, SPEECH, *[SILENCE] * 16]
-    pc = PcAudio(*pc_request, until(lambda: speaker.busy), *pc_request)
-    agent = Agent(reply)
-    mic = Mic(Idle(lambda: bool(steers)), Idle(lambda: len(speaker.said) == 2), *[SILENCE] * 5)
-    words = iter(("tell me about owls", "make it shorter"))
-
-    _run(_voice(agent, mic, speaker, words, pc=pc, cfg=PC_APPS))
-
-    assert agent.calls == [("tell me about owls", Origin.PC_AUDIO)]
-    assert steers == [Steer("make it shorter", Origin.PC_AUDIO)]
-    assert (speaker.held, speaker.hushed) == (1, 1)
-    assert speaker.said == ["Here's the answer.", "Shorter, then."]
-
-
-def test_a_wake_word_in_pc_audio_never_holds_the_owners_reply() -> None:
-    speaker = Playing()
-    agent = Agent(lambda _text, _hooks, _origin: "Here's the answer.")
-    pc = PcAudio(
-        until(lambda: speaker.busy), WAKE, SPEECH, SPEECH, *[SILENCE] * 16, speaker.release.set
-    )
-    mic = Mic(*REQUEST, Idle(lambda: len(agent.calls) == 2), *[SILENCE] * 5)
-    words = iter(("what's new", "and from the call"))
-
-    _run(_voice(agent, mic, speaker, words, pc=pc, cfg=PC_APPS))
-
-    assert (speaker.held, speaker.hushed) == (0, 0)
-    assert [origin for _text, origin in agent.calls] == [Origin.OWNER_SPEECH, Origin.PC_AUDIO]
-
-
-def test_the_owner_steers_a_reply_pc_audio_began() -> None:
-    clock = Clock()
-    speaker = Playing()
-    steers: list[str | Steer] = []
-
-    def reply(_text: str, hooks: Hooks, _origin: Origin) -> str:
-        assert hooks.speak is not None
-        hooks.speak("Here's the answer.")
-        until(hooks.steering)()
-        steers.extend(hooks.steer())
-        return "Leaving it there."
-
-    pc = PcAudio(WAKE, SPEECH, SPEECH, *[SILENCE] * 16)
-    agent = Agent(reply)
-    mic = Mic(
-        Idle(lambda: speaker.busy),
-        clock.advance(30),  # well after PC audio's wake word: this one is the owner's
-        WAKE,
-        *REQUEST[1:],
-        Idle(lambda: len(speaker.said) == 2),
-    )
-    words = iter(("tell me about owls", "that's enough"))
-
-    _run(_voice(agent, mic, speaker, words, pc=pc, cfg=PC_APPS, clock=clock))
-
-    assert agent.calls == [("tell me about owls", Origin.PC_AUDIO)]
-    assert steers == [Steer("that's enough", Origin.OWNER_SPEECH)]
-    assert speaker.said == ["Here's the answer.", "Leaving it there."]
 
 
 def test_words_the_request_ended_before_taking_are_answered_as_a_request_of_their_own() -> None:

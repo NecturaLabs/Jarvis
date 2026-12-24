@@ -213,7 +213,7 @@ def test_the_program_is_not_asked_to_change_the_power_for_those_who_may_not(prog
         (False, True, ""),
         (False, False, "closed"),
     ):
-        with request_scope(foreign=foreign, delegated=foreign, scheduled=scheduled, noted=noted):
+        with request_scope(foreign=foreign, scheduled=scheduled, noted=noted):
             for ask in (ops.allowed, ops.set_change):
                 with pytest.raises(OperationRefusedError):
                     ask({"action": "cancel"})

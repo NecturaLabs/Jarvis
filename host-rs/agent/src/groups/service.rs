@@ -1,6 +1,5 @@
-//! The tools that only the voice service can do, as it has the speaker, the microphone, what the PC plays
-//! and the watches of the screen: its voice, a recording of it, a song, what is heard in PC audio and who
-//! may ask there, and the watches.
+//! The tools that only the voice service can do, as it has the speaker and the watches
+//! of the screen: its voice, a recording of it, a song, and the watches.
 //!
 //! The gate decides here, as about any call. What a call acts on and what it does is asked of the service,
 //! which is told whose the request is and what came into it.
@@ -16,12 +15,10 @@ use crate::tool::{Asked, Desk, Done, Facts, Failed, Group, How, OWN};
 /// Asks the voice service about a call of a request, by the request's name.
 pub type Asks = Box<dyn Fn(&str, Value) -> Value + Send + Sync>;
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 6] = [
     "set_voice",
     "voice_record",
     "sing",
-    "pc_audio_listen",
-    "pc_audio_authority",
     "pc_watch",
     "pc_watches",
     "pc_watch_stop",
@@ -78,7 +75,6 @@ impl Service {
             "args": asked.args,
             "about": {
                 "foreign": request.foreign,
-                "delegated": request.delegated,
                 "scheduled": request.scheduled,
                 "noted": request.noted,
                 "words": request.owner(),

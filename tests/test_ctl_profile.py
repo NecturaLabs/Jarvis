@@ -59,7 +59,6 @@ transcribe_engine = "qwen"
 transcribe_model = "large"
 voice = "kokoro:am_michael"
 speech_speed = 1.1
-listen_to_pc = true
 acknowledge = "off"
 keep_request_audio = true
 
@@ -165,7 +164,6 @@ def test_the_sandbox_gets_nothing_of_the_owners_own_in_it(profile: Profile, tmp_
     assert not loaded.spotify.client_id
     assert "/home/owner/private" not in loaded.files.read_roots
     assert loaded.plugins.enabled == []
-    assert loaded.audio.listen_to_pc is False
     assert loaded.audio.acknowledge == config.Config().audio.acknowledge
     assert loaded.audio.keep_request_audio is False
     text = paths.config_file().read_text(encoding="utf-8")

@@ -4,8 +4,6 @@
     "version": "1.0.0",
     "sandbox": false,
     "voice": {
-      "authority": true,
-      "recalls_s": 180,
       "records": true,
       "speaks": true,
       "watches": true
@@ -20,15 +18,14 @@
         "overlap": true,
         "wake_gap_s": 2.5,
         "commands": "any",
-        "delegated": false,
         "scheduled": false,
         "steered_by": ["web"],
-        "live": { "voice": "kokoro:bf_emma", "hears_pc": true }
+        "live": { "voice": "kokoro:bf_emma" }
       }
     },
     "ahead": {
       "required": { "request": "a1", "what": "conversation" },
-      "optional": { "live": { "voice": "", "hears_pc": null } }
+      "optional": { "live": { "voice": "" } }
     },
     "glance": {
       "required": {
@@ -36,7 +33,7 @@
         "picture": "data:image/png;base64,iVBORw0KGgo=",
         "condition": "the download is done"
       },
-      "optional": { "live": { "voice": "", "hears_pc": null } }
+      "optional": { "live": { "voice": "" } }
     },
     "spoken_over": { "required": { "request": "r1" }, "optional": {} },
     "stop": { "required": { "request": "r1" }, "optional": {} },
@@ -77,7 +74,6 @@
         "args": {},
         "about": {
           "foreign": false,
-          "delegated": false,
           "scheduled": false,
           "noted": "",
           "words": "What do you watch?",

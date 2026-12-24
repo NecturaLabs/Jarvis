@@ -85,12 +85,7 @@ pub struct There {
 /// What only a voice service that runs has.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-#[expect(clippy::struct_excessive_bools, reason = "each is there or not")]
 pub struct Voice {
-    /// The user can say that PC audio may ask.
-    pub authority: bool,
-    /// How many of the last seconds of PC audio it keeps.
-    pub recalls_s: u64,
     pub records: bool,
     pub speaks: bool,
     pub watches: bool,
@@ -176,14 +171,12 @@ impl<'a> Ask<'a> {
         let has = |tool: &str| !self.off.contains(tool);
         match flag {
             "acts" => !self.is_web() || has("browser_preview"),
-            "authority" => there.voice.authority && self.is_on("audio", "listen_to_pc"),
             "browser" => there.browser && limits.browses,
             "coding_shell" => {
                 self.coding && !self.is_web() && there.bwrap && coding["shell"]["enabled"] == true
             }
             "documents" => has("read_file") && has("write_file"),
             "keeps" => coding["shell"]["max_background"].as_u64() > Some(0),
-            "listen_to_pc" => self.is_on("audio", "listen_to_pc"),
             "os_guides" => !there.guides.files(self.by_voice(), self.coding).is_empty(),
             "own_files" => !there.own_files.is_empty(),
             "pdf" => there.pdf && has("run_command"),

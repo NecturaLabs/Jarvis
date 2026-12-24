@@ -31,8 +31,6 @@ fn there(guides: Shelf) -> There {
         switch_loads: true,
         web_shell_s: 90,
         voice: Voice {
-            authority: true,
-            recalls_s: 10,
             records: true,
             speaks: true,
             watches: true,
@@ -42,7 +40,7 @@ fn there(guides: Shelf) -> There {
 }
 
 const FRONTS: [Front; 4] = [Front::Voice, Front::Ask, Front::SpeechTest, Front::Web];
-const EVERYTHING: &str = "[audio]\nlisten_to_pc = true\n[shell]\nenabled = true\n[coding.shell]\nenabled = true\n\
+const EVERYTHING: &str = "[shell]\nenabled = true\n[coding.shell]\nenabled = true\n\
                           [chat]\ntools = \"routed\"\nbrowser = true\n[agent]\nbrowser = true\n\
                           [spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
 

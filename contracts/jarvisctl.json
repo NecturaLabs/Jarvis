@@ -27,7 +27,6 @@
     "not_started": "jarvisctl: {program} cannot be started: {why}",
     "cut_short": "jarvisctl: an update was cut short. Finish it with: jarvisctl update --apply",
     "another": "jarvisctl: its program is of another version than its checkout. Repair it with: bash {installer} --programs",
-    "app_names": "name at least one app and no empty names (to hear all PC audio use --all-output)",
     "wake_names": "name at least one wake word model and no empty names"
   },
   "no_model": {
@@ -40,12 +39,6 @@
     "said": {
       "services": "jarvis: {jarvis}   model server: {server}",
       "model": "   model: {state}",
-      "pc_audio": "pc audio: {summary}",
-      "audio_off": "off",
-      "audio_off_granted": "off (authority on, for when listening is on)",
-      "audio_on": "on ({apps}; authority off: callers may change nothing)",
-      "audio_on_granted": "on ({apps}; authority on: callers may use the tools until it is turned off)",
-      "all_audio": "all PC audio",
       "login_missing": "Spotify login",
       "login_undated": "Spotify login (expiry unknown: logged in before Jarvis kept the date)",
       "login_expired": "Spotify login expired",
@@ -230,13 +223,10 @@
       "voice_grades": "Grades are Kokoro's own; `jarvisctl voice <name>`, `female` or `male` switches.",
       "voice_unknown": "no voice is called {name}; `jarvisctl voice` lists them",
       "speech_changed": "Speech setting",
-      "pc_audio_changed": "PC audio setting",
+      "pc_audio_gone": "Jarvis no longer listens to PC audio here. For the people in a call, start `jarvis --pc-audio`. Nothing was changed.",
       "not_applied": "{setting} saved, but the voice service could not apply it: {why}",
       "not_saved": "the setting was not saved: {why}",
       "save_waits": "jarvisctl: {file} stayed locked for {seconds} s; try again in a moment",
-      "mute_stays": "could not lift PC audio's mute: {why}",
-      "mute_refused": "voice service refused the unmute",
-      "authority_not_saved": "could not save PC audio authority: {why}",
       "not_audited": "the setting changed, but the audit log could not say so: {why}",
       "audit_failed": "the audit log could not be written: {why}",
       "azure_no_file": "no Azure keyword model file found: Jarvis listens with LiveKit's until `jarvisctl wake azure --model FILE` names one",
@@ -571,29 +561,13 @@
           ]
         },
         "pc-audio": {
-          "summary": "let Jarvis take requests from PC audio (Discord by default)",
-          "details": "With no argument and no option, shows the settings. --apps and --all-output change which audio is heard without turning listening on or off. --authority stays as set until changed, by this command or by asking Jarvis; changing the apps turns it off.",
+          "summary": "gone: a call talks to `jarvis --pc-audio` now",
+          "details": "The voice service listens to the microphone only. For the people in a call, name their app in the settings of the terminal client and start `jarvis --pc-audio`. This command changes nothing.",
           "arguments": [
-            {"name": "state", "takes": "optional", "choices": ["on", "off"], "help": "turn listening on or off"},
-            {
-              "options": ["--authority"],
-              "takes": "one",
-              "choices": ["on", "off"],
-              "help": "on: people heard in PC audio may use Jarvis's tools under the owner's usual rules until turned off (serious actions are still refused); off: they may change nothing"
-            },
-            {
-              "options": ["--apps"],
-              "takes": "one",
-              "type": "app_names",
-              "shown": "A,B",
-              "one_of": 1,
-              "help": "apps to listen to, comma-separated, by process or app name (--apps discord,firefox)"
-            },
-            {
-              "options": ["--all-output"],
-              "one_of": 1,
-              "help": "listen to all PC audio, not only named apps (anything playing can speak to Jarvis)"
-            }
+            {"name": "state", "takes": "optional", "hidden": true},
+            {"options": ["--authority"], "takes": "one", "hidden": true},
+            {"options": ["--apps"], "takes": "one", "hidden": true},
+            {"options": ["--all-output"], "hidden": true}
           ]
         },
         "plugins": {

@@ -132,14 +132,9 @@ impl Screen {
             stop.set();
             return String::new();
         }
-        if let Some(start) = request.strip_prefix("eval hl.exec_cmd(") {
-            let mark = start.split_once("JARVIS_OPENED=").map(|(_, rest)| rest);
-            let mark = mark.map(|rest| rest.split_once(' ').unwrap().0);
+        if request.starts_with("eval hl.exec_cmd(") {
             let mut sleep = Command::new("/usr/bin/sleep");
-            sleep
-                .arg("30")
-                .env("JARVIS_OPENED", mark.unwrap_or_default());
-            sleep.stdout(Stdio::null()).stderr(Stdio::null());
+            sleep.arg("30").stdout(Stdio::null()).stderr(Stdio::null());
             let sleep = sleep.spawn().unwrap();
             let number = self.windows.len() + 1;
             self.windows
@@ -201,7 +196,6 @@ fn why<T: std::fmt::Debug>(done: Result<T, Failed>, how: How) -> String {
 fn heard() -> Request {
     Request {
         foreign: true,
-        delegated: true,
         ..Request::default()
     }
 }
@@ -291,7 +285,7 @@ fn a_window_of_the_user_is_not_changed_for_others_or_closed_for_what_was_read() 
                 (after("memory"), true, true),
                 (after("web"), true, false),
                 (noted, false, false),
-                (heard(), false, false), // it did not open it
+                (heard(), false, false),
             ] {
                 let told = format!("{request:?}");
                 let mut turn = Turn::new(&home, request);
@@ -308,36 +302,24 @@ fn a_window_of_the_user_is_not_changed_for_others_or_closed_for_what_was_read() 
                 }
             }
 
-            // What the user has opened stays theirs, and what others have opened is those others'.
+            // Who is heard in a call opens nothing, and is not told what is open.
             let tea = json!({"app": "tea", "where": "1"});
+            let opened = stand.screen().windows.len();
+            why(
+                Turn::new(&home, heard()).calls("open_app", &tea),
+                How::Refused,
+            );
+            assert_eq!(stand.screen().windows.len(), opened);
+            let mine = Turn::new(&home, Request::default()).calls("open_app", &tea);
+            assert!(mine.unwrap().is_ok);
             let own = json!({"program": "teapot"});
-            let opens = |request: Request| {
-                let done = Turn::new(&home, request).calls("open_app", &tea).unwrap();
-                assert!(done.is_ok, "{done:?}");
-            };
-            opens(Request::default());
-            let closes = || Turn::new(&home, heard()).calls("pc_window_close", &own);
-            why(closes(), How::Refused);
-            stand.screen().windows.pop().unwrap();
-            opens(heard());
-            let theirs = stand.screen().windows.last().unwrap().clone();
-            let read = Request {
-                outside: ["web".to_owned()].into_iter().collect(),
-                ..heard()
-            };
-            let refused = Turn::new(&home, read).calls("pc_window_close", &own);
-            assert!(why(refused, How::Refused).contains("a web page"));
-            assert_eq!(closes().unwrap().text, "Closed the teapot window.");
-            // It is forgotten once it is closed: its place may be another's by now.
+            why(
+                Turn::new(&home, heard()).calls("pc_window_close", &own),
+                How::Refused,
+            );
             Turn::new(&home, Request::default()).lists(|text| text);
-            stand.screen().windows.push(theirs);
-            why(closes(), How::Refused);
-            // Who may not close anything is not told what is open.
-            let others = Request {
-                delegated: false,
-                ..heard()
-            };
-            let unlisted = Turn::new(&home, others).calls("pc_window_close", &json!({"window": 9}));
+            let unlisted =
+                Turn::new(&home, heard()).calls("pc_window_close", &json!({"window": 9}));
             why(unlisted, How::Refused);
         },
     );
@@ -481,13 +463,9 @@ fn a_picture_of_the_screen_is_saved_copied_and_looked_at() {
 
             // Nobody else's request takes one, and without a picture nothing is saved.
             let calls = said(folder).lines().count();
-            let others = Request {
-                delegated: false,
-                ..heard()
-            };
-            why(of(&home, "screen", others.clone()), How::Refused);
+            why(of(&home, "screen", heard()), How::Refused);
             let numbered = json!({"of": "window", "window": 1});
-            let refused = Turn::new(&home, others).calls("pc_screenshot", &numbered);
+            let refused = Turn::new(&home, heard()).calls("pc_screenshot", &numbered);
             why(refused, How::Refused);
             assert_eq!(said(folder).lines().count(), calls);
             let unlisted = Turn::new(&home, Request::default()).calls("pc_screenshot", &numbered);
@@ -601,25 +579,4 @@ fn a_player_is_told_that_was_playing_and_its_name_is_not_jarvis_s_word() {
             assert_eq!((failed.how, &*failed.origin), (How::Uncertain, "process"));
         },
     );
-}
-
-#[test]
-fn what_the_pc_plays_is_heard_by_the_voice_service_alone() {
-    let home = Tools::new("[audio]\nlisten_to_pc = true\n");
-    let call = |request| Turn::new(&home, request).calls("pc_audio_listen", &json!({"seconds": 5}));
-    assert!(why(call(Request::default()), How::Failed).contains("while the voice service runs"));
-    why(call(heard()), How::Failed);
-    let due = Request {
-        scheduled: true,
-        ..Request::default()
-    };
-    let others = Request {
-        delegated: false,
-        ..heard()
-    };
-    for request in [due, others] {
-        assert!(why(call(request), How::Refused).contains("listen to PC audio"));
-    }
-    let off = Tools::new("");
-    assert!(!off.tools.iter().any(|tool| tool.name == "pc_audio_listen"));
 }

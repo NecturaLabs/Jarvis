@@ -7,7 +7,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
@@ -15,10 +14,6 @@ use std::{
 
 use fancy_regex::{Regex, RegexBuilder};
 use jarvis_system::until::Until;
-use rustix::{
-    param::clock_ticks_per_second,
-    time::{ClockId, clock_gettime},
-};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -30,7 +25,7 @@ use crate::{
     hyprland::{Start, quoted},
     names::{Known, Named, is_steam},
     shell::joined,
-    windows::{Desktop, Identity, Placed, at, sent_to},
+    windows::{Desktop, Placed, at, sent_to},
 };
 
 /// How long after the start its windows may be moved, more than it takes to wait for them.
@@ -80,10 +75,6 @@ pub struct Opened {
     ok: bool,
     /// The text holds a program's own words.
     outside: bool,
-    /// The windows that it opened, seen where they belong.
-    opened: Vec<Identity>,
-    /// When it was started, in clock ticks since the PC was. A process from before is not its own.
-    since: u64,
 }
 
 /// Says whether the program may be opened, before anything is.
@@ -144,12 +135,7 @@ pub fn open(
         .ok()?;
     let opening = Opening {
         workspace,
-        may_move: place.is_some() && !setting.caller.as_ref().is_some_and(Caller::is_foreign),
-        started_by: if setting.caller.as_ref().is_some_and(Caller::is_foreign) {
-            StartedBy::Heard(new_mark())
-        } else {
-            StartedBy::User
-        },
+        may_move: place.is_some(),
         named,
         windows,
         programs: Programs::new(entries),
@@ -165,14 +151,6 @@ pub fn may_begin(going: &Going, about: &str) -> Result<(), Failed> {
         Over::Stopped => Failed::stopped(say(about, "stopped", &[])),
         Over::Late => Failed::new(say(about, "late", &[])),
     })
-}
-
-/// Clock ticks since the PC was started, as `/proc` counts when a process was.
-fn ticks() -> u64 {
-    let now = clock_gettime(ClockId::Boottime);
-    let (seconds, part) = (now.tv_sec.unsigned_abs(), now.tv_nsec.unsigned_abs());
-    let each = clock_ticks_per_second();
-    seconds * each + part * each / 1_000_000_000
 }
 
 /// Refuses to open a window on a workspace with a fullscreen game. `in_sight`: it could land there
@@ -206,48 +184,13 @@ pub fn spare_game(
     Err(Failed::refused(say("open", "beside", &with)).outside(say("open", step, &[])))
 }
 
-/// A name that no other start has, or nothing when the system gives none.
-fn new_mark() -> Option<String> {
-    let mark = fs::read_to_string("/proc/sys/kernel/random/uuid").ok()?;
-    Some(mark.trim().to_owned()).filter(|mark| !mark.is_empty())
-}
-
-/// Whether the process was started with this in its environment. Not known counts as no.
-fn carries(pid: i64, mark: &str) -> bool {
-    let environment = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    let mark = format!("{}={mark}", FACTS.mark);
-    environment
-        .split(|byte| *byte == 0)
-        .any(|entry| entry == mark.as_bytes())
-}
-
-/// Who has the program started.
-enum StartedBy {
-    User,
-    /// Somebody heard in what the PC plays, with the mark that all has which is started for them.
-    Heard(Option<String>),
-}
-
-impl StartedBy {
-    /// Whether the process counts as of what was started. For somebody heard it must be known.
-    fn may_have_begun(&self, pid: i64) -> bool {
-        match self {
-            Self::User => true,
-            Self::Heard(None) => false,
-            Self::Heard(Some(mark)) => carries(pid, mark),
-        }
-    }
-}
-
 struct Opening<'a> {
     named: Named<'a>,
     /// Finds the class of its windows.
     windows: Regex,
     workspace: &'a str,
-    /// Whether it may be offered to move an open window: the user said where, and not somebody heard in
-    /// what the PC plays.
+    /// Whether it may be offered to move an open window: the user said where.
     may_move: bool,
-    started_by: StartedBy,
     programs: Programs<'a>,
     desktop: &'a Desktop<'a>,
     going: &'a Going<'a>,
@@ -269,14 +212,10 @@ impl Opening<'_> {
         let outcome = self.say("not_opened", &[]);
         spare_game(&windows, self.workspace, &self.programs, &outcome, false)?;
         self.spare_shown(&windows, &showing.ok_or_else(unreadable)?)?;
-        let mut command = joined(&self.named.program.command);
-        // The user may open the same program just now: what is started for others is known by its mark.
-        if let StartedBy::Heard(Some(mark)) = &self.started_by {
-            command = format!("{}={mark} {command}", FACTS.mark);
-        }
+        let command = joined(&self.named.program.command);
         let launch = format!("[workspace {} silent] {command}", self.workspace);
         may_begin(self.going, "open")?;
-        let (since, moving) = (ticks(), Until::after(MOVING));
+        let moving = Until::after(MOVING);
         match self.desktop.start(&launch) {
             Start::Taken => {}
             Start::Unknown => return Err(Failed::uncertain(say("open", "unanswered", &[]))),
@@ -312,12 +251,6 @@ impl Opening<'_> {
             },
             ok: true,
             outside: self.named.outside,
-            opened: self
-                .its_own(windows.iter())
-                .map(|window| window.identity.clone())
-                .into_iter()
-                .collect(),
-            since,
         })
     }
 
@@ -326,14 +259,10 @@ impl Opening<'_> {
     }
 
     /// The window of what was started here, when it is known: the only one that shows. Of several, one
-    /// may be the user's own. When it was started for somebody heard, one alone may be too, unless it
-    /// has the mark.
-    fn its_own<'w>(&self, mut windows: impl Iterator<Item = &'w Placed>) -> Option<&'w Placed> {
+    /// may be the user's own.
+    fn its_own<'w>(mut windows: impl Iterator<Item = &'w Placed>) -> Option<&'w Placed> {
         let window = windows.next()?;
-        if windows.next().is_some() {
-            return None;
-        }
-        Some(window).filter(|window| self.started_by.may_have_begun(window.identity.3))
+        windows.next().is_none().then_some(window)
     }
 
     fn say(&self, what: &str, with: &[(&str, &str)]) -> String {
@@ -350,8 +279,6 @@ impl Opening<'_> {
             spoken: String::new(),
             ok: false,
             outside: self.named.outside,
-            opened: Vec::new(),
-            since: 0,
         }
     }
 
@@ -369,8 +296,6 @@ impl Opening<'_> {
             spoken: say("open", "already", &with),
             ok: true,
             outside: self.named.outside,
-            opened: Vec::new(),
-            since: 0,
         }
     }
 
@@ -411,7 +336,7 @@ impl Opening<'_> {
         }
         let places: BTreeSet<_> = windows.iter().map(|window| at(&window.workspace)).collect();
         let places = places.into_iter().collect::<Vec<_>>().join(", ");
-        let what = if self.its_own(windows.iter()).is_some() {
+        let what = if Self::its_own(windows.iter()).is_some() {
             "stayed"
         } else {
             "several"
@@ -438,7 +363,7 @@ impl Opening<'_> {
             self.workspace.to_owned()
         };
         let its = windows.iter().filter(|window| self.is_its(window));
-        if let Some(window) = self.its_own(its) {
+        if let Some(window) = Self::its_own(its) {
             let is_astray = window.workspace != self.workspace && !window.fullscreen;
             let may_move = is_astray && !moving.is_over();
             if may_move && !is_held(&window.workspace) && !is_held(self.workspace) {
@@ -463,29 +388,6 @@ mod tests {
     };
 
     use super::*;
-
-    #[test]
-    fn what_was_started_is_known_by_the_mark_of_that_start() {
-        let (mark, other) = (new_mark().unwrap(), new_mark().unwrap());
-        assert_ne!(mark, other);
-        let mut sleep = std::process::Command::new("/usr/bin/sleep");
-        let mut begun = sleep.arg("60").env(&FACTS.mark, &mark).spawn().unwrap();
-        let pid = i64::from(begun.id());
-        // For a moment after the start a process has no environment yet.
-        let until = Until::after(Duration::from_secs(10));
-        while !carries(pid, &mark) && !until.is_over() {
-            thread::sleep(Duration::from_millis(1));
-        }
-        let found = [&*mark, &other, &mark[..8], ""].map(|mark| carries(pid, mark));
-        begun.kill().unwrap();
-        begun.wait().unwrap();
-        assert_eq!(found, [true, false, false, false]);
-        assert!(!carries(0, &mark) && !carries(-1, &mark));
-        let own = i64::from(std::process::id());
-        assert!(StartedBy::User.may_have_begun(own));
-        assert!(!StartedBy::Heard(None).may_have_begun(own));
-        assert!(!StartedBy::Heard(Some(mark)).may_have_begun(own));
-    }
 
     /// A window that showed on workspace 3, where it was sent to 4: it is moved in time, and left where
     /// it is once the PC may have slept since the start.
@@ -531,7 +433,6 @@ mod tests {
             windows: Regex::new(&editor.window).unwrap(),
             workspace: "4",
             may_move: true,
-            started_by: StartedBy::User,
             programs: Programs::new(&[]),
             desktop: &desktop,
             going: &going,

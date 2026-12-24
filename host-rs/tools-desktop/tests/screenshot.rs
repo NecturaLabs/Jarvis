@@ -94,7 +94,7 @@ impl Desk {
 
     fn setting(&self) -> Value {
         json!({
-            "caller": {"foreign": false, "delegated": false, "sandboxed": false, "noted": ""},
+            "caller": {"foreign": false, "sandboxed": false, "noted": ""},
             "socket": self.at("socket"),
             "folder": self.at("saved/here"),
             "environment": {"PATH": self.0.0},

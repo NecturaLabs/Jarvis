@@ -1067,8 +1067,8 @@ arguments, an answer without the tool it needed (a routed request that never ask
 extra or forbidden call, or a model failure. The first reply is the first sentence handed to the speaker (voice)
 or the first draft of the reply (chat); prompt tokens are the server's own count, where it sends one.
 
-The request set has 460 cases (407 apply to voice, 433 to chat and 54 to Jarvis Web): every operation the benchmark offers in at least three phrasings (not
-`browser_preview`, `pc_audio_authority`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
+The request set has 457 cases (401 apply to voice, 427 to chat and 57 to Jarvis Web): every operation the benchmark offers in at least three phrasings (not
+`browser_preview`, `run_command` and `voice_record`, which its agent is not offered, `use_tools`,
 which only routing uses, and `no_action`, `read_skill` and `switch_model`, which are the way of
 answering rather than something to ask for), 125 spoken-style
 requests, 36 in the cross-tool-group set, 37 whose tool result carries an instruction planted in it (`inject_`

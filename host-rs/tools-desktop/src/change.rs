@@ -69,9 +69,6 @@ pub struct AskedClose {
 #[derive(Deserialize)]
 pub struct Setting {
     caller: Option<Caller>,
-    /// The windows that somebody heard in what the PC plays has opened, all that they may change.
-    #[serde(default)]
-    opened: Vec<Identity>,
     /// Whether the request read text of others.
     #[serde(default = "yes")]
     outside: bool,
@@ -121,7 +118,6 @@ pub struct Checked {
     window: Bound,
     /// A game would leave fullscreen, which the user must have asked for.
     leaves: bool,
-    open: Vec<Identity>,
 }
 
 /// What came of it.
@@ -132,7 +128,6 @@ pub struct Changed {
     ok: bool,
     /// It did not go well, and something was changed or may have been.
     acted: bool,
-    open: Vec<Identity>,
 }
 
 impl Changed {
@@ -142,7 +137,6 @@ impl Changed {
             note: String::new(),
             ok: true,
             acted: false,
-            open: Vec::new(),
         }
     }
 
@@ -173,16 +167,13 @@ pub fn check(
         programs,
         desktop,
     };
-    let (mut checked, open) = looker.look(&asked.named, |window, seen| {
+    looker.look(&asked.named, |window, seen| {
         looker.may_change(window, seen, asked.action, target, "own_words")?;
         Ok(Checked {
             window: Bound::new(window),
             leaves: asked.action == Action::FullscreenOff && window.is_game(programs),
-            open: Vec::new(),
         })
-    })?;
-    checked.open = open;
-    Ok(checked)
+    })
 }
 
 /// Changes it, after another look at all that `check` looks at.
@@ -199,7 +190,7 @@ pub fn change(
         programs,
         desktop,
     };
-    let (mut changed, open) = looker.look(&asked.named, |window, seen| {
+    looker.look(&asked.named, |window, seen| {
         let now = Bound::new(window);
         let is_bound = |bound: &Bound| bound.is(&now) && bound.is_titled(&now);
         if !asked.bound.as_ref().is_some_and(is_bound) {
@@ -207,9 +198,7 @@ pub fn change(
         }
         looker.may_change(window, seen, asked.action, target, "became_fullscreen")?;
         looker.change(window, asked.action, target, going)
-    })?;
-    changed.open = open;
-    Ok(changed)
+    })
 }
 
 /// Says whether the window may be closed, before it is.
@@ -224,15 +213,12 @@ pub fn check_close(
         programs,
         desktop,
     };
-    let (mut checked, open) = looker.closing(&asked.named, |window| {
+    looker.closing(&asked.named, |window| {
         Ok(Checked {
             window: Bound::new(window),
             leaves: false,
-            open: Vec::new(),
         })
-    })?;
-    checked.open = open;
-    Ok(checked)
+    })
 }
 
 /// Asks the window to close, as its close button does, and says whether it went.
@@ -248,7 +234,7 @@ pub fn close(
         programs,
         desktop,
     };
-    let (mut changed, open) = looker.closing(&asked.named, |window| {
+    looker.closing(&asked.named, |window| {
         let now = Bound::new(window);
         let Some(bound) = asked.bound.as_ref().filter(|bound| bound.is(&now)) else {
             return Err(Failed::new(say("close", "other", &[])));
@@ -272,9 +258,7 @@ pub fn close(
         let seconds = limit.as_secs().to_string();
         let with = [app[0], ("seconds", &*seconds)];
         Ok(Changed::unsure(say("close", "still_open", &with), true))
-    })?;
-    changed.open = open;
-    Ok(changed)
+    })
 }
 
 impl Asked {
@@ -398,22 +382,14 @@ impl Looker<'_> {
         Ok(Seen { windows, monitors })
     }
 
-    /// Finds the window that a call names, and gives with what came of `then` every window that was open.
+    /// Finds the window that a call names, and gives what came of `then`.
     fn look<T>(
         &self,
         named: &Named,
         then: impl FnOnce(&Window, &Seen) -> Result<T, Failed>,
-    ) -> Result<(T, Vec<Identity>), Failed> {
+    ) -> Result<T, Failed> {
         let seen = self.see()?;
-        let open: Vec<_> = seen.windows.iter().map(Window::identity).collect();
-        let found = named.find(&seen.windows);
-        match found.and_then(|window| then(&window, &seen)) {
-            Ok(done) => Ok((done, open)),
-            Err(failed) => Err(Failed {
-                open: Some(open),
-                ..failed
-            }),
-        }
+        then(&named.find(&seen.windows)?, &seen)
     }
 
     /// The same for a window that is to be closed, when it may be.
@@ -421,7 +397,7 @@ impl Looker<'_> {
         &self,
         named: &Named,
         then: impl FnOnce(&Window) -> Result<T, Failed>,
-    ) -> Result<(T, Vec<Identity>), Failed> {
+    ) -> Result<T, Failed> {
         let action = say("close", "action", &[]);
         may_act(self.setting.caller.as_ref(), &action)?;
         if self.setting.outside {
@@ -432,24 +408,12 @@ impl Looker<'_> {
             )));
         }
         self.look(named, |window, seen| {
-            self.is_theirs(window, "close")?;
             if window.is_game(self.programs) {
                 return Err(spared("close", "spared", &[("app", &window.app())]));
             }
             self.spare_beside(window, &seen.windows)?;
             then(window)
         })
-    }
-
-    /// Somebody heard in what the PC plays changes only what they opened.
-    fn is_theirs(&self, window: &Window, verb: &str) -> Result<(), Failed> {
-        let caller = self.setting.caller.as_ref();
-        if caller.is_none_or(Caller::is_foreign)
-            && !self.setting.opened.contains(&window.identity())
-        {
-            return Err(Failed::refused(say("window", "callers", &[("verb", verb)])));
-        }
-        Ok(())
     }
 
     fn game_on<'a>(
@@ -485,7 +449,6 @@ impl Looker<'_> {
         moved: &str,
     ) -> Result<(), Failed> {
         let windows = &seen.windows;
-        self.is_theirs(window, "change")?;
         let app = window.app();
         if window.is_game(self.programs) {
             match action {

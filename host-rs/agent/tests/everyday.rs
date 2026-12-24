@@ -291,7 +291,6 @@ fn a_request_for_later_is_serious_beside_the_words_of_others() {
     let asks = |action: &str| json!({"action": action, "text": "Read it", "in_minutes": 5});
     let heard = moment(Request {
         foreign: true,
-        delegated: true,
         ..Request::default()
     });
     assert!(
@@ -364,21 +363,16 @@ fn a_file_of_reminders_that_was_damaged_is_told_of_once_it_is_known() {
     assert!(first.contains("were damaged"), "{kept}");
 }
 
-/// A request heard in PC audio, one of a schedule and one that PC audio played beside.
-fn not_the_users() -> [Moment; 3] {
+/// A request heard in PC audio and one of a schedule.
+fn not_the_users() -> [Moment; 2] {
     let no = Request::default;
     [
         Request {
             foreign: true,
-            delegated: true,
             ..no()
         },
         Request {
             scheduled: true,
-            ..no()
-        },
-        Request {
-            foreign: true,
             ..no()
         },
     ]
@@ -555,9 +549,7 @@ fn a_conversation_is_cleared_once_its_request_is_over() {
     let clear = |now: &Moment| chat.call("forget_conversation", json!({}), now);
     let done = clear(&users()).unwrap();
     assert!(done.forgets && done.text.contains("once this reply ends"));
-    let [granted, due, heard] = not_the_users();
-    assert!(clear(&granted).unwrap().forgets);
-    for now in [due, heard] {
+    for now in not_the_users() {
         assert_eq!(clear(&now).unwrap_err().how, How::Failed);
     }
 }

@@ -81,8 +81,6 @@ def sandbox(state: Path, recorded: Recorded) -> Path:
         (["status", "--agent"], '"profile": "sandbox"'),
         (["speed"], "1.3"),
         (["speed", "--agent"], "1.3"),
-        (["pc-audio"], "pc audio"),
-        (["pc-audio", "--agent"], "pc audio"),
         (["wake"], "wake word"),
         (["wake", "--agent"], "wake word"),
         (["logs", "--files"], "sandbox"),

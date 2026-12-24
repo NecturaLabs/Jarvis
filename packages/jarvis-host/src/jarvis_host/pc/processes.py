@@ -3,8 +3,7 @@
 Never by name or pattern (docs/plan.md, Boundaries). `find_processes` lists the owner's own
 processes whose names match a spoken name, with PIDs, and `stop_process` stops only a PID that
 listing returned in the same request. Before it runs, the PID is bound to its program and start
-time, so the call stops that exact process. A request heard in PC audio may stop only what was
-opened from PC audio (`pc/spawned.py`): the program, and every window that closes with it.
+time, so the call stops that exact process. A request heard in PC audio stops none.
 
 Without a name, `find_processes` lists every running program of the owner's instead, with its
 processes' resident memory and CPU added up. That listing shows no PID and binds none: a program in
@@ -45,7 +44,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.pc import desktop
 from jarvis_host.pc.ownerrequest import LISTING_OR_REMEMBERED, refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns
 from jarvis_host.pc.windows import Win  # ruff: ignore[typing-only-first-party-import] - pydantic reads it
 
 if TYPE_CHECKING:
@@ -147,15 +145,10 @@ class ProcessOps:
         ticks_per_s: int | None = None,
         page_size: int | None = None,
         cpus: int | None = None,
-        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Have `program` read `proc` as the owner `uid`; Jarvis's own PID is `self_pid`.
-
-        `spawns` is what requests heard in PC audio opened: all that such a request may stop.
-        """
+        """Have `program` read `proc` as the owner `uid`; Jarvis's own PID is `self_pid`."""
         super().__init__()
         self.tools = program
-        self._spawns = spawns
         self._proc = proc
         self._uid = os.getuid() if uid is None else uid
         self._self = os.getpid() if self_pid is None else self_pid
@@ -206,21 +199,21 @@ class ProcessOps:
             raise OperationError(_said("stop", "unlistable"))
         return found
 
-    def check(self, pid: int, program: str, start: int, *, foreign: bool) -> None:
+    def check(self, pid: int, program: str, start: int) -> None:
         """Refuse unless `pid` is still the listed process and may be stopped with its windows.
 
-        `foreign` is a request heard in PC audio. A process that is protected, or that has a window
+        A process that is protected, or that has a window
         which must stay, is an `OperationRefusedError`.
 
         Raises:
             OperationError: the process ended or is another one now, or nobody could look.
         """
-        listed = self._as_listed(pid, program, start, foreign=foreign)
+        listed = self._as_listed(pid, program, start)
         said = self.ask("check_process", listed, WITHIN_S)
         if not answered(said or {}, lambda _done: True, _refusal):
             raise OperationError(_said("stop", "no_windows"))
 
-    def end(self, pid: int, program: str, start: int, *, force: bool, foreign: bool) -> bool:
+    def end(self, pid: int, program: str, start: int, *, force: bool) -> bool:
         """Tell the listed process to end, and return whether it did in `STOP_WAIT_S`.
 
         Raises:
@@ -230,7 +223,7 @@ class ProcessOps:
         # The program tells the process nothing after this, long before nobody waits any more. The
         # clock is the one that runs on while the program is stopped.
         until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
-        listed = self._as_listed(pid, program, start, foreign=foreign)
+        listed = self._as_listed(pid, program, start)
         asked = listed | {"force": force, "until": until}
         said = self.ask("stop_process", asked, WITHIN_S + STOP_WAIT_S)
         if said is None:  # it never had the call
@@ -278,15 +271,13 @@ class ProcessOps:
             raise OperationError(UNREADABLE)
         return found.program, found.started
 
-    def _as_listed(self, pid: int, program: str, start: int, *, foreign: bool) -> dict[str, Any]:
-        """Return the process as it was listed, and what a request heard in PC audio may close."""
-        opened = self._spawns.opened() if foreign else []
+    @staticmethod
+    def _as_listed(pid: int, program: str, start: int) -> dict[str, Any]:
+        """Return the process as it was listed."""
         return {
             "pid": pid,
             "program": program,
             "started": start,
-            "foreign": foreign,
-            "opened": [(one.address, one.stable, one.klass, one.pid) for one in opened],
         }
 
     # --- find_processes -------------------------------------------------------------------
@@ -339,7 +330,6 @@ class ProcessOps:
         return refuse_unless_owner(
             current_request(),
             _said("stop", "action"),
-            allow_delegated=True,
             allow_scheduled=True,
             allowed_outside=LISTING_OR_REMEMBERED,
         )
@@ -375,7 +365,6 @@ class ProcessOps:
         request = refuse_unless_owner(
             current_request(),
             "watch a process",
-            allow_delegated=True,
             allowed_outside=LISTING_OR_REMEMBERED,
         )
         program, start, _ = self._listed(request, pid, "watch")
@@ -385,20 +374,11 @@ class ProcessOps:
         return program, start
 
     def prepare(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Bind the PID to the program and start time `find_processes` listed in this request.
-
-        Raises:
-            OperationRefusedError: the request is not the owner's own, or one heard in PC audio
-                asks to stop a program that was not opened from PC audio, or that has a window
-                which was not.
-        """
+        """Bind the PID to the program and start time `find_processes` listed in this request."""
         pid = int(args["pid"])
         request = self._owner_request()
         program, start, window = self._listed(request, pid)
-        # By PID and start time: a PID the call's program had may be the owner's program now.
-        if request.foreign and not self._spawns.opened_process(pid, start):
-            raise OperationRefusedError(_said("stop", "not_heards"))
-        self.check(pid, program, start, foreign=request.foreign)
+        self.check(pid, program, start)
         return {
             "pid": pid,
             "force": bool(args["force"]),
@@ -416,9 +396,8 @@ class ProcessOps:
         pid, program, start = int(bound["pid"]), str(bound["program"]), int(bound["started"])
         request = self._owner_request()
         self._listed(request, pid)
-        force, foreign = bool(bound["force"]), request.foreign
         try:
-            ended = self.end(pid, program, start, force=force, foreign=foreign)
+            ended = self.end(pid, program, start, force=bool(bound["force"]))
         except UncertainOutcomeError as exc:
             # Said here, and not by the caller: the program's name is not Jarvis's own words.
             log.warning("a stop may or may not have gone through: %s", exc)

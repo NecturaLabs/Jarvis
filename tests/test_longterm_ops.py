@@ -402,7 +402,7 @@ def test_save_arguments_out_of_bounds_are_refused(tmp_path: Path, args: dict[str
 # --- who may use it ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("source", ["pc_audio", "delegated", "scheduled", "timed_out"])
+@pytest.mark.parametrize("source", ["pc_audio", "scheduled", "timed_out"])
 @pytest.mark.parametrize(
     ("name", "args"),
     [
@@ -420,8 +420,7 @@ def test_only_the_owners_own_request_reaches_memory(
 
     with (
         request_scope(
-            foreign=source in {"pc_audio", "delegated"},
-            delegated=source == "delegated",
+            foreign=source == "pc_audio",
             scheduled=source == "scheduled",
             noted="timed_out" if source == "timed_out" else "",
         ),

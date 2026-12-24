@@ -65,7 +65,6 @@
     "tools": "^(?:Proton\\b|Steam Linux Runtime\\b|Steamworks Common Redistributables$)"
   },
   "launch": ["uwsm-app", "--"],
-  "mark": "JARVIS_OPENED",
   "page_launcher": ["uwsm-app", "--", "xdg-open"],
   "default_workspace": "1",
   "workspaces": 10,
@@ -110,7 +109,6 @@
       "several": "{count} {name} windows are open. Call pc_windows and use the number of the one the owner means.",
       "other": "that window now names another window. List the windows again.",
       "which_workspace": "a move needs a workspace. Ask the owner which workspace they want.",
-      "callers": "a request heard in PC audio can {verb} only a window that was opened from PC audio, and this one was not.",
       "own_words": "The {app} window is fullscreen, and only the owner's own words just now move a fullscreen window.",
       "became_fullscreen": "The {app} window became fullscreen, and only the owner's own words just now move a fullscreen window.",
       "spared": "The {app} window is fullscreen, and a fullscreen program such as a game can crash when it is changed. Only showing it or taking it out of fullscreen is done to it.",
@@ -264,10 +262,6 @@
       "asked_next": "skip to the next track in {names}",
       "asked_previous": "go back a track in {names}",
       "no_player": "no player"
-    },
-    "hearing": {
-      "action": "listen to PC audio",
-      "no_service": "PC audio can be heard only while the voice service runs. Tell the owner in a few words."
     },
     "power": {
       "action": "change the PC's power",

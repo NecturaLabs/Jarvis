@@ -66,9 +66,6 @@ enum Said {
         words: String,
         /// Whose words they are.
         origin: String,
-        /// The user let those they hear act for them when the words were said.
-        #[serde(default)]
-        delegated: bool,
         /// A job fell due.
         #[serde(default)]
         scheduled: bool,
@@ -388,7 +385,6 @@ fn listen(
                 request,
                 words,
                 origin,
-                delegated,
                 scheduled,
                 steered_by,
                 recording,
@@ -400,8 +396,6 @@ fn listen(
             } => {
                 let is_foreign = origin == PC_AUDIO;
                 ensure!(is_foreign || origin == OWNER, "nobody else may ask");
-                let may_be = is_foreign && !scheduled;
-                ensure!(may_be || !delegated, "a grant for nobody");
                 let now = Now::of(service);
                 let before = lock(&link.running).replace((request.clone(), now.clone()));
                 ensure!(before.is_none(), "a second request came during one");
@@ -409,7 +403,6 @@ fn listen(
                     words,
                     whose: Whose {
                         is_foreign,
-                        is_delegated: delegated,
                         is_scheduled: scheduled,
                         steered_by,
                     },
@@ -720,7 +713,7 @@ mod tests {
     #[test]
     fn the_service_is_read_by_the_contract() {
         let about: About = serde_json::from_value(CONTRACT["hello"].clone()).unwrap();
-        assert!(about.voice.speaks && about.voice.recalls_s == 180);
+        assert!(about.voice.speaks);
         let kinds = ["ahead", "answer", "ask", "glance", "spoken_over", "stop"];
         assert_eq!(names(&CONTRACT["to_agent"]), kinds);
         for (kind, fields) in CONTRACT["to_agent"].as_object().unwrap() {
@@ -870,15 +863,14 @@ mod tests {
         assert!(beside.overlap && beside.wake_gap_s == Some(2.5));
         assert_eq!(wish(&jobs).commands, Reach::Any);
         let other = ASK.replace("owner_speech", "web");
-        // Nobody can let the user act for the user, or a job for somebody it was heard from.
+        // Nobody whose words were heard elsewhere is let act for the user.
         let granted = ASK.replace("}", r#", "delegated": true}"#);
-        let job = granted.replace("owner_speech", "pc_audio");
-        let job = job.replace("}", r#", "scheduled": true}"#);
+        let heard = granted.replace("owner_speech", "pc_audio");
         for (lines, gave) in [
             (&[ASK, ASK] as &[&str], 1),
             (&[&other], 0),
             (&[&granted], 0),
-            (&[&job], 0),
+            (&[&heard], 0),
             (&["{}"], 0),
             (&["not JSON"], 0),
             (&[r#"{"type": "ask", "request": "r", "words": "Hi"}"#], 0),
@@ -894,14 +886,9 @@ mod tests {
     fn whose_a_request_is_comes_beside_its_words() {
         let ask =
             r#"{"type": "ask", "request": "r", "words": "owner_speech", "origin": "pc_audio""#;
-        for (more, is_delegated, is_scheduled) in [
-            ("}", false, false),
-            (r#", "delegated": true}"#, true, false),
-            (
-                r#", "scheduled": true, "steered_by": ["web"]}"#,
-                false,
-                true,
-            ),
+        for (more, is_scheduled) in [
+            ("}", false),
+            (r#", "scheduled": true, "steered_by": ["web"]}"#, true),
         ] {
             let (read, jobs) = Ends::new().hears(&[&format!("{ask}{more}")]);
             read.unwrap();
@@ -910,10 +897,7 @@ mod tests {
             };
             let whose = &wish.whose;
             assert!(whose.is_foreign);
-            assert_eq!(
-                (whose.is_delegated, whose.is_scheduled),
-                (is_delegated, is_scheduled)
-            );
+            assert_eq!(whose.is_scheduled, is_scheduled);
             assert_eq!(whose.steered_by.len(), usize::from(is_scheduled));
         }
     }

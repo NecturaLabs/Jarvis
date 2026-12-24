@@ -37,29 +37,26 @@ def not_owner_because(
     return wording.SCHEDULED if request.scheduled else ""
 
 
-def refuse_unless_owner(  # ruff: ignore[too-many-parameters] - the request, the action and four keyword-only limits
+def refuse_unless_owner(
     request: Request | None,
     action: str,
     *,
-    allow_delegated: bool = False,
     allow_scheduled: bool = False,
     allowed_outside: frozenset[str] | None = None,
     allow_overlap: bool = True,
 ) -> Request:
     """Return `request` unless it is not the owner's own: PC audio, scheduled, begun by a note.
 
-    `allow_delegated` lets PC audio under the owner's explicit grant through (`may_act_for_owner`),
-    `allow_scheduled` a request run when a job fell due. Outside text refuses it too, except of
-    the origins in `allowed_outside` (a process listing); None does not look at it. Without
-    `allow_overlap`, a microphone request PC audio played over (`Request.pc_overlap`) is refused:
-    the speakers' words may have been taken for the owner's, and nothing asks first (ADR 0041).
+    `allow_scheduled` lets through a request run when a job fell due. Outside text refuses it too,
+    except of the origins in `allowed_outside` (a process listing); None does not look at it.
+    Without `allow_overlap`, a microphone request PC audio played over (`Request.pc_overlap`) is
+    refused: the speakers' words may have been taken for the owner's, and nothing asks first
+    (ADR 0041).
 
     Raises:
         OperationRefusedError: the request is not the owner's own.
     """
-    if request is not None and (
-        request.may_act_for_owner if allow_delegated else request.owner_asked
-    ):
+    if request is not None and request.owner_asked:
         outside = allowed_outside is not None and bool(request.outside - allowed_outside)
         held = (request.scheduled and not allow_scheduled) or (
             request.pc_overlap and not allow_overlap

@@ -2,7 +2,7 @@
 
 Nothing is asked before an action (the owner, 2026-12-02; ADR 0041). A call runs unless the owner
 switched its tool off (`deny`, which is not even offered to the model) or the agent refuses it for
-who asked: PC audio without the owner's grant, or a serious call that may be PC audio's. The
+who asked: PC audio, or a serious call that may be PC audio's. The
 decision table is plain data (`decide`), so tests cover it row by row.
 """
 

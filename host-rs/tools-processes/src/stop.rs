@@ -9,7 +9,7 @@ use std::{
 };
 
 use jarvis_system::until::Until;
-use jarvis_tools_desktop::{entries::Programs, game, windows::Identity};
+use jarvis_tools_desktop::{entries::Programs, game};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     io::Errno,
@@ -32,9 +32,6 @@ pub struct Listed {
     pid: u32,
     program: String,
     started: u64,
-    /// The request was heard in PC audio. It closes only windows that such requests opened.
-    foreign: bool,
-    opened: Vec<Identity>,
 }
 
 #[derive(Deserialize)]
@@ -116,33 +113,7 @@ pub fn check(listed: &Listed, place: &Place) -> Result<(), Failed> {
     let Some(windows) = windows::read(place.socket.as_deref()) else {
         return Err(Failed::new("no_windows", listed, "tell"));
     };
-    if listed.foreign {
-        spare_not_opened(listed, &table, &windows)?;
-    }
     spare_game(listed, &table, &windows, place)
-}
-
-/// Stops for PC audio nothing with a window that was not opened from PC audio: all of its windows
-/// close with it.
-///
-/// Those of its children count, and those of their sessions: what a script started and left has another
-/// parent, and still ends with its terminal. So does a window of no known process, which could be its.
-fn spare_not_opened(listed: &Listed, table: &Table, windows: &[Window]) -> Result<(), Failed> {
-    let is_its = |pid| pid == listed.pid || table.chain(pid).contains(&listed.pid);
-    let closes = |window: &&Window| {
-        let process = u32::try_from(window.process).ok();
-        let process = process.and_then(|pid| table.get(pid));
-        process.is_none_or(|process| is_its(process.pid) || is_its(process.session))
-    };
-    let mut closing = windows.iter().filter(closes);
-    if closing.all(|window| listed.opened.contains(&window.identity)) {
-        return Ok(());
-    }
-    Err(Failed {
-        kind: Kind::Refused,
-        origin: Origin::ToolStatus,
-        ..Failed::new("not_opened", listed, "")
-    })
 }
 
 fn is_listed(process: &Process, listed: &Listed, table: &Table) -> bool {

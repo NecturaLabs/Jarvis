@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, ClassVar, override
 
 import numpy as np
 import pytest
-from waiting import settle, wait_until
+from waiting import wait_until
 
 from jarvis import logline
 from jarvis_host import audio as audio_module
@@ -29,19 +29,14 @@ from jarvis_host.audio import (
     VAD_CONTEXT,
     VOXTYPE_FOLLOW,
     WARM_COOL_S,
-    AppAudio,
     AudioError,
     FileWarmer,
-    GraphWatch,
     Microphone,
     Speaker,
     Vad,
     VoxtypeState,
     VoxtypeWatch,
     WakeWord,
-    app_record_command,
-    app_stream_serials,
-    capture_sources,
     foreign_language,
     foreign_script,
     gguf_architecture,
@@ -50,7 +45,7 @@ from jarvis_host.audio import (
     others_playing,
     parse_transcript,
     parse_voxtype_status,
-    playing_app_streams,
+    pw_dump,
     pw_record_command,
     read_into_memory,
     screen_locked,
@@ -59,7 +54,6 @@ from jarvis_host.audio import (
     voxtype_command,
     voxtype_settings,
 )
-from jarvis_host.audio import apps as audio_apps
 from jarvis_host.audio import mic as audio_mic
 from jarvis_host.audio import stt as audio_stt
 from jarvis_host.audio import vad as audio_vad
@@ -252,18 +246,6 @@ def _stream(
     }
 
 
-def test_only_the_named_apps_streams_are_followed() -> None:
-    objects: list[dict[str, object]] = [
-        _stream(1, "spotify", "Spotify"),
-        _stream(2, "Discord", "WEBRTC VoiceEngine"),
-        _stream(3, "Discord", "Discord mic", media_class="Stream/Input/Audio"),
-        {"id": 4, "info": None},
-    ]
-    assert playing_app_streams(objects, ["discord"]) == ["2"]
-    assert playing_app_streams(objects, ["DISCORD", "spotify"]) == ["1", "2"]
-    assert playing_app_streams(objects, []) == []
-
-
 def test_audio_playing_elsewhere_is_any_running_output_stream_but_jarvis_own() -> None:
     def ours(pid: int) -> bool:
         return pid == 7
@@ -278,340 +260,10 @@ def test_audio_playing_elsewhere_is_any_running_output_stream_but_jarvis_own() -
     assert others_playing([_stream(6, "mpv", "mpv")], ours)  # no process id: not Jarvis's
 
 
-def test_named_pc_audio_never_records_jarvis_own_player(monkeypatch: pytest.MonkeyPatch) -> None:
-    def ours(pid: int) -> bool:
-        return pid == 7
-
-    jarvis = _stream(1, "pw-play", "pw-play", pid=7)
-    other = _stream(2, "pw-play", "pw-play", pid=50)
-    monkeypatch.setattr("jarvis_host.audio.graph._ours", ours)
-    monkeypatch.setattr("jarvis_host.audio.graph.pw_dump", lambda: [jarvis, other])
-
-    assert app_stream_serials(["pw-play"]) == ["2"]
-
-
-def test_app_audio_waits_for_the_app_then_records_it() -> None:
-    finds: list[int] = []
-    targets: list[str] = []
-
-    def find(_apps: list[str]) -> list[str]:
-        finds.append(1)
-        return [] if len(finds) == 1 else ["42"]
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return ["head", "-c", str(FRAME * 2 * 3), "/dev/zero"]
-
-    audio = AppAudio(
-        ["discord"], find=find, poll_s=0.01, command_for=command_for, feeds=lambda _pid: ["42"]
-    )
-    try:
-        frames = audio.frames()
-        for _ in range(3):
-            next(frames)
-    finally:
-        audio.stop()
-
-    assert targets[0] == "42"
-    assert len(finds) >= 2
-
-
-def test_each_app_audio_session_ends_with_its_stream() -> None:
-    """A capture over PC audio must end with the stream, not run on into the next one."""
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42"],
-        poll_s=0.01,
-        command_for=lambda _target: ["head", "-c", str(FRAME * 2 * 3), "/dev/zero"],
-        feeds=lambda _pid: ["42"],
-    )
-    sessions = audio.sessions()
-    try:
-        first = next(sessions)
-        frames = [next(first, None) for _ in range(4)]
-        second = next(sessions)
-        assert next(second, None) is not None
-    finally:
-        sessions.close()
-        audio.stop()
-
-    assert [frame is not None for frame in frames] == [True, True, True, False]
-
-
-def test_app_audio_with_no_apps_records_all_pc_output() -> None:
-    targets: list[str] = []
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return ["head", "-c", str(FRAME * 2), "/dev/zero"]
-
-    audio = AppAudio([], find=lambda _a: pytest.fail("no lookup needed"), command_for=command_for)
-    try:
-        next(audio.frames())
-    finally:
-        audio.stop()
-
-    assert targets == [""]
-
-
 def test_pw_record_command_for_pc_output() -> None:
     cmd = pw_record_command(capture_output=True)
     assert cmd[-3:] == ["-P", "{ stream.capture.sink = true }", "-"]
     assert "--target" not in cmd
-
-
-def test_an_app_stream_recorder_is_pinned_to_its_stream() -> None:
-    """Regression: an unpinned recorder was moved to the microphone when its stream went away,
-
-    so every request the owner spoke was heard a second time as PC audio.
-    """
-    cmd = app_record_command("42")
-    assert cmd[cmd.index("--target") + 1] == "42"
-    properties = cmd[cmd.index("-P") + 1]
-    for key in ("node.dont-reconnect", "node.dont-fallback", "node.dont-move"):
-        assert f"{key} = true" in properties
-    assert "stream.capture.sink" not in properties
-
-
-def test_the_all_output_recorder_follows_the_default_output() -> None:
-    assert app_record_command("") == pw_record_command(capture_output=True)
-
-
-def _graph(recorder_pid: int, source_serial: int) -> list[dict[str, object]]:
-    """A PipeWire graph where process `recorder_pid` captures from node `source_serial`."""
-    return [
-        {
-            "id": 30,
-            "type": "PipeWire:Interface:Client",
-            "info": {"props": {"pipewire.sec.pid": recorder_pid}},
-        },
-        {
-            "id": 31,
-            "type": "PipeWire:Interface:Node",
-            "info": {"props": {"client.id": 30, "object.serial": 900, "node.name": "pw-record"}},
-        },
-        {
-            "id": 32,
-            "type": "PipeWire:Interface:Node",
-            "info": {"props": {"client.id": 5, "object.serial": 901, "node.name": "pw-record"}},
-        },
-        {"id": 59, "type": "PipeWire:Interface:Node", "info": {"props": {"object.serial": 77}}},
-        _stream(source_serial, "Discord", "WEBRTC VoiceEngine"),
-        {
-            "id": 40,
-            "type": "PipeWire:Interface:Link",
-            "info": {"output-node-id": source_serial, "input-node-id": 31},
-        },
-        {
-            "id": 41,
-            "type": "PipeWire:Interface:Link",
-            "info": {"output-node-id": 59, "input-node-id": 32},
-        },
-        {"id": 42, "type": "PipeWire:Interface:Link", "info": None},
-    ]
-
-
-def test_capture_sources_names_what_feeds_one_process() -> None:
-    graph = _graph(recorder_pid=1234, source_serial=42)
-    assert capture_sources(graph, 1234) == ["42"]
-    assert capture_sources(graph, 999) == []
-
-
-def _tone(byte: int) -> list[str]:
-    """A capture command that writes the same byte forever (exec: stopping it stops the writer)."""
-    return ["sh", "-c", f"exec tr '\\0' '\\{byte:03o}' </dev/zero"]
-
-
-def _value(byte: int) -> int:
-    return byte * 257
-
-
-def _frames_until(frames: Iterator[NDArray[np.int16]], value: int, limit_s: float = 5.0) -> bool:
-    """Read frames until one holds `value`; False if none came within `limit_s`."""
-    found = threading.Event()
-
-    def read() -> None:
-        for frame in frames:
-            if int(frame[0]) == value:
-                found.set()
-                return
-
-    threading.Thread(target=read, daemon=True).start()
-    return found.wait(limit_s)
-
-
-def test_app_audio_withholds_initial_frames_until_linked_to_the_named_app() -> None:
-    feeds = iter([[], ["7"], ["42"]])
-    sources = iter([1, 2, 3])
-
-    def command_for(_target: str) -> list[str]:
-        return _tone(next(sources))
-
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42"],
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: next(feeds, ["42"]),
-    )
-    try:
-        with contextlib.closing(audio.frames()) as frames:
-            # The first recorder is held back unverified, then dropped once it shows another
-            # source; the second is verified from its first check.
-            assert int(next(frames)[0]) == _value(2)
-    finally:
-        audio.stop()
-
-
-def test_app_audio_keeps_a_recorder_whose_link_shows_only_after_its_first_frame() -> None:
-    """Regression: a link PipeWire listed late made the recorder restart, losing what was said."""
-    feeds = iter([[], ["42"]])
-    sources = iter([1, 2])
-    started: list[int] = []
-
-    def command_for(_target: str) -> list[str]:
-        started.append(1)
-        return _tone(next(sources))
-
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42"],
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: next(feeds, ["42"]),
-    )
-    try:
-        with contextlib.closing(audio.frames()) as frames:
-            assert int(next(frames)[0]) == _value(1)
-    finally:
-        audio.stop()
-    assert len(started) == 1
-
-
-def test_app_audio_drops_a_recorder_that_another_source_feeds() -> None:
-    """Regression: PipeWire re-linked the recorder to the microphone; it must never be heard."""
-    targets: list[str] = []
-    feeds = iter([["42"], ["7"]])
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return _tone(len(targets))
-
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42"],
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: next(feeds, ["42"]),
-    )
-    frames = audio.frames()
-    assert _frames_until(frames, _value(1))
-    switched = _frames_until(frames, _value(2))
-    audio.stop()
-
-    assert switched
-    assert targets == ["42", "42"]
-
-
-def test_app_audio_drops_a_recorder_whose_stream_is_gone() -> None:
-    targets: list[str] = []
-    finds = iter([["42"], ["42"], []])
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return _tone(len(targets))
-
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: next(finds, ["43"]),
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: targets[-1:],
-    )
-    frames = audio.frames()
-    assert _frames_until(frames, _value(1))
-    switched = _frames_until(frames, _value(2))
-    audio.stop()
-
-    assert switched
-    assert targets == ["42", "43"]
-
-
-def test_app_audio_hears_every_stream_the_app_plays_mixed() -> None:
-    targets: list[str] = []
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return _tone({"42": 1, "43": 2}[target])
-
-    feeds = itertools.cycle([["42"], ["43"]])
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42", "43"],
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: next(feeds),
-    )
-    heard = _frames_until(audio.frames(), _value(1) + _value(2))
-    audio.stop()
-
-    assert heard
-    assert sorted(targets[:2]) == ["42", "43"]
-
-
-def test_app_audio_takes_in_a_stream_the_app_starts_while_it_records() -> None:
-    targets: list[str] = []
-    finds = iter([["42"], ["42"]])
-
-    def command_for(target: str) -> list[str]:
-        targets.append(target)
-        return _tone({"42": 1, "43": 2}[target])
-
-    feeds = itertools.cycle([["42"], ["43"]])
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: next(finds, ["42", "43"]),
-        poll_s=0.01,
-        command_for=command_for,
-        feeds=lambda _pid: next(feeds) if "43" in targets else ["42"],
-    )
-    heard = _frames_until(audio.frames(), _value(1) + _value(2))
-    audio.stop()
-
-    assert heard
-    assert targets[0] == "42"
-
-
-def test_every_playing_stream_of_the_apps_is_followed_and_no_idle_one() -> None:
-    playing = [
-        _stream(1, "Discord", "Chromium", state="idle"),
-        _stream(2, "Discord", "WEBRTC VoiceEngine"),
-        _stream(3, "Discord", "Notifications"),
-    ]
-    idle = [
-        _stream(1, "Discord", "Chromium", state="idle"),
-        _stream(4, "Discord", "x", state="idle"),
-    ]
-
-    assert playing_app_streams(playing, ["discord"]) == ["2", "3"]
-    assert playing_app_streams(idle, ["discord"]) == []  # recorded once it plays (VB-1)
-    assert playing_app_streams(playing, ["spotify"]) == []
-
-
-def test_app_audio_keeps_waiting_when_the_recorder_cannot_start() -> None:
-    commands = iter([["/nonexistent/pw-record"]])
-
-    audio = AppAudio(
-        ["discord"],
-        find=lambda _apps: ["42"],
-        poll_s=0.01,
-        command_for=lambda _target: next(commands, _tone(2)),
-        feeds=lambda _pid: ["42"],
-    )
-    heard = _frames_until(audio.frames(), _value(2))
-    audio.stop()
-
-    assert heard
 
 
 def test_a_missing_capture_tool_is_an_audio_error() -> None:
@@ -620,9 +272,9 @@ def test_a_missing_capture_tool_is_an_audio_error() -> None:
         mic.start()
 
 
-def test_a_missing_graph_tool_means_no_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_missing_graph_tool_means_an_empty_graph(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", "/nonexistent")
-    assert app_stream_serials(["discord"]) == []
+    assert pw_dump() == []
 
 
 def test_a_full_buffer_survives_a_concurrent_drain() -> None:
@@ -885,6 +537,42 @@ def test_a_stop_while_the_player_is_starting_still_ends_it(tmp_path: Path) -> No
         assert _finishes(talking, 5)
     finally:
         _end(pid_file)
+
+
+def test_the_speaker_says_when_its_own_voice_plays(tmp_path: Path) -> None:
+    done = tmp_path / "done"
+    until_done = ["sh", "-c", f"cat > /dev/null; until [ -e {done} ]; do sleep 0.01; done"]
+    for play in (lambda it: it.say("hello"), lambda it: it.play_clip(b"\1\0" * 160, 16000)):
+        done.unlink(missing_ok=True)
+        speaker = _speaker(until_done)
+        assert not speaker.sounding
+        playing = threading.Thread(target=play, args=(speaker,), daemon=True)
+        playing.start()
+        try:
+            assert wait_until(lambda now=speaker: now.sounding)
+        finally:
+            done.touch()
+        assert _finishes(playing, 5)
+        assert wait_until(lambda now=speaker: not now.sounding)
+        speaker.stop()
+
+
+def test_a_cue_and_a_reply_that_was_held_are_not_its_own_voice(tmp_path: Path) -> None:
+    done, begun = tmp_path / "done", threading.Event()
+    speaker = _speaker(["sh", "-c", f"cat > /dev/null; until [ -e {done} ]; do sleep 0.01; done"])
+    cue = threading.Thread(target=speaker.chime, args=("listening", begun.set), daemon=True)
+    cue.start()
+    try:
+        assert begun.wait(5)
+        assert not speaker.sounding
+        speaker.queue("hello")
+        assert wait_until(lambda: speaker.sounding)
+        speaker.hold()  # the owner speaks over it: what a caller says from here on is compared
+        assert not speaker.sounding
+    finally:
+        done.touch()
+        speaker.stop()
+    assert _finishes(cue, 5)
 
 
 def test_a_stopped_speaker_says_nothing_more(tmp_path: Path) -> None:
@@ -2613,77 +2301,6 @@ def test_a_stopped_singer_ends_with_every_process_it_started(tmp_path: Path, how
         assert _gone(int(pid_file.read_text(encoding="ascii")))
     finally:
         _kill_recorded(pid_file)
-
-
-def _graph_script(*answers: object, ends: bool = False) -> tuple[str, ...]:
-    """A stand-in for `pw-dump --monitor`: prints each answer, a little apart, then waits."""
-    # The child spaces its answers by real time: the reader must see them as separate reads.
-    lines = "\n".join(
-        f"print({json.dumps(json.dumps(answer, indent=2))}, flush=True); time.sleep(0.05)"
-        for answer in answers
-    )
-    return (
-        sys.executable,
-        "-c",
-        f"import signal, time\n{lines}\n{'' if ends else 'signal.pause()'}",
-    )
-
-
-def _until(condition: Callable[[], bool], timeout_s: float = 5.0) -> None:
-    assert wait_until(condition, timeout_s), "the condition never came true"
-
-
-def test_the_followed_graph_takes_changes_and_removals() -> None:
-    # One long-lived reader instead of a `pw-dump` every two seconds (VC-3).
-    first = [_stream(1, "Discord", "Chromium", state="idle"), _stream(2, "Discord", "x")]
-    running = {"id": 1, "info": {"state": "running"}}  # a change in part: merged
-    gone = {"id": 2, "info": None}
-    graph = GraphWatch(_graph_script(first, [running], [gone]))
-    graph.start()
-    try:
-        _until(lambda: (graph.objects() or [{}]) != [{}] and len(graph.objects() or []) == 1)
-        (left,) = graph.objects() or []
-    finally:
-        graph.stop()
-
-    assert left["id"] == 1
-    assert playing_app_streams([left], ["discord"]) == ["1"]  # its props kept, its state new
-    assert graph.objects() is None or graph.objects() == []
-
-
-def test_a_graph_follower_that_ended_is_started_again_and_says_it_is_down() -> None:
-    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x")], ends=True))
-    graph.start()
-    try:
-        _until(lambda: graph.objects() is not None)
-        _until(lambda: graph.objects() is None)  # the reader ended: nothing is known meanwhile
-    finally:
-        graph.stop()
-
-
-def test_with_the_graph_followed_no_stream_is_looked_for_until_it_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    looked: list[int] = []
-
-    def counted(objects: object, apps: list[str]) -> list[str]:
-        looked.append(1)
-        return playing_app_streams(objects, apps)
-
-    monkeypatch.setattr(audio_apps, "playing_app_streams", counted)
-    graph = GraphWatch(_graph_script([_stream(1, "Discord", "x", state="idle")]))
-    graph.start()
-    _until(lambda: graph.objects() is not None)
-    audio = AppAudio(["discord"], poll_s=0.01, graph=graph)
-    sessions = audio.sessions()
-    taken = threading.Thread(target=lambda: next(sessions, None), daemon=True)
-    taken.start()
-    settle(0.3)  # thirty polls' worth without the graph
-    audio.stop()
-    graph.stop()
-    taken.join(5)
-
-    assert len(looked) == 1  # an idle stream is not recorded, and nothing changed
 
 
 def test_the_cue_level_scales_each_cue_up_to_a_ceiling() -> None:

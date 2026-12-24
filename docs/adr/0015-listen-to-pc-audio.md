@@ -1,6 +1,6 @@
 # ADR: Listen to PC audio for the owner through the wake-word watcher's frames
 
-**Status:** accepted; amended 2026-12-02 (below): a 10 s ring for the echo check
+**Status:** accepted; amended 2026-12-02 (below): a 10 s ring for the echo check; amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-23): the voice service no longer listens to PC audio
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -28,7 +28,7 @@ new and nothing runs while no one listens. A recall is useful ("what did they ju
 words before anyone asked, so it is off by default and bounded when on. Option 1 would start a second
 `pw-record` per listen and race the watcher for the same streams; option 3 keeps audio nobody asked for.
 
-- **The operation.** `pc_audio_listen` (`packages/jarvis-host/src/jarvis_host/pc/hearing.py`) hears the next `seconds` (3 to 60) of PC
+- **The operation.** `pc_audio_listen` (`pc/hearing.py` of the host) hears the next `seconds` (3 to 60) of PC
   audio, or with `when=last` the seconds before the request, and returns what was said. It is `safe` and
   read-only, offered only on the voice channel and only while `audio.listen_to_pc` is on. The chat never
   hears PC audio. `jarvis ask` is offered the operation, so `jarvis tools` and `boundaries.classes` know it,
@@ -79,7 +79,7 @@ words before anyone asked, so it is off by default and bounded when on. Option 1
 
 - [ADR 0003](0003-pc-audio-is-not-the-owner.md): PC audio is someone else's speech
 - [ADR 0002](0002-typed-operation-policy.md): provenance and confirmation
-- `packages/jarvis-host/src/jarvis_host/pc/hearing.py`, `packages/jarvis-host/src/jarvis_host/voice/`, `host-rs/agent/`, `docs/privacy.md`
+- `packages/jarvis-host/src/jarvis_host/voice/`, `host-rs/agent/`, `docs/privacy.md`
 
 ## Amendment (2026-12-02): a ring for the echo check, never heard
 

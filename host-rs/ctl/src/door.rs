@@ -316,15 +316,13 @@ fn command(asked: &Asked, agent: bool, place: &Place, notes: &mut Vec<String>) -
         "pause" | "resume" | "hush" => Ok(control::answer(asked.command, agent)),
         "unload" => Ok(control::unload(agent, &settings()?, place)),
         "tools" => tools::answer(asked, agent, settings()?, place),
-        name @ ("speed" | "voice" | "language" | "pc-audio" | "wake" | "plugins") => {
+        "pc-audio" => Err(change::pc_audio_is_gone()),
+        name @ ("speed" | "voice" | "language" | "wake" | "plugins") => {
             let settings = settings()?;
             let only_shows =
                 name != "plugins" && (asked.is_bare() || asked.value("action") == Some("list"));
             match only_shows {
-                true => Ok(Answer::Said(
-                    shown::answer(name, agent, &settings, place)?,
-                    0,
-                )),
+                true => Ok(Answer::Said(shown::answer(name, agent, &settings)?, 0)),
                 false => change::answer(asked, agent, &settings, place),
             }
         }

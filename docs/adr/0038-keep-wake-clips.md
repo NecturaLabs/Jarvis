@@ -1,7 +1,7 @@
 # ADR: Keep the audio of microphone wakes, off by default, to retrain the wake word
 
 **Status:** accepted 2026-12-03 as built; amended 2026-12-03 (below): the tries that fell short of the score are kept too; amended by
-[ADR 0044](0044-voice-library.md) (2026-12-03): whole requests, PC audio's too, are kept in the voice library
+[ADR 0044](0044-voice-library.md) (2026-12-03): whole requests, PC audio's too, are kept in the voice library; amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-23): the voice service no longer listens to PC audio
 **Date:** 2026-12-01
 
 ## Context and problem statement

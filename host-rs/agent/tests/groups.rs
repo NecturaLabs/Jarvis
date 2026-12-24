@@ -338,9 +338,8 @@ fn only_what_the_user_asks_for_now_runs_a_command_or_changes_the_power() {
         outside: [origin.to_owned()].into_iter().collect(),
         ..Request::default()
     };
-    let granted = Request {
+    let heard = Request {
         foreign: true,
-        delegated: true,
         ..Request::default()
     };
     let due = Request {
@@ -355,7 +354,7 @@ fn only_what_the_user_asks_for_now_runs_a_command_or_changes_the_power() {
         let refused = home.call(tool, args.clone(), request.clone()).unwrap_err();
         assert_eq!(refused.how, How::Refused, "{tool} {}", refused.why);
     };
-    for request in [granted, due, near] {
+    for request in [heard, due, near] {
         for call in [&shell, &project, &power] {
             refused(call, &request);
         }
@@ -503,7 +502,6 @@ fn spotify_says_in_its_own_words_why_it_could_not() {
     // Someone else's change to a playlist is refused before Spotify is asked.
     let heard = Request {
         foreign: true,
-        delegated: true,
         ..Request::default()
     };
     let change = json!({"change": "add_to_playlist", "playlist": "Tea"});
@@ -713,7 +711,6 @@ fn a_page_is_opened_in_the_browser_for_nobody_but_the_user() {
     let site = "https://birds.example/";
     for request in [
         of(|it| it.foreign = true),
-        of(|it| (it.foreign, it.delegated) = (true, true)),
         of(|it| it.scheduled = true),
         of(|it| it.noted = "timed_out".into()),
     ] {
@@ -816,13 +813,8 @@ fn a_video_of_the_users_is_seen_as_what_a_file_says() {
     }
     assert_eq!(film.0.load(Ordering::Relaxed), ran);
     assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
-    // Those whom the user lets act for them may watch one, and so may a job that fell due.
-    for request in [
-        of(|it| (it.foreign, it.delegated) = (true, true)),
-        of(|it| it.scheduled = true),
-    ] {
-        watch("~/Videos/once.mkv", request).unwrap();
-    }
+    // So may a job that fell due.
+    watch("~/Videos/once.mkv", of(|it| it.scheduled = true)).unwrap();
 }
 
 /// A password whose letters are written in other ways in an address.
@@ -1273,9 +1265,8 @@ fn a_program_is_stopped_only_by_a_number_that_the_model_has_read() {
 #[test]
 fn a_program_of_the_user_is_not_stopped_for_others_or_for_what_was_read() {
     let (home, mut pot) = (Tools::new(""), Program::new("kettle"));
-    let heard = |delegated| Request {
+    let heard = Request {
         foreign: true,
-        delegated,
         ..Request::default()
     };
     let read = |origin: &str| Request {
@@ -1283,8 +1274,7 @@ fn a_program_of_the_user_is_not_stopped_for_others_or_for_what_was_read() {
         ..Request::default()
     };
     for (request, may) in [
-        (heard(false), false),
-        (heard(true), false), // it did not open it
+        (heard, false),
         (read("web"), false),
         (read("file"), false),
         (read("process"), true),
@@ -1559,7 +1549,6 @@ fn only_an_address_in_the_users_own_words_is_downloaded() {
     };
     for request in [
         of(|it| it.foreign = true),
-        of(|it| (it.foreign, it.delegated) = (true, true)),
         of(|it| it.scheduled = true),
         of(|it| it.overlap = true),
         of(|it| it.noted = "timed_out".into()),
@@ -1587,7 +1576,7 @@ fn every_tool_that_may_be_offered_has_a_group() {
     // Those of the request itself: how it goes on, and in which mode.
     let own = ["think_harder", "switch_model", "use_tools", "no_action"];
     // What only a voice service that runs has.
-    let running = ["authority", "recording", "voice_control", "watching"];
+    let running = ["recording", "voice_control", "watching"];
     let is_in = |list: &Value, one: &str| list.as_array().into_iter().flatten().any(|it| it == one);
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/operations");
     let (mut without, mut offered) = (Vec::new(), 0);

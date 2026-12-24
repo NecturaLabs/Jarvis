@@ -952,10 +952,7 @@ fn voice(
         groups: &groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
-        voice: Voice {
-            authority: true,
-            ..Voice::default()
-        },
+        voice: Voice::default(),
         logs: None,
     };
     does(&jarvis, &mut jarvis.talk().unwrap(), &model);
@@ -1200,7 +1197,6 @@ impl Group for Own {
     fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
         let rule = OwnerOnly {
             action: "run a command".into(),
-            allow_delegated: false,
             allow_scheduled: false,
             allow_overlap: false,
             allowed_outside: Some(Vec::new()),
@@ -1592,28 +1588,21 @@ fn what_the_voice_service_changed_holds_from_the_next_request_on() {
     }
     let home = Home::new(SETTINGS);
     let answers = ["One.", "Two.", "Three."].map(replies);
-    let given = |asked: &Value| {
-        let tools = asked["tools"].as_array().unwrap().iter();
-        let ears = tools
-            .filter_map(|it| it["function"]["name"].as_str())
-            .filter(|name| name.starts_with("pc_audio_"))
-            .count();
+    let is_male = |asked: &Value| {
         let says = asked["messages"][0]["content"].as_str().unwrap();
-        let is_said = |words| says.contains(words);
-        (ears, is_said("You also hear"), is_said("You are male"))
+        says.contains("You are male")
     };
     voice(&home, stay, answers.into(), |jarvis, talk, model| {
-        let mut asks = |voice: &str, hears_pc| {
+        let mut asks = |voice: &str| {
             talk.live = Live {
                 voice: voice.into(),
-                hears_pc,
             };
             says((jarvis, talk, model), "Go on.", Whose::default());
-            given(model.asked.lock().unwrap().last().unwrap())
+            is_male(model.asked.lock().unwrap().last().unwrap())
         };
-        assert_eq!(asks("", None), (0, false, false));
-        assert_eq!(asks("kokoro:bm_george", Some(true)), (2, true, true));
-        assert_eq!(asks("kokoro:bf_emma", Some(false)), (0, false, false));
+        assert!(!asks(""));
+        assert!(asks("kokoro:bm_george"));
+        assert!(!asks("kokoro:bf_emma"));
         // The conversation is still the same one.
         let last = model.asked.lock().unwrap()[0]["messages"].to_string();
         assert!(last.contains("One.") && last.contains("Two."), "{last}");

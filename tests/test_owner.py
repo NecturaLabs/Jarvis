@@ -141,7 +141,7 @@ def test_without_a_config_file_one_is_made_with_only_the_details(tmp_path: Path)
     assert config.load(path).model_copy(update={"owner": OwnerConfig()}) == config.Config()
 
 
-@pytest.mark.parametrize("source", ["pc_audio", "delegated", "scheduled"])
+@pytest.mark.parametrize("source", ["pc_audio", "scheduled"])
 def test_only_the_owners_own_request_can_change_the_details(tmp_path: Path, source: str) -> None:
     # A caller in a call says "the owner's name is ..." and asks Jarvis to save it.
     path = _config(tmp_path)
@@ -149,8 +149,7 @@ def test_only_the_owners_own_request_can_change_the_details(tmp_path: Path, sour
     op = OwnerDetails(path).operation()
     with (
         request_scope(
-            foreign=source in {"pc_audio", "delegated"},
-            delegated=source == "delegated",
+            foreign=source == "pc_audio",
             scheduled=source == "scheduled",
         ),
         pytest.raises(OperationError, match="owner"),

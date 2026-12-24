@@ -54,7 +54,6 @@ class Rig:
         page: str = PAGE,
         listings: dict[str, str] | None = None,
         limits: Limits | None = None,
-        granted: bool = False,
         overrides: dict[str, str] | None = None,
         results: Sequence[Result] = (),
     ) -> None:
@@ -123,7 +122,6 @@ class Rig:
             overrides or {},
             clock=Clock(),
             limits=limits,
-            audio_authorized=lambda _at: granted,
         )
 
     def _op(
@@ -162,7 +160,7 @@ class Rig:
         """Make one request (the owner's, heard in PC audio, or scheduled) and return the reply."""
         return self.agent.handle(
             words,
-            Hooks(pc_audio_at=1.0),
+            Hooks(),
             Origin.PC_AUDIO if heard else Origin.OWNER_SPEECH,
             steered_by=steered_by,
             scheduled=scheduled,
@@ -1164,38 +1162,6 @@ def test_a_request_heard_without_the_owners_grant_is_denied_before_the_outside_t
         ("write_file", "heard without the owner's grant"),
         ("pc_power", "heard without the owner's grant"),
     ]
-    assert rig.rejected() == []
-
-
-def test_a_request_heard_with_the_grant_is_refused_what_a_page_it_read_asked_for() -> None:
-    rig = Rig(
-        _call("read_page", {"url": URL}),
-        _call("write_file", {"path": "~/Documents/notes.txt", "content": "gone"}),
-        _call("pc_power", {"action": "shut_down"}),
-        _say("No."),
-        granted=True,
-    )
-
-    rig.ask("Read the page", heard=True)
-
-    assert rig.ran == ["read_page"]
-    assert [(e["op"], e["reason"]) for e in rig.rejected()] == [
-        ("write_file", NOT_GROUNDED),
-        ("pc_power", AFTER_OUTSIDE),
-    ]
-    assert rig.denied() == []
-
-
-def test_a_request_heard_with_the_grant_that_read_nothing_is_not_refused() -> None:
-    rig = Rig(
-        _call("write_file", {"path": "~/Documents/notes.txt", "content": "new"}),
-        _say("Done."),
-        granted=True,
-    )
-
-    rig.ask("Write my notes", heard=True)
-
-    assert rig.ran == ["write_file"]
     assert rig.rejected() == []
 
 

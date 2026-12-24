@@ -133,7 +133,7 @@ def test_a_stop_with_such_an_answer_is_uncertain_and_made_once(
     ops = ProcessOps(program, proc=tmp_path)
 
     with pytest.raises(UncertainOutcomeError):
-        ops.end(4242, "orbit", 500_000, force=False, foreign=False)
+        ops.end(4242, "orbit", 500_000, force=False)
 
     # It was only asked whether the process is still there.
     assert program.changes == ["stop_process", "watch_target"]

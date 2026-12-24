@@ -1,6 +1,6 @@
 # ADR: Let the people in a call talk to Jarvis through a fixed mode of the terminal client
 
-**Status:** accepted
+**Status:** accepted; amended 2026-12-23 (below): PC audio left the voice service
 **Date:** 2026-12-22
 **Amends:** [ADR 0003](0003-pc-audio-is-not-the-owner.md), [ADR 0031](0031-pc-audio-authority.md), [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)
 
@@ -80,7 +80,7 @@ Discord is working on sound per app, which may change all of this.
 client holds a file in the runtime folder locked (`running` in `contracts/callers.json`) while the mode runs. The kernel
 lets go of the lock when the client ends, even when it is killed. Only one client can hold it, since two would answer
 every caller twice. Where the file cannot be locked within a second, or the folder is missing, the mode says why and does not start.
-The voice service asks for it once PC audio has left it.
+The voice service asks for it before it hears a request (below).
 
 ## Consequences
 
@@ -91,7 +91,7 @@ The voice service asks for it once PC audio has left it.
 - **Bad:** the server knows that callers ask only because the client says so. A changed client is simply its user.
 - **Bad:** a real call has not been tested, nor how the model handles callers who press it.
 
-PC audio leaves the voice service in a later change. Until then ADR 0003 and 0031 hold for it.
+PC audio left the voice service on 2026-12-23 (below).
 
 ## Related
 
@@ -99,3 +99,25 @@ PC audio leaves the voice service in a later change. Until then ADR 0003 and 003
 - [ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md): its line that PC audio stays on the host ends here
 - [ADR 0068](0068-one-contract-folder.md): where the list of tools lives
 - `cli-rs/voice/src/audio/apps.rs`
+
+## Amendment (2026-12-23): PC audio left the voice service
+
+The voice service hears the microphone and nothing the PC plays. These went:
+
+- the listener, its recorders, its own wake word and the recordings of PC audio in the voice library;
+- `pc_audio_listen`, with the seconds of PC audio kept in memory;
+- the grant that gave callers the owner's tools, and the record of what they had opened. No setting or command gives
+  them those tools. A caller's request opens, changes and stops nothing;
+- `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
+  `spotify.playlist_changes_by_others`. A config file that has them still loads, and the log says to remove them;
+- `jarvisctl pc-audio`, which now names `jarvis --pc-audio`.
+
+**What stays.** `Origin.PC_AUDIO` and its refusals stay in the gate. A job that a caller scheduled through an earlier release runs
+as theirs, and session transcripts and recordings from then are read as someone else's words. So what ADR 0003 and 0031
+say about whose words count holds. What they say about listening and the grant is history, as is all of ADR 0015.
+
+**A caller's voice from the speakers.** While the mode runs on this PC, the voice service records the default output during a
+request at the microphone and compares the two. A request that the PC played is dropped with the low note. While the mode does
+not run, nothing is recorded or compared, and [ADR 0056](0056-no-refusal-without-an-echo-check.md) holds as before. Jarvis's own voice is
+silence in that recording, so the owner can talk over it. A bare wake word is still greeted, since there is no request to compare.
+A friend's microphone that sends the owner's own voice back into the call could make a request look like an echo.

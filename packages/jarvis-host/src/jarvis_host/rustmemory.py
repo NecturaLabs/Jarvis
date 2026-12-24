@@ -6,8 +6,8 @@ read with every request. A fact is found when it is needed: the agent looks the 
 before the model reads them (`MemoryOps.recall`) and adds the few memories that bear on them
 after the request, and the model can search for more.
 
-Only the owner's own request reaches it, to read as to write: not one heard in PC audio, even
-under the owner's authority (the caller would hear the answer), nor a scheduled one or one Jarvis
+Only the owner's own request reaches it, to read as to write: not one heard in PC audio
+(the caller would hear the answer), nor a scheduled one or one Jarvis
 began by itself. With outside text in the request or the conversation it remembers, a change is
 serious (ADR 0033: refused for a request PC audio played over) and the memory is marked as saved
 beside outside text. A correction or a deletion is bound to the text it takes away. Nothing asks

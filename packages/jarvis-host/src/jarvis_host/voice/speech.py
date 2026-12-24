@@ -7,7 +7,6 @@ import time
 from typing import TYPE_CHECKING
 
 from jarvis import logfiles
-from jarvis.policy import Origin
 from jarvis.sentences import split_sentences
 from jarvis_host.activity import research_topic, spoken_working, working_label
 from jarvis_host.speakable import speakable
@@ -267,31 +266,28 @@ class VoiceSpeech(VoiceWatch):
         if self.state is State.SPEAK:
             self._watch_work()
 
-    def _greet(self, *, owner: bool = True) -> None:
+    def _greet(self) -> None:
         """Answer a wake word that came alone, never with the same words twice running.
 
-        Some greetings say a name: the owner's (when one is set), or with `owner` off, the name
-        PC audio's caller goes by.
+        Some greetings say the owner's name, when one is set.
         """
         acks = self._acks
-        lines = greetings(acks.name(owner=owner) if acks is not None else "")
+        lines = greetings(acks.name() if acks is not None else "")
         self._greeted = secrets.choice([line for line in lines if line != self._greeted])
         self._try_say(self._greeted)
 
     def _working_timer(
-        self, origin: Origin, *, scheduled: bool, taken: Callable[[], None] | None = None
+        self, *, scheduled: bool, taken: Callable[[], None] | None = None
     ) -> tuple[threading.Thread, threading.Event] | None:
         """Start saying what the request is doing if it takes long; None when it may not.
 
-        A request that runs on its own, or was heard in PC audio, says nothing: the first is
-        not one the owner just made, and the second may be anyone's words in a call. The same
-        two never hear the thinking sound (`audio.thinking_sound`), nor does a request while every
-        PC output is listened to, where the sound would be captured as PC audio. `taken` says
-        the line for a request taken (`_progress_ladder`), again only for the owner's own.
+        A request that runs on its own says nothing and has no thinking sound
+        (`audio.thinking_sound`): it is not one the owner just made. `taken` says the line for a
+        request taken (`_progress_ladder`), again only for the owner's own.
         Returns the thread with the event that ends it.
         """
-        own = not (scheduled or origin is Origin.PC_AUDIO)
-        thinking = own and self._cfg.thinking_sound and not self._hears_every_output()
+        own = not scheduled
+        thinking = own and self._cfg.thinking_sound
         taken = taken if own else None
         with self._words_lock:
             self._progress, self._progress_at, self._narrated = [], 0.0, 0
@@ -309,18 +305,12 @@ class VoiceSpeech(VoiceWatch):
         ladder.start()
         return ladder, done
 
-    def _hears_every_output(self) -> bool:
-        """Whether PC audio is listened to on every output, so a sound Jarvis plays is captured."""
-        return self._pc is not None and not self._cfg.pc_audio_apps
-
-    def _arm_failed(self, origin: Origin, *, scheduled: bool = False) -> None:
-        """Say whether this request's failure plays the failed cue: the owner's own, not PC audio.
+    def _arm_failed(self, *, scheduled: bool = False) -> None:
+        """Say whether this request's failure plays the failed cue: not one that runs on its own.
 
         It is off with `audio.acknowledge = "off"`, as the other cues of a request are.
         """
-        self._failed_cue = (
-            self._cfg.acknowledge != "off" and origin is Origin.OWNER_SPEECH and not scheduled
-        )
+        self._failed_cue = self._cfg.acknowledge != "off" and not scheduled
         self._failed_cued = False
 
     def _play_failed(self) -> None:

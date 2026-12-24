@@ -2,8 +2,6 @@
 
 use serde::Serialize;
 
-use crate::windows::Identity;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -26,8 +24,6 @@ pub struct Failed {
     pub note: String,
     /// Whether the text holds words of another program.
     pub outside: bool,
-    /// Every window, when they were read before it failed. Python forgets by it what a closed one was.
-    pub open: Option<Vec<Identity>>,
 }
 
 impl Failed {
@@ -37,7 +33,6 @@ impl Failed {
             text: text.into(),
             note: String::new(),
             outside: false,
-            open: None,
         }
     }
 

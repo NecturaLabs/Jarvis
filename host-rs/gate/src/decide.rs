@@ -204,7 +204,7 @@ fn who(call: &Call) -> Option<Decision> {
     let contained = tool.contained && sandbox;
     let playback = lists(&tools.sandbox_playback, name) && sandbox;
     let acts = tool.side_effect && !(lists(&tools.heard_reads_bare, name) && args.is_empty());
-    if on && acts && request.foreign && !request.delegated && !contained && !playback {
+    if on && acts && request.foreign && !contained && !playback {
         return Some(Decision::denied("ungranted", "tool_denied"));
     }
     if on && sandbox && lists(&tools.sandbox_never, name) {
@@ -214,8 +214,7 @@ fn who(call: &Call) -> Option<Decision> {
     if on && sandbox && request.foreign && !open {
         return Some(Decision::denied("sandbox_caller", "tool_denied"));
     }
-    let without_authority = request.foreign && !(request.delegated && !sandbox);
-    if tool.sends_out && request.private && without_authority {
+    if tool.sends_out && request.private && request.foreign {
         return Some(Decision::denied("private", "tool_denied"));
     }
     None

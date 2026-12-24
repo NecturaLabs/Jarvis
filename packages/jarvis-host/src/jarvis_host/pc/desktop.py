@@ -58,17 +58,14 @@ SOUND: Final = (
 )
 SESSION_BUS: Final = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
 
-type Identity = tuple[str, str, str, int]  # the fields of a `spawned.WindowId`
-
 
 class Failed(BaseModel):
-    """Why the program did not do it, and what it knew by then."""
+    """Why the program did not do it."""
 
     kind: Literal["operation", "refused", "stopped", "uncertain"]
     text: str
     note: str
     outside: bool  # `text` holds a program's own words
-    open: list[Identity] | None  # every window, when they were read before it failed
 
     def error(
         self, whose: Origin = Origin.TOOL_STATUS
@@ -204,7 +201,6 @@ def caller() -> dict[str, Any] | None:
         return None
     return {
         "foreign": request.foreign,
-        "delegated": request.delegated,
         "sandboxed": request.sandboxed,
         "noted": request.noted,
         "scheduled": request.scheduled,

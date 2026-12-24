@@ -183,7 +183,9 @@ def test_a_file_with_every_setting_no_longer_read_still_loads(tmp_path: Path) ->
         '[chat]\nresume = false\nverbosity = "replies"\ntoolbar = false\nproject_line = false\n'
         'time_format = "24h"\nwhile_working = "queue"\nreply_text = "instant"\n'
         "ask_timeout_s = 60\nhistory_size = 5\nmax_steps = 7\n"
-        "[audio]\npc_audio_cooldown_s = 1\n",
+        "[audio]\npc_audio_cooldown_s = 1\nlisten_to_pc = true\npc_audio_apps = []\n"
+        'pc_audio_name = "Robin"\npc_audio_recall_s = 2\n'
+        "[spotify]\nplaylist_changes_by_others = true\n",
         encoding="utf-8",
     )
 

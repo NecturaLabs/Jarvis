@@ -169,8 +169,8 @@ class CodingShell:
     def _owner_request(args: dict[str, Any]) -> dict[str, Any]:
         """Refuse a command for a request that is not the owner's own.
 
-        That is PC audio (under the owner's grant too), a schedule, or a microphone request PC
-        audio played over (#86): nothing asks first (ADR 0041), and a quiet upload is not serious.
+        That is PC audio, a schedule, or a microphone request PC audio played over
+        (#86): nothing asks first (ADR 0041), and a quiet upload is not serious.
         """
         refuse_unless_owner(current_request(), _SAID["action"], allow_overlap=False)
         return args

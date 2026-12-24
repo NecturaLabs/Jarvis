@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::{
     desktop::{self, PROCESS, found, say},
     listed::{Listed, Unseen},
-    shown, spawned, stats,
+    shown, stats,
 };
 use crate::tool::{Asked, Done, Failed, Group, How, OWN};
 
@@ -61,16 +61,6 @@ fn failed(part: &str, what: &str) -> Failed {
     Failed::new(How::Failed, say(part, what, &[]))
 }
 
-/// What the toolbox did, once it is known which windows are open: what PC audio opened and is closed now
-/// is forgotten. `whose` words the summary of the call has: those of a program where it names a window.
-fn known(said: Value, whose: &str) -> Result<Value, Failed> {
-    let open = ["done", "failed"].map(|end| said[end]["open"].as_array());
-    if let Some(open) = open.into_iter().flatten().next() {
-        spawned::keep_only(open);
-    }
-    found(said, whose)
-}
-
 /// What the toolbox must know to change a window.
 fn setting(asked: &Asked<'_>) -> Value {
     let request = &asked.moment.request;
@@ -78,7 +68,6 @@ fn setting(asked: &Asked<'_>) -> Value {
     let mut setting = json!({
         "caller": desktop::caller(asked),
         "socket": stats::hyprland(),
-        "opened": if request.foreign { spawned::windows() } else { Vec::new() },
         "outside": request.outside.iter().any(|origin| !allowed.contains(origin)),
     });
     for (name, folders) in desktop::folders(asked.desk) {
@@ -179,7 +168,7 @@ fn screenshot(asked: &Asked<'_>, window: Option<Value>) -> Result<Done, Failed> 
     let error = say("screenshot", "error", &[]);
     let missing = say("screenshot", "failed", &[("why", &error)]);
     let said = desktop::acted(asked, PICTURES, args, setting, &missing, OWN)?;
-    let taken = known(said, OWN)?;
+    let taken = found(said, OWN)?;
     let path = Path::new(text(&taken, "path"));
     if path.parent() != Some(&folder) || !is_named(path, &stamp) {
         return Err(Failed::new(How::Uncertain, desktop::lost()));
@@ -270,7 +259,7 @@ impl Screen {
         let setting = json!({"socket": stats::hyprland()});
         let missing = say("windows", "unreadable", &[]);
         let said = desktop::looked(asked, LISTS, json!(asked.args), setting, &missing)?;
-        let done = known(said, PROCESS)?;
+        let done = found(said, PROCESS)?;
         let (rows, windows) = (done["rows"].as_array(), done["windows"].as_array());
         let (rows, windows) = (rows.into_iter().flatten(), windows.into_iter().flatten());
         let listed = (1..).zip(windows.zip(rows)).map(|(number, (window, row))| {
@@ -349,7 +338,7 @@ impl Screen {
             }
         }
         let said = desktop::looked(asked, check, wanted, setting(asked), &missing)?;
-        let checked = known(said, PROCESS)?;
+        let checked = found(said, PROCESS)?;
         let window = &checked["window"];
         // Another tool refused for a fullscreen game is no reason to change that window.
         if asked.tool.name == CHANGES && checked["leaves"] == true && asked.moment.has_acted {
@@ -373,7 +362,7 @@ impl Screen {
         let missing = say(part(asked), "not_taken", &[("app", &app)]);
         let (tool, setting) = (&asked.tool.name, setting(asked));
         let said = desktop::acted(asked, tool, wanted, setting, &missing, PROCESS)?;
-        let done = known(said, PROCESS)?;
+        let done = found(said, PROCESS)?;
         Ok(Done {
             origin: PROCESS.into(),
             is_ok: done["ok"] == true,

@@ -13,8 +13,6 @@ use crate::{Request, facts::FACTS, request::told};
 pub struct OwnerOnly {
     /// What it does, as it is said ("stop a process").
     pub action: String,
-    /// Those that the user lets act for them may do it too.
-    pub allow_delegated: bool,
     /// So may a job that fell due.
     pub allow_scheduled: bool,
     /// So may a request that the PC's sound may have been taken for.
@@ -34,7 +32,7 @@ impl OwnerOnly {
         let held = request.scheduled && !self.allow_scheduled
             || request.overlap && !self.allow_overlap
             || !read.is_empty();
-        if (asked || self.allow_delegated && request.delegated) && !held {
+        if asked && !held {
             return None;
         }
         let owner = &FACTS.owner;

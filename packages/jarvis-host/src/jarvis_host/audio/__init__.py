@@ -5,9 +5,6 @@ through Voxtype's documented `voxtype transcribe FILE` contract (path B in docs/
 Jarvis never touches Voxtype's daemon, config or the owner's recordings.
 """
 
-from jarvis_host.audio.apps import GRAPH_IDLE_S as GRAPH_IDLE_S
-from jarvis_host.audio.apps import VERIFY_S as VERIFY_S
-from jarvis_host.audio.apps import AppAudio as AppAudio
 from jarvis_host.audio.base import FRAME as FRAME
 from jarvis_host.audio.base import RATE as RATE
 from jarvis_host.audio.base import RESAMPLE_BETA as RESAMPLE_BETA
@@ -17,18 +14,8 @@ from jarvis_host.audio.base import STOP_WAIT_S as STOP_WAIT_S
 from jarvis_host.audio.base import quiet_session_options as quiet_session_options
 from jarvis_host.audio.base import resample_pcm as resample_pcm
 from jarvis_host.audio.base import to_16k as to_16k
-from jarvis_host.audio.graph import GRAPH_RETRY_S as GRAPH_RETRY_S
-from jarvis_host.audio.graph import PINNED_PROPERTIES as PINNED_PROPERTIES
-from jarvis_host.audio.graph import PW_DUMP_MONITOR as PW_DUMP_MONITOR
-from jarvis_host.audio.graph import GraphWatch as GraphWatch
-from jarvis_host.audio.graph import app_record_command as app_record_command
-from jarvis_host.audio.graph import app_stream_serials as app_stream_serials
 from jarvis_host.audio.graph import audio_playing_elsewhere as audio_playing_elsewhere
-from jarvis_host.audio.graph import capture_source_serials as capture_source_serials
-from jarvis_host.audio.graph import capture_sources as capture_sources
-from jarvis_host.audio.graph import codecs_decoder as codecs_decoder
 from jarvis_host.audio.graph import others_playing as others_playing
-from jarvis_host.audio.graph import playing_app_streams as playing_app_streams
 from jarvis_host.audio.graph import pw_dump as pw_dump
 from jarvis_host.audio.graph import pw_record_command as pw_record_command
 from jarvis_host.audio.mic import MIC_STALL_S as MIC_STALL_S

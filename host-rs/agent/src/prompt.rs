@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use jarvis_contracts::TEXTS;
 use jarvis_operations::{Channel, Front, Operation, core, groups, part};
 use jarvis_program::words::fill;
 use jarvis_services::{Role, Strata, read_run_config, reads_pictures};
@@ -183,48 +182,6 @@ pub(crate) fn numbers(separator: &str, channel: Channel) -> String {
     )
 }
 
-/// What the voice hears of the PC's own sound. The chat never hears it.
-fn pc_audio(audio: &Value, channel: Channel) -> String {
-    if channel == Channel::Chat {
-        return String::new();
-    }
-    if audio["listen_to_pc"] != true {
-        return SAID.pc_audio["off"].clone();
-    }
-    let heard = match &*pc_apps(audio) {
-        [] => word("heard_all").to_owned(),
-        [app] => fill(word("heard_one"), &[("apps", app)]),
-        [first @ .., last] => {
-            let listed = format!("{} and {last}", first.join(", "));
-            fill(word("heard_some"), &[("apps", &listed)])
-        }
-    };
-    fill(
-        &SAID.pc_audio["on"],
-        &[("heard", &heard), ("source", &pc_source(audio))],
-    )
-}
-
-fn word(name: &str) -> &'static str {
-    TEXTS.at("pc_audio").at(name).words()
-}
-
-/// The programs whose sound the voice hears, or none for all that the PC plays.
-fn pc_apps(audio: &Value) -> Vec<&str> {
-    let apps = audio["pc_audio_apps"].as_array().into_iter().flatten();
-    let apps = apps.filter_map(Value::as_str).map(strip);
-    apps.filter(|app| !app.is_empty()).collect()
-}
-
-/// Where PC audio is heard, without a guess at which program spoke.
-pub(crate) fn pc_source(audio: &Value) -> String {
-    match &*pc_apps(audio) {
-        [] => word("speakers").into(),
-        [app] => (*app).into(),
-        apps => fill(word("apps"), &[("apps", &apps.join(", "))]),
-    }
-}
-
 fn model(strata: &Strata) -> String {
     if strata.mode == Role::Remote {
         return SAID.model["remote"].clone();
@@ -273,6 +230,7 @@ impl Asks<'_> {
         };
         let workspace = |folder| fill(&SAID.workspace["desktop"], &[("folder", folder)]);
         let when = |is: bool, said: &str| if is { said.to_owned() } else { String::new() };
+        let pc_audio = when(channel == Channel::Voice, &SAID.pc_audio);
         let reply_tokens = usize::try_from(reply_tokens(usual)).unwrap_or(usize::MAX);
         let mut with: HashMap<&str, String> = SAID
             .rules
@@ -303,7 +261,7 @@ impl Asks<'_> {
                 numbers(text(of("format"), "thousands_separator"), channel),
             ),
             ("format", format),
-            ("pc_audio", pc_audio(of("audio"), channel)),
+            ("pc_audio", pc_audio),
             ("abilities", abilities(&offered)),
             ("pictures_seen", SAID.pictures[sees].clone()),
             ("hearing", SAID.hearing[hears].clone()),

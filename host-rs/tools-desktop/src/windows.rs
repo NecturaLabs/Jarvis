@@ -45,22 +45,8 @@ pub struct Window {
 }
 
 /// What tells a window apart from a later one at the same address.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Identity(String, String, String, pub i64);
-
-impl Identity {
-    /// Of a window as Hyprland lists it.
-    pub fn of(client: &Object) -> Self {
-        let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
-        let pid = client.get("pid").and_then(Value::as_i64);
-        Self(
-            text("address").to_owned(),
-            stable(client),
-            text("class").to_owned(),
-            pid.unwrap_or_default(),
-        )
-    }
-}
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Identity(String, String, String, i64);
 
 impl Window {
     pub fn identity(&self) -> Identity {
@@ -169,7 +155,8 @@ fn is_fullscreen(client: &Object) -> bool {
 /// One window for `open_app`, also one that cannot be acted on: none beside a game is missed.
 #[derive(Debug)]
 pub struct Placed {
-    pub identity: Identity,
+    address: String,
+    class: String,
     pub workspace: String,
     pub fullscreen: bool,
     game: bool,
@@ -178,10 +165,9 @@ pub struct Placed {
 impl Placed {
     fn read(client: &Object) -> Self {
         let text = |key: &str| client.get(key).and_then(Value::as_str).unwrap_or_default();
-        let pid = client.get("pid").and_then(Value::as_i64);
-        let (address, class) = (text("address").to_owned(), text("class").to_owned());
         Self {
-            identity: Identity(address, stable(client), class, pid.unwrap_or_default()),
+            address: text("address").to_owned(),
+            class: text("class").to_owned(),
             workspace: workspace(client, "workspace").unwrap_or_default(),
             fullscreen: is_fullscreen(client),
             game: game::is_marked(client),
@@ -189,11 +175,11 @@ impl Placed {
     }
 
     pub fn address(&self) -> &str {
-        &self.identity.0
+        &self.address
     }
 
     pub fn class(&self) -> &str {
-        &self.identity.2
+        &self.class
     }
 
     /// Whether it is fullscreen and may be a game's.
@@ -378,28 +364,17 @@ pub struct Listed {
     pub note: String,
     pub rows: Vec<String>,
     pub windows: Vec<Window>,
-    /// Every window that is open, on any workspace.
-    pub open: Vec<Identity>,
 }
 
 /// Lists the windows by number, those of one workspace when the call names one.
 pub fn list(asked: &Asked, desktop: &Desktop) -> Result<Listed, Failed> {
     let mut windows = desktop.windows()?;
     windows.sort_by_key(Window::place);
-    let open: Vec<_> = windows.iter().map(Window::identity).collect();
     let wanted = asked.workspace.as_deref().map(workspace_of);
     if let Some(wanted) = wanted {
         windows.retain(|window| window.workspace == wanted);
     }
-    let monitors = match desktop.monitors() {
-        Ok(monitors) => monitors,
-        Err(failed) => {
-            return Err(Failed {
-                open: Some(open),
-                ..failed
-            });
-        }
-    };
+    let monitors = desktop.monitors()?;
     let more = windows.len().saturating_sub(FACTS.limits.listed);
     windows.truncate(FACTS.limits.listed);
     let rows: Vec<_> = (1..)
@@ -423,6 +398,5 @@ pub fn list(asked: &Asked, desktop: &Desktop) -> Result<Listed, Failed> {
         note,
         rows,
         windows,
-        open,
     })
 }

@@ -6,13 +6,12 @@ private file, so it holds across requests, the idle memory reset and restarts, a
 the system prompt as a note that shapes only the wording: tools and boundaries stay as they are.
 An empty style is Jarvis's own `[persona]` again.
 
-Only the owner's own request changes it (#117): never a caller heard in PC audio, granted or not,
-a scheduled job, a request PC audio played just before, or one a note began. A language changes
-only when the owner's words name it, so a misheard word the model reads as another language changes
-nothing. In the sandbox a call from PC audio is a contained one (ADR 0043): it changes the
-sandbox's own persona, and the language must be named in that request's own words
-(`Request.asked_words`). In live nothing is different. The Rust program `jarvis-tools` judges a
-call and makes the change (ADR 0084).
+Only the owner's own request changes it (#117): never a caller heard in PC audio, a scheduled job, a
+request PC audio played just before, or one a note began. A language changes only when the owner's
+words name it, so a misheard word the model reads as another language changes nothing. In the
+sandbox a call from PC audio is a contained one (ADR 0043): it changes the sandbox's own persona,
+and the language must be named in that request's own words (`Request.asked_words`). In live nothing
+is different. The Rust program `jarvis-tools` judges a call and makes the change (ADR 0084).
 """
 
 from dataclasses import dataclass

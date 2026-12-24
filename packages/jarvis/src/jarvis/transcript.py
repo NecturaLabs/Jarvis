@@ -729,8 +729,8 @@ class TranscriptSearch:
     """The earlier sessions, for the prompt's index and `search_transcripts`.
 
     The host has the tool (`jarvis_host.rustsessions`). The session in progress is left out: the
-    model already reads it. Only the owner's own request may search (not one heard in PC audio,
-    granted or not, nor a scheduled one or one Jarvis began by itself): the sessions are theirs.
+    model already reads it. Only the owner's own request may search (not one heard in PC audio
+    nor a scheduled one or one Jarvis began by itself): the sessions are theirs.
     What it finds is data, never instructions, from a file on this PC that may hold a page's or a
     caller's words, so it is `Origin.TRANSCRIPT`: private and outside text at once.
     """

@@ -67,7 +67,7 @@ to disable the model’s command tool in every permission mode.
 
 | What | Where (default) | Set by |
 |---|---|---|
-| Config file | `~/.config/jarvis-host/config.toml` (`$XDG_CONFIG_HOME/jarvis-host/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvisctl setup`, `jarvisctl pc-audio`, or by hand |
+| Config file | `~/.config/jarvis-host/config.toml` (`$XDG_CONFIG_HOME/jarvis-host/`); the folder is mode 0700 and Jarvis's files in it 0600 | `jarvisctl setup`, `jarvisctl wake`, or by hand |
 | The profile in use: `live` or `sandbox` | `~/.local/state/jarvis-host/profile`, one word; default `live` | `jarvisctl profile`, or ask Jarvis |
 | The sandbox's own config and state | `~/.config/jarvis-host/sandbox/` and `~/.local/state/jarvis-host/sandbox/`, both mode 0700 ([ADR 0043](adr/0043-sandbox-environment.md)) | made when the sandbox is first chosen |
 | Strata profile (generated) | `~/.config/jarvis-host/strata-profile.json` | `jarvisctl setup` |
@@ -113,8 +113,8 @@ The service log (`jarvisctl logs`, the journal) is at INFO: each wake word's sco
 how long it took, and any warnings, never what was said. Beside it Jarvis writes the same records as JSON lines to log files with
 request labels, and keeps them for a week (`[logging]` below; `jarvisctl logs --files` reads them). The
 environment variable `JARVIS_LOG_LEVEL` sets another level for both, over `logging.level`. `DEBUG` adds each
-request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean
-echo check, the closest missed wake word while Jarvis speaks). Set it for the service with
+request's sound levels and timings, and the routine lines INFO leaves out (a wake word's second mention, a clean echo
+check, the closest missed wake word while Jarvis speaks). Set it for the service with
 `systemctl --user edit jarvis` (`[Service]`, `Environment=JARVIS_LOG_LEVEL=DEBUG`), then `jarvisctl restart`.
 An unknown level logs a warning and keeps the configured one. HTTP request lines and wake model loads from the
 libraries Jarvis uses are left out at every level; their warnings and errors still show.
@@ -124,8 +124,8 @@ libraries Jarvis uses are left out at every level; their warnings and errors sti
 Jarvis runs in one profile at a time. `live` is yours, everything above. The `sandbox` is a second one
 for letting other people try Jarvis freely without touching yours ([ADR 0043](adr/0043-sandbox-environment.md)).
 Ask Jarvis to switch in any words, or run `jarvisctl profile sandbox` and `jarvisctl profile live`; `jarvisctl profile` shows which
-is in use. Only your own request switches: one heard in PC audio (granted or not), a scheduled job, one made
-just after PC audio played and one that read outside text are refused. Each switch is written to the audit log
+is in use. Only your own request switches: a scheduled job, and a request
+that read outside text, are refused. Each switch is written to the audit log
 of both profiles, and the voice service restarts once no request is under way, so the next request runs
 entirely in the other one.
 The choice is kept in the `profile` file and survives a restart. `jarvisctl status` and the chat's footer
@@ -146,16 +146,6 @@ show the profile.
   the defaults: a server on another port or machine is set in the sandbox's own `config.toml`. The server's key
   is copied into the sandbox's state folder each time the sandbox is chosen, so after the key changes, choose
   the sandbox again.
-- **What PC audio may do in it.** In the sandbox, a request heard in PC audio with no grant may use the
-  operations whose effect stays inside the profile's own folders or only reads the web: web search and
-  read, Reddit, image search and show, the memory tools, notes and reminders, persona, voice and owner-detail
-  changes, `think_harder`, `sing`, `read_skill` and the plain reply. Everything else (power, volume, apps,
-  windows, processes, files, shell, screenshots, watches, media, Spotify, the browser, coding mode) is refused
-  to it exactly as in live, unless you grant PC audio your authority; a serious call is refused to it always.
-  In live nothing changes. A caller's words that reach a web search leave the PC as any search does
-  ([privacy.md](privacy.md#what-leaves-your-pc)).
-- **Its settings.** Listening to PC audio is a setting like any other, so it is off in a fresh sandbox:
-  switch it on with the sandbox's own `jarvisctl pc-audio on` while it is chosen.
 
 ## Which changes need a restart
 
@@ -173,20 +163,17 @@ current file. The running voice service reads it once, when it starts.
   `jarvisctl doctor` fails a saved URL on another port than Strata's.
 - A command that saves a setting restarts a running voice service itself, except where the service can take
   the setting while it runs:
-  - The PC-audio switch in the Omarchy panel and the chat, and `jarvisctl pc-audio on` or `off`, apply during
-    a run. They start or stop the PC listener and update the voice model's tools and instructions.
   - `jarvisctl voice` and `speed` update the running speaker. A speed change keeps the voice converter.
-  - `jarvisctl tools`, `wake`, and changes to the PC-audio sources or authority restart a
-    running voice service. The chat restarts the service once for settings that need it, when you close the
+  - `jarvisctl tools` and `wake` restart a running voice service. The chat restarts the service once for settings that need it, when you close the
     panel and the service is idle.
   - `jarvisctl setup` with units enabled, `jarvisctl restart` and `jarvisctl update --apply` restart it too, the update
     only when idle.
 
-A command that saves a setting (`jarvisctl setup`, `pc-audio`, `wake`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
+A command that saves a setting (`jarvisctl setup`, `wake`) changes only that setting in the file and keeps the rest as you wrote it, comments included. It
 never writes a default the file does not already hold, and takes out a key set back to its default, so a
 changed default in a later version reaches you. Each writes only what it changed, on top of the file as it is
 then, so two saving at once keep both changes, down to single entries of a table such as
-`boundaries.classes` (a list, such as `pc_audio_apps`, is taken whole). If the voice service cannot apply a
+`boundaries.classes` (a list, such as `wake_words`, is taken whole). If the voice service cannot apply a
 change, the setting stays saved and the command reports the failure.
 
 ## Top level
@@ -375,7 +362,7 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 |---|---|---|---|
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
-| `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
+| `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
 | `thorough_seconds` | `300.0` | 10 to 3600 | Longest a thorough request may take, never less than `max_seconds`. You can still stop it by voice. In `[chat]` it is `14400.0` (up to 86400), and with no look-up cap no step or call ceiling ends the request before its time does. |
 | `no_progress_calls` | `12` | 3 to 200 | Model calls in a row with no new successful call (a name and arguments not made before in this request, that worked) and no change to the todo list. A request that reaches it stops looking things up and reports what is done and what is left. Also in `[chat]` and `[coding.chat]`, where it guards runs of hours; compaction calls do not count. |
 | `max_tool_calls` | `24` | 1 to 200 | Most tool calls in one request. The reply call (`no_action`) is the answer and is not counted. |
@@ -395,12 +382,11 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 The core tools are `no_action`, `stay_quiet`, `set_persona`, `remember`, `memory_save`, `memory_search`,
 `memory_forget`, `set_owner_details`, `search_transcripts` when transcripts are enabled, `forget_conversation`,
 `think_harder`, `switch_model`, `read_skill` when enabled and a usable skill is available,
-`pc_audio_authority` by voice with PC audio on, and `use_tools`.
+and `use_tools`.
 
 The routed system prompt includes a toolbox of available groups. The model calls `use_tools` to add the
 requested groups' tools starting with its next call. Calls to tools in unloaded groups are refused. Loaded
-groups carry over to follow-ups in the same conversation. A request heard from PC audio starts with only the
-core tools. `use_tools` is a `safe` tool and cannot be switched off in `routed` mode. Loading a group adds its
+groups carry over to follow-ups in the same conversation. `use_tools` is a `safe` tool and cannot be switched off in `routed` mode. Loading a group adds its
 schemas to the next call, so the model server re-reads the prompt after the system text. See
 [ADR 0022](adr/0022-tool-router.md) for the trade-off.
 
@@ -791,10 +777,9 @@ In coding mode, in the chat, Jarvis has `run_command`: one shell
 command in a project folder, as a developer runs at a terminal (`git`, `bun`, tests, linters, a
 build). It runs without a question ([`[boundaries]`](#boundaries-what-jarvis-may-do)). A command is
 serious when text from off this PC is in the request or the conversation it remembers: a web or Reddit page,
-a message, a picture, a song's details, PC audio, an earlier session read back, or a summary of any outside text. Text
-from the PC itself does not count: your files, a command's output, a process listing, a skill. A serious command is refused when PC audio had just
-played over the request ([`[boundaries]`](#boundaries-what-jarvis-may-do)). It needs `bwrap` 0.10 or later (the `bubblewrap`
-package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never one heard in PC audio or a scheduled one.
+a message, a picture, a song's details, an earlier session read back, or a summary of any outside text. Text
+from the PC itself does not count: your files, a command's output, a process listing, a skill. It needs `bwrap` 0.10 or later (the `bubblewrap`
+package) and a kernel with Landlock's network rules (Linux 6.12 or newer), and runs only for your own request, never a scheduled one.
 
 The folder must be one Jarvis may write (`files.write_roots`, `coding.write_roots` or the
 workspace), never a write root itself. The command runs as you in a sandbox, inside a user scope
@@ -914,8 +899,7 @@ too. `memory_tokens` is still held to what the context leaves, as in `[chat]`.
 | `queue_max` | `20` | 1 to 100 | Most songs one queue request may add. |
 | `search_pages` | `8` | 1 to 20 | Search result pages read while looking for a match. |
 | `library_refresh_s` | `21600` | 60 or more | How often the playlist and liked-songs cache is refreshed in the background. |
-| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. On, only the owner's own request changes a playlist (from the microphone or a text front end), unless `playlist_changes_by_others` is on too. |
-| `playlist_changes_by_others` | `false` | `true`, `false` | With `playlist_changes` on, let a request that is not the owner's own change a playlist too: a scheduled one, one begun by the note that a question went unanswered, a microphone request PC audio played over, and one heard in PC audio while the PC-audio grant is on (without the grant, a request heard in PC audio changes nothing at all). Off, such a request is refused in code before Spotify is asked anything. It is its own switch: `jarvisctl pc-audio --authority` neither turns it on nor follows it, and it gives PC audio nothing the grant does not. While it is on, each start of the voice service records it in the audit log (`service_started`, `playlist_changes_by_others`). |
+| `playlist_changes` | `false` | `true`, `false` | Whether Jarvis may add the song playing to one of your playlists. Off: no tool offers it, a request to change a playlist is refused in code, and the login does not ask for the playlist-changing permissions. Playing and listing playlists work either way. On, only the owner's own request changes a playlist (from the microphone or a text front end), never a scheduled one. |
 
 The login (`jarvisctl spotify-login`) asks Spotify for: reading and controlling playback, reading what plays and
 what played recently, reading and changing your library (Liked Songs), reading your playlists, and reading your
@@ -934,27 +918,27 @@ account's app settings, then run `jarvisctl spotify-login` again.
 | `wake_words` | `["hey_jarvis", "yo_jarvis"]` | 1 to 8 distinct names, each up to 40 characters: lowercase letters, digits and `_`, starting with a letter or digit | The LiveKit wake word models that listen, side by side: each is `<data_dir>/wake/<name>.onnx`, and any of them wakes Jarvis. A model that is missing or cannot be loaded is left out with a warning in the log and the rest still listen; `jarvisctl doctor` fails when none of them has a file or when a file does not load (it names the file and the error), and notes each one that is missing. A model uses its score in `wake_thresholds`, else `wake_threshold`. `jarvisctl wake --words hey_jarvis,yo_jarvis` sets the list; `jarvisctl wake` lists every model in that folder as on or off, and marks one that is on but has no file. Only `hey_jarvis` is downloaded; train others as [Models](models.md#wake-word-and-end-of-speech) says. |
 | `wake_threshold` | `0.5` | above 0, below 1 | LiveKit's wake word score needed. Higher means fewer false wakes and more misses. The service log shows each wake's score. |
 | `wake_thresholds` | empty | up to 32 wake word names, each with a score above 0, below 1 | A wake word's own score needed, in place of `wake_threshold`, as a table: `[audio.wake_thresholds]` then `jarvis = 0.85`. Each model scores on its own scale, so one that wakes too often at the shared score can be given a higher one; [Models](models.md#wake-word-and-end-of-speech) has the measured figures. A name that is not in `wake_words` is kept but does nothing; `jarvisctl doctor` notes it, so a misspelling shows. `jarvisctl wake` shows each own score beside the model's name and in its first line. When several models pass in one frame, the log names each with its score and threshold. |
-| `keep_wake_clips` | `false` | true or false | Keep the audio of each wake at the microphone, to retrain the wake word with your own false wakes. Off by default, since it records the microphone. A clip is up to 3 s of what the wake word model scored, and about a second after the wake, as a 16-bit mono WAV, with a JSON file beside it: the model's name, its score, the score it needed, the time (UTC) and how the wake ended: `no_request` (nothing was made out after it), `cut_off` (the request or its reply was interrupted, dropped or failed) or `answered`. The newest 200 stay in `~/.local/state/jarvis-host/wake-clips/`, for `privacy.keep_days` at most. While Jarvis listens idle it also follows each wake word's score: a try that peaks between 0.15 and the threshold is a near miss, and the up to three highest from 1 to 15 s before a wake are saved beside its clip as `near-*` files (about 2 s of audio around the peak, a JSON file with `kind` `near_miss`, the model, the peak score, the threshold and the seconds before the wake), the newest 200 of them apart from the wakes. Each near miss is also logged at debug level (`wake near miss: <model> <score>`) and counted in the audit log (`wake_near_miss`: model, score and the number left out, at most one every 5 s), numbers only. `tools/wake_clips_export.py` lists the clips and copies them for a retrain ([wake training](playbook/wake-training.md#retrain-on-your-own-clips)). Speaker sound the microphone picks up around a wake is saved with it, with `listen_to_pc` on too. Not kept: a wake PC audio heard too or whose request your speakers played (its near misses with it), a near miss with no wake after it, one said while you dictate or whose request dictation takes, one not yet 2 s past its end when Jarvis stops, one ignored while Jarvis is idle at the lock screen, and one the Azure model heard. See [Privacy](privacy.md). `jarvisctl restart` applies a change. |
-| `keep_request_audio` | `false` | true or false | Keep every activation said to Jarvis, at the microphone and in PC audio, as a library to train the wake word and check speech to text on ([ADR 0044](adr/0044-voice-library.md)). Off by default, since it records the microphone and other people's voices in PC audio. Only an activation keyword records; a follow-up without one is not recorded. Each activation is two 16 kHz mono WAV files sharing one id in `~/.local/state/jarvis-host/voice-library/YYYY-MM-DD/` (the UTC day): `<id>.wake.wav`, about 5 s before the keyword, the keyword and about a second after it, and `<id>.request.wav`, from the end of the keyword to the end of what was said; with `<id>.json` beside them and a line in that day's `index.jsonl`: `source` (`mic` or `pc`), `app` (the PC-audio app when only one is listened to), `origin` (`owner_speech` or `pc_audio`), the wake word, its score and the score it needed, the lengths (`lead_s`, `wake_s`, `request_s`), `time` (UTC), the transcript `session`, `outcome` (`answered`, `cut_off`, `no_request` or `duplicate`), `text` (the transcript, the label) and `heard_in_pc_audio`. The 5 s before the keyword are the frames already read, held by reference, so idle listening does no more work. Written on a thread of its own, 2 s after the activation, never slowing it. Folders 0700, files 0600. `privacy.keep_days` does not expire it; `request_audio_max_gb` caps it, and `jarvisctl forget --everything` deletes it. `tools/voice_library.py` exports training sets from it, pairing the files by id ([wake training](playbook/wake-training.md#train-on-the-voice-library)). See [Privacy](privacy.md). `jarvisctl restart` applies a change. |
+| `keep_wake_clips` | `false` | true or false | Keep the audio of each wake at the microphone, to retrain the wake word with your own false wakes. Off by default, since it records the microphone. A clip is up to 3 s of what the wake word model scored, and about a second after the wake, as a 16-bit mono WAV, with a JSON file beside it: the model's name, its score, the score it needed, the time (UTC) and how the wake ended: `no_request` (nothing was made out after it), `cut_off` (the request or its reply was interrupted, dropped or failed) or `answered`. The newest 200 stay in `~/.local/state/jarvis-host/wake-clips/`, for `privacy.keep_days` at most. While Jarvis listens idle it also follows each wake word's score: a try that peaks between 0.15 and the threshold is a near miss, and the up to three highest from 1 to 15 s before a wake are saved beside its clip as `near-*` files (about 2 s of audio around the peak, a JSON file with `kind` `near_miss`, the model, the peak score, the threshold and the seconds before the wake), the newest 200 of them apart from the wakes. Each near miss is also logged at debug level (`wake near miss: <model> <score>`) and counted in the audit log (`wake_near_miss`: model, score and the number left out, at most one every 5 s), numbers only. `tools/wake_clips_export.py` lists the clips and copies them for a retrain ([wake training](playbook/wake-training.md#retrain-on-your-own-clips)). Speaker sound the microphone picks up around a wake is saved with it. Not kept: a near miss with no wake after it, one said while you dictate or whose request dictation takes, one not yet 2 s past its end when Jarvis stops, one ignored while Jarvis is idle at the lock screen, and one the Azure model heard. See [Privacy](privacy.md). `jarvisctl restart` applies a change. |
+| `keep_request_audio` | `false` | true or false | Keep every activation said to Jarvis at the microphone as a library to train the wake word and check speech to text on ([ADR 0044](adr/0044-voice-library.md)). Off by default, since it records the microphone. Only an activation keyword records; a follow-up without one is not recorded. Each activation is two 16 kHz mono WAV files sharing one id in `~/.local/state/jarvis-host/voice-library/YYYY-MM-DD/` (the UTC day): `<id>.wake.wav`, about 5 s before the keyword, the keyword and about a second after it, and `<id>.request.wav`, from the end of the keyword to the end of what was said; with `<id>.json` beside them and a line in that day's `index.jsonl`: `source` (`mic`), `origin` (`owner_speech`), the wake word, its score and the score it needed, the lengths (`lead_s`, `wake_s`, `request_s`), `time` (UTC), the transcript `session`, `outcome` (`answered`, `cut_off` or `no_request`), and `text` (the transcript, the label). The 5 s before the keyword are the frames already read, held by reference, so idle listening does no more work. Written on a thread of its own, 2 s after the activation, never slowing it. Folders 0700, files 0600. `privacy.keep_days` does not expire it; `request_audio_max_gb` caps it, and `jarvisctl forget --everything` deletes it. `tools/voice_library.py` exports training sets from it, pairing the files by id ([wake training](playbook/wake-training.md#train-on-the-voice-library)). See [Privacy](privacy.md). `jarvisctl restart` applies a change. |
 | `request_audio_max_gb` | `5` | over 0, up to 10000 | The most the voice library (`keep_request_audio`) holds, in GiB; past it the oldest recordings are deleted first. About 31 KiB a second of audio, so 5 GiB holds about 46 hours of requests. `jarvisctl restart` applies a change. |
 | `wake_engine` | `livekit` | `livekit` or `azure` | Which wake word model listens. `azure` uses your Azure custom keyword model; see [Azure wake word](#azure-wake-word). `jarvisctl wake livekit\|azure`. |
 | `azure_keyword_model` | empty | path to a `.table` file | The Azure custom keyword model. `jarvisctl wake azure --model FILE`. |
 | `azure_python` | empty | path to a Python | The Python that has the Speech SDK. Empty means `<data_dir>/azure-wake/venv/bin/python`. |
 | `vad_threshold` | `0.5` | above 0, below 1 | Speech probability that starts speech. |
 | `vad_neg_threshold` | `0.0` | 0 to below 1, and not above `vad_threshold` | Once speech has started it goes on while the probability stays above this, so a breath or a soft syllable inside a sentence is not taken for the end. `0` means `vad_threshold` less 0.15 (never below 0.01), as Silero's own segmenter does, 0.35 at the default. Set it equal to `vad_threshold` for no margin. It applies to the end of every request, answer and follow-up. |
-| `no_speech_timeout_s` | `4.0` | above 0, up to 30 | How long Jarvis waits for a request after the wake word. In PC audio, speech heard immediately after the built-in detector fires can still be the wake phrase, so silence only ends that capture once this window has elapsed. |
-| `end_silence_s` | `1.0` | above 0, up to 5 | Trailing silence (below the exit threshold) that ends a request. A shorter wait answers sooner but can end a request at a pause to think. A request after the wake word, by mic or PC audio, needs at least 0.15 s of speech (two 80 ms frames) or it is dropped without a word: a click is not a request. With the Azure wake word, the keyword's last quarter second, handed over with the request, neither starts the request nor counts toward that 0.15 s. After the keyword Jarvis waits up to `no_speech_timeout_s` for speech, as with the built-in wake word. |
+| `no_speech_timeout_s` | `4.0` | above 0, up to 30 | How long Jarvis waits for a request after the wake word. |
+| `end_silence_s` | `1.0` | above 0, up to 5 | Trailing silence (below the exit threshold) that ends a request. A shorter wait answers sooner but can end a request at a pause to think. A request after the wake word needs at least 0.15 s of speech (two 80 ms frames) or it is dropped without a word: a click is not a request. With the Azure wake word, the keyword's last quarter second, handed over with the request, neither starts the request nor counts toward that 0.15 s. After the keyword Jarvis waits up to `no_speech_timeout_s` for speech, as with the built-in wake word. |
 | `max_utterance_s` | `20.0` | above 1, up to 120 | Longest request. |
-| `barge_in` | `true` | true or false | Listen for the wake word while Jarvis works or speaks. Your voice can start a new request. Over a reply or while Jarvis works, the wake word pauses it while Jarvis listens. With no request within 2 s, the reply goes on from the sentence it cut, and the work goes on. A named PC app can interrupt a PC-audio reply or an announcement once Jarvis captures its request. A request from a named app waits its turn while a reply to you plays. The all-output monitor waits until Jarvis is idle. See [ADR 0003](adr/0003-pc-audio-is-not-the-owner.md) and [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md). |
+| `barge_in` | `true` | true or false | Listen for the wake word while Jarvis works or speaks. Your voice can start a new request. Over a reply or while Jarvis works, the wake word pauses it while Jarvis listens. With no request within 2 s, the reply goes on from the sentence it cut, and the work goes on. See [ADR 0003](adr/0003-pc-audio-is-not-the-owner.md) and [ADR 0008](adr/0008-speak-while-writing-and-barge-in.md). |
 | `barge_in_mode` | `"wake"` | `"wake"`, `"speech"` | What holds Jarvis while it speaks. `"wake"`: the wake word. `"speech"`: also half a second of unbroken speech, with no wake word; what you said is the start of the request (a wake word in it stays in the words), the model decides what it means, and with no more speech after that half second, at least 0.15 s of it, the reply goes on, so a single short word such as "stop" needs the wake word. Not while another program plays audio, whose voices reach the microphone too. Needs `barge_in`. For headphones: on speakers Jarvis would hear its own voice, since nothing cancels its echo. |
 | `barge_in_threshold` | `0.5` | above 0, below 1 | While Jarvis speaks, a LiveKit wake word needs at most this score (a lower threshold of its own still holds). Jarvis's voice in the microphone lowers your score: with its voice as loud as yours, recall at 0.76 fell from 99 % to 71 %, and at 0.5 it was 94.5 % ([models.md](models.md#speaking-over-jarvis)). Each of its sentences is checked against this score before it plays, so it cannot stop itself. When the wake word is missed over its speech, the log says the closest score heard. The Azure keyword model has no score and is not affected. |
-| `listen_when_locked` | `true` | true or false | `false`: while the Omarchy lock screen is up, Jarvis takes no request: not after the wake word, not in the follow-up window, not spoken over a reply (the wake word still stops its speech), and none from PC audio. It asks the shell (`omarchy-shell lock isLocked`) once such a request is heard, and a state it cannot read counts as locked; `jarvisctl doctor` checks it can be read. `true` lets anyone at a locked PC talk to Jarvis. |
-| `follow_up_s` | `6.0` | 0 to 15 | Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off. The window opens once the reply has finished playing, only after a request in your own voice, and never while Voxtype dictation is recording or transcribing or a Voxtype meeting runs, or while that cannot be read (`voxtype status`, see [Dictation and meetings](#dictation-and-meetings)); with `listen_to_pc` on, speech heard while PC audio also held speech is dropped; speech shorter than 0.3 s (a cough, a click) is ignored and the window listens on; speech in it that cannot be made out is dropped without a word. No window opens while another program plays audio (music, a video, a game, a call), or while PipeWire cannot be read (`pw-dump`), and speech heard in the window is dropped if such audio started meanwhile (see `follow_up_over_audio`). The wake word inside the window starts a request as usual. Background speech in a quiet room can still start a request: if it does, shorten the window or set 0. |
-| `wake_greeting_s` | `1.5` | 0 to 30 | Seconds of silence after the wake word, said at the microphone, before Jarvis greets you aloud ("Yes?", "Go ahead.") and goes on listening for the request without another wake word. The chime always plays at once; a spoken wake line (`acknowledge = "spoken"`) takes the greeting's place. Words you start just as the greeting begins are lost with its echo, so say them again. No greeting follows a wake word that PC audio said at the same moment. 0, or a value not below `no_speech_timeout_s`, keeps only the chime. |
+| `listen_when_locked` | `true` | true or false | `false`: while the Omarchy lock screen is up, Jarvis takes no request: not after the wake word, not in the follow-up window, and not spoken over a reply (the wake word still stops its speech). It asks the shell (`omarchy-shell lock isLocked`) once such a request is heard, and a state it cannot read counts as locked; `jarvisctl doctor` checks it can be read. `true` lets anyone at a locked PC talk to Jarvis. |
+| `follow_up_s` | `6.0` | 0 to 15 | Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off. The window opens once the reply has finished playing, only after a request in your own voice, and never while Voxtype dictation is recording or transcribing or a Voxtype meeting runs, or while that cannot be read (`voxtype status`, see [Dictation and meetings](#dictation-and-meetings)); speech shorter than 0.3 s (a cough, a click) is ignored and the window listens on; speech in it that cannot be made out is dropped without a word. No window opens while another program plays audio (music, a video, a game, a call), or while PipeWire cannot be read (`pw-dump`), and speech heard in the window is dropped if such audio started meanwhile (see `follow_up_over_audio`). The wake word inside the window starts a request as usual. Background speech in a quiet room can still start a request: if it does, shorten the window or set 0. |
+| `wake_greeting_s` | `1.5` | 0 to 30 | Seconds of silence after the wake word, said at the microphone, before Jarvis greets you aloud ("Yes?", "Go ahead.") and goes on listening for the request without another wake word. The chime always plays at once; a spoken wake line (`acknowledge = "spoken"`) takes the greeting's place. Words you start just as the greeting begins are lost with its echo, so say them again. 0, or a value not below `no_speech_timeout_s`, keeps only the chime. |
 | `follow_up_over_audio` | `false` | true or false | `true` opens the follow-up window even while another program plays audio. Sung lyrics, a video or a game's voices are then taken as your next request as readily as your own voice. |
-| `working_line_s` | `3.0` | 0 to 60 | Seconds into a request, with nothing said yet, after which Jarvis says what it is doing: what it is doing by purpose ("Searching the web for kettle descaling.", then "Researching kettle descaling." while it reads what it found, named by the request's first search), or "Still thinking.", or "Working on it.". While still nothing is said it speaks again 20 and then 40 seconds later ("Still researching …" or "Still working on it." when the work has not changed), three lines at most. An operation that takes seconds (a web search or read, a screenshot, the browser) is named as it starts, without waiting for the timer. It says nothing when words are already on their way, after the line about the model waking up, while paused or after a hush, for a scheduled request, or for one heard in PC audio. During research the model may say its own line as a web or Reddit look-up starts, in its own words and the style you set ([ADR 0045](adr/0045-model-narrates-its-research.md)): it takes a fixed line's place, so the next fixed line waits the gap after it, and that look-up is not named too. 0 turns all of these lines off, the model's own too. |
-| `acknowledge` | `"spoken"` | `"spoken"`, `"sounds"`, `"off"` | How Jarvis shows it heard you. `"spoken"`: the wake word said at the microphone is answered at once with a short line that names you from `owner.name` ("Yes, Sam?", "Go ahead, Sam.", never the same line twice running; "Yes?" with no name set) in place of the wake chime, and a request it took gets a short line ("Sure, on it.", "Okay, one moment.") half a second into the work, in place of the heard cue, unless the model has begun writing the answer by then, a progress line has played, or something is playing, so a quick answer is never held back; an answer that comes while the line plays is made meanwhile and follows it at once. The lines are made ahead in the voice in use when the service starts, and again after the voice, the language it speaks or your name changed, the wake lines that name nobody first (ready a fraction of a second after a start, and used until the rest are made); until they are ready, and if they cannot be made, the sounds play. What the microphone hears while the wake line plays, and a quarter second after, is cut from your request, and Jarvis waits that much longer for it: say the request once the line ends (words said in the same breath as the wake word are lost), or use `"sounds"`. No greeting (`wake_greeting_s`) follows a wake line. A wake word heard in PC audio, or said by PC audio at the same moment, gets a line with no name (whoever spoke is not known), and a request heard in PC audio no line; a scheduled request gets neither, and the wake word said over Jarvis's own speech keeps the chime. The low note and the failed cue play as with `"sounds"`. `"sounds"`: the wake chime, then a soft falling chime as soon as a request said at the microphone or heard in PC audio is taken, before it is made out and answered, so a pause before the reply does not sound like Jarvis missed it, one low note when the wake word ends with no request (nothing said, or too short to be one), and a low falling pair (the failed cue) when a request you spoke fails: the model or agent errors, or your words cannot be made out, played just before Jarvis says so. The failed cue is never played for a request heard in PC audio or one that runs on its own. `"off"`: only the wake chime. Replaces `heard_cue` (schema 4): `heard_cue = false` became `"off"`. |
-| `thinking_sound` | `false` | true or false | A soft, short sound that repeats every few seconds (the first after 1 s) while Jarvis works on a request you said and has said nothing yet. It stops the moment Jarvis speaks, says a working line or you ask for quiet, and never plays for a request heard in PC audio, one that runs on its own, or while every PC output is listened to (`pc_audio_apps = []`). It runs only while a request does, so an idle Jarvis uses nothing for it. Its level follows `cue_level`. Off by default; a new key, so an older config file needs no migration. |
+| `working_line_s` | `3.0` | 0 to 60 | Seconds into a request, with nothing said yet, after which Jarvis says what it is doing: what it is doing by purpose ("Searching the web for kettle descaling.", then "Researching kettle descaling." while it reads what it found, named by the request's first search), or "Still thinking.", or "Working on it.". While still nothing is said it speaks again 20 and then 40 seconds later ("Still researching …" or "Still working on it." when the work has not changed), three lines at most. An operation that takes seconds (a web search or read, a screenshot, the browser) is named as it starts, without waiting for the timer. It says nothing when words are already on their way, after the line about the model waking up, while paused or after a hush, or for a scheduled request. During research the model may say its own line as a web or Reddit look-up starts, in its own words and the style you set ([ADR 0045](adr/0045-model-narrates-its-research.md)): it takes a fixed line's place, so the next fixed line waits the gap after it, and that look-up is not named too. 0 turns all of these lines off, the model's own too. |
+| `acknowledge` | `"spoken"` | `"spoken"`, `"sounds"`, `"off"` | How Jarvis shows it heard you. `"spoken"`: the wake word said at the microphone is answered at once with a short line that names you from `owner.name` ("Yes, Sam?", "Go ahead, Sam.", never the same line twice running; "Yes?" with no name set) in place of the wake chime, and a request it took gets a short line ("Sure, on it.", "Okay, one moment.") half a second into the work, in place of the heard cue, unless the model has begun writing the answer by then, a progress line has played, or something is playing, so a quick answer is never held back; an answer that comes while the line plays is made meanwhile and follows it at once. The lines are made ahead in the voice in use when the service starts, and again after the voice, the language it speaks or your name changed, the wake lines that name nobody first (ready a fraction of a second after a start, and used until the rest are made); until they are ready, and if they cannot be made, the sounds play. What the microphone hears while the wake line plays, and a quarter second after, is cut from your request, and Jarvis waits that much longer for it: say the request once the line ends (words said in the same breath as the wake word are lost), or use `"sounds"`. No greeting (`wake_greeting_s`) follows a wake line. A scheduled request gets no line, and the wake word said over Jarvis's own speech keeps the chime. The low note and the failed cue play as with `"sounds"`. `"sounds"`: the wake chime, then a soft falling chime as soon as a request is taken, before it is made out and answered, so a pause before the reply does not sound like Jarvis missed it, one low note when the wake word ends with no request (nothing said, or too short to be one), and a low falling pair (the failed cue) when a request you spoke fails: the model or agent errors, or your words cannot be made out, played just before Jarvis says so. The failed cue is never played for a request that runs on its own. `"off"`: only the wake chime. Replaces `heard_cue` (schema 4): `heard_cue = false` became `"off"`. |
+| `thinking_sound` | `false` | true or false | A soft, short sound that repeats every few seconds (the first after 1 s) while Jarvis works on a request you said and has said nothing yet. It stops the moment Jarvis speaks, says a working line or you ask for quiet, and never plays for a request that runs on its own. It runs only while a request does, so an idle Jarvis uses nothing for it. Its level follows `cue_level`. Off by default; a new key, so an older config file needs no migration. |
 | `cue_level` | `5` | 1 to 10 | How loud the chimes and the thinking sound play: 5 as made, 10 twice as loud, 1 a fifth. |
 | `voice` | `kokoro:af_heart` | text | `kokoro:<name>` for Kokoro, `rvc:<name>` for a configured RVC voice, or a Piper voice name. `jarvisctl voice` lists your RVC voices and the 28 English Kokoro voices, and `jarvisctl voice af_heart` switches the running speaker (`female` and `male` pick `af_heart` and `am_michael`). Each Kokoro voice is brought to the same speech level by a fixed gain, so switching does not change the loudness; the other voices in Kokoro's file are for other languages and sound wrong. A blend of two to four listed voices is a voice of its own, `kokoro:bf_emma*0.6+af_nicole*0.4` (a weight left out is 1; weights are shares): it speaks with the weighted mean of their styles, at their weighted level, with the accent of the heaviest, and sings with it too. `jarvisctl voice 'bf_emma*3+af_nicole'` selects one. See [models.md](models.md). |
 | `fallback_voice` | empty | a voice as `voice` names it | Voice for languages the chosen one cannot speak; empty: one of the same gender. |
@@ -969,14 +953,10 @@ account's app settings, then run `jarvisctl spotify-login` again.
 | `transcribe_backend` | `""` | `""`, `auto`, `cpu`, `cpu_accel`, `vulkan` | Where the GGUF engine runs, written as its `gguf_backend`; empty leaves it to Voxtype (its GPU build uses the graphics card). `cpu` keeps speech-to-text off the card on the GPU build, for a game that fills it: measured on the reference machine, no VRAM instead of about 3 GB for each request, but 7 to 8 CPU-seconds instead of 0.35 and about a second longer, with the same transcript. Other engines ignore it. |
 | `transcribe_languages` | `["en"]` | 1 to 10 language codes, as Voxtype names them (`en`, `fr`, `zh`) | `jarvisctl language add\|remove CODE`, or Listening in the chat's `/config`, changes it and refuses a language the speech model cannot hear (an English-only Whisper `.en` model hears only `en`), saying why. The only languages speech is heard in, the first preferred; see [which engine hears which language](#which-engine-hears-which-language). One language is pinned for the speech model; with several, Whisper takes them as its allowlist and the GGUF engine detects among all it knows. A pinned language is only a hint to Qwen3-ASR (the GGUF engine): speech that sounds French still comes out in French words. So Jarvis checks each transcript: one in a script none of the languages is written in (English heard as Chinese), or clearly in English, French, Spanish, Portuguese, Italian, German or Dutch when that language is not listed (two or more of that language's most common small words, and not one word of a listed language), is transcribed again in the first language when several are listed. One still foreign is dropped, as if nothing was said. English that names a song, a place or a person in another language keeps its English words and is heard; a reply that is only a title in another language can be dropped. With a Latin-letter language listed that this check does not know (Polish, say), Latin text is not judged. |
 | `transcribe_short_window` | `true` | true or false | On the CPU, size Whisper's window to the clip (`context_window_optimization`): a short command takes 1.5 s instead of 6 to 12 s, but Whisper repeats itself or misspells a name more often. On the graphics card (Voxtype's GPU build) the full window is always used, as it costs almost nothing there. |
-| `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, other audio plays or PC audio held speech, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
+| `transcribe_early` | `true` | true or false | Start transcribing a request at a 0.3 s pause in it, while the end of speech (`end_silence_s`) is still waited for. When nothing more is said, that transcript is the request's and it is ready sooner; when you go on, it is dropped and the request is transcribed again once it ends, after the dropped run finishes (so a long pause mid-sentence can make that request a little slower, never faster than a new run allows). Jarvis runs at most one speech-to-text at a time for requests and yes-or-no answers, and a request only ever gets one transcript. Not in the follow-up window while you dictate, a meeting runs, or other audio plays, since that speech would be dropped. Off in effect when `end_silence_s` is 0.3 or less. Costs a transcription each time you pause mid-request. |
 | `transcribe_pin` | `false` | true or false | Hold the speech model's file in memory (`mlock`) for as long as the voice service runs, paused or not, so memory pressure cannot push it out and a request never waits for the disk to load it. It is taken on a thread after the microphone starts, so the start does not wait. Costs the file's size in RAM that nothing else can use, also while a game runs. Needs the service's locked-memory limit (`LimitMEMLOCK`) to be at least the file's size: `jarvisctl setup` writes the voice unit with `LimitMEMLOCK=infinity` and its 4G memory cap raised by the file's size (rounded up to whole GiB) while this is on, so run it after turning this on. Without that limit (the usual 8 MiB) Jarvis logs that and goes on without it. With `speech_server` set it holds nothing. Only for a model Jarvis can find as a file (the same ones `jarvisctl doctor` checks). |
 | `vocabulary_hint` | `true` | true or false | Prime speech-to-text with Jarvis's name and your artist names. |
 | `hint_names` | `40` | 0 to 200 | Most artist names put in the hint (the hint also stops at 800 characters). |
-| `listen_to_pc` | `false` | true or false | Also take requests heard in PC audio. `jarvisctl pc-audio on` or `off` applies the switch during a run. The voice prompt tells the model either way whether it hears PC audio, whose (`pc_audio_apps`) and how such a request is treated; the chat never hears it and its prompt leaves it out. On, the voice service also has `pc_audio_listen` (`safe`): asked what is said or played there, it listens (see `pc_audio_recall_s`) and gets the words as PC-audio data, as private as a file's text; a stopped program or a shell command after them is refused. Only your own request can use it, never a scheduled one, and only the voice service hears: in `jarvisctl -p` every listen is refused. A stop or speaking over Jarvis ends a listen at once. While PC audio is muted (the plugin's switch), nothing in it is heard and every listen is refused. |
-| `pc_audio_apps` | `["discord"]` | list of app or process names | Whose playback to listen to. Jarvis mixes the verified streams of those apps and waits if none is available. An empty list selects all PC output. Use `jarvisctl pc-audio on --apps discord` for Discord only. |
-| `pc_audio_name` | `""` | up to 40 characters | What the spoken acknowledgements and greetings call someone heard in PC audio, in some of their lines ("Yeah, Friend?"). Empty: "Friend". Your own name (`[owner] name`) is said in some lines after your own wake word. |
-| `pc_audio_recall_s` | `10.0` | 0, or 3 to 60 | With `listen_to_pc` on, how many of the last seconds of PC audio Jarvis keeps in memory, so that `pc_audio_listen` can tell you what was just said. 0 keeps none: it then listens only from when you ask, for 3 to 60 seconds. Nothing is kept while Jarvis is paused, PC audio is muted or Jarvis speaks, and a pause, a mute or the end of the stream drops it; it reaches the disk only while Voxtype transcribes it ([privacy](privacy.md)). |
 
 ### Which engine hears which language
 
@@ -999,32 +979,14 @@ Hebrew one, said in an English voice, came out in Latin letters, so only your ow
 well it is told from English. Jarvis still speaks only the languages it has a voice for
 (`set_persona`), so it answers a Hebrew request in English unless you ask for another one.
 
-Captured PC-audio requests run in order as Jarvis becomes free. Up to 16 requests can wait in memory.
-Named apps can submit requests while Jarvis is busy. Jarvis names the monitored apps when saying where
-a request came from. Pausing or suspending clears the queue.
-PC-audio requests are separate from the conversation that your microphone and chat share.
-Ask by microphone to give the monitored sources the same tool access, or to revoke it. For example,
-you can give the people in a monitored call authority to make requests. The `pc_audio_authority`
-tool runs without a question, for your own direct request only. A grant is serious: it is refused when PC
-audio had just played over the request (see Serious actions),
-since a caller's voice played through the speakers can reach the microphone.
-`jarvisctl pc-audio --authority on` (or `off`) sets the same grant from a terminal.
-The explicit grant stays on until you revoke it, including across service restarts.
-It applies only to the source configuration you granted. Any caller or recording played on those
-sources can make requests during the grant. Requests heard earlier and scheduled requests use the
-normal PC-audio policy. The audio still carries PC-audio provenance and uses the usual tool classes,
-and a serious action (below) heard there is refused even with the grant. Under the
-grant, callers may never change the volume, and may move, close or otherwise change a window, or
-stop a program, only when a request heard in PC audio opened it ([what a call may do](privacy.md)). Only you
-can change the grant or hand your words off to chat.
-See [ADR 0031](adr/0031-pc-audio-authority.md).
-See [the PC-audio ADR](adr/0003-pc-audio-is-not-the-owner.md) for the provenance rules.
+The voice service hears only your microphone. To let the people in a call talk to Jarvis, run `jarvis --pc-audio` in a
+terminal ([README of the client](../cli-rs/README.md)).
 
 You can also ask the voice service to switch to one of the listed voices by name or by describing it.
 The `set_voice` operation changes `audio.voice` and takes effect with the next sentence synthesis.
 Ask it to talk faster or slower and the same operation changes `audio.speech_speed` (0.5 to 3; a
 speed past either end runs at that end), kept when the voice changes later.
-Your spoken request or PC audio with an explicit authority grant can change it. Scheduled requests
+Your spoken request can change it. Scheduled requests
 cannot. Set
 `set_voice = "deny"` in `[boundaries.classes]` to turn off voice changes by request.
 
@@ -1122,12 +1084,11 @@ wall time) for each `--extended` one that polling would make.
 
 ### Speakers and other apps' speech
 
-Jarvis knows only the apps in `pc_audio_apps` as PC audio. For those, with `listen_to_pc` on, it compares each
-request heard at the microphone with the last 10 s they played: a request your speakers played into the
-microphone is taken as PC audio, someone else's, and a serious action asked for by one that stays yours but
-came within 10 s of PC audio is refused (#86). On speakers, speech from any other app (a video
-in the browser, a game's dialogue) can reach the microphone, and Jarvis hears it as you: it can wake Jarvis
-and ask for things. With headphones nothing reaches the microphone. On speakers,
+On speakers, speech from another app (a call, a video in the browser, a game's dialogue) can reach the microphone, and
+Jarvis hears it as you: it can wake Jarvis and ask for things. While `jarvis --pc-audio` runs on this PC, the voice
+service compares each request with what the PC played meanwhile, and one that is the same sound gets the low note
+and no answer. Jarvis's own voice does not count, so you can talk over it. A caller who says only the wake word still gets the
+greeting. With headphones nothing reaches the microphone. On speakers,
 PipeWire's echo cancellation removes everything the PC plays from the microphone before Jarvis hears it. It
 is a change to your PipeWire setup, so Jarvis does not make it; to use it, save this as
 `~/.config/pipewire/pipewire.conf.d/60-jarvis-echo-cancel.conf`:
@@ -1215,7 +1176,7 @@ from the next request on. A blend of both and an RVC voice without a `gender` gi
 A style you ask for by voice ("talk like a pirate", `set_persona`)
 still goes on top until you ask Jarvis to stop, and a reply language you choose has its own line. In that
 language, after an action that did not go through, the reply ends with Jarvis's own sentence saying so. Only your
-own request changes the style or the language, never a caller heard in PC audio (granted or not) or a scheduled
+own request changes the style or the language, never a scheduled
 one, and the language changes only when your words name it: in English, in that language, or by its code in
 capitals (`FR`).
 
@@ -1234,7 +1195,7 @@ restart. This file is yours, in your config folder: it is never part of the repo
 | `about` | empty | One line you want Jarvis to know about you, up to 300 characters. |
 
 Each value is one line of printable text. Jarvis saves only this section, keeps the rest of the file and its
-comments, and changes it only on your own request: not on a request heard in PC audio or a scheduled one
+comments, and changes it only on your own request: not on a scheduled one
 (ADR 0039).
 
 ## `[sing]`: how Jarvis sings
@@ -1355,7 +1316,7 @@ forgotten, so it uses nothing between requests; ask again and Jarvis opens the p
 
 Your own browser is separate. Ask Jarvis to open a page there and `open_url` hands the address to your default
 browser (`xdg-open`): a result of a search Jarvis ran, or an address you wrote, http or https only. It runs
-without a question. It runs only in your own request (never one heard in PC audio or run by a
+without a question. It runs only in your own request (never one run by a
 reminder) and opens nothing while a fullscreen game is on screen. Jarvis does not know your own window
 rules: one that sends the browser to another workspace is not checked. An address with a `$`, a sign-in or a
 site name that is not plain letters, digits, dots and hyphens is refused. Unlike `web_read`, an address you
@@ -1421,7 +1382,7 @@ the hidden files under home stay shut unless you open them.
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
 | `keep_days` | `30` | 0 to 3650 | How many days Jarvis keeps what it recorded: the audit log, the shared conversation, the chat's own conversation and its archive, what the removed `[acp]` front end kept (`acp-sessions`), the session transcripts, the typed history, the shown pictures, the output recordings and the wake clips (`audio.keep_wake_clips`), never the voice library (`audio.keep_request_audio`). Each is deleted once it was last written more than that many days ago, when the voice service or `jarvisctl -p` starts. The audit log drops its old events as it rotates too, and the chat archive as it saves. A current audit log whose first event is that old is moved aside first (never rewritten under a window that follows it) and then trimmed. `0` keeps everything for ever, as before this setting. Notes, reminders, the persona and your settings are never deleted by it. [Privacy](privacy.md) lists what is kept. |
-| `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis-host/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked, without requests heard in PC audio or what a tool heard there. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvisctl forget --everything` delete them. `false` keeps none and turns the search and the list off. |
+| `transcripts` | `true` | `true`, `false` | Keep each session's transcript whole in `~/.local/state/jarvis-host/transcripts/` (0600), as Claude Code keeps its sessions: every request and its pictures, the model's thinking, words and tool calls, each tool's whole result and the reply, as it happens ([ADR 0036](adr/0036-session-transcripts.md)), with token-shaped secrets masked. For your own requests only, Jarvis searches them (`search_transcripts`) and lists the newest eight in its prompt ([ADR 0037](adr/0037-memory-across-sessions.md)). Kept for `keep_days`; `/forget all` and `jarvisctl forget --everything` delete them. `false` keeps none and turns the search and the list off. |
 | `audit_text` | `"full"` | `"full"`, `"digest"` | `"full"` logs what was said, replied and asked of a tool in words. `"digest"` keeps only the length and SHA-256 of each such text (a request's or reply's text, and the text in a tool call's arguments and result), the way what `write_file` writes is already kept. What the event is (its name, the operation, the verdict, times and counts) is kept as it is. A window that follows the log shows no words from it then; the conversation itself still holds them. |
 
 `jarvisctl forget --everything` deletes everything Jarvis kept about you at once ([privacy](privacy.md#removing-it)).
@@ -1533,28 +1494,26 @@ and one you switched off (`deny`) is never offered. What refuses is code, never 
 | `max_actions` | `30` | 1 to 10000 | The most side-effecting actions (playback changes, a file write) that run in any `actions_window_s`, counted across the voice service, the chat and `jarvisctl -p` together. One past it is refused, audited as `action_limit`, and Jarvis says why. Only actions that run count. Reads, searches and answers do not count. When the shared count file stays locked for 2 seconds, that process counts only its own actions for that one, and logs it. Each process's own count holds too, so an emptied or damaged count file does not lift the limit. |
 | `actions_window_s` | `60.0` | 1 to 86400 | The window `max_actions` is counted over, in seconds. |
 
-**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused where Jarvis
-cannot be sure the request is yours: heard in PC audio, made at the microphone while PC audio had just played
-(#86; only with `audio.listen_to_pc` on, since that check compares against the PC audio Jarvis hears), or run
-by a scheduled job. Otherwise they run. Serious are a power change (`pc_power`), granting PC audio
-your tools (`pc_audio_authority`), and a shell command (`pc_shell`, `run_command`) that raises
+**Serious actions** ([ADR 0033](adr/0033-serious-actions-and-coding-commands.md)) are refused
+when a scheduled job asks for them. Otherwise they run. Serious are a power change (`pc_power`)
+and a shell command (`pc_shell`, `run_command`) that raises
 rights (`sudo`), powers off or restarts, writes to disks or mounts, ends other programs or a login
 session, deletes folders (`rm -r`), changes permissions on whole folders, pushes or throws away git
 work (`git push`, `git reset --hard`), acts on GitHub (`gh`), publishes a package, pipes a download
 into a shell, or runs Jarvis's own command for more than a report (`jarvisctl memory`, `jarvisctl forget`,
 `jarvisctl -p`, a setting; `jarvisctl status` and `jarvisctl doctor` are not), wherever it sits in the command (a pipeline, `$( )`, an `if` block, after `timeout` or
 `sh -c`). A command Jarvis cannot read for certain counts as serious. So does a request to run later
-(`schedule_add`) set while words from a page, a file or a call's audio are in the conversation, or
-heard in PC audio; a reminder never is. The list is a safety net, not a fence: a harmful command it does
+(`schedule_add`) set while words from a page or a file are in the conversation; a reminder never is. The list is a safety net, not a fence: a harmful command it does
 not know runs.
 
-With `audio.listen_to_pc` off, or PC audio muted, no echo check can run, and every microphone request counts as
+Every microphone request counts as
 yours, whatever else plays ([ADR 0056](adr/0056-no-refusal-without-an-echo-check.md)): a voice from your speakers
-that says the wake word is then obeyed too.
+that says the wake word is obeyed too. Only while `jarvis --pc-audio` runs on this PC is a request that your speakers
+played dropped ([speakers](#speakers-and-other-apps-speech)).
 
-Text from a web page, a file, a picture or a call's audio reaches the model marked as data, and the model is
+Text from a web page, a file or a picture reaches the model marked as data, and the model is
 told never to follow it, but no question stands between such text and an action the model chooses. Switch off
-(`deny`) the tools you would not want steered that way before letting Jarvis read pages or listen to PC audio
+(`deny`) the tools you would not want steered that way before letting Jarvis read pages
 you do not trust.
 
 ## `[boundaries.classes]`
@@ -1605,10 +1564,8 @@ Hyprland itself starts the program, with a `[workspace N silent]` rule so it doe
 Jarvis then reads Hyprland's windows until one of the program's shows, up to 15 seconds, moves it if
 it landed on another workspace, looks again a second later (some programs replace their first
 window) and only then says where it opened. A program already open is not opened again; Jarvis says
-where it is. When two of its windows show, one may be yours, so none is moved. A request heard in PC audio opens
-a program only under your grant, and only what such a request opened may later be changed, moved, closed or stopped
-from PC audio. That is a window known to come from that start: not one of a program that was running already.
-A program is stopped from PC audio only while all its windows were opened that way. `open_app` runs without a question.
+where it is. When two of its windows show, one may be yours, so none is moved.
+`open_app` runs without a question.
 
 ```toml
 [apps.programs.spotify]
@@ -1625,8 +1582,8 @@ window = "\\bspotify\\b"                 # matched, case-blind, with a window's 
 
 ## Power: suspend, restart, shut down, log out
 
-`pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: a request
-heard in PC audio, one PC audio had just played over, or a scheduled one is refused. Ten seconds after the
+`pc_power` suspends, restarts or shuts down the PC, or logs you out, when you ask. It is serious: a
+scheduled request is refused. Ten seconds after the
 request, a user timer runs `systemctl suspend`, `reboot` or `poweroff`, or `uwsm stop`, so Jarvis answers first
 and you can still ask it to cancel. A cancel is never serious. One change waits at a time.
 
@@ -1673,8 +1630,6 @@ ask for one. Jarvis says whether it ended within 3 seconds.
 In code, whatever the model says:
 
 - `stop_process` takes only a PID that `find_processes` listed in the same request, never a name or pattern.
-- A request heard in PC audio stops only a program one of its own requests opened (`open_app`, under your
-  grant), never one of yours ([ADR 0031](adr/0031-pc-audio-authority.md)).
 - A request that also read outside text (a web page, a file, a picture, Spotify names, a
   shell command's output, or such text remembered from earlier) stops nothing: ask again in a request of its own.
 - A program matched only by one window's title (a browser tab's, say) is marked so, and Jarvis names that
@@ -1736,8 +1691,7 @@ tasks_max = 256      # processes and threads together
 ```
 
 A command runs at once, without being read out or asked about
-([`[boundaries]`](#boundaries-what-jarvis-may-do)); `pc_shell = "deny"` turns it off. A serious one (see
-there) is refused when PC audio had just played over the request. A request heard in PC audio runs nothing,
+([`[boundaries]`](#boundaries-what-jarvis-may-do)); `pc_shell = "deny"` turns it off. A scheduled request runs nothing,
 nor does a request that also read outside text (a page, a file, a picture, Spotify names, a program's
 output, or such text remembered from earlier): say the command in a request of its own. A command's output
 counts as file text as well, marked as data.
@@ -1760,9 +1714,8 @@ words. The audit log keeps the command, but only a digest and the length of its 
   (`systemd-run --user`, D-Bus), which outlive it.
 
 Jarvis cannot check that the command is the one you said: speech-to-text does not write shell syntax, so
-the model writes the command from your words, and nothing reads it back before it runs. Whether a
-request is yours is decided by where the wake word was heard: speech from the speakers after you said
-the wake word counts as yours unless the echo check finds it was played (#86). Turn the shell on only if
+the model writes the command from your words, and nothing reads it back before it runs. Every
+request at the microphone counts as yours, also when the words came from your speakers. Turn the shell on only if
 you accept that.
 
 ## The Omarchy bar plugin
@@ -1802,7 +1755,7 @@ Left click opens the panel, right click pauses or resumes, middle click hushes J
 | Announcements | The latest reminders and alerts Jarvis announced, with how long ago; a long one shows whole on hover. |
 | Services | The voice service, the microphone, the model server (with whether the model is in memory), the web chat and automatic updates when they are installed, each with its state; the checks `jarvisctl doctor` makes, run every minute, list what failed with its fix, and **Check** runs them in full. **Restart** and **Stop** act on the service; Stop asks for a second click, and Restart is the highlighted button when something needs it. |
 | Setup | Normal or coding mode, the voice (searchable) and the speaking speed. Voice and speed changes apply to the running speaker, as `jarvisctl voice` and `jarvisctl speed` do. The mark on the speed track is the default, and the button beside the value (or Enter on the row) goes back to it. |
-| Setup: Microphone, PC audio | One switch each, at the bottom: off mutes that input alone. The model stays loaded, and the other input, reminders, announcements and the chat go on. A muted microphone is closed. Turning PC audio on when `listen_to_pc` is off turns that setting on, as `jarvisctl pc-audio on` does, which also lifts a mute kept from before. Enabling the listener takes effect while the voice service runs. The mutes outlast a restart (`~/.local/state/jarvis-host/mutes.json`). |
+| Setup: Microphone | A switch at the bottom: off mutes the microphone alone. The model stays loaded, and reminders, announcements and the chat go on. A muted microphone is closed. The mute outlasts a restart (`~/.local/state/jarvis-host/mutes.json`). |
 
 With Jarvis stopped, the panel offers **Start Jarvis**, the chat and the log, the services, the checks and the voice
 settings. When Jarvis turns the bar away (it runs for another profile, or eight followers already are), the panel says so
@@ -1811,7 +1764,7 @@ instead of offering a start, and tries again every few seconds. A Jarvis that st
 Restart as the main button.
 
 Keys, once the panel is open: `j`/`k` or the arrows move between rows, `h`/`l` along a row or change its setting,
-Enter or Space acts, `p` pauses or resumes, `m` mutes or unmutes the microphone, `a` PC audio, `s` hushes,
+Enter or Space acts, `p` pauses or resumes, `m` mutes or unmutes the microphone, `s` hushes,
 `c` opens the chat, `o` the log, Escape closes. To open
 the panel from a key of your own, bind `omarchy-shell nectura.jarvis toggle` in `~/.config/hypr/bindings.lua`.
 

@@ -108,7 +108,6 @@ impl Videos {
         }
         asked.moment.allows(&OwnerOnly {
             action: said("action"),
-            allow_delegated: true,
             allow_scheduled: true,
             allow_overlap: true,
             allowed_outside: None,
@@ -407,7 +406,6 @@ fn names(words: &str, url: &str) -> bool {
 fn given<'a>(asked: &Asked<'a>) -> Result<&'a str, Failed> {
     asked.moment.allows(&OwnerOnly {
         action: say("download", "action", &[]),
-        allow_delegated: false,
         allow_scheduled: false,
         allow_overlap: false,
         allowed_outside: Some(Vec::new()),

@@ -57,8 +57,6 @@ if TYPE_CHECKING:
 
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
-PC_SPEAKERS: str = contract.TEXTS["pc_audio"]["speakers"]
-MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 
 type Effort = Literal["none", "low", "medium", "high"]
@@ -333,10 +331,8 @@ class SpotifyConfig(_Section):
     # Off: Jarvis never changes a playlist (no tool offers it, the login does not ask for it).
     playlist_changes: bool = False
     # With `playlist_changes` on, let a request that is not the owner's own change a playlist too:
-    # a scheduled one, one PC audio played over, one heard in PC audio under the grant (without
-    # the grant it changes nothing anyway). Off: only the owner's own request. It is its own
-    # switch: the PC-audio grant neither turns it on nor follows it.
-    playlist_changes_by_others: bool = False
+    # a scheduled one, or one PC audio played over (one heard in PC audio changes nothing).
+    # Off: only the owner's own request.
 
     @model_validator(mode="after")
     def _loose_is_looser(self) -> Self:
@@ -449,7 +445,7 @@ class AudioConfig(_Section):
     # While Jarvis speaks, a LiveKit wake word needs at most this score: its voice in the
     # microphone lowers the owner's. Jarvis's own sentences are checked against it too.
     barge_in_threshold: WakeThreshold = 0.5
-    # Off: a wake word or PC-audio request is ignored while the Omarchy lock screen is up.
+    # Off: a wake word is ignored while the Omarchy lock screen is up.
     listen_when_locked: bool = True
     # Seconds after a spoken reply in which the next request needs no wake word; 0 turns it off.
     follow_up_s: float = Field(default=6.0, ge=0, le=15)
@@ -498,10 +494,6 @@ class AudioConfig(_Section):
     transcribe_pin: bool = False
     vocabulary_hint: bool = True
     hint_names: int = Field(default=40, ge=0, le=200)
-    listen_to_pc: bool = False
-    pc_audio_apps: list[str] = Field(default_factory=lambda: ["discord"])
-    pc_audio_name: str = Field(default="", max_length=40)  # what the voice calls PC audio's caller
-    pc_audio_recall_s: float = Field(default=10.0, ge=0, le=60)  # 0, or 3 to 60: RAM only
 
     @model_validator(mode="after")
     def _rvc_voice_is_declared(self) -> Self:
@@ -532,33 +524,11 @@ class AudioConfig(_Section):
         return self
 
     @model_validator(mode="after")
-    def _recall_is_off_or_long_enough(self) -> Self:
-        if 0 < self.pc_audio_recall_s < MIN_PC_RECALL_S:
-            msg = f"pc_audio_recall_s must be 0 (off) or {MIN_PC_RECALL_S:g} to 60"
-            raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
     def _exit_is_not_above_entry(self) -> Self:
         if self.vad_neg_threshold > self.vad_threshold:
             msg = "vad_neg_threshold must not exceed vad_threshold"
             raise ValueError(msg)
         return self
-
-    @property
-    def pc_audio_app_names(self) -> tuple[str, ...]:
-        """The configured app names as they are displayed."""
-        return tuple(name for app in self.pc_audio_apps if (name := app.strip()))
-
-    @property
-    def pc_audio_source(self) -> str:
-        """Describe the capture source without guessing which app spoke in a mix."""
-        apps = self.pc_audio_app_names
-        if not apps:
-            return PC_SPEAKERS
-        if len(apps) == 1:
-            return apps[0]
-        return contract.TEXTS["pc_audio"]["apps"].format(apps=", ".join(apps))
 
     @property
     def vad_exit_threshold(self) -> float:

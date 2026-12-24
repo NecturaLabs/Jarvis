@@ -47,7 +47,6 @@ def _built(
     outside: bool = False,
     recall: Callable[[str], Recalled] | None = None,
     pictures: bool = False,
-    authorized: bool = False,
 ) -> tuple[Agent, ScriptedModel, AuditLog]:
     """Return an agent over a long-term memory that holds the dentist, saved as `outside` says."""
     store = MemoryStore(tmp_path / "memory.sqlite", clock=lambda: START)
@@ -64,7 +63,6 @@ def _built(
         clock=Clock(),
         recall=recall or memory.recall,
         pictures=pictures,
-        audio_authorized=lambda _at: authorized,
     )
     return agent, model, audit
 
@@ -87,10 +85,9 @@ def test_a_request_nothing_bears_on_is_sent_as_it_is(tmp_path: Path) -> None:
     assert _recalls(audit) == []
 
 
-@pytest.mark.parametrize("authorized", [False, True])
-def test_a_request_heard_in_pc_audio_recalls_nothing(tmp_path: Path, authorized: bool) -> None:
-    # Not even under the owner's authority: whoever spoke would hear the answer.
-    agent, model, audit = _built(tmp_path, [say("I can't say.")], authorized=authorized)
+def test_a_request_heard_in_pc_audio_recalls_nothing(tmp_path: Path) -> None:
+    # Whoever spoke would hear the answer.
+    agent, model, audit = _built(tmp_path, [say("I can't say.")])
 
     agent.handle("who is my dentist", NO, origin=Origin.PC_AUDIO)
 

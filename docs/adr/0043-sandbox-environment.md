@@ -1,6 +1,6 @@
 # ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
 
-**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio
+**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio; amended by [ADR 0078](0078-callers-talk-to-the-terminal-client.md) (2026-12-23): the voice service no longer listens to PC audio
 **Date:** 2026-12-03
 **Amends:** [ADR 0031](0031-pc-audio-authority.md)
 

@@ -29,8 +29,6 @@ pub type Args = Map<String, Value>;
 pub struct Request {
     /// Heard in what the PC plays, and not from the user.
     pub foreign: bool,
-    /// The user lets those they hear act for them.
-    pub delegated: bool,
     /// It runs because a job fell due.
     pub scheduled: bool,
     /// The PC played something that may have been taken for the user's words.
@@ -156,7 +154,7 @@ impl Request {
         if !self.foreign {
             return;
         }
-        (self.foreign, self.delegated, self.overlap) = (false, false, overlap);
+        (self.foreign, self.overlap) = (false, overlap);
         let heard = Heard {
             origin: "pc_audio".into(),
             text: heard,

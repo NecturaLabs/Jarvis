@@ -1,4 +1,4 @@
-//! The settings commands with a value: `speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`.
+//! The settings commands with a value: `speed`, `voice`, `language`, `tools` and `wake`.
 //!
 //! What is asked for is checked in full before anything is saved.
 
@@ -11,11 +11,10 @@ use std::{
     time::Duration,
 };
 
-use jarvis_contracts::TEXTS;
 use jarvis_local::auditlog::{AuditLog, Rules};
 use jarvis_program::pyjson;
 use jarvis_services::{
-    Place, general, holds,
+    Place, general,
     lifecycle::{Talk, restart_running_voice},
     saving::NotSaved,
     setup::here,
@@ -29,7 +28,6 @@ use jarvis_settings::{
     words::{quoted, strip},
     write::Change,
 };
-use jarvis_system::{folder, state::State};
 use rustix::{
     fs::{MemfdFlags, memfd_create},
     stdio::{dup2_stderr, dup2_stdout},
@@ -41,22 +39,16 @@ use crate::{
     door::{Answer, Done, Undone},
     forget::marked,
     journal::is_coloured,
-    line::{Asked, filled},
+    line::Asked,
     memory::kept_by,
-    overview, plugins, private,
+    plugins,
     shown::{self, said},
     status::Settings,
     tools::{self, Tool},
 };
 
-/// The version of the files that hold the mutes and the authority over what is heard on the PC.
-const VERSION: u64 = 1;
 /// How long the voice service may take to change its voice: it may have to load a model.
 const SPEECH: Duration = Duration::from_secs(180);
-const WAIT: Duration = Duration::from_secs(10);
-/// What is heard on the PC, and what of several programs, in the words of the log.
-const SPEAKERS: &str = TEXTS.at("pc_audio").at("speakers").words();
-const MONITORED: &str = TEXTS.at("pc_audio").at("apps").words();
 const SPEED: [&str; 2] = ["audio", "speech_speed"];
 const VOICE: [&str; 2] = ["audio", "voice"];
 const HEARD: [&str; 2] = ["audio", "transcribe_languages"];
@@ -78,7 +70,6 @@ pub fn answer(asked: &Asked, agent: bool, settings: &Settings, place: &Place) ->
             let adds = asked.value("action") == Some("add");
             language(call, adds, asked.value("code"), &values["audio"])
         }
-        "pc-audio" => pc_audio(call, asked),
         "wake" => wake(call, asked),
         "plugins" => plugins::answer(call, asked, values),
         _ => Err(Undone::fault()),
@@ -186,7 +177,7 @@ impl Call {
     fn close(mut self, code: u8) -> ExitCode {
         if self.agent {
             let said = match self.command {
-                "model" | "pc-audio" | "wake" | "start" | "stop" | "restart" | "setup"
+                "model" | "wake" | "start" | "stop" | "restart" | "setup"
                 | "update" => {
                     agent::lines(self.command, &self.lines.join("\n"), &self.errors, code)
                 }
@@ -522,124 +513,9 @@ fn listed(names: &str) -> Vec<String> {
     names.split(',').map(str::to_owned).collect()
 }
 
-fn pc_audio(call: Call, asked: &Asked) -> Done {
-    let state = asked.value("state").map(|state| state == "on");
-    let authority = asked
-        .value("--authority")
-        .map(|authority| authority == "on");
-    let named = asked.value("--apps").map(listed);
-    let named = named.or_else(|| asked.has("--all-output").then(Vec::new));
-    let restarts = named.is_some() || authority.is_some();
-    let mut changes: Vec<Change<'static>> = Vec::new();
-    changes.extend(state.map(|on| (&["audio", "listen_to_pc"][..], on.into())));
-    changes.extend(named.map(|apps| (&["audio", "pc_audio_apps"][..], apps.into())));
-    let planned = planned(&call.place, &changes)?;
-    let folder = Path::new(&call.place.state).to_owned();
-    Ok(call.goes(move |call| {
-        let mut values = planned;
-        if !changes.is_empty() {
-            values = match call.save(&changes) {
-                Ok(values) => values,
-                Err(code) => return code,
-            };
-        }
-        if state == Some(true)
-            && let Err(why) = unmute(&folder)
-        {
-            call.warn(&said("mute_stays", &[("why", &why)]));
-            return 1;
-        }
-        let audio = &values["audio"];
-        let mut noted = true;
-        if let Some(granted) = authority {
-            if let Err(why) = save_authority(audio, &folder, granted) {
-                call.warn(&said("authority_not_saved", &[("why", &why)]));
-                return 1;
-            }
-            let event = json!({
-                "event": "pc_audio_authority",
-                "granted": granted,
-                "source": source(audio),
-                "via": "cli",
-            });
-            noted = call.audit(&values, &event);
-        }
-        let summary = overview::audio(audio, &folder);
-        call.line(&overview::said("pc_audio", &[("summary", &summary)]));
-        let taken = match restarts {
-            true => call.restart(),
-            false => call.apply("reload_pc_audio", "pc_audio_changed", WAIT),
-        };
-        u8::from(!(taken && noted))
-    }))
-}
-
-/// The programs that are listened to.
-fn apps(audio: &Value) -> impl Iterator<Item = &str> {
-    let apps = audio["pc_audio_apps"].as_array().into_iter().flatten();
-    apps.filter_map(Value::as_str).map(strip)
-}
-
-/// What is heard on the PC, in the words of its log.
-fn source(audio: &Value) -> String {
-    let apps: Vec<_> = apps(audio).filter(|app| !app.is_empty()).collect();
-    match apps[..] {
-        [] => SPEAKERS.to_owned(),
-        [app] => app.to_owned(),
-        _ => filled(MONITORED, &[("apps", &apps.join(", "))]),
-    }
-}
-
-/// Keeps whether whoever is heard there may use the tools, for these programs.
-fn save_authority(audio: &Value, folder: &Path, granted: bool) -> Result<(), String> {
-    let mut apps: Vec<_> = apps(audio).map(str::to_lowercase).collect();
-    apps.sort_unstable();
-    apps.dedup();
-    let path = folder.join("pc-audio-authority.json");
-    let state = json!({"apps": apps, "granted": granted, "version": VERSION});
-    keep(&path, &state)
-}
-
-/// Writes a private file in the state folder.
-fn keep(path: &Path, state: &Value) -> Result<(), String> {
-    let file = State {
-        path,
-        version: VERSION,
-    };
-    let made = path
-        .parent()
-        .map_or(Ok(()), |folder| folder::make(folder).map(drop));
-    let written = made.and_then(|()| file.write(state));
-    written.map_err(|why| trouble(&why, &path.to_string_lossy()))
-}
-
-/// Which inputs the user muted, the microphone and the PC. `None` for a file that is not as Jarvis
-/// writes it, which is no mute.
-fn muted(folder: &Path) -> Option<[bool; 2]> {
-    let Some(text) = private::text(&folder.join("mutes.json"), private::SHORT)? else {
-        return Some([false; 2]);
-    };
-    let saved: Values = serde_json::from_str(&text).ok()?;
-    let is_ours = saved.get("version").and_then(Value::as_u64) == Some(VERSION);
-    is_ours.then(|| ["mic", "pc"].map(|input| saved.get(input) == Some(&true.into())))
-}
-
-/// Lifts the mute of the PC in the running service, or in what it keeps while none runs.
-fn unmute(folder: &Path) -> Result<(), String> {
-    match control::send("unmute_pc", WAIT) {
-        Some(reply) if reply.get("ok") == Some(&true.into()) => Ok(()),
-        Some(reply) => {
-            let why = reply.get("error").filter(|why| holds(why));
-            Err(why.map_or_else(|| said("mute_refused", &[]), text_of))
-        }
-        None => match muted(folder) {
-            Some([mic, true]) => {
-                let state = json!({"mic": mic, "pc": false, "version": VERSION});
-                keep(&folder.join("mutes.json"), &state)
-            }
-            _ => Ok(()),
-        },
-    }
+/// The command of earlier releases does nothing and names what replaced it.
+pub fn pc_audio_is_gone() -> Undone {
+    Undone::wrong(&said("pc_audio_gone", &[]))
 }
 
 fn wake(call: Call, asked: &Asked) -> Done {

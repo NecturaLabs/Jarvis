@@ -8,7 +8,7 @@ is the owner's to say, a workspace from 1 to 10 or the background (Hyprland's sp
 `jarvis-tools` finds the program, has Hyprland start it and looks at the windows until it sees it
 there (`host-rs/tools-desktop/src/open.rs`). It opens nothing on a workspace that has a fullscreen
 game, which can crash when a window joins it. Without it nothing is opened. Python keeps whose
-request it is, what PC audio opened, and which refusal a request had already.
+request it is, and which refusal a request had already.
 
 `open_url` hands one web address to the owner's default browser. It runs only in the owner's own
 request, opens only an address the web tools would read (`WebOps.address`: an address, or a search
@@ -19,7 +19,6 @@ the address once more.
 
 from __future__ import annotations
 
-import itertools
 import re
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
@@ -39,7 +38,6 @@ from jarvis.policy import Origin
 from jarvis_host.pc import desktop
 from jarvis_host.pc.desktop import WORKSPACES, where
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.pc.spawned import SPAWNS, CallerSpawns, WindowId
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -76,8 +74,6 @@ class _Opened(BaseModel):
     spoken: str
     ok: bool
     outside: bool
-    opened: list[desktop.Identity]  # its windows, seen where they belong
-    since: int  # when it was started, as the kernel counts it
 
 
 class _Handed(BaseModel):
@@ -98,25 +94,17 @@ class AppOps:
         apps: Mapping[str, AppConfig],
         *,
         installed: bool = False,
-        spawns: CallerSpawns = SPAWNS,
     ) -> None:
-        """Open what `apps` lists, and with `installed` what is installed on this PC as well.
-
-        What a request heard in PC audio opens is noted in `spawns`, so that the same call may
-        close it later and nothing else.
-        """
+        """Open what `apps` lists, and with `installed` what is installed on this PC as well."""
         super().__init__()
         self._program = program
         self._apps = dict(apps)
         self._installed = installed
-        self._spawns = spawns
 
     @staticmethod
     def _allowed() -> Request:
         """Return the request, unless it may not open a program."""
-        return refuse_unless_owner(
-            current_request(), _SAID["action"], allow_delegated=True, allow_scheduled=True
-        )
+        return refuse_unless_owner(current_request(), _SAID["action"], allow_scheduled=True)
 
     def _setting(self, request: Request) -> dict[str, Any]:
         return {
@@ -149,10 +137,6 @@ class AppOps:
         request = self._allowed()
         setting = self._setting(request)
         done = desktop.found(_OPENS.act(self._program, args, setting, _not_opened(args)))
-        if request.foreign:
-            # PC audio may then change it, and stop its program if that is new.
-            for window in itertools.starmap(WindowId, done.opened):
-                self._spawns.add(window, since=done.since)
         origin = Origin.PROCESS if done.outside else Origin.TOOL_STATUS
         return Result(
             done.text, origin, ok=done.ok, spoken=done.spoken, note=done.note, acted=not done.ok

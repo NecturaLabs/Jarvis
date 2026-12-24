@@ -119,10 +119,8 @@ class Watcher:
         link = urlsplit(source).scheme in {"http", "https"}
         if ("://" in source and not link) or (link and not is_one_word(source)):
             raise OperationRefusedError(NOT_WATCHED)
-        # A download and minutes of the PC's time: only for the owner, never PC audio alone.
-        refuse_unless_owner(
-            current_request(), say("watch", "action"), allow_delegated=True, allow_scheduled=True
-        )
+        # A download and minutes of the PC's time: only for the owner, never for PC audio.
+        refuse_unless_owner(current_request(), say("watch", "action"), allow_scheduled=True)
         url = self._admit(source) if link else ""
         if not is_one_word(url):  # it may be written as it was met before
             raise OperationRefusedError(NOT_WATCHED)

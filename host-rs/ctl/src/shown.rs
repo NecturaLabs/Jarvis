@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, fs, io, path::Path};
 
 use jarvis_program::pyjson;
-use jarvis_services::{Place, general};
+use jarvis_services::general;
 use jarvis_settings::{
     definition::{DEFINITION, Kind},
     languages::{self, Engine, name_of},
@@ -19,17 +19,11 @@ use crate::{
     forget::marked,
     journal::takes_colour,
     line::{LINE, filled},
-    overview,
     status::Settings,
 };
 
 /// What a command says.
-pub fn answer(
-    name: &str,
-    for_agent: bool,
-    Settings { values, notes }: &Settings,
-    place: &Place,
-) -> Done<String> {
+pub fn answer(name: &str, for_agent: bool, Settings { values, notes }: &Settings) -> Done<String> {
     let audio = &values["audio"];
     let told = |fields| Ok(agent::told(name, fields, notes, 0));
     let lines = match name {
@@ -47,10 +41,6 @@ pub fn answer(
                 "speed",
                 &[("speed", &general(speed.as_f64().unwrap_or(1.0), 6))],
             )]
-        }
-        "pc-audio" => {
-            let summary = overview::audio(audio, Path::new(&place.state));
-            vec![overview::said("pc_audio", &[("summary", &summary)])]
         }
         "wake" => wake(values),
         "voice" if for_agent => return told(voice_fields(audio)),

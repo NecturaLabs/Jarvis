@@ -142,13 +142,12 @@ class Hooks:
     (`Progress`), so a window can show it is not stalled. `commands` says how far the way the
     request was made lets it take a plain command (`shortcuts.Reach`): none by default, so typed
     words always reach the model, and the voice sets it for words spoken to Jarvis.
-    `pc_overlap` is None unless the voice also listens to PC audio; then it says whether PC
-    audio played, held the wake word or was being captured within `echo.OVERLAP_S` of this
-    microphone request. One that stays the owner's is refused a serious call, since nothing
-    asks (#86). `pc_wake_gap_s` is the seconds from PC audio's last
-    wake word to this request's (None: none heard), and `pc_echo` what the signal check found:
-    "echo", "none" or "not_run", or "muted" when PC audio was muted and no check ran, which is only
-    audited (ADR 0056).
+    `pc_overlap` says whether PC audio played around this microphone request (None: nobody looked,
+    as in the voice service, which hears no PC audio). A request with it that stays the owner's
+    is refused a serious call, since nothing asks (#86). `pc_wake_gap_s` is the seconds from PC
+    audio's last wake word to this request's (None: none heard), and `pc_echo` what the signal
+    check found: "echo", "none" or "not_run", or "muted" when PC audio was muted and no check
+    ran, which is only audited (ADR 0056).
     `context` hears how full the model's context is, `{"used", "window", "estimated"}` in tokens:
     after every model call (from its own usage, `estimated` False) and after every tool result
     joins the request (an estimate), and after a compaction. `compacted` hears
@@ -199,7 +198,6 @@ class Hooks:
     progress: Callable[[Progress], None] | None = None
     heard_reply: Callable[[], str | None] = lambda: None
     answering: Callable[[], None] = lambda: None
-    pc_audio_at: float | None = None  # boot clock when the request was heard
     pc_overlap: bool | None = None
     pc_wake_gap_s: float | None = None
     pc_echo: str = ""

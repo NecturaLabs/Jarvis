@@ -15,11 +15,10 @@ get the requirements (issue or brief) and the exact diff range; you never get th
 Check, with file:line evidence for every finding:
 
 1. **Injection matrix** — for every operation, argument or code path the diff adds or changes, fill in a
-   table: the origin of the text that can reach it (owner speech, PC audio with and without the authority
-   grant, web, file, picture, process, shell, plugin or OS skill, Spotify, remembered memory, a scheduled job)
+   table: the origin of the text that can reach it (owner speech, PC audio, web, file, picture, process, shell, plugin or OS skill, Spotify, remembered memory, a scheduled job)
    by the class (`safe`, `deny`) and by whether the call is serious. State the verdict in each cell and the
    test that holds it. A cell the diff makes reachable with no test is a finding. Nothing asks the owner first
-   (ADR 0041), so the refusals are the whole defence: a side effect from PC audio without the grant is refused;
+   (ADR 0041), so the refusals are the whole defence: a side effect from PC audio is refused;
    a serious call heard in PC audio, made just after it or by a scheduled job is refused; an owner-only tool
    (`refuse_unless_owner`) refuses what is not the owner's own words. Text that is not the owner's own speech
    never raises a class or passes a refusal, and a heard request never runs what only the owner may.

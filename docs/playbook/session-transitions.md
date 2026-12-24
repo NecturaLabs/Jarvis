@@ -26,8 +26,8 @@ The Omarchy shell draws the lock screen itself (`WlSessionLock`) and does not te
 stops at a lock: by default it keeps listening, and anyone at the locked PC can talk to it.
 
 With `audio.listen_when_locked = false`, Jarvis asks the shell (`omarchy-shell lock isLocked`, a few
-milliseconds) before it takes a request: after the wake word, once a follow-up is heard, for a request
-spoken over a reply (words that would steer it included), and for a PC-audio request. While locked it takes
+milliseconds) before it takes a request: after the wake word, once a follow-up is heard, and for a request
+spoken over a reply (words that would steer it included). While locked it takes
 none; the wake word still stops its speech. The log says `the wake word was ignored: the screen is locked`. An answer that cannot be read
 counts as locked.
 
@@ -96,7 +96,7 @@ Each command in `jarvisctl --help` crossed with each transition. A cell says how
   before the current handling, so the handling itself is not yet seen.
 - **U**: not tested at all; the lists below say what is missing.
 - **-**: the command does not read or change what the transition changes, so there is nothing to test.
-  `setup`, `spotify-login`, `logs`, `wake` and `pc-audio` are `-` in every column: they
+  `setup`, `spotify-login`, `logs` and `wake` are `-` in every column: they
   write the config or show a log.
 
 "Strata down" is the model server stopped, crashed or restarting with its model file present.

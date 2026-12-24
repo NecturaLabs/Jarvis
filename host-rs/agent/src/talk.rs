@@ -58,15 +58,12 @@ pub(crate) type Tools = Vec<Box<dyn Group>>;
 pub struct Live {
     /// The voice that it speaks in. Empty for the one of the settings.
     pub voice: String,
-    /// Whether it hears what the PC plays. None: as in the settings.
-    pub hears_pc: Option<bool>,
 }
 
 impl Live {
     fn changes(&self) -> impl Iterator<Item = (&'static str, Value)> {
         let voice = (!self.voice.is_empty()).then(|| ("voice", (*self.voice).into()));
-        let hears_pc = self.hears_pc.map(|is_on| ("listen_to_pc", is_on.into()));
-        voice.into_iter().chain(hears_pc)
+        voice.into_iter()
     }
 
     /// Whether `[audio]` says the same.

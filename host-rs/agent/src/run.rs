@@ -730,7 +730,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             }
             let is_own = over.origin == OWNER;
             let request = &self.turn.request;
-            let (is_foreign, is_granted) = (request.foreign, request.delegated);
+            let is_foreign = request.foreign;
             let about = json!({"text": crate::tool::audited(words), "origin": over.origin});
             // Nobody else has a say in a request of the user's, or in one that they took over.
             if !is_own && !(over.origin == PC_AUDIO && is_foreign) {
@@ -755,7 +755,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                     group.heard(words);
                 }
             } else {
-                note = call::note(self.works.calls.setup, is_granted);
+                note = call::note();
                 let heard = call::heard(&note, words);
                 let line = format!("{} {heard}", conversation::heard_more());
                 self.turn.overhears(words, line);
@@ -773,7 +773,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                     Origin::PcAudio
                 },
                 note,
-                granted: !is_own && is_granted,
+                granted: false,
                 typed: String::new(),
                 outside: false,
             });

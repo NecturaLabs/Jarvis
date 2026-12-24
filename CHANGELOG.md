@@ -24,7 +24,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
-  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)).
+  apps to hear ([ADR 0078](docs/adr/0078-callers-talk-to-the-terminal-client.md)). While it runs, the voice service on
+  the same PC drops a request that is only a caller's voice from your speakers.
 - `jarvisctl webchat maintenance --state-dir DIR on` closes Jarvis Web to everyone but its owners while you work on it.
   The page and the terminal client say that Jarvis is under maintenance; `off` opens it again.
 - Every program of Jarvis now logs in one format, with a name for each event and one ID for a request in all of
@@ -1523,6 +1524,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The voice service no longer listens to PC audio, so the panel's switch for it and `jarvisctl pc-audio` are gone. The
+  people in a call talk to `jarvis --pc-audio` in the terminal client instead. The old command says so, exits 2 and
+  changes nothing.
+- Gone with the listener: its recorders, its own wake word, the names it called a caller by and the
+  recordings of PC audio in the voice library. Recordings an earlier release made there are still read.
+- Jarvis can no longer listen to the PC's sound for you (`pc_audio_listen`), and callers can no longer be given your
+  tools. The settings `audio.listen_to_pc`, `audio.pc_audio_apps`, `audio.pc_audio_name`, `audio.pc_audio_recall_s` and
+  `spotify.playlist_changes_by_others` are not read any more. A config file that has them still loads, and the log says to remove them.
 - The control command `play_song` and the `songs/` folder in the state folder: no front end sent a song to the voice
   service any more. Jarvis sings by voice as before.
 - Python's agent loop and its check of tool calls, which `jarvis-tools` replaced. `program`, `engine` and

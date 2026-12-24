@@ -324,7 +324,6 @@ def test_a_request_heard_in_pc_audio_or_scheduled_runs_nothing(home: Path) -> No
     assert op.prepare is not None
     for scope in (
         request_scope(foreign=True),
-        request_scope(foreign=True, delegated=True),
         request_scope(foreign=False, scheduled=True),
         # Regression (ADR 0041 review): a request PC audio played over may be the speakers'
         # words; only a serious command was refused, and a quiet upload is not serious.

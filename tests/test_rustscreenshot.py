@@ -49,9 +49,8 @@ WINDOW = {
     "pid": 7,
     "game": False,
 }
-OPEN = [["0xa1", "1a", "kitty", 7]]
-LIST = {"text": "Open windows:\n1.", "note": "", "rows": ["1."], "windows": [WINDOW], "open": OPEN}
-FAILED = {"kind": "operation", "text": "No picture.", "note": "", "outside": False, "open": None}
+LIST = {"text": "Open windows:\n1.", "note": "", "rows": ["1."], "windows": [WINDOW]}
+FAILED = {"kind": "operation", "text": "No picture.", "note": "", "outside": False}
 # Saves the picture as the program does, and says so; `more` changes the answer.
 SAVES = """
 import shutil
@@ -59,7 +58,7 @@ def saves(call, end="", **more):
     path = f"{call['setting']['folder']}/screenshot-{call['args']['stamp']}{end}.png"
     shutil.copyfile(PICTURE, path)
     done = {"path": path, "what": "the screen", "names_program": False, "copied": True}
-    reply(call, {"done": {**done, "open": None, **more}})
+    reply(call, {"done": {**done, **more}})
 """
 
 
@@ -82,7 +81,7 @@ def test_the_program_takes_the_picture_and_python_shows_it(
 ) -> None:
     script = program(f"""
         reply(hear(), {{"done": {LIST!r}}})
-        saves(hear(), end="-2", what="the kitty window", names_program=True, open={OPEN!r})
+        saves(hear(), end="-2", what="the kitty window", names_program=True)
     """)
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-test")
     monkeypatch.setenv("A_SECRET", "x")
@@ -99,7 +98,7 @@ def test_the_program_takes_the_picture_and_python_shows_it(
     assert (result.origin, result.spoken) == (Origin.PROCESS, "")
     assert result.look is not None
     call = script.told[-1]
-    assert (call["args"]["of"], call["args"]["window"]) == ("window", OPEN[0])
+    assert (call["args"]["of"], call["args"]["window"]) == ("window", ["0xa1", "1a", "kitty", 7])
     given = call["setting"]
     assert given["folder"] == str(tmp_path / "saved")
     assert given["environment"]["WAYLAND_DISPLAY"] == "wayland-test"
@@ -112,7 +111,6 @@ def test_the_program_takes_the_picture_and_python_shows_it(
     "who",
     [
         {"foreign": False},
-        {"foreign": True, "delegated": True},
         {"foreign": False, "noted": "answer"},
         {"foreign": False, "scheduled": True},
     ],
@@ -125,9 +123,7 @@ def test_the_program_is_told_whose_request_it_is(
     with request_scope(**who):
         _shots(script, tmp_path).screenshot({"of": "screen"})
 
-    caller = dict.fromkeys(("foreign", "delegated", "sandboxed", "scheduled", "overlap"), False) | {
-        "noted": ""
-    }
+    caller = dict.fromkeys(("foreign", "sandboxed", "scheduled", "overlap"), False) | {"noted": ""}
     told = script.told[-1]["setting"]["caller"]
     assert told == {**caller, **{key: value for key, value in who.items() if key in caller}}
 
@@ -152,7 +148,7 @@ def test_no_picture_is_taken_when_the_program_did_not_begin(program: Make, tmp_p
         "reply(hear(), {'done': None})",
         "reply(hear(), {'failed': {}})",
         "saves(hear(), path=None)",
-        "saves(hear(), open=[[1]])",
+        "saves(hear(), copied='maybe')",
     ],
 )
 def test_a_picture_that_may_have_been_saved_is_not_taken_again(
@@ -226,7 +222,7 @@ def test_a_file_that_is_no_picture_of_the_programs_is_not_read(
         call = hear()
         path = f"{{call['setting']['folder']}}/screenshot-{{call['args']['stamp']}}.png"
         {make}
-        done = {{"path": path, "what": "", "names_program": False, "copied": True, "open": None}}
+        done = {{"path": path, "what": "", "names_program": False, "copied": True}}
         reply(call, {{"done": done}})
     """)
 

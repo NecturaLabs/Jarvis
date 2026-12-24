@@ -108,9 +108,7 @@ def _earlier(folder: Path) -> TranscriptSearch:
     return TranscriptSearch(folder)
 
 
-def _searching(
-    finder: TranscriptSearch, audit: AuditLog, *, granted: bool = False
-) -> tuple[Agent, ScriptedModel]:
+def _searching(finder: TranscriptSearch, audit: AuditLog) -> tuple[Agent, ScriptedModel]:
     model = ScriptedModel([call("search_transcripts", {"query": "door code"}), say("Done.")])
     registry = Registry([finder.operation(), no_action_operation()])
     agent = Agent(
@@ -121,25 +119,19 @@ def _searching(
         {},
         clock=Clock(),
         earlier=finder.index,
-        audio_authorized=lambda _at: granted,
     )
     finder.attach(lambda: agent.memory.session)
     return agent, model
 
 
 @pytest.mark.parametrize(
-    ("origin", "scheduled", "granted"),
-    [
-        (Origin.PC_AUDIO, False, False),
-        (Origin.PC_AUDIO, False, True),
-        (Origin.OWNER_SPEECH, True, False),
-    ],
+    ("origin", "scheduled"), [(Origin.PC_AUDIO, False), (Origin.OWNER_SPEECH, True)]
 )
 def test_only_the_owners_own_request_may_search_earlier_sessions(
-    tmp_path: Path, origin: Origin, scheduled: bool, granted: bool
+    tmp_path: Path, origin: Origin, scheduled: bool
 ) -> None:
     audit = AuditLog(None)
-    agent, model = _searching(_earlier(tmp_path), audit, granted=granted)
+    agent, model = _searching(_earlier(tmp_path), audit)
 
     agent.handle("what is the door code", NO, origin=origin, scheduled=scheduled)
 

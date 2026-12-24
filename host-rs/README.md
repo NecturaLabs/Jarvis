@@ -234,7 +234,7 @@ what others may write to), and ends with 127, for which systemd does not start a
 | `line/src/read.rs`, `values.rs` | A line read as `argparse` reads it, with what is wrong with it, and what each value may be |
 | `ctl/src/server.rs` | The model server, here or on another machine: its state, its name and how fast it answers |
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
-| `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
+| `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most |
 | `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent` |
 | `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |

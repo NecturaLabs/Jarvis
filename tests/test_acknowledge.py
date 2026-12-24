@@ -25,9 +25,7 @@ from test_voice import (
     Agent,
     Clock,
     DueJobs,
-    Idle,
     Mic,
-    PcAudio,
     Playing,
     Speaker,
     Wake,
@@ -41,7 +39,7 @@ from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 from jarvis_host.audio import FRAME
 from jarvis_host.schedule import Due, Job
-from jarvis_host.voice import GREETINGS, PcListener, VoiceLoop, greetings
+from jarvis_host.voice import GREETINGS, VoiceLoop, greetings
 from jarvis_host.voice import speech as voice_speech
 from jarvis_host.voice.acklines import (
     LINE_TAIL_S,
@@ -65,7 +63,6 @@ SOUNDS = CFG.model_copy(update={"acknowledge": "sounds"})
 OFF = CFG.model_copy(update={"acknowledge": "off"})
 NAMED = {line.format(name="Alex") for line, _plain in WAKE_LINES}
 PLAIN = {plain for _line, plain in WAKE_LINES}
-FRIENDLY = {line.format(name="Friend") for line, _plain in WAKE_LINES}  # PC audio, no name set
 SLOW_S = 0.3  # how long a slow request works before it answers
 
 
@@ -121,13 +118,11 @@ def _voice_loop(
     acks: Acknowledgements | None,
     *,
     cfg: AudioConfig = SPOKEN,
-    pc: PcAudio | None = None,
     transcribe: Callable[[NDArray[np.int16]], str] = lambda _samples: "pause the music",
     due: Callable[[], Sequence[Due]] = tuple,
     vad: EchoVad | None = None,
     clock: Clock | None = None,
 ) -> VoiceLoop:
-    listener = None if pc is None else PcListener(pc, Wake(), EchoVad(), None)
     return VoiceLoop(
         agent,
         mic,
@@ -136,9 +131,7 @@ def _voice_loop(
         speaker,
         cfg,
         transcribe,
-        pc=listener,
         clock=clock or Clock(),
-        pc_retry_s=0,
         due=due,
         acknowledgements=acks,
     )
@@ -587,42 +580,6 @@ def test_before_the_lines_are_made_the_cues_stand_in() -> None:
 
 
 @pytest.mark.usefixtures("quick_taken_line")
-def test_pc_audio_gets_a_wake_line_naming_no_owner_and_no_taken_line() -> None:
-    lines = Lines()
-    speaker = Speaker()
-    agent = Agent(_slow())
-
-    _run(
-        _voice_loop(
-            agent, Mic(Idle(lambda: bool(agent.calls))), speaker, _acks(lines), pc=PcAudio(*REQUEST)
-        )
-    )
-
-    assert [origin for _, origin in agent.calls] == [Origin.PC_AUDIO]
-    assert len(lines.played) == 1
-    assert lines.played[0] in FRIENDLY | PLAIN  # "Friend" with no caller name set
-    assert speaker.cues == []  # neither the wake chime nor the heard cue
-
-
-def test_a_wake_word_pc_audio_said_too_is_answered_without_the_owners_name() -> None:
-    # Whoever said it may be anyone in a call.
-    clock = Clock()
-    lines = Lines()
-    holder: list[VoiceLoop] = []
-
-    def pc_heard() -> None:  # the PC-audio watcher heard the same wake word
-        holder[0].note_pc_wake(clock.now)
-
-    mic = Mic(pc_heard, *SAID_AFTER)
-    holder.append(_voice_loop(Agent(), mic, Speaker(), _acks(lines), clock=clock))
-
-    _run(holder[0])
-
-    assert len(lines.played) == 1
-    assert lines.played[0] in FRIENDLY | PLAIN  # the caller may be anyone: "Friend", never "Alex"
-
-
-@pytest.mark.usefixtures("quick_taken_line")
 def test_a_scheduled_request_is_not_acknowledged() -> None:
     lines = Lines()
     speaker = Speaker()
@@ -844,17 +801,14 @@ def test_the_lines_are_made_on_a_thread_and_ready_once_made() -> None:
 
     until(acks.refresh)()
 
-    named = acks.wake_line(named=True)
-    plain = acks.wake_line(named=False)
+    named = acks.wake_line()
     taken = acks.taken_line()
     assert named is not None
     assert named.text in NAMED | PLAIN
-    assert plain is not None
-    assert plain.text in FRIENDLY | PLAIN
     assert taken is not None
     assert taken.text in TAKEN_LINES
     assert named.seconds == pytest.approx(LINE_S)
-    assert set(lines.rendered) == NAMED | FRIENDLY | PLAIN | set(TAKEN_LINES)
+    assert set(lines.rendered) == NAMED | PLAIN | set(TAKEN_LINES)
 
 
 def test_the_plain_wake_lines_answer_while_the_other_lines_are_still_made() -> None:
@@ -869,8 +823,8 @@ def test_the_plain_wake_lines_answer_while_the_other_lines_are_still_made() -> N
     acks = Acknowledgements(render, lines.play, voice=int, name=lambda: "Alex")
     try:
         acks.refresh()
-        until(lambda: acks.wake_line(named=True) is not None)()
-        line = acks.wake_line(named=True)
+        until(lambda: acks.wake_line() is not None)()
+        line = acks.wake_line()
         assert line is not None
         assert line.text in PLAIN
         assert acks.taken_line() is None
@@ -889,10 +843,10 @@ def test_the_lines_are_made_again_when_the_name_changes() -> None:
 
     name[0] = "Sam"
 
-    early = acks.wake_line(named=True)
+    early = acks.wake_line()
     assert early is None or early.text in PLAIN  # never the old name
     until(acks.refresh)()
-    line = acks.wake_line(named=True)
+    line = acks.wake_line()
     assert line is not None
     assert line.text in {template.format(name="Sam") for template, _plain in WAKE_LINES} | PLAIN
 
@@ -917,7 +871,7 @@ def test_nothing_is_made_again_while_nothing_changed() -> None:
 
     for _ in range(5):
         assert acks.refresh()
-        assert acks.wake_line(named=True) is not None
+        assert acks.wake_line() is not None
 
     assert len(lines.rendered) == made
 
@@ -933,17 +887,13 @@ def test_lines_that_cannot_be_made_are_not_tried_again_for_the_same_voice() -> N
         threading.Event().wait(0.01)
 
     assert len(lines.rendered) == 1
-    assert acks.wake_line(named=True) is None
+    assert acks.wake_line() is None
 
 
 def test_a_line_never_comes_twice_running() -> None:
     acks = _acks(Lines())
 
-    for draw in (
-        lambda: acks.wake_line(named=True),
-        lambda: acks.wake_line(named=False),
-        acks.taken_line,
-    ):
+    for draw in (acks.wake_line, acks.taken_line):
         texts = [line.text for _ in range(40) if (line := draw()) is not None]
         assert len(texts) == 40
         assert all(a != b for a, b in itertools.pairwise(texts))
@@ -958,8 +908,8 @@ def test_a_named_and_a_plain_line_of_one_kind_count_as_the_same_line() -> None:
     }
 
     texts: list[str] = []
-    for named in [True, False] * 20:
-        line = acks.wake_line(named=named)
+    for _ in range(40):
+        line = acks.wake_line()
         assert line is not None
         texts.append(plain.get(line.text, line.text))
 
@@ -999,22 +949,12 @@ def test_a_bare_wake_word_is_greeted_with_the_owners_name_in_some_lines() -> Non
     assert greetings("   ") == list(GREETINGS)
 
 
-def test_some_wake_lines_name_the_owner_or_pc_audios_caller_and_some_do_not() -> None:
-    """The owner, 2026-12-03: a name in some lines; PC audio's caller by its name, or Friend."""
-    acks = Acknowledgements(
-        Lines().render, Lines().play, voice=int, name=lambda: "Alex", caller=lambda: "Robin"
-    )
-    until(acks.refresh)()
+def test_some_wake_lines_name_the_owner_and_some_do_not() -> None:
+    """The owner, 2026-12-03: a name in some lines."""
+    acks = _acks(Lines())
 
-    owners = {line.text for line in (acks.wake_line(named=True) for _ in range(60)) if line}
-    callers = {line.text for line in (acks.wake_line(named=False) for _ in range(60)) if line}
+    owners = {line.text for line in (acks.wake_line() for _ in range(60)) if line}
 
     assert owners & NAMED
     assert owners & PLAIN
     assert owners <= NAMED | PLAIN
-    robin = {template.format(name="Robin") for template, _plain in WAKE_LINES}
-    assert callers & robin
-    assert callers & PLAIN
-    assert not any("Alex" in text for text in callers)
-    assert acks.name(owner=False) == "Robin"
-    assert _acks(Lines()).name(owner=False) == "Friend"  # PC audio's caller with no name set

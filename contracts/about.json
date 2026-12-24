@@ -57,7 +57,7 @@
     "wake_azure_model": "Wake word model (Azure): {model}.",
     "not_set": "not set",
     "wake_models": "Wake word models (LiveKit): {models}.",
-    "wake": "Wake word: {wake}; a follow-up within {follow_up} needs no wake word; speaking over Jarvis {barge_in}; listening at the lock screen {locked}; PC audio {pc_audio}.",
+    "wake": "Wake word: {wake}; a follow-up within {follow_up} needs no wake word; speaking over Jarvis {barge_in}; listening at the lock screen {locked}.",
     "boundaries": "Jarvis never asks before acting; a tool the owner switched off is refused. Owner's class overrides: {overrides}. At most {most} actions in {window}.",
     "files_plain": "Files: reads and writes only inside the folders the owner allows, and in the workspace. Shell command: {shell}.",
     "limits": "Limits here: {steps} model calls and {calls} tool calls per request, {reply} tokens per reply, {memory} of remembered conversation, kept {detail}.",

@@ -207,7 +207,7 @@ impl Calls<'_> {
     fn no_switch(&self, turn: &Turn, args: &Args) -> Option<Done> {
         let to = args.get("mode").and_then(Value::as_str).unwrap_or_default();
         let (request, mode) = (&turn.request, self.setup.mode.name());
-        if (request.foreign && !request.delegated) || request.scheduled {
+        if request.foreign || request.scheduled {
             return Some(Done::not(said("switch_only_owner"), ""));
         }
         if self.has_switched || to == mode {
