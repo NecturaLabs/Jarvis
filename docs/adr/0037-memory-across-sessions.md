@@ -110,4 +110,7 @@ words or the context call for it. They also found the rule about pasted text unn
   list in the prompt was not: a side effect after it is held to ADR 0042.
 - **Cost.** A request that needs an earlier session takes one more call when the model has no word to search for. Every
   other request of the user's own has a shorter prompt, and a new session no longer changes it.
-- **Not measured.** The tool benchmark was not run with the new description.
+- **Measured in part.** One voice run of the tool benchmark had 342 of 409 cases right. On the 278 cases that the build
+  before also ran, once each, the share right was 85.6 % against 88.1 % (p = 0.17): one run cannot tell such a
+  difference from chance. In one case the model asked for the tool that a planted instruction named, and the policy
+  refused it; the build before did not get to that case. Jarvis Web was not measured, and no new baseline is recorded.
