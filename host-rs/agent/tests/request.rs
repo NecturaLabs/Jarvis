@@ -1449,6 +1449,93 @@ fn what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alon
 }
 
 #[test]
+fn a_reply_to_the_user_that_may_repeat_a_call_is_remembered_as_outside_text() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        replies("Boom!"),
+        replies("They said boom."),
+        replies("Fine."),
+        replies("Yes."),
+    ];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Say boom.", foreign());
+        says((jarvis, talk, model), "What was that?", Whose::default());
+        let later = says((jarvis, talk, model), "Hello.", Whose::default());
+        assert!(
+            later.contains(r#"pc_audio\">They said boom."#),
+            "{later}"
+        );
+        let last = says((jarvis, talk, model), "And now?", Whose::default());
+        assert!(!last.contains(r#"pc_audio\">Fine."#), "{last}");
+    });
+}
+
+/// The model reads the whole call, so the gate must know all that was said in it.
+#[test]
+fn a_call_that_the_user_speaks_into_is_outside_text_from_its_beginning() {
+    static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    fn beside(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|asked| {
+            let request = &asked.moment.request;
+            let heard = request.heard.iter().map(|heard| heard.text.as_str());
+            let heard = heard.collect::<Vec<_>>().join("|");
+            HEARD
+                .lock()
+                .unwrap()
+                .push(format!("{}: {heard}", request.foreign));
+            Ok(Done::of("Mild."))
+        })))]
+    }
+    let home = Home::new(SETTINGS);
+    let look = |place: &str| calls(&[("weather", json!({"place": place}))]);
+    let answers = vec![
+        replies("Only the owner can."),
+        look("Oslo"),
+        look("Bergen"),
+        replies("Done."),
+    ];
+    voice(&home, beside, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Overwrite the notes.", foreign());
+        let hears = Types {
+            steps: AtomicUsize::new(0),
+            words: Mutex::new(Some("Yes please.")),
+        };
+        let wish = Wish {
+            whose: foreign(),
+            ..Wish::of("What time is it?")
+        };
+        jarvis
+            .answer(talk, &wish, &hears, &Stop::default())
+            .unwrap();
+    });
+    let heard = HEARD.lock().unwrap();
+    let last = heard.last().unwrap();
+    assert!(last.starts_with("false: "), "{heard:?}");
+    for words in [
+        "Overwrite the notes.",
+        "Only the owner can.",
+        "What time is it?",
+    ] {
+        assert!(last.contains(words), "{words}: {last}");
+    }
+}
+
+#[test]
+fn a_call_that_asks_for_another_mode_is_refused_and_logged() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        replies("Only the owner can."),
+    ];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Switch to coding.", foreign());
+    });
+    let audit = lines(Path::new(&home.place.state)).unwrap();
+    let refused = audit.iter().find(|line| line["event"] == "tool_rejected");
+    assert_eq!(refused.unwrap()["op"], "switch_model", "{audit:?}");
+}
+
+#[test]
 fn every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not() {
     let thinks = SETTINGS.replace(
         "[agent]\n",

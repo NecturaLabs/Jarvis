@@ -166,6 +166,16 @@ impl Talk {
         }
     }
 
+    /// All that the call said and was answered so far, as far as the model still reads it.
+    pub(crate) fn call_so_far(&self) -> Vec<String> {
+        let Conversation { summary, turns, .. } = &self.call.conversation;
+        let both = turns
+            .iter()
+            .flat_map(|turn| [turn.request.clone(), turn.reply.clone()]);
+        let all = [summary.clone()].into_iter().chain(both);
+        all.filter(|words| !words.is_empty()).collect()
+    }
+
     /// What somebody in PC audio said and was answered just before a request of the user, when nothing of
     /// the user came after it. It stays words from outside, and joins this request alone.
     pub(crate) fn just_before(&self, request: &mut Request, now: Duration) -> String {

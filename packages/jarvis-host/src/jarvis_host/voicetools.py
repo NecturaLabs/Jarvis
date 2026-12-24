@@ -55,17 +55,17 @@ class VoiceTools:
 
     def answer(self, asked: Mapping[str, Any]) -> dict[str, object]:
         """Return what the program is told of one step of a call: what came of it, or why not."""
-        op = self.registry().get(str(asked["name"]))
-        if op is None:
-            return _failed("broken", "no such tool")
-        if op.offered is not None and not op.offered():  # switched off during the request
-            return _failed("refused", "it was switched off.")
         steps: dict[object, Callable[[Operation, dict[str, Any]], object]] = {
             "facts": _facts,
             "prepare": self._prepared,
             "run": self._ran,
         }
-        try:
+        try:  # whatever goes wrong, the program waits for an answer
+            op = self.registry().get(str(asked["name"]))
+            if op is None:
+                return _failed("broken", "no such tool")
+            if op.offered is not None and not op.offered():  # switched off during the request
+                return _failed("refused", "it was switched off.")
             with self._scope(obj(asked["about"])):
                 return {"said": steps[asked["step"]](op, obj(asked["args"]))}
         except Exception as exc:

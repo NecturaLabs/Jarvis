@@ -694,6 +694,18 @@ def test_the_tools_are_those_of_the_mode_that_a_request_went_on_in() -> None:
     assert [_step(tools, "run")["said"]["text"] for _ in range(2)] == ["normal", "coding"]
 
 
+def test_a_call_is_answered_even_when_the_tools_cannot_be_had() -> None:
+    def none() -> Registry:
+        raise KeyError
+
+    def unknown() -> bool:
+        raise OSError
+
+    assert _step(VoiceTools(none, Hooks()), "run")["failed"]["how"] == "broken"
+    op = replace(_op(lambda _: Result("done")), offered=unknown)
+    assert _step(_having(op), "run")["failed"]["how"] == "broken"
+
+
 def test_a_tool_reads_whose_the_request_is() -> None:
     seen: list[Any] = []
 

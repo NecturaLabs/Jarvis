@@ -67,6 +67,9 @@ class _Line:
         process, self._link, reader = toolprogram.begin(path, agent=service.about)
         self._process = process
         self._link.settimeout(None)
+        self._saying = (
+            threading.Lock()
+        )  # one line at a time: calls answer from threads of their own
         self.said: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
         # What it says of readings ahead: which one, and whether the model read it.
         self.read: queue.SimpleQueue[tuple[object, object]] = queue.SimpleQueue()
@@ -106,7 +109,7 @@ class _Line:
     def send(self, kind: str, **fields: object) -> None:
         """Say something to the program. One that is gone is told by what it says last."""
         line = json.dumps({"type": kind, **fields}, ensure_ascii=False).encode() + b"\n"
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError), self._saying:
             self._link.sendall(line)
 
     def end(self) -> None:

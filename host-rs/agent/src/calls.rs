@@ -174,6 +174,10 @@ impl Calls<'_> {
         if wanted.name == SWITCHES
             && let Some(refused) = self.no_switch(turn, &wanted.args)
         {
+            if !refused.is_ok {
+                let line = json!({"op": SWITCHES, "reason": refused.text});
+                self.audit.record("tool_rejected", line);
+            }
             return Admitted::Not(refused);
         }
         match self.decided(turn, wanted) {

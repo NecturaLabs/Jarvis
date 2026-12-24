@@ -867,6 +867,7 @@ impl Round<'_> {
         let mut turn = Turn::new(request, limits, remembered(&messages, rules));
         if is_call {
             turn.overheard = vec![asked.words.into()];
+            turn.said_before = talk.call_so_far();
             if !whose.is_scheduled {
                 turn.heard = asked.words.into();
             }
@@ -877,6 +878,9 @@ impl Round<'_> {
             given.words.push(asked.words.into());
         }
         turn.outside = whose.steered_by.first().cloned().unwrap_or_default();
+        if !just_before.is_empty() && turn.outside.is_empty() {
+            turn.outside = call::PC_AUDIO.into(); // the reply may repeat it
+        }
         turn.introduced = std::mem::take(&mut talk.introduced);
         Arc::make_mut(&mut turn.given).remembered = given(&messages, self.tools);
         if let Some(before) = before {

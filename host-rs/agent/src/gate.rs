@@ -196,10 +196,14 @@ impl Rules {
         }
         match caught(|| group.run(asked)) {
             Ok(done) => (done, true),
-            Err(failed) => (
-                self.failed(&failed, asked, group, &ready.digest, audit),
-                false,
-            ),
+            Err(mut failed) => {
+                if failed.how == How::Broken && asked.tool.side_effect {
+                    // It may have done it before it broke, so nobody is told that it did not.
+                    failed.how = How::Uncertain;
+                }
+                let said = self.failed(&failed, asked, group, &ready.digest, audit);
+                (said, false)
+            }
         }
     }
 

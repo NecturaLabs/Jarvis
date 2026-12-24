@@ -122,6 +122,8 @@ pub struct Turn {
     pub added: Vec<String>,
     /// All that was heard in PC audio when it began so, and what of it came later, as it is remembered.
     pub overheard: Vec<String>,
+    /// What the same call said and was answered before this request, which the model reads, too.
+    pub said_before: Vec<String>,
     pub joined: Vec<String>,
     /// The messages after the words of the request, as the model read them last.
     pub work: Vec<Value>,
@@ -189,6 +191,7 @@ impl Turn {
             forgets: false,
             added: Vec::new(),
             overheard: Vec::new(),
+            said_before: Vec::new(),
             joined: Vec::new(),
             work: Vec::new(),
         }
@@ -242,7 +245,9 @@ impl Turn {
     /// text from outside. With `overlap` their words may have been PC audio's, too, and the gate goes by
     /// that.
     pub fn is_taken_over(&mut self, overlap: bool) {
-        let heard = self.overheard.join("\n");
+        let heard: Vec<_> = self.said_before.iter().chain(&self.overheard).collect();
+        let heard = heard.into_iter().map(String::as_str).collect::<Vec<_>>();
+        let heard = heard.join("\n");
         self.request().take_over(heard, overlap);
         if self.outside.is_empty() {
             self.outside = PC_AUDIO.into();

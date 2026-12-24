@@ -656,7 +656,11 @@ impl Conversation {
             budget,
             turns: turns.map(Exchange::of).collect(),
             summary: text(read.get("summary").unwrap_or(&Value::Null)),
-            is_summary_outside: is("summary_outside"),
+            // Only a file that says so has a summary of the user's and Jarvis's own words.
+            is_summary_outside: !matches!(
+                read.get("summary_outside"),
+                None | Some(Value::Bool(false))
+            ),
             is_summary_private: is("summary_private"),
             session: if is_session(session) {
                 session.into()

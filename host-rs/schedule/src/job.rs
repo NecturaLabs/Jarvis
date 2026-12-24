@@ -119,7 +119,7 @@ impl Job {
             every,
             next: entry["next"].as_f64()?,
             // One from before jobs kept these is the user's own.
-            foreign: entry["foreign"] == true,
+            foreign: !matches!(entry.get("foreign"), None | Some(Value::Bool(false))),
             outside: origins(outside.filter_map(Value::as_str)),
         })
     }

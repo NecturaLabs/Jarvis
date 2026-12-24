@@ -1088,6 +1088,19 @@ fn the_mark_of_words_that_take_a_request_over_reaches_the_gate() {
     }
 }
 
+#[test]
+fn nobody_says_that_an_action_which_broke_off_was_not_done() {
+    for (tool, event) in [
+        ("spotify_pause", "tool_uncertain"),
+        ("weather", "tool_failed"),
+    ] {
+        let broke = Script(Box::new(|_| Err(Failed::new(How::Broken, "KeyError"))));
+        let after = Ask::default().with(vec![calls(&[(tool, json!({}))]), replies("So.")], broke);
+        let events = after.events();
+        assert!(events.contains(&event), "{tool}: {events:?}");
+    }
+}
+
 /// The service answers such words on their own. Should any come here, nothing serious is done for them.
 #[test]
 fn a_mark_of_words_over_the_users_own_request_is_never_lost() {
