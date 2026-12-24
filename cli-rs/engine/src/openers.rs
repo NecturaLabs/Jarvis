@@ -12,6 +12,12 @@ static REPLIES: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(jarvis_contracts::REPLIES).expect("contracts/replies.json is JSON")
 });
 
+/// What a call of a tool is answered whose group was not loaded yet.
+pub(crate) fn not_loaded(tool: &str, group: &str) -> String {
+    let said = REPLIES["calls"]["not_loaded"].as_str().unwrap_or_default();
+    said.replace("{tool}", tool).replace("{group}", group)
+}
+
 fn ignoring_case(source: &str) -> Regex {
     Regex::new(&format!("(?is){source}")).expect("a pattern in contracts/replies.json")
 }

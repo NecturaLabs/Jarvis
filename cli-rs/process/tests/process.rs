@@ -3792,6 +3792,27 @@ fn the_next_request_begins_with_the_tools_the_last_one_loaded() {
     }
 }
 
+/// A model that knows a tool by its name need only load its group.
+#[test]
+fn a_tool_whose_group_was_not_loaded_is_told_with_how_to_get_it() {
+    let play = definition("play_song", false, json!({"group":"music"}));
+    let mut offers = tools(&["use_tools"], "there");
+    offers.as_array_mut().unwrap().push(play);
+    for (name, told) in [
+        ("play_song", "Call use_tools with groups [\"music\"]"),
+        ("play_songs", "there is no tool with that name"),
+    ] {
+        let mut other = Other::ready();
+        other.start("r1", "Songs?", speaking(&offers));
+        let call = other.past_audits("model_call");
+        other.asks_for(&call, name, &json!({}));
+        let call = other.past_audits("model_call");
+        let read = call["body"]["messages"].as_array().unwrap().last().unwrap();
+        let read = read["content"].as_str().unwrap();
+        assert!(read.contains(told), "{name}: {read}");
+    }
+}
+
 /// A chat with an exchange about a page after one about nothing of the kind.
 fn two_turns(idle_ms: u64) -> Value {
     let turn = |words: &str, outside: &str| json!({"request":words,"reply":"Yes.","outside":outside,"private":false});
