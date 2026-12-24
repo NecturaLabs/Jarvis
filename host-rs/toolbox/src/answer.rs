@@ -109,13 +109,13 @@ impl Held {
         }
         if jarvis_tools_guides::knows(&call.name) {
             let work = move || jarvis_tools_guides::call(&call.name, call.args, call.setting);
-            // An empty one: it failed inside. It only reads, so Python reads it again.
+            // An empty one: it failed inside, and the caller says that nothing could be read.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }
         if jarvis_tools_about::knows(&call.name) {
             let work = move || jarvis_tools_about::call(&call.name, call.args, call.setting);
-            // An empty one: it failed inside. It only reads, so Python reads it again.
+            // An empty one: it failed inside, and the caller says that nothing could be read.
             let done = tokio::task::spawn_blocking(work).await;
             return done.map_or_else(|_| json!({}), |done| done.unwrap_or(Value::Null));
         }

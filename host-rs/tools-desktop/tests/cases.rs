@@ -1,5 +1,5 @@
-//! The windows and programs that the shared cases name, as Python answers them too
-//! (`contracts/cases/desktop.json`, `tests/test_desktop_cases.py`).
+//! The windows and programs that the shared cases name, as Python answered them
+//! (`contracts/cases/desktop.json`).
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 

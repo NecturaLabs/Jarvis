@@ -48,18 +48,16 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   service or Jarvis Web does. `audio.speech_process` is gone and can be deleted from your settings. `jarvisctl doctor` says
   when the service does not answer ([ADR 0069](docs/adr/0069-one-speech-process.md)).
 - A Rust program, `jarvis-tools`, answers the time and weather and makes the requests for web search, pages and
-  Reddit, also for the research the terminal client asks your server for. Python does its work without it or when it crashes, and always with `web = "python"` under `[tools]`.
+  Reddit, also for the research the terminal client asks your server for.
 - `jarvis-tools` can also work out the whole answers of web searches, pages, pictures and Reddit threads, in the same
-  words as Python. `web_answers = "python"` under `[tools]` turns it off.
+  words as before.
 - `jarvis-tools` also does everything Jarvis does on Spotify, for you and for the accounts connected to your
   server. It shares the saved login with Python, and neither loses it when both renew it at once. Python does it all
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
-  accounts. Python does it without the program, and always with `media = "python"` under `[tools]`.
-- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say. Each group has a switch
-  under `[tools]`, and `"python"` there gives it back to Python: `pc`, `desktop`, `commands`, `processes`, `memory`,
-  `schedule`, `artifacts`, `documents`, `calculate`, `guides` and `about`. Without the program Python does its work, but
-  for the pages of reports and the health of your drives. The voice service takes about 2 MB more memory of its own
+  accounts.
+- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say.
+  The voice service takes about 2 MB more memory of its own
   when idle and about 6 MB more once most groups were used.
 - `program = "rust"` under `[agent]` has `jarvis-tools` work out what you say, from your words to the sentences of the
   answer. Python keeps the microphone, the voice and the sounds. The conversation stays in its file, the model reads
@@ -89,7 +87,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   is said to be unknown. Jarvis Web and people in a call do not get this tool, `disk_health`.
 - `jarvis-tools` reads the guides Jarvis works by: its own, yours, those of the plugins you enabled and Omarchy's.
 - `jarvis-tools` can also switch the model and the profile when Jarvis does it for you, by the same rules and under the
-  same locks. `switching = "python"` under `[tools]` turns it off.
+  same locks.
 - `jarvis-tools` says what Jarvis is and how it is set up, and reads its own settings files for the model. The value of a
   setting whose name Jarvis does not know, such as a misspelt one, is left out.
 - `jarvis-tools` runs the shell commands you say and those in a project folder, also the ones that go on in the
@@ -133,8 +131,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
-  leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
-  program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
+  leaves the checkout as it is. A rollback brings back the programs of before. A program built from other
+  sources than the checkout has now is not used, and the log says why. `jarvisctl doctor` names a program that is
+  missing and fails when one cannot be used.
 - The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
   Without a usable engine Jarvis Web says that it is under maintenance,
   `jarvisctl doctor` fails and the log says why.
@@ -435,9 +434,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   key cut over several words, and one with letters of another script that look Latin.
 - The terminal client holds its searches and the places of the weather to the same rule before they leave your computer.
 - `pwd=`, `passwd=` and `pw=` name a password in logs and transcripts, as `password=` does. A folder behind them stays.
-- `artifacts = "rust"` under `[tools]` has `jarvis-tools` make, change, show and delete what Jarvis saves under
-  `artifacts/`. Python does it by default. On either side, a file there that is changed keeps its rights, and one that
-  has a second name on disk (a hard link) is neither read nor changed.
+- `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. A file there that is changed keeps
+  its rights, and one that has a second name on disk (a hard link) is neither read nor changed.
 - The check that decides whether a tool call may run is in Rust, by the same rules
   ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). A call that it gives no answer about is refused, and Jarvis
   says that it could not decide. `gate = "python"` under `[tools]` has Python decide, and `gate = "compare"` also logs
@@ -1531,10 +1529,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the
-  Python code they chose. The program `jarvis-tools` switches the mode and the profile, tells the time and the weather, searches the web, reads pages and Reddit threads, works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
-  is, reads the guides, saves the artifacts, keeps the reminders and what
-  Jarvis knows about you, and searches earlier sessions. A configuration that still has them works and gives a warning that names them.
+- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`,
+  `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the Python code they
+  chose. The program `jarvis-tools` does all of that work. A configuration that still has them works and gives a warning
+  that names them.
+- Python no longer does this work when `jarvis-tools` is missing, was built from other sources or crashes.
+  Jarvis then says that it could not do what you asked, or that it may or may not have been done, and does not do it a
+  second time. `jarvisctl doctor` names the cause and the repair. A program that crashed five times within a minute, or did
+  not start, is tried again a minute later.
+- Switching the mode where Jarvis cannot ask the model server whether it answers: when `model.base_url` is an
+  `https://` address or has a host name other than `localhost`, or when the file with the key cannot be read. Jarvis
+  says so and changes nothing.
 - An unescaped `[` within a character class, and the flags `a` and `L`, in the `window` expression of a program under
   `[apps]`. A program whose expression has one of them is not opened.
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
@@ -1562,7 +1567,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Fixed
 
 - `install.sh --programs` no longer says that nothing changed when a kept build has put other programs in place.
-- `jarvisctl` leaves a command to Python when its Rust program prints its version and then hangs or crashes.
 - `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
   and no longer once the server runs again.
 - `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
@@ -1579,6 +1583,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A screenshot ends at once when you stop it, also while the clipboard program hangs.
 - While the model loads, the working line of Jarvis Web says so instead of "Thinking…". Colour-blind people can tell the
   colours of its charts apart.
+- A site is no longer released with a page that a program was halfway through writing.
+- Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.

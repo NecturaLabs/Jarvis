@@ -6,7 +6,7 @@
 ## Context and problem statement
 
 `open_app` opens a program from `[apps]` or, with `apps.installed`, any program with a desktop entry
-(`pc/desktopapps.py`). Steam writes a desktop entry for a game only when the owner asks it to make a
+(`host-rs/tools-desktop/src/entries.rs`). Steam writes a desktop entry for a game only when the owner asks it to make a
 shortcut, so on 2026-12-09 a spoken request to launch an installed Steam game found nothing, and the
 model offered to open Steam instead. The owner reported it as a failure. The PC had its games
 installed across Steam libraries and no shortcut for any of them.
@@ -30,7 +30,7 @@ Chosen option: 1. Option 2 leaves every new game unopenable until the owner reme
 shortcut, and option 3 parses an undocumented binary format that changes with Steam's releases, to
 leave out a handful of tools whose names Valve does not change.
 
-- `pc/steamgames.py` reads the libraries under Steam's data folder and `~/.steam/steam`, each folder
+- `host-rs/tools-desktop/src/steam.rs` reads the libraries under Steam's data folder and `~/.steam/steam`, each folder
   once, and every manifest with `StateFlags` bit 4. Proton, Steam Linux Runtime and Steamworks Common
   Redistributables are left out by name. Files over 256 KiB or not UTF-8 are skipped.
 - A game starts as `uwsm-app -- steam steam://rungameid/<id>` and is known by the class

@@ -156,7 +156,7 @@ def test_the_chat_closes_the_file_it_could_not_make_private(
     with pytest.raises(OSError, match="not permitted"):
         handover.write(SONG)
 
-    assert not open_files.under(handover.songs_dir())
+    assert open_files.within(handover.songs_dir()) == []
     assert not list(handover.songs_dir().glob("*"))  # and no file is left behind
 
 
@@ -307,7 +307,7 @@ def test_a_folder_named_like_a_song_is_refused_removed_and_leaks_no_descriptor()
         with pytest.raises(SongRefusedError, match="not a regular file"):
             handover.take(str(folder / "song-0123456789abcdef.wav"))
         assert not (folder / "song-0123456789abcdef.wav").exists()
-    assert not open_files.under(folder)
+    assert open_files.within(folder) == []
 
 
 def test_a_file_over_the_size_cap_is_refused_and_removed_unread(

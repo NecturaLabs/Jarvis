@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import select
 import signal
 import socket
 import sys
@@ -42,11 +41,9 @@ LAST_S: Final = 20.0  # for the look-ups under way to close what they opened, on
 def look_up(ups: LookUps, question: dict[str, Any], held: socket.socket) -> None:
     """Do one look-up and say what it gave, unless the program leaves first."""
     line = wire.Wire(held)
-    left = select.poll()
-    left.register(held, select.POLLRDHUP)
 
     def stopped() -> bool:
-        return bool(left.poll(0))
+        return questions.has_left(held)
 
     def leaves(addresses: Sequence[str]) -> list[str]:
         return may_reach(line, addresses)

@@ -29,6 +29,7 @@ from jarvis import contract, logfiles
 from jarvis.config import AudioConfig, BlueTtsConfig, Config
 from jarvis.longterm.store import MAX_ITEMS, MemoryStore
 from jarvis.voiceconfig import BlueTtsVoiceConfig, PocketTtsConfig, PocketTtsVoiceConfig
+from jarvis_host import toolprogram
 from jarvis_host.webchat import maintenance, memories, profile
 from jarvis_host.webchat.images import (
     MAX_IMAGE_BYTES,
@@ -87,6 +88,15 @@ def speech(folder: Path) -> Speech:
     )
     cfg = Config(data_dir=folder / "data", audio=audio)
     return Speech(cfg, engine=Models().engine(cfg))
+
+
+@pytest.fixture(autouse=True)  # ruff: ignore[pytest-fixture-autouse] - its server asks it in most tests
+def _tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give Python's server the program that keeps the memories."""
+    program = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
+    if not program.is_file():
+        pytest.skip("jarvis-tools is not built (host-rs/)")
+    monkeypatch.setattr(toolprogram, "BUILT", program)
 
 
 @pytest.fixture

@@ -110,7 +110,7 @@ is the one exception: its persona is its own, so a contained call from PC audio 
 
 The window, program and browser rules spared any fullscreen window, so a fullscreen editor kept
 every program from opening and the owner was told it could crash. They now spare one that may be a
-game (`pc/crashrisk.py`): every fullscreen window except one whose class belongs to an installed
+game (`host-rs/tools-desktop/src/game.rs`): every fullscreen window except one whose class belongs to an installed
 program whose desktop entry names no game, or is one of Omarchy's terminal windows or a web app's. A
 window Hyprland lists as a game (its content type, or the `game` tag Omarchy's window rules set) is
 always spared. A window whose program is not known still counts as a game,

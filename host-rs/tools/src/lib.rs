@@ -1205,7 +1205,7 @@ mod tests {
         };
         let answer = |ok: bool| json!({"answer": {"ok": ok, "text": "A name", "acted": !ok}});
         for (result, outcome, error) in [
-            (Value::Null, Outcome::Refused, "left-to-python"),
+            (Value::Null, Outcome::Refused, "not-answered"),
             // The web's.
             (json!({"ok": true, "text": "It's noon."}), Outcome::Ok, ""),
             (
@@ -1368,7 +1368,7 @@ mod tests {
             ended,
             [
                 ["0f3c5a7e", "fetch", "failed", "panicked"],
-                ["0f3c5a7e", "not-a-code", "refused", "left-to-python"],
+                ["0f3c5a7e", "not-a-code", "refused", "not-answered"],
                 ["0f3c5a7e", "spotify_refresh", "failed", "auth"],
                 ["0f3c5a7e", "read_file", "failed", "failed"],
             ]

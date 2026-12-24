@@ -81,6 +81,7 @@ def test_nothing_is_done_without_the_program(tmp_path: Path) -> None:
         with pytest.raises(OperationError) as failed:
             write()
         assert not isinstance(failed.value, UncertainOutcomeError)  # it was never asked
+        assert "could not be written" in str(failed.value)
     assert not list(tmp_path.iterdir())
 
 

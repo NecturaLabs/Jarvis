@@ -354,9 +354,9 @@ def _descendants(of: int) -> list[int]:
     return found
 
 
-def _kill_engine() -> None:
-    """End the engine that works for this test, and nothing else."""
-    for process in _descendants(os.getpid()):
+def _kill_engine(others: list[int]) -> None:
+    """End the engine that works for this test, and none of `others`, which were there before."""
+    for process in [one for one in _descendants(os.getpid()) if one not in others]:
         with contextlib.suppress(OSError):
             if Path(f"/proc/{process}/comm").read_text(encoding="utf-8").strip() == ENGINE:
                 os.kill(process, signal.SIGKILL)
@@ -413,7 +413,7 @@ class _Ends:
                 time.sleep(0.3)  # Whatever is under way there comes to rest.
             self.is_lost.set()
             if self.by == "engine":
-                _kill_engine()
+                _kill_engine(self.others)
                 return False
             if self.by == "server":
                 there = _descendants(os.getpid())

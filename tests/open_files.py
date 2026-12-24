@@ -5,12 +5,11 @@ import gc
 from pathlib import Path
 
 
-def under(folder: Path) -> list[str]:
-    """Those in the folder, and the folder itself. What other tests open or close does not count."""
-    gc.collect()  # closes what waits for Python to close it
-    top = str(folder.resolve())
-    found: list[str] = []
-    for one in Path("/proc/self/fd").iterdir():
-        with contextlib.suppress(FileNotFoundError):  # closed since, as the one that lists them
-            found.append(str(one.readlink()))
-    return [name for name in found if name == top or name.startswith(f"{top}/")]
+def within(folder: Path) -> list[str]:
+    """Return which of them lie in `folder`, itself included. Nothing else that runs counts."""
+    gc.collect()
+    found = list[str]()
+    for held in Path("/proc/self/fd").iterdir():
+        with contextlib.suppress(OSError):  # closed since
+            found.append(str(held.readlink()))
+    return [place for place in found if Path(place).is_relative_to(folder)]

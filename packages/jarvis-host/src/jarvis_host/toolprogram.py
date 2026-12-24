@@ -3,7 +3,7 @@
 It is started on the first call and shared by the whole process. The two talk over a private pair of
 sockets, one JSON object to a line, and the program ends when this end closes. Every call may come
 back without an answer: the program is missing, was built from another version, crashed or could not
-read the call. The caller then answers by itself, as it did before there was a program.
+read the call. The caller then says that it failed: nothing else does the work.
 """
 
 from __future__ import annotations
@@ -47,8 +47,9 @@ BUILT = hostprogram.BUILT / NAME
 SEND_S = 5.0  # for the program to take a line
 _STOPPED: Final[str] = contract.MEDIA["said"]["watch"]["stopped"]
 CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
-CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started again
+CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started for `AGAIN_S`
 CRASH_WINDOW_S = 60.0
+AGAIN_S = 60.0  # how long one that does not start, or crashed too often, is left alone
 # Of a tool's call. The program reads longer lines, for the gate (`rustgate.LONGEST_LINE`).
 # A page of 256 KiB, of which each byte may be six in JSON, with the largest change fits.
 LONGEST_LINE = 1792 * 1024
@@ -237,6 +238,8 @@ class ToolProgram:
         self._alive: set[_Running] = set()  # started and not seen to end, those given up too
         self._crashes: list[float] = []
         self._given_up: tuple[int, ...] | None = None  # the file that is not used, as it was
+        self._again = 0.0  # when that one is tried again
+        self._why = ""  # as it was last said
         self._ids = itertools.count(1)
 
     @property
@@ -429,9 +432,9 @@ class ToolProgram:
 
     def _start(self) -> _Running | None:
         """Start the program; None when it cannot run, or crashed too often (the lock is held)."""
-        if self._given_up == hostprogram.as_it_is(self._path):
-            return None
         now = time.monotonic()
+        if now < self._again and self._given_up == hostprogram.as_it_is(self._path):
+            return None
         self._crashes = [at for at in self._crashes if now - at < CRASH_WINDOW_S]
         if len(self._crashes) >= CRASHES:
             return self._give_up("it crashed too often")
@@ -445,6 +448,7 @@ class ToolProgram:
         limit = struct.pack("ll", int(whole), int(part * 1_000_000))
         link.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, limit)
         running = _Running(process, link)
+        self._why = ""
         self._alive.add(running)
         threading.Thread(
             target=self._listen, args=(running, reader), name=NAME, daemon=True
@@ -452,16 +456,18 @@ class ToolProgram:
         return running
 
     def _give_up(self, why: str) -> None:
+        """Leave the file alone for a while, or until it is another one. No tool works meanwhile."""
         self._given_up = hostprogram.as_it_is(self._path)
+        self._again = time.monotonic() + AGAIN_S
         self._crashes.clear()
-        # Most installs never built it, and the doctor says so: only one that is there, or that
-        # the settings name, has failed.
-        failed = self._path != BUILT or self._path.exists()
-        LOG.log(
-            logging.ERROR if failed else logging.INFO,
-            "The tool program is not used until it is built again or Jarvis starts again: %s.",
-            hostprogram.nameless(why, self._path),
-        )
+        if why != self._why:  # not each minute
+            # A command that only lists the tools works without a build, and the doctor tells of
+            # one that is missing: only one that is there, or that the settings name, has failed.
+            failed = self._path != BUILT or self._path.exists()
+            text = "The tool program is not used for now, so no tool works that needs it: %s."
+            level = logging.ERROR if failed else logging.INFO
+            LOG.log(level, text, hostprogram.nameless(why, self._path))
+        self._why = why
 
     def _listen(self, running: _Running, reader: BinaryIO) -> None:
         """Hand each line to the call it answers until the program ends, then tell every call."""
