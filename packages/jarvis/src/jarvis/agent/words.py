@@ -161,14 +161,8 @@ class AgentWords(AgentLongRun):
         op = self._registry.get(name)
         part = part_chars(self._limits.reply_tokens)
         how = f": {op.in_parts}" if op is not None and op.in_parts else ""
-        cut = "This call was cut off at the length limit of one answer, so only its start arrived"
-        size = f"each at most about {part} characters"
-        if not used:
-            return f"{cut}. Send a call this long as several{how}, {size}."
-        return (
-            f"{cut} and was used. Send the rest from there in further calls{how}, {size}. "
-            "Do not send the start again."
-        )
+        said = contract.PROMPT["calls"]["part_used" if used else "part_unused"]
+        return said.format(how=how, part=part)
 
     def _silent(self, turn: TurnState, results: list[Result], *, after: int = 0) -> bool:
         """Return whether one message's calls end the request in silence (`stay_quiet`).

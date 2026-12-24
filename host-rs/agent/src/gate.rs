@@ -276,7 +276,11 @@ impl Rules {
             line[name] = value;
         }
         audit.record("action_limit", line);
-        Done::not(self.actions.refusal(), "")
+        let refusal = self.actions.refusal();
+        Done {
+            spoken: refusal.spoken,
+            ..Done::not(refusal.text, "")
+        }
     }
 
     /// Where the path of a call leads (`place_of` in `jarvis/operations.py`).

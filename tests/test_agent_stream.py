@@ -41,7 +41,7 @@ from jarvis.sentences import (
     sentence_end,
     split_sentences,
 )
-from jarvis.shortcuts import Reach, Shortcut
+from jarvis.shortcuts import Reach
 from jarvis_host import app
 from jarvis_host.app import no_action_operation, quiet_operation
 
@@ -526,7 +526,7 @@ def test_a_shortcut_reply_is_spoken_through_the_hook() -> None:
     counter = Counter()
     model = ScriptedModel([])
     ear = Ear(model)
-    pause = counter.op("pause", spoken="Paused.", shortcuts=(Shortcut("pause"),))
+    pause = counter.op("spotify_pause", spoken="Paused.")
     agent, _ = _agent(model, [pause])
 
     assert agent.handle("pause", replace(ear.hooks(), commands=Reach.ANY)) == "Paused."

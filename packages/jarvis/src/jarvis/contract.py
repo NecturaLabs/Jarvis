@@ -160,5 +160,7 @@ UPDATES: Final[dict[str, Any]] = _read("updates")
 VOICES: Final[dict[str, Any]] = _read("voices")
 # The languages Jarvis hears, by speech model, and those it speaks, the same in Python and in Rust.
 LANGUAGES: Final[dict[str, Any]] = _read("languages")
+# The plain commands that need no model, the same in Python and in Rust.
+SHORTCUTS: Final[dict[str, Any]] = _read("shortcuts")
 # The pages the web server writes itself, in lines; {names} are filled in, once and with safe HTML.
 PAGES: Final[dict[str, dict[str, list[str]]]] = _read("pages")

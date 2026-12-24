@@ -10,6 +10,7 @@ use std::{
 
 use jarvis_contracts::Json;
 use jarvis_gate::{Args, Heard, Request};
+use jarvis_operations::groups;
 use jarvis_records::typed;
 use jarvis_services::Mode;
 use regex::Regex;
@@ -17,6 +18,7 @@ use rustix::time::{ClockId, clock_gettime};
 use serde_json::Value;
 
 use crate::{
+    ahead::Ahead,
     calls::origins,
     conversation::{self, Conversation, Exchange, whole},
     endings,
@@ -24,6 +26,8 @@ use crate::{
     limits::Limits,
     room::for_memory,
     setup::Setup,
+    shared::Shared,
+    start::Before,
     tool::{Group, prefix},
     turn::{Remembered, Turn, words_of},
 };
@@ -31,6 +35,8 @@ use crate::{
 /// The origins of outside text that a request does not read itself but remembers.
 const MEMORY: &str = "memory";
 const LISTING: &str = "process";
+/// How a request and its reply went, in the voice's own conversation.
+const VOICE: &str = "voice";
 /// Characters of what the look-ups of a request asked for.
 const MOST_LOOKED: usize = 900;
 /// A result of a search in other conversations begins so.
@@ -63,6 +69,9 @@ pub struct Talk {
     pub(crate) tools: Vec<(Mode, Tools)>,
     /// The list of earlier sessions, and the session for which it was made.
     pub(crate) earlier: Option<(String, String)>,
+    pub(crate) ahead: Ahead,
+    /// The file that a running voice service keeps it in.
+    pub(crate) shared: Option<Shared>,
 }
 
 fn now() -> Duration {
@@ -89,7 +98,18 @@ impl Talk {
             made: Vec::new(),
             tools: Vec::new(),
             earlier: None,
+            ahead: Ahead::default(),
+            shared: None,
         }
+    }
+
+    /// A conversation that works with `setup`, whatever the settings say. For a test's own tools.
+    pub fn with(setup: Setup) -> Self {
+        let setup = Arc::new(setup);
+        let mut talk = Self::new(setup.limits.memory_idle_s);
+        talk.made.push(setup.clone());
+        talk.now = Some(setup);
+        talk
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
@@ -104,7 +124,7 @@ impl Talk {
     /// Forgets the conversation when nobody went on with it for long. True when there was one.
     pub(crate) fn expire(&mut self) -> bool {
         let is_over = |last: Duration| (now() - last).as_secs_f64() > self.idle;
-        if self.idle <= 0.0 || !self.last.is_some_and(is_over) {
+        if self.shared.is_some() || self.idle <= 0.0 || !self.last.is_some_and(is_over) {
             return false;
         }
         let had = !self.conversation.is_empty();
@@ -115,6 +135,30 @@ impl Talk {
     /// Gives the conversation the room that it has beside the rest of a question.
     pub(crate) fn makes_room(&mut self, limits: &Limits) {
         self.conversation.budget = for_memory(limits, self.fixed, self.ratio);
+    }
+
+    /// The groups of tools that a request begins with when it goes on with the conversation.
+    pub(crate) fn goes_on_with(&self, setup: &Setup) -> Vec<String> {
+        if !setup.limits.is_routed {
+            return Vec::new();
+        }
+        let groups = groups(&setup.tools);
+        let is_there = |name: &&String| groups.iter().any(|group| group.name == **name);
+        self.loaded.iter().filter(is_there).cloned().collect()
+    }
+
+    /// What the engine is given of the conversation, of which a request reads what was `seen`.
+    pub(crate) fn before(&self, seen: &Conversation, groups: Vec<String>) -> Before {
+        Before {
+            turns: seen.turns.iter().map(Exchange::told).collect(),
+            summary: seen.summary.clone(),
+            is_summary_outside: seen.is_summary_outside,
+            is_summary_private: seen.is_summary_private,
+            budget: seen.budget,
+            cost: seen.cost(),
+            groups,
+            ratio: self.ratio,
+        }
     }
 
     /// Keeps a request that ended, and the reply to it. What the model wrote while words from outside were
@@ -137,6 +181,7 @@ impl Talk {
         }
         let is_own = outside.is_empty();
         let name = Exchange::new_name();
+        let how = self.shared.as_ref().map_or("", |_| VOICE);
         let actions = turn.earlier.iter().chain(&turn.actions).cloned();
         self.conversation.turns.push(Exchange {
             request,
@@ -153,7 +198,8 @@ impl Talk {
             outside,
             when,
             name: name.clone(),
-            ..Exchange::default()
+            said: how.into(),
+            answered: how.into(),
         });
         self.last = Some(now());
         name

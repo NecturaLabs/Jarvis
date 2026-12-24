@@ -14,7 +14,7 @@ use std::{
 use jarvis_program::words::fill;
 use jarvis_records::{bytes, is_session};
 use jarvis_system::state::{State, Unread};
-use regex::Regex;
+use regex::{Captures, Regex};
 use serde_json::{Map, Value, json};
 
 use crate::room::cost;
@@ -100,7 +100,7 @@ pub struct Exchange {
     /// Seconds since 1970, or 0 when that is not known.
     pub when: f64,
     pub name: String,
-    /// What the conversation that the voice and the chat share says of it, as it was read.
+    /// In the voice's own conversation, how it was asked and answered (`contracts/replies.json`).
     pub said: String,
     pub answered: String,
 }
@@ -126,16 +126,22 @@ impl Exchange {
             "" => String::new(),
             looked => fill(said("looked_up"), &[("looked", looked)]),
         };
+        let answered = if self.reply.is_empty() {
+            String::new()
+        } else {
+            mark("answered", &self.answered)
+        };
         let written = format!("{looked}{}", self.reply);
         let reply = match &*self.outside {
             "" => written,
             origin => as_data(origin, &written),
         };
-        let mut last = answer(&self.actions, &reply);
+        let mut last = answer(&self.actions, &(answered + &reply));
         if !self.thought.is_empty() && self.outside.is_empty() {
             last["reasoning_content"] = (*self.thought).into();
         }
-        vec![json!({"role": "user", "content": self.request}), last]
+        let asked = mark("asked", &self.said) + &self.request;
+        vec![json!({"role": "user", "content": asked}), last]
     }
 
     pub fn cost(&self) -> u64 {
@@ -161,6 +167,15 @@ impl Exchange {
             row["thought"] = "".into();
         }
         row
+    }
+
+    /// What tells it apart in a file. One that was saved without a name has one of its words.
+    fn mark(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        let words = [&*self.reply, &self.actions, &self.looked].join("\0");
+        bytes::hex(&bytes::sha256(words.as_bytes())[..8])
     }
 
     fn kept(&self) -> Value {
@@ -214,6 +229,54 @@ impl Exchange {
         turn.is_private |= origins.iter().any(|origin| PRIVATE.contains(origin));
         turn
     }
+}
+
+/// How a turn was asked or answered, as the model reads it. Nothing where that is not known.
+fn mark(what: &str, channel: &str) -> String {
+    let words = SAID[what].get(channel).and_then(Value::as_str);
+    words.map_or_else(String::new, |words| format!("({words}) "))
+}
+
+/// A written reply without its Markdown, its lines joined as sentences (`plain_words`).
+fn plain_words(text: &str) -> String {
+    static PATTERNS: LazyLock<[Regex; 5]> = LazyLock::new(|| {
+        [
+            r"(?m)^[ \t]*(?:```|~~~).*$",
+            r"(?m)^[ \t]*\|?[ \t]*:?-{2,}.*$",
+            r"(?m)^[ \t]*\|(.+?)\|?[ \t]*$",
+            r"(?m)^\s{0,3}(?:#{1,6}|[-*+]|\d+[.)]|>)\s+",
+            r"\[([^\]]+)\]\([^)]*\)",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("a pattern"))
+    });
+    static EMPHASIS: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+        let pattern = r"(\*{1,3}|`+|(?<!\w)_{1,3})(\S(?:.*?\S)?)\1(?!\w)";
+        fancy_regex::Regex::new(pattern).expect("a pattern")
+    });
+    let [fence, rule, row, line_mark, link] = &*PATTERNS;
+    let text = fence.replace_all(text, "");
+    let text = rule.replace_all(&text, "");
+    let text = row.replace_all(&text, |row: &Captures<'_>| {
+        let cells = row[1].split('|').map(str::trim);
+        let cells: Vec<_> = cells.filter(|cell| !cell.is_empty()).collect();
+        cells.join(", ")
+    });
+    let text = line_mark.replace_all(&text, "");
+    let mut text = link.replace_all(&text, "$1").into_owned();
+    for _ in 0..3 {
+        text = EMPHASIS.replace_all(&text, "$2").into_owned(); // one inside another
+    }
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let lines: Vec<_> = lines.collect();
+    let joined = lines.iter().enumerate().map(|(at, line)| {
+        let is_ended = at + 1 == lines.len() || line.ends_with(['.', '!', '?', ':', ';', ',']);
+        if is_ended {
+            (*line).to_owned()
+        } else {
+            format!("{line}.")
+        }
+    });
+    joined.collect::<Vec<_>>().join(" ")
 }
 
 /// `str(value)` of what a file holds in place of a text; nothing where it is not there.
@@ -326,8 +389,11 @@ pub struct Conversation {
     pub is_summary_private: bool,
     /// The session that its transcript has.
     pub session: String,
-    /// What only the conversation of the voice and the chat has in its file. It is kept as it was read.
-    rest: Map<String, Value>,
+    /// Which save of its file this is, and which conversation, for whoever shares the file (`shared.rs`).
+    pub(crate) revision: String,
+    pub(crate) era: String,
+    /// Seconds since 1970 of that save, or 0 for none.
+    pub(crate) saved_at: f64,
 }
 
 impl Conversation {
@@ -339,8 +405,16 @@ impl Conversation {
         }
     }
 
+    /// Forgets all of it. Its file is still the one that was read or written last.
     pub fn clear(&mut self) {
-        *self = Self::new(self.budget);
+        let before = std::mem::take(self);
+        *self = Self {
+            budget: before.budget,
+            revision: before.revision,
+            era: before.era,
+            saved_at: before.saved_at,
+            ..Self::default()
+        };
     }
 
     pub fn is_empty(&self) -> bool {
@@ -501,55 +575,100 @@ impl Conversation {
     /// Writes it to a file for the user alone.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        self.save_at(path, now.unwrap_or_default().as_secs_f64())
+    }
+
+    pub(crate) fn save_at(&self, path: &Path, at: f64) -> std::io::Result<()> {
         let turns: Vec<Value> = self.turns.iter().map(Exchange::kept).collect();
-        let rest = |name: &str, usual: Value| self.rest.get(name).cloned().unwrap_or(usual);
+        // Python reads what is empty here, too, and an earlier version filled it.
         let file = json!({
             "summary": self.summary,
             "summary_outside": self.is_summary_outside,
             "summary_private": self.is_summary_private,
-            "saved_at": now.unwrap_or_default().as_secs_f64(),
-            "revision": rest("revision", "".into()),
+            "saved_at": at,
+            "revision": self.revision,
             "turns": turns,
-            "views": rest("views", json!({})),
-            "budgets": rest("budgets", json!({})),
+            "views": {},
+            "budgets": {},
             "session": self.session,
-            "era": rest("era", "".into()),
+            "era": self.era,
             "version": VERSION,
         });
-        State {
-            path,
-            version: VERSION,
-        }
-        .write(&file)
+        state(path).write(&file)
     }
 
     /// Goes on from one that was saved. A damaged one is set aside. False when there is none to go on from.
     pub fn load(&mut self, path: &Path) -> bool {
-        let state = State {
-            path,
-            version: VERSION,
-        };
-        let read = match state.read() {
+        let read = match state(path).read() {
             Ok(Some(read)) => read,
             Ok(None) | Err(Unread::Unreadable(_) | Unread::Newer) => return false,
         };
+        *self = Self::of(&read, self.budget);
+        !self.is_empty()
+    }
+
+    fn of(read: &Map<String, Value>, budget: u64) -> Self {
         let turns = read.get("turns").and_then(Value::as_array);
         let turns = turns.into_iter().flatten().filter(|turn| turn.is_object());
         let is = |name: &str| read.get(name) == Some(&true.into());
-        let session = read.get("session").and_then(Value::as_str);
-        self.turns = turns.map(Exchange::of).collect();
-        self.summary = text(read.get("summary").unwrap_or(&Value::Null));
-        self.is_summary_outside = is("summary_outside");
-        self.is_summary_private = is("summary_private");
-        self.session = session
-            .filter(|name| is_session(name))
-            .unwrap_or_default()
-            .to_owned();
-        let own = ["revision", "views", "budgets", "era"];
-        self.rest = own
-            .iter()
-            .filter_map(|name| Some(((*name).to_owned(), read.get(*name)?.clone())))
-            .collect();
-        !self.is_empty()
+        let words = |name: &str| read.get(name).and_then(Value::as_str).unwrap_or_default();
+        let saved_at = read.get("saved_at").and_then(Value::as_f64);
+        let session = words("session");
+        Self {
+            budget,
+            turns: turns.map(Exchange::of).collect(),
+            summary: text(read.get("summary").unwrap_or(&Value::Null)),
+            is_summary_outside: is("summary_outside"),
+            is_summary_private: is("summary_private"),
+            session: if is_session(session) {
+                session.into()
+            } else {
+                String::new()
+            },
+            revision: words("revision").into(),
+            era: words("era").into(),
+            saved_at: saved_at.unwrap_or_default(),
+        }
+    }
+
+    /// The voice's own conversation, as its file has it. An earlier version shared the file with a chat
+    /// window, with a summary for each when they had not the same room, and replies that were written.
+    pub fn of_the_voice(read: &Map<String, Value>, budget: u64) -> Self {
+        let mut all = Self::of(read, budget);
+        let own = read.get("views").map(|views| &views["voice"]);
+        if let Some(own) = own.filter(|own| !text(&own["summary"]).is_empty()) {
+            let upto = text(&own["upto"]);
+            if let Some(at) = all.turns.iter().position(|turn| turn.mark() == upto) {
+                all.turns.drain(..=at);
+                all.summary = text(&own["summary"]);
+                all.is_summary_outside = own["outside"] == true;
+                all.is_summary_private = own["private"] == true;
+            }
+        }
+        for turn in all.turns.iter_mut().filter(|turn| turn.answered == "chat") {
+            turn.reply = plain_words(&turn.reply);
+        }
+        all
+    }
+
+    /// Leaves out what holds words from outside or of the user's files, and returns how much went.
+    pub(crate) fn drop_outside(&mut self) -> usize {
+        let before = self.turns.len();
+        self.turns
+            .retain(|turn| turn.outside.is_empty() && !turn.is_private);
+        let gone = before - self.turns.len();
+        if self.summary.is_empty() || !(self.is_summary_outside || self.is_summary_private) {
+            return gone;
+        }
+        self.summary.clear();
+        (self.is_summary_outside, self.is_summary_private) = (false, false);
+        gone + 1
+    }
+}
+
+pub(crate) fn state(path: &Path) -> State<'_> {
+    State {
+        path,
+        version: VERSION,
     }
 }

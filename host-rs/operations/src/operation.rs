@@ -63,6 +63,9 @@ pub struct Operation {
     pub first_note: String,
     #[serde(default)]
     pub in_parts: String,
+    /// Whether a call that the length of an answer cut runs on the part that arrived whole.
+    #[serde(default)]
+    pub runs_cut: bool,
     #[serde(skip)]
     summary: Option<&'static str>,
     #[serde(skip)]

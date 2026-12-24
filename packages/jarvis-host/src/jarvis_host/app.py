@@ -1381,7 +1381,9 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         prompt += web_checks()
         return Setup(prompt, registry, limits, reads_pictures(cfg), client)
 
-    shared = shared_turns(config, via)
+    by_program = via == VOICE_VIA and config.agent.program == "rust"
+    # A program that works out whole requests keeps the conversation as well.
+    shared = None if by_program else shared_turns(config, via)
     switcher = (
         Switcher(config, audit, busy=voice_busy if elsewhere else lambda: False)
         if switches_modes
@@ -1401,7 +1403,6 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statem
         )
     start = conversation_mode or "normal"
     normal = setup("normal") if agent_modes is None else agent_modes.setup(start)
-    by_program = via == VOICE_VIA and config.agent.program == "rust"
     # Jarvis Web chooses what works out its requests by itself (`[webchat] engine`). With a
     # program for the whole of a request, this agent only looks at pictures for the watches.
     plain = web_turn or by_program

@@ -1,0 +1,54 @@
+# ADR: Work out a spoken request in Rust, beside Python's microphone and voice
+
+**Status:** proposed
+**Date:** 2026-12-24
+
+## Context and problem statement
+
+The voice service is Python. Its agent loop, its tools' glue and its memory have been moved to Rust piece by piece,
+and `jarvisctl -p` and Jarvis Web already answer whole requests without Python. The voice still needs Python for the
+microphone, the wake word, the speech models, the speaker and all that is timed around them. Where is the line between
+the two?
+
+## Considered options
+
+1. A program that works out each request, `jarvis-tools`, over a private socket. Python says which words were said, how
+   they were heard, and when to stop. The program says what to say.
+2. Move the audio to Rust first. The speech models and their timing are the largest part and gain nothing from it now.
+3. Keep Python's loop and ask Rust for more of its steps. Python's memory and rules would stay for good.
+
+## Decision outcome
+
+Chosen option: 1, because the line lies where little passes: words in, sentences out.
+
+- One JSON object is one line, and `contracts/voice_agent.json` holds each kind of line. Both languages are tested
+  against it. A line that makes no sense ends the program, and the service says that the request got lost. It is never
+  made again, as its tools may have done something.
+- **Whose words they are is said by the service alone**, by how they were heard, and never read from the words.
+- `program` under `[agent]` chooses: `"python"` is the loop as it was, `"rust"` this program. Python then keeps an agent
+  only to look at pictures for watches.
+
+### The conversation
+
+- The program keeps the conversation in the file of ADR 0035, `conversation.json`, with the same lock, and Python opens
+  it no more. The chat window that shared it is gone, so the file is the voice's own: a summary that an earlier
+  version kept for the voice alone is read once, and none is written. Who writes the file or deletes it meanwhile is
+  still noticed before each request: what the file holds counts, and turns that it never had follow it.
+- A file that somebody deleted is a conversation that ended, so the tools forget what they kept of it, too.
+
+### Reading ahead
+
+- At the wake word the service has the program ask the model for what the next request begins with. The question is the
+  request's own but for the words, so the server reads it once. It is read on a thread of its own. A request that comes
+  meanwhile is made ready beside it, and only its question to the model waits.
+- Nothing is read ahead while a request runs or another reading does.
+
+## Consequences
+
+- Good: one loop, one gate and one set of tools for every front of the PC.
+- Bad: until Python's loop is deleted, each change to it is made in both languages.
+
+## More information
+
+- [0035](0035-one-session-for-voice-and-chat.md), [0081](0081-one-definition-of-the-settings.md),
+  [0086](0086-the-gate-moves-to-rust.md)

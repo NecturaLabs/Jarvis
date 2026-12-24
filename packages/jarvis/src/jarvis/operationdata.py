@@ -30,7 +30,7 @@ _SETS: Final[dict[str, Callable[[list[str]], Collection[str]]]] = {
     "targets": tuple,
 }
 # What a definition says besides the fields of an `Operation`.
-_NOT_FIELDS: Final = frozenset({"summary", "web", "prepares", "offered"})
+_NOT_FIELDS: Final = frozenset({"summary", "web", "prepares", "offered", "runs_cut"})
 
 
 type _Fill = Callable[[Mapping[str, Any]], Any]

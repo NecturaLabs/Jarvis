@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import operationdata, wording
+from jarvis import operationdata, shortcuts, wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
     Operation,
@@ -21,7 +21,6 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
-from jarvis.shortcuts import Shortcut
 from jarvis_host import espeak
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 from jarvis_host.spotify.api import SAVED_PAGE, SEARCH_LIMIT, SpotifyApi, isrc_of, pick_device
@@ -66,50 +65,6 @@ _NOT_PLAYING = say("player", "not_playing")
 NO_VOLUME_CONTROL: Final = say("volume", "not_here")
 _VOLUME_DISALLOWED = "VOLUME_CONTROL_DISALLOW"
 _NAMED_IN_REPLY = LIMITS["named"]
-# Requests that mean one operation and need no model (matched in full, after `normalise`, which
-# strips politeness, punctuation and the assistant's name; it also strips a trailing "now", so
-# "what's playing right now" arrives as "whats playing right").
-_PAUSE = Shortcut(r"(?:pause(?: it| the (?:music|song|playback))?|stop(?: the music| playing)?)")
-_RESUME = Shortcut(
-    r"(?:resume(?: the (?:music|playback))?|continue(?: playing)?|unpause|keep playing|play)"
-)
-_NEXT = Shortcut(
-    r"(?:next(?: (?:song|track|one))?|skip(?: it| this(?: song| track| one)?)?"
-    r"|play the next (?:song|track|one))"
-)
-_PREVIOUS = Shortcut(
-    r"(?:previous(?: (?:song|track|one))?|go back (?:a|one) song"
-    r"|play the previous (?:song|track|one))"
-)
-_SET_VOLUME = Shortcut(
-    r"(?:(?:set|turn) (?:the )?)?volume (?:to )?(?P<percent>\d{1,3})(?: percent|%)?",
-    lambda g: {"percent": int(g["percent"])},
-)
-_VOLUME_STEP = 10
-_LOUDER = Shortcut(
-    r"(?:volume up|turn (?:it|the volume) up|turn up the volume|(?:a bit |a little )?louder)",
-    lambda _g: {"delta": _VOLUME_STEP},
-)
-_QUIETER = Shortcut(
-    r"(?:volume down|turn (?:it|the volume) down|turn down the volume"
-    r"|(?:a bit |a little )?quieter)",
-    lambda _g: {"delta": -_VOLUME_STEP},
-)
-_SHUFFLE_ON = Shortcut(
-    r"(?:shuffle on|turn on shuffle|turn shuffle on|enable shuffle)", lambda _g: {"on": True}
-)
-_SHUFFLE_OFF = Shortcut(
-    r"(?:shuffle off|turn off shuffle|turn shuffle off|disable shuffle|stop shuffling)",
-    lambda _g: {"on": False},
-)
-_NOW_PLAYING = Shortcut(
-    r"(?:(?:whats|what is) (?:playing(?: right)?|this (?:song|track))"
-    r"|what (?:song|track) is this|what am i listening to)"
-)
-_LIKE = Shortcut(
-    r"(?:like this(?: song| track)?|save this (?:song|track)|i like this song"
-    r"|add this song to my (?:library|liked songs))"
-)
 # A bracketed or trailing part that only says which version of a song this is.
 _VERSION_PAREN = re.compile(
     r"\s*[(\[]\s*(?:live|remaster|\d{4}\b|feat\b|ft\b|featuring)[^)\]]*[)\]]", re.IGNORECASE
@@ -1592,7 +1547,7 @@ class SpotifyOps:
             Operation.of(
                 "spotify_pause",
                 self.pause,
-                shortcuts=(_PAUSE,),
+                shortcuts=shortcuts.of("spotify_pause"),
             ),
             Operation.of(
                 "spotify_resume",
@@ -1603,7 +1558,7 @@ class SpotifyOps:
                     else "resume the music"
                 ),
                 prepare=self._prepare_resume,
-                shortcuts=(_RESUME,),
+                shortcuts=shortcuts.of("spotify_resume"),
             ),
             Operation.of(
                 "spotify_seek",
@@ -1617,7 +1572,7 @@ class SpotifyOps:
                 spoken_summary=lambda a: (
                     f"skip {a['count']} tracks" if a.get("count", 1) > 1 else "skip this track"
                 ),
-                shortcuts=(_NEXT,),
+                shortcuts=shortcuts.of("spotify_next"),
             ),
             Operation.of(
                 "spotify_previous",
@@ -1625,12 +1580,12 @@ class SpotifyOps:
                 spoken_summary=lambda a: (
                     f"go back {a['count']} tracks" if a.get("count", 1) > 1 else "go back a track"
                 ),
-                shortcuts=(_PREVIOUS,),
+                shortcuts=shortcuts.of("spotify_previous"),
             ),
             Operation.of(
                 "spotify_set_volume",
                 self.set_volume,
-                shortcuts=(_SET_VOLUME,),
+                shortcuts=shortcuts.of("spotify_set_volume"),
             ),
             Operation.of(
                 "spotify_change_volume",
@@ -1641,13 +1596,13 @@ class SpotifyOps:
                     else _volume_step(int(a["delta"]))
                 ),
                 prepare=self.prepare_volume,
-                shortcuts=(_LOUDER, _QUIETER),
+                shortcuts=shortcuts.of("spotify_change_volume"),
             ),
             Operation.of(
                 "spotify_shuffle",
                 self.shuffle,
                 spoken_summary=lambda a: f"turn shuffle {'on' if a['on'] else 'off'}",
-                shortcuts=(_SHUFFLE_ON, _SHUFFLE_OFF),
+                shortcuts=shortcuts.of("spotify_shuffle"),
             ),
             Operation.of(
                 "spotify_repeat",
@@ -1667,7 +1622,7 @@ class SpotifyOps:
                     f"save {spoken_name(a.get('name', 'this track'))} to your library"
                 ),
                 prepare=lambda _a: self._playing_song(),
-                shortcuts=(_LIKE,),
+                shortcuts=shortcuts.of("spotify_like"),
             ),
             Operation.of(
                 "spotify_library",
@@ -1683,7 +1638,7 @@ class SpotifyOps:
             Operation.of(
                 "spotify_now_playing",
                 self.now_playing,
-                shortcuts=(_NOW_PLAYING,),
+                shortcuts=shortcuts.of("spotify_now_playing"),
             ),
         ]
 

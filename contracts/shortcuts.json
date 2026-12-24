@@ -1,0 +1,144 @@
+{
+  "most_letters": 80,
+  "few_words": 2,
+  "minus": "(?<![a-z0-9])[-\u2010\u2011\u2012\u2013\u2212](?=[0-9])",
+  "dropped": "[^a-z0-9% ]+",
+  "apostrophes": "'\u2019",
+  "openers": "^(?:(?:hey |ok |okay )?(?:please |now |just )*(?:(?:can|could) you (?:please |just )?)?)",
+  "closers": "(?: please| now| for me| thanks| thank you)+$",
+  "says": [
+    {
+      "tool": "spotify_pause",
+      "words": "pause(?: it| the (?:music|song|playback))?|stop(?: the music| playing)?",
+      "args": {}
+    },
+    {
+      "tool": "spotify_resume",
+      "words": "resume(?: the (?:music|playback))?|continue(?: playing)?|unpause|keep playing|play",
+      "args": {}
+    },
+    {
+      "tool": "spotify_next",
+      "words": "next(?: (?:song|track|one))?|skip(?: it| this(?: song| track| one)?)?|play the next (?:song|track|one)",
+      "args": {}
+    },
+    {
+      "tool": "spotify_previous",
+      "words": "previous(?: (?:song|track|one))?|go back (?:a|one) song|play the previous (?:song|track|one)",
+      "args": {}
+    },
+    {
+      "tool": "spotify_set_volume",
+      "words": "(?:(?:set|turn) (?:the )?)?volume (?:to )?(?P<percent>[0-9]{1,3})(?: percent|%)?",
+      "args": {
+        "percent": {
+          "number": "percent"
+        }
+      }
+    },
+    {
+      "tool": "spotify_change_volume",
+      "words": "volume up|turn (?:it|the volume) up|turn up the volume|(?:a bit |a little )?louder",
+      "args": {
+        "delta": 10
+      }
+    },
+    {
+      "tool": "spotify_change_volume",
+      "words": "volume down|turn (?:it|the volume) down|turn down the volume|(?:a bit |a little )?quieter",
+      "args": {
+        "delta": -10
+      }
+    },
+    {
+      "tool": "spotify_shuffle",
+      "words": "shuffle on|turn on shuffle|turn shuffle on|enable shuffle",
+      "args": {
+        "on": true
+      }
+    },
+    {
+      "tool": "spotify_shuffle",
+      "words": "shuffle off|turn off shuffle|turn shuffle off|disable shuffle|stop shuffling",
+      "args": {
+        "on": false
+      }
+    },
+    {
+      "tool": "spotify_like",
+      "words": "like this(?: song| track)?|save this (?:song|track)|i like this song|add this song to my (?:library|liked songs)",
+      "args": {}
+    },
+    {
+      "tool": "spotify_now_playing",
+      "words": "(?:whats|what is) (?:playing(?: right)?|this (?:song|track))|what (?:song|track) is this|what am i listening to",
+      "args": {}
+    },
+    {
+      "tool": "time_now",
+      "words": "what time is it|whats the time|what is the time|tell me the time|(?:the )?time",
+      "args": {
+        "what": "time"
+      }
+    },
+    {
+      "tool": "time_now",
+      "words": "(?:whats|what is) (?:the date|todays date)(?: today)?|what day is (?:it|today)(?: today)?",
+      "args": {
+        "what": "date"
+      }
+    },
+    {
+      "tool": "weather",
+      "words": "(?:whats|what is) the weather(?: like)?|(?:how is|hows) the weather|weather",
+      "args": {
+        "when": "now"
+      }
+    },
+    {
+      "tool": "weather",
+      "words": "(?:whats|what is) the (?:weather(?: like)?|forecast)(?: for)? today|weather today",
+      "args": {
+        "when": "today"
+      }
+    },
+    {
+      "tool": "weather",
+      "words": "(?:whats|what is) the (?:weather(?: like)?|forecast)(?: for)? tomorrow|weather tomorrow",
+      "args": {
+        "when": "tomorrow"
+      }
+    },
+    {
+      "tool": "pc_stats",
+      "words": "(?:how is|hows) (?:my |the )?(?:pc|computer|system) (?:doing|running)|(?:my |the )?(?:pc|computer|system) (?:stats|status|load|usage|specs)",
+      "args": {
+        "programs": false
+      }
+    },
+    {
+      "tool": "pc_stats",
+      "words": "(?:(?:whats|what is) (?:my |the )?)?(?:cpu) (?:usage|load|temperature|temp)",
+      "args": {
+        "programs": false,
+        "about": "cpu"
+      }
+    },
+    {
+      "tool": "pc_stats",
+      "words": "(?:(?:whats|what is) (?:my |the )?)?(?:ram|memory) (?:usage|load|temperature|temp)",
+      "args": {
+        "programs": false,
+        "about": "memory"
+      }
+    },
+    {
+      "tool": "pc_stats",
+      "words": "(?:(?:whats|what is) (?:my |the )?)?(?:gpu|vram) (?:usage|load|temperature|temp)",
+      "args": {
+        "programs": false,
+        "about": "graphics"
+      }
+    }
+  ]
+}

@@ -9,7 +9,7 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import pytest
 from scripted_program import scripts
@@ -29,19 +29,22 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis.shortcuts import Reach
+from jarvis_host import voiceagent
 from jarvis_host.voiceagent import VoiceAgent
 from jarvis_host.voicetools import VoiceTools
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
-    from scripted_program import Make, Scripted
+    from scripted_program import Scripted
 
     from jarvis.audit import AuditLog
 
 LINES: dict[str, Any] = json.loads(
     (Path(__file__).parents[1] / "contracts/voice_agent.json").read_text(encoding="utf-8")
 )
+ABOUT_A_REQUEST = {kind: line for kind, line in LINES["from_agent"].items() if kind != "read"}
 ABOUT = LINES["questions"]["tool"]["asks"]["about"]
 # How a script answers every request, after what it does with one.
 ALWAYS = """
@@ -53,8 +56,16 @@ def asks(what, **about):
 def done(reply="Noon.", outcome="completed"): tell("done", reply=reply, outcome=outcome)
 while True:
     ask = hear()
+    if ask["type"] == "ahead":
+        AHEAD
     if ask["type"] != "ask": continue
 """
+
+
+class Make(Protocol):
+    """Makes a script that does so with a request, and so when it is to read ahead."""
+
+    def __call__(self, body: str, ahead: str = "pass") -> Scripted: ...
 
 
 class Audit:
@@ -71,7 +82,12 @@ class Audit:
 @pytest.fixture
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
     with scripts(tmp_path, monkeypatch) as make:
-        yield lambda body: make(ALWAYS + "".join(f"    {line}\n" for line in body.splitlines()))
+
+        def of(body: str, ahead: str = "pass") -> Scripted:
+            lines = "".join(f"    {line}\n" for line in body.splitlines())
+            return make(ALWAYS.replace("AHEAD", ahead) + lines)
+
+        yield of
 
 
 def _agent(script: Scripted | Path, *ops: Operation, audit: Audit | None = None) -> VoiceAgent:
@@ -86,10 +102,30 @@ def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
 # --- the line -------------------------------------------------------------------------------------
 
 
+def test_the_program_hears_how_far_the_words_may_do_without_the_model(program: Make) -> None:
+    script = program("done(ask['commands'])")
+    assert _agent(script).handle("pause", Hooks()) == "none"
+    assert _agent(script).handle("pause", Hooks(commands=Reach.ANY)) == "any"
+
+
+def test_the_start_of_a_call_that_was_cut_is_read_by_its_own_tool(program: Make) -> None:
+    def whole(cut: str) -> dict[str, Any] | None:
+        return {"song": cut} if cut else None
+
+    sing = replace(_op(lambda _args: Result("")), name="sing", cut_args=whole)
+    script = program(
+        "found = [asks('cut_call', name=name, arguments=cut)"
+        " for name, cut in (('sing', 'la'), ('sing', ''), ('pc_watches', 'la'), ('gone', 'la'))]\n"
+        "done(json.dumps(found))"
+    )
+    reply = _agent(script, sing, _op(lambda _args: Result(""))).handle("sing", Hooks())
+    assert json.loads(reply) == [{"song": "la"}, None, None, None]
+
+
 def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> None:
     script = program(
         "for kind, about in LINES.items(): tell(kind, **about)\n".replace(
-            "LINES", repr(LINES["from_agent"])
+            "LINES", repr(ABOUT_A_REQUEST)
         )
     )
     told: list[object] = []
@@ -106,7 +142,7 @@ def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> N
     )
 
     assert _agent(script).handle("What time is it?", hooks) == "It is noon."
-    assert set(LINES["from_agent"]) == {
+    assert set(ABOUT_A_REQUEST) == {
         *("say", "answering", "hush", "quiet", "slow", "session", "cue", "row", "done")
     }
     assert told.count("waking") == 1  # beside the others, on a thread of its own
@@ -258,15 +294,67 @@ def test_a_fault_of_a_hook_ends_the_request_and_not_the_program(program: Make) -
     assert script.starts == 1
 
 
-def test_the_program_is_ready_before_the_first_request(program: Make) -> None:
-    script = program("done()\n")
+READS = {"prime": "prompt", "prime_if_changed": "if_changed", "prime_conversation": "conversation"}
+
+
+@pytest.mark.parametrize("read", [True, False, None])
+@pytest.mark.parametrize("name", READS)
+def test_the_program_reads_ahead_before_the_first_request(
+    program: Make, name: str, read: bool | None
+) -> None:
+    script = program("done()\n", ahead=f"tell('read', read={read})")
     agent = _agent(script)
 
-    agent.prime_if_changed()
+    came = getattr(agent, name)()
 
+    assert came is (read if name == "prime_conversation" else read is True)
     assert script.starts == 1
     assert agent.handle("Hi", Hooks()) == "Noon."
     assert script.starts == 1
+    asked = script.told[1]  # after the hello
+    assert asked == {"type": "ahead", "request": asked["request"], "what": READS[name]}
+    assert set(asked) == {"type", *LINES["to_agent"]["ahead"]["required"]}
+
+
+def test_nothing_is_read_ahead_while_a_request_or_another_reading_runs(program: Make) -> None:
+    script = program("asks('goes_on')\ndone()\n", ahead="time.sleep(0.5); tell('read', read=True)")
+    agent = _agent(script)
+    meanwhile: list[object] = []
+
+    def cancelled() -> bool:
+        meanwhile.append(agent.prime_conversation())
+        return False
+
+    agent.handle("Hi", Hooks(cancelled=cancelled))
+    first = threading.Thread(target=agent.prime)
+    first.start()
+    time.sleep(0.2)
+
+    assert meanwhile
+    assert set(meanwhile) == {None}
+    assert agent.prime_conversation() is None
+    first.join()
+
+
+def test_a_program_that_ends_while_it_reads_ahead_read_nothing(program: Make) -> None:
+    agent = _agent(program("done()\n", ahead="sys.exit(1)"))
+
+    assert agent.prime_conversation() is False
+    assert agent.handle("Hi", Hooks()) == "Noon."
+
+
+def test_an_answer_that_comes_too_late_is_of_no_later_reading(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(voiceagent, "AHEAD_S", 0.3)
+    late = (
+        "time.sleep(0.6 if ask['request'] == '1' else 0); tell('read', read=ask['request'] != '1')"
+    )
+    agent = _agent(program("done()\n", ahead=late))
+
+    assert agent.prime_conversation() is False
+    monkeypatch.setattr(voiceagent, "AHEAD_S", 10)
+    assert agent.prime_conversation() is True
 
 
 # --- the tools of the service ---------------------------------------------------------------------

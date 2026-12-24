@@ -6,12 +6,17 @@ mod script;
 use std::{
     fs, io,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, channel},
+    },
+    thread,
     time::Duration,
 };
 
 use home::{Home, Nowhere};
 use jarvis_agent::{
+    ahead::What,
     groups,
     request::{Jarvis, Mark, Modes, Reply, Wish},
     run::Hears,
@@ -577,6 +582,24 @@ fn the_web_forgets_a_conversation_that_is_over() {
 
 /// Several requests of one conversation, and what the audit log then holds.
 fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -> Vec<Value> {
+    voice(home, groups, answers, |jarvis, talk, _| {
+        for words in requests {
+            let stop = Stop::default();
+            jarvis
+                .answer(talk, &Wish::of(words), &Quiet, &stop)
+                .unwrap();
+        }
+    });
+    lines(Path::new(&home.place.state)).unwrap()
+}
+
+/// What the voice does in one conversation.
+fn voice(
+    home: &Home,
+    groups: Groups,
+    answers: Vec<Answers>,
+    does: impl FnOnce(&Jarvis<'_>, &mut Talk, &Scripted),
+) {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -584,6 +607,7 @@ fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -
     });
     let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
     let settings = home.place.settings().unwrap().values;
+    let lent = model.clone();
     let jarvis = Jarvis {
         front: Front::Voice,
         place: &home.place,
@@ -592,19 +616,93 @@ fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -
         part: "part".into(),
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
         groups: &groups,
-        models: &move |_, _| Ok(Box::new(model.clone())),
+        models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
         voice: Voice::default(),
         logs: None,
     };
-    let mut talk = jarvis.talk().unwrap();
-    for words in requests {
-        let stop = Stop::default();
-        jarvis
-            .answer(&mut talk, &Wish::of(words), &Quiet, &stop)
-            .unwrap();
-    }
-    lines(Path::new(&home.place.state)).unwrap()
+    does(&jarvis, &mut jarvis.talk().unwrap(), &model);
+}
+
+/// Has the model read ahead, and gives what is told of it once it is.
+fn reads(jarvis: &Jarvis<'_>, talk: &mut Talk, what: What) -> Receiver<Option<bool>> {
+    let (tells, told) = channel();
+    let tells = Box::new(move |read| tells.send(read).unwrap());
+    jarvis.reads_ahead(talk, what, &Stop::default(), tells);
+    told
+}
+
+#[test]
+fn a_request_goes_on_from_what_is_still_being_read() {
+    let home = Home::new(SETTINGS);
+    let (goes_on, may) = channel::<()>();
+    let slow: Answers = Box::new(move |_, _| {
+        may.recv().unwrap();
+        Ok(answer(json!({"content": "It"}), "length"))
+    });
+    let answers = vec![slow, replies("Noon."), replies("It")];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        let first = reads(jarvis, talk, What::Conversation);
+        // Neither a second reading nor a request asks the model meanwhile.
+        for what in [What::Prompt, What::IfChanged, What::Conversation] {
+            assert_eq!(reads(jarvis, talk, what).recv(), Ok(None));
+        }
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                assert_eq!(model.asked.lock().unwrap().len(), 1);
+                goes_on.send(()).unwrap();
+            });
+            let wish = Wish::of("What time is it?");
+            let reply = jarvis.answer(talk, &wish, &Quiet, &Stop::default());
+            assert_eq!(reply.unwrap().text, "Noon.");
+        });
+        assert_eq!(first.recv(), Ok(Some(true)));
+        // The model read the request since, and now the same instructions, but another conversation.
+        assert_eq!(reads(jarvis, talk, What::IfChanged).recv(), Ok(None));
+        assert_eq!(
+            reads(jarvis, talk, What::Conversation).recv(),
+            Ok(Some(true))
+        );
+        while !matches!(reads(jarvis, talk, What::Conversation).recv(), Ok(None)) {}
+        let asked = model.asked.lock().unwrap();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[0]["max_tokens"], 1);
+        assert_eq!(asked[0]["messages"][0], asked[1]["messages"][0]);
+        assert_eq!(
+            asked[2]["messages"][1]["content"],
+            "(said aloud) What time is it?"
+        );
+        assert_eq!(asked[2]["messages"].as_array().unwrap().len(), 3);
+    });
+}
+
+#[test]
+fn a_request_that_is_stopped_waits_for_no_reading() {
+    let home = Home::new(SETTINGS);
+    let (goes_on, may) = channel::<()>();
+    let slow: Answers = Box::new(move |_, _| {
+        let _ = may.recv();
+        Err(fault(Kind::Lost))
+    });
+    voice(
+        &home,
+        tools,
+        vec![slow, replies("It")],
+        |jarvis, talk, model| {
+            let first = reads(jarvis, talk, What::Conversation);
+            let stop = Stop::default();
+            stop.set();
+            let reply = jarvis.answer(talk, &Wish::of("Hi"), &Quiet, &stop).unwrap();
+            assert_eq!((&*reply.text, reply.outcome), ("", "stopped"));
+            assert_eq!(model.asked.lock().unwrap().len(), 1);
+            drop(goes_on);
+            assert_eq!(first.recv(), Ok(Some(false)));
+            // What was not read is read with the next one.
+            while reads(jarvis, talk, What::Conversation).recv() != Ok(Some(true)) {}
+            assert_eq!(model.asked.lock().unwrap().len(), 2);
+        },
+    );
 }
 
 /// Does what is only for the user's own request.

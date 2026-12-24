@@ -74,6 +74,11 @@ class VoiceTools:
             log.exception("a tool of the voice service failed")
             return _failed("broken", type(exc).__name__)
 
+    def start_of(self, name: str, cut: str) -> dict[str, Any] | None:
+        """Return the arguments with which a call that was cut runs after all."""
+        op = self.registry.get(name)
+        return None if op is None or op.cut_args is None else op.cut_args(cut)
+
     @contextlib.contextmanager
     def _scope(self, about: Mapping[str, Any]) -> Generator[None]:
         until = time.monotonic() + float(about["time_left"])

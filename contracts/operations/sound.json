@@ -148,6 +148,7 @@
       "prepares": true,
       "clamped": ["tempo_bpm", "times"],
       "in_parts": "one verse in each call, sung one after the other",
+      "runs_cut": true,
       "contained": true,
       "targets": ["song"]
     },

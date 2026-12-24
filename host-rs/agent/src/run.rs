@@ -33,10 +33,12 @@ use jarvis_system::scope::Stop;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    calls::{Admitted, Calls, Wanted, unknown},
+    calls::{Admitted, Calls, Told, Wanted, unknown},
     gate::Ready,
     model::{Model, Patience, Piece},
     room::{cost, tokens},
+    setup::Setup,
+    shortcuts::Meant,
     tool::{Done, Moment},
     turn::Turn,
 };
@@ -175,6 +177,22 @@ struct Ran {
     took: Duration,
 }
 
+impl Ran {
+    fn log(&self) {
+        let outcome = if self.done.is_ok {
+            log::Outcome::Ok
+        } else {
+            log::Outcome::Failed
+        };
+        log::Event::new(log::Level::Info, "tool.call.ended", "A tool call ended")
+            .code("tool", &self.wanted.name)
+            .outcome(outcome)
+            .took(self.took)
+            .count("chars", self.done.text.chars().count() as u64)
+            .write();
+    }
+}
+
 /// An answer as the model writes it: its words, or the reply in its call.
 #[derive(Default)]
 struct Written {
@@ -304,6 +322,80 @@ fn args(value: &Value) -> Args {
 }
 
 impl Works<'_> {
+    fn runs(&self, wanted: Wanted, ready: Ready, moment: Moment) -> Ran {
+        let began = Instant::now();
+        let run = || {
+            self.hears.before_a_step(); // to make it ready may have taken long
+            self.calls.run(&wanted, &ready, &moment)
+        };
+        let ran = catch_unwind(AssertUnwindSafe(run));
+        let (done, has_ended) = ran.unwrap_or_else(|_| (unknown(), false));
+        Ran {
+            wanted,
+            ready,
+            moment,
+            done,
+            has_ended,
+            took: began.elapsed(),
+        }
+    }
+
+    fn keeps(&self, wanted: &Wanted, told: &Told) {
+        if let Some(keeps) = self.keeps {
+            let (call, tool) = (&wanted.call, &wanted.name);
+            keeps.result(call, tool, &told.kept, told.is_ok, &told.origin);
+        }
+    }
+
+    /// Does what the user's own words plainly ask for, before the model is asked anything. Returns the
+    /// sentence that answers the request, if the tool has one, and the call as a `start` takes it.
+    pub fn plain(&self, turn: &mut Turn, meant: Meant) -> (String, Value) {
+        const CALL: &str = "shortcut";
+        let args = self.calls.logged(&meant.tool, &meant.args);
+        let line = json!({"op": meant.tool, "args": args});
+        self.calls.audit.record("shortcut", line);
+        let wanted = Wanted {
+            id: CALL.into(),
+            call: CALL.into(),
+            name: meant.tool,
+            args: meant.args,
+        };
+        turn.next_message(1);
+        turn.is_plain = true;
+        let admitted = self.calls.admit(turn, &wanted);
+        turn.is_plain = false;
+        let (ran, done) = match admitted {
+            Admitted::Not(done) => (None, done),
+            Admitted::Runs(ready, moment) => {
+                if self.calls.tool(&wanted.name).is_some_and(|it| it.slow) {
+                    self.hears.slow(&wanted.name);
+                }
+                let ran = self.runs(wanted.clone(), ready, moment);
+                ran.log();
+                (ran.has_ended.then_some((ran.ready, ran.moment)), ran.done)
+            }
+        };
+        let answer = done.spoken.clone();
+        let ran = ran.as_ref().map(|(ready, moment)| (ready, moment));
+        let told = self.calls.ran(turn, &wanted, ran, done, &mut String::new());
+        let Some(told) = told else {
+            return Default::default(); // no such words change the mode
+        };
+        self.keeps(&wanted, &told);
+        let arguments = Value::Object(wanted.args.clone()).to_string();
+        let function = json!({"name": wanted.name, "arguments": arguments});
+        turn.work = vec![
+            json!({
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": CALL, "type": "function", "function": function}],
+            }),
+            json!({"role": "tool", "tool_call_id": CALL, "content": told.read}),
+        ];
+        let ran = json!({"name": wanted.name, "args": wanted.args, "result": told.result});
+        (answer, ran)
+    }
+
     /// Works on a `start` until the request is over. A tool that still runs then is waited for.
     pub fn run(&self, turn: &mut Turn, start: Value) -> Ended {
         let request = text(&start, "request").to_owned();
@@ -525,11 +617,11 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                     self.give_up(); // those that were to follow never come
                 }
             }
-            "cut_call" => self.tell(Message::CutArgs {
-                request,
-                id,
-                args: None,
-            }),
+            "cut_call" => {
+                let (name, cut) = (text(&said, "name"), text(&said, "arguments"));
+                let args = self.works.calls.start_of(self.turn, name, cut);
+                self.tell(Message::CutArgs { request, id, args });
+            }
             // Nobody says anything over an answer that is read.
             "heard_out" => self.tell(Message::Heard {
                 request,
@@ -604,22 +696,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             let (works, says) = (self.works, self.says.clone());
             scope.spawn(move || {
                 log::write_to(works.log.clone());
-                let began = Instant::now();
-                let run = || {
-                    works.hears.before_a_step(); // to make it ready may have taken long
-                    works.calls.run(&wanted, &ready, &moment)
-                };
-                let ran = catch_unwind(AssertUnwindSafe(run));
-                let (done, has_ended) = ran.unwrap_or_else(|_| (unknown(), false));
-                let took = began.elapsed();
-                let ran = Ran {
-                    wanted,
-                    ready,
-                    moment,
-                    done,
-                    has_ended,
-                    took,
-                };
+                let ran = works.runs(wanted, ready, moment);
                 let _ = says.send(Said::Ran(Box::new(ran)));
             });
         }
@@ -643,17 +720,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
 
     fn ran(&mut self, ran: Ran) {
         self.running -= 1;
-        let outcome = if ran.done.is_ok {
-            log::Outcome::Ok
-        } else {
-            log::Outcome::Failed
-        };
-        log::Event::new(log::Level::Info, "tool.call.ended", "A tool call ended")
-            .code("tool", &ran.wanted.name)
-            .outcome(outcome)
-            .took(ran.took)
-            .count("chars", ran.done.text.chars().count() as u64)
-            .write();
+        ran.log();
         let ready = ran.has_ended.then_some((&ran.ready, &ran.moment));
         self.came(&ran.wanted, ready, ran.done);
     }
@@ -665,15 +732,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             self.stop(); // it is answered again in the other mode
             return;
         };
-        if let Some(keeps) = self.works.keeps {
-            keeps.result(
-                &wanted.call,
-                &wanted.name,
-                &told.kept,
-                told.is_ok,
-                &told.origin,
-            );
-        }
+        self.works.keeps(wanted, &told);
         if self.is_over {
             self.after.push((wanted.call.clone(), told.read));
         }
@@ -693,21 +752,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         let mut body = said["body"].take();
         let is_the_reply = body["stream"] == true;
         let calls = &self.works.calls;
-        let names = body["tools"].as_array().into_iter().flatten();
-        let names: Vec<String> = names
-            .map(|it| text(&it["function"], "name").into())
-            .collect();
+        let names = named(&body["tools"]);
         let reply = body["tools"].as_array().into_iter().flatten();
         let mut reply = reply.filter(|it| it["function"]["name"] == REPLIES);
         let takes = reply.next().and_then(|it| {
             it["function"]["parameters"]["properties"]["reply"]["maxLength"].as_u64()
         });
-        let own = calls
-            .setup
-            .tools
-            .iter()
-            .filter(|tool| names.contains(&tool.name));
-        body["tools"] = own.map(jarvis_operations::Operation::schema).collect();
+        body["tools"] = in_order(calls.setup, &names);
         let mut only_answers = false;
         if is_the_reply {
             self.turn.asked = Instant::now();
@@ -1229,8 +1280,50 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
     }
 }
 
+/// The names of the tools that a question offers.
+fn named(tools: &Value) -> Vec<String> {
+    let tools = tools.as_array().into_iter().flatten();
+    let names = tools.map(|it| text(&it["function"], "name").into());
+    names.collect()
+}
+
+/// These tools in Jarvis's own order, which the server read them in before.
+fn in_order(setup: &Setup, names: &[String]) -> Value {
+    let own = setup.tools.iter().filter(|tool| names.contains(&tool.name));
+    own.map(jarvis_operations::Operation::schema).collect()
+}
+
+/// What the engine asks the model first for a `start`, which is not asked. None: it asks nothing.
+pub(crate) fn first_question(setup: &Setup, start: Value) -> Option<Value> {
+    let request = text(&start, "request").to_owned();
+    let start: Start = serde_json::from_value(start).ok()?;
+    let (says, said) = channel();
+    let engine = Arc::new(Engine::new({
+        let says = Mutex::new(says.clone());
+        move |message| {
+            let says = says.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = says.send(Some(message));
+        }
+    }));
+    let runs = engine.clone();
+    thread::spawn(move || {
+        let run = || runs.run(start).ok();
+        let _ = catch_unwind(AssertUnwindSafe(run));
+        let _ = says.send(None);
+    });
+    while let Ok(Some(mut said)) = said.recv() {
+        if text(&said, "type") == "model_call" {
+            let mut body = said["body"].take();
+            body["tools"] = in_order(setup, &named(&body["tools"]));
+            let _ = engine.tell(Message::Stop { request });
+            return Some(body);
+        }
+    }
+    None
+}
+
 /// To two decimals, as Python rounds.
-fn hundredths(seconds: f64) -> f64 {
+pub(crate) fn hundredths(seconds: f64) -> f64 {
     format!("{seconds:.2}").parse().unwrap_or(seconds)
 }
 

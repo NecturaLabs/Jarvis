@@ -30,12 +30,14 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
+    ahead::What,
     endings,
     groups::{self, service},
     modes::Shared,
     request::{Beside, Jarvis, Reply, Wish},
     run::Hears,
     server::Servers,
+    shortcuts::Reach,
     tool::Group,
 };
 
@@ -70,9 +72,17 @@ enum Said {
         overlap: Option<bool>,
         #[serde(default)]
         wake_gap_s: Option<f64>,
+        /// Whether plain words may do without the model.
+        #[serde(default)]
+        commands: Reach,
     },
     Stop {
         request: String,
+    },
+    /// To read ahead what the next request begins with.
+    Ahead {
+        request: String,
+        what: What,
     },
     /// Of a `question`, by its number.
     Answer {
@@ -82,8 +92,14 @@ enum Said {
 }
 
 struct Job {
-    wish: Wish,
+    asks: Asks,
     stop: Stop,
+}
+
+enum Asks {
+    Answer(Wish),
+    /// The name that the service has for it, and what is read.
+    Ahead(String, What),
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,6 +143,11 @@ impl Link {
             return Value::Null;
         }
         answer.recv().unwrap_or_default()
+    }
+
+    /// Tells whether the model read ahead. None: there was nothing to do.
+    fn was_read(&self, request: &str, read: Option<bool>) {
+        let _ = self.tell(&json!({"type": "read", "request": request, "read": read}));
     }
 
     /// Ends what waits for the service, as it is gone.
@@ -283,6 +304,7 @@ fn listen(
                 echo,
                 overlap,
                 wake_gap_s,
+                commands,
             } => {
                 ensure!(origin == "owner_speech", "nobody else may ask yet");
                 let stop = Stop::asked_by(service.clone());
@@ -297,8 +319,19 @@ fn listen(
                         overlap,
                         wake_gap_s,
                     }),
+                    commands,
                 };
-                if gives.send(Job { wish, stop }).is_err() {
+                let asks = Asks::Answer(wish);
+                if gives.send(Job { asks, stop }).is_err() {
+                    bail!("nobody works any more");
+                }
+            }
+            Said::Ahead { request, .. } if lock(&link.running).is_some() => {
+                link.was_read(&request, None); // the request reads what it needs
+            }
+            Said::Ahead { request, what } => {
+                let (asks, stop) = (Asks::Ahead(request, what), Stop::asked_by(service.clone()));
+                if gives.send(Job { asks, stop }).is_err() {
                     bail!("nobody works any more");
                 }
             }
@@ -361,18 +394,22 @@ fn work(jobs: &Receiver<Job>, link: &Arc<Link>, about: &About, toolbox: &Arc<Too
 
 /// Tells of a request that could not even begin.
 fn lost(job: &Job, link: &Link, why: &str) {
+    let name = match &job.asks {
+        Asks::Answer(wish) => &wish.name,
+        Asks::Ahead(name, _) => return link.was_read(name, Some(false)),
+    };
     log::Event::new(
         log::Level::Error,
         "agent.request.unready",
         "A request could not begin",
     )
-    .request(&job.wish.name)
+    .request(name)
     .error(log::as_code(why))
     .write();
     let text = endings::said("lost").to_owned();
     let service = Service {
         link,
-        request: &job.wish.name,
+        request: name,
         stop: &job.stop,
     };
     service.say(&text);
@@ -429,12 +466,21 @@ fn answers(
     };
     let mut talk = jarvis.talk()?;
     while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
+        let wish = match &job.asks {
+            Asks::Answer(wish) => wish,
+            Asks::Ahead(name, what) => {
+                let (link, name) = (link.clone(), name.clone());
+                let tells = Box::new(move |read| link.was_read(&name, read));
+                jarvis.reads_ahead(&mut talk, *what, &job.stop, tells);
+                continue;
+            }
+        };
         let service = Service {
             link,
-            request: &job.wish.name,
+            request: &wish.name,
             stop: &job.stop,
         };
-        match jarvis.answer(&mut talk, &job.wish, &service, &job.stop) {
+        match jarvis.answer(&mut talk, wish, &service, &job.stop) {
             Ok(reply) => done(&service, &reply),
             Err(why) => lost(&job, link, &why),
         }
@@ -512,7 +558,8 @@ mod tests {
     fn the_service_is_read_by_the_contract() {
         let about: About = serde_json::from_value(CONTRACT["hello"].clone()).unwrap();
         assert!(about.voice.speaks && about.voice.recalls_s == 180);
-        assert_eq!(names(&CONTRACT["to_agent"]), ["answer", "ask", "stop"]);
+        let kinds = ["ahead", "answer", "ask", "stop"];
+        assert_eq!(names(&CONTRACT["to_agent"]), kinds);
         for (kind, fields) in CONTRACT["to_agent"].as_object().unwrap() {
             let mut least = fields["required"].clone();
             least["type"] = kind.as_str().into();
@@ -550,11 +597,12 @@ mod tests {
             service.waking();
             service.still_waiting();
             service.recorded(&json!({"event": "request"}));
+            service.link.was_read("r", Some(true));
             let (text, outcome) = ("It is noon.".into(), "completed");
             done(&service, &Reply { text, outcome });
         }
         let mut told = Vec::new();
-        for _ in 0..10 {
+        for _ in 0..11 {
             let said = line(&mut ends);
             let kind = said["type"].as_str().unwrap().to_owned();
             let mut wanted = names(&CONTRACT["from_agent"][&kind]);
@@ -568,11 +616,11 @@ mod tests {
         assert_eq!(told, names(&CONTRACT["from_agent"]));
     }
 
-    type Asks = fn(&Service<'_>) -> Value;
+    type Question = fn(&Service<'_>) -> Value;
 
     #[test]
     fn a_question_waits_for_its_answer() {
-        let asks: [(&str, Asks); 3] = [
+        let asks: [(&str, Question); 3] = [
             ("goes_on", |it| {
                 it.before_a_step();
                 it.stop.is_set().into()
@@ -631,12 +679,19 @@ mod tests {
     fn only_the_owner_asks_and_one_request_at_a_time() {
         let (read, jobs) = Ends::new().hears(&[ASK]);
         read.unwrap();
-        assert_eq!((jobs.len(), &*jobs[0].wish.words), (1, "Hi"));
-        assert!(jobs[0].wish.beside.is_none());
-        let over = ASK.replace("}", r#", "overlap": true, "wake_gap_s": 2.5}"#);
+        let wish = |jobs: &[Job]| match &jobs[0].asks {
+            Asks::Answer(wish) => wish.clone(),
+            Asks::Ahead(..) => panic!("nobody asked for that"),
+        };
+        assert_eq!((jobs.len(), &*wish(&jobs).words), (1, "Hi"));
+        assert!(wish(&jobs).beside.is_none());
+        assert_eq!(wish(&jobs).commands, Reach::None);
+        let over = r#", "overlap": true, "wake_gap_s": 2.5, "commands": "any"}"#;
+        let over = ASK.replace("}", over);
         let (_, jobs) = Ends::new().hears(&[&over]);
-        let beside = jobs[0].wish.beside.unwrap();
+        let beside = wish(&jobs).beside.unwrap();
         assert!(beside.overlap && beside.wake_gap_s == Some(2.5));
+        assert_eq!(wish(&jobs).commands, Reach::Any);
         let other = ASK.replace("owner_speech", "pc_audio");
         for (lines, gave) in [
             (&[ASK, ASK] as &[&str], 1),
@@ -650,6 +705,18 @@ mod tests {
             assert!(read.is_err(), "{lines:?}");
             assert_eq!(jobs.len(), gave, "{lines:?}");
         }
+    }
+
+    #[test]
+    fn nothing_is_read_ahead_below_a_request() {
+        let ahead = r#"{"type": "ahead", "request": "p", "what": "if_changed"}"#;
+        let mut ends = Ends::new();
+        let (read, jobs) = ends.hears(&[ahead, ASK, ahead]);
+        read.unwrap();
+        assert_eq!(jobs.len(), 2);
+        assert!(matches!(&jobs[0].asks, Asks::Ahead(name, What::IfChanged) if name == "p"));
+        let nothing = json!({"type": "read", "request": "p", "read": null});
+        assert_eq!(line(&mut ends), nothing);
     }
 
     #[test]

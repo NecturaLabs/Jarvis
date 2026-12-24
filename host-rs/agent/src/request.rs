@@ -9,7 +9,7 @@ use std::{
 
 use jarvis_gate::{Args, Request};
 use jarvis_logs::Labels;
-use jarvis_operations::{Front, Voice, groups};
+use jarvis_operations::{Front, Voice};
 use jarvis_program::{log, words::fill};
 use jarvis_records::{
     bytes, new_session,
@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     audit::{Audit, rules},
     calls::Calls,
-    conversation::{Conversation, Exchange},
+    conversation::Conversation,
     endings,
     fit::Fits,
     gate::Rules,
@@ -36,7 +36,9 @@ use crate::{
     room::fixed,
     run::{Ended, Hears, Keeps, Works},
     setup::{Setup, section},
-    start::{Asked, Before},
+    shared::Shared,
+    shortcuts::{self, Reach},
+    start::Asked,
     talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
     tool::{Desk, GATE, Group, Nobody, audited},
     turn::{Turn, saw},
@@ -69,7 +71,7 @@ pub trait Modes: Sync {
 /// The tools of a conversation, by the settings of a mode.
 pub type Groups<'a> = dyn Fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>> + Sync + 'a;
 /// Who answers the questions of a request in a mode, by the request's name in the logs.
-pub type Models<'a> = dyn Fn(&Setup, &str) -> Result<Box<dyn Model>, String> + Sync + 'a;
+pub type Models<'a> = dyn Fn(&Setup, &str) -> Result<Box<dyn Model + Send>, String> + Sync + 'a;
 
 /// Jarvis, as one front of this program has it.
 pub struct Jarvis<'a> {
@@ -101,6 +103,8 @@ pub struct Wish {
     pub echo: String,
     /// What PC audio did around it. None where nobody listens to that.
     pub beside: Option<Beside>,
+    /// Whether plain words may do without the model.
+    pub commands: Reach,
 }
 
 /// What PC audio did around words that a microphone heard.
@@ -226,7 +230,15 @@ impl Jarvis<'_> {
     /// A conversation in the mode Jarvis is in. An error says what of the settings cannot be used.
     pub fn talk(&self) -> Result<Talk, String> {
         let mut talk = Talk::new(self.limits(self.settings).memory_idle_s);
+        let channels = &self.settings["channels"];
+        if self.front == Front::Voice && channels["shared"] == true {
+            let idle = channels["outside_idle_s"].as_f64().unwrap_or_default();
+            let shared = Shared::new(Path::new(&self.place.state), idle);
+            shared.adopt();
+            talk.shared = Some(shared);
+        }
         self.follow(&mut talk)?;
+        self.reads(&mut talk, false, &self.audit(String::new(), None));
         Ok(talk)
     }
 
@@ -261,6 +273,9 @@ impl Jarvis<'_> {
         talk.conversation.clear();
         self.reset(talk);
         audit.record("memory_cleared", json!({}));
+        if let Some(shared) = &mut talk.shared {
+            shared.replace(&mut talk.conversation);
+        }
     }
 
     /// Lets go of a conversation that nobody goes on with here: what its tools run ends.
@@ -279,7 +294,7 @@ impl Jarvis<'_> {
     }
 
     /// Puts a conversation into the mode that holds now. What runs on for it in the other one ends.
-    fn follow(&self, talk: &mut Talk) -> Result<Arc<Setup>, String> {
+    pub(crate) fn follow(&self, talk: &mut Talk) -> Result<Arc<Setup>, String> {
         let mode = self.modes.current();
         if let Some(now) = talk.now.as_ref().filter(|now| now.mode == mode) {
             return Ok(now.clone());
@@ -352,7 +367,11 @@ impl Jarvis<'_> {
         }
     }
 
-    fn audit<'a>(&self, request: String, hears: Option<&'a (dyn Fn(&Value) + Sync)>) -> Audit<'a> {
+    pub(crate) fn audit<'a>(
+        &self,
+        request: String,
+        hears: Option<&'a (dyn Fn(&Value) + Sync)>,
+    ) -> Audit<'a> {
         let mut tags = json!({"via": self.front.name()});
         if !self.part.is_empty() {
             tags["session"] = (*self.part).into();
@@ -427,6 +446,7 @@ impl Jarvis<'_> {
                 words,
                 when,
                 overlap: wish.beside.is_some_and(|it| it.overlap),
+                commands: wish.commands,
             };
             let tools = self.tools(talk, &setup);
             let round = Round {
@@ -454,24 +474,76 @@ impl Jarvis<'_> {
         }
     }
 
-    /// Brings a conversation up to date for a request, and keeps the request in its session.
-    fn opened(&self, talk: &mut Talk, words: &str, audit: &Audit<'_>, setup: &Setup) -> Session {
+    /// Brings a conversation up to date: with its file, and with what is forgotten by now.
+    pub(crate) fn fresh(&self, talk: &mut Talk, needs_session: bool, audit: &Audit<'_>) {
         if talk.expire() {
             self.reset(talk);
             audit.record("memory_expired", json!({}));
         }
+        self.reads(talk, needs_session, audit);
+    }
+
+    /// Reads the file of a conversation again, if somebody else changed it.
+    fn reads(&self, talk: &mut Talk, needs_session: bool, audit: &Audit<'_>) {
+        let Some(shared) = &mut talk.shared else {
+            return;
+        };
+        let read = shared.pull(&mut talk.conversation, needs_session);
+        if read.is_another || read.dropped > 0 {
+            self.reset(talk);
+        }
+        if let Some(turns) = read.turns {
+            audit.record("conversation_read", json!({"turns": turns}));
+        }
+        if read.dropped > 0 {
+            audit.record("outside_expired", json!({"turns": read.dropped}));
+        }
+    }
+
+    /// Keeps a conversation in its file after a request.
+    fn keeps(&self, talk: &mut Talk, audit: &Audit<'_>) {
+        let Some(shared) = &mut talk.shared else {
+            return;
+        };
+        if let Some(merged) = shared.push(&mut talk.conversation) {
+            if merged.is_another {
+                self.reset(talk);
+            }
+            audit.record("conversation_merged", json!({"turns": merged.turns}));
+        }
+    }
+
+    /// Brings a conversation up to date for a request, and keeps the request in its session.
+    fn opened(&self, talk: &mut Talk, words: &str, audit: &Audit<'_>, setup: &Setup) -> Session {
+        self.fresh(talk, self.keeps_transcripts(), audit);
         let session = &mut talk.conversation.session;
         if self.keeps_transcripts() && session.is_empty() {
             *session = new_session().unwrap_or_default();
         }
-        // It stays as it is while the conversation goes on, so that what the server read stays right.
-        let is_known = |known: &(String, String)| known.0 == *session;
-        if !talk.earlier.as_ref().is_some_and(is_known) {
-            talk.earlier = Some((session.clone(), setup.earlier(self.place, session)));
-        }
-        let keeps = self.session(session);
+        self.lists_earlier(talk, setup);
+        let keeps = self.session(&talk.conversation.session);
         keeps.keep(|it| it.request(words, &[]));
         keeps
+    }
+
+    /// The list of earlier sessions for the instructions. It stays as it is while the conversation goes
+    /// on, so that what the server read stays right.
+    pub(crate) fn lists_earlier(&self, talk: &mut Talk, setup: &Setup) {
+        let session = &talk.conversation.session;
+        if !talk
+            .earlier
+            .as_ref()
+            .is_some_and(|known| known.0 == *session)
+        {
+            talk.earlier = Some((session.clone(), setup.earlier(self.place, session)));
+        }
+    }
+
+    /// The prompt with all that follows it.
+    pub(crate) fn instructions(&self, talk: &Talk, setup: &Setup) -> String {
+        let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
+        let today = jiff::ZonedDateTime::now().date();
+        setup.instructions(self.place, today) + earlier
     }
 }
 
@@ -480,6 +552,7 @@ struct Words<'a> {
     words: &'a str,
     when: f64,
     overlap: bool,
+    commands: Reach,
 }
 
 /// The mark that a request is being answered, which no change of the mode cuts.
@@ -546,7 +619,8 @@ impl Round<'_> {
         let rules = Rules::of(&Value::Object(setup.values.clone()), jarvis.place)
             .map_err(|error| error.to_string())?;
         let model = (jarvis.models)(setup, &self.audit.request)?;
-        let instructions = self.instructions(talk);
+        let instructions = jarvis.instructions(talk, setup);
+        talk.ahead.known = Some((instructions.clone(), setup.mode));
         talk.fixed = fixed(&instructions, &setup.tools);
         talk.makes_room(&setup.limits);
         let seen = talk.conversation.fitted();
@@ -579,12 +653,20 @@ impl Round<'_> {
             keeps: Some(self.keeps),
             log: log::place(),
         };
-        let start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
-        let mut ended = if self.stop.is_set() {
-            None
-        } else {
-            Some(works.run(&mut turn, start))
-        };
+        let plain = self.plain(&works, &mut turn, asked);
+        let answer = plain.as_ref().map_or("", |(answer, _)| answer).to_owned();
+        let mut ended = None;
+        if answer.is_empty() {
+            let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
+            talk.ahead.is_over(self.stop, left);
+            let mut start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
+            if let Some((_, ran)) = plain {
+                start["ran"] = ran;
+            }
+            if !self.stop.is_set() {
+                ended = Some(works.run(&mut turn, start));
+            }
+        }
         talk.learns(&turn);
         if ended.as_ref().is_some_and(|it| !it.switched.is_empty()) {
             return Ok(Came::Switched(turn.into()));
@@ -602,7 +684,11 @@ impl Round<'_> {
             }
             talk.folded(chat, &seen);
         }
-        let mut text = self.ending(ended, &mut turn, talk, &seen);
+        let mut text = if answer.is_empty() {
+            self.ending(ended, &mut turn, talk, &seen)
+        } else {
+            answer
+        };
         if !turn.is_said && !text.trim().is_empty() && !self.stop.is_set() {
             self.hears.say(text.trim());
         }
@@ -627,16 +713,25 @@ impl Round<'_> {
             talk.was_heard(&name, as_said(&heard, true));
             text = heard;
         }
+        if !turn.forgets {
+            jarvis.keeps(talk, self.audit);
+        }
         let outcome = endings::outcome(&turn);
         Ok(Came::Over(Reply { text, outcome }, turn.into()))
     }
 
-    /// The prompt with all that follows it.
-    fn instructions(&self, talk: &Talk) -> String {
-        let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
-        let today = jiff::ZonedDateTime::now().date();
-        let place = self.jarvis.place;
-        self.setup.instructions(place, today) + earlier
+    /// Does what the words ask for if they are a plain command.
+    fn plain(
+        &self,
+        works: &Works<'_>,
+        turn: &mut Turn,
+        asked: &Words<'_>,
+    ) -> Option<(String, Value)> {
+        let name = self.setup.values["persona"]["name"].as_str();
+        let is_offered = |tool: &str| works.calls.tool(tool).is_some();
+        let words = (asked.words, name.unwrap_or_default());
+        let meant = shortcuts::meant(words.0, words.1, asked.commands, is_offered)?;
+        Some(works.plain(turn, meant))
     }
 
     /// The request as it begins, with what the conversation before it brings into it.
@@ -664,11 +759,7 @@ impl Round<'_> {
         }
         if !messages.is_empty() {
             note(turn.request(), &talk.conversation);
-            if limits.is_routed {
-                let groups = groups(&self.setup.tools);
-                let is_there = |name: &&String| groups.iter().any(|group| group.name == **name);
-                turn.loaded = talk.loaded.iter().filter(is_there).cloned().collect();
-            }
+            turn.loaded = talk.goes_on_with(self.setup);
             if !turn.loaded.is_empty() {
                 self.audit
                     .record("tools_kept", json!({"groups": turn.loaded}));
@@ -695,16 +786,7 @@ impl Round<'_> {
         if !beside.trim().is_empty() {
             parts.push(json!({"text": beside, "origin": "own"}));
         }
-        let before = Before {
-            turns: seen.turns.iter().map(Exchange::told).collect(),
-            summary: seen.summary.clone(),
-            is_summary_outside: seen.is_summary_outside,
-            is_summary_private: seen.is_summary_private,
-            budget: seen.budget,
-            cost: seen.cost(),
-            groups: turn.loaded.clone(),
-            ratio: talk.ratio,
-        };
+        let before = talk.before(seen, turn.loaded.clone());
         let session = &talk.conversation.session;
         let is_kept = self.jarvis.keeps_transcripts() && !session.is_empty();
         let asked = Asked {

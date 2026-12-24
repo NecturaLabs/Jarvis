@@ -13,8 +13,9 @@
   "to_agent": {
     "ask": {
       "required": { "request": "r1", "words": "What time is it?", "origin": "owner_speech" },
-      "optional": { "recording": "/run/user/1000/request.wav", "echo": "", "overlap": true, "wake_gap_s": 2.5 }
+      "optional": { "recording": "/run/user/1000/request.wav", "echo": "", "overlap": true, "wake_gap_s": 2.5, "commands": "any" }
     },
+    "ahead": { "required": { "request": "a1", "what": "conversation" }, "optional": {} },
     "stop": { "required": { "request": "r1" }, "optional": {} },
     "answer": { "required": { "question": 1, "said": true }, "optional": {} }
   },
@@ -26,6 +27,7 @@
     "slow": { "tool": "web_read" },
     "session": { "name": "s1" },
     "cue": { "name": "waking" },
+    "read": { "read": true },
     "row": { "event": { "event": "request" } },
     "done": { "reply": "It is noon.", "outcome": "completed" }
   },
@@ -33,6 +35,7 @@
     "goes_on": { "asks": {}, "answers": [true, false] },
     "narrate": { "asks": { "line": "Let me look." }, "answers": [true, false] },
     "heard": { "asks": {}, "answers": ["It is", null] },
+    "cut_call": { "asks": { "name": "sing", "arguments": "{\"notes\": [" }, "answers": [{}, null] },
     "tool": {
       "asks": {
         "step": "facts",

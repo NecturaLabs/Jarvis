@@ -1,10 +1,15 @@
 """The voice service's requests, answered by `jarvis-tools` as Python answers them."""
 
+import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
-from ask_sides import Answer, built, calls, says, unlike
+from ask_sides import Answer, Side, built, calls, says, unlike
 from voice_sides import Talk
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.skipif(not built(), reason="needs the programs of host-rs")
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -19,6 +24,38 @@ SUM = calls(("calculate", {"expression": "12 * 12"}))
 def said(words: str) -> Answer:
     """An answer in the reply's own call."""
     return calls(("no_action", {"reply": words}))
+
+
+# A model that reads ahead writes one token, which nobody uses.
+ONE = says("It")
+FROM_A_PAGE = {"turns": [{"request": "Read it.", "reply": "It is so.", "outside": "web"}]}
+
+
+def _saved(side: Side, name: str, **conversation: object) -> None:
+    """Leave a conversation of an earlier version."""
+    side.state.mkdir(parents=True, exist_ok=True)
+    file = side.state / name
+    file.write_text(json.dumps({"version": 1, "revision": "ef" * 8, **conversation}))
+    file.chmod(0o600)
+
+
+def _chat_window(side: Side) -> None:
+    written = (
+        "# Kettles\n\n- **One**, a [good](https://a.example/) one\n- `Two`\n\n|a|b|\n|---|---|\n"
+    )
+    turn = {"request": "Compare.", "reply": written, "said": "chat", "answered": "chat"}
+    _saved(side, "chat-conversation.json", turns=[turn])
+    (side.state / "shared-turns.jsonl").write_text("{}")
+
+
+def _view(side: Side) -> None:
+    turns = [
+        {"request": f"Request {at}.", "reply": "Done.", "uid": f"{at:016x}"} for at in range(4)
+    ]
+    view = {"summary": "Two requests.", "upto": f"{1:016x}", "outside": True, "private": False}
+    # As large as the chat's room was, so the voice reads its own summary.
+    budgets = {"chat": 900_000}
+    _saved(side, "conversation.json", turns=turns, views={"voice": view}, budgets=budgets)
 
 
 TALKS = {
@@ -104,6 +141,61 @@ TALKS = {
         [{"words": "Forget what we said."}, ASKS],
         [calls(("forget_conversation", {})), said("Forgotten."), said("Noon.")],
     ),
+    "in memory alone": Talk(
+        [ASKS, {**ASKS, "restarts": True}],
+        [SUM, said("144."), said("Noon.")],
+        "[channels]\nshared = false\n",
+    ),
+    "forgotten in memory alone": Talk(
+        [{"words": "Forget what we said."}, ASKS],
+        [calls(("forget_conversation", {})), said("Forgotten."), said("Noon.")],
+        "[channels]\nshared = false\n",
+    ),
+    "after a restart": Talk(
+        [ASKS, {"words": "And that twice?", "restarts": True}, {"words": "Thanks."}],
+        [SUM, said("144."), said("288."), said("Any time.")],
+    ),
+    "after somebody else forgot": Talk(
+        [ASKS, {**ASKS, "file": None}], [SUM, said("144."), said("Noon.")]
+    ),
+    "after somebody else wrote": Talk(
+        [ASKS, {**ASKS, "file": {"revision": "ab" * 8, "era": "cd" * 8, "summary": "Tea."}}],
+        [SUM, said("144."), said("Noon.")],
+    ),
+    "with a damaged file": Talk(
+        [ASKS, {**ASKS, "file": "{"}, {**ASKS, "file": "{", "restarts": True}],
+        [SUM, said("144."), said("Noon."), said("Later.")],
+    ),
+    "long after a page was read": Talk(
+        [
+            {"words": "Read it."},
+            {"words": "What is 12 times 12?", "file": FROM_A_PAGE},
+            {**ASKS, "file": {"older_s": 1000}, "restarts": True},
+        ],
+        [said("I cannot."), SUM, said("144."), said("Noon.")],
+    ),
+    "soon after a page was read": Talk(
+        [{"words": "Read it."}, {**ASKS, "file": FROM_A_PAGE}, {**ASKS, "file": {"older_s": 500}}],
+        [said("I cannot."), said("Noon."), said("Noon again.")],
+    ),
+    "read ahead": Talk(
+        [
+            {"reads": "prime"},
+            {"reads": "prime_if_changed"},
+            {"reads": "prime_conversation"},
+            {"reads": "prime_conversation"},
+            {"words": "What is 12 times 12?"},
+            {"reads": "prime_if_changed"},
+            {"reads": "prime_conversation"},
+            {"reads": "prime_conversation"},
+            {"words": "And that twice?"},
+        ],
+        [ONE, ONE, SUM, said("144."), ONE, said("288.")],
+    ),
+    "read ahead in vain": Talk(
+        [{"reads": "prime_conversation"}, {"reads": "prime_conversation"}, ASKS],
+        [b"no", b"no", b"no", b"no", ONE, said("Noon.")],
+    ),
     "without transcripts": Talk(
         [ASKS, ASKS], [said("Noon."), said("Still noon.")], "[privacy]\ntranscripts = false\n"
     ),
@@ -118,6 +210,30 @@ def test_both_programs_answer_alike(name: str, tmp_path: Path) -> None:
     mine, theirs = TALKS[name].both(tmp_path, CHECKOUT)
     differs = "\n".join(unlike(mine.all(), theirs.all()))
     assert not differs, differs
+
+
+def test_what_is_read_ahead_is_how_the_next_request_begins(tmp_path: Path) -> None:
+    ahead: dict[str, object] = {"reads": "prime_conversation"}
+    answers: list[Answer] = [ONE, said("Noon."), ONE, said("Noon again.")]
+    spoke = Talk([ahead, ASKS, ahead, ASKS], answers).with_program("rust", tmp_path, CHECKOUT)
+
+    for read, asked in (spoke.asked[:2], spoke.asked[2:]):
+        known = read["messages"] if len(read["messages"]) > 2 else read["messages"][:1]
+        assert asked["messages"][: len(known)] == known
+        assert asked["tools"] == read["tools"]
+
+
+@pytest.mark.parametrize("before", [_chat_window, _view])
+def test_what_an_earlier_version_left_is_read_alike(
+    before: Callable[[Side], None], tmp_path: Path
+) -> None:
+    talk = Talk([ASKS, ASKS], [said("Noon."), said("Still noon.")], before=before)
+    # The program then writes the file as the voice's alone.
+    mine, theirs = (
+        {name: one.all()[name] for name in ("asked", "replies", "told", "transcript", "files")}
+        for one in talk.both(tmp_path, CHECKOUT)
+    )
+    assert not (differs := "\n".join(unlike(mine, theirs))), differs
 
 
 @pytest.mark.parametrize(

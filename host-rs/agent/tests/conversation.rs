@@ -76,6 +76,9 @@ fn a_conversation_is_kept_as_in_python() {
         same("read", held(&memory));
         same("over", memory.is_over().into());
         same("saved", saved(&memory, folder.path()));
+        let file = case["file"].as_object().unwrap();
+        let voices = Conversation::of_the_voice(file, memory.budget);
+        same("voice", held(&voices));
         let count = memory.to_fold();
         same("to_fold", count.into());
         memory.fold(count, " A summary. ");

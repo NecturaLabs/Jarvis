@@ -24,7 +24,7 @@ from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
-from jarvis import contract, wording
+from jarvis import contract, shortcuts, wording
 from jarvis.clock import boot_clock
 from jarvis.operations import (
     Operation,
@@ -36,7 +36,6 @@ from jarvis.operations import (
 )
 from jarvis.pictures import MANY_PICTURES_SIDE, MAX_SIDE, SHOWN_SIDE, Picture, PictureError, prepare
 from jarvis.policy import Origin
-from jarvis.shortcuts import Shortcut
 from jarvis.web.guard import public_client
 from jarvis.web.page import (
     NoTextError,
@@ -96,29 +95,6 @@ _LOST: Final[dict[str, str]] = {
     "see_pictures": _SAID["answers"]["none_seen"].format(why=_SAID["page"]["unread"]),
     "show_image": _SAID["answers"]["not_fetched"].format(why=_SAID["page"]["unread"]),
 }
-
-_TIME = Shortcut(
-    r"(?:what time is it|whats the time|what is the time|tell me the time|(?:the )?time)",
-    lambda _g: {"what": "time"},
-)
-_DATE = Shortcut(
-    r"(?:(?:whats|what is) (?:the date|todays date)(?: today)?|what day is (?:it|today)"
-    r"(?: today)?)",
-    lambda _g: {"what": "date"},
-)
-_WEATHER_NOW = Shortcut(
-    r"(?:(?:whats|what is) the weather(?: like)?|(?:how is|hows) the weather|weather)",
-    lambda _g: {"when": "now"},
-)
-_WEATHER_TODAY = Shortcut(
-    r"(?:(?:whats|what is) the (?:weather(?: like)?|forecast)(?: for)? today|weather today)",
-    lambda _g: {"when": "today"},
-)
-_WEATHER_TOMORROW = Shortcut(
-    r"(?:(?:whats|what is) the (?:weather(?: like)?|forecast)(?: for)? tomorrow"
-    r"|weather tomorrow)",
-    lambda _g: {"when": "tomorrow"},
-)
 
 
 def _stays(_args: dict[str, Any]) -> bool:
@@ -586,12 +562,12 @@ class WebOps:
             Operation.of(
                 "time_now",
                 self.time,
-                shortcuts=(_TIME, _DATE),
+                shortcuts=shortcuts.of("time_now"),
             ),
             Operation.of(
                 "weather",
                 self.weather,
-                shortcuts=(_WEATHER_NOW, _WEATHER_TODAY, _WEATHER_TOMORROW),
+                shortcuts=shortcuts.of("weather"),
             ),
             Operation.of(
                 "web_search",
