@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Final
 from jarvis import contract
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from pathlib import Path
 
 CHUNK_SIZE = 1 << 20
@@ -32,14 +31,6 @@ class KnownModel:
     size: int = 0  # its size in bytes, for a release `tools/get_models.py` fetches
     file: str = ""  # where it goes under `data_dir`, for a release that tool fetches
     url: str = ""  # set by that tool from its own table (`get_models.URLS`), never here
-
-
-@dataclass(frozen=True, slots=True)
-class Verdict:
-    """The digest of a local file and the release it matches, if any."""
-
-    digest: str
-    known: KnownModel | None
 
 
 _LISTED: Final[dict[str, Any]] = contract.models()
@@ -76,17 +67,3 @@ def sha256_file(path: Path, chunk_size: int = CHUNK_SIZE) -> str:
         while chunk := handle.read(chunk_size):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def verify(role: str, path: Path, table: Sequence[KnownModel] | None = None) -> Verdict:
-    """Hash `path` and return the release of that role it matches (None: not a known release)."""
-    digest = sha256_file(path)
-    known = next(
-        (
-            m
-            for m in (KNOWN_MODELS if table is None else table)
-            if m.role == role and m.sha256 == digest
-        ),
-        None,
-    )
-    return Verdict(digest, known)

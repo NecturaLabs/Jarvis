@@ -1,4 +1,6 @@
-"""Spotify login with PKCE (S256), a loopback-only callback and a validated `state`.
+"""Spotify's login: its grant, its tokens and the PKCE (S256) that Jarvis Web's login page uses.
+
+The login in the terminal is `jarvisctl spotify login`, a Rust program.
 
 Tokens live in a 0600 file under the state directory and are refreshed atomically, under a file
 lock so two processes never spend one refresh token twice. No client secret is used or stored.
@@ -8,7 +10,6 @@ not extend that, so the grant time is kept beside the tokens.
 
 import base64
 import contextlib
-import errno
 import fcntl
 import hashlib
 import json
@@ -21,8 +22,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, Final
 
 import httpx
 
@@ -49,22 +49,8 @@ SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["scopes"])
 PLAYLIST_CHANGE_SCOPES: Final[tuple[str, ...]] = tuple(contract.SPOTIFY["playlist_scopes"])
 _EXPIRY_MARGIN_S = LIMITS["expiry_margin_s"]
 _TOKEN_S = LIMITS["token_s"]
-GRANT_LIFETIME_DAYS = LIMITS["login_days"]
-_DAY_S = 86400.0
-_SIGN_IN_S: Final = LIMITS["sign_in_s"]
-_CALLBACK_IDLE_S: Final = LIMITS["sign_in_idle_s"]
 _SERVER_ERROR = 500
 _ERROR_CODE = re.compile(r"[a-z_]{1,40}")
-
-
-def scopes(*, playlist_changes: bool) -> tuple[str, ...]:
-    """Return the permissions a login asks Spotify for."""
-    return SCOPES + PLAYLIST_CHANGE_SCOPES if playlist_changes else SCOPES
-
-
-def redirect_uri(port: int) -> str:
-    """Return the loopback redirect URI that must be registered in the developer app."""
-    return f"http://127.0.0.1:{port}/callback"
 
 
 def make_pkce() -> tuple[str, str]:
@@ -73,13 +59,6 @@ def make_pkce() -> tuple[str, str]:
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     return verifier, challenge
-
-
-def authorize_url(
-    client_id: str, port: int, challenge: str, state: str, asked: tuple[str, ...] = SCOPES
-) -> str:
-    """Return the loopback login URL."""
-    return authorize_callback(client_id, redirect_uri(port), challenge, state, asked)
 
 
 def authorize_callback(
@@ -98,126 +77,9 @@ def authorize_callback(
     return f"{AUTHORIZE_URL}?{urllib.parse.urlencode(query)}"
 
 
-@dataclass(slots=True)
-class _Callback:
-    state: str
-    code: str | None = None
-    error: str | None = None
-
-
 def _error_code(value: object) -> str | None:
     """Return an OAuth error code if `value` is one (short lowercase words), else None."""
     return value if isinstance(value, str) and _ERROR_CODE.fullmatch(value) else None
-
-
-def _handler(result: _Callback, done: threading.Event) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        timeout = _CALLBACK_IDLE_S
-
-        def _reply(self, status: HTTPStatus, text: str) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(text.encode())
-
-        def do_GET(self) -> None:
-            """Take the one answer that carries our `state`; ignore everything else."""
-            parsed = urllib.parse.urlsplit(self.path)
-            if parsed.path != "/callback":
-                self.send_error(HTTPStatus.NOT_FOUND)
-                return
-            params = urllib.parse.parse_qs(parsed.query)
-            heard = params.get("state", [""])[0]
-            if not secrets.compare_digest(heard.encode(), result.state.encode()) or done.is_set():
-                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
-                return
-            if "error" in params:
-                code = _error_code(params["error"][0]) or "unknown"
-                result.error = say("sign_in", "refused", code=code)
-            elif "code" in params and params["code"][0]:
-                result.code = params["code"][0]
-            else:
-                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
-                return
-            if result.code is not None:
-                self._reply(HTTPStatus.OK, say("sign_in", "page_done"))
-            else:
-                self._reply(HTTPStatus.BAD_REQUEST, say("sign_in", "page_failed"))
-            done.set()
-
-        @override
-        def log_message(self, format: str, *args: object) -> None:
-            return
-
-    return Handler
-
-
-class _Server(ThreadingHTTPServer):
-    """The callback listener: a stalled connection must never hold up the login or its end."""
-
-    daemon_threads = True
-    block_on_close = False
-
-    @override
-    def handle_error(self, request: object, client_address: object) -> None:
-        """Say nothing: the standard report repeats what was sent, a login code included."""
-
-
-def login(  # ruff: ignore[too-many-parameters] - `http` and `clock` are test seams
-    client_id: str,
-    port: int,
-    token_path: Path,
-    show_url: Callable[[str], None],
-    timeout_s: float = _SIGN_IN_S,
-    *,
-    http: httpx.Client | None = None,
-    clock: Callable[[], float] = time.time,
-    asked: tuple[str, ...] = SCOPES,
-) -> None:
-    """Run the PKCE flow: show the URL, wait for the loopback callback, store the tokens.
-
-    The login asks for the `asked` scopes (`scopes` gives them for the owner's settings).
-
-    Requests that do not carry the login's own `state` (or are for another path) are answered
-    and ignored; the login keeps waiting for the real answer.
-
-    Raises:
-        SpotifyAuthError: the callback port is in use, the owner did not finish in time, Spotify
-            refused or the token answer was unusable.
-    """
-    verifier, challenge = make_pkce()
-    state = secrets.token_urlsafe(24)
-    result = _Callback(state=state)
-    done = threading.Event()
-    try:
-        server = _Server(("127.0.0.1", port), _handler(result, done))
-    except OSError as exc:
-        name = "port_used" if exc.errno == errno.EADDRINUSE else "port_unusable"
-        msg = say("sign_in", name, port=port, why=exc)
-        raise SpotifyAuthError(msg) from exc
-    thread = threading.Thread(
-        target=server.serve_forever,
-        kwargs={"poll_interval": 0.05},
-        name="jarvis-spotify-login",
-        daemon=True,
-    )
-    thread.start()
-    try:
-        show_url(authorize_url(client_id, port, challenge, state, asked))
-        if not done.wait(timeout_s):
-            msg = say("sign_in", "late")
-            raise SpotifyAuthError(msg)
-    finally:
-        server.shutdown()
-        server.server_close()
-    if result.code is None:
-        raise SpotifyAuthError(
-            result.error or "no authorization code came back",
-            origin=Origin.SPOTIFY if result.error else Origin.TOOL_STATUS,
-        )
-    save_callback(
-        client_id, token_path, redirect_uri(port), result.code, verifier, http=http, clock=clock
-    )
 
 
 def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code exchange
@@ -426,22 +288,6 @@ class TokenStore:
         except SpotifyAuthError:
             return None
         return frozenset(scope.split()) or None
-
-    @property
-    def authorized_at(self) -> float | None:
-        """When the owner granted access (epoch seconds), or None when it is not known."""
-        try:
-            return self._load().authorized_at
-        except SpotifyAuthError:
-            return None
-
-    def days_left(self, now: float | None = None) -> int | None:
-        """Return the whole days until Spotify stops honouring this login, or None if unknown."""
-        granted = self.authorized_at
-        if granted is None:
-            return None
-        end = granted + GRANT_LIFETIME_DAYS * _DAY_S
-        return math.floor((end - (self._clock() if now is None else now)) / _DAY_S)
 
     def access_token(self, *, force_refresh: bool = False) -> str:
         """Return a current access token.

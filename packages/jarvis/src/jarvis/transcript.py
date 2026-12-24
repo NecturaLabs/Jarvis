@@ -15,9 +15,9 @@ after it, are kept as their length only. Token-shaped secrets are masked in ever
 as in the audit log (`redact`). A picture is kept once, beside the files in `pictures/`, named by
 its SHA-256, and the record names it. Everything is the owner's only (0600 files in a 0700 folder),
 never sent anywhere, kept for `privacy.keep_days` and deleted by `jarvisctl forget --everything` and
-the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. Not
-`archivezip.py`, which exports an account of past requests from the audit log and the chat archive
-(`jarvisctl archive`).
+the chat's `/forget all`. `search` reads them back for the `search_transcripts` tool. What
+`jarvisctl archive` exports is something else: an account of past requests, from the audit log and
+the chat archive.
 """
 
 import contextlib
@@ -499,23 +499,6 @@ def _last_uuid(fd: int) -> str | None:
     return found if isinstance(found, str) else None
 
 
-def forget_all(folder: Path) -> int:
-    """Delete every kept transcript and its pictures; return how many sessions there were.
-
-    A file that cannot be deleted stops it with an `OSError`; those before it are gone.
-    """
-    gone = 0
-    for path in sessions(folder, strict=True):
-        path.unlink(missing_ok=True)
-        gone += 1
-    pictures = folder / PICTURES
-    if pictures.is_dir() and not pictures.is_symlink():
-        for picture in pictures.iterdir():
-            picture.unlink(missing_ok=True)
-        pictures.rmdir()
-    return gone
-
-
 # --- reading them back ------------------------------------------------------------------------
 
 
@@ -715,25 +698,16 @@ def _restore_locked(path: Path) -> bool:
     return True
 
 
-def sessions(folder: Path, *, strict: bool = False) -> list[Path]:
-    """Return the kept transcripts, newest session first; nothing when the folder is not there.
+def sessions(folder: Path) -> list[Path]:
+    """Return the kept transcripts, newest session first; nothing when the folder cannot be read.
 
-    A folder that is a link is not read. With `strict`, a folder that is there but cannot be
-    listed raises its `OSError` (deleting must not report nothing left when it saw nothing);
-    otherwise it reads as empty.
-
-    Raises:
-        OSError: with `strict`, the folder could not be listed.
+    A folder that is a link is not read.
     """
     if folder.is_symlink():
         return []
     try:
         named = {p: session_of(p) for p in folder.iterdir()}
-    except FileNotFoundError:
-        return []
     except OSError:
-        if strict:
-            raise
         return []
     # A session restored while its compressed copy could not be removed is read once, as restored.
     plain = {session for path, session in named.items() if path.name.endswith(SUFFIX)}

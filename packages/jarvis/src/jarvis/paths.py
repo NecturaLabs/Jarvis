@@ -81,17 +81,6 @@ def xdg_state_home() -> Path:
     return Path.home() / ".local" / "state"
 
 
-def xdg_cache_home() -> Path:
-    """Return the cache base folder (`$XDG_CACHE_HOME` when set, else OS-native cache root)."""
-    if explicit := _env_abs("XDG_CACHE_HOME"):
-        return explicit
-    if os.name == "nt":
-        return _env_abs("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches"
-    return Path.home() / ".cache"
-
-
 LIVE = "live"
 SANDBOX = "sandbox"
 PROFILES = (LIVE, SANDBOX)

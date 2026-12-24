@@ -310,7 +310,6 @@ SPLIT = {
     "FILE": "web-filters.json",
     "FOLDER": "songs",
     "SANDBOX": "sandbox",
-    "STRATA_KEY": "strata.env",
 }
 BESIDE = re.compile(r"""with_(?:name|suffix)\((?:f"[^"]*?\{[\w.()]*\}|[\w.()]*name \+ )([^)]*)\)""")
 # The ends of the files that the code writes beside another one of the state folder.

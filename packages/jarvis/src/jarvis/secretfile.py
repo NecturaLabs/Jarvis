@@ -4,7 +4,6 @@ import errno
 import json
 import os
 import re
-import secrets
 import stat
 from typing import TYPE_CHECKING
 
@@ -15,7 +14,6 @@ from jarvis.posixutil import (
     O_CLOEXEC,
     O_NOFOLLOW,
     O_NONBLOCK,
-    fchmod_if_supported,
     is_effective_owner_uid,
     is_owner_uid,
 )
@@ -49,23 +47,6 @@ def private_folder(folder: Path) -> None:
         status = folder.stat()
         if is_effective_owner_uid(status.st_uid) and stat.S_IMODE(status.st_mode) & 0o077:
             folder.chmod(0o700)
-
-
-def ensure_private_file(path: Path) -> None:
-    """Make sure the file at `path` exists and only its owner can use it (0600).
-
-    A missing file is created empty, so whoever writes it later (a server logging there) finds
-    it private; a wider one of your own is narrowed. A link is never followed: it is an `OSError`,
-    as is a file that cannot be made or opened.
-    """
-    fd = os.open(path, os.O_RDONLY | os.O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    try:
-        if HAS_POSIX_PERMS:
-            status = os.fstat(fd)
-            if is_effective_owner_uid(status.st_uid) and stat.S_IMODE(status.st_mode) & 0o077:
-                fchmod_if_supported(fd, 0o600)
-    finally:
-        os.close(fd)
 
 
 def write_private(path: Path, data: str) -> None:
@@ -124,7 +105,6 @@ def write_private_json(path: Path, value: dict[str, object]) -> None:
 KEY_VARIABLE = "STRATA_API_KEY"
 _BEARER_TOKEN = re.compile(r"[-a-zA-Z0-9._~+/]+=*")
 _MAX_BEARER_LENGTH = 4096
-MAX_KEY_INPUT = 65536  # the most of a key file `jarvisctl setup --remote` reads
 
 
 def remote_key(text: str | None) -> str | None:
@@ -152,36 +132,3 @@ def _key_line(text: str | None) -> str | None:
 def read_api_key(path: Path) -> str | None:
     """Return the key from a private `STRATA_API_KEY=...` environment file, or None."""
     return _key_line(read_private(path))
-
-
-def remote_key_input(text: str) -> str | None:
-    """Read the key from what `jarvisctl setup --remote` gets: a whole backend key file or a token.
-
-    The backend keeps its key in an environment file whose `STRATA_API_KEY=` line can sit among
-    other lines, so that line is found wherever it is. Without one, a lone token is the key.
-    """
-    if len(text) > MAX_KEY_INPUT:
-        return None
-    value = _key_line(text)
-    if value is not None:
-        return remote_key(value)
-    lines = [line for line in text.splitlines() if line.strip()]
-    return remote_key(lines[0]) if len(lines) == 1 else None
-
-
-def ensure_api_key(path: Path) -> str:
-    """Return the key in the environment file at `path`, adding a random one if there is none.
-
-    Other lines of the file (the owner's own variables and comments) are kept.
-    """
-    existing = read_api_key(path)
-    if existing:
-        return existing
-    key = secrets.token_urlsafe(32)
-    kept = [
-        line
-        for line in (read_private(path) or "").splitlines()
-        if line.partition("=")[0].strip() != KEY_VARIABLE
-    ]
-    write_private(path, "\n".join([*kept, f"{KEY_VARIABLE}={key}"]) + "\n")
-    return key

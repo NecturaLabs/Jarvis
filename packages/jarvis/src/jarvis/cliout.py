@@ -16,52 +16,11 @@ import sys
 import tempfile
 from typing import TYPE_CHECKING, Any, TextIO
 
-from jarvis import contract
-
 if TYPE_CHECKING:
     import io
-    from collections.abc import Generator, Sequence
+    from collections.abc import Generator
 
-_RESET = "\x1b[0m"
-_COLOURS = {"ok": "\x1b[32m", "FAIL": "\x1b[1;31m", "note": "\x1b[36m", "warn": "\x1b[33m"}
 _ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
-_NOTE = re.compile(r"^note:?\s+", re.IGNORECASE)
-WIDTH = 4  # the status column: "FAIL" and a space
-AGENT_ENV = "JARVIS_AGENT_FORMAT"  # set to 1 to have every command answer in the agent format
-_YES = frozenset(contract.CHOICES["agent_format_on"])
-
-
-def agent_mode(*, asked: bool = False) -> bool:
-    """Whether to answer in the agent format: `--agent` was given or `AGENT_ENV` says so."""
-    return asked or os.environ.get(AGENT_ENV, "").strip().casefold() in _YES
-
-
-def colour(stream: TextIO | None = None) -> bool:
-    """Whether `stream` (stdout by default) takes colour: a terminal, no NO_COLOR, not dumb."""
-    out = sys.stdout if stream is None else stream
-    if agent_mode() or os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
-        return False
-    isatty = getattr(out, "isatty", None)
-    return bool(isatty and isatty())
-
-
-def status(word: str, stream: TextIO | None = None) -> str:
-    """Return a status word padded to its column, coloured when `stream` takes colour."""
-    padded = f"{word:<{WIDTH}}"
-    if word in _COLOURS and colour(stream):
-        return f"{_COLOURS[word]}{padded}{_RESET}"
-    return padded
-
-
-def check(what: str, fix: str = "", *, ok: bool, stream: TextIO | None = None) -> str:
-    """Return a check's line: `ok   what`, or `FAIL what  -> fix`."""
-    line = f"{status('ok' if ok else 'FAIL', stream)} {what}"
-    return line if ok or not fix else f"{line}  -> {fix}"
-
-
-def note(text: str, stream: TextIO | None = None) -> str:
-    """Return a note's line, `note …`, however `text` began (`note `, `note:` or neither)."""
-    return f"{status('note', stream)} {_NOTE.sub('', text, count=1)}"
 
 
 def printable(text: str) -> str:
@@ -76,16 +35,6 @@ def printable(text: str) -> str:
 def strip(text: str) -> str:
     """Return `text` without its colour."""
     return _ESCAPE.sub("", text)
-
-
-def summary(checks: Sequence[tuple[bool, str, str]], *, extra: int = 0) -> str:
-    """Return the closing line: how many checks ran (with `extra` passed ones), and which failed."""
-    total = len(checks) + extra
-    failed = [what for ok, what, _ in checks if not ok]
-    counted = f"{total} check{'' if total == 1 else 's'}"
-    if not failed:
-        return f"{counted}, none failed"
-    return f"{counted}, {len(failed)} failed: {', '.join(failed)}"
 
 
 def emit(data: dict[str, Any] | list[Any], stream: TextIO | None = None) -> None:

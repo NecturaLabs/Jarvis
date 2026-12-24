@@ -15,14 +15,13 @@ import contextlib
 import logging
 import os
 import select
-import shutil
 import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
-from jarvis import contract, paths
+from jarvis import paths
 from jarvis_host.audio import start_audio_worker, stop_audio_worker
 from jarvis_host.rvc_worker import FAILED, HEADER, MAGIC, MAX_PCM_BYTES, OK, READY, REPLY
 
@@ -44,8 +43,6 @@ START_TIMEOUT_S = 120.0  # loading PyTorch, HuBERT, the pitch model and the voic
 RETRY_S = 60.0  # after a worker failed, sentences use the base voice this long before a restart
 POLL_S = 0.05  # how often a wait checks whether the sentence was cancelled
 WORKER = Path(__file__).with_name("rvc_worker.py")
-SAID: Final[dict[str, str]] = contract.doctor()["said"]
-FIX: Final = SAID["rvc_fix"]
 
 
 class RvcError(Exception):
@@ -64,36 +61,6 @@ def python(cfg: RvcConfig) -> Path:
     """Return the RVC Python: `python`, else the checkout's `.venv/bin/python`."""
     # Keep the venv interpreter's symlink path so Python finds its pyvenv.cfg.
     return cfg.directory / ".venv/bin/python" if cfg.python == Path() else cfg.python
-
-
-def doctor_checks(audio: AudioConfig) -> list[tuple[bool, str, str]]:
-    """Check the RVC runtime and the speaking RVC voice's files, loading nothing."""
-    voice = audio.rvc_voice
-    if voice is None:
-        return []
-    cfg = audio.rvc
-    exe = python(cfg)
-    hubert = cfg.directory / "assets" / "hubert_base"
-    files = [
-        cfg.directory / "infer/cli.py",
-        hubert / "config.json",
-        hubert / "preprocessor_config.json",
-        voice.model,
-    ]
-    if cfg.f0_method == "rmvpe":
-        files.append(cfg.directory / "assets/rmvpe/rmvpe.pt")
-    if voice.index != Path() and voice.index_rate > 0:
-        files.append(voice.index)
-    return [
-        (exe.is_file() and os.access(exe, os.X_OK), SAID["rvc_python"].format(path=exe), FIX),
-        (shutil.which("ffmpeg") is not None, SAID["rvc_ffmpeg"], FIX),
-        *((path.is_file(), SAID["rvc_file"].format(path=path), FIX) for path in files),
-        (
-            any((hubert / name).is_file() for name in ("model.safetensors", "pytorch_model.bin")),
-            SAID["rvc_weights"].format(folder=hubert),
-            FIX,
-        ),
-    ]
 
 
 def worker_command(cfg: RvcConfig, voice: RvcVoiceConfig, work: Path) -> list[str]:
