@@ -18,7 +18,6 @@ use jarvis_services::{
     runner::Runner,
     setup::quoted,
     steps::Steps,
-    strataupdate::Installed,
     text_of,
     update::{self, Last},
     workspace,
@@ -237,18 +236,18 @@ pub fn updates(known: &Known, only_strata: bool) -> Part {
     let last = |event| last(known, event);
     let strata = last("strata-update");
     let mut ways = Runner::of_a_look(&known.place);
+    let mut steps = Steps {
+        place: &known.place,
+        ways: &mut ways,
+        talk: &mut Nobody,
+        audit: &|_, _| {},
+        quiet: true,
+    };
     let notes = if only_strata {
-        let here = Installed::here(&known.strata, &known.place, &mut ways);
         let last = strata.map(|last| last.result).unwrap_or_default();
-        here.map(|mut here| here.note(&last)).into_iter().collect()
+        let note = update::strata_note(&mut steps, &known.strata, &last);
+        note.into_iter().collect()
     } else {
-        let mut steps = Steps {
-            place: &known.place,
-            ways: &mut ways,
-            talk: &mut Nobody,
-            audit: &|_, _| {},
-            quiet: true,
-        };
         let jarvis = last("update");
         let notes = update::notes(&mut steps, jarvis.as_ref(), strata.as_ref());
         notes.unwrap_or_default() // the settings, which were read before

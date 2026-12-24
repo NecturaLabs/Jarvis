@@ -1536,6 +1536,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
+  and no longer once the server runs again.
 - `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
   run still knows what is left.
 - Jarvis Web no longer loses an account's look and settings when they are read at the moment they are written

@@ -24,7 +24,7 @@ from jarvis.statefile import StateFile
 from jarvis_host import ramguard, services
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from jarvis.config import Config
 
@@ -183,16 +183,11 @@ def check(cfg: Config, launch: Launch) -> Versions:
     return parse_check(_answer(code, out, err, "update --check"))
 
 
-_WAITED: Final = {  # by the audited result of the last update
-    "waiting": "strata_waited",
-    "server off": "strata_server_off",
-}
-
-
-def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
+def doctor_notes(cfg: Config, launch: Launch, is_off: Callable[[], bool]) -> list[str]:
     """Say whether Strata is current, for `jarvisctl doctor`; a check that fails is a note.
 
-    The launcher's timeout (`jarvis_host.update.UpdateError`) is the caller's to turn into one.
+    `is_off` says whether the model server is off now: the next update waits for it. The
+    launcher's timeout (`jarvis_host.update.UpdateError`) is the caller's to turn into a note.
     """
     if not installed(cfg):
         return []
@@ -201,9 +196,11 @@ def doctor_notes(cfg: Config, launch: Launch) -> list[str]:
     except (StrataUpdateError, OSError) as exc:
         return [_said("strata_unread", why=exc)]
     if versions.behind:
-        last = last_event(paths.audit_file(), "strata-update") or {}
-        waited = _WAITED.get(str(last.get("result")))
-        why = _said(waited) if waited else ""
+        why = ""
+        if is_off():
+            why = _said("strata_server_off")
+        elif (last_event(paths.audit_file(), "strata-update") or {}).get("result") == "waiting":
+            why = _said("strata_waited")
         return [_said("strata_behind", versions=versions.describe(), waited=why)]
     return [_said("strata_current", versions=versions.describe())]
 

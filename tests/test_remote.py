@@ -832,7 +832,8 @@ def test_the_doctor_report_on_a_backend_says_when_its_strata_is_behind(
 
     report = cli.doctor_report(_DOCTOR_ARGS)
 
-    assert asked == [("update", "--check", "--json")]
+    assert asked[0] == ("update", "--check", "--json")
+    assert [args[-1] for args in asked[1:]] == [services.STRATA_UNIT]  # whether it is off
     assert any("Strata is out of date" in note for note in report.notes)
 
 

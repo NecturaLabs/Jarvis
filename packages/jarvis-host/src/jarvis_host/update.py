@@ -1477,7 +1477,15 @@ def doctor_notes(cfg: config.Config, launch: Launch) -> list[str]:
 
 def strata_notes(cfg: config.Config, launch: Launch) -> list[str]:
     """Say whether the local Strata is behind, for `jarvisctl doctor` (none for a remote client)."""
+
+    def is_off() -> bool:
+        token = _LAUNCH.set(launch)
+        try:
+            return _settled(Path.home(), services.STRATA_UNIT) in {"inactive", "failed"}
+        finally:
+            _LAUNCH.reset(token)
+
     try:
-        return strataupdate.doctor_notes(cfg, launch)
+        return strataupdate.doctor_notes(cfg, launch, is_off)
     except UpdateError as exc:  # the launcher stopped the check at its timeout
         return [_said("strata_unread", why=exc)]
