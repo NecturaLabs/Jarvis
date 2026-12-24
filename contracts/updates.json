@@ -27,7 +27,7 @@
     "programs_s": 3600,
     "git_context": ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"],
     "environment": {"GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GH_TELEMETRY": "false"},
-    "loads": "import jarvis_host.cli.entry, jarvis_host.reader.__main__, jarvis_host.speechproc.server, jarvis_host.voice.loop, jarvis_host.webchat.server"
+    "loads": "import jarvis_host.cli.run, jarvis_host.cli.speech, jarvis_host.cli.say, jarvis_host.cli.frontends, jarvis_host.reader.__main__, jarvis_host.speechproc.server, jarvis_host.voice.loop, jarvis_host.webchat.server"
   },
   "said": {
     "another_update": "another update is in progress",

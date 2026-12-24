@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 import pytest
+from python_commands import spoken
 from waiting import settle, wait_until
 
 import jarvis_host
@@ -22,7 +23,7 @@ from jarvis import config, paths
 from jarvis.config import Config, StrataConfig
 from jarvis_host import installed, services
 from jarvis_host.audio import make_synthesizer
-from jarvis_host.cli import doctor, lifecycle, main, uninstall
+from jarvis_host.cli import doctor, lifecycle, uninstall
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli import setup as cli_setup
 from jarvis_host.sing.engines import speech_singer
@@ -264,10 +265,10 @@ def test_say_speaks_with_the_process_when_it_runs_and_by_itself_when_not(
     monkeypatch.setattr(SpeechClient, "request", request)
     wav = tmp_path / "out.wav"
     with serving(wire.socket_path()) if running else contextlib.nullcontext():
-        assert main(["say", "ab", "--wav", str(wav)]) == 0
+        assert spoken("say", text="ab", wav=wav) == 0
     assert asked == (["load", "timed", "symbols"] if running else [])
-    with wave.open(str(wav)) as spoken:
-        assert spoken.getnframes() > 0
+    with wave.open(str(wav)) as sound:
+        assert sound.getnframes() > 0
 
 
 def test_say_tells_why_the_process_could_not_speak(
@@ -281,18 +282,14 @@ def test_say_tells_why_the_process_could_not_speak(
 
     monkeypatch.setattr(_Kokoro, "timed", broken)
     with serving(wire.socket_path()):
-        assert main(["say", "ab", "--wav", str(tmp_path / "out.wav")]) == 1
+        assert spoken("say", text="ab", wav=tmp_path / "out.wav") == 1
     assert "the voice broke" in capsys.readouterr().err
 
 
 # --- the process itself -------------------------------------------------------------------------
 
 
-COMMAND = [
-    sys.executable,
-    "-c",
-    "import sys; from jarvis_host.cli import main; sys.exit(main(['speech']))",
-]
+COMMAND = [sys.executable, "-P", "-m", "jarvis_host.cli", "speech"]
 
 
 @contextlib.contextmanager

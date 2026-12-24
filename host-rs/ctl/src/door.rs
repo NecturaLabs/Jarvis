@@ -41,8 +41,10 @@ pub const REFUSED: u8 = 2;
 /// The exit code when the program for a command is not there or not the right one. The script in
 /// front of this one ends so, too.
 const NO_PROGRAM: u8 = 127;
-/// What is written in Python still: the voice, and what lends it its speech models.
-const PYTHONS: [&str; 4] = ["run", "say", "speech", "speech-test"];
+/// The services that are written in Python still: the voice, and what lends it its speech models.
+const SERVICES: [&str; 2] = ["run", "speech"];
+/// What else is, with the arguments for it by name, and the speech models.
+const SPOKEN: [&str; 2] = ["say", "speech-test"];
 
 /// Runs the command, or becomes the Python that does.
 pub fn open(environment: &Path, words: &[OsString]) -> ExitCode {
@@ -147,22 +149,29 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     let read = line::read(&texts);
     let python = &environment.join(PYTHON);
     let asked = match read {
-        Ok(Read::Command(asked)) if PYTHONS.contains(&asked.command) => {
-            if agent && LINE.interactive.has(asked.command) {
-                return Ok(interactive(asked.command));
-            }
-            return Ok(of_python(python, words));
+        // Neither does the voice, nor Jarvis Web, end because its programs are behind: Python says so.
+        Ok(Read::Command(asked)) if SERVICES.contains(&asked.command) => {
+            return Ok(match agent {
+                true => interactive(asked.command),
+                false => of_python(python, [asked.command]),
+            });
         }
         Ok(Read::Command(asked)) if matches!(asked.command, "doctor" | "update") => asked,
-        // Jarvis Web does not end because its programs are behind: Python says so on the page.
-        Ok(Read::Command(_))
-            if !agent && matches!(*texts, ["webchat", "serve", ..]) && !is_current(environment) =>
-        {
-            return Ok(of_python(python, words));
+        Ok(Read::Command(asked)) if !agent && serves(&asked) && !is_current(environment) => {
+            return Ok(served_by_python(python, &asked));
         }
         // An older program would answer for another version.
         _ if !is_current(environment) => return Err(another(environment, python)),
         Err(Wrong { at, why }) => return Ok(misread(&texts, &at, &why, agent)),
+        Ok(Read::Command(asked)) if SPOKEN.contains(&asked.command) => {
+            if agent && LINE.interactive.has(asked.command) {
+                return Ok(interactive(asked.command));
+            }
+            let mut given = asked.by_name();
+            given.insert("agent".into(), agent.into());
+            let given = Value::Object(given).to_string();
+            return Ok(of_python(python, [asked.command, &given]));
+        }
         Ok(Read::Command(asked)) => asked,
         Ok(Read::Page(of)) => return Ok(told(&texts, help::page(&of, help::columns()), agent)),
         Ok(Read::Version) => {
@@ -171,8 +180,11 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
             return Ok(told(&texts, format!("jarvisctl {version}\n"), agent));
         }
         Ok(Read::Print(prompt)) => {
-            let own = ask::is_wanted().then(|| ask::answer(&prompt, agent, environment));
-            return Ok(own.flatten().unwrap_or_else(|| of_python(python, words)));
+            // An agent gets no answer from either.
+            let own = (agent || ask::is_wanted()).then(|| ask::answer(&prompt, agent, environment));
+            return Ok(own
+                .flatten()
+                .unwrap_or_else(|| of_python(python, ["-p", &prompt])));
         }
         // An agent that names no command asks for the status.
         Ok(Read::Nothing) if agent => Asked::bare("status"),
@@ -188,7 +200,7 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     let done = match &*texts {
         ["webchat", "serve", options @ ..] if !agent => {
             webchat::serve(options, environment, &place)
-                .map(|answer| answer.unwrap_or_else(|| of_python(python, words)))
+                .map(|answer| answer.unwrap_or_else(|| served_by_python(python, &asked)))
         }
         _ => command(&asked, agent, &place, &mut notes),
     };
@@ -201,8 +213,19 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     })
 }
 
-/// Has Python answer, with the words as they were given.
-fn of_python(python: &Path, words: &[OsString]) -> Answer {
+/// Whether a line starts Jarvis Web.
+fn serves(asked: &Asked) -> bool {
+    asked.command == "webchat" && asked.action == Some("serve")
+}
+
+/// Has Python be Jarvis Web, with the options that were given.
+fn served_by_python(python: &Path, asked: &Asked) -> Answer {
+    let words = ["webchat", "serve"].map(str::to_owned);
+    of_python(python, words.into_iter().chain(asked.in_full()))
+}
+
+/// Has Python answer (`jarvis_host/cli/__main__.py`).
+fn of_python(python: &Path, words: impl IntoIterator<Item: AsRef<OsStr>>) -> Answer {
     // `-P`: the folder a command is run in holds none of Jarvis's code.
     let mut command = Command::new(python);
     command.args(["-P", "-m", "jarvis_host.cli"]).args(words);

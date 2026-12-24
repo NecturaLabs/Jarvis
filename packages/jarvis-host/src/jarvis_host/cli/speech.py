@@ -3,6 +3,7 @@
 import json
 import random
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.files import write_atomic
@@ -14,7 +15,6 @@ from jarvis_host.cli.run import Transcriber, own_noise_removal, transcribers
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable
-    from pathlib import Path
 
     import numpy as np
     from numpy.typing import NDArray
@@ -75,9 +75,9 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
     from jarvis_host.audio import AudioError  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
 
     if args.action == "compare":
-        return _compare_scores(args.scores)
+        return _compare_scores([Path(score) for score in args.scores])
     cfg = load_config()
-    folder = args.dir or cfg.data_dir / "speech-test"
+    folder = Path(args.dir) if args.dir is not None else cfg.data_dir / "speech-test"
     audio = cfg.audio.model_copy(
         update={
             key: value
@@ -124,7 +124,9 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
         return 1
     print(speechtest.report(results))
     if args.out is not None:
-        write_atomic(args.out, json.dumps(results, ensure_ascii=False, indent=1) + "\n", 0o600)
+        write_atomic(
+            Path(args.out), json.dumps(results, ensure_ascii=False, indent=1) + "\n", 0o600
+        )
         print(f"Saved each request's result to {args.out}.")
     return 0
 

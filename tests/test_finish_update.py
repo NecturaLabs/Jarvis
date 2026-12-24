@@ -18,7 +18,10 @@ if TYPE_CHECKING:
 # The line in the contract of those versions.
 OLD_WAY = "from jarvis_host.cli import finish_update; raise SystemExit(finish_update())"
 SERVICES = [
-    "jarvis_host.cli.entry",
+    "jarvis_host.cli.run",
+    "jarvis_host.cli.speech",
+    "jarvis_host.cli.say",
+    "jarvis_host.cli.frontends",
     "jarvis_host.reader.__main__",
     "jarvis_host.speechproc.server",
     "jarvis_host.voice.loop",

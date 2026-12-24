@@ -48,6 +48,7 @@ from ctl_cases import (
     units,
     voice_service,
 )
+from python_commands import by_name
 from recorded_answers import recorded
 
 from jarvis import __version__, config, contract, logread, paths
@@ -100,6 +101,60 @@ def test_the_script_takes_this_program_for_the_one_it_starts(tmp_path: Path) -> 
     assert done.stdout == said
 
 
+def _given_to_python(environment: Path, *words: str) -> tuple[str, dict[str, object]]:
+    """Return the command and the arguments that Python is started with for a line."""
+    done = ask_program(environment, *words)
+    started = done.stdout.partition("-P -m jarvis_host.cli ")[2]
+    command, _, given = started.partition(" ")
+    assert done.returncode == 7
+    return command, json.loads(given)
+
+
+@pytest.mark.parametrize(
+    ("words", "given"),
+    [
+        (["say", "two words", "--wav", "a b"], {"text": "two words", "wav": "a b"}),
+        (
+            ["say", "--wav=a", "--text-file", "-", "--speed", " 2 ", "--force", "--voice", "x y"],
+            {"text_file": "-", "wav": "a", "speed": 2.0, "force": True, "voice": "x y"},
+        ),
+        (["say", "\u05e9\n'\"", "--wav", "a", "--timings", "b"], {"wav": "a", "timings": "b"}),
+        (["speech-test", "record", "--count", "3", "--mus"], {"count": 3, "music": True}),
+        (["speech-test", "compare", "a", "b c"], {"scores": ["a", "b c"]}),
+        (["speech-test", "score", "--no-hint", "--out", "o"], {"no_hint": True, "out": "o"}),
+        (["speech-test", "score", "--engine", "e", "--model", "m", "--dir", "d"], {"dir": "d"}),
+    ],
+)
+def test_python_gets_every_argument_by_its_name(
+    environment: Path, words: list[str], given: dict[str, object]
+) -> None:
+    """So nothing but this program reads a line; Python has no parser of its own."""
+    if words[0] == "speech-test":
+        given |= {"action": words[1]}
+    if "--engine" in words:
+        given |= {"engine": "e", "model": "m"}
+    if "--timings" in words:
+        given |= {"text": words[1]}
+
+    command, got = _given_to_python(environment, *words)
+
+    assert (command, got) == (words[0], by_name(words[0], given) | {"agent": False})
+    assert {type(value) for value in got.values()} >= {bool}
+
+
+def test_python_speaks_for_an_agent(environment: Path) -> None:
+    for words in (["--agent"], []):
+        done = subprocess.run(
+            [NAMED, "command", environment, "say", "a", "--wav", "b", *words],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+            env=os.environ | {"JARVIS_AGENT_FORMAT": "" if words else "1"},
+        )
+        assert json.loads(done.stdout.partition(".cli say ")[2])["agent"] is True
+
+
 def test_help_and_the_version_need_no_python(environment: Path) -> None:
     (environment / "bin" / "python").unlink()
 
@@ -112,11 +167,10 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
 @pytest.mark.parametrize(
     "words",
     [
-        ["say", "two words", "--wav", "a b"],
         # What units, editors and other programs start: it ends as Python, and stays one process.
         ["run"],
         ["speech"],
-        ["-p"],
+        ["-p", ""],
         ["-p", "two words"],
     ],
 )
@@ -195,6 +249,8 @@ def test_a_program_of_other_sources_says_how_to_repair_it(environment: Path) -> 
         assert f"bash '{environment.parent}/install.sh' --programs" in said, words
     # A service of the voice goes on.
     assert ask_program(environment, "run").returncode == 7
+    # What is given by name could have other names there.
+    assert ask_program(environment, "say", "a", "--wav", "b").returncode == 127
 
 
 def test_without_any_python_the_reason_is_said(environment: Path) -> None:

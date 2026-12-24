@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
@@ -33,6 +35,9 @@ WRITES = os.environ.get("JARVIS_ANSWERS", "")
 # A port that the system gave: the ones a test names itself are lower.
 PORT = re.compile(
     r"(?:(?<=127\.0\.0\.1:)|(?<=\bport = )|(?<=\"port\": ))(?:3[2-9]|4\d|5\d|6[0-5])\d{3}\b"
+)
+THREADS = max(
+    1, min((os.cpu_count() or 1) // 2, contract.SERVICES["profile"]["most_reader_threads"])
 )
 LARGE = 160  # letters of JSON
 
@@ -217,8 +222,10 @@ class Recorded:
                 return self._text(str(value))
 
     def _held(self, name: object, value: object) -> Plain:
-        is_given = name == "port" and PORT.search(f"port = {value}")
-        return "{port}" if is_given else self.plain(value)
+        if name == "port" and PORT.search(f"port = {value}"):
+            return "{port}"
+        # The model server's picture reader gets half of the computer's processors.
+        return "{threads}" if name == "threads" and value == THREADS else self.plain(value)
 
     def python(self, ask: Callable[[], object]) -> Any:  # ruff: ignore[any-type] - as the test asked for it
         """Return what Python answered here, as `plain` has it."""

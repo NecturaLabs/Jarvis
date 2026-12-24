@@ -220,7 +220,7 @@ def _agent_language(args: argparse.Namespace) -> dict[str, object]:
 
 
 def _agent_say(args: argparse.Namespace) -> dict[str, object]:
-    return cast("dict[str, object]", args.say_answer)
+    return cast("dict[str, object]", args.answer)
 
 
 def _agent_uninstall(args: argparse.Namespace) -> dict[str, object]:
