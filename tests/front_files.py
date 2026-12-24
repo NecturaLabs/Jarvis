@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from front_sides import Side, Step, alike, post
+from front_sides import Side, Step, alike, get, post
 from frozen import held
 from waiting import wait_until
 
@@ -82,6 +82,7 @@ def changing(side: Side) -> Generator[None]:
             time.sleep(0.01)  # the look below was first
         return said
 
+    assert " 200 " in words(side, get("/api/usage", "tester"))  # its week has begun: no more writes
     usage = closing(sqlite3.connect(side.site.root / "usage.sqlite3", isolation_level=None))
     with ThreadPoolExecutor(1) as pool, usage as db:
         db.execute("BEGIN IMMEDIATE")
