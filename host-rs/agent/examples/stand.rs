@@ -247,6 +247,11 @@ impl Group for Given {
         self.0.ask("over", json!({}));
     }
 
+    fn withheld(&self, tool: &str, args: &Args) -> Vec<String> {
+        let said = self.0.ask("withheld", json!({"tool": tool, "args": args}));
+        Self::names(&said)
+    }
+
     fn stays(&self, tool: &str, args: &Args) -> bool {
         self.0.ask("stays", json!({"tool": tool, "args": args})) == true
     }
@@ -306,6 +311,12 @@ impl Model for Scripted {
             }
             let said = &line["said"];
             let text = words(said, "text");
+            let fault = |kind, text| {
+                fault(kind, text).map_err(|fault| Fault {
+                    is_remote: said["remote"] == true,
+                    ..fault
+                })
+            };
             return match said["fault"].as_str() {
                 None => Ok(said.clone()),
                 Some("stopped") => fault(Kind::Stopped, text),
