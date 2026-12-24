@@ -1,4 +1,4 @@
-"""The voice service's requests, answered by `jarvis-tools` as Python answers them."""
+"""The voice service's requests, which `jarvis-tools` answers (`voice_sides.py`)."""
 
 import json
 import shutil
@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from ask_sides import KEY, Answer, Side, built, calls, says, unlike
+from frozen_agent import Left
 from strata_fixture import engine_run_config, install_engine
 from voice_sides import Talk
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.skipif(not built(), reason="needs the programs of host-rs")
 CHECKOUT = Path(__file__).resolve().parents[1]
+LEFT = Left("spoken")
 REPLY = "It is noon. The sun is high. Have a good day."
 
 ASKS = {"words": "What time is it?"}
@@ -627,15 +629,15 @@ TALKS = {
 
 
 @pytest.mark.parametrize("name", TALKS)
-def test_both_programs_answer_alike(name: str, tmp_path: Path) -> None:
-    mine, theirs = TALKS[name].both(tmp_path, CHECKOUT)
-    differs = "\n".join(unlike(mine.all(), theirs.all()))
+def test_what_a_talk_leaves(name: str, tmp_path: Path) -> None:
+    left = TALKS[name].spoken(tmp_path, CHECKOUT).all()
+    differs = "\n".join(unlike(*LEFT.of_this_test(left)))
     assert not differs, differs
 
 
 @pytest.mark.parametrize("name", NOT_TO_DOWNLOAD)
 def test_a_download_is_refused_unless_the_user_gave_the_address(name: str, tmp_path: Path) -> None:
-    spoke = TALKS[f"a download {name}"].with_program("rust", tmp_path, CHECKOUT)
+    spoke = TALKS[f"a download {name}"].spoken(tmp_path, CHECKOUT)
 
     assert NOT_TO_DOWNLOAD[name][1] in spoke.asked[2]["messages"][-1]["content"]
     assert not (spoke.side.root / "home" / "Downloads").exists()
@@ -644,7 +646,7 @@ def test_a_download_is_refused_unless_the_user_gave_the_address(name: str, tmp_p
 def test_what_is_read_ahead_is_how_the_next_request_begins(tmp_path: Path) -> None:
     ahead: dict[str, object] = {"reads": "prime_conversation"}
     answers: list[Answer] = [ONE, said("Noon."), ONE, said("Noon again.")]
-    spoke = Talk([ahead, ASKS, ahead, ASKS], answers).with_program("rust", tmp_path, CHECKOUT)
+    spoke = Talk([ahead, ASKS, ahead, ASKS], answers).spoken(tmp_path, CHECKOUT)
 
     for read, asked in (spoke.asked[:2], spoke.asked[2:]):
         known = read["messages"] if len(read["messages"]) > 2 else read["messages"][:1]
@@ -653,16 +655,14 @@ def test_what_is_read_ahead_is_how_the_next_request_begins(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("before", [_chat_window, _view])
-def test_what_an_earlier_version_left_is_read_alike(
+def test_what_an_earlier_version_left_is_read(
     before: Callable[[Side], None], tmp_path: Path
 ) -> None:
+    """Its log and the conversation's file are the program's own: that is the voice's alone now."""
     talk = Talk([ASKS, ASKS], [said("Noon."), said("Still noon.")], before=before)
-    # The program then writes the file as the voice's alone.
-    mine, theirs = (
-        {name: one.all()[name] for name in ("asked", "replies", "told", "transcript", "files")}
-        for one in talk.both(tmp_path, CHECKOUT)
-    )
-    assert not (differs := "\n".join(unlike(mine, theirs))), differs
+    left = talk.spoken(tmp_path, CHECKOUT).all()
+    differs = "\n".join(unlike(*LEFT.of_this_test(left)))
+    assert not differs, differs
 
 
 @pytest.mark.parametrize(

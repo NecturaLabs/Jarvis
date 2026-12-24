@@ -1,14 +1,14 @@
-"""One request of `jarvisctl -p` in both languages, each with a home and a model server of its own.
+"""One request of `jarvisctl -p`, with a home and a model server of its own.
 
-The model server is a stand-in on this computer. What is compared is all that a request leaves: what
-the model was sent, both streams, the exit code, the audit log, the transcript and the files.
+The model server is a stand-in on this computer. A test holds the program to all that a request
+leaves: what the model was sent, both streams, the exit code, the audit log, the transcript and the
+files, as Python left them until its agent went (`frozen_agent.py`).
 """
 
 import json
 import os
 import re
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable, Generator
@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Self, cast, override
 
-from ctl_cases import NAMED, without_a_library
-from webchat_engine import PROGRAM
+from ctl_cases import NAMED
+from frozen_agent import Left, sent
 
 from jarvis_host import toolprogram
 
@@ -29,11 +29,10 @@ if TYPE_CHECKING:
 TOOLS = os.environ.get("JARVIS_TOOLS_PROGRAM", str(toolprogram.BUILT))
 HANGS_UP = b""  # the server ends the connection without a word
 type Answer = dict[str, Any] | bytes | Callable[[Model], object]
+LEFT = Left("asked")
 KEY = "a-key-of-a-test"
 WAIT_S = 30.0
 PAUSE_S = 0.4  # between the parts of an answer that is written slowly
-# Python writes warnings of its log to the terminal too; the program writes them to the files alone.
-LOGGED = re.compile(r"^(WARNING|ERROR) \S+: .*\n", re.MULTILINE)
 # What differs from one run to the next, and says nothing of how a request was answered.
 VARIES = {"ts", "timestamp", "request_id", "session", "seconds", "rate", "uuid", "parentUuid"}
 VARIES |= {"sessionId", "duration_ms", "took_s", "prompt_id", "id", "call", "available", "credit"}
@@ -159,9 +158,8 @@ class _Answers(BaseHTTPRequestHandler):
 
 @dataclass
 class Side:
-    """One language with a home of its own."""
+    """A home of its own, in which the program is started."""
 
-    language: str
     root: Path
     checkout: Path  # its folder of Python
     env: dict[str, str] = field(default_factory=dict[str, str])
@@ -203,17 +201,15 @@ class Side:
             "PIPEWIRE_REMOTE": "/nonexistent",
             "PULSE_SERVER": "unix:/nonexistent",
             "LANG": "C.UTF-8",
-            "JARVIS_ASK_RUST": "1",
+            "TZ": "UTC",  # which a tool tells
+            "JARVIS_ASK_RUST": "1",  # until the program needs no telling
         }
         before(self)
 
     def start(self, *words: str, stdin: int = subprocess.DEVNULL) -> subprocess.Popen[bytes]:
         """Start `jarvisctl` with these words."""
-        command = [NAMED, "command", str(self.checkout), *words]
-        if self.language == "py":  # as `jarvis-ctl` starts it for a request
-            command = [sys.executable, "-P", "-m", "jarvis_host.cli", "-p", *words[1:]]
         return subprocess.Popen(
-            command,
+            [NAMED, "command", str(self.checkout), *words],
             env=self.env,
             cwd=self.root / "home",
             stdin=stdin,
@@ -232,11 +228,12 @@ class Side:
         if isinstance(value, list):
             return [self.clean(one) for one in cast("list[object]", value)]
         if isinstance(value, str):
-            value = value.replace(str(self.root), "<root>")
-            # The words of either library, not of Jarvis.
+            value = value.replace(f"{self.root}/home", "<home>").replace(str(self.root), "<root>")
+            value = value.replace(TOOLS, "<tools>")
+            # The words of a library, not of Jarvis.
             value = re.sub(r"(model server unreachable): .*", r"\1", value)
             value = re.sub(r"\d+(\.\d+)? (GiB|GB)", "<memory>", value)
-            return re.sub(r"\b\d\d:\d\d(:\d\d)?\b", "<time>", value)
+            return re.sub(r"\b\d\d?:\d\d(:\d\d)?( [AP]M)?\b", "<time>", value)
         return value
 
     def lines(self, *files: Path) -> list[object]:
@@ -253,10 +250,12 @@ class Side:
         return self.lines(*sorted((self.state / "transcripts").glob("*.jsonl")))
 
     def files(self) -> list[tuple[str, str]]:
-        """Each file but the logs with its rights, without the names a run makes up."""
+        """Each file but the logs with its rights, without the names a run makes up.
+
+        Only `mode.lock` is not as Python left it: the program makes one in coding mode alone.
+        """
         logs = self.state / "logs"
         found = [path for path in self.root.rglob("*") if path.is_file()]
-        found = [path for path in found if path.name != "mode.lock"]  # Python looks for idle modes
         found = [path for path in found if logs not in path.parents]
         named = [
             (
@@ -284,12 +283,12 @@ class Done:
     took: float
 
     def all(self) -> dict[str, object]:
-        """All of it, as the other language must have it too."""
+        """All of it, without what differs from one run to the next."""
         return {
             "code": self.code,
             "out": self.side.clean(self.out),
-            "err": self.side.clean(LOGGED.sub("", without_a_library(self.err))),
-            "asked": self.side.clean(self.asked),
+            "err": self.side.clean(self.err),
+            "asked": self.side.clean(sent(self.asked)),
             "audit": self.side.audit(),
             "transcript": self.side.transcript(),
             "files": self.side.files(),
@@ -324,11 +323,11 @@ def unlike(mine: object, theirs: object, at: str = "") -> list[str]:
 
 
 def settings_of(more: str = "") -> str:
-    """The settings of a request that both languages work out with the programs that were built.
+    """The settings of a request that uses the program that was built for the tools.
 
     `more` may begin with settings of the agent.
     """
-    return f'[tools]\nprogram = "{TOOLS}"\n[agent]\nengine_program = "{PROGRAM}"\n{more}'
+    return f'[tools]\nprogram = "{TOOLS}"\n[agent]\n{more}'
 
 
 def nothing(_side: Side) -> None:
@@ -337,7 +336,7 @@ def nothing(_side: Side) -> None:
 
 @dataclass
 class Asks:
-    """How a request is made, in either language."""
+    """How a request is made."""
 
     words: tuple[str, ...]
     answers: list[Answer] = field(default_factory=list["Answer"])
@@ -347,9 +346,9 @@ class Asks:
     loaded: str = "loaded"
     stops: signal.Signals | None = None  # sent once the model is asked
 
-    def ask(self, language: str, root: Path, checkout: Path) -> Done:
-        """Ask one language."""
-        side = Side(language, root / language, checkout)
+    def ask(self, root: Path, checkout: Path) -> Done:
+        """Make it, in a home below `root`."""
+        side = Side(root / "own", checkout)
         with serving(self.answers, self.loaded) as model:
             side.make(settings_of(self.settings), model.server_port, self.before)
             began = time.monotonic()
@@ -367,11 +366,7 @@ class Asks:
             took = time.monotonic() - began
         return Done(side, started.returncode, out.decode(), err.decode(), model.asked, took)
 
-    def both(self, root: Path, checkout: Path) -> tuple[Done, Done]:
-        """Ask Python and Rust."""
-        return self.ask("py", root, checkout), self.ask("rs", root, checkout)
-
 
 def built() -> bool:
     """Whether the programs a request needs are named or built."""
-    return bool(NAMED) and all(os.access(program, os.X_OK) for program in (NAMED, PROGRAM, TOOLS))
+    return bool(NAMED) and all(os.access(program, os.X_OK) for program in (NAMED, TOOLS))
