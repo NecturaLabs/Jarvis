@@ -272,6 +272,7 @@ def test_a_page_is_read_where_the_environment_names_the_packages() -> None:
             *(line[0], "--unshare-all", "--die-with-parent", line[cleared]),
             *("--ro-bind", "/usr", "/usr", *_links(line), *kept, *moved),
             *("--proc", "/proc", "--dev", "/dev"),
+            *("--tmpfs", "/tmp"),  # ruff: ignore[hardcoded-temp-file] - a sandbox needs it to start
             *("--setenv", "PYTHONPATH", f"{places[host]}:{places[own]}"),
             *("/jarvis/venv/bin/python", "-P", "-s", "-c", asks),
         ],
