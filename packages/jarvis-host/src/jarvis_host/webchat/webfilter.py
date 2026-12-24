@@ -36,7 +36,6 @@ MOST_SITES: Final = 20  # new sites judged for one request: nobody's command hol
 # pictures takes more than one.
 MOST_QUESTIONS: Final = 60
 TEXTS: Final = contract.TEXTS["filter"]
-NO_WEB: Final[str] = TEXTS["no_web"]
 
 
 class Asks(Protocol):

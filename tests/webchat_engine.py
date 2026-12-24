@@ -19,9 +19,9 @@ from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host.enginelink import BUILT, problem
+from jarvis_host.reader.pages import BWRAP
 from jarvis_host.webchat import front
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.shell import BWRAP
 from jarvis_host.webchat.videos import VideoHost
 
 if TYPE_CHECKING:

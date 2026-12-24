@@ -27,7 +27,6 @@ from jarvis_host.webchat.reply_images import (
     clean_reply_image,
 )
 from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.shell import ISOLATED
 from jarvis_host.webchat.speech import (
     MAX_PENDING_CLIPS,
     RATE,
@@ -96,11 +95,6 @@ def test_auth_store_keeps_bound_and_unbound_oauth_flow_pools_separate(tmp_path: 
     assert store.take("bound-state-0") is None
     assert store.take("bound-state-1") == "p:v-1"
     assert store.take("bound-last") == "p:last"
-
-
-def test_shell_isolation_drops_all_capabilities() -> None:
-    idx = ISOLATED.index("--cap-drop")
-    assert ISOLATED[idx + 1] == "ALL"
 
 
 def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:

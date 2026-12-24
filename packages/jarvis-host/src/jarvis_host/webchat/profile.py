@@ -20,7 +20,6 @@ from jarvis_host.webchat.profilefiles import checked, held
 
 NOT_DISCONNECTED = say("account", "not_disconnected")
 _VOICES: Final[dict[str, str]] = contract.VOICES["said"]  # `host-rs/web` has them too
-MAX_NAME = config.MAX_PERSONA_NAME
 MAX_PERSONALITY = config.MAX_PERSONALITY
 
 if TYPE_CHECKING:

@@ -10,7 +10,6 @@ from typing import TypedDict
 from jarvis import contract
 from jarvis.pictures import Picture, PictureError, prepare
 
-MAX_REPLY_IMAGES = 4
 MAX_KEPT_IMAGES = 24
 MAX_REPLY_IMAGE_BYTES: int = contract.LIMITS["reply_picture"]["bytes"]
 MAX_ENCODED_IMAGE = (MAX_REPLY_IMAGE_BYTES + 2) // 3 * 4

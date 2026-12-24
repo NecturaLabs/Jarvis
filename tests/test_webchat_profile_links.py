@@ -227,10 +227,6 @@ def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, 
 
     assert memories.list_reply(place.mine, "", ToolsConfig()).status == 500
     assert memories.forget_reply(place.mine, {"memories": [item]}, ToolsConfig()).status == 500
-    found = _refused(
-        lambda: memories.recalled(place.mine, "What colour is the green boat?", ToolsConfig())
-    )
-    assert "theirs" not in str(found)
     place.untouched()
 
 

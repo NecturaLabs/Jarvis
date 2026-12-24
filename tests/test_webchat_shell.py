@@ -1,13 +1,10 @@
-"""What the model is told of commands in Jarvis Web, and the workspace's own `/tmp` folder."""
+"""The workspace's own `/tmp` folder, where a command keeps its scratch files."""
 
 import io
 import zipfile
 from typing import TYPE_CHECKING, cast
 
-import pytest
-
-from jarvis.operations import OperationError
-from jarvis_host.webchat import shell, workspaces
+from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -29,17 +26,3 @@ def test_the_tmp_folder_is_not_shown_edited_or_downloaded_as_workspace_files(
 
     assert names == ["notes.txt"]
     assert archived == ["notes.txt"]
-
-
-def test_only_the_engine_runs_a_command() -> None:
-    with pytest.raises(OperationError, match="Only the engine"):
-        shell.operation().run({"command": "true"})
-
-
-def test_the_shell_limit_is_the_servers_setting_and_the_commands_description_says_so() -> None:
-    try:
-        shell.set_limit(240)
-        assert "240 seconds" in shell.operation().description
-    finally:
-        shell.set_limit(shell.LIMIT)
-    assert "300 seconds" in shell.operation().description
