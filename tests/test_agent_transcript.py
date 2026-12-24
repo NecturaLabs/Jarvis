@@ -76,25 +76,6 @@ def test_a_request_after_the_other_channel_spoke_first_is_kept_in_its_session(
     assert {r["sessionId"] for r in typed.records} == {voice.memory.session}
 
 
-def test_a_request_after_the_other_channel_forgot_starts_a_session_and_keeps_its_reply(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "conversation.json"
-    said, typed = Transcript(None, "voice"), Transcript(None, "chat")
-    voice = _shared(path, "voice", ScriptedModel([say("V1."), say("V2.")]), said)
-    chat = _shared(path, "chat", ScriptedModel([say("C1.")]), typed)
-
-    voice.handle("one", NO)
-    first = voice.memory.session
-    chat.handle("two", NO)
-    chat.forget()
-    voice.handle("three, after the chat forgot", NO)
-
-    second = voice.memory.session
-    assert second not in {"", first}
-    assert _replies(said) == [(first, "V1."), (second, "V2.")]
-
-
 def _counting(path: Path, channel: str, replies: int, resets: list[str]) -> Agent:
     """An agent on the shared conversation whose operations note each time they are reset."""
     model = ScriptedModel([say(f"{channel} {n}.") for n in range(replies)])

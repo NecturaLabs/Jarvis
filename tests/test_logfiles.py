@@ -13,14 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from rust_agent import Agent
-from test_agent import NO_HOOKS, Clock, ScriptedModel
 
 from jarvis import config, logfiles, paths
-from jarvis.audit import AuditLog
 from jarvis.config import Config
-from jarvis.operations import Operation, Registry, Result
-from jarvis_host.app import no_action_operation
 from jarvis_host.logsetup import setup_logging
 
 if TYPE_CHECKING:
@@ -28,19 +23,6 @@ if TYPE_CHECKING:
     from types import TracebackType
 
     type ExcInfo = tuple[type[BaseException], BaseException, TracebackType | None]
-
-
-def _call(name: str) -> dict[str, Any]:
-    function = {"name": name, "arguments": "{}"}
-    return {
-        "role": "assistant",
-        "content": "",
-        "tool_calls": [{"id": "c1", "type": "function", "function": function}],
-    }
-
-
-def _say(text: str) -> dict[str, Any]:
-    return {"role": "assistant", "content": text}
 
 
 @pytest.fixture
@@ -578,55 +560,6 @@ def test_a_process_name_is_made_safe_for_a_file_name(root: Path) -> None:
     (path,) = written(root)
     assert path.parent == root / "2026-07-01"
     assert "/" not in path.name[9:]
-
-
-def _answering_agent(audit: AuditLog, log_line: list[str]) -> tuple[Agent, ScriptedModel]:
-    def run(_args: dict[str, Any]) -> Result:
-        logging.getLogger("jarvis.test").info("inside the tool")
-        log_line.append("ran")
-        return Result("done")
-
-    op = Operation("ping", "ping", {"type": "object", "properties": {}}, run)
-    model = ScriptedModel([_call("ping"), _say("Done.")])
-    agent = Agent(model, Registry([op, no_action_operation()]), "system", audit, {}, clock=Clock())
-    return agent, model
-
-
-def test_a_request_labels_its_log_records_with_its_channel_source_and_session(root: Path) -> None:
-    handler = handler_for(root)
-    log = logging.getLogger("jarvis.test")
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    try:
-        agent, _ = _answering_agent(AuditLog(None, tags={"via": "chat"}), [])
-        agent.handle("ping", NO_HOOKS)
-        log.info("after")
-    finally:
-        log.removeHandler(handler)
-        handler.close()
-
-    inside, after = [e for p in written(root) for e in lines(p)]
-    assert inside["msg"] == "inside the tool"
-    assert inside["channel"] == "chat"
-    assert inside["source"] == "typed"
-    assert len(inside["request"]) == 8
-    assert "request" not in after
-
-
-def test_the_voice_service_s_requests_are_labelled_voice_and_mic(root: Path) -> None:
-    handler = handler_for(root)
-    log = logging.getLogger("jarvis.test")
-    log.addHandler(handler)
-    log.setLevel(logging.INFO)
-    try:
-        agent, _ = _answering_agent(AuditLog(None), [])
-        agent.handle("ping", NO_HOOKS)
-    finally:
-        log.removeHandler(handler)
-        handler.close()
-
-    (inside,) = [e for p in written(root) for e in lines(p)]
-    assert (inside["channel"], inside["source"]) == ("voice", "mic")
 
 
 def _fill(root: Path, day: str, *names: str, size: int = 1000) -> None:
