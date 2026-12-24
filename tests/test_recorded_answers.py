@@ -1,4 +1,4 @@
-"""What is kept of Python's `jarvisctl` is of tests that are still there, and as it was said."""
+"""What is kept of `jarvisctl` is of tests that are still there, and as it was said."""
 
 import json
 import re
@@ -47,18 +47,18 @@ def test_another_answer_or_one_that_was_not_asked_for_fails(
 ) -> None:
     long = "a line\n" * 40
     answers = [(0, long, {"held": [long, long]}), ["two"]]
-    monkeypatch.setattr("recorded_answers.WRITES", "python")
+    monkeypatch.setattr("recorded_answers.IS_WRITING", True)
     for answer in answers:
-        recorded.same(answer, lambda answer=answer: answer)
+        recorded.same(answer)
     recorded.ended()
     assert recorded.file.read_text(encoding="utf-8").count("a line") == 40  # it is written once
 
-    monkeypatch.setattr("recorded_answers.WRITES", "")
+    monkeypatch.setattr("recorded_answers.IS_WRITING", False)
     again = Recorded(recorded.file, "test_it")
-    again.same(answers[0], pytest.fail)
+    again.same(answers[0])
     with pytest.raises(AssertionError, match="asked for 1 of the 2"):
         again.ended()
     with pytest.raises(AssertionError, match="three"):
-        again.same(["three"], pytest.fail)
+        again.same(["three"])
     with pytest.raises(AssertionError, match="nothing is kept for answer 2"):
-        again.same(["three"], pytest.fail)
+        again.same(["three"])

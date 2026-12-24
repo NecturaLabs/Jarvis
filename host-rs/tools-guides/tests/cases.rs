@@ -1,5 +1,5 @@
-//! Guides listed, written out and read, from the cases Python is held to as well
-//! (`contracts/cases/skills.json`, `tests/test_guide_cases.py`).
+//! Guides listed, written out and read, as the shared cases say
+//! (`contracts/cases/skills.json`).
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 

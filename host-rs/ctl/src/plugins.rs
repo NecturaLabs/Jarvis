@@ -1,5 +1,5 @@
-//! `jarvisctl plugins`: lists, installs, uninstalls, updates and reviews the plugins
-//! (`jarvis_host/pluginsync.py`). The work itself is in `jarvis_services::plugins`.
+//! `jarvisctl plugins`: lists, installs, uninstalls, updates and reviews the plugins.
+//! The work itself is in `jarvis_services::plugins`.
 
 use std::cell::RefCell;
 

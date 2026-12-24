@@ -6,7 +6,9 @@ import json
 from typing import Any
 
 from jarvis import contract
-from jarvis_host.cli.__main__ import main as main
+from jarvis_host.cli.__main__ import main
+
+__all__ = ["by_name", "main", "spoken"]
 
 
 def _command(name: str) -> dict[str, Any]:

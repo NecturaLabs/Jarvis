@@ -93,7 +93,6 @@ def test_no_owner_folder_means_only_the_shipped_skills(tmp_path: Path) -> None:
     )
     assert skills.available(tmp_path / "missing") == local
     assert [s.name for s in skills.of_web()] == [s.name for s in skills.shipped()]
-    assert skills.doctor_notes(tmp_path / "missing") == []
 
 
 @pytest.mark.parametrize(
@@ -123,7 +122,6 @@ def test_an_owner_file_that_breaks_a_rule_is_left_out_and_said(
     assert len(skipped) == 1
     assert skipped[0].startswith(f"{name}: ")
     assert why in skipped[0]
-    assert any(why in note for note in skills.doctor_notes(mine))
 
 
 def test_a_linked_owner_skill_is_not_followed(mine: Path, tmp_path: Path) -> None:
@@ -222,16 +220,6 @@ def test_only_so_many_owner_skills_are_read(mine: Path) -> None:
     assert skipped == [f"s{skills.MAX_OWNER_SKILLS:02d}.md: only 20 skills of yours are read"]
 
 
-def test_doctor_names_at_most_so_many_left_out_files(mine: Path) -> None:
-    for index in range(skills.MAX_SKIPPED_NOTES + 5):
-        _write(mine, f"Bad{index}.md", SKILL)
-
-    notes = skills.doctor_notes(mine)
-
-    assert len(notes) == skills.MAX_SKIPPED_NOTES + 1
-    assert notes[-1] == "note 5 more skill files left out"
-
-
 def test_a_name_with_control_characters_is_printed_escaped(mine: Path) -> None:
     _write(mine, "bad\x1b[2Jname.md", SKILL)
 
@@ -308,24 +296,6 @@ def test_the_list_says_third_party_descriptions_are_the_plugin_authors_words() -
 
     assert "each plugin author's words" in with_plugin
     assert "plugin author" not in skills.prompt_section(skills.shipped())
-
-
-@pytest.mark.parametrize(
-    ("text", "limit", "cut"),
-    [
-        ("Short one.", 120, "Short one."),
-        ("First is here. Second goes on and on and on past the limit.", 28, "First is here."),
-        ("alpha beta gamma delta epsilon", 17, "alpha beta gamma…"),
-        ("w" * 400, 20, "w" * 19 + "…"),
-    ],
-)
-def test_a_description_is_cut_at_a_sentence_or_word_end_never_in_a_word(
-    text: str, limit: int, cut: str
-) -> None:
-    got = skills.cut_at_word(text, limit)
-
-    assert got == cut
-    assert len(got) <= limit
 
 
 def test_a_skill_names_the_tools_it_needs_and_a_channel_without_them_does_not_list_it(

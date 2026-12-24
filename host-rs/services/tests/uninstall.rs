@@ -1,5 +1,5 @@
 //! The cases in `contracts/cases/uninstall.json`: what an uninstall does, says and leaves behind, as
-//! recorded from Python's `cli/uninstall.py`.
+//! recorded from the Python it was first written in.
 
 mod laid_out;
 

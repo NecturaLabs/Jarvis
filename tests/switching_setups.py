@@ -1,7 +1,8 @@
 """Made-up homes for a switch of the mode, with stand-ins for `systemctl` and the model server.
 
 The stand-in for `systemctl` keeps the one unit's state in files, and at a restart it gives the
-server the profile that is on the disk then. So a test sees which model the server would run.
+server the profile that is on the disk then. So a test sees which model the server would run. The
+files of the server are written by the library of `jarvisctl` (`served.py`).
 """
 
 from __future__ import annotations
@@ -18,9 +19,10 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
+from served import served
 from strata_fixture import engine_run_config, install_engine, touch
 
-from jarvis import config, config_migrate, paths
+from jarvis import config_migrate, paths
 from jarvis_host import modes, services
 
 if TYPE_CHECKING:
@@ -303,16 +305,15 @@ class Setup:
         made.parent.mkdir(parents=True, exist_ok=True)
         broken, self.missing = self.missing, ""
         made.write_text(self.text(folder, machine.port), encoding="utf-8")
-        cfg = config.load()
         paths.strata_key_file().parent.mkdir(parents=True, exist_ok=True)
         paths.strata_key_file().write_text("STRATA_API_KEY=made-up\n", encoding="utf-8")
         paths.strata_key_file().chmod(0o600)
-        served: Mode = "coding" if self.profile == "coding" else "normal"
+        usual: Mode = "coding" if self.profile == "coding" else "normal"
         if self.where == "local":
-            services.write_strata_profile(modes.effective(cfg, served))
+            served(usual, "profile")
             shutil.copy(services.strata_profile_file(), machine.folder / "served.json")
             unit: Mode = "coding" if self.unit == "coding" else "normal"
-            services.write_strata_unit(modes.effective(cfg, unit), paths.strata_key_file())
+            served(unit, "unit")
         for kind, file in (
             (self.profile, services.strata_profile_file()),
             (self.unit, services.unit_dir() / services.STRATA_UNIT),
@@ -338,10 +339,10 @@ def in_step(machine: Machine) -> bool:
     state = modes.read_state()
     if state.pending is not None:
         return False
-    wanted = services.strata_profile(modes.effective(config.load(), state.mode))
+    wanted = json.loads(served(state.mode, "show"))
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
-    served = machine.serves()
-    return profile == wanted and (served is None or served == wanted)
+    now = machine.serves()
+    return profile == wanted and (now is None or now == wanted)
 
 
 def made_up(chance: random.Random) -> tuple[Setup, str]:

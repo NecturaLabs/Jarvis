@@ -1,5 +1,4 @@
-//! `jarvisctl memory`: the user lists, searches, corrects and forgets long-term memory
-//! (`jarvis/longterm/cli.py`).
+//! `jarvisctl memory`: the user lists, searches, corrects and forgets long-term memory.
 //!
 //! The file is opened for one call at a time, so it works while Jarvis runs, whichever language
 //! keeps the memories there.

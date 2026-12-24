@@ -1,9 +1,8 @@
-"""`jarvisctl memory` in Rust: on the same memories it says and leaves what Python does.
+"""`jarvisctl memory` in Rust: what it says and leaves.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
 
-import io
 import json
 import os
 import re
@@ -16,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
-from ctl_cases import by_python
 from recorded_answers import recorded
 
 from jarvis import config, contract, paths
@@ -137,31 +135,14 @@ def _rust(environment: Path, words: list[str], typed: str, **env: str) -> tuple[
     return done.stdout, done.stderr, done.returncode
 
 
-def _python(state: Path, words: tuple[str, ...], typed: str) -> Left:
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr("sys.stdin", io.StringIO(typed))
-        code, out, err = by_python("memory", *words)
-    return _left(out, err, code, state)
-
-
 @pytest.fixture
-def same(environment: Path, state: Path, tmp_path: Path, recorded: Recorded) -> Callable[..., Left]:
-    """Ask the program, and return what it does, which is what is kept of Python."""
+def same(environment: Path, state: Path, recorded: Recorded) -> Callable[..., Left]:
+    """Ask the program, and return what it does, which is what is kept."""
 
     def ask(*words: str, typed: str = "") -> Left:
-        def python() -> Left:
-            before = tmp_path / "before"
-            shutil.copytree(state, before, symlinks=True)
-            left = _python(state, words, typed)
-            shutil.rmtree(state)
-            shutil.copytree(before, state, symlinks=True)
-            shutil.rmtree(before)
-            return left
-
-        told = recorded.python(python)
-        rust = _left(*_rust(environment, list(words), typed), state)
-        assert recorded.plain(rust) == told, words
-        return rust
+        left = _left(*_rust(environment, list(words), typed), state)
+        recorded.same(left)
+        return left
 
     return ask
 
@@ -352,7 +333,7 @@ def test_a_file_that_stays_locked_is_told_as_in_python(
     db = sqlite3.connect(state / "memory.sqlite", isolation_level=None)
     db.execute("BEGIN EXCLUSIVE")
     out, err, code = _rust(environment, words, "")
-    recorded.same((code, out, err), lambda: by_python("memory", *words))
+    recorded.same((code, out, err))
     db.execute("ROLLBACK")
     db.close()
     assert code == 1

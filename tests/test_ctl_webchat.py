@@ -14,7 +14,6 @@ import itertools
 import json
 import os
 import random
-import re
 import shutil
 import sqlite3
 import stat
@@ -39,7 +38,6 @@ from front_sides import OWNER, TESTER, both, get, stand_ins
 from recorded_answers import recorded
 
 from jarvis import contract
-from jarvis_host.cli import start
 from jarvis_host.webchat import auth, filterswitch
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import TIERS, Spent, UsageStore
@@ -105,11 +103,6 @@ def _words(action: str, folder: Path | str, *words: str) -> list[str]:
     return ["webchat", action, "--state-dir", str(folder), *words]
 
 
-def _of_people(errors: str) -> str:
-    """Leave out Python's usage, which names options that `jarvisctl webchat` does not take."""
-    return re.sub(r"\Ausage: .*?(?=^jarvisctl)", "", errors, flags=re.DOTALL | re.MULTILINE)
-
-
 def _near(value: object, now: float) -> object:
     """A time differs between two runs: how long ago it is does not."""
     if not isinstance(value, int | float) or abs(value - now) > 2 * YEAR_S:
@@ -152,44 +145,25 @@ def _files(folder: Path) -> dict[str, object]:
     return found
 
 
-class Two:
-    """Runs a command through each side, each on its own copy of the same folder."""
+class Site:
+    """Runs a command on a copy of a site's folder."""
 
     def __init__(
         self,
         root: Path,
         environment: Path,
-        capsys: pytest.CaptureFixture[str],
         recorded: Recorded,
     ) -> None:
         self.recorded = recorded
         self.start = root / "start"
         self.environment = environment
-        self.capsys = capsys
         self.work = root / "work"
-        self.earlier = itertools.count()
 
     def copied(self) -> None:
-        # Python's command is one long process here, and knows a file it made ready by its number.
-        # Some file systems give the number of a deleted file to the next one, so none is deleted.
         if self.work.exists():
-            self.work.rename(self.work.with_name(f"earlier-{next(self.earlier)}"))
+            shutil.rmtree(self.work)
         if self.start.exists():
             shutil.copytree(self.start, self.work, symlinks=True)
-
-    def python(self, words: list[str]) -> Left:
-        self.copied()
-        self.capsys.readouterr()
-        os.umask(USUAL)
-        try:
-            code = start.main(words)
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 1
-        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - the interpreter says so, and ends with 1
-            code = 1
-        os.umask(USUAL)  # the command narrowed that of this process
-        said = self.capsys.readouterr()
-        return Left(code, said.out, _of_people(said.err), _files(self.work))
 
     def rust(self, words: list[str]) -> Left:
         self.copied()
@@ -200,22 +174,21 @@ class Two:
 
     def same(self, words: list[str]) -> Left:
         left = self.rust(words)
-        self.recorded.same(left, lambda: self.python(words))
+        self.recorded.same(left)
         return left
 
 
 @pytest.fixture
-def two(
+def site(
     environment: Path,
     state: Path,
-    capsys: pytest.CaptureFixture[str],
     recorded: Recorded,
     monkeypatch: pytest.MonkeyPatch,
-) -> Two:
+) -> Site:
     del state  # every command stays in this test's own folders
     drawn = itertools.count()  # each site gets the same cookies in every run
     monkeypatch.setattr(auth.secrets, "token_urlsafe", lambda _size: f"cookie-{next(drawn):04}")
-    return Two(environment.parents[1], environment, capsys, recorded)
+    return Site(environment.parents[1], environment, recorded)
 
 
 def _who(email: str, provider: str, name: str = "") -> Identity:
@@ -325,27 +298,27 @@ def one_moment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("one_moment")
 @pytest.mark.parametrize("seed", range(12))
-def test_a_command_does_to_a_site_what_python_does(two: Two, seed: int) -> None:
+def test_a_command_does_to_a_site_what_python_does(site: Site, seed: int) -> None:
     dice = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same sites every time
-    two.start.mkdir(mode=0o700)
-    _site(two.start, dice)
+    site.start.mkdir(mode=0o700)
+    _site(site.start, dice)
     for _ in range(5):
-        left = two.same(_asked(two.work, dice))
-        if left.code == 0 and two.work.exists() and dice.random() < 0.5:
-            shutil.rmtree(two.start)
-            shutil.copytree(two.work, two.start)
+        left = site.same(_asked(site.work, dice))
+        if left.code == 0 and site.work.exists() and dice.random() < 0.5:
+            shutil.rmtree(site.start)
+            shutil.copytree(site.work, site.start)
 
 
 @pytest.mark.usefixtures("one_moment")
-def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None:
-    two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+def test_each_action_answers_a_site_with_an_owner_and_a_tester(site: Site) -> None:
+    site.start.mkdir(mode=0o700)
+    store = AuthStore(site.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True, owner=True)
     store.allow("ben@example.org", permitted=True)
     for email, name in (("ada@example.org", "Ada"), ("ben@example.org", "דן")):
         assert store.grant(_who(email, "google", name))
     seen = [
-        two.same(_words(action, two.work, *more))
+        site.same(_words(action, site.work, *more))
         for action, more in (
             ("usage", ()),
             ("tier", ("T3", "BEN@example.org")),
@@ -364,30 +337,30 @@ def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None
     ]
 
 
-def test_a_name_is_printed_as_plain_text(two: Two) -> None:
-    two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+def test_a_name_is_printed_as_plain_text(site: Site) -> None:
+    site.start.mkdir(mode=0o700)
+    store = AuthStore(site.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     assert store.grant(_who("ada@example.org", "google", "A\x1b[2Kb\x07 \u202eדנה\u2066"))
-    left = two.same(_words("usage", two.work))
+    left = site.same(_words("usage", site.work))
     assert left.out.startswith("A\ufffd[2Kb\ufffd \ufffdדנה\ufffd (T1): ")
 
 
-def test_a_new_site_is_made_private(two: Two) -> None:
-    folder = two.work / "a new" / "site"
-    left = two.same(_words("allow", folder, "ada@example.org", "--owner"))
+def test_a_new_site_is_made_private(site: Site) -> None:
+    folder = site.work / "a new" / "site"
+    left = site.same(_words("allow", folder, "ada@example.org", "--owner"))
     assert (left.code, left.out) == (0, SAID["approved"] + "\n")
     modes = {name: mode for name, (mode, _) in left.files.items()}  # ty: ignore[not-iterable]
     assert modes == {".": 0o700, "a new": 0o700, "a new/site": 0o700,
                      "a new/site/access.sqlite3": 0o600}  # fmt: skip
     # What names nobody makes nothing.
     for action, words in (("revoke", ["nobody"]), ("tier", ["T1", "nobody"])):
-        assert two.same(_words(action, two.work / "none", *words)).files == {}
+        assert site.same(_words(action, site.work / "none", *words)).files == {}
 
 
-def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
-    two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+def test_an_owner_stays_in_unless_the_command_says_revoke(site: Site) -> None:
+    site.start.mkdir(mode=0o700)
+    store = AuthStore(site.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True, owner=True)
     token = store.grant(_who("ada@example.org", "google", "Ada")) or ""
     assert store.link(_kept(token), Identity("1000", "ada", email="ben@example.org"))
@@ -404,58 +377,58 @@ def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
     ]
     profile = ""
     for action, words in harmless:
-        assert two.same(_words(action, two.work, *words)).code == 0
-        after = AuthStore(two.work / "access.sqlite3")
+        assert site.same(_words(action, site.work, *words)).code == 0
+        after = AuthStore(site.work / "access.sqlite3")
         new = after.grant(_who("ada@example.org", "google", "Ada"))
         assert new, (action, words)
         known = after.session(new)
         assert known is not None
         assert known.owner, (action, words)
         profile = known.profile
-    assert two.same(_words("revoke", two.work, "ada@example.org")).code == 0
+    assert site.same(_words("revoke", site.work, "ada@example.org")).code == 0
     # The approval is gone; the other one, of a tester, still lets them in.
-    assert not AuthStore(two.work / "access.sqlite3").is_owner(profile)
+    assert not AuthStore(site.work / "access.sqlite3").is_owner(profile)
 
 
 @pytest.mark.parametrize("account", ["ada@example.org", "1000"])
-def test_an_owner_who_is_approved_again_stays_one(two: Two, account: str) -> None:
-    two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+def test_an_owner_who_is_approved_again_stays_one(site: Site, account: str) -> None:
+    site.start.mkdir(mode=0o700)
+    store = AuthStore(site.start / "access.sqlite3")
     allow = store.allow if "@" in account else store.allow_discord
     allow(account, permitted=True, owner=True)
-    assert two.same(_words("allow", two.work, account)).code == 0
-    assert [one["owner"] for one in AuthStore(two.work / "access.sqlite3").list_access()] == [True]
+    assert site.same(_words("allow", site.work, account)).code == 0
+    assert [one["owner"] for one in AuthStore(site.work / "access.sqlite3").list_access()] == [True]
 
 
 @pytest.mark.parametrize("words", [["on"], ["off"], []])
-def test_maintenance_asks_for_a_site(two: Two, words: list[str]) -> None:
-    left = two.same(_words("maintenance", two.work, *words))
-    assert (left.code, left.err) == (2, SAID["no_state"].format(folder=two.work) + "\n")
-    two.start.mkdir()
-    (two.start / "access.sqlite3").mkdir()
-    assert two.same(_words("maintenance", two.work, *words)).code == 2
+def test_maintenance_asks_for_a_site(site: Site, words: list[str]) -> None:
+    left = site.same(_words("maintenance", site.work, *words))
+    assert (left.code, left.err) == (2, SAID["no_state"].format(folder=site.work) + "\n")
+    site.start.mkdir()
+    (site.start / "access.sqlite3").mkdir()
+    assert site.same(_words("maintenance", site.work, *words)).code == 2
 
 
 @pytest.mark.parametrize("target", ["gone/else", "maintenance"])
-def test_a_mark_that_leads_nowhere_keeps_a_site_closed(two: Two, target: str) -> None:
-    two.start.mkdir()
-    AuthStore(two.start / "access.sqlite3").prepare()
-    (two.start / "maintenance").symlink_to(target)
+def test_a_mark_that_leads_nowhere_keeps_a_site_closed(site: Site, target: str) -> None:
+    site.start.mkdir()
+    AuthStore(site.start / "access.sqlite3").prepare()
+    (site.start / "maintenance").symlink_to(target)
     for words in ([], ["on"]):
-        assert two.same(_words("maintenance", two.work, *words)).out == SAID["closed"] + "\n"
-    assert two.same(_words("maintenance", two.work, "off")).out == SAID["open"] + "\n"
-    assert not (two.work / "maintenance").is_symlink()
+        assert site.same(_words("maintenance", site.work, *words)).out == SAID["closed"] + "\n"
+    assert site.same(_words("maintenance", site.work, "off")).out == SAID["open"] + "\n"
+    assert not (site.work / "maintenance").is_symlink()
 
 
 def test_the_command_reads_a_folder_as_python_does(
-    two: Two, monkeypatch: pytest.MonkeyPatch
+    site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    two.start.mkdir()
-    AuthStore(two.start / "access.sqlite3").prepare()
-    two.same(_words("maintenance", two.work))
-    monkeypatch.chdir(two.work.parent)
+    site.start.mkdir()
+    AuthStore(site.start / "access.sqlite3").prepare()
+    site.same(_words("maintenance", site.work))
+    monkeypatch.chdir(site.work.parent)
     for place in ("work", "./work/", "work/.", "start/../work", ".", "", "./.", "no//where/"):
-        two.same(["webchat", "maintenance", "--state-dir", place])
+        site.same(["webchat", "maintenance", "--state-dir", place])
 
 
 FILTERS: list[tuple[object, list[str]]] = [
@@ -480,7 +453,7 @@ FILTERS: list[tuple[object, list[str]]] = [
 
 @pytest.mark.parametrize(("chosen", "words"), FILTERS)
 def test_the_filters_are_shown_and_switched_as_python_does(
-    two: Two, chosen: object, words: list[str]
+    site: Site, chosen: object, words: list[str]
 ) -> None:
     file = filterswitch.file()
 
@@ -496,8 +469,8 @@ def test_the_filters_are_shown_and_switched_as_python_does(
         begin()
         return side(["webchat", "filter", *words]), now()
 
-    left, _ = answer(two.rust)
-    two.recorded.same((left, now()), lambda: answer(two.python))
+    left, _ = answer(site.rust)
+    site.recorded.same((left, now()))
     # The one about minors holds whatever the file or the command says (owner's rule).
     assert "minors" not in filterswitch.off()
     if left.code == 0:
@@ -516,10 +489,10 @@ def test_the_filters_are_shown_and_switched_as_python_does(
     ],
 )  # fmt: skip
 def test_an_agent_is_told_to_ask_for_a_terminal(
-    two: Two, words: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    site: Site, words: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    left = two.same(words)
+    left = site.same(words)
     assert left.code == 2
     assert "interactive" in left.out
     assert not (tmp_path / "x").exists()
@@ -571,8 +544,8 @@ def test_python_serves_when_the_settings_say_so(state: Path, environment: Path) 
     assert _served_by_python(environment)
 
 
-def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None:
-    config = two.work.parent / "none"  # no file of the site is made before that is known
+def test_settings_that_are_refused_are_told(environment: Path, site: Site) -> None:
+    config = site.work.parent / "none"  # no file of the site is made before that is known
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
     file = keep_file(paths.config_file(), "schema_version = 99999\n[testers]\nwarn_at = 7\n")
@@ -580,22 +553,22 @@ def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None
         assert ask_program(environment, *_words(action, config, *words)).returncode == 2
     assert not config.exists()
     file.write_text("[testers.t1]\nfive_hours = 1234567\n[testers.t2]\nweek = 5\n")
-    two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
+    site.start.mkdir()
+    store = AuthStore(site.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     store.grant(_who("ada@example.org", "google", "Ada"))
-    assert "5 h 0/1,234,567, week 0\n" in two.same(_words("usage", two.work)).out
+    assert "5 h 0/1,234,567, week 0\n" in site.same(_words("usage", site.work)).out
 
 
 @pytest.mark.parametrize("which", ["access", "usage"])
 @pytest.mark.parametrize("damage", ["text", "cut", "folder", "link", "tables"])
-def test_a_damaged_file_is_told_and_left_as_it_is(two: Two, which: str, damage: str) -> None:
-    two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
+def test_a_damaged_file_is_told_and_left_as_it_is(site: Site, which: str, damage: str) -> None:
+    site.start.mkdir()
+    store = AuthStore(site.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     store.grant(_who("ada@example.org", "google", "Ada"))
-    UsageStore(two.start / "usage.sqlite3").prepare()
-    file = two.start / f"{which}.sqlite3"
+    UsageStore(site.start / "usage.sqlite3").prepare()
+    file = site.start / f"{which}.sqlite3"
     whole = file.read_bytes()
     file.unlink()
     if damage == "text":
@@ -605,19 +578,19 @@ def test_a_damaged_file_is_told_and_left_as_it_is(two: Two, which: str, damage: 
     elif damage == "folder":
         file.mkdir()
     elif damage == "link":
-        file.symlink_to(two.start / "gone" / "else")
+        file.symlink_to(site.start / "gone" / "else")
     else:
         with closing(sqlite3.connect(file)) as db:
             db.execute(f"CREATE TABLE {'email_account' if which == 'access' else 'call'} (odd)")
-    words = _words("tier", two.work, "T1", "ada@example.org")
-    other = two.rust(words)
-    two.recorded.same(other.code, lambda: two.python(words).code)
+    words = _words("tier", site.work, "T1", "ada@example.org")
+    other = site.rust(words)
+    site.recorded.same(other.code)
     assert other.code == 1
     assert (other.out, other.err.count("\n")) == ("", 1)
-    told = SAID["failed"].partition("{why}")[0].format(file=two.work / f"{which}.sqlite3")
+    told = SAID["failed"].partition("{why}")[0].format(file=site.work / f"{which}.sqlite3")
     assert other.err.startswith(told)
     if damage in {"text", "cut"}:
-        assert (two.work / f"{which}.sqlite3").read_bytes() == file.read_bytes()
+        assert (site.work / f"{which}.sqlite3").read_bytes() == file.read_bytes()
 
 
 def _run(environment: Path, words: list[str]) -> subprocess.Popen[str]:
@@ -685,10 +658,10 @@ def test_changes_beside_a_server_that_writes_are_all_kept(
 
 @pytest.mark.timeout(120)
 @pytest.mark.parametrize("action", ["allow", "revoke", "tier", "reset-usage"])
-def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(two: Two, action: str) -> None:
-    two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
-    usage = UsageStore(two.start / "usage.sqlite3")
+def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(site: Site, action: str) -> None:
+    site.start.mkdir()
+    store = AuthStore(site.start / "access.sqlite3")
+    usage = UsageStore(site.start / "usage.sqlite3")
     for email, owner in (("ada@example.org", True), ("ben@example.org", False)):
         store.allow(email, permitted=True, owner=owner)
         token = store.grant(_who(email, "google", email)) or ""
@@ -696,21 +669,21 @@ def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(two: Two, action: str
         usage.record(profile, Spent(10, 1, 0))
     _older(store.file, [("session_cookie", "")])
     more = {"tier": ["T2", "ben@example.org"], "reset-usage": ["--all"]}
-    words = _words(action, two.work, *more.get(action, ["ben@example.org"]))
-    whole = two.rust(words).files
+    words = _words(action, site.work, *more.get(action, ["ben@example.org"]))
+    whole = site.rust(words).files
     ways, at = set(), 0
     while True:
         at += 1
-        two.copied()
-        is_over = _killed_at(at, [NAMED, "command", str(two.environment), *words])
-        after = AuthStore(two.work / "access.sqlite3")
+        site.copied()
+        is_over = _killed_at(at, [NAMED, "command", str(site.environment), *words])
+        after = AuthStore(site.work / "access.sqlite3")
         assert any(person["owner"] for person in after.list_access())  # the owner is never lost
-        rows = _of_accounts(two.work)
+        rows = _of_accounts(site.work)
         ways.add(repr(rows))
         # The same command again brings it to its end.
-        assert ask_program(two.environment, *words).returncode == 0
+        assert ask_program(site.environment, *words).returncode == 0
         if action not in {"reset-usage", "tier"}:  # those are noted once more
-            assert _files(two.work) == whole
+            assert _files(site.work) == whole
         if is_over:
             break
     assert at > 8

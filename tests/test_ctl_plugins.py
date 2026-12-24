@@ -1,7 +1,7 @@
-"""`jarvisctl plugins` over real repositories, held to Python's, and runs that are cut short.
+"""`jarvisctl plugins` over real repositories, and runs that are cut short.
 
-Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. The tests of
-`test_plugins.py` run with the program through `rust_plugins_plugin`.
+They need the built program (`JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`), and the test
+build that reads the guides (`guides_read`).
 """
 
 from __future__ import annotations
@@ -19,12 +19,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, pytestmark
-from ctl_cases import by_python as ask_python
+from guides_read import guides_program, plugins
 from recorded_answers import recorded
 
 from jarvis import config, paths
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
-from jarvis_host import cli, plugins, pluginsync
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -32,7 +31,7 @@ if TYPE_CHECKING:
     from recorded_answers import Recorded
 
 
-__all__ = ["environment", "pytestmark", "recorded"]
+__all__ = ["environment", "guides_program", "pytestmark", "recorded"]
 
 MARKET, FAR = "https://github.com/acme/market.git", "https://git.example.org/far"
 BOTH = ["tidy@market", "far@market"]
@@ -62,7 +61,7 @@ GIT_ALLOW_PROTOCOL=file exec {git} "$@"
 
 
 class Remotes:
-    """Repositories in a folder, found by the Git of both languages at their addresses."""
+    """Repositories in a folder, found by the Git of Jarvis at their addresses."""
 
     def __init__(self, folder: Path, stub_program: Callable[..., Path], search: str) -> None:
         super().__init__()
@@ -142,7 +141,7 @@ def save(data: Path, enabled: list[str] = BOTH, days: int = 0, **more: object) -
 
 
 def words_read(data: Path) -> dict[str, str]:
-    """Each guide that Jarvis would read now, by Python, with its text."""
+    """Each guide that Jarvis would read now, with its text."""
     found = plugins.load(config.load().plugins, data).skills
     return {skill.name: skill.body.strip() for skill in found}
 
@@ -155,10 +154,6 @@ def whole(word: str, far_word: str | None = None) -> dict[str, str]:
 def folders(data: Path) -> list[str]:
     kinds = (data / "plugins").glob("*/*")
     return sorted(f"{one.parent.name}/{one.name.split('-')[0]}" for one in kinds)
-
-
-def by_python(*words: str) -> tuple[int, str, str]:
-    return ask_python("plugins", *words)
 
 
 def left_on_disk(data: Path) -> dict[str, object]:
@@ -197,31 +192,12 @@ def test_a_whole_story_goes_as_in_python(
     """The same words, exit codes, files, settings and audit events, step by step."""
     remotes.publish(MARKET, market("old"))
     remotes.publish(FAR, far("old"))
-    empty = host.parent / "empty"
     save(host, [], days=7, always_on=PluginsAlwaysOn(chat=["far:c"], voice=["tidy:a"]))
-    own = (paths.config_file(), paths.audit_file().parent, host)
-    sides = {name: host.parent / name for name in ("python", "program")}
-    for side in (*sides.values(), empty):
-        side.mkdir()
-    (sides["python"] / "0").write_bytes(own[0].read_bytes())
-
-    def change(of: str, to: str) -> None:
-        """Put what one language left aside, and the other's in its place."""
-        for number, path in enumerate(own):
-            if path.exists():
-                path.rename(sides[of] / str(number))
-            if (sides[to] / str(number)).exists():
-                (sides[to] / str(number)).rename(path)
 
     def left(code: int, out: str, err: str) -> tuple[object, ...]:
         events = audited() if paths.audit_file().exists() else []
-        return code, out, err, left_on_disk(host), own[0].read_text(encoding="utf-8"), events
-
-    def python(words: list[str]) -> tuple[object, ...]:
-        change("program", "python")
-        found = left(*by_python(*words))
-        change("python", "program")
-        return found
+        settings = paths.config_file().read_text(encoding="utf-8")
+        return code, out, err, left_on_disk(host), settings, events
 
     waiting = ""
     for step in (
@@ -253,7 +229,7 @@ def test_a_whole_story_goes_as_in_python(
         asked = [waiting if word == "WAITS" else word for word in step]
         got = ask_program(environment, "plugins", *asked)
         there = left(got.returncode, got.stdout, got.stderr)
-        recorded.same(there, lambda asked=asked: python(asked))
+        recorded.same(there)
     assert "tidy:a" in words_read(host)
 
 
@@ -298,7 +274,7 @@ def as_python(environment: Path, recorded: Recorded, *words: str) -> tuple[int, 
     """What the program answers, which is what Python answered."""
     done = ask_program(environment, "plugins", *words)
     said = (done.returncode, done.stdout, done.stderr)
-    recorded.same(said, lambda: by_python(*words))
+    recorded.same(said)
     return said
 
 
@@ -397,7 +373,7 @@ def test_a_git_without_memory_left_is_said_and_harms_nothing(
     code, _, err = as_python(environment, recorded, "update")
 
     assert (code, "git checkout needed more than 2048 MB of memory" in err) == (1, True)
-    assert given.read_text(encoding="utf-8").split() == [str(2 << 20)] * recorded.sides  # in KB
+    assert given.read_text(encoding="utf-8").split() == [str(2 << 20)]  # in KB
     assert words_read(host) == whole("old", "old")
 
 
@@ -591,11 +567,7 @@ def test_the_doctor_says_of_the_plugins_what_python_says(
 
     notes = doctor(environment)
 
-    def python() -> list[str]:
-        said = pluginsync.doctor_notes(config.load(), cli.launch_for_plugins)
-        return [note.removeprefix("note ") for note in said]
-
-    recorded.same(notes, python)
+    recorded.same(notes)
     said = "\n".join(notes)
     for part in ("is held until", "of 2026-11-25", "4 read from", "does not open with"):
         assert part in said

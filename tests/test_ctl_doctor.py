@@ -1,4 +1,4 @@
-"""`jarvisctl doctor`: it says of any setup what Python said of it, line by line.
+"""`jarvisctl doctor`: what it says of any setup, line by line.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
@@ -19,8 +19,6 @@ import subprocess
 import sys
 import threading
 import time
-from difflib import unified_diff
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -28,7 +26,6 @@ import doctor_setups
 import pytest
 from ctl_cases import (
     NAMED,
-    OF_A_LIBRARY,
     ROOT,
     ask_program,
     environment,
@@ -40,10 +37,8 @@ from ctl_cases import (
 from recorded_answers import recorded
 from strata_fixture import engine_run_config
 
-from jarvis import config, contract, paths
+from jarvis import contract, paths
 from jarvis_host import hostprogram, services
-from jarvis_host.cli import doctor
-from jarvis_host.cli.common import load_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -56,28 +51,12 @@ __all__ = ["environment", "pytestmark", "recorded", "state", "units"]
 HERE = Path(sys.prefix).resolve()
 # The memory that is free changes from one look to the next.
 FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
-# Python's log repeats on the error stream what a check of its own says as well.
-LOGGED = re.compile(
-    r"could not (ask Voxtype for its models|(ask|read) whether the screen is locked): "
-    f"|{OF_A_LIBRARY}"
-)
 # What a parser calls a fault in a file is its own.
 FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
 
 
-def ask_python(*words: str) -> subprocess.CompletedProcess[str]:
-    """Ask Python as `scripts/jarvisctl` does: a process, for the tests start no `systemctl`."""
-    return subprocess.run(
-        [sys.executable, "-P", "-m", "jarvis_host.cli", *words],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
-
-
 @pytest.mark.parametrize("seed", range(40))
-def test_it_says_of_any_setup_what_python_says(
+def test_it_says_of_any_setup_what_is_kept(
     seed: int, host_namespace: None, stub_program: Callable[..., Path], recorded: Recorded
 ) -> None:
     del host_namespace
@@ -89,19 +68,17 @@ def test_it_says_of_any_setup_what_python_says(
 
     def lines(done: subprocess.CompletedProcess[str]) -> list[str]:
         text = done.stdout
-        errors = [line for line in done.stderr.splitlines() if not LOGGED.match(line)]
+        errors = done.stderr.splitlines()
         if words[-1] == "--agent":
             told = json.loads(text)
-            errors += [line for line in told.pop("errors", []) if not LOGGED.match(line)]
+            errors += told.pop("errors", [])
             text = json.dumps(told, indent=1, ensure_ascii=False)
         text = FAULT.sub(r"\1", FREE.sub("GiB available", text))
         return [*text.splitlines(), *errors, str(done.returncode)]
 
-    # A setup that both refuse as a whole says nothing of the checks: only those that mean to be.
+    # A setup that is refused as a whole says nothing of the checks: only those that mean to be.
     assert got.returncode != 2 or "mistyped" in paths.config_file().read_text(encoding="utf-8")
-    told = [str(recorded.plain(line)) for line in lines(got)]
-    wants = recorded.python(lambda: lines(ask_python(*words)))
-    assert told == wants, "\n".join(unified_diff(wants, told, "Python", "Rust", n=0, lineterm=""))
+    recorded.same(lines(got))
 
 
 def test_it_says_when_nothing_failed(
@@ -133,7 +110,7 @@ def test_it_says_when_nothing_failed(
     got = ask_program(HERE, *words)
 
     assert got.stdout.splitlines()[-1].endswith("none failed")
-    recorded.same(FREE.sub("", got.stdout), lambda: FREE.sub("", ask_python(*words).stdout))
+    recorded.same(FREE.sub("", got.stdout))
     assert got.returncode == 0
 
 
@@ -167,6 +144,9 @@ def said_of(done: subprocess.CompletedProcess[str], what: str) -> list[str]:
     return [line for line in done.stdout.splitlines()[:-1] if what in line]
 
 
+SAID = contract.doctor()["said"]
+
+
 @pytest.mark.parametrize("wrong", ["", "open", "outside", "folder"])
 def test_it_says_when_the_script_never_starts_the_program_and_why(
     state: Path, checkout: Path, tmp_path: Path, wrong: str
@@ -174,26 +154,58 @@ def test_it_says_when_the_script_never_starts_the_program_and_why(
     """The script says so itself then. The doctor is there when the program starts another way."""
     del state
     environment = checkout / ".venv"
+    target = checkout / "host-rs" / "target"
+    why = fix = ""
     if wrong == "outside":
         built_in(tmp_path / "elsewhere")
-        (checkout / "host-rs" / "target").symlink_to(tmp_path / "elsewhere")
+        target.symlink_to(tmp_path / "elsewhere")
+        real = tmp_path / "elsewhere" / "release" / "jarvis-ctl"
+        why = SAID["program_outside"].format(path=target / "release" / "jarvis-ctl", real=real)
+        installer = shlex.quote(str(checkout / "install.sh"))
+        fix = SAID["program_outside_fix"].format(link=target, installer=installer)
     else:
-        built_in(checkout / "host-rs" / "target")
+        built_in(target)
     if wrong == "open":  # as a build leaves it with `umask 002`
-        (checkout / "host-rs" / "target" / "release").chmod(0o775)
+        (target / "release").chmod(0o775)
+        why = SAID["program_open"].format(places=target / "release")
+        command = f"chmod go-w {shlex.quote(str(target / 'release'))}"
+        fix = SAID["program_open_fix"].format(command=command)
     if wrong == "folder":
         environment = environment.rename(checkout / "venv")
+        why = SAID["program_environment"].format(folder=environment)
+        fix = SAID["program_environment_fix"]
 
     done = ask_program(environment, "doctor", "--quick", "--no-service")
 
     [line] = said_of(done, "the Rust program for jarvisctl")
-    why, fix = hostprogram.never_started(environment)
-    assert bool(why) is bool(wrong)
     if wrong:
         assert (done.returncode, line[:4]) == (1, "FAIL")
         assert line.endswith(f": {why}, so jarvisctl starts nothing  -> {fix}")
     else:
         assert line == "ok   the Rust program for jarvisctl"
+
+
+def test_it_says_that_a_program_belongs_to_somebody_else(state: Path, checkout: Path) -> None:
+    """`/usr/bin/true` is root's, and is laid over the user's program."""
+    del state
+    program = built_in(checkout / "host-rs" / "target")
+    alone = ["bwrap", "--dev-bind", "/", "/", "--ro-bind", "/usr/bin/true", str(program)]
+    done = subprocess.run(
+        [*alone, NAMED, "command", checkout / ".venv", "doctor", "--quick", "--no-service"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+        env=dict(os.environ) | {"PATH": "/usr/bin:/bin"},
+    )
+    if done.stderr.startswith("bwrap:") and "JARVIS_NEEDS_SANDBOX" not in os.environ:
+        pytest.skip("needs bwrap, and a system that lets it work")
+
+    [line] = said_of(done, "the Rust program for jarvisctl")
+    why = SAID["program_foreign"].format(places=program)
+    end = f": {why}, so jarvisctl starts nothing  -> {SAID['program_foreign_fix']}"
+    assert line.startswith("FAIL")
+    assert line.endswith(end)
 
 
 @pytest.mark.usefixtures("state")
@@ -203,27 +215,22 @@ def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout:
     keep_file(paths.config_file(), f'[tools]\ngate = "rust"\nprogram = "{missing}"\n')
     done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
     [line] = said_of(done, "decides about tool calls")
-    [(ready, said, fix)], _ = doctor.gate_program_check(load_config())
-    assert not ready
-    assert line == f"FAIL {said}  -> {fix}"
-    assert ", so Jarvis makes no tool call  -> " in line
+    why = SAID["program_missing"].format(path=missing)
+    assert line.startswith(f"FAIL {SAID['program_gate']}: {why}, so Jarvis makes no tool call  -> ")
+    host = shlex.quote(f"{checkout}/host-rs/Cargo.toml")
+    assert f"--manifest-path {host} " in line
 
 
 @pytest.mark.parametrize(
-    ("name", "ask", "end"),
+    ("name", "end"),
     [
-        ("jarvis-ctl", lambda _: doctor.own_program_check(), "jarvisctl starts nothing"),
-        ("jarvis-tools", doctor.tools_program_check, "none of these tools work"),
-        ("jarvis-engine", doctor.engine_program_check, "Jarvis answers none of them"),
+        ("jarvis-ctl", "jarvisctl starts nothing"),
+        ("jarvis-tools", "none of these tools work"),
+        ("jarvis-engine", "Jarvis answers none of them"),
     ],
 )
-def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(  # ruff: ignore[too-many-positional-parameters] - three of them are the case
-    state: Path,
-    checkout: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name: str,
-    ask: Callable[[config.Config], tuple[list[tuple[bool, str, str]], list[str]]],
-    end: str,
+def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(
+    state: Path, checkout: Path, name: str, end: str
 ) -> None:
     ctl = built_in(checkout / "host-rs" / "target")
     program = keep_file(ctl.with_name(name), f"#!/bin/sh\n: >{state}/ran\n".encode())
@@ -243,9 +250,6 @@ def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(  # ruff
     [line] = [one for one in failed if end in one]
     assert f": {program} is damaged (its SHA-256 is another), so {end}  -> " in line
     assert line.endswith(f"  -> run bash {shlex.quote(f'{checkout}/install.sh')} --programs")
-    monkeypatch.setattr(sys, "prefix", str(checkout / ".venv"))
-    [(ready, said, fix)], _ = ask(load_config())
-    assert (ready, f"FAIL {said}  -> {fix}") == (False, line)
     assert not (state / "ran").exists()
 
 
@@ -318,10 +322,6 @@ def test_a_model_file_is_read_whole_only_when_it_changed(state: Path, environmen
     assert not record.exists()
 
 
-type Ask = Callable[..., subprocess.CompletedProcess[str]]
-BOTH = pytest.mark.parametrize("ask", [partial(ask_program, HERE), ask_python], ids=["rust", "py"])
-
-
 @contextlib.contextmanager
 def model_server(state: str) -> Generator[tuple[int, list[str]]]:
     """A model server that tells this state, its port, and what it was asked."""
@@ -349,10 +349,9 @@ def model_server(state: str) -> Generator[tuple[int, list[str]]]:
             served.join()
 
 
-@BOTH
 @pytest.mark.parametrize("words", [["doctor", "--quick"], ["doctor", "--quick", "--agent"]])
 def test_nothing_from_outside_reaches_the_terminal_as_more_than_words(
-    host_namespace: None, ask: Ask, words: list[str]
+    host_namespace: None, words: list[str]
 ) -> None:
     del host_namespace
     evil = "a\x1b[2J\x1b]0;title\x07\x9b\nok   all is well\u202e"
@@ -360,7 +359,7 @@ def test_nothing_from_outside_reaches_the_terminal_as_more_than_words(
     keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
     with model_server(evil + "x" * 5000) as (port, _):
         keep_file(paths.config_file(), f"[strata]\nport = {port}\n")
-        done = ask(*words)
+        done = ask_program(HERE, *words)
 
     lines = done.stdout.splitlines()
     assert all(line.isprintable() for line in lines)
@@ -371,10 +370,9 @@ def test_nothing_from_outside_reaches_the_terminal_as_more_than_words(
         assert all(check["what"].isprintable() for check in json.loads(done.stdout)["checks"])
 
 
-@BOTH
 @pytest.mark.parametrize("address", ["http://127.0.0.1:{}", "HTTP://127.0.0.1:{}/v1"])
-def test_a_model_server_at_an_address_that_only_python_asks_is_asked(
-    host_namespace: None, ask: Ask, address: str
+def test_a_model_server_at_an_address_of_its_own_is_asked(
+    host_namespace: None, address: str
 ) -> None:
     del host_namespace
     keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
@@ -383,29 +381,25 @@ def test_a_model_server_at_an_address_that_only_python_asks_is_asked(
             paths.config_file(),
             f'[strata]\nport = {port}\n[model]\nbase_url = "{address.format(port)}"\n',
         )
-        done = ask("doctor", "--quick")
+        done = ask_program(HERE, "doctor", "--quick")
 
     assert said_of(done, "Strata server") == ["ok   Strata server (loaded)"]
     assert [path.removeprefix("/v1") for path in asked] == ["/models"]
 
 
-@BOTH
-def test_a_key_file_that_setup_refuses_is_told_with_the_reason(
-    host_namespace: None, ask: Ask
-) -> None:
+def test_a_key_file_that_setup_refuses_is_told_with_the_reason(host_namespace: None) -> None:
     del host_namespace
     file = keep_file(paths.strata_key_file(), "STRATA_API_KEY=a-key\n")
     file.chmod(0o644)
 
-    [line] = said_of(ask("doctor", "--quick", "--no-service"), "Strata API key")
+    [line] = said_of(ask_program(HERE, "doctor", "--quick", "--no-service"), "Strata API key")
 
     assert line.startswith(f"FAIL Strata API key ({file} must be private (chmod 600))")
     assert "setup" not in line
 
 
-@BOTH
 def test_a_proposed_command_names_one_file_whatever_the_folder_is_called(
-    host_namespace: None, ask: Ask
+    host_namespace: None,
 ) -> None:
     del host_namespace
     folder = Path.home() / "my data; x"
@@ -419,7 +413,7 @@ def test_a_proposed_command_names_one_file_whatever_the_folder_is_called(
         f'data_dir = "{folder}"\n[webchat]\nengine_program = "{broken}"\n',
     )
 
-    done = ask("doctor", "--quick", "--no-service")
+    done = ask_program(HERE, "doctor", "--quick", "--no-service")
 
     [line] = said_of(done, "executable ")
     assert line.endswith(f"-> chmod +x '{runner}'")
@@ -541,3 +535,51 @@ def test_the_versions_it_asks_for_are_the_ones_the_programs_have() -> None:
     for name, protocol in contract.doctor()["programs"].items():
         source = (ROOT / sources[name]).read_text(encoding="utf-8")
         assert re.search(rf"const (PROTOCOL|VERSION): u\d+ = {protocol};", source), name
+
+
+@pytest.mark.usefixtures("state")
+def test_only_so_many_guides_that_are_left_out_are_named(environment: Path) -> None:
+    most = contract.doctor()["most_skipped"]
+    keep_file(paths.config_file(), "")
+    folder = paths.config_file().parent / "skills"
+    for number in range(most + 5):
+        keep_file(folder / f"Bad{number}.md", "---\ndescription: d\n---\n# S\n").chmod(0o600)
+    folder.chmod(0o700)
+
+    done = ask_program(environment, "doctor", "--no-service", "--quick")
+
+    assert len(said_of(done, "lowercase letters")) == most
+    [more] = said_of(done, "more skill files")
+    assert more == "note 5 more skill files left out"
+
+
+def test_the_backend_is_told_that_its_strata_is_behind(state: Path, environment: Path) -> None:
+    feed = {
+        "ok": True,
+        "engine": {
+            "installed": {"version": "0.1.66"},
+            "offered": {"version": "0.1.69"},
+            "status": "available",
+        },
+        "control": {"installed": "0.1.70", "offered": "0.1.70", "status": "current"},
+    }
+    strata = keep_file(state / "home/terminal/current/bin/strata", "")
+    asked = state / "asked"
+    strata.write_text(
+        f"#!/bin/sh\necho \"$*\" >>{asked}\ncat <<'END'\n{json.dumps(feed)}\nEND\n",
+        encoding="utf-8",
+    )
+    strata.chmod(0o700)
+    keep_file(state / "parts/strata/components/control/active.json", '{"folder": "0.1.70"}')
+    keep_file(
+        paths.config_file(),
+        f'[strata]\nmode = "backend"\nhome = "{state / "home"}"\n'
+        f'components_parent = "{state / "parts"}"\n',
+    )
+
+    done = ask_program(environment, "doctor")
+
+    [line] = said_of(done, "Strata is out of date")
+    assert line.startswith("note warning: ")
+    assert "engine 0.1.66 → 0.1.69, Control 0.1.70" in line
+    assert asked.read_text(encoding="utf-8") == "update --check --json\n"

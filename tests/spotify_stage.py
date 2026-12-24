@@ -112,7 +112,7 @@ class Stage:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env=dict(os.environ) | plan["env"],
+            env=dict(os.environ) | plan.get("env", {}),
         )
         self.readers = [
             threading.Thread(target=self._read, args=(name,), daemon=True) for name in self.said

@@ -1,12 +1,10 @@
-"""What the tests of the Rust program behind `jarvisctl` share: how it is asked beside Python.
+"""What the tests of the Rust program behind `jarvisctl` share: how it is asked.
 
 They run with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
 
 import contextlib
-import io
 import json
-import logging
 import os
 import re
 import socket
@@ -18,9 +16,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import __version__, config_migrate, contract, paths
+from jarvis import __version__, contract, paths
 from jarvis_host import services
-from jarvis_host.cli import data, parser, start, status
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -32,12 +29,14 @@ if TYPE_CHECKING:
 NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
 pytestmark = pytest.mark.skipif(not NAMED, reason="needs the built program")
 ROOT = Path(__file__).resolve().parent.parent
+GROUPS = contract.jarvisctl()["groups"]
+COMMAND_NAMES = sorted(name for group in GROUPS for name in group["commands"])
 PAGES: list[list[str]] = [
     [],
-    *([name] for name in sorted(parser.COMMAND_NAMES)),
+    *([name] for name in COMMAND_NAMES),
     *(
         [name, action]
-        for group in contract.jarvisctl()["groups"]
+        for group in GROUPS
         for name, command in group["commands"].items()
         for action in command.get("actions", {}).get("of", {})
     ),
@@ -91,55 +90,24 @@ def ask_program(
         check=False,
         timeout=20,
     )
-    assert "panicked" not in done.stderr  # Python takes over then too, and hides it
+    assert "panicked" not in done.stderr
     return done
-
-
-def by_python(*words: str, **env: str) -> tuple[int, str, str]:
-    """Return how Python ends on these words, and what it says on its two streams."""
-    out, err = io.StringIO(), io.StringIO()
-    with pytest.MonkeyPatch.context() as patch:
-        for name, value in env.items():
-            patch.setenv(name, value)
-        # As in a process of its own: it said nothing before, and no one but it has the log.
-        patch.setattr(config_migrate, "_WARNED", set[str]())
-        patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            try:
-                code = start.main(words)
-            except SystemExit as ended:
-                code = ended.code if isinstance(ended.code, int) else 1
-    return code, out.getvalue(), err.getvalue()
-
-
-def python_forgets(
-    typed: str, states: dict[str, str] | None = None, *, shown: bool = True
-) -> tuple[int, str, str]:
-    """Return how Python ends on `forget --everything`, with this typed at its question."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(data, "unit_state", lambda unit: (states or {}).get(unit, "inactive"))
-        patch.setattr("sys.stdin", io.StringIO(typed))
-        if not shown:
-            patch.setattr("sys.stdout", None)
-            with contextlib.redirect_stderr(io.StringIO()) as err:
-                return start.main(["forget", "--everything"]), "", err.getvalue()
-        return by_python("forget", "--everything")
 
 
 def same_answer(
     environment: Path, recorded: Recorded, *words: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
-    """Ask the program, and return its answer, which is the one that is kept of Python.
+    """Ask the program, and return its answer, which is the one that is kept.
 
     The stand-in for Python would end with 7.
     """
     got = ask_program(environment, *words, **env)
-    recorded.same((got.returncode, got.stdout), lambda: by_python(*words, **env)[:2])
+    recorded.same((got.returncode, got.stdout))
     return got
 
 
 def _refusal(code: int, out: str, err: str) -> dict[str, object]:
-    """Why a line is refused. The usage above that is not the same in both."""
+    """Why a line is refused, without the usage above that."""
     told: dict[str, object] = {"code": code, "out": out}
     if out.startswith("{"):  # for an agent
         told["out"] = answer = json.loads(out)
@@ -147,17 +115,16 @@ def _refusal(code: int, out: str, err: str) -> dict[str, object]:
     else:
         errors = err.splitlines()
     why = errors[-1].rpartition(": error: ")[2]
-    # Whether what there is to choose from has quotes is the version's of Python.
-    return told | {"why": re.sub(r"\(choose from .*\)$", lambda of: of[0].replace("'", ""), why)}
+    return told | {"why": why}
 
 
 def same_refusal(
     environment: Path, recorded: Recorded, *words: str
 ) -> subprocess.CompletedProcess[str]:
-    """Ask the program for what it does not take, and return its answer. Python's had its reason."""
+    """Ask the program for what it does not take, and return its answer. The reason is kept."""
     got = ask_program(environment, *words)
     told = _refusal(got.returncode, got.stdout, got.stderr)
-    recorded.same(told, lambda: _refusal(*by_python(*words)))
+    recorded.same(told)
     assert got.returncode, words
     return got
 
@@ -205,12 +172,11 @@ def voice_service(reply: bytes, pause: float = 0) -> Generator[None]:
 
 
 @pytest.fixture
-def units(monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]) -> Units:
-    """Say to both programs how the voice service and the model server are."""
+def units(stub_program: Callable[..., Path]) -> Units:
+    """Say how the voice service and the model server are."""
 
     def told(voice: str, server: str) -> None:
         states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
-        monkeypatch.setattr(status, "unit_state", states.__getitem__)
         cases = "".join(f'"--user is-active {unit}") echo {of};;\n' for unit, of in states.items())
         stub_program("systemctl", script=f'case "$*" in\n{cases}*) exit 9;;\nesac\n')
 

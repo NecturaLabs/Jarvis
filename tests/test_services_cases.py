@@ -1,4 +1,4 @@
-"""`services.py` answers `contracts/cases/services.json` as recorded, and as `host-rs/services`."""
+"""`services.py` says of a model what `contracts/cases/services.json` has, as `host-rs/services`."""
 
 import json
 from pathlib import Path
@@ -16,14 +16,11 @@ CASES: dict[str, Any] = json.loads(
 )
 
 
-@pytest.mark.parametrize("at", range(len(CASES["cases"])))
+@pytest.mark.parametrize("case", [case for case in CASES["cases"] if case["ask"] == "model"])
 def test_a_case_is_answered_as_recorded(
-    at: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    case: services_cases.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    case = CASES["cases"][at]
-    recorded = {kind: case[kind] for kind in ("gives", "refused") if kind in case}
-
-    assert services_cases.answer(tmp_path, monkeypatch, case, CASES["runs"]) == recorded
+    assert services_cases.answer(tmp_path, monkeypatch, case, CASES["runs"]) == case["gives"]
 
 
 def test_every_unit_and_question_has_a_case() -> None:

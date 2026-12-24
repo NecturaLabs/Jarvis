@@ -1,9 +1,8 @@
 """The guides as the program lists, writes out and reads them, for tests.
 
-`skills` and `osskills` are those modules of Jarvis with the program's work beside them. A test
-that uses it needs the test build (`JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/relayed`)
-and is skipped without. With it the program also reads the owner's guides and the plugins', which
-Python still does for `jarvisctl`.
+`skills`, `osskills` and `plugins` are those modules of Jarvis with the program's work beside them.
+A test that uses it needs the test build (`JARVIS_TOOLS_RELAYED=<host-rs
+target>/release/examples/relayed`) and is skipped without.
 """
 
 from __future__ import annotations
@@ -18,7 +17,8 @@ from rust_relay import RELAYED, Nowhere, Relay
 from jarvis import contract
 from jarvis.config import PluginsConfig
 from jarvis_host import osskills as _osskills
-from jarvis_host import plugins, rustguides
+from jarvis_host import plugins as _plugins
+from jarvis_host import rustguides
 from jarvis_host import skills as _skills
 from jarvis_host.rustguides import Given, Places, Prompt
 
@@ -31,10 +31,10 @@ if TYPE_CHECKING:
     from jarvis_host.skills import Skill
     from jarvis_host.toolprogram import ToolProgram
 
-load_in_python = plugins.load  # what `jarvisctl plugins` still reads with
 NONE: Final = Path("/nonexistent/guides")
 _EMPTY: Final = Places(NONE, NONE, PluginsConfig().model_dump_json(), NONE, 0)
 _LIMITS: Final[dict[str, int]] = contract.SKILLS["limits"]["omarchy"]
+_OWN: Final[dict[str, int]] = contract.SKILLS["limits"]["own"]
 _PROGRAM: list[ToolProgram] = []  # the one of the module that runs: it keeps nothing between calls
 _LOADED: dict[tuple[Skill, ...], Places] = {}  # where the plugins' guides of a test were read
 
@@ -47,10 +47,7 @@ def guides_program(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
         return
     relay = Relay(Nowhere(), tmp_path_factory.mktemp("relay"))
     _PROGRAM.append(relay.program)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(_skills, "owner_skills", _owner_skills)
-        patch.setattr(plugins, "load", _load)
-        yield
+    yield
     _PROGRAM.clear()
     _LOADED.clear()
     relay.close()
@@ -70,18 +67,6 @@ def read(places: Places) -> rustguides.Listed:
     return found
 
 
-def _owner_skills(folder: Path | None = None) -> tuple[tuple[Skill, ...], list[str]]:
-    found = read(replace(_EMPTY, own=_skills.owner_folder() if folder is None else folder))
-    return tuple(skill for skill in found.desktop if skill.owner), found.left_out
-
-
-def _load(settings: PluginsConfig, data_dir: Path) -> Loaded:
-    places = replace(_EMPTY, data_dir=data_dir, settings=settings.model_dump_json())
-    loaded = read(places).plugins
-    _LOADED[loaded.skills] = places
-    return loaded
-
-
 def _section(prompt: Prompt, found: tuple[Skill, ...], catalog: tuple[OsSkill, ...]) -> str:
     said = rustguides.section(_program(), prompt, found, catalog, ())
     if said is None:
@@ -92,8 +77,25 @@ def _section(prompt: Prompt, found: tuple[Skill, ...], catalog: tuple[OsSkill, .
 class _Skills:
     """`jarvis_host.skills`, and what the program does with those guides."""
 
+    MAX_OWNER_SKILLS = _OWN["count"]
+    MAX_DESCRIPTION_CHARS = _OWN["description"]
+    MAX_DESCRIPTIONS_CHARS = _OWN["descriptions"]
+
     def __getattr__(self, name: str) -> Any:  # ruff: ignore[any-type] - whatever the module has
         return getattr(_skills, name)
+
+    @staticmethod
+    def owner_skills(folder: Path | None = None) -> tuple[tuple[Skill, ...], list[str]]:
+        """Return the owner's own guides, and why others are left out."""
+        found = read(replace(_EMPTY, own=_skills.owner_folder() if folder is None else folder))
+        return tuple(skill for skill in found.desktop if skill.owner), found.left_out
+
+    @staticmethod
+    def shipped() -> tuple[Skill, ...]:
+        """Return Jarvis's own guides, by name."""
+        found = read(_EMPTY)
+        every = {skill.name: skill for skill in (*found.web, *found.desktop)}
+        return tuple(every[name] for name in sorted(every))
 
     @staticmethod
     def of_web() -> tuple[Skill, ...]:
@@ -134,6 +136,22 @@ class _Skills:
             return rustguides.read_guide(program, skill, number, Given(max_chars, values))
 
         return _skills.skill_operation(found, max_chars, read=part)
+
+
+class _Plugins:
+    """`jarvis_host.plugins`, and what the program reads of the plugins that were downloaded."""
+
+    def __getattr__(self, name: str) -> Any:  # ruff: ignore[any-type] - whatever the module has
+        return getattr(_plugins, name)
+
+    @staticmethod
+    def load(settings: PluginsConfig, data_dir: Path) -> Loaded:
+        """Return the guides of the enabled plugins, with notes on what is left out."""
+        _program()  # before the settings, as a test without it is skipped
+        places = replace(_EMPTY, data_dir=data_dir, settings=settings.model_dump_json())
+        loaded = read(places).plugins
+        _LOADED[loaded.skills] = places
+        return loaded
 
 
 class _OsSkills:
@@ -181,5 +199,6 @@ class _OsSkills:
 
 
 skills = _Skills()
+plugins = _Plugins()
 osskills = _OsSkills()
-__all__ = ["guides_program", "load_in_python", "osskills", "read", "skills"]
+__all__ = ["guides_program", "osskills", "plugins", "read", "skills"]
