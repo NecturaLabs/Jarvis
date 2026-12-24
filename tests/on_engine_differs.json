@@ -37,10 +37,14 @@
   {
     "why": "The test moves a clock of its own, and the engine counts real time.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_model_that_never_answers_ends_with_the_time_of_the_request",
-      "tests/test_engineagent.py::test_a_tool_that_takes_all_the_time_of_a_request_ends_it",
-      "tests/test_engineagent.py::test_an_action_that_ends_late_still_gets_its_answer",
-      "tests/test_engineagent_wire.py::test_a_call_after_the_time_of_the_request_is_refused_here",
+      "host-rs/agent/tests/clock.rs::a_request_that_has_no_time_left_says_so",
+      "host-rs/agent/tests/clock.rs::a_request_out_of_time_says_what_may_have_gone_through",
+      "host-rs/agent/tests/clock.rs::a_part_of_a_song_takes_no_call_and_no_time",
+      "host-rs/agent/tests/clock.rs::a_tool_knows_how_much_time_its_request_has_left",
+      "host-rs/agent/tests/run.rs::a_model_that_loads_first_gets_the_time_and_the_user_a_word",
+      "host-rs/agent/tests/run.rs::a_look_up_that_takes_all_the_time_ends_the_request",
+      "host-rs/agent/tests/run.rs::an_action_that_ends_late_still_gets_its_answer",
+      "host-rs/agent/tests/run.rs::a_call_does_not_begin_once_the_time_is_over",
       "cli-rs/process/tests/process.rs::a_request_out_of_time_says_so_by_its_code",
       "cli-rs/process/tests/process.rs::the_time_the_model_loads_is_not_the_requests"
     ],
@@ -111,7 +115,8 @@
   {
     "why": "The engine refuses such a call first, in its own words. The audit has one event for it.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_a_call_the_engine_refused_is_audited_as_ever",
+      "host-rs/agent/tests/run.rs::a_call_that_the_engine_refuses_is_in_the_log_as_what_it_is",
+      "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
       "cli-rs/process/tests/process.rs::a_tool_that_was_not_offered_does_not_run",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
@@ -133,9 +138,9 @@
   {
     "why": "The engine answers a call that the length limit cut with a note, not a result, and runs none of that message's calls.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::an_answer_that_was_cut_runs_none_of_its_calls",
       "cli-rs/process/tests/process.rs::a_cut_call_is_told_in_the_words_of_its_tool_once",
-      "cli-rs/process/tests/process.rs::the_start_of_a_cut_call_runs_where_it_can_stand_alone",
-      "tests/test_engineagent_wire.py::test_pictures_are_named_and_a_cut_call_runs_on_what_arrived"
+      "cli-rs/process/tests/process.rs::the_start_of_a_cut_call_runs_where_it_can_stand_alone"
     ],
     "tests": [
       "test_agent.py::test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any[None]",
@@ -305,8 +310,8 @@
   {
     "why": "The message with the pictures of a result has the engine's words, and the names stand with the result.",
     "covered_by": [
-      "tests/test_engineagent.py::test_the_pictures_of_a_result_are_named_in_the_order_they_are_shown",
-      "tests/test_engineagent_wire.py::test_pictures_are_named_and_a_cut_call_runs_on_what_arrived"
+      "host-rs/agent/tests/run.rs::pictures_of_a_result_come_in_order_with_names_that_break_no_note",
+      "host-rs/agent/tests/run.rs::a_picture_that_the_model_sees_is_read_from_outside"
     ],
     "tests": [
       "test_agent.py::test_a_picture_name_cannot_break_out_of_the_note_that_names_it",
@@ -387,9 +392,9 @@
   {
     "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_denied_use_tools_brings_no_tools",
-      "tests/test_engineagent_wire.py::test_a_group_that_nobody_may_load_is_not_offered_or_run",
-      "tests/test_engineagent_wire.py::test_use_tools_is_not_left_to_the_engine_when_the_owner_denied_it",
+      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for",
+      "host-rs/agent/tests/start.rs::classes_that_cannot_be_are_refused_by_name",
+      "cli-rs/process/tests/process.rs::a_tool_whose_group_was_not_loaded_is_told_with_how_to_get_it",
       "cli-rs/process/tests/process.rs::the_next_request_begins_with_the_tools_the_last_one_loaded"
     ],
     "tests": [

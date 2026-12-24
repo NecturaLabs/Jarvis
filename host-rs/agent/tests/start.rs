@@ -80,6 +80,9 @@ fn classes_that_cannot_be_are_refused_by_name() {
     assert!(odd.contains("names no operation: even, odd;"), "{odd}");
     let needed = refused("no_action = \"deny\"").unwrap();
     assert!(needed.contains("switches off no_action, which"), "{needed}");
+    // Without it no tool of a group could ever be loaded.
+    let needed = refused("use_tools = \"deny\"").unwrap();
+    assert!(needed.contains("switches off use_tools, which"), "{needed}");
 }
 
 #[test]
