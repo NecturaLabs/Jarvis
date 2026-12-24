@@ -25,7 +25,6 @@ SERVICES = [
     "jarvis_host.cli.run",
     "jarvis_host.cli.speech",
     "jarvis_host.cli.say",
-    "jarvis_host.cli.frontends",
     "jarvis_host.reader.__main__",
     "jarvis_host.speechproc.server",
     "jarvis_host.voice.loop",

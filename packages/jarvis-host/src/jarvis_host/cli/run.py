@@ -21,13 +21,11 @@ from jarvis_host import (
     modes,
     mutes,
     privacy,
-    rustgate,
     strataguard,
     stratalog,
     voices,
 )
 from jarvis_host.activity import VOICE_VIA
-from jarvis_host.app import SetupError, build, echoes_hint
 from jarvis_host.cli.common import (
     VAD_MODEL,
     azure_files,
@@ -44,6 +42,7 @@ from jarvis_host.cli.units import (
 )
 from jarvis_host.logsetup import log_start, setup_logging
 from jarvis_host.media import download
+from jarvis_host.modelclient import SetupError
 from jarvis_host.owner import OwnerDetails
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.persona import PersonaStore
@@ -52,6 +51,7 @@ from jarvis_host.schedule import job_store
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep
+from jarvis_host.voicesetup import Parts, build, echoes_hint
 
 if TYPE_CHECKING:
     import argparse
@@ -808,13 +808,8 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     try:
         jarvis = build(
             cfg,
-            via=VOICE_VIA,
-            switches_modes=True,
-            model_off=StrataUnits.turned_off,
-            listening=listening,
-            pc_enabled=lambda: pc_mute.enabled,
-            recording=recording,
-            voice_control=voice_control,
+            Parts(listening, lambda: pc_mute.enabled, recording, voice_control),
+            StrataUnits.turned_off,
         )
     except SetupError as exc:
         print(f"jarvis: {exc}", file=sys.stderr)
@@ -862,13 +857,11 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     def after_sleep() -> None:
         handler.after_sleep()  # made below, once the loop it controls exists
 
-    gate = rustgate.decides(cfg.tools)
-    ready_gate = (lambda: None) if gate is None else gate.ready
-    ready_gate()  # so the first call need not wait for the program that decides it
+    jarvis.agent.ready()  # so the first request need not wait for the program that answers it
 
     def prewarm() -> None:
         ready_speech()
-        ready_gate()  # again when it ended
+        jarvis.agent.ready()  # again when it ended
         handler.prewarm()  # made below, as above
 
     voxtype = VoxtypeWatch()  # started with the loop, so nothing before can leave it running
@@ -882,7 +875,7 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     clips = _wake_clips(cfg.audio, jarvis.audit)
     library = _voice_library(cfg.audio)
     loop = VoiceLoop(
-        jarvis.answers,
+        jarvis.agent,
         mic,
         wake,
         Vad(cfg.data_dir / VAD_MODEL),
@@ -929,9 +922,9 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         mic,
         jarvis.model,
         jarvis.audit,
-        prime=jarvis.answers.prime,
-        prime_if_changed=jarvis.answers.prime_if_changed,
-        prime_conversation=jarvis.answers.prime_conversation,
+        prime=jarvis.agent.prime,
+        prime_if_changed=jarvis.agent.prime_if_changed,
+        prime_conversation=jarvis.agent.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
         songs=songs,
         mutes=mutes.Mutes(mic, pc_mute),

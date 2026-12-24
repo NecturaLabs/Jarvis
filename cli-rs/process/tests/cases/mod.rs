@@ -1,4 +1,4 @@
-//! The requests in `contracts/cases/agent`, which the Python agent answers as well.
+//! The requests in `contracts/cases/agent`.
 use super::{Other, tools};
 use serde_json::{Value, json};
 

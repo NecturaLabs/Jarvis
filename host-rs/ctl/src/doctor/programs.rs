@@ -43,10 +43,6 @@ pub(super) fn all(known: &Known) -> Part {
         let why = problem(&path, name, &mut digests);
         part.add(said(known, &say(what, &[]), &path, why, needed));
     };
-    if values["agent"]["engine"] == "rust" {
-        let set = text(&values["agent"]["engine_program"]);
-        look(&mut part, "program_engine", ENGINE, set, "program_needed");
-    }
     let set = text(&values["webchat"]["program"]);
     look(&mut part, "program_web", WEB, set, "program_starts");
     let set = text(&values["webchat"]["engine_program"]);
@@ -81,31 +77,23 @@ pub(super) fn all(known: &Known) -> Part {
         let what = say("program_tools", &[("names", &names)]);
         part.add(said(known, &what, &path, why.clone(), "program_tools_fail"));
     }
-    if values["tools"]["gate"] == "rust" {
-        let what = say("program_gate", &[]);
-        part.add(said(known, &what, &path, why.clone(), "program_refuses"));
-    }
+    let what = say("program_gate", &[]);
+    part.add(said(known, &what, &path, why.clone(), "program_refuses"));
     filters(known, why.as_deref(), &mut part);
     part
 }
 
-/// The engines that answer. An update brings the checkout's own, but not one that the settings name by
-/// its path: when that is for another protocol, this version would start and answer nothing.
+/// The engine that answers in Jarvis Web. An update brings the checkout's own, but not one that the
+/// settings name by its path: when that is for another protocol, this version would start and answer
+/// nothing.
 pub(super) fn engines(known: &Known) -> Part {
-    let values = &known.values;
     let mut digests = Digests::new();
     let mut part = Part::default();
-    let of_agent = values["agent"]["engine"] == "rust";
-    let engines = [
-        (of_agent, "program_engine", "agent"),
-        (true, "program_web_engine", "webchat"),
-    ];
-    for (_, what, section) in engines.into_iter().filter(|(is_used, ..)| *is_used) {
-        let set = text(&values[section]["engine_program"]);
-        let path = place(&known.checkout, &known.home, ENGINE, set);
-        let why = problem(&path, ENGINE, &mut digests);
-        part.add(said(known, &say(what, &[]), &path, why, "program_needed"));
-    }
+    let set = text(&known.values["webchat"]["engine_program"]);
+    let path = place(&known.checkout, &known.home, ENGINE, set);
+    let why = problem(&path, ENGINE, &mut digests);
+    let what = say("program_web_engine", &[]);
+    part.add(said(known, &what, &path, why, "program_needed"));
     part
 }
 

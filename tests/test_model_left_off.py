@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import subprocess
 import threading
@@ -13,23 +12,24 @@ from dataclasses import replace
 from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 from python_commands import main as python_main
+from rust_agent import Agent
 
 from jarvis import config, paths
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ModelConfig
+from jarvis.hooks import Hooks
 from jarvis.model import StrataModel
 from jarvis.operations import Registry
-from jarvis_host import app, services
-from jarvis_host.app import SetupError, no_action_operation
-from jarvis_host.cli import frontends
+from jarvis_host import modelclient, services
+from jarvis_host.app import no_action_operation
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli.units import KeptUnit, StrataUnits, restart_if_running
+from jarvis_host.modelclient import SetupError
 from jarvis_host.strataguard import Keeper, UnitState
 
 if TYPE_CHECKING:
@@ -216,39 +216,14 @@ def test_a_model_server_that_comes_back_by_itself_is_not_called_off(
 # --- who is told -----------------------------------------------------------------------------
 
 
-@pytest.fixture
-def asked(systemd: _Systemd, monkeypatch: pytest.MonkeyPatch) -> list[object]:
-    """Return what each Jarvis that is built asks to know whether the model was turned off."""
-    del systemd
-    found: list[object] = []
-
-    def build(_config: Config, **given: object) -> SimpleNamespace:
-        found.append(given.get("model_off"))
-        agent = SimpleNamespace(handle=lambda *_args, **_more: "Done.")
-        return SimpleNamespace(agent=agent, todos=None)
-
-    monkeypatch.setattr(frontends, "build", build)
-    return found
-
-
-def test_a_typed_question_asks_whether_the_model_was_turned_off(
-    asked: list[object], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("sys.stdin", io.StringIO())
-
-    assert python_main(["-p", "hi"]) == 0
-
-    assert asked == [StrataUnits.turned_off]
-
-
 @pytest.mark.usefixtures("systemd")
 def test_the_voice_service_asks_whether_the_model_was_turned_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     found: list[object] = []
 
-    def build(_config: Config, **given: object) -> None:
-        found.append(given.get("model_off"))
+    def build(_config: Config, _parts: object, model_off: object) -> None:
+        found.append(model_off)
         msg = "far enough"
         raise SetupError(msg)
 
@@ -262,28 +237,11 @@ def test_the_voice_service_asks_whether_the_model_was_turned_off(
 def test_only_a_model_server_on_this_computer_is_asked_about(
     monkeypatch: pytest.MonkeyPatch, *, far: bool
 ) -> None:
-    def model(cfg: Config) -> tuple[Config, str, StrataModel]:
-        return cfg, "key", replace(_model([]), remote=far)
+    monkeypatch.setattr(services, "read_key", lambda _config: "key")
+    monkeypatch.setattr(
+        modelclient, "mode_model", lambda _config, _key: replace(_model([]), remote=far)
+    )
 
-    monkeypatch.setattr(app, "_agent_model", model)
+    _, model = modelclient.chosen_model(Config(), StrataUnits.turned_off)
 
-    jarvis = app.build(Config(), via="ask", model_off=StrataUnits.turned_off)
-
-    assert (jarvis.model.server_off is None) is far
-
-
-@pytest.mark.parametrize("mode", ["coding", "normal"])
-def test_a_request_in_either_mode_can_say_that_the_model_is_off(
-    monkeypatch: pytest.MonkeyPatch, mode: Literal["coding", "normal"]
-) -> None:
-    client = _model([])
-    monkeypatch.setattr(app, "_agent_model", lambda cfg: (cfg, "key", client))
-    monkeypatch.setattr(app, "strata_model", lambda _cfg, _key: client)
-
-    jarvis = app.build(Config(), via="ask", switches_modes=True, model_off=lambda: True)
-
-    assert jarvis.modes is not None
-    served = jarvis.modes.setup(mode).model
-    assert isinstance(served, StrataModel)
-    assert served.server_off is not None
-    assert served.server_off()
+    assert model.server_off == (None if far else StrataUnits.turned_off)

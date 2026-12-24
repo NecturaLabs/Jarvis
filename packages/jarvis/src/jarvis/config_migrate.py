@@ -132,6 +132,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "archive_keep",
     ),
     "acp": ("push_to_t3", "t3_command", "t3_provider"),  # `jarvisctl acp` is gone (ADR 0088)
+    "agent": ("program", "engine", "engine_program"),  # `jarvis-tools` works out every request
     # Requests queue instead of the one; the speech process is always used.
     "audio": ("pc_audio_cooldown_s", "speech_process"),
     # `jarvis-tools` does it, whatever they say.
@@ -151,6 +152,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "web",
         "web_answers",
         "switching",
+        "gate",
     ),
     "webchat": ("engine", "engine_accounts", "server", "start"),  # Rust serves and answers everyone
 }

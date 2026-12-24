@@ -377,10 +377,13 @@ class Listening:
 class HearingOps:
     """The `pc_audio_listen` operation over a `PcHearing` and the speech-to-text Jarvis uses."""
 
-    def __init__(self, listening: Listening | None, *, heard: str, max_chars: int) -> None:
+    def __init__(
+        self, listening: Listening | None, *, heard: str, max_chars: Callable[[], int]
+    ) -> None:
         """Listen through `listening`, None outside the voice service (every listen is refused).
 
-        `heard` says whose audio it is ("what discord plays"); `max_chars` caps a result's text.
+        `heard` says whose audio it is ("what discord plays"); `max_chars` tells the cap of a
+        result's text now.
         """
         super().__init__()
         self._listening = listening
@@ -435,7 +438,7 @@ class HearingOps:
         text = " ".join(self._listening.transcribe(frames).split())
         if not text:
             return Result(f"{NOTHING_SAID} ({len(frames) * FRAME_S:.0f} seconds heard).")
-        return Result(text[: self._max_chars], Origin.PC_AUDIO)
+        return Result(text[: self._max_chars()], Origin.PC_AUDIO)
 
     def operations(self) -> list[Operation]:
         """Return `pc_audio_listen`, with `when` only when the last seconds are kept."""

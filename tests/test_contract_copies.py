@@ -42,19 +42,17 @@ UNITS = {"bytes", "characters", "chars", "s", "ms", "hz", "max", "min", "default
 # Constants with the number and a word of a contract that are about something else, and what. Each
 # names its file below `jarvis_host/`, or whole.
 OWN_NUMBERS = {
-    "app.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
-    "packages/jarvis/src/jarvis/agent/constants.py:MEMORY_IDLE_S": "how long a chat is remembered",
+    "voicesetup.py:MAX_HINT_NAME_CHARS": "a playlist's name in the hints for speech to text",
     "audio/speaker.py:SPEECH_BOOST_DB": "decibels",
     "audio/warm.py:_CACHE_SAMPLES": "samples kept against clicks between two sounds",
     "cli/speech.py:LISTEN_WAIT_S": "the wait for speech to start",
     "control.py:MAX_CONNECTIONS": "of the voice service, not of the web server",
     "control.py:STATUS_ALIVE_S": "a status stream's sign of life, not the wake socket's",
     "azure_wake_helper.py:RATE": "runs in Azure's own Python, without this package",
-    "besidegate.py:WAITING": "calls that wait to be compared",
     "cli/run.py:RESTART_WAIT_S": "the wait for systemd",
     "cloning/recordings.py:_SPEECH_THRESHOLD": "the detector's own threshold, for training clips",
     "cloning/voice.py:_MIN_EQ_SAMPLES": "the shortest sound worth an equalizer",
-    "packages/jarvis/src/jarvis/agent/constants.py:PART_SECONDS": "the time a part of a song earns",
+    "packages/jarvis/src/jarvis/limits.py:MEMORY_IDLE_S": "how long a chat is remembered",
     "pc/screenshot.py:MAX_PICTURE_BYTES": "what a screenshot program may write",
     "rvc_worker.py:WARM_UP_RATE": "runs in the voice converter's own Python, without this package",
     "speechproc/server.py:MAX_WAITING": "connections that said nothing yet",

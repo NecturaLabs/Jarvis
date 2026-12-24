@@ -8,30 +8,19 @@ from jarvis.config_webchat import whole_path
 
 
 class ToolsConfig(BaseModel):
-    """With `rust` the program `jarvis-tools` makes a group's requests, and Python without it.
+    """The program `jarvis-tools` works out spoken requests, runs their tools and says what may run.
 
-    `spotify` is every Spotify operation. What has no switch is always the program's: the changes
-    of mode and profile, web search, pages, Reddit, the weather and
-    the time, sums, videos, the user's files, shell commands, windows,
-    programs, the volume, media players and power, how the PC is doing, the
-    documents of Jarvis Web, the artifacts, what Jarvis keeps about the user (memories, notes,
-    how it talks, their details), the search of earlier sessions, reminders and scheduled
-    requests, the guides the model reads and what Jarvis says of itself.
-    With `gate` on `compare` Python decides whether a call may run and the program is asked too; on
-    `rust` the program decides, and a call it gives no answer about is refused.
-    Empty `program`: the one built in the checkout's `host-rs/`.
+    `spotify` is who looks up the names of the user's artists for speech to text: the program, with
+    Python where there is none, or Python alone. Empty `program`: the one built in the checkout's
+    `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     spotify: Literal["python", "rust"] = "rust"
-    gate: Literal["python", "compare", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
 
     @classmethod
     def without_program(cls) -> ToolsConfig:
         """Return the settings of a place that does not hold the program: Python does it all."""
-        return cls(
-            spotify="python",
-            gate="python",
-        )
+        return cls(spotify="python")

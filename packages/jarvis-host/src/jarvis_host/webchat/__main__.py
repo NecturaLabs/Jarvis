@@ -14,8 +14,8 @@ from typing import TYPE_CHECKING
 
 from jarvis import config, contract
 from jarvis_host import enginelink, services, stratalog
-from jarvis_host.app import strata_model
 from jarvis_host.logsetup import log_start, setup_logging
+from jarvis_host.modelclient import strata_model
 from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.webchat import behind, program
 from jarvis_host.webchat.chat import ChatService

@@ -131,20 +131,19 @@ def test_an_update_goes_back_when_the_script_would_not_start_the_program(
     assert not called.exists()
 
 
-@pytest.mark.parametrize("section", ["agent", "webchat"])
 @pytest.mark.parametrize(
     ("said", "is_well"),
     [(f"protocol {enginelink.PROTOCOL}", True), ("protocol 0", False), ("", False), (None, False)],
 )
 @pytest.mark.usefixtures("called")
 def test_an_engine_that_the_settings_name_is_of_this_version(
-    loads: Path, tmp_path: Path, section: str, said: str | None, *, is_well: bool
+    loads: Path, tmp_path: Path, said: str | None, *, is_well: bool
 ) -> None:
     """An update brings none for a path of the user's own, and nothing answers without."""
     engine = tmp_path / enginelink.NAME
     if said is not None:
         keep_file(engine, f"#!/bin/sh\necho '{enginelink.NAME} 0.1.0 {said}'\n").chmod(0o755)
-    settings = f'{REMOTE}[{section}]\nengine_program = "{engine}"\n'
+    settings = f'{REMOTE}[webchat]\nengine_program = "{engine}"\n'
     keep_file(paths.config_file(), settings)
 
     done = finish(loads, "health")

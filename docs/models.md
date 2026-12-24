@@ -1677,7 +1677,7 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
   `prompt_primed`, with the seconds it took. A load at the wake word is not followed by one: the request
   that started it reads the prompt itself. When the instructions changed since the model last read them (a
   style or a note the owner set), the wake word's prewarm sends the same call while the request is being said
-  (`Agent.prime_if_changed`), so the request reads only its own words.
+  (`VoiceAgent.prime_if_changed`), so the request reads only its own words.
 - **The conversation** (#91). The remembered conversation is written differently from how the model read it
   in the request that made it (how a request was asked, the work left out), and the model's state can only
   be resumed from a checkpoint Strata took at the last turn marker of the previous prompt, so every spoken
@@ -1686,7 +1686,7 @@ What Jarvis gets ready ahead of a request, so the request does not wait for it:
   7,200 tokens anew, growing with the conversation (Strata reads 1,000 to 5,000 tokens in 1.5 s at the
   median, 5,000 or more in 5.8 s). At the microphone's wake word, after the prewarm, the model now reads
   the prompt, the tools and the conversation as the request will send them, one token asked for and
-  dropped (`Agent.prime_conversation`, audited as `conversation_primed`), while the request is said; the
+  dropped (`VoiceAgent.prime_conversation`, audited as `conversation_primed`), while the request is said; the
   checkpoint at their end leaves the request only its own words. The request's first model call waits for
   a read still under way; a plain command, which calls no model, does not. Nothing is read when a request
   runs (a wake word over Jarvis's speech), in PC audio, while paused, for a remote server or with no model

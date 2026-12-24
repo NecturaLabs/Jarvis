@@ -107,6 +107,15 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
 - Good: one loop, one gate and one set of tools for every front of the PC.
 - Bad: until Python's loop is deleted, each change to it is made in both languages.
 
+## Amendment (2026-12-24): Python's loop is deleted
+
+`jarvis-tools` works out every spoken request. Python's agent loop, its gate and the code that ran the engine beside
+them are gone, and so is the choice: `program`, `engine` and `engine_program` under `[agent]` and `gate` under `[tools]`
+are no longer read. A file that holds one still loads, with a notice, whatever it says.
+
+Without a usable program Jarvis says that it cannot work on requests. Nothing takes the program's place, as Python's
+loop would have to be kept in step with it for that.
+
 ## More information
 
 - [0035](0035-one-session-for-voice-and-chat.md), [0081](0081-one-definition-of-the-settings.md),

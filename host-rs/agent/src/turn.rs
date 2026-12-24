@@ -1,4 +1,4 @@
-//! What one request did so far, and what decides how it goes on (`jarvis/agent/turn.py`).
+//! What one request did so far, and what decides how it goes on.
 
 use std::{
     collections::HashSet,

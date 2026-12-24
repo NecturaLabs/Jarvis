@@ -1031,12 +1031,6 @@ def validate_args(op: Operation, args: object) -> dict[str, Any]:
     return cleaned
 
 
-# What decides about a call in Rust (`[tools] gate`): it is given the call as `gatewire.asked` tells
-# it and what says that nobody wants the answer any more; then it raises `OperationStoppedError`.
-# Whatever else it raises or returns that is no decision refuses the call.
-type Decides = Callable[[dict[str, Any], Callable[[], bool]], object]
-
-
 class Registry:
     """The operations offered to the model; anything else is refused."""
 
@@ -1049,20 +1043,14 @@ class Registry:
         heard: Iterable[Callable[[str], None]] = (),
         gave: Iterable[Callable[[str], None]] = (),
         groups: tuple[ToolGroup, ...] = (CORE, *GROUPS),
-        beside: Callable[[dict[str, Any], Result | None], None] | None = None,
-        decides: Decides | None = None,
     ) -> None:
         """Index the operations by name; `resets` clear what they remember of a conversation.
 
         `leaves` end what they keep running once Jarvis leaves the mode they belong to. `heard` are
         told the owner's own words of each request, and `gave` what files and commands gave.
-        `beside` is told each decision of the gate, to compare it with Rust's (`[tools] gate`), and
-        `decides` is Rust's gate when it decides instead.
         """
         super().__init__()
         self.web_root = ""
-        self.beside = beside
-        self.decides = decides
         self._resets = tuple(resets)
         self._leaves = tuple(leaves)
         self._heard = tuple(heard)
@@ -1121,8 +1109,6 @@ class Registry:
             heard=self._heard,
             gave=self._gave,
             groups=self._groups,
-            beside=self.beside,
-            decides=self.decides,
         )
         copied.web_root = web_root or self.web_root
         return copied

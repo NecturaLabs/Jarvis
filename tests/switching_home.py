@@ -16,7 +16,6 @@ from jarvis import config, paths
 from jarvis.audit import AuditLog
 from jarvis.operations import Request, handling
 from jarvis_host import modes, services, switching
-from jarvis_host.agentmodes import AgentModes
 from jarvis_host.switching import Switcher
 
 if TYPE_CHECKING:
@@ -28,6 +27,36 @@ def request_of(typed: str = "switch to the sandbox, to live", **about: Any) -> R
     """Return a request of the user's own, but for what is given."""
     fields: dict[str, Any] = {"foreign": False, "typed": typed, **about}
     return Request(**fields)
+
+
+class Asker:
+    """A request that switches the mode, and holds the mark that one is answered around that."""
+
+    def __init__(self, switcher: Switcher) -> None:
+        """Switch by `switcher`."""
+        super().__init__()
+        self._switcher = switcher
+        self.answering = modes.Answering()
+
+    def switch(self, to: str, say: Callable[[str], None]) -> str:
+        """Switch to `to` for the model; return "" when done, else what to tell the owner."""
+        self.answering.release()  # this request's own mark would refuse its switch
+        try:
+            # Held again before another switch can begin: the request goes on in this mode.
+            mode = "coding" if to == "coding" else "normal"
+            return self._switcher.switch(mode, "model", say, rehold=self.answering.hold).error
+        finally:
+            self.answering.hold()
+
+    def rest(self, say: Callable[[str], None]) -> None:
+        """Go back to normal when coding mode idled too long; `say` gets the line for the owner."""
+        if not self._switcher.idle():
+            return  # the request keeps its mark: no other switch slips in before it
+        self.answering.release()
+        try:
+            self._switcher.back_if_idle(say, rehold=self.answering.hold)
+        finally:
+            self.answering.hold()
 
 
 class Home:
@@ -98,14 +127,14 @@ class Home:
         audit = AuditLog(paths.audit_file(), tags={"via": "voice"}, privacy=cfg.privacy)
         return Switcher(cfg, audit, busy=lambda: self.busy)
 
-    def modes(self) -> AgentModes:
-        """Return the modes as an agent has them."""
-        return AgentModes(self.switcher(), lambda _mode: pytest.fail("no setup is needed"))
+    def asker(self) -> Asker:
+        """Return who switches during a request of theirs."""
+        return Asker(self.switcher())
 
     def switch(self, to: str, request: Request | None = None) -> str:
         """Switch as an agent does during a request, and return what it is told."""
-        agent = self.modes()
-        with agent.answering(), handling(request or request_of()):
+        agent = self.asker()
+        with agent.answering, handling(request or request_of()):
             return agent.switch(to, self.lines.append)
 
     def left(self, error: str) -> dict[str, object]:

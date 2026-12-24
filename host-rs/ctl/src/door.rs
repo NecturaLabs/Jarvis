@@ -174,16 +174,12 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
         Ok(Read::Command(asked)) => asked,
         Ok(Read::Page(of)) => return Ok(told(&texts, help::page(&of, help::columns()), agent)),
         Ok(Read::Version) => {
-            let version = installed(environment);
-            let version = version.ok_or_else(|| Undone::new(&said("no_version", &[]), 1))?;
+            let version = version(environment)?;
             return Ok(told(&texts, format!("jarvisctl {version}\n"), agent));
         }
+        Ok(Read::Print(_)) if agent => return Ok(ask::refusal()),
         Ok(Read::Print(prompt)) => {
-            // An agent gets no answer from either.
-            let own = (agent || ask::is_wanted()).then(|| ask::answer(&prompt, agent, environment));
-            return Ok(own
-                .flatten()
-                .unwrap_or_else(|| of_python(python, ["-p", &prompt])));
+            return ask::answer(&prompt, version(environment)?, entered(python)?);
         }
         // An agent that names no command asks for the status.
         Ok(Read::Nothing) if agent => Asked::bare("status"),
@@ -207,6 +203,10 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
             noted(notes, undone, agent)
         }
     })
+}
+
+fn version(environment: &Path) -> Result<String, Undone> {
+    installed(environment).ok_or_else(|| Undone::new(&said("no_version", &[]), 1))
 }
 
 /// Whether a line starts Jarvis Web.

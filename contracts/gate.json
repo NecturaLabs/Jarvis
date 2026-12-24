@@ -1,5 +1,5 @@
 {
-  "about": "What decides whether a tool call may run, the same in Python (`jarvis.callgate`, `grounding`, `wording`) and in Rust (`host-rs/gate`): the lists of tools a rule is about, how words are compared, and what is said of a refusal. `{names}` are filled in.",
+  "about": "What decides whether a tool call may run, in `host-rs/gate`: the lists of tools a rule is about, how words are compared, and what is said of a refusal. `{names}` are filled in.",
   "tools": {
     "heard_never_changes": [
       "pc_volume",

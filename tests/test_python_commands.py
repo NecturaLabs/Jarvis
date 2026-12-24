@@ -12,7 +12,7 @@ import pytest
 from python_commands import by_name, main, spoken
 
 from jarvis import profiles
-from jarvis_host.cli import frontends, run, say, speech, speechproc
+from jarvis_host.cli import run, say, speech, speechproc
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     [
         (["run"], run, "cmd_run", argparse.Namespace()),
         (["speech"], speechproc, "cmd_speech", argparse.Namespace()),
-        (["-p", "two words"], frontends, "cmd_print", "two words"),
-        (["-p", "{"], frontends, "cmd_print", "{"),
-        (["-p"], frontends, "cmd_print", ""),
     ],
 )
 def test_each_form_reaches_its_command(

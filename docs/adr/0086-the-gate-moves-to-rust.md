@@ -33,8 +33,8 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
   compared in full with a path that names no folder, which can refuse more than Python does.
 - Rust knows the characters of Unicode 17, and Python 3.14 those of Unicode 16. Each reads a newer sign in its own way.
 - Every list, length and sentence is in `contracts/gate.json`, and both languages read it.
-- `contracts/cases/gate.json` and `gate_web.json` hold what must come of a call. `tests/rust_gate.py` asks both languages
-  about random calls and reports each difference.
+- `contracts/cases/gate.json` and `gate_web.json` hold what must come of a call. A script asked both
+  languages about random calls and reported each difference.
 - How words are compared is one crate, `cli-rs/grounding`, for the client and the host. The client decides as before.
   The two sides read a text differently in a few places, named in `Side`:
 
@@ -77,10 +77,16 @@ Chosen option: 1, because a decision that reads nothing by itself can be tested 
 - What the user's words allow in a web chat is compared on written cases and random ones, not in use: that check has
   the model's answer in the middle.
 
+## Amendment (2026-12-24): the rule exists once
+
+Python's gate, the comparison with it and the setting `gate` are deleted with Python's agent loop
+([ADR 0089](0089-a-spoken-request-is-worked-out-in-rust.md)), so a change of the rule is made in `host-rs/gate` alone.
+`jarvis-agent` asks it in the same process.
+
 ## Related
 
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0031](0031-pc-audio-authority.md),
   [ADR 0041](0041-nothing-asks-before-an-action.md), [ADR 0042](0042-outside-text-steers-no-side-effect.md): the rules
 - [ADR 0066](0066-web-workspace.md), [ADR 0067](0067-the-workspace-is-the-limit.md): what the user's words allow in a web chat
 - [ADR 0068](0068-one-contract-folder.md): where the shared words and lists live
-- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `callgate.py`, `grounding.py`
+- `host-rs/gate/`, `cli-rs/grounding/`, `gatewire.py`, `grounding.py`

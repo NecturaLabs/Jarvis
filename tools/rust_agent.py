@@ -31,9 +31,9 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from jarvis import contract, operations, paths, profiles
 from jarvis import model as models
-from jarvis.agent.limits import Limits
 from jarvis.config import PC_SPEAKERS
 from jarvis.hooks import ContextUse, Hooks, Progress, Steer
+from jarvis.limits import Limits
 from jarvis.memory import Conversation, tokens
 from jarvis.model import date_line
 from jarvis.operations import (
@@ -91,7 +91,7 @@ class Setup:
 
 
 class Modes(Protocol):
-    """The modes that Jarvis can be in, as `jarvis_host.agentmodes` has them."""
+    """The modes that Jarvis can be in."""
 
     def current(self) -> str: ...  # ruff: ignore[undocumented-public-method] - as they are named
     def setup(self, mode: str) -> Setup: ...  # ruff: ignore[undocumented-public-method]

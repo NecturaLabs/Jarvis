@@ -17,8 +17,8 @@ import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis import profiles
-from jarvis.agent import Limits
 from jarvis.config import Config
+from jarvis.limits import Limits
 from jarvis_host import about, services
 from jarvis_host.app import files_boundary
 

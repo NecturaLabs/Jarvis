@@ -405,8 +405,8 @@ def test_a_server_is_not_restarted_into_too_little_memory(
 
 def test_a_request_s_own_switch_is_made_and_no_other_during_it(home: Home) -> None:
     home.make(Setup())
-    chat, voice = home.modes(), home.modes()
-    with chat.answering(), handling(request_of()):
+    chat, voice = home.asker(), home.asker()
+    with chat.answering, handling(request_of()):
         refused = voice.switch("coding", home.lines.append)
         mine = chat.switch("coding", home.lines.append)
         back = voice.switch("normal", home.lines.append)
@@ -420,8 +420,8 @@ def test_a_request_that_starts_keeps_its_mark_also_when_it_goes_back(
 ) -> None:
     used = 5 if idled else time.time()
     home.make(_coding(coding={"back_after_s": 600.0}, mode=_mode(used=used)))
-    chat, other = home.modes(), home.modes()
-    with chat.answering(), handling(request_of()):
+    chat, other = home.asker(), home.asker()
+    with chat.answering, handling(request_of()):
         chat.rest(home.lines.append)
         meanwhile = other.switch("coding" if idled else "normal", home.lines.append)
     assert meanwhile == modes.BUSY

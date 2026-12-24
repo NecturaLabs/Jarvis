@@ -161,8 +161,8 @@ def test_a_request_of_another_process_is_not_cut_off(home: Home) -> None:
 
 def test_the_request_has_its_mark_again_before_another_switch_can_begin(home: Home) -> None:
     home.make(Setup())
-    agent = home.modes()
-    with agent.answering(), handling(request_of()):
+    agent = home.asker()
+    with agent.answering, handling(request_of()):
         assert not agent.switch("coding", home.lines.append)
         # The request goes on: nobody switches now.
         other = home.switcher()

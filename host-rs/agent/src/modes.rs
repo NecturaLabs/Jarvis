@@ -1,6 +1,5 @@
 //! The mode that all of Jarvis's programs share, as a request uses it: the request follows it, leaves a
-//! coding mode that nobody used for long, and changes it when the model asks for that (`AgentModes` in
-//! `jarvis_host/agentmodes.py`).
+//! coding mode that nobody used for long, and changes it when the model asks for that.
 
 use std::cell::Cell;
 

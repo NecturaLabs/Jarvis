@@ -373,9 +373,6 @@ Older versions saved `max_tokens` here; a file that still holds it loads, and th
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `program` | `"python"` | `"python"`, `"rust"` | What works out the whole of a spoken request: Python, or the program `jarvis-tools`, engine and tools included. `"rust"` is not finished yet, so leave it at `"python"`. |
-| `engine` | `"rust"` | `"python"`, `"rust"` | What works out your requests, spoken and typed: the Rust engine or the Python agent. With both, Python decides whether a tool may run, runs it and keeps the conversation. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. Jarvis Web has [its own setting](#webchat-the-programs-behind-jarvis-web). |
-| `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
 | `max_steps` | `16` | 1 to 100 | Most model calls in one request; the last one may only answer, from what the others found. Each verse of a song played earns one more call, tool call and the time it took, for up to 16 verses. |
 | `max_lookups` | `5` | 0 to 100 | Web look-ups (a search, a page or thread read, the weather) in one request before the model must answer from what it found, with no more look-ups or actions: a spoken answer that keeps searching keeps you waiting. Reading your files does not count. 0: no cap. The chat's default is 0; `jarvisctl -p` and coding mode by voice use `[agent]`'s. A request the model makes thorough takes `thorough_lookups` instead. |
 | `thorough_lookups` | `15` | 0 to 100 | Web look-ups in a request the model made thorough: when you ask it to look deeper, it searches with `depth` thorough, and the request may then read this many, never fewer than `max_lookups`, with as many more model calls and tool calls as it gets look-ups. 0: no cap. Only a request you made by voice; one heard in PC audio keeps `max_lookups`. The chat's searches take `depth` too, with `[chat]`'s own `thorough_lookups` and `thorough_seconds` ([ADR 0045](adr/0045-model-narrates-its-research.md)). |
@@ -1440,9 +1437,8 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. Without a usable program Python does. For the accounts of Jarvis Web `jarvis-web` always does it itself. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. |
-| `gate` | `"rust"` | `"python"`, `"compare"`, `"rust"` | What decides whether a tool call may run. With `"python"` Python does. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. With `"rust"` `jarvis-tools` decides alone, by the same rules and with the same words, in a program of its own. **Python never decides in its place**: while there is no usable program, or when it does not answer within 5 seconds, the call is refused, Jarvis says that it could not decide, and the log gets `gate.unanswered`. The next call starts the program again. `jarvisctl doctor` fails when the program cannot be used. In Jarvis Web Python still decides with `"rust"`, and the program is asked as with `"compare"`. What your words allow in a web chat is not compared. |
-| `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
+| `spotify` | `"rust"` | `"rust"`, `"python"` | Who looks up the names of your artists, which help Jarvis hear them: `jarvis-tools`, with Python where there is no usable program, or Python alone. Every Spotify operation is done by `jarvis-tools`, whatever this says. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. It works out every spoken request and decides whether a tool call may run. Without a usable program Jarvis says that it cannot work on requests, the log says why and `jarvisctl doctor` fails. The first request after that is put right is answered. |
 
 These need the program: the switches of mode and profile, the time, the weather, web and picture searches, pages, Reddit threads (also those the terminal client asks your server for), sums, videos (also those Jarvis Web watches for its accounts; they have a `jarvis-tools` of
 their own, and a download that runs when it crashes has failed), listing, searching, reading and writing your files,
@@ -1455,10 +1451,11 @@ its settings files, and the guides that `read_skill` and `os_skill` give the mod
 `~/.config/jarvis/skills/`, those of the plugins you enabled and Omarchy's. They are read once, when Jarvis starts;
 without a usable program none is listed. What is due is said once the program answers. Of a key in `config.toml` that no setting has, such as a misspelt one, the value is left out. The
 switches of earlier versions, `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`,
-`media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching`, are no longer read. A program that
+`media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers`, `switching` and `gate`, are no longer read, nor are `program`,
+`engine` and `engine_program` of `[agent]`. A program that
 does not start, or crashed five times within a minute, is tried again a minute later.
 
-Jarvis Web runs the tools of a request with its own program, `jarvis-web`, so `gate`, `spotify` and `program` change nothing there.
+Jarvis Web runs the tools of a request with its own program, `jarvis-web`, so `spotify` and `program` change nothing there.
 
 ## `[webchat]`: the programs behind Jarvis Web
 

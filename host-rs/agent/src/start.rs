@@ -1,4 +1,4 @@
-//! What the engine is given for a request (`jarvis_host/enginegiven.py`): the one place that says it,
+//! What the engine is given for a request: the one place that says it,
 //! for every front of the PC.
 
 use std::path::Path;

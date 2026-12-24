@@ -386,4 +386,17 @@ mod tests {
             assert!(!folder.path().join(TOLD[0]).exists());
         }
     }
+
+    #[test]
+    fn a_chat_that_cannot_be_taken_over_keeps_no_old_file() {
+        let folder = TempDir::new().unwrap();
+        fs::create_dir(folder.path().join(CHAT)).unwrap();
+        for old in TOLD {
+            fs::write(folder.path().join(old), "x").unwrap();
+        }
+        let mut one = Side::new(&folder);
+        one.0.adopt();
+        assert_eq!(one.pull(false).turns, None);
+        assert!(TOLD.iter().all(|old| !folder.path().join(old).exists()));
+    }
 }

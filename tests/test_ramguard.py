@@ -14,7 +14,7 @@ import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import agent, config, contract, paths
+from jarvis import config, contract, paths
 from jarvis.config import Config, StrataConfig
 from jarvis.model import ModelError, ModelMemoryError, StrataModel
 from jarvis_host import ramguard, services
@@ -478,40 +478,32 @@ def test_a_server_that_is_down_with_memory_to_spare_is_just_down(tmp_path: Path)
     assert not isinstance(raised.value, ModelMemoryError)
 
 
-def test_the_owner_hears_why_the_model_did_not_load() -> None:
-    said = agent.model_failure(ModelMemoryError("not enough free memory"))
-
-    assert "memory" in said
-    assert "jarvisctl start" in said
-    assert said != agent.model_failure(Exception())
-
-
 def test_the_model_client_of_the_app_carries_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from jarvis_host import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
+    from jarvis_host import modelclient  # ruff: ignore[import-outside-top-level] - the test file otherwise skips it
 
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=17 * GIB)
 
-    model = app.strata_model(cfg, "key")
+    model = modelclient.strata_model(cfg, "key")
 
     assert model.ram_guard is not None
     assert model.ram_guard(model.served_file()).short
-    assert app.mode_model(cfg, "key").ram_guard is not None
+    assert modelclient.mode_model(cfg, "key").ram_guard is not None
 
 
 def test_the_model_client_of_the_app_counts_the_memory_the_server_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A load under way, in this process or another, has already taken its memory from MemAvailable.
-    from jarvis_host import app  # ruff: ignore[import-outside-top-level] - loads the voice stack, which this test file otherwise skips
+    from jarvis_host import modelclient  # ruff: ignore[import-outside-top-level] - the test file otherwise skips it
 
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=8 * GIB)
     _server_memory(tmp_path, anon=MODEL)
 
-    model = app.strata_model(cfg, "key")
+    model = modelclient.strata_model(cfg, "key")
 
     assert model.ram_guard is not None
     assert not model.ram_guard(model.served_file()).short

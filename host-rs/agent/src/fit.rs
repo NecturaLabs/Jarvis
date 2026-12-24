@@ -1,5 +1,5 @@
 //! How a conversation is kept to its room: by leaving out work, by a summary that the model writes, or by
-//! forgetting the oldest requests (`_fit_memory`, `_overflowed` and `_calibrate` of `jarvis/agent`).
+//! forgetting the oldest requests.
 
 use std::{sync::LazyLock, time::Duration};
 

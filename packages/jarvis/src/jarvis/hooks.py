@@ -157,7 +157,7 @@ class Hooks:
     summary of a compaction too, in `with hooks.model_turn():`: it may wait for the model's turn
     and may raise `ModelCancelledError` when the request is stopped while it waits. `checkpoint`
     is given a JSON snapshot of the request at every compaction and every 8 model calls, to carry
-    the work on in a new process (`Agent.handle(..., resume=snapshot)`). A hook that raises
+    the work on in a new process. A hook that raises
     (but `model_turn`) never ends the request.
     `session` is told the transcript session the request is kept in, "" when none is kept (a
     request heard in PC audio, or no transcripts), once the conversation is brought up to date:

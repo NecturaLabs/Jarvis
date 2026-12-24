@@ -271,7 +271,7 @@ The owner decided the sandbox may play, queue and control Spotify on their accou
 - [ADR 0033](0033-serious-actions-and-coding-commands.md), [ADR 0041](0041-nothing-asks-before-an-action.md):
   the serious refusals and the outside-text refusals, unchanged.
 - `packages/jarvis-host/src/jarvis_host/paths.py`, `packages/jarvis/src/jarvis/profiles.py`, `packages/jarvis-host/src/jarvis_host/profileops.py`, `host-rs/ctl/src/switch.rs`,
-  `packages/jarvis/src/jarvis/agent/gate.py` (`_ungranted`, `_contained_scope`), `packages/jarvis/src/jarvis/operations.py`
+  `host-rs/gate/`, `packages/jarvis/src/jarvis/operations.py`
   (`Operation.contained`, `Request.sandboxed`, `Request.said`), `packages/jarvis-host/src/jarvis_host/persona.py`, `tests/test_sandbox.py`, `tests/test_injection_matrix.py`.
 
 ## Amendment (2026-12-10): no refusal for other audio

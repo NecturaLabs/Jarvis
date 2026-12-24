@@ -65,10 +65,6 @@ def _command(words: Sequence[str]) -> int:
             return cmd_speech(argparse.Namespace())
         case ["say" | "speech-test" as name, given] if given.startswith("{"):
             return _spoken(name, given)
-        case ["-p"] | ["-p", _]:
-            from jarvis_host.cli.frontends import cmd_print
-
-            return cmd_print("".join(words[1:]))
         case _:
             print(f"jarvisctl: {_UNKNOWN}", file=sys.stderr)
             return REFUSED

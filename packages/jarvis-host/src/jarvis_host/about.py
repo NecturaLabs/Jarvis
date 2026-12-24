@@ -23,8 +23,8 @@ from jarvis_host.pc.workspace import files_in_use
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.agent import Limits
     from jarvis.config import Config, ToolsConfig
+    from jarvis.limits import Limits
     from jarvis_host.pc.boundary import Boundary
     from jarvis_host.toolprogram import ToolProgram
 

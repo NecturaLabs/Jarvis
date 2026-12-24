@@ -1,6 +1,5 @@
-//! Has the model read what the user's next request begins with while they still say it (`prime`,
-//! `prime_if_changed` and `prime_conversation` of `jarvis/agent`). The server keeps what it read last, so
-//! the request then costs it only its own words.
+//! Has the model read what the user's next request begins with while they still say it. The server keeps
+//! what it read last, so the request then costs it only its own words.
 //!
 //! The question is the one that the request will ask, but for the user's words: its instructions, its tools
 //! and the conversation. One token is asked for and dropped. Nothing runs and nothing is kept.

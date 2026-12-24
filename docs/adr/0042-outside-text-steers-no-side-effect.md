@@ -142,9 +142,9 @@ everything stops "look it up and remind me".
 
 - ADR 0041, linked: it accepted these calls running; this refuses the ones outside text steered
 - ADR 0002, 0033, linked: provenance and the serious refusals, which stay
-- `packages/jarvis/src/jarvis/grounding.py`, `packages/jarvis/src/jarvis/agent/gate.py` (`AgentGate._outside_refused`),
-  `packages/jarvis/src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `printed`, `before`), `packages/jarvis/src/jarvis/agent/constants.py`
-  (`BY_EFFECT`, `PRINTS_PATHS`, `PATH_ARG`), `docs/reference/agent-and-policy.md`, `SECURITY.md`
+- `packages/jarvis/src/jarvis/grounding.py`, `host-rs/gate/src/decide.rs`,
+  `packages/jarvis/src/jarvis/operations.py` (`Operation.targets`; `Request.saw`, `heard_text`, `printed`, `before`), `contracts/gate.json`
+  (`by_effect`), `docs/reference/agent-and-policy.md`, `SECURITY.md`
 
 ## Amendment (2026-12-03): the owner's words win, and a request set for later is told by its words
 

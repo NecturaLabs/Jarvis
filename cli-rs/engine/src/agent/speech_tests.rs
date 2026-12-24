@@ -340,6 +340,73 @@ fn a_reply_in_a_call_is_read_only_as_far_as_it_is_whole() {
     }
 }
 
+/// Texts of up to `longest` characters that JSON writes in different ways, the same in every run.
+fn made(longest: u64, count: u64) -> impl Iterator<Item = String> {
+    const LETTERS: [char; 16] = [
+        'a', 'u', '0', 'd', '8', ' ', '"', '\\', '\n', '\t', '/', '}', '\0', 'é', '\u{2028}', '😀',
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |below: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % below
+    };
+    (0..count).map(move |_| {
+        let length = next(longest + 1);
+        (0..length)
+            .map(|_| LETTERS[usize::try_from(next(16)).expect("a small number")])
+            .collect()
+    })
+}
+
+/// As JSON with every character past ASCII written as `\u` and four digits.
+fn in_ascii(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for letter in text.chars() {
+        if letter.is_ascii() {
+            out.push(letter);
+        } else {
+            for unit in letter.encode_utf16(&mut [0; 2]) {
+                write!(out, "\\u{unit:04x}").expect("a text takes all");
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_start_of_a_reply_in_a_call_reads_as_a_start_of_its_words() {
+    for words in made(60, 200) {
+        let plain = json!(words).to_string();
+        for written in [in_ascii(&plain), plain] {
+            for call in [
+                format!("{{\"reply\":{written}}}"),
+                format!("{{\"reply\": {written}}}"),
+                format!("{{\n  \"reply\": {written}\n}}"),
+            ] {
+                let mut seen = 0;
+                for end in (0..=call.len()).filter(|end| call.is_char_boundary(*end)) {
+                    let read = partial_reply(&call[..end]).expect("it can still become a reply");
+                    assert!(words.starts_with(&read), "{:?} as {read:?}", &call[..end]);
+                    assert!(read.len() >= seen, "{:?} as {read:?}", &call[..end]);
+                    seen = read.len();
+                }
+                assert_eq!(seen, words.len(), "{call:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn any_text_is_read_as_a_call_without_an_error() {
+    for text in made(80, 2000) {
+        let _ = partial_reply(&text);
+        let _ = partial_reply(&format!("{{\"reply\":\"{text}"));
+    }
+}
+
 /// Speaks once over a finished answer.
 struct Over(Vec<Steer>, usize);
 impl Interaction for Over {

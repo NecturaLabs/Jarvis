@@ -166,8 +166,6 @@ def test_help_and_the_version_need_no_python(environment: Path) -> None:
         # What units, editors and other programs start: it ends as Python, and stays one process.
         ["run"],
         ["speech"],
-        ["-p", ""],
-        ["-p", "two words"],
     ],
 )
 def test_python_takes_over_what_is_still_its_own(

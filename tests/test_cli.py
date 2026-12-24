@@ -1,16 +1,13 @@
 """The `jarvis` command, run against a throw-away home: never the owner's config or services."""
 
-import io
 import json
 import logging
 import os
 import signal
 import stat
 import subprocess
-import sys
 import threading
 import tomllib
-import types
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -25,7 +22,6 @@ from jarvis import (
     config,
     paths,
 )
-from jarvis.agent import Hooks, Progress
 from jarvis.audit import AuditLog
 from jarvis.operations import OperationError, request_scope, validate_args
 from jarvis_host import audio as audio_module
@@ -35,11 +31,11 @@ from jarvis_host import (
     models,
     mutes,
     voices,
+    voicesetup,
 )
 from jarvis_host import paths as host_paths
 from jarvis_host import voice as voice_module
 from jarvis_host.cli import common as cli_common
-from jarvis_host.cli import frontends as cli_frontends
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli import speech as cli_speech
 from jarvis_host.cli import units as cli_units
@@ -54,6 +50,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis_host.audio import Converter
+    from jarvis_host.voicesetup import Parts
 
 
 real_systemctl = cli_units.systemctl
@@ -482,7 +479,6 @@ class _Run:
     audit: AuditLog = field(default_factory=lambda: AuditLog(None))
     listening: list[Listening | None] = field(default_factory=list[Listening | None])
     pc_inputs: list[PcListener | None] = field(default_factory=list[PcListener | None])
-    vias: list[object] = field(default_factory=list[object])
     voice_controls: list[voices.VoiceControl | None] = field(
         default_factory=list[voices.VoiceControl | None]
     )
@@ -543,11 +539,13 @@ def _cmd_run(
     ops = SimpleNamespace(start_refresh=run.refresh.append)
 
     agent = SimpleNamespace(
-        prime=run.primed.set, prime_if_changed=lambda: False, prime_conversation=lambda: None
+        ready=lambda: None,
+        prime=run.primed.set,
+        prime_if_changed=lambda: False,
+        prime_conversation=lambda: None,
     )
     jarvis = SimpleNamespace(
         agent=agent,
-        answers=agent,
         model=model,
         ops=ops,
         hint=lambda: "",
@@ -557,15 +555,10 @@ def _cmd_run(
     )
 
     def build(
-        _cfg: config.Config,
-        *,
-        listening: Listening | None = None,
-        voice_control: voices.VoiceControl | None = None,
-        **_kwargs: object,
+        _cfg: config.Config, parts: Parts, _model_off: Callable[[], bool] | None = None
     ) -> SimpleNamespace:
-        run.listening.append(listening)
-        run.vias.append(_kwargs.get("via"))
-        run.voice_controls.append(voice_control)
+        run.listening.append(parts.listening)
+        run.voice_controls.append(parts.voice_control)
         return jarvis
 
     monkeypatch.setattr(cli_run, "build", build)
@@ -1182,63 +1175,9 @@ def test_a_systemctl_call_that_hangs_is_given_up(
     assert timeouts == [cli_units.SYSTEMCTL_S]
 
 
-def _terminal() -> io.StringIO:
-    shown = io.StringIO()
-    shown.isatty = lambda: True
-    return shown
-
-
-def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # A long think shows lines on the terminal's error stream, never in the reply on standard out.
-    def handle(_text: str, hooks: Hooks) -> str:
-        assert hooks.progress is not None
-        hooks.progress(Progress("thinking", 120, 3.0))
-        return "Done."
-
-    def build(_cfg: object, **_kwargs: object) -> object:
-        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
-
-    shown = _terminal()
-    monkeypatch.setattr(cli_frontends, "build", build)
-    monkeypatch.setattr(sys, "stderr", shown)
-
-    monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert python_main(["-p", "think"]) == 0
-
-    assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
-    assert capsys.readouterr().out == "Done.\n"
-
-
-def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[Hooks] = []
-
-    def handle(_text: str, hooks: Hooks) -> str:
-        seen.append(hooks)
-        return "Done."
-
-    def build(_cfg: object, **_kwargs: object) -> object:
-        return types.SimpleNamespace(agent=types.SimpleNamespace(handle=handle))
-
-    monkeypatch.setattr(cli_frontends, "build", build)
-    monkeypatch.setattr(sys, "stderr", io.StringIO())
-
-    monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert python_main(["-p", "think"]) == 0
-
-    assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
-
-
 def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Config]:
     """Build a Jarvis whose request transcriber hears `heard`; return the configs it was given."""
     given: list[config.Config] = []
-
-    def build(_cfg: config.Config, *, via: str | None = None, session: str = "") -> object:
-        assert via == "speech-test"
-        assert not session
-        ops = SimpleNamespace(refresh=lambda: None, artist_names=lambda: ["Glass Harbor"])
-        return SimpleNamespace(ops=ops, hint=lambda: "")
 
     def transcribe(_samples: object) -> str:
         return heard
@@ -1250,7 +1189,8 @@ def _fake_jarvis(monkeypatch: pytest.MonkeyPatch, heard: str) -> list[config.Con
         given.append(cfg)
         return transcribe, transcribe
 
-    monkeypatch.setattr(cli_speech, "build", build)
+    ops = SimpleNamespace(refresh=lambda: None, artist_names=lambda: ["Glass Harbor"])
+    monkeypatch.setattr(voicesetup, "spotify", lambda _cfg: ops)
     monkeypatch.setattr(cli_speech, "transcribers", transcribers)
     return given
 
@@ -1334,12 +1274,8 @@ def test_a_speech_test_score_leaves_the_settings_of_a_running_jarvis_alone(
 def _fake_build(monkeypatch: pytest.MonkeyPatch) -> None:
     """Build a Jarvis with no artists, keeping the real transcribers."""
 
-    def build(_cfg: config.Config, *, via: str | None = None) -> object:
-        assert via == "speech-test"
-        ops = SimpleNamespace(refresh=lambda: None, artist_names=list)
-        return SimpleNamespace(ops=ops, hint=str)
-
-    monkeypatch.setattr(cli_speech, "build", build)
+    ops = SimpleNamespace(refresh=lambda: None, artist_names=list)
+    monkeypatch.setattr(voicesetup, "spotify", lambda _cfg: ops)
 
 
 def test_a_speech_test_says_when_a_model_path_cannot_go_in_voxtype_settings(

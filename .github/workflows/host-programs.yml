@@ -19,13 +19,10 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
-      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
-      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -54,7 +51,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
-      - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/transcript.py"
@@ -224,13 +220,10 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
-      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
-      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -259,7 +252,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
-      - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/transcript.py"
@@ -618,22 +610,6 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q tests/test_client_office.py tests/test_client_pdf.py \
             tests/test_document_cases.py
-
-      - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
-        env:
-          ASK: ${{ github.workspace }}/host-rs/target/release/examples/ask
-          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
-        run: |
-          set -euo pipefail
-          uv run --no-sync python tests/rust_gate.py "$ASK" --calls 40000 >calls.txt 2>&1 &
-          calls=$!
-          uv run --no-sync python tests/rust_gate.py "$JARVIS_TOOLS_PROGRAM" --decides --calls 40000 >decides.txt 2>&1 &
-          decides=$!
-          failed=0
-          wait "$calls" || failed=1
-          wait "$decides" || failed=1
-          tail -n 40 calls.txt decides.txt
-          exit "$failed"
 
       - name: The tests of the agent, on the Rust agent of the voice
         env:

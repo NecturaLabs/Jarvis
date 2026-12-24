@@ -1,5 +1,4 @@
-//! The calls of the model, each decided here and told to the engine with what it brought
-//! (`jarvis_host/enginecalls.py`, and what it uses of `jarvis/agent/calls.py`).
+//! The calls of the model, each decided here and told to the engine with what it brought.
 
 use std::{collections::HashSet, sync::LazyLock, time::Duration};
 

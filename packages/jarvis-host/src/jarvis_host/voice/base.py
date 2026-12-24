@@ -171,7 +171,7 @@ class VoiceBase:
         `pc` also takes requests heard in PC audio. `prewarm` loads the model and warms the
         speech model's file at any wake word; after it, at the microphone's wake word only,
         `prime` has the model read what the owner's request will start with
-        (`Agent.prime_conversation`: True read, False failed, None nothing done).
+        (`VoiceAgent.prime_conversation`: True read, False failed, None nothing done).
         `speech_model_cached` says whether the speech model's file is in memory, for
         `voice_timing` (None: unknown). `clock` times wake words for telling one request heard
         twice from two.

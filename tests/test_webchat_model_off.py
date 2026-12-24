@@ -23,7 +23,7 @@ from jarvis import config
 from jarvis.config import Config, ModelConfig
 from jarvis.model import ModelOffError, StrataModel
 from jarvis_host import enginelink
-from jarvis_host.app import strata_model
+from jarvis_host.modelclient import strata_model
 from jarvis_host.webchat import chat
 from jarvis_host.webchat.chat import ChatService
 

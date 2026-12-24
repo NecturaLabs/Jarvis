@@ -551,7 +551,6 @@ NO_PRIVACY = {
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),
-    ("rustgate.py", "_known"): ("rustgate.py",),  # a made-up call that is only asked about
 }
 
 

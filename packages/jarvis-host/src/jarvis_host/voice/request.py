@@ -579,7 +579,7 @@ class VoiceRequest(VoiceAcknowledge):
         """Hand `text` to the agent and speak its reply; return the seconds the agent took.
 
         `steered_by` is what outside text could have steered it before, and `scheduled` says it
-        is a job's (`Agent.handle`). `input_recording` names a microphone WAV already saved.
+        is a job's (`VoiceAgent.handle`). `input_recording` names a microphone WAV already saved.
         `commands` is how far the way the words were heard lets them take a plain command.
         `beside` is what PC audio did around a microphone request (`Hooks.pc_overlap`).
         `taken` says a line once the work is under way (`_say_taken`).

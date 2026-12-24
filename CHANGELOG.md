@@ -57,8 +57,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say.
   The voice service takes about 2 MB more memory of its own
   when idle and about 6 MB more once most groups were used.
-- `program = "rust"` under `[agent]` has `jarvis-tools` answer spoken requests. Python keeps the microphone, the voice and
-  the sounds. It is not finished yet: leave it at `"python"`.
+- `jarvis-tools` answers spoken requests. Python keeps the microphone, the voice and the sounds. Without a usable program
+  Jarvis says that it cannot work on requests, and `jarvisctl doctor` names the repair
+  ([ADR 0089](docs/adr/0089-a-spoken-request-is-worked-out-in-rust.md)).
 - A scheduled request that falls due after you chose another profile is listed as failed, no longer as completed: it is
   not carried out.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
@@ -131,9 +132,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `jarvisctl doctor` fails and the log says why.
 - Jarvis Web's program, `jarvis-web`, now also runs the tools of a request: web look-ups, the browser, documents, artifacts,
   sites, memories and Spotify. Python only reads pages for it.
-- The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
-  runs it and keeps the conversation. Python answers with `engine = "python"` under
-  `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
+- The Rust engine also works out your own requests, spoken and typed. An update that would leave Jarvis without
   one goes back.
 - Jarvis finds more in the terminal client without a command: files by name (`*.py`), regular expressions, exact case,
   the lines around a match, and how often each file matches. A search also reads files of up to 2 MB, not 256 KB, and
@@ -435,9 +434,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvis-tools` makes, changes, shows and deletes what Jarvis saves under `artifacts/`. A file there that is changed keeps
   its rights, and one that has a second name on disk (a hard link) is neither read nor changed.
 - The check that decides whether a tool call may run is in Rust, by the same rules
-  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)). A call that it gives no answer about is refused, and Jarvis
-  says that it could not decide. `gate = "python"` under `[tools]` has Python decide, and `gate = "compare"` also logs
-  each call on which the two differ, without a word of it.
+  ([ADR 0086](docs/adr/0086-the-gate-moves-to-rust.md)).
 - Reports and plans that Jarvis saves as artifacts all have the same design. Jarvis gives the facts, the text and the
   numbers of charts, and `jarvis-tools` builds the page, so a small change no longer rewrites it. Any other web page
   is a Site. HTML artifacts you already have stay as they are until someone edits or renames them. Other HTML among
@@ -1526,6 +1523,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- Python's agent loop and its check of tool calls, which `jarvis-tools` replaced. `program`, `engine` and
+  `engine_program` under `[agent]` and `gate` under `[tools]` are no longer read; delete them from your settings.
 - The settings `server` and `start` under `[webchat]`: the program `jarvis-web` alone serves Jarvis Web. A configuration that
   still sets them loads, and `jarvisctl doctor` names them.
 - The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`,
@@ -1732,8 +1731,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   was still running.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
-- `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version, as it
-  does for `[agent] engine_program`.
+- `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version.
 - With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice
   service and for Jarvis Web. The engine now says with each call how many follow, so it and Jarvis have to be of the
   same version: `jarvisctl update` builds both.

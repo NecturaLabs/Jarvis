@@ -71,4 +71,3 @@ def test_the_private_files_live_in_the_state_folder(home: Path) -> None:
 def test_the_app_module_still_offers_the_moved_helpers() -> None:
     assert app.strata_key_file is paths.strata_key_file
     assert app.spotify_token_file is paths.spotify_token_file
-    assert app.audit_file is paths.audit_file

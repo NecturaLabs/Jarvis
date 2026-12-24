@@ -128,8 +128,8 @@ repository's CodeQL default setup is switched to advanced, after which it runs o
 week. Its findings are in the repository's Security tab.
 
 Code that reads hostile text has property tests (Hypothesis: `tests/test_pc_serious_properties.py`,
-`tests/test_operations_properties.py`, `tests/test_partial_reply_properties.py`) and Atheris fuzz harnesses
-in `fuzz/` (`uv run python fuzz/fuzz_serious.py -max_total_time=60`; also `fuzz_partial_reply.py` and
+`tests/test_operations_properties.py`) and Atheris fuzz harnesses
+in `fuzz/` (`uv run python fuzz/fuzz_serious.py -max_total_time=60`; also
 `fuzz_validate_args.py`). The Fuzz workflow runs each harness for a minute on every push and pull request and
 for ten minutes a week. A new reader of text the model or a web page wrote gets a property test, and a harness
 when its input is free text.

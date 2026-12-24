@@ -274,7 +274,7 @@ owner asks" (option 1) and the first item of "What Jarvis will not do".
   the grammar-word lists weigh words in a ranking and decide nothing about what a request means.
 - Issue #35: the earlier design this builds on; it differs in asking no question for a new fact's read-back, in
   not marking recalled memory private, and in adding `topics`.
-- `packages/jarvis/src/jarvis/longterm/`, `packages/jarvis/src/jarvis/agent/` (`Agent._recall`), `packages/jarvis-host/src/jarvis_host/app.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
+- `packages/jarvis/src/jarvis/longterm/`, `host-rs/agent/`, `packages/jarvis-host/src/jarvis_host/app.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
   `packages/jarvis/src/jarvis/policy.py` (`decide`, `asks`), `packages/jarvis-host/src/jarvis_host/pc/serious.py`, `tests/test_longterm_store.py`,
   `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`, `tests/test_agent_recall.py`,
   `tests/test_agent_memory.py`, `tests/test_ctl_memory.py`
