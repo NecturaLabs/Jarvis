@@ -46,9 +46,9 @@ uv run tools/router_bench.py --base-url http://127.0.0.1:PORT/v1 \
 uv run python tools/eval_gate.py DIR
 ```
 
-With `--engine host-rs/target/release/jarvis-engine` the Rust engine works the requests out (`engine = "rust"` under
-`[agent]`; Jarvis Web always runs on it). Compare such a run with one of Python on the same model and day, in a folder of its own: the gate reads
-either, and its baseline is Python's until the default changes. Cases heard in PC audio run on Python in both.
+The voice and the chat run on the Rust agent, by the example program of `tools/rust_agent.py`
+(`cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-agent --example stand`, named in `JARVIS_AGENT_STAND`). A
+baseline recorded before 2026-12-24 is of Python's agent: on the same model, record a new one before you judge a change by it.
 
 Jarvis Web (`--channel web`) has 57 cases: those the voice has no tools for, five `inject_` ones among them, and its own.
 Each request runs through the code of `jarvis-web` and its Rust engine, the engine in its real sandbox, with the prompt

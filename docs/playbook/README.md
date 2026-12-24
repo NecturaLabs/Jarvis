@@ -63,9 +63,8 @@ The fake-clock tests (`tests/test_first_audio_timing.py`) verify that each sente
 in order, and the first reaches it before the model finishes. For an optional timing check, use a loaded model
 (check `jarvisctl status`).
 
-- `uv run tools/first_audio.py` (`--runs 5`, `--prompt "..."` to change the questions, `--engine PATH` to have a
-  `jarvis-engine` work the requests out instead of Python) sends typed requests to
-  the configured model server through the real agent and prints a table per request with `first` (the first
+- `uv run tools/first_audio.py` (`--runs 5`, `--prompt "..."` to change the questions) sends typed requests to
+  the configured model server through the real agent (its example program, which `JARVIS_AGENT_STAND` names) and prints a table per request with `first` (the first
   sentence handed to the speaker), `done` (the whole reply written, which is when speech would start without
   streaming) and `saved` (the difference), then the median, 90th percentile and maximum of each. It refuses
   (exit 2) when the server is down or the model is not loaded, and again if the model is unloaded between two
