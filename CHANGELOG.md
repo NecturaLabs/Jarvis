@@ -1536,6 +1536,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl` leaves a command to Python when its Rust program prints its version and then hangs or crashes.
 - `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
   and no longer once the server runs again.
 - `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
