@@ -386,7 +386,9 @@ def test_a_program_that_does_not_stop_is_left(
     assert ended == ["stopped", "stopped"]
 
 
-def test_without_a_program_each_request_says_so(tmp_path: Path) -> None:
+def test_without_a_program_each_request_says_so(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     audit = Audit()
     agent = _agent(tmp_path / "none", audit=audit)
 
@@ -395,6 +397,9 @@ def test_without_a_program_each_request_says_so(tmp_path: Path) -> None:
     assert said == [NO_ENGINE]
     assert audit.events[0] == {"event": "engine_lost", "started": False}
     assert agent.prime() is False
+    # The log says why, and never where: that names a folder of the user.
+    assert "cannot be used" in caplog.text
+    assert str(tmp_path) not in caplog.text
 
 
 def test_a_fault_of_a_hook_ends_the_request_and_not_the_program(program: Make) -> None:

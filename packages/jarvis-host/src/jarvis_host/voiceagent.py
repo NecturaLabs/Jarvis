@@ -349,7 +349,8 @@ class VoiceAgent:
             try:
                 line = self._running()
             except OSError as exc:
-                log.error("the program that answers cannot be used: %s", exc)  # ruff: ignore[logging-error-instead-of-exception] - the reason says it all
+                why = hostprogram.nameless(str(exc), self._path)
+                log.error("the program that answers cannot be used: %s", why)  # ruff: ignore[logging-error-instead-of-exception] - the reason says it all
                 return self._lost(hooks, started=False)
             request = _Request(line, labels["request"], hooks, self._service.tools)
             try:
@@ -439,7 +440,7 @@ class VoiceAgent:
                     live=self._service.live(),
                 )
             except OSError as exc:
-                raise ModelError(str(exc)) from exc
+                raise ModelError(hostprogram.nameless(str(exc), self._path)) from exc
             finally:
                 self._answering.release()
             named: object = ""

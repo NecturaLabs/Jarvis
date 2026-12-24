@@ -696,6 +696,29 @@ fn the_mark_of_words_that_take_a_request_over_reaches_the_gate() {
     }
 }
 
+/// The service answers such words on their own. Should any come here, nothing serious is done for them.
+#[test]
+fn a_mark_of_words_over_the_users_own_request_is_never_lost() {
+    let pause = || calls(&[("spotify_pause", json!({}))]);
+    for (overlap, ran) in [(true, 0), (false, 1)] {
+        let (step, mut words) = over(2, "Pause it.", "owner_speech");
+        words.overlap = overlap;
+        let after = Ask {
+            over: vec![(step, words)],
+            ..Ask::default()
+        }
+        .with(
+            vec![pause(), pause(), replies("So.")],
+            Serious(Script(Box::new(paused))),
+        );
+        let events = after.events();
+        let count = |name: &str| events.iter().filter(|event| **event == name).count();
+        assert_eq!(count("tool_result"), ran, "{overlap}: {events:?}");
+        assert_eq!(count("tool_rejected"), 1 - ran, "{overlap}: {events:?}");
+        assert_eq!(after.turn.request.overlap, overlap);
+    }
+}
+
 #[test]
 fn what_only_pc_audio_named_is_refused_after_the_user_took_over() {
     let play = calls(&[(
