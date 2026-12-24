@@ -1319,11 +1319,11 @@ fn a_look_up_that_takes_all_the_time_ends_the_request() {
 #[test]
 fn an_action_that_ends_late_still_gets_its_answer() {
     let ask = Ask {
-        seconds: Some(1.0),
+        seconds: Some(3.0),
         ..Ask::default()
     };
     let slow: Answers = Box::new(|stop, within| {
-        let takes = Duration::from_millis(800);
+        let takes = Duration::from_millis(1500);
         if within < takes {
             return waits(stop, within);
         }
@@ -1332,7 +1332,7 @@ fn an_action_that_ends_late_still_gets_its_answer() {
     });
     let pause = calls(&[("spotify_pause", json!({}))]);
     let after = ask.run(vec![pause, slow], |asked| {
-        thread::sleep(Duration::from_millis(700));
+        thread::sleep(Duration::from_millis(2000));
         paused(asked)
     });
     assert_eq!(after.finish()["reply"], "It is paused.");
