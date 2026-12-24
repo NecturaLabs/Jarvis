@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    env, fs, io,
     path::{Component, Path, PathBuf},
 };
 
@@ -111,9 +111,11 @@ pub fn digest(checkout: &Path, list: &List) -> io::Result<String> {
 }
 
 /// Gives the program `JARVIS_SOURCES` to compile in, and has Cargo build it again when a source
-/// changes, comes or goes. A build script calls this with where the checkout is.
-pub fn name_sources(checkout: &Path, list: &List) -> io::Result<()> {
-    let sources = Sources::find(checkout, list)?;
+/// changes, comes or goes. A build script of a crate in `host-rs/` calls this.
+pub fn name_sources(list: &List) -> io::Result<()> {
+    // Asked at run time: checkouts that share a build folder share the build script, too.
+    let here = env::var_os("CARGO_MANIFEST_DIR").ok_or(io::ErrorKind::NotFound)?;
+    let sources = Sources::find(&Path::new(&here).join("../.."), list)?;
     for path in sources.files.values() {
         println!("cargo::rerun-if-changed={}", path.display());
     }
