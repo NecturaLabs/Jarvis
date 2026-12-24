@@ -478,6 +478,10 @@ class Agent:
                 found.append((mode, made.system_prompt, made.registry, made.limits, made.pictures))
         return found
 
+    def starts(self) -> None:
+        """Start its program now, as a service does before anyone asks something."""
+        self._started()
+
     def _started(self) -> _Program:
         if self.program is None:
             state, shared = self._state(), None

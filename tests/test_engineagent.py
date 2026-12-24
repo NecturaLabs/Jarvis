@@ -817,7 +817,7 @@ def test_the_first_sentence_is_timed_on_the_engine() -> None:
     model = Model([said("High at noon. Low at six."), said("In spring. And in autumn.")])
 
     samples = first_audio.measure(
-        cast("Any", model), Config(), ["the tide?", "when is it highest?"], 1, engine=PROGRAM
+        cast("Any", model), Config(), ["the tide?", "when is it highest?"], 1
     )
 
     assert [(sample.failed, sample.sentences) for sample in samples] == [(None, 2), (None, 2)]

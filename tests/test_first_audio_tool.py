@@ -4,14 +4,19 @@ import json
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
+import agent_words
 import first_audio
 import httpx
 import pytest
+import rust_agent
+from agent_words import LOST
 from first_audio import Sample, UnavailableError
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 from test_first_audio_timing import (
     FINISHED_S,
@@ -22,10 +27,7 @@ from test_first_audio_timing import (
     owl_reply,
 )
 
-from jarvis import agent as agent_module
 from jarvis import config
-from jarvis.agent import Agent
-from jarvis.agent.constants import LOST
 from jarvis.audit import AuditLog
 from jarvis.model import ModelError
 from jarvis.operations import Registry
@@ -171,10 +173,9 @@ def test_connect_to_a_loaded_model_only_reads_its_status() -> None:
     assert {r.method for r in seen} == {"GET"}
 
 
-def test_importing_the_tool_loads_no_audio_voice_or_subprocess_module() -> None:
+def test_importing_the_tool_loads_no_audio_or_voice_module() -> None:
     """A fresh interpreter that imports only the tool: what ends up in `sys.modules`."""
     banned = [
-        "subprocess",
         "jarvis_host.audio",
         "jarvis_host.voice",
         "jarvis_host.kokoro",
@@ -268,32 +269,33 @@ def _failing_cases() -> dict[str, GoodThenBad]:
     clock = Clock()
     clock.now = START
 
-    def slow() -> None:
-        clock.now += agent_module.MAX_SECONDS + 1
-
     return {
         "model error": GoodThenBad(clock, ScriptedModel([], error=ModelError("down"))),
-        "step cap": GoodThenBad(
-            clock, ScriptedModel([_unknown_call(i) for i in range(agent_module.MAX_STEPS + 1)])
+        "no answer": GoodThenBad(
+            clock, ScriptedModel([_unknown_call(i) for i in range(agent_words.MAX_STEPS + 1)])
         ),
-        "time cap": GoodThenBad(clock, ScriptedModel([_unknown_call(0)] * 2, during=slow)),
+        "time cap": GoodThenBad(
+            clock, ScriptedModel([_unknown_call(0)] * 2, during=lambda: time.sleep(1.1))
+        ),
         # A reply goes on past the length cap; one cut more often than that stays cut.
         "reply cut": GoodThenBad(
             clock,
             ScriptedModel(
                 [
                     {"role": "assistant", "content": f"{REPLY} {n}", "finish_reason": "length"}
-                    for n in range(agent_module.MAX_GO_ON + 1)
+                    for n in range(agent_words.MAX_GO_ON + 1)
                 ],
             ),
         ),
     }
 
 
-@pytest.mark.parametrize("case", ["model error", "step cap", "time cap", "reply cut"])
+@pytest.mark.parametrize("case", ["model error", "no answer", "time cap", "reply cut"])
 def test_a_request_that_failed_is_not_counted_and_the_run_exits_3(
-    case: str, capsys: pytest.CaptureFixture[str]
+    case: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if case == "time cap":
+        monkeypatch.setattr(rust_agent, "Limits", lambda: Limits(max_seconds=1.0))
     code, out = _run_main(_failing_cases()[case], capsys)
 
     assert code == first_audio.EXIT_FAILED == 3
@@ -306,9 +308,12 @@ def test_a_request_that_failed_is_not_counted_and_the_run_exits_3(
     assert "1 request(s) failed" in out
 
 
-def test_a_sample_says_why_it_failed() -> None:
+def test_a_sample_says_why_it_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     reasons: dict[str, str | None] = {}
     for case, model in _failing_cases().items():
+        seconds = 1.0 if case == "time cap" else Limits().max_seconds
+        limits = Limits(max_seconds=seconds)
+        monkeypatch.setattr(rust_agent, "Limits", lambda limits=limits: limits)
         agent = Agent(
             model,
             Registry([no_action_operation()]),
@@ -321,8 +326,12 @@ def test_a_sample_says_why_it_failed() -> None:
         model.good.calls[:] = []
         reasons[case] = first_audio.time_request(agent, "x", model.clock, audit).failed
 
-    assert all(reasons.values())
-    assert len(set(reasons.values())) == len(reasons)
+    assert reasons == {
+        "model error": "the model did not answer",
+        "no answer": "ended without an answer",
+        "time cap": "ran out of time",
+        "reply cut": "reply cut at the token limit",
+    }
 
 
 def test_a_run_where_every_request_failed_prints_no_medians(
@@ -437,16 +446,15 @@ def test_a_key_file_that_is_not_private_refuses_without_showing_the_key(
     assert "test-key" not in capsys.readouterr().err
 
 
-def test_an_engine_that_cannot_be_used_is_a_refusal(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_without_the_agents_program_nothing_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = first_audio.main(
-        ["--engine", str(tmp_path / "jarvis-engine")],
-        connector=lambda _cfg: pytest.fail("the model is asked for nothing"),
-    )
+    monkeypatch.setattr(rust_agent, "PROGRAM", tmp_path / "stand")
+
+    code = first_audio.main([], connector=lambda _cfg: pytest.fail("the model is asked"))
 
     assert code == first_audio.EXIT_REFUSED
-    assert "jarvis-engine" in capsys.readouterr().err
+    assert "stand is not built" in capsys.readouterr().err
 
 
 def test_a_request_the_engine_lost_is_a_failure() -> None:

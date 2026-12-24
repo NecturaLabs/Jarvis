@@ -336,7 +336,6 @@
       "test_agent_transcript.py::test_the_first_request_after_the_idle_time_is_kept_whole_in_the_new_session",
       "test_coding_mode.py::test_a_request_switching_mode_after_an_idle_pause_keeps_its_new_session",
       "test_narration.py::test_a_thorough_request_may_take_longer_than_a_quick_one",
-      "test_router_bench.py::test_reminders_and_the_date_line_keep_the_moment_the_time_stub_names",
       "test_session.py::test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps_the_owner",
       "test_session.py::test_the_pause_counts_from_the_last_use_by_either_side",
       "test_web_ops.py::test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too[chat]",
@@ -375,7 +374,6 @@
       "test_agent_transcript.py::test_the_index_of_earlier_sessions_is_only_in_the_owners_own_prompt[pc_audio-False]",
       "test_agent_transcript.py::test_the_index_stays_the_same_for_the_whole_conversation",
       "test_owner.py::test_the_details_reach_the_agents_instructions",
-      "test_router_bench.py::test_a_case_reads_the_index_of_invented_earlier_sessions_without_the_pasted_one",
       "test_sandbox_steering.py::test_text_a_caller_stored_cannot_switch_the_environment_on_a_later_owner_request"
     ]
   },
@@ -416,32 +414,7 @@
       "host-rs/agent/tests/request.rs::what_the_voice_service_changed_holds_from_the_next_request_on"
     ],
     "tests": [
-      "test_agent.py::test_a_refused_sum_is_made_again_after_many_others_were_refused",
-      "test_app.py::test_the_running_voice_agent_follows_the_pc_audio_switch_between_requests"
-    ]
-  },
-  {
-    "why": "The agent works out a sum itself, so Python's tool program is not asked for it. All other calls of the test go there.",
-    "covered_by": [
-      "host-rs/agent/tests/everyday.rs::a_sum_is_written_as_the_settings_and_the_voice_have_it",
-      "host-rs/agent/tests/everyday.rs::a_reminder_is_set_listed_and_cancelled",
-      "host-rs/agent/tests/everyday.rs::a_memory_is_kept_found_corrected_and_forgotten",
-      "host-rs/agent/tests/everyday.rs::notes_a_style_and_details_are_kept_for_later_requests",
-      "host-rs/agent/tests/everyday.rs::earlier_sessions_are_searched_and_the_one_in_progress_is_not",
-      "host-rs/agent/tests/everyday.rs::a_guide_is_read_as_the_settings_and_the_tools_have_it",
-      "host-rs/agent/tests/everyday.rs::jarvis_tells_what_it_goes_by_and_reads_its_own_settings_as_data",
-      "host-rs/agent/tests/groups.rs::what_a_file_says_is_data_and_what_jarvis_did_to_it_is_not",
-      "host-rs/agent/tests/groups.rs::a_program_is_stopped_only_by_a_number_that_the_model_has_read",
-      "host-rs/agent/tests/groups.rs::a_report_is_changed_only_once_the_model_was_shown_all_that_changes",
-      "host-rs/agent/tests/desk/mod.rs::a_window_is_closed_only_by_a_number_that_the_model_has_read",
-      "host-rs/agent/tests/groups.rs::an_address_with_a_key_opens_when_somebody_gave_it",
-      "host-rs/agent/tests/groups.rs::every_tool_that_may_be_offered_has_a_group"
-    ],
-    "tests": [
-      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[ask-python]",
-      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[ask-rust]",
-      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[jarvis-python]",
-      "test_tools_default.py::test_the_program_answers_a_call_of_each_group[jarvis-rust]"
+      "test_agent.py::test_a_refused_sum_is_made_again_after_many_others_were_refused"
     ]
   },
   {

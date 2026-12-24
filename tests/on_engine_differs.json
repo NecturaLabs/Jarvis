@@ -98,9 +98,7 @@
       "test_agent.py::test_the_last_step_runs_no_other_tool_even_when_the_server_returns_one",
       "test_agent.py::test_the_step_and_call_limits_come_from_the_limits",
       "test_agent_long_runs.py::test_a_quick_written_request_keeps_its_short_limits",
-      "test_agent_long_runs.py::test_a_run_whose_calls_all_fail_ends_with_a_report_after_the_guard_count",
-      "test_first_audio_tool.py::test_a_request_that_failed_is_not_counted_and_the_run_exits_3[step cap]",
-      "test_first_audio_tool.py::test_a_sample_says_why_it_failed"
+      "test_agent_long_runs.py::test_a_run_whose_calls_all_fail_ends_with_a_report_after_the_guard_count"
     ]
   },
   {
@@ -142,18 +140,7 @@
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
     "tests": [
-      "test_agent.py::test_the_reply_given_and_remembered_is_the_guarded_one",
-      "test_register_bench.py::test_a_run_checks_each_reply_and_reads_what_the_guard_dropped",
-      "test_register_bench.py::test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table"
-    ]
-  },
-  {
-    "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for"
-    ],
-    "tests": [
-      "test_router_bench.py::test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it"
+      "test_agent.py::test_the_reply_given_and_remembered_is_the_guarded_one"
     ]
   }
 ]

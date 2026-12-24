@@ -19,7 +19,10 @@ gives the median, 95th percentile and largest value, in seconds.
     uv run tools/voice_first_audio.py --runs 10 --first-token-s 0.8 --acknowledge sounds
     uv run tools/voice_first_audio.py --json    # every time, as one JSON object
 
-Exit status: 0 measured, 2 refused (config, voice or spoken acknowledgements unavailable).
+The real agent is the Rust one, by its example program (`tools/rust_agent.py`).
+
+Exit status: 0 measured, 2 refused (config, that program, voice or spoken acknowledgements
+unavailable).
 """
 
 import argparse
@@ -36,9 +39,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
+from rust_agent import Agent, LostError, NoProgramError, ends_programs, needs_program
 
 from jarvis import config
-from jarvis.agent import Agent
 from jarvis.audit import AuditLog
 from jarvis.model import Delta
 from jarvis.operations import Operation, Registry, Result
@@ -318,6 +321,7 @@ def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-
                     AuditLog(None),
                     {},
                 )
+                agent.starts()
                 loop = VoiceLoop(
                     agent,
                     _QuietMic(),
@@ -335,6 +339,7 @@ def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-
                 think("a question", Origin.OWNER_SPEECH, taken=acknowledge == "spoken")
                 handed = speaker.take_first_audio()
                 if handed is None:
+                    ends_programs()
                     continue
                 pause.wait(0.05)  # the stand-in writes its log as it exits
                 firsts = [
@@ -345,6 +350,7 @@ def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-
                 played = [at for at in firsts if at >= handed - 0.001]
                 if played:
                     found[kind].append(min(played) - model.first_token[-1])
+                ends_programs()
     return found
 
 
@@ -407,7 +413,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         cfg = config.load()
-    except config.ConfigError as exc:
+        needs_program()
+    except (config.ConfigError, LostError, NoProgramError) as exc:
         print(f"voice_first_audio: {exc}", file=sys.stderr)
         return EXIT_REFUSED
     acknowledge = args.acknowledge or cfg.audio.acknowledge
