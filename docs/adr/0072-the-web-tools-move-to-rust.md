@@ -41,7 +41,8 @@ put two large changes in one step. The web server's program faces the internet a
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
 - **Since 2026-12-23** `[tools] web` and `web_answers` and Python's own web tools are gone. A call the program has no
   answer for has failed: it says so and is made by nobody else. Python keeps the text of pages, the browser, and pages of
-  sites whose encryption the program does not know.
+  sites whose encryption the program does not know. A program that does not start, or crashed five times within a minute,
+  is tried again a minute later, as no tool works without it.
 - A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
   another protocol or is an old build
   ([ADR 0070](0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), Python makes the
@@ -165,9 +166,9 @@ A Rust program that runs a request in its own process needs the same calls witho
 
 ## Amendment (2026-12-23): whole look-ups
 
-`jarvis-tools` can also work out the whole answer of a web search, a page, a picture search and a Reddit thread
-(`[tools] web_answers`): which parts of a long page are given, how it is worded, and which results and pictures a
-conversation may name by number. It needs `web = "rust"`, and unlike the groups above it is off by default.
+`jarvis-tools` can also work out the whole answer of a web search, a page, a picture search and a Reddit thread:
+which parts of a long page are given, how it is worded, and which results and pictures a
+conversation may name by number. The setting for it, `[tools] web_answers`, went with Python's own look-ups.
 
 - `jarvis_tools_web::answers` is one library for all callers. `Conversation` holds the links of one conversation. The
   trait `World` is what only the caller has: a page's text, the browser, the filters' verdict on an address no call
@@ -175,8 +176,8 @@ conversation may name by number. It needs `web = "rust"`, and unlike the groups 
 - The program holds the links while it runs. Every answer that changed them brings the whole record, and Python's
   `Found` takes it over: the browser's tools and the chat's own record go on reading that. So a crash loses no link and
   gives no number twice. What is lost with the program are the pages it read, cookies and Reddit's pauses.
-- When the program has no answer, Python does the call on the same links. Its calls and the program's never change
-  the links at the same time. Before the program's next call it asks for the record again.
+- When the program has no answer, the call has failed, and Python's record of the links stays. Before the program's next
+  call it asks for the record again.
 - A call that is stopped gives up the pages it was reading ahead. What Python said with it, such as an address you
   gave, is said again with the next call.
 - A question back has a number and is answered beside the others. While one is open, the program's time stands still.

@@ -4,7 +4,9 @@ A small script stands in for the program, so nothing here needs it built. What t
 does is tested in `host-rs`, and with the tools' own tests through the built one.
 """
 
+import errno
 import json
+import os
 import queue
 import threading
 import time
@@ -195,6 +197,42 @@ def test_a_program_that_crashes_is_started_again_until_it_does_so_too_often(
 
     assert said == [{}] * CRASHES + [None] * 3  # it had the first ones, and never the others
     assert script.starts == CRASHES
+
+
+def test_a_program_that_crashed_too_often_is_tried_again_after_a_while(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = program(_CRASH)
+    assert [_ask(script.link) for _ in range(CRASHES + 1)] == [{}] * CRASHES + [None]
+
+    now = time.monotonic()
+    later = now + toolprogram.AGAIN_S + 1
+    monkeypatch.setattr(toolprogram, "time", SimpleNamespace(monotonic=lambda: later))
+    assert _ask(script.link) == {}
+    assert script.starts == CRASHES + 1
+
+
+def test_a_start_that_failed_once_does_not_end_the_tools_for_good(
+    program: Make, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    script = program("while True:\n    call = hear()\n    answer(call, ok=True)\n")
+    start = hostprogram.start
+
+    def fails(*_args: object, **_named: object) -> hostprogram.Process:
+        raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN))
+
+    monkeypatch.setattr(hostprogram, "start", fails)
+    assert _ask(script.link) is None
+    now = time.monotonic()
+    later = [now + toolprogram.AGAIN_S + 1]
+    monkeypatch.setattr(toolprogram, "time", SimpleNamespace(monotonic=lambda: later[0]))
+    assert _ask(script.link) is None
+    assert len([said for said in caplog.messages if "is not used for now" in said]) == 1
+
+    monkeypatch.setattr(hostprogram, "start", start)
+    assert _ask(script.link) is None  # not at every call
+    later[0] += toolprogram.AGAIN_S + 1
+    assert _ask(script.link) == {"ok": True}
 
 
 def test_every_call_that_waits_learns_of_a_crash(program: Make) -> None:
@@ -538,7 +576,7 @@ def test_a_program_that_was_given_up_is_used_once_it_is_built_again(
     script.path.write_text(good, encoding="utf-8")
 
     assert script.link.call("x", {}, session="s", within=5.0) == {"ok": True}
-    assert len([said for said in caplog.messages if "is not used until" in said]) == 1
+    assert len([said for said in caplog.messages if "is not used for now" in said]) == 1
     assert str(script.path) not in caplog.text
 
 
@@ -547,13 +585,9 @@ def test_the_program_is_named_by_a_whole_path() -> None:
         ToolsConfig(program="jarvis-tools")
 
 
-@pytest.mark.parametrize(("named", "level"), [(False, "INFO"), (True, "ERROR")])
-def test_a_program_that_was_never_built_is_no_error_unless_the_settings_name_it(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    named: bool,
-    level: str,
+@pytest.mark.parametrize("named", [False, True])
+def test_a_program_that_was_never_built_is_an_error_as_no_tool_works_without_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, named: bool
 ) -> None:
     absent = tmp_path / "jarvis-tools"
     monkeypatch.setattr(toolprogram, "BUILT", tmp_path / "other" if named else absent)
@@ -561,8 +595,8 @@ def test_a_program_that_was_never_built_is_no_error_unless_the_settings_name_it(
 
     assert toolprogram.ToolProgram(absent).call("x", {}, session="s", within=5.0) is None
 
-    (said,) = (record for record in caplog.records if "is not used until" in record.message)
-    assert said.levelname == level
+    (said,) = (record for record in caplog.records if "is not used for now" in record.message)
+    assert said.levelname == "ERROR"
 
 
 def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:
