@@ -419,8 +419,8 @@ def test_in_the_sandbox_pc_audio_saves_memory_notes_and_a_persona_into_the_sandb
     assert PersonaStore(paths.persona_file()).style() == "a ship's captain"
     for file in (paths.memory_file(), paths.notes_file(), paths.persona_file()):
         assert file.parent == paths.sandbox_state_dir()
-    audited = (paths.audit_file()).read_text(encoding="utf-8")
-    assert audited.count('"contained": true') == 3
+    audited = map(json.loads, paths.audit_file().read_text(encoding="utf-8").splitlines())
+    assert sum(line.get("contained") is True for line in audited) == 3
 
 
 def test_sandbox_memory_persona_and_notes_are_empty_at_first_and_lives_are_untouched(

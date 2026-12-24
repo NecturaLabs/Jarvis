@@ -37,6 +37,7 @@ from jarvis import operations, paths
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
 from jarvis.agent.hooks import Steer
+from jarvis.config import PC_SPEAKERS
 from jarvis.memory import Conversation
 from jarvis.operations import (
     OperationError,
@@ -145,6 +146,8 @@ class _Program:
         self.home = Path(tempfile.mkdtemp(prefix="on-rust-"))
         self.has_own_state = state is None
         self.state = self.home / "state/jarvis-host" if state is None else state
+        if state is None and first["sandbox"]:
+            self.state /= paths.SANDBOX
         ours, theirs = socket.socketpair()
         home = {name: str(self.home / name) for name in ("config", "state", "data")}
         env = {
@@ -341,7 +344,8 @@ class OnRust(Agent):
                     "boundaries": {
                         "max_actions": self._actions.limit,
                         "actions_window_s": self._actions.window_s,
-                    }
+                    },
+                    "audio": {"pc_audio_apps": _apps(self._pc_audio_source)},
                 },
             }
             self.program = _Program(self, first, state)
@@ -427,7 +431,7 @@ class OnRust(Agent):
         own = program.state / "actions.json"
         if shared is not None:
             source, to = (shared, own) if before else (own, shared)
-            if source.exists():
+            if source.exists() and source != to:
                 shutil.copy(source, to)
         elif before and (taken := getattr(self._actions, "_own")):  # ruff: ignore[getattr-with-constant] - as above
             own.write_text(json.dumps({"taken": taken}))
@@ -695,6 +699,14 @@ class OnRust(Agent):
 def _all(registry: Registry) -> list[Operation]:
     found = [registry.get(name) for name in registry.names()]
     return [op for op in found if op is not None]
+
+
+def _apps(source: str) -> list[str]:
+    """Return the programs that PC audio is heard from, by how the agent names them."""
+    if source == PC_SPEAKERS:
+        return []
+    several = re.search(r"\((.+)\)$", source)
+    return several[1].split(", ") if several else [source]
 
 
 def _cut_by_words(hooks: Hooks | None) -> None:
