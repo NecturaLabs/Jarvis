@@ -13,10 +13,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent
 from test_agent import NO_HOOKS, Clock, ScriptedModel
 
 from jarvis import config, logfiles, paths
-from jarvis.agent import Agent
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import Operation, Registry, Result
@@ -437,9 +437,10 @@ handler.close()
 
 
 def test_an_installed_handler_uses_no_cpu_and_starts_nothing_while_idle(root: Path) -> None:
+    here = Path(__file__).parent
     done = subprocess.run(
         [sys.executable, "-c", IDLE, root],
-        env=dict(os.environ) | {"PYTHONPATH": str(Path(__file__).parent)},
+        env=dict(os.environ) | {"PYTHONPATH": f"{here}{os.pathsep}{here.parent / 'tools'}"},
         capture_output=True,
         text=True,
         check=False,

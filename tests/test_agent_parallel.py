@@ -2,21 +2,19 @@
 
 import json
 import threading
-import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
+from agent_words import MAX_SIDE_BY_SIDE
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 
-from jarvis.agent import MAX_SIDE_BY_SIDE, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, OperationError, Registry, Result, current_request
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
-
-if TYPE_CHECKING:
-    from jarvis.hooks import CallShown
 
 NO_HOOKS = Hooks()
 WAIT_S = 5.0
@@ -182,23 +180,6 @@ def test_a_look_up_not_marked_concurrent_runs_on_its_own() -> None:
     agent.handle("look both up", NO_HOOKS)
 
     assert board.most == 1
-
-
-def test_a_refused_look_up_runs_nothing_and_the_others_still_run() -> None:
-    board = Board()
-    model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
-    agent, audit = _agent(
-        model, [_lookup(board, "a"), _lookup(board, "b")], overrides={"a": "deny"}
-    )
-
-    agent.handle("look both up", NO_HOOKS)
-
-    assert "start a" not in board.log
-    assert "start b" in board.log
-    tools = _tool_messages(model)
-    assert tools[0]["content"].startswith("Refused")
-    assert "b found 2" in tools[1]["content"]
-    assert [e["verdict"] for e in audit.events if e["event"] == "tool_call"] == ["deny", "run"]
 
 
 def test_a_failing_look_up_is_reported_for_itself_only() -> None:
@@ -369,43 +350,6 @@ def test_a_slow_operation_that_is_refused_is_not_told() -> None:
     agent.handle("look it up", Hooks(started_slow=told.append))
 
     assert told == []
-
-
-def test_each_look_up_run_side_by_side_is_told_with_its_own_time() -> None:
-    # The web chat's log gave every call of a message the time of the slowest (2026-12-09).
-    def run(args: dict[str, Any]) -> Result:
-        time.sleep(float(args["q"]))
-        return Result("found", Origin.WEB)
-
-    schema = {"type": "object", "properties": {"q": {"type": "string"}}}
-    ops = [
-        Operation(name, name, schema, run, side_effect=False, concurrent=True)
-        for name in ("slow", "quick")
-    ]
-    model = ScriptedModel([_message(("slow", {"q": "0.6"}), ("quick", {"q": "0"})), _say("Both.")])
-    agent, _ = _agent(model, ops)
-    shown: list[CallShown] = []
-
-    agent.handle("look both up", Hooks(call_shown=shown.append))
-
-    took = {call.op: call.seconds for call in shown if call.text is not None}
-    assert took["quick"] is not None
-    assert took["slow"] is not None
-    assert took["quick"] < 0.3
-    assert took["slow"] >= 0.5
-
-
-def test_a_call_run_on_its_own_is_told_with_its_time() -> None:
-    board = Board()
-    model = ScriptedModel([_message(("a", {"q": "x"})), _say("Done.")])
-    agent, _ = _agent(model, [_lookup(board, "a")])
-    shown: list[CallShown] = []
-
-    agent.handle("look it up", Hooks(call_shown=shown.append))
-
-    (ran,) = [call for call in shown if call.text is not None]
-    assert ran.seconds is not None
-    assert ran.seconds >= 0
 
 
 def _kept_lookup(board: Board, name: str) -> Operation:

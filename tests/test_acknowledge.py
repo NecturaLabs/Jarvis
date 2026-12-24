@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import numpy as np
 import pytest
+from rust_agent import Agent as RealAgent
 from scripted_model import ScriptedModel, call, say
 from test_voice import (
     CFG,
@@ -33,7 +34,6 @@ from test_voice import (
     until,
 )
 
-from jarvis.agent import Agent as RealAgent
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
 from jarvis.operations import PROGRESS, Operation, Registry, Result
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
+    from jarvis.hooks import Hooks
 
 RATE = 16000
 LINE_S = 0.4  # every line the fake synthesizer makes lasts this long

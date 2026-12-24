@@ -1705,11 +1705,20 @@ fn the_user_can_have_the_chat_summarized() {
         json!({"parts":[],"compact":"the <harbour>","chat":long_chat(length),
             "abilities":{"channel":"web","outside":"web","steps":true}})
     };
-    other.start("r1", "", start(4000));
+    let mut first = start(4000);
+    first["chat"]["data"]["turns"][0]["work"] = json!([
+        {"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function",
+            "function":{"name":"web_search","arguments":"{\"query\":\"tide tables\"}"}}]},
+        {"role":"tool","tool_call_id":"c1","content":"High water at nine."}]);
+    other.start("r1", "", first);
     let call = other.reply("- The user reads about tides in the harbour.\n- Next: part 4.");
     assert!(call["body"]["tools"].is_null());
     let asked = call["body"]["messages"][1]["content"].as_str().unwrap();
     assert!(asked.contains("the &lt;harbour&gt;"), "{asked:.300}");
+    // What its calls found is summed up as well.
+    for told in ["web_search", "High water at nine."] {
+        assert!(asked.contains(told), "{asked:.600}");
+    }
     let rest = other.rest();
     let told = |line: &Value| line["event"]["type"] == "compacted";
     let event = &rest.iter().find(|line| told(line)).expect("an event")["event"];

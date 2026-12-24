@@ -3,11 +3,12 @@
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
 from jarvis.todos import Status, Todo, TodoList, operation, progress
 from jarvis_host.app import (

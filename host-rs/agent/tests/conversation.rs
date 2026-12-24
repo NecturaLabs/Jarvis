@@ -3,7 +3,7 @@
 
 use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
 
-use jarvis_agent::conversation::Conversation;
+use jarvis_agent::conversation::{Conversation, whole};
 use serde_json::{Value, json};
 
 const CASES: &str = concat!(
@@ -92,4 +92,19 @@ fn a_conversation_is_kept_as_in_python() {
         let dropped = memory.drop_to_fit(case["spare"] == true);
         same("dropped", json!([dropped, held(&memory)]));
     }
+}
+
+#[test]
+fn work_ends_after_the_last_call_whose_results_all_came_back() {
+    let call = |ids: &[&str]| {
+        let calls = ids
+            .iter()
+            .map(|id| json!({"id": id, "function": {"name": "search"}}));
+        json!({"role": "assistant", "content": "", "tool_calls": calls.collect::<Vec<_>>()})
+    };
+    let result = |id: &str| json!({"role": "tool", "tool_call_id": id, "content": "found"});
+    assert_eq!(whole(&[call(&["c1"]), result("c1"), call(&["c2"])]), 2);
+    assert_eq!(whole(&[call(&["c1", "c2"]), result("c1")]), 0);
+    assert_eq!(whole(&[call(&["c1", "c2"]), result("c1"), result("c2")]), 3);
+    assert_eq!(whole(&[call(&["c1"]), result("c1"), result("other")]), 2);
 }

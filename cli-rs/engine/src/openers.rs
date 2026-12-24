@@ -90,16 +90,26 @@ pub fn asks_what_was_meant(reply: &str) -> bool {
 
 /// The whole answer without either.
 pub fn trimmed(reply: &str) -> String {
+    guarded(reply).0
+}
+
+/// The same, with the opener and the offer it lost. Each is empty where there was none.
+pub fn guarded(reply: &str) -> (String, String, String) {
     static LAST: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[.!?]\s+(\S[^.!?]*[.!?]*)\z").expect("fixed pattern"));
-    let mut reply = without_lead(reply);
+    let lead = LEAD.find(reply).map_or("", |found| found.as_str());
+    // The match ends with the first letter of the answer.
+    let lead = lead.trim_end_matches(|last: char| !last.is_whitespace());
+    let lead = lead.trim().to_owned();
+    let (mut reply, mut offer) = (without_lead(reply), String::new());
     let whole = reply.trim_end();
     let last = LAST.captures(whole).and_then(|found| found.get(1));
     if let Some(last) = last.filter(|last| is_offer(last.as_str())) {
+        offer = last.as_str().to_owned();
         let kept = whole[..last.start()].trim_end().len();
         reply.truncate(kept);
     }
-    reply
+    (reply, lead, offer)
 }
 
 #[cfg(test)]

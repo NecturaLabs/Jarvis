@@ -8,12 +8,13 @@ import stat
 from typing import TYPE_CHECKING, Any, override
 
 import pytest
+from rust_agent import Agent, Limits
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import memory, paths
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.memory import (
     Conversation,
     Turn,

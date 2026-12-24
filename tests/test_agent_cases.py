@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from agent_words import STOPPED, STOPPED_REPLY
+from rust_agent import Agent, Limits
 
-from jarvis.agent import Agent, Hooks, Limits, Steer
-from jarvis.agent.constants import STOPPED, STOPPED_REPLY
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks, Steer
 from jarvis.model import Delta
 from jarvis.noaction import no_action_operation
 from jarvis.operations import (

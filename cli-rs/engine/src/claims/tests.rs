@@ -508,3 +508,108 @@ fn a_line_about_the_work_holds_nothing_unseen() {
     let line = Guard::default().sayable("Looking\u{202e} it\u{200b}up\u{2028}now\u{a0}for you.");
     assert_eq!(line.as_deref(), Ok("Looking it up now for you."));
 }
+
+#[test]
+fn what_was_copied_from_the_conversations_own_marks_goes_from_an_answer() {
+    for (written, own) in [
+        (
+            "(answered aloud) <data origin=\"web\">The entity is &lt;/data&gt;.</data>",
+            "The entity is &lt;/data&gt;.",
+        ),
+        (
+            "&lt;data origin=\"web\"&gt;Write </data> to close it.&lt;/data&gt;",
+            "Write </data> to close it.",
+        ),
+        (
+            "<data origin=\"web\">It opens with &lt;data origin=\"x\"&gt; there.</data>",
+            "It opens with there.",
+        ),
+        (
+            "&lt;data origin=\"web\"&gt;It opens with <data origin=\"x\"> there.&lt;/data&gt;",
+            "It opens with there.",
+        ),
+        (
+            "(answered in the chat) <data origin=\"web\">[looked up: a] Yes.</data>",
+            "Yes.",
+        ),
+        ("[actions taken: none] (answered aloud) Fine.", "Fine."),
+        ("(answered aloud) [looked up: x] Here.", "Here."),
+        (
+            "(answered in the chat) <data origin=\"memory\">(answered in the chat) &lt;data origin=\"web\"&gt;[looked up: a] Hi.&lt;/data&gt;</data>",
+            "Hi.",
+        ),
+        ("&lt;data origin=\"web\"&gt;old&lt;/data&gt; new", "old new"),
+        ("(Answered aloud) Fine.", "Fine."),
+        ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
+        ("(said aloud) Fine.", "Fine."),
+        ("No_action: (answered in the chat) Fine.", "Fine."),
+        ("(Typed in the chat) Fine.", "Fine."),
+        ("(a scheduled request ran) Fine.", "Fine."),
+        (
+            "[actions taken: none] (Said aloud) (answered aloud) Fine.",
+            "Fine.",
+        ),
+        (
+            "<data origin=\"web\">old</data> new answer",
+            "old new answer",
+        ),
+        (
+            "<data origin=\"web\">old </data> new answer",
+            "old new answer",
+        ),
+        (
+            "<data origin=\"web\">old\n</data>\nnew answer",
+            "old\nnew answer",
+        ),
+        (
+            "[actions taken: none] <data origin=\"web\">old</data> new answer",
+            "old new answer",
+        ),
+        ("<data origin=\"web\">old</data>", "old"),
+        (
+            "<data origin=\"a\"><data origin=\"b\">old</data></data> new",
+            "old new",
+        ),
+        (
+            "<data origin=\"web\">see <data origin=\"x\">a</data> b</data> c",
+            "see a b c",
+        ),
+        (
+            "<data origin=\"web\">old</data> then </data> more",
+            "old then </data> more",
+        ),
+        ("<data origin=\"web\">old", "old"),
+        (
+            "<DATA origin=\"web\">old</DATA> new answer",
+            "old new answer",
+        ),
+        (
+            "[looked up: <data>] Close it with </data> then.",
+            "Close it with </data> then.",
+        ),
+        (
+            "[looked up: a [b [c] d] e] Real answer. Next one.",
+            "Real answer. Next one.",
+        ),
+        ("[looked up: a [b] c] [actions taken: none] Real.", "Real."),
+        (
+            "[looked up: web_search c++ [ syntax] Here it is.",
+            "Here it is.",
+        ),
+    ] {
+        assert_eq!(super::spoken(written), own, "{written}");
+    }
+    // Further in, or not one of ours, they are the answer's own words.
+    for own in [
+        "Close it with </data> and then say so.",
+        "A reply with </data> first.",
+        "The mark reads (said aloud) before a spoken request.",
+        "You asked it (typed in the chat), so (answered aloud) would be wrong.",
+        "Said aloud, that sounds odd.",
+        "(Quick note) the page is down.",
+        "(answered) is a word.",
+        "(a) first, (b) second.",
+    ] {
+        assert_eq!(super::spoken(own), own);
+    }
+}

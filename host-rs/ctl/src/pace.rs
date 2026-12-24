@@ -1,5 +1,4 @@
-//! How a long answer goes on, in lines for the terminal beside its reply. As `Pace` of
-//! `jarvis_host/cli/frontends.py` says them.
+//! How a long answer goes on, in lines for the terminal beside its reply.
 
 use std::time::{Duration, Instant};
 
@@ -85,6 +84,11 @@ mod tests {
         let line = pace.line(&at("thinking", 1240, 66.4));
         assert_eq!(line.unwrap(), "Thinking · about 1.2k tokens · 66 tok/s\n");
         assert_eq!(pace.line(&at("thinking", 1300, 66.4)), None);
+        // It still thinks, a while later.
+        let still = Duration::from_secs(LINE.progress.still_at_it_s);
+        pace.said = Instant::now().checked_sub(still);
+        let line = pace.line(&at("thinking", 2300, 66.4));
+        assert_eq!(line.unwrap(), "Thinking · about 2.3k tokens · 66 tok/s\n");
         let line = pace.line(&at("write_file", 512, 0.0));
         assert_eq!(line.unwrap(), "Preparing write file · about 512 tokens\n");
         assert_eq!(pace.line(&at("reply", 600, 60.0)), None);
