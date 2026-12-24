@@ -490,6 +490,47 @@ def test_a_program_that_hangs_costs_its_limit_and_no_more(
     assert said_of(done, "audio.source mic")[0].startswith("FAIL")
 
 
+def _node(serial: int, kind: str, name: str) -> dict[str, object]:
+    props = {"media.class": kind, "node.name": name, "object.serial": serial}
+    return {"id": serial - 100, "type": "PipeWire:Interface:Node", "info": {"props": props}}
+
+
+GRAPH = [
+    _node(110, "Audio/Source", "alsa_input.usb-Example_Mic-00.analog-stereo"),
+    _node(111, "Audio/Source/Virtual", "effect_input.denoise"),
+    _node(112, "Audio/Sink", "alsa_output.pci-0000_00_1f.3.analog-stereo"),
+    _node(113, "Stream/Output/Audio", "Discord"),
+    {"id": 14, "type": "PipeWire:Interface:Link", "info": None},
+]
+
+
+@pytest.mark.parametrize(
+    ("source", "told"),
+    [
+        ("alsa_input.usb-Example_Mic-00.analog-stereo", "ok"),
+        ("110", "ok"),  # its serial
+        ("effect_input.denoise", "ok"),  # a virtual one
+        ("alsa_input.usb-Typo_Mic-00.analog-stereo", "FAIL"),
+        ("alsa_input.usb-Example", "FAIL"),  # only a part of a name
+        ("alsa_output.pci-0000_00_1f.3.analog-stereo", "FAIL"),  # a speaker
+        ("112", "FAIL"),
+        ("Discord", "FAIL"),  # what an app plays
+    ],
+)
+def test_a_microphone_in_the_settings_is_told_from_everything_else_that_sounds(
+    state: Path, environment: Path, stub_program: Callable[..., Path], source: str, told: str
+) -> None:
+    keep_file(
+        paths.config_file(), f'data_dir = "{state}"\n[audio]\nsource = {json.dumps(source)}\n'
+    )
+    stub_program("pw-dump", script=f"echo {shlex.quote(json.dumps(GRAPH))}")
+
+    done = ask_program(environment, "doctor", "--quick")
+
+    (line,) = said_of(done, f"audio.source {source}")
+    assert line.split()[0] == told
+
+
 @pytest.mark.parametrize("asks", [True, False])
 def test_a_model_server_left_running_beside_a_remote_one_is_told_when_services_are_asked(
     state: Path, environment: Path, units: Units, asks: bool

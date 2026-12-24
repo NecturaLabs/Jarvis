@@ -116,6 +116,27 @@ def test_the_list_names_what_there_is() -> None:
     assert sorted(built) == sorted(listed.names)
 
 
+@pytest.mark.parametrize("name", ["../jarvis-web", "/bin/sh", ".."])
+@pytest.mark.parametrize("key", ["programs", "sources"])
+def test_a_list_that_leads_out_of_the_checkout_is_not_read(
+    checkout: Path, key: str, name: str
+) -> None:
+    path = checkout / hostprogram.LIST
+    said = json.loads(path.read_bytes())
+    path.write_text(json.dumps(said | {key: [*said[key], name]}), encoding="utf-8")
+
+    with pytest.raises(OSError, match="outside the checkout"):
+        hostprogram.programs(checkout)
+
+
+@pytest.mark.parametrize("text", ["", "[]", '{"programs": []}'])
+def test_a_damaged_list_is_said_and_not_taken_for_an_empty_one(checkout: Path, text: str) -> None:
+    (checkout / hostprogram.LIST).write_text(text, encoding="utf-8")
+
+    with pytest.raises(OSError, match="does not say what the Rust programs are built from"):
+        hostprogram.programs(checkout)
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [
