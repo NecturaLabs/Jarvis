@@ -365,7 +365,7 @@ style and memory notes can change without shifting that boundary.
 
 ### `sysinfo.py`
 
-**Owns.** `Sampler`: the CPU's busy share and temperature, memory, and the biggest graphics card's load, VRAM and temperature, read from `/proc` and `/sys`.
+**Owns.** `Sampler`: how much memory the biggest graphics card has and how much of it is taken, read from `/sys`.
 
 **Must not.** Start a program or fail on a missing file; a figure it cannot read is left out.
 
