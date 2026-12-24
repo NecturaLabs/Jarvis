@@ -76,6 +76,17 @@ def slow() -> Generator[Slow]:
     work.let_go.set()
 
 
+def test_a_start_that_fails_ends_at_once(pair: Pair, tmp_path: Path) -> None:
+    """What speech has begun by then does not hold it up: systemd starts it again once it ended."""
+    server = pair.side.server
+    server.stop()
+    server.knows["accounts"]["certificates"] = str(tmp_path / "none")
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="no-certificate-authorities"):
+        server.start()
+    assert time.monotonic() - began < 15
+
+
 def _rest(ws: WebSocket, within: float) -> tuple[list[str], object, float]:
     """What a socket still says, how it ends, and after how long."""
     began, told = time.monotonic(), list[str]()
