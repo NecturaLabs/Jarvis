@@ -97,6 +97,47 @@ pub fn repair(place: &Place, root: &Path) -> i32 {
     }
 }
 
+/// Gets the Rust programs of `root` when one is damaged or not built from the sources it has, and
+/// returns whether they are there then.
+///
+/// An update has them ready before it moves the checkout. This is for one that was pulled by hand.
+pub fn has_programs(steps: &mut Steps<'_>, root: &Path) -> bool {
+    match brought(steps, root) {
+        Ok(false) => true,
+        Ok(true) => {
+            steps.say(&of_updates("programs_ready", &[]));
+            steps.note("host-programs", &[("result", "ready")]);
+            true
+        }
+        Err(why) => {
+            steps.no_programs(&why.to_string());
+            false
+        }
+    }
+}
+
+/// Brings the programs of the commit that `root` is at. Returns whether there was a need.
+fn brought(steps: &mut Steps<'_>, root: &Path) -> Result<bool, Trouble> {
+    if builds::is_current(root)? {
+        builds::note_sums(root)?;
+        return Ok(false);
+    }
+    let digest = Wanted::new(steps.place).obtain(root, "HEAD", steps);
+    // Told to stop, it also fails.
+    let digest = digest.map_err(|why| match steps.ways.stopped() {
+        true => Trouble::Stopped,
+        false => why.into(),
+    })?;
+    if let Some(digest) = digest {
+        let before = builds::save(root)?;
+        builds::put_in_use(root, &digest, before.as_deref())?;
+    }
+    match builds::is_current(root)? {
+        true => Ok(true),
+        false => Err(failed("programs_other", &[])),
+    }
+}
+
 /// A repair has no more to it than the programs it runs and what it prints.
 struct Alone<'a>(Runner<'a>);
 

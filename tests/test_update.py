@@ -3,7 +3,6 @@
 import json
 import signal
 import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,8 +13,6 @@ from jarvis import config, paths
 from jarvis.audit import AuditLog
 from jarvis_host import (
     cli,
-    control,
-    enginelink,
     hostprogram,
     installed,
     modes,
@@ -25,10 +22,7 @@ from jarvis_host import (
     strataupdate,
     update,
 )
-from jarvis_host import paths as host_paths
-from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import entry as cli_entry
-from jarvis_host.cli import setup as cli_setup
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -412,80 +406,6 @@ def test_the_speech_process_comes_with_the_voice_service_while_the_model_runs(
     assert cli.main(["update", "--apply"]) == 0
 
     assert systemd.running == {_VOICE, _MODEL, services.SPEECH_UNIT}
-
-
-@pytest.mark.parametrize(
-    "broken", ["cli.entry", "voice.loop", "webchat.server", "webchat.toolhost"]
-)
-def test_an_update_whose_services_do_not_load_is_not_healthy(
-    monkeypatch: pytest.MonkeyPatch, broken: str
-) -> None:
-    # A stopped service loads its code only when it starts, so nothing else here would.
-    monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-    monkeypatch.setitem(sys.modules, f"jarvis_host.{broken}", None)
-
-    with pytest.raises(ImportError, match=broken):
-        cli.finish_update()
-
-
-def test_an_updates_own_process_reads_the_hosts_files_not_the_clients(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # `python -c` starts it, so nothing before it chose between `jarvis-host` and `jarvis`: it said
-    # that a voice service that was up did not answer, and the update went back.
-    asked: list[Path] = []
-
-    def answer(_command: str, **_more: object) -> dict[str, object]:
-        asked.append(control.socket_path())
-        return {"ok": True}
-
-    paths.select_app(paths.USER_APP)  # what a new process begins with
-    host = host_paths.host_config_dir() / "config.toml"
-    host.parent.mkdir(parents=True)
-    host.write_text('[persona]\nname = "Host"\n', encoding="utf-8")
-    read: list[str] = []
-    monkeypatch.setattr(cli_doctor, "_write_migrated", lambda cfg: read.append(cfg.persona.name))
-    monkeypatch.setattr(control, "send", answer)
-    monkeypatch.setattr(sys, "argv", ["-c", "ready", "voice"])
-
-    assert cli.finish_update() == 0
-
-    assert read == ["Host"]
-    assert [path.parent.name for path in asked] == [paths.HOST_APP]
-
-
-@pytest.mark.parametrize(("phase", "written"), [("health", False), ("ready", True)])
-def test_an_update_writes_the_migrated_config_only_once_it_is_ready(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, written: bool
-) -> None:
-    # The version that ran before reads only its own schema, and its rollback cannot put the file
-    # back: the new version writes it as the update's last step, never before (C-03).
-    old = "# mine\nschema_version = 1\n[audio]\nspeech_speed = 1.1\n"
-    target = paths.config_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(old, encoding="utf-8")
-    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
-    monkeypatch.setattr(sys, "argv", ["jarvis", phase])
-    monkeypatch.chdir(tmp_path)  # a checkout without Rust programs
-
-    def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
-        return [], []
-
-    def no_profiles(_cfg: config.Config) -> tuple[None, None]:
-        return None, None
-
-    def no_units(*_args: object) -> None:
-        return None
-
-    monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
-    monkeypatch.setattr(cli_doctor, "write_mode_profiles", no_profiles)
-    monkeypatch.setattr(services, "write_units", no_units)
-    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
-
-    assert cli.finish_update() == 0
-
-    assert (target.read_text(encoding="utf-8") != old) is written
-    assert (config.pending_migration() is None) is written
 
 
 def test_timer_is_opt_in_and_can_be_removed(
@@ -1791,123 +1711,3 @@ def test_a_refused_build_is_in_the_audit_log_also_when_quiet(
     assert cli.main(["update", "--apply", "--quiet"]) == 0
     assert "the published build was refused" in capsys.readouterr().err
     assert _results() == ["refused", "applied"]
-
-
-@pytest.mark.parametrize("there", [True, False])
-def test_the_health_check_fails_without_the_programs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, there: bool
-) -> None:
-    """This is where an update by a Jarvis from before ADR 0077 learns of them."""
-    asked: list[tuple[Path, bool]] = []
-
-    def finish(root: Path, *_args: object, hurry: bool, **_more: object) -> bool:
-        asked.append((root, hurry))
-        return there
-
-    def no_checks(_cfg: config.Config) -> tuple[list[object], list[str]]:
-        return [], []
-
-    def nothing(_cfg: config.Config) -> None:
-        return None
-
-    monkeypatch.setattr(update, "finish_host_programs", finish)
-    monkeypatch.setattr(cli_doctor, "essential_checks", no_checks)
-    monkeypatch.setattr(cli_doctor, "_write_service_files", nothing)
-    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
-    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
-    monkeypatch.setattr(sys, "argv", ["-c", "health"])
-    monkeypatch.chdir(tmp_path)
-    assert cli.finish_update() == int(not there)
-    assert asked == [(tmp_path, True)]
-
-
-@pytest.mark.parametrize(
-    ("mode", "refuses", "code"),
-    [("local", False, 0), ("local", True, 1), ("remote", False, 0), ("backend", True, 0)],
-)
-def test_an_updated_jarvis_has_its_speech_process_wanted(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, mode: str, refuses: bool, code: int
-) -> None:
-    """The unit is written and enabled by the new version, so an older one's update does it, too."""
-    strata = {"mode": mode} | ({"url": "http://127.0.0.1:9000"} if mode == "remote" else {})
-    config.save(config.Config.model_validate({"strata": strata}))
-    installed.record(units=(services.JARVIS_UNIT,))
-    told: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        told.append(args)
-        return int(refuses)
-
-    monkeypatch.setattr(cli_setup, "systemctl", systemctl)
-    monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
-    monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
-    monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)
-    monkeypatch.setattr(enginelink, "problem", lambda _path: "")
-    monkeypatch.setattr(sys, "argv", ["-c", "health"])
-    monkeypatch.chdir(tmp_path)
-
-    assert cli.finish_update() == code
-
-    listens = mode != "backend"
-    assert told == [("enable", services.SPEECH_UNIT)] * listens
-    assert (services.unit_dir() / services.SPEECH_UNIT).is_file() is listens
-    record = installed.read()
-    assert record is not None
-    assert (services.SPEECH_UNIT in record.units) is listens
-
-
-@pytest.mark.parametrize("section", ["agent", "webchat"])
-@pytest.mark.parametrize(
-    ("said", "code"),
-    [(f"protocol {enginelink.PROTOCOL}", 0), ("protocol 0", 1), ("", 1), (None, 1)],
-)
-def test_an_update_goes_back_when_the_engine_the_settings_name_is_for_another_version(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    *,
-    said: str | None,
-    code: int,
-    section: str,
-) -> None:
-    """The update brings no program for a path of the user's own, and nothing answers without."""
-    engine = tmp_path / enginelink.NAME
-    if said is not None:
-        words = f"{enginelink.NAME} 0.1.0 {said}"
-        engine.write_text(f"#!/bin/sh\necho '{words}'\n", encoding="utf-8")
-        engine.chmod(0o755)
-    config.save(config.Config.model_validate({section: {"engine_program": str(engine)}}))
-    real = enginelink.problem  # the other one's engine came with the update
-    monkeypatch.setattr(enginelink, "problem", lambda path: real(path) if path == engine else "")
-    monkeypatch.setattr(update, "finish_host_programs", lambda *_args, **_more: True)
-    monkeypatch.setattr(cli_doctor, "essential_checks", lambda _cfg: ([], []))
-    monkeypatch.setattr(cli_doctor, "_write_service_files", lambda _cfg: None)
-    monkeypatch.setattr(cli_setup, "systemctl", lambda *_: 0)
-    monkeypatch.setattr(sys, "argv", ["-c", "health"])
-    monkeypatch.chdir(tmp_path)
-
-    assert cli.finish_update() == code
-
-    assert ("so Jarvis answers none of them" in "".join(capsys.readouterr())) is bool(code)
-
-
-def test_the_updated_jarvis_checks_its_own_programs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked: list[tuple[Path, bool]] = []
-
-    def finish(
-        root: Path, launch: update.Launch, audit: AuditLog, *, quiet: bool, hurry: bool
-    ) -> bool:
-        assert callable(launch)
-        assert not hurry
-        audit.record("host-programs", result="ready")
-        asked.append((root, quiet))
-        return not quiet
-
-    monkeypatch.setattr(update, "finish_host_programs", finish)
-    monkeypatch.chdir(tmp_path)
-    for more, code in (([], 0), (["--quiet"], 1)):
-        monkeypatch.setattr(sys, "argv", ["-c", "programs", *more])
-        assert cli.finish_update() == code
-    assert asked == [(tmp_path, False), (tmp_path, True)]

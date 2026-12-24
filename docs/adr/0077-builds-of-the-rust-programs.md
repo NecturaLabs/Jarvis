@@ -68,12 +68,9 @@ The services run until the programs are ready, so a refused update stops nothing
 is published only some minutes after a push, so an update in that time is refused without Cargo. Building with Cargo took 48 seconds
 on the maintainer's PC.
 
-**The first update.** A Jarvis from before this record stops the voice service and moves the checkout first, and asks the
-new version afterwards. It waits a minute for the new version's `health` check, so that check has 40 seconds to download the
-programs. If it cannot, the check fails and the old Jarvis goes back. On a connection too slow for that, run `git pull`
-and `jarvisctl update --apply` in the checkout instead. With Cargo the check passes, and the programs are downloaded or built after the
-services started. If the services do not start after that download, the old Jarvis goes back but does not know to
-switch the programs, and Python does their work until the next update.
+**The first update.** A Jarvis from before this record brings no programs, and asks the new version for its `health`. That
+check is a Rust program now ([ADR 0082](0082-install-and-update-from-rust.md)), so the update goes back and names what to
+do: `git pull` and then `bash install.sh` in the checkout.
 
 `install.sh` gets the programs for a new install, before it runs `jarvisctl setup`, and asks for `gh` where there is no
 Cargo. A computer that only serves the model gets them too, because `jarvisctl` is one of them.

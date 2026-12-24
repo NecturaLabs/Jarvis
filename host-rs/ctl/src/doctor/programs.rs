@@ -98,6 +98,26 @@ pub(super) fn all(known: &Known) -> Part {
     part
 }
 
+/// The engines that answer. An update brings the checkout's own, but not one that the settings name by
+/// its path: when that is for another protocol, this version would start and answer nothing.
+pub(super) fn engines(known: &Known) -> Part {
+    let values = &known.values;
+    let mut digests = Digests::new();
+    let mut part = Part::default();
+    let of_agent = values["agent"]["engine"] == "rust";
+    let engines = [
+        (of_agent, "program_engine", "agent"),
+        (true, "program_web_engine", "webchat"),
+    ];
+    for (_, what, section) in engines.into_iter().filter(|(is_used, ..)| *is_used) {
+        let set = text(&values[section]["engine_program"]);
+        let path = place(&known.checkout, &known.home, ENGINE, set);
+        let why = problem(&path, ENGINE, &mut digests);
+        part.add(said(known, &say(what, &[]), &path, why, "program_needed"));
+    }
+    part
+}
+
 /// Which web filter is off, and why none can judge. They run in the program of the tools.
 fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
     let chosen = chosen(&webchat::filters_file(&known.place));

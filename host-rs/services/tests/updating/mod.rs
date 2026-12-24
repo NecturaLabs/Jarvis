@@ -50,7 +50,8 @@ fn git() -> PathBuf {
     found.find(|path| path.is_file()).unwrap()
 }
 
-fn script(home: &str, name: &str, script: &str) {
+/// Puts one of the stand-ins beside the cases at this place in a home.
+pub fn script(home: &str, name: &str, script: &str) {
     let text = fs::read_to_string(format!("{CASES}/{script}")).unwrap();
     laid_out::write(home, name, &text.into());
     let path = Path::new(home).join(name);
@@ -81,7 +82,11 @@ pub fn lay_out(home: &str, case: &Value, runs: &Value) {
     );
     script(home, "bin/systemctl", "systemctl.sh");
     script(home, "bin/uv", "updated.sh");
-    script(home, "jarvis/.venv/bin/python", "updated.sh");
+    script(
+        home,
+        "jarvis/host-rs/target/release/jarvis-ctl",
+        "updated.sh",
+    );
     script(home, "strata-home/terminal/current/bin/strata", "strata.sh");
     symlink(git(), format!("{home}/bin/git")).unwrap();
     for (call, does) in case["at"].as_object().into_iter().flatten() {
@@ -164,12 +169,16 @@ fn record(home: &str) -> Value {
     }
 }
 
-/// Makes the update of a case in its home.
-pub fn go(home: &str, case: &Value) -> Value {
-    let mut place = laid_out::place(home, false, case);
+/// Does something with the steps of an update in the home of a case. Returns what came of it, and what
+/// was said and noted.
+pub fn with_steps<T>(
+    home: &str,
+    quiet: bool,
+    does: impl FnOnce(&mut Steps<'_>) -> T,
+) -> (T, Value) {
+    let mut place = laid_out::place(home, false, &Value::Null);
     place.meminfo = format!("{home}/meminfo").into();
     place.cgroups = format!("{home}/cgroup").into();
-    let asked = |word: &str| case["asked"].as_array().unwrap().contains(&word.into());
     let mut said = Said::default();
     let audited = RefCell::new(Vec::new());
     let audit = |event: &str, about: Map<String, Value>| {
@@ -183,8 +192,16 @@ pub fn go(home: &str, case: &Value) -> Value {
         ways: &mut runner,
         talk: &mut said,
         audit: &audit,
-        quiet: asked("quiet"),
+        quiet,
     };
+    let done = does(&mut steps);
+    let told = json!({"out": said.out, "err": said.err, "audited": audited.into_inner()});
+    (done, told)
+}
+
+/// Makes the update of a case in its home.
+pub fn go(home: &str, case: &Value) -> Value {
+    let asked = |word: &str| case["asked"].as_array().unwrap().contains(&word.into());
     let by_timer = asked("timer");
     let what = Asked {
         auto: [("on", true), ("off", false)]
@@ -195,28 +212,24 @@ pub fn go(home: &str, case: &Value) -> Value {
         uv: by_timer.then(|| format!("{home}/bin/uv")),
     };
     let held = held::by_others(home, case);
-    let code = match asked("doctor") {
-        false => run(&mut steps, &what),
+    let (code, mut answer) = with_steps(home, asked("quiet"), |steps| match asked("doctor") {
+        false => run(steps, &what),
         true => {
             let last = |event| last(home, event);
             let (jarvis, strata) = (last("update"), last("strata-update"));
-            let lines = notes(&mut steps, jarvis.as_ref(), strata.as_ref()).unwrap();
+            let lines = notes(steps, jarvis.as_ref(), strata.as_ref()).unwrap();
             lines.iter().for_each(|line| steps.talk.line(line));
             0
         }
-    };
+    });
     drop(held);
     let calls = fs::read_to_string(format!("{home}/calls")).unwrap();
-    let mut answer = json!({
-        "code": code,
-        "out": said.out,
-        "err": said.err,
-        "calls": calls.lines().collect::<Vec<_>>(),
-        "audited": audited.into_inner(),
-        "left": left(home),
-        "head": head(home),
-        "marker": fs::read_to_string(format!("{home}/jarvis/marker")).unwrap(),
-    });
+    answer["code"] = code.into();
+    answer["calls"] = calls.lines().collect();
+    answer["left"] = json!(left(home));
+    answer["head"] = head(home).into();
+    let marker = fs::read_to_string(format!("{home}/jarvis/marker")).unwrap();
+    answer["marker"] = marker.into();
     if what.auto.is_some() {
         let settings = fs::read_to_string(format!("{home}/config/jarvis-host/config.toml"));
         answer["settings"] = settings.unwrap().into();

@@ -250,7 +250,8 @@ two seconds instead, and Python takes over when it does not. So does one on a PC
 | `ctl/src/tools.rs` | `tools`: every tool that this PC can offer, with its setting |
 | `ctl/src/lifecycle.rs`, `migrate.rs` | `start`, `stop` and `restart`, and `migrate-paths`, on the library `services` |
 | `ctl/src/setup.rs` | `setup` and `uninstall`, on the library `services`: the options, the question and the key at a terminal |
-| `ctl/src/update.rs` | `update` with all its options, for the timer's job too, on the library `services`. It goes on when the checkout, or the program itself, is replaced meanwhile. The new version checks itself, still in Python (`finish_update`) |
+| `ctl/src/update.rs` | `update` with all its options, for the timer's job too, on the library `services`. It goes on when the checkout, or the program itself, is replaced meanwhile. The new version checks itself (`finish.rs`) |
+| `ctl/src/finish.rs` | `jarvis-ctl finish`: what the new version does itself of an update, asked by the one before: the files of the services, whether they can run and answer, and the Rust programs |
 | `ctl/src/spotify.rs` | `spotify-login`: the server on 127.0.0.1 that the browser comes back to, for one login. The consent page and the saved login are `tools-spotify`'s |
 | `ctl/src/webchat.rs` | `webchat`: who may enter Jarvis Web, tiers, use, maintenance and the web filters, by the rules in `accounts`; `serve` is Python's |
 | `ctl/src/private.rs` | The user's own private files, read only when no one else can |
@@ -289,6 +290,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/lifecycle.rs` | `start`, `stop` and `restart` |
 | `services/src/migrate.rs` | Copies what the host kept in the terminal client's folders, each entry whole or not at all |
 | `services/src/setup.rs` | `setup` in its three roles: all of Jarvis here, only the model server, or a client of one |
+| `services/src/renew.rs` | The files of the services in an update, and whether the code that is still Python loads |
 | `services/src/loading.rs` | The line on a terminal while the model loads |
 | `services/src/systemd.rs` | `systemctl --user`: calls, states and when a unit started |
 | `services/src/memory.rs`, `mode.rs` | Whether the model fits in the free memory; the mode and the locks it shares with Python |

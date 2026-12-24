@@ -72,3 +72,15 @@ alike while the commands moved, but it needs all of Python's `jarvisctl` for goo
 **Good:** a command no longer depends on whether two languages agree. **Bad:** after a `git pull` by hand most
 commands wait for `install.sh --programs`. Python's `jarvisctl` is still there for a PC without a program that runs;
 removing it is the next step.
+
+## Amendment (2026-12-24): the new version finishes its update in Rust
+
+The version that makes an update asks the new one to write the files of the services, to wait until they answer, and to
+see that the Rust programs are there. Until now it started the new Python for that.
+
+- **`jarvis-ctl finish <Python environment> <phase>` does it.** The programs are in place before the new version is asked for
+  anything, so the program is there. Python only shows that the services which are still Python load.
+- **The old way in stays for one release after 1.0.** An installed Jarvis has the line that it runs in the new Python in
+  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, and does nothing else. An
+  update that goes back to such a version reads that version's contract and asks its Python.
+- **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
