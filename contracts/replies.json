@@ -67,7 +67,7 @@
     "not_loaded": "Not run: {tool} is in the {group} group, which you were not offered yet. Call use_tools with groups [\"{group}\"] (with any other group the request needs), then call it again in your next reply."
   },
   "endings": {
-    "stale": "Jarvis was switched to {chosen}, and this still runs in {running}. Ask again in a few seconds, or open this window again.",
+    "stale": "Jarvis was switched to {chosen}, and this still runs in {running}. Ask again in a few seconds.",
     "pictures_off": "I can't see pictures here: the picture reader is off. Turn pictures on in Jarvis's config, then run jarvisctl setup and jarvisctl restart.",
     "took_too_long": "That took too long, so I stopped.",
     "ran_out": "Then I ran out of time.",

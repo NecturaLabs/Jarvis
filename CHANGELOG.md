@@ -60,13 +60,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `schedule`, `artifacts`, `documents`, `calculate`, `guides` and `about`. Without the program Python does its work, but
   for the pages of reports and the health of your drives. The voice service takes about 2 MB more memory of its own
   when idle and about 6 MB more once most groups were used.
-- `program = "rust"` under `[agent]` has `jarvis-tools` work out what you say, from your words to the sentences of the
-  answer. Python keeps the microphone, the voice and the sounds. The conversation stays in its file, the model reads
-  ahead at the wake word, and words said over an answer join the request, as before. Requests heard in the PC's sound
-  keep their own conversation and their own limits, and so do scheduled ones. "Pause" and the other plain commands
-  still need no model, and a song whose call was too long for one answer still begins. It follows a change of the
-  mode, the profile, the voice and what Jarvis hears, from the next request on. A download goes on after its request,
-  and Jarvis says how it ended. It is not finished yet: leave it at `"python"`.
+- `program = "rust"` under `[agent]` has `jarvis-tools` answer spoken requests. Python keeps the microphone, the voice and
+  the sounds. It is not finished yet: leave it at `"python"`.
 - A scheduled request that falls due after you chose another profile is listed as failed, no longer as completed: it is
   not carried out.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
@@ -1515,10 +1510,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
-- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the
-  Python code they chose. The program `jarvis-tools` switches the mode and the profile, tells the time and the weather, searches the web, reads pages and Reddit threads, works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
-  is, reads the guides, saves the artifacts, keeps the reminders and what
-  Jarvis knows about you, and searches earlier sessions. A configuration that still has them works and gives a warning that names them.
+- The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`,
+  `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the Python code they
+  chose. The program `jarvis-tools` does all of that work. A configuration that still has them works and gives a warning
+  that names them.
 - An unescaped `[` within a character class, and the flags `a` and `L`, in the `window` expression of a program under
   `[apps]`. A program whose expression has one of them is not opened.
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
