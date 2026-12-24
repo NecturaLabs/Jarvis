@@ -14,6 +14,7 @@ mod kept;
 pub mod links;
 mod lookups;
 mod made;
+pub mod ratio;
 mod reads;
 mod resumed;
 pub mod start;
@@ -56,6 +57,7 @@ use self::{
     kept::Kept,
     links::Links,
     lookups::Lookups,
+    ratio::Ratios,
     reads::{Finished, Reads, With},
     start::Start,
     videos::Watched,
@@ -236,6 +238,7 @@ pub struct Server {
     pub networks: PathBuf,
     /// The file with the filters that are switched on and off.
     pub filters: PathBuf,
+    pub ratios: Ratios,
 }
 
 /// The line of the caller, with what this request waited in it.
@@ -712,6 +715,11 @@ impl<'a> Run<'a> {
         log.close().await;
         tools_log.close().await;
         ended(has_ended, began.elapsed());
+        if let Some(ratio) = reads.ratio {
+            let asked = self.asked;
+            let ratios = &self.server.ratios;
+            ratios.keep(&asked.profile, &asked.session, ratio);
+        }
         let (reply, memory, links) = reads.over();
         (self.memory, self.links) = (memory, Some(links));
         let replied = said?;
@@ -777,6 +785,7 @@ impl<'a> Run<'a> {
             sees: asked.sees,
             shell_s: server.limits.shell_s,
             chat: &chat,
+            ratio: server.ratios.of(&asked.profile, &asked.session),
             shut: &prepared.shut,
             resume: resumed,
         };

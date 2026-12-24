@@ -210,6 +210,8 @@ pub struct Start<'a> {
     pub sees: bool,
     pub shell_s: u64,
     pub chat: &'a Object,
+    /// What the engine learned of the chat's tokens before.
+    pub ratio: Option<f64>,
     pub shut: &'a Value,
     /// What a request goes on with that a restart cut.
     pub resume: Option<Value>,
@@ -226,6 +228,7 @@ impl Start<'_> {
             .collect();
         let pictures: Vec<_> = self.pictures.iter().map(data_url).collect();
         let prompt = said.get("prompt").and_then(Value::as_str).unwrap_or("");
+        let meta = self.ratio.map(|ratio| ("token_ratio", ratio));
         let mut line = json!({
             "type": "start",
             "request": self.request,
@@ -249,7 +252,7 @@ impl Start<'_> {
                 "pictures": self.sees,
             },
             "limits": limits(budgets, self.shell_s),
-            "chat": {"data": self.chat, "meta": {}},
+            "chat": {"data": self.chat, "meta": Value::from_iter(meta)},
             "timezone": timezone(),
             "shut": self.shut,
             "tools": tools(said),
