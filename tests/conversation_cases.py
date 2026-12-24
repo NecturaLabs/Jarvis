@@ -10,9 +10,20 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from jarvis.memory import Conversation, conversation_file
+from jarvis.memory import Conversation, conversation_file, fingerprint, saved_turn, view_of
 
 CASES = Path(__file__).resolve().parent.parent / "contracts" / "cases" / "conversation.json"
+WRITTEN = """# A *head*
+```py
+- **one** _two_
+```
+| a | b |
+|---|:-:|
+| c |  |
+
+1. [Words](https://a.example/a) and `code`, ***both*** snake_case_name
+> quoted:
+  * last - of all"""
 WORDS = [
     "Hello.",
     "",
@@ -21,6 +32,7 @@ WORDS = [
     "a & b",
     "\U0001f600",
     "word " * 90,
+    WRITTEN,
     "x" * 900,
 ]
 ORIGINS = ["", "", "", "web", "process", "file", "memory", "No Name", "transcript"]
@@ -73,7 +85,8 @@ def _turn(pick: random.Random) -> dict[str, Any]:
         "private": pick.choice([False, False, True, "yes"]),
         "looked": pick.choice(["", "", "kettles; <a>"]),
         "work": _work(pick),
-        "said": pick.choice(["", "", "", "nobody"]),
+        "said": pick.choice(["", "voice", "chat", "scheduled", "nobody"]),
+        "answered": pick.choice(["", "voice", "chat", "scheduled"]),
         "when": pick.choice([0, 1.5, 1_700_000_000, -3, True, 1e12]),
         "thought": pick.choice(["", "", "I think.", "t" * 1600]),
         "uid": pick.choice(["0123456789abcdef", "short", None]),
@@ -102,6 +115,15 @@ def case(seed: str) -> Case:
         "summary_private": pick.choice([False, True]),
         "session": pick.choice(["", "not a session"]),
     }
+    if file["turns"] and pick.randrange(2):
+        upto = fingerprint(saved_turn(pick.choice(file["turns"])))
+        view = {
+            "summary": pick.choice(["", "Its <own>."]),
+            "upto": pick.choice([upto, upto, "nowhere"]),
+            "outside": pick.choice([False, True]),
+            "private": pick.choice([False, True]),
+        }
+        file["views"] = {pick.choice(["voice", "voice", "chat"]): view}
     budget = pick.choice([0, 60, 200, 500, 1000, 5000])
     spare, given = pick.choice([False, True]), json.loads(json.dumps(file))
     with tempfile.TemporaryDirectory() as made:
@@ -110,11 +132,16 @@ def case(seed: str) -> Case:
 
         def read() -> tuple[Conversation, bool]:
             memory = Conversation(budget)
-            return memory, memory.load(folder / "one.json")
+            is_read = memory.load(folder / "one.json")
+            memory.views.clear()  # only the voice reads them, as below
+            return memory, is_read
 
         memory, is_read = read()
         told: Case = {"is_read": is_read, "read": _held(memory), "over": memory.over_budget()}
         told["saved"] = _saved(memory, folder)
+        shared = Conversation(budget, reader="voice")
+        shared.load(folder / "one.json")
+        told["voice"] = _held(view_of(shared, "voice", budget))
         folds = memory.oldest_to_fold()
         told["to_fold"] = len(folds)
         memory.fold(folds, " A summary. ")

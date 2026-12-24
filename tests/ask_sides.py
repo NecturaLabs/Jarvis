@@ -254,7 +254,14 @@ class Side:
         found = [path for path in self.root.rglob("*") if path.is_file() and path != looks]
         found = [path for path in found if logs not in path.parents]
         named = [
-            (re.sub(r"[0-9a-f-]{8,}|\d\d-\d\d-\d\d", "<x>", str(path.relative_to(self.root))), path)
+            (
+                re.sub(
+                    r"bad-\d{8}T\d{6}Z|[0-9a-f-]{8,}|\d\d-\d\d-\d\d",
+                    "<x>",
+                    str(path.relative_to(self.root)),
+                ),
+                path,
+            )
             for path in found
         ]
         return sorted((name, oct(path.stat().st_mode & 0o777)) for name, path in named)

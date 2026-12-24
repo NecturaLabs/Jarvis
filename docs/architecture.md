@@ -161,7 +161,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `rvc.py` | Optional speech conversion of synthesized PCM. | Choose text; listen; train. |
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |
 | `voices.py`, `voicefallback.py` | Voice catalogue (`jarvisctl voice`) and language fallback. | List missing voices; play audio. |
-| `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
+| `session.py` | `Session`: the voice's conversation in its file (ADR 0035), with `program = "python"`. | Write PC-audio requests, `ask` or ACP turns. |
 | `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |

@@ -67,13 +67,31 @@ class Spoke:
         """All of it, as the other program must leave it too."""
         clean = self.side.clean
         return {
-            "replies": clean([one["reply"] for one in self.came]),
-            "told": clean([_in_order(one["told"]) for one in self.came]),
+            "replies": clean([one["reply"] for one in self.came if "reply" in one]),
+            "read ahead": [one["reads"] for one in self.came if "reads" in one],
+            "told": clean([_in_order(one["told"]) for one in self.came if "told" in one]),
             "asked": json.loads(_NAMES.sub("[<name>]", json.dumps(clean(self.asked)))),
             "audit": self.side.audit(),
             "transcript": [self.side.lines(file) for file in self._sessions()],
             "files": self.side.files(),
+            "conversation": self._conversation(),
         }
+
+    def _conversation(self) -> object:
+        """The file of the conversation, without what only the old chat window needed in it."""
+        file = self.side.state / "conversation.json"
+        if not file.exists():
+            return None
+        read = json.loads(file.read_text(encoding="utf-8"))
+        for name in ("budgets", "views"):
+            del read[name]
+        del read["saved_at"]
+        read["revision"], read["era"] = len(read["revision"]), len(read["era"])
+        for turn in read["turns"]:
+            # Times, one of them of the process that wrote it, and a name of the program's own.
+            turn["when"] = turn["when"] > 0
+            del turn["at"], turn["uid"]
+        return self.side.clean(read)
 
 
 @dataclass
@@ -102,9 +120,7 @@ class Talk:
     def with_program(self, program: str, root: Path, checkout: Path) -> Spoke:
         """Have one program answer."""
         side = Side(program, root / program, checkout)
-        # The file of the conversation is another matter: here each keeps it to itself.
-        settings = f"{self.settings}[channels]\nshared = false\n"
-        chosen = settings_of(settings).replace("[agent]", f'[agent]\nprogram = "{program}"', 1)
+        chosen = settings_of(self.settings).replace("[agent]", f'[agent]\nprogram = "{program}"', 1)
         with serving(self.answers, self.loaded) as model:
             side.make(chosen, model.server_port, self.before)
             asks = side.root / "asks.json"

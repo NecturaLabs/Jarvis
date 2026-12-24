@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import itertools
 import json
 import logging
 import queue
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LOOK_S: Final = 0.02  # how often a stop is looked for
+AHEAD_S: Final = 75.0  # longer than the model may read ahead (`host-rs/agent/src/ahead.rs`)
 OUTCOMES: Final = frozenset({"completed", "stopped", "failed"})
 
 
@@ -57,6 +59,8 @@ class _Line:
         self._process = process
         self._link.settimeout(None)
         self.said: queue.SimpleQueue[dict[str, Any] | None] = queue.SimpleQueue()
+        # What it says of readings ahead: which one, and whether the model read it.
+        self.read: queue.SimpleQueue[tuple[object, object]] = queue.SimpleQueue()
         self.gone = threading.Event()
         threading.Thread(
             target=self._listen, args=(reader,), name="jarvis-voice-agent", daemon=True
@@ -67,9 +71,13 @@ class _Line:
             for line in reader:
                 if not isinstance(said := json.loads(line), dict):
                     break  # it makes no sense, as one that is no JSON
-                self.said.put(said)
+                if said.get("type") == "read":
+                    self.read.put((said.get("request"), said.get("read")))
+                else:
+                    self.said.put(said)
         self.gone.set()
         self.said.put(None)
+        self.read.put((None, False))
 
     def send(self, kind: str, **fields: object) -> None:
         """Say something to the program. One that is gone is told by what it says last."""
@@ -230,7 +238,8 @@ class VoiceAgent:
         super().__init__()
         self._tools = tools
         self._path, self._audit, self._about = path, audit, dict(about)
-        self._answering = threading.Lock()
+        self._answering, self._ahead = threading.Lock(), threading.Lock()
+        self._names = map(str, itertools.count(1))  # of readings ahead
         self._line: _Line | None = None
         weakref.finalize(self, _closes, lines := list[_Line]())
         self._lines = lines
@@ -238,6 +247,8 @@ class VoiceAgent:
     def _running(self) -> _Line:
         """Return the program that runs, a new one after one that ended, or raise an `OSError`."""
         if self._line is None or self._line.gone.is_set():
+            if self._line is not None:
+                self._line.cut()  # what is left of the one that ended
             self._line = _Line(self._path, self._about)
             self._lines[:] = [self._line]
         return self._line
@@ -293,24 +304,43 @@ class VoiceAgent:
         return LOST
 
     def prime(self) -> bool:
-        """Have the program ready for the next request."""
-        return self.prime_if_changed()
+        """Have the model read the instructions and the tools, and return whether it did."""
+        return self._reads_ahead("prompt") is True
 
     def prime_if_changed(self) -> bool:
-        """The same at a wake word."""
-        if self._answering.acquire(blocking=False):
+        """The same at a wake word, when they are others than the model read last."""
+        return self._reads_ahead("if_changed") is True
+
+    def prime_conversation(self) -> bool | None:
+        """Have the model read all that the next request begins with, while it is said.
+
+        Return None when there was nothing to do (`Agent.prime_conversation`).
+        """
+        return self._reads_ahead("conversation")
+
+    def _reads_ahead(self, what: str) -> bool | None:
+        """Wait until the model read ahead. A request may begin meanwhile."""
+        if not self._ahead.acquire(blocking=False):
+            return None  # it reads already
+        try:
+            if not self._answering.acquire(blocking=False):
+                return None  # a request reads what it needs
             try:
-                self._running()
+                line, name = self._running(), next(self._names)
+                line.send("ahead", request=name, what=what)
             except OSError:
                 return False
             finally:
                 self._answering.release()
-        return False
-
-    @staticmethod
-    def prime_conversation() -> bool | None:
-        """Read nothing ahead yet."""
-        return None
+            named: object = ""
+            read: object = None
+            with contextlib.suppress(queue.Empty):
+                while named not in {name, None}:  # an earlier one may have come late
+                    named, read = line.read.get(timeout=AHEAD_S)
+                return read if isinstance(read, bool) else None
+            return False
+        finally:
+            self._ahead.release()
 
 
 def _closes(lines: list[_Line]) -> None:

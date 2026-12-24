@@ -37,6 +37,7 @@ use crate::{
     gate::Ready,
     model::{Model, Patience, Piece},
     room::{cost, tokens},
+    setup::Setup,
     tool::{Done, Moment},
     turn::Turn,
 };
@@ -693,21 +694,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         let mut body = said["body"].take();
         let is_the_reply = body["stream"] == true;
         let calls = &self.works.calls;
-        let names = body["tools"].as_array().into_iter().flatten();
-        let names: Vec<String> = names
-            .map(|it| text(&it["function"], "name").into())
-            .collect();
+        let names = named(&body["tools"]);
         let reply = body["tools"].as_array().into_iter().flatten();
         let mut reply = reply.filter(|it| it["function"]["name"] == REPLIES);
         let takes = reply.next().and_then(|it| {
             it["function"]["parameters"]["properties"]["reply"]["maxLength"].as_u64()
         });
-        let own = calls
-            .setup
-            .tools
-            .iter()
-            .filter(|tool| names.contains(&tool.name));
-        body["tools"] = own.map(jarvis_operations::Operation::schema).collect();
+        body["tools"] = in_order(calls.setup, &names);
         let mut only_answers = false;
         if is_the_reply {
             self.turn.asked = Instant::now();
@@ -1229,8 +1222,50 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
     }
 }
 
+/// The names of the tools that a question offers.
+fn named(tools: &Value) -> Vec<String> {
+    let tools = tools.as_array().into_iter().flatten();
+    let names = tools.map(|it| text(&it["function"], "name").into());
+    names.collect()
+}
+
+/// These tools in Jarvis's own order, which the server read them in before.
+fn in_order(setup: &Setup, names: &[String]) -> Value {
+    let own = setup.tools.iter().filter(|tool| names.contains(&tool.name));
+    own.map(jarvis_operations::Operation::schema).collect()
+}
+
+/// What the engine asks the model first for a `start`, which is not asked. None: it asks nothing.
+pub(crate) fn first_question(setup: &Setup, start: Value) -> Option<Value> {
+    let request = text(&start, "request").to_owned();
+    let start: Start = serde_json::from_value(start).ok()?;
+    let (says, said) = channel();
+    let engine = Arc::new(Engine::new({
+        let says = Mutex::new(says.clone());
+        move |message| {
+            let says = says.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = says.send(Some(message));
+        }
+    }));
+    let runs = engine.clone();
+    thread::spawn(move || {
+        let run = || runs.run(start).ok();
+        let _ = catch_unwind(AssertUnwindSafe(run));
+        let _ = says.send(None);
+    });
+    while let Ok(Some(mut said)) = said.recv() {
+        if text(&said, "type") == "model_call" {
+            let mut body = said["body"].take();
+            body["tools"] = in_order(setup, &named(&body["tools"]));
+            let _ = engine.tell(Message::Stop { request });
+            return Some(body);
+        }
+    }
+    None
+}
+
 /// To two decimals, as Python rounds.
-fn hundredths(seconds: f64) -> f64 {
+pub(crate) fn hundredths(seconds: f64) -> f64 {
     format!("{seconds:.2}").parse().unwrap_or(seconds)
 }
 

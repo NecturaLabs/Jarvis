@@ -4,6 +4,7 @@
 given holds the requests as JSON.
 """
 
+import gc
 import json
 import sys
 import threading
@@ -15,7 +16,7 @@ from typing import Any
 from jarvis import config, paths
 from jarvis.agent import Hooks
 from jarvis.policy import Origin
-from jarvis_host.app import build
+from jarvis_host.app import Jarvis, build
 
 
 class Voice:
@@ -88,13 +89,39 @@ class Voice:
         )
 
 
+def _changes(file: Path, change: dict[str, Any] | str | None) -> None:
+    """Have somebody else change some fields of the conversation's file, or all, or delete it."""
+    if change is None:
+        file.unlink()
+        return
+    if isinstance(change, dict):
+        read = json.loads(file.read_text(encoding="utf-8"))
+        if "older_s" in change:
+            read["saved_at"] -= change["older_s"]
+        change = json.dumps({**read, **change})
+    file.write_text(change, encoding="utf-8")
+
+
 def main() -> None:
     """Answer the requests of the file that is named, one after the other."""
     paths.select_app(paths.HOST_APP)
     asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-    jarvis = build(config.load(), via="voice", switches_modes=True)
+
+    def begun() -> Jarvis:
+        return build(config.load(), via="voice", switches_modes=True)
+
+    jarvis = begun()
     came: list[dict[str, object]] = []
     for asked in asks:
+        if "reads" in asked:
+            came.append({"reads": getattr(jarvis.answers, asked["reads"])()})
+            continue
+        if "file" in asked:
+            _changes(paths.conversation_file(), asked["file"])
+        if asked.get("restarts"):
+            del jarvis  # which ends its program
+            gc.collect()
+            jarvis = begun()
         voice = Voice(asked)
         began = time.monotonic()
         reply = jarvis.answers.handle(asked["words"], voice.hooks(), Origin.OWNER_SPEECH)

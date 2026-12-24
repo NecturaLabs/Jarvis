@@ -971,6 +971,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "fancy-regex",
  "jarvis-contracts",
  "jarvis-engine",
  "jarvis-engine-process",
