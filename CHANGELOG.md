@@ -1536,6 +1536,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With as many notes as Jarvis keeps, asking it to remember one that it has no longer names another note as
+  forgotten.
 - Finding or listing the running programs no longer waits without end for one that hangs. That one is named and not
   stopped, as nobody can tell what it is.
 - With `jarvis --pc-audio`, an echo of Jarvis's own answer no longer opens a new ten seconds for requests without the

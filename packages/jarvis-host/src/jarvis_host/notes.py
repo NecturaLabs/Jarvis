@@ -66,7 +66,7 @@ def _drops(notes: list[str], note: str, remove: int) -> list[str]:
     """Return which of `notes` a change takes away: the one removed, any pushed out at the limit."""
     left = [*notes]
     gone = [left.pop(remove - 1)] if 1 <= remove <= len(left) else []
-    over = len(left) + bool(note) - MAX_NOTES
+    over = len(left) + (bool(note) and note not in left) - MAX_NOTES
     return [*gone, *left[: max(over, 0)]]
 
 
