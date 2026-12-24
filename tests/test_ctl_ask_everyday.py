@@ -5,7 +5,7 @@ import re
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from ask_sides import Asks, Done, Side, built, calls, says, unlike
+from ask_sides import LEFT, Asks, Done, Side, built, calls, says, unlike
 from ctl_cases import environment
 
 if TYPE_CHECKING:
@@ -120,7 +120,7 @@ def known(done: Done) -> dict[str, object]:
     ],
     ids=["sums", "reminders", "memory", "planted", "guides"],
 )
-def test_a_request_for_what_jarvis_keeps_leaves_what_python_leaves(
+def test_what_a_request_about_what_jarvis_keeps_leaves(
     words: str, answers: list[Answer], environment: Path, tmp_path: Path
 ) -> None:
     asks = Asks(("-p", words), answers, settings=FILES, before=has_a_plan)
@@ -129,3 +129,5 @@ def test_a_request_for_what_jarvis_keeps_leaves_what_python_leaves(
     assert len(python.asked) == len(answers)
     assert not unlike(known(rust), known(python))
     assert kept(rust) == kept(python)
+    for one in (python, rust):
+        assert not unlike(*LEFT.of_this_test({**known(one), "kept": kept(one)}))

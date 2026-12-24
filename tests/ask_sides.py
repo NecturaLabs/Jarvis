@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Self, cast, override
 
 from ctl_cases import NAMED, without_a_library
+from frozen_agent import Left, sent
 from webchat_engine import PROGRAM
 
 from jarvis_host import toolprogram
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
 TOOLS = os.environ.get("JARVIS_TOOLS_PROGRAM", str(toolprogram.BUILT))
 HANGS_UP = b""  # the server ends the connection without a word
 type Answer = dict[str, Any] | bytes | Callable[[Model], object]
+LEFT = Left("asked")
 KEY = "a-key-of-a-test"
 WAIT_S = 30.0
 PAUSE_S = 0.4  # between the parts of an answer that is written slowly
@@ -232,11 +234,12 @@ class Side:
         if isinstance(value, list):
             return [self.clean(one) for one in cast("list[object]", value)]
         if isinstance(value, str):
-            value = value.replace(str(self.root), "<root>")
+            value = value.replace(f"{self.root}/home", "<home>").replace(str(self.root), "<root>")
+            value = value.replace(TOOLS, "<tools>").replace(str(PROGRAM), "<engine>")
             # The words of either library, not of Jarvis.
             value = re.sub(r"(model server unreachable): .*", r"\1", value)
             value = re.sub(r"\d+(\.\d+)? (GiB|GB)", "<memory>", value)
-            return re.sub(r"\b\d\d:\d\d(:\d\d)?\b", "<time>", value)
+            return re.sub(r"\b\d\d?:\d\d(:\d\d)?( [AP]M)?\b", "<time>", value)
         return value
 
     def lines(self, *files: Path) -> list[object]:
@@ -289,7 +292,7 @@ class Done:
             "code": self.code,
             "out": self.side.clean(self.out),
             "err": self.side.clean(LOGGED.sub("", without_a_library(self.err))),
-            "asked": self.side.clean(self.asked),
+            "asked": self.side.clean(sent(self.asked)),
             "audit": self.side.audit(),
             "transcript": self.side.transcript(),
             "files": self.side.files(),

@@ -12,7 +12,7 @@ import threading
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from ask_sides import Asks, Done, Side, built, calls, says, unlike
+from ask_sides import LEFT, Asks, Done, Side, built, calls, says, unlike
 from ctl_cases import environment
 from PIL import Image
 
@@ -247,7 +247,7 @@ def known(done: Done) -> dict[str, object]:
     ],
     ids=["reads", "writes", "planted", "secrets", "programs"],
 )
-def test_a_request_that_uses_the_pc_leaves_what_python_leaves(
+def test_what_a_request_that_uses_the_pc_leaves(
     words: str, answers: list[Answer], settings: str, environment: Path, tmp_path: Path
 ) -> None:
     asks = Asks(("-p", words), answers, settings=settings, before=has_files)
@@ -260,6 +260,8 @@ def test_a_request_that_uses_the_pc_leaves_what_python_leaves(
         {file.name: file.read_text() for file in one.iterdir() if file.is_file()} for one in held
     ]
     assert texts[0] == texts[1]
+    for one in (python, rust):
+        assert not unlike(*LEFT.of_this_test({**known(one), "documents": texts[0]}))
 
 
 @pytest.mark.parametrize(
@@ -296,7 +298,7 @@ def test_a_request_that_uses_the_pc_leaves_what_python_leaves(
     ],
     ids=["screen and sound", "windows"],
 )
-def test_a_request_that_uses_the_desktop_leaves_what_python_leaves(
+def test_what_a_request_that_uses_the_desktop_leaves(
     words: str, answers: list[Answer], told: list[str], environment: Path, tmp_path: Path
 ) -> None:
     desks: list[Desk] = []
@@ -313,6 +315,10 @@ def test_a_request_that_uses_the_desktop_leaves_what_python_leaves(
     assert [re.findall(r"0x\d", " ".join(desk.told)) for desk in desks] == [told, told]
     said = [side.side.root / "said" for side in (python, rust)]
     assert len({file.read_text() if file.exists() else "" for file in said}) == 1
+    for one in (python, rust):
+        ran = one.side.clean(said[1].read_text() if said[1].exists() else "")
+        found = {**known(one), "programs": str(ran).splitlines()}
+        assert not unlike(*LEFT.of_this_test(cast("dict[str, object]", drawn(found))))
     if not told:
         assert "wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.30" in said[1].read_text()
         taken = "Took a screenshot of the screen: saved and copied to the clipboard."
@@ -343,5 +349,7 @@ def test_what_a_screenshot_shows_closes_no_window(environment: Path, tmp_path: P
 
     assert not unlike(drawn(known(rust)), drawn(known(python)))
     assert [desk.told for desk in desks] == [[], []]
+    for one in (python, rust):
+        assert not unlike(*LEFT.of_this_test(cast("dict[str, object]", drawn(known(one)))))
     assert "picture_seen" in json.dumps(rust.side.audit())
     assert "read outside text (a picture)" in json.dumps(rust.asked[-1]["messages"])

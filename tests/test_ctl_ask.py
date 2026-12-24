@@ -8,12 +8,14 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from ask_sides import (
     HANGS_UP,
     KEY,
+    LEFT,
     Asks,
     Done,
     Side,
@@ -26,15 +28,15 @@ from ask_sides import (
 )
 from ctl_cases import environment
 
-if TYPE_CHECKING:
-    from pathlib import Path
+from jarvis import contract
 
+if TYPE_CHECKING:
     from ask_sides import Model
 
 __all__ = ["environment"]
 pytestmark = pytest.mark.skipif(not built(), reason="needs the built programs")
 
-
+OMARCHY = json.loads((contract.FOLDER / "skills.json").read_text("utf-8"))["omarchy"]
 OLD_S = 40 * 86_400
 
 
@@ -187,11 +189,23 @@ def serves_a_giant(side: Side) -> None:
         "spotify-without-a-login",
     ],
 )
-def test_a_request_leaves_what_python_leaves(asks: Asks, environment: Path, tmp_path: Path) -> None:
+def test_what_a_request_leaves(asks: Asks, environment: Path, tmp_path: Path) -> None:
     python, rust = asks.both(tmp_path, environment)
 
     assert bool(python.asked) == bool(asks.answers)  # else both may have refused before that
     assert not unlike(rust.all(), python.all())
+    for one in (python, rust):
+        assert not unlike(*LEFT.of_this_test(one.all()))
+
+
+def test_omarchys_guides_are_told_of_where_there_are_any(environment: Path, tmp_path: Path) -> None:
+    """What a request leaves is kept without them, as not every computer has them."""
+    asked = _rust(tmp_path, environment, Asks(("-p", "Hello."), [says("Hello.")])).asked[0]
+
+    there = any(Path(OMARCHY["root"]).glob("*/SKILL.md"))
+    offered = any(tool["function"]["name"] == "os_skill" for tool in asked["tools"])
+    told = "\n- Omarchy's guides: " in asked["messages"][0]["content"]
+    assert (offered, told) == (there, there)
 
 
 def _waits(model: Model) -> bytes:
