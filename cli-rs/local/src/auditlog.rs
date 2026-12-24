@@ -8,6 +8,7 @@ use jarvis_contracts::AUDIT;
 use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::TimeZone};
 use serde_json::{Map, Value, json};
 use std::{
+    fs::File,
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     path::Path,
     time::{Duration, Instant},
@@ -58,9 +59,10 @@ impl AuditLog<'_> {
     /// Write what became of an action, and wait until it is on the disk. The other writers need not
     /// wait for a slow disk as well.
     pub fn record_action(&self, receipt: &Value) -> io::Result<()> {
-        let log = self.write(receipt, Timestamp::now(), LOG_BYTES)?;
-        log.0.unlock()?;
-        log.0.sync_data()
+        settled(
+            self.write(receipt, Timestamp::now(), LOG_BYTES)?,
+            File::sync_data,
+        )
     }
 
     fn write(&self, event: &Value, now: Timestamp, most: u64) -> io::Result<Lease> {
@@ -170,6 +172,12 @@ impl AuditLog<'_> {
             }
         }
     }
+}
+
+/// Lets the next writer have the log, and only then waits until it is `on_disk`.
+fn settled(log: Lease, on_disk: impl FnOnce(&File) -> io::Result<()>) -> io::Result<()> {
+    log.0.unlock()?;
+    on_disk(&log.0)
 }
 
 /// All files of the log, held against writers.
