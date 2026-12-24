@@ -39,6 +39,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   allowed, and so does what is unclear; what is refused is looked at a second time first, and a plan to hurt
   people counts also when it is told without a violent word. Your own requests are not judged.
   `jarvisctl webchat filter` lists both and switches the one about violence off or on; the one about minors is always on.
+  The terms of use say so, and everyone must accept them again.
 - When Jarvis looks through your earlier chats in Jarvis Web, it leaves out the one you are in.
 - When a reply fails, Jarvis Web shows a short reference, by which `jarvisctl logs --request` finds what happened.
 - The voice service and Jarvis Web share one copy of the speech models: `jarvis-speech.service` holds the voices, the

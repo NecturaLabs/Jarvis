@@ -37,5 +37,5 @@
   "policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: {pictures}; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   "permissions": "microphone=(self), camera=(), geolocation=(), payment=(), usb=()",
   "site_policy": "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'unsafe-inline' data: {source}; style-src 'unsafe-inline' data: {source}; img-src data: blob: {source}; font-src data: {source}; media-src data: blob: {source}; connect-src {source}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "terms": "2026-12-22"
+  "terms": "2026-12-24"
 }
