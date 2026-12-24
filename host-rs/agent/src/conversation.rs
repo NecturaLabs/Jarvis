@@ -66,6 +66,11 @@ pub fn said(name: &str) -> &'static str {
     SAID[name].as_str().unwrap_or_default()
 }
 
+/// What begins the user's own words that joined a request.
+pub(crate) fn added() -> &'static str {
+    &ADDED[0]
+}
+
 /// What the conversation of the voice and the chat says of how a turn was asked and answered.
 pub(crate) fn marks() -> impl Iterator<Item = &'static str> {
     let marks = ["answered", "asked"].map(|marks| SAID[marks].as_object());

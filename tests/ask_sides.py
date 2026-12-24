@@ -319,8 +319,11 @@ def unlike(mine: object, theirs: object, at: str = "") -> list[str]:
 
 
 def settings_of(more: str = "") -> str:
-    """The settings of a request that both languages work out with the programs that were built."""
-    return f'[agent]\nengine_program = "{PROGRAM}"\n[tools]\nprogram = "{TOOLS}"\n{more}'
+    """The settings of a request that both languages work out with the programs that were built.
+
+    `more` may begin with settings of the agent.
+    """
+    return f'[tools]\nprogram = "{TOOLS}"\n[agent]\nengine_program = "{PROGRAM}"\n{more}'
 
 
 def nothing(_side: Side) -> None:

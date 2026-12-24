@@ -6,6 +6,7 @@
 //! each tool have a thread of their own, and leave what they have in one channel.
 
 use std::{
+    collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, LazyLock, Mutex, PoisonError,
@@ -17,7 +18,7 @@ use std::{
 };
 
 use jarvis_contracts::TEXTS;
-use jarvis_engine::agent::partial_reply;
+use jarvis_engine::{Origin, agent::partial_reply};
 use jarvis_engine_process::{
     memory::Engine,
     messages::{Message, Start},
@@ -29,7 +30,9 @@ use jarvis_model::{
 };
 use jarvis_operations::INDEX;
 use jarvis_program::{log, pyjson::dumps};
+use jarvis_records::bytes;
 use jarvis_system::scope::Stop;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -57,6 +60,10 @@ const PACE: Duration = Duration::from_millis(500);
 /// Characters of its thinking that a later request reads again.
 const MOST_THOUGHT: usize = 1500;
 const REPLIES: &str = "no_action";
+/// The origin of the user's own words.
+const OWNER: &str = "owner_speech";
+/// How often the front hears of a tool that a request which is over still waits for.
+const STILL_ENDS: Duration = Duration::from_secs(5);
 /// Calls that are ways to go on, and no actions.
 const GO_ON: [&str; 4] = ["think_harder", "switch_model", "use_tools", REPLIES];
 
@@ -80,6 +87,19 @@ pub struct Progress {
     pub step: u64,
     /// What the last action said that it did.
     pub last: String,
+}
+
+/// Words that somebody said over a request while it ran.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Over {
+    pub text: String,
+    /// Whose they are, by how they were heard: `owner_speech`, or else nobody's who may ask for anything.
+    pub origin: String,
+    /// What was heard of the answer before them.
+    pub heard: String,
+    /// PC audio played just before.
+    pub overlap: bool,
 }
 
 /// The front that the user looks at.
@@ -116,6 +136,20 @@ pub trait Hears: Sync {
     /// Asked before each step. It waits while words over the answer are still made out, and sets the
     /// request's stop when they or the user end it.
     fn before_a_step(&self) {}
+    /// Whether words that were said over the request wait to join it.
+    fn is_spoken_over(&self) -> bool {
+        false
+    }
+    /// Takes those words. Whoever said them is not asked again to say them.
+    fn words(&self) -> Vec<Over> {
+        Vec::new()
+    }
+    /// Waits until the whole answer was heard, or until words were said over it: then it is true.
+    fn until_heard(&self) -> bool {
+        false
+    }
+    /// A tool still runs for a request that is over.
+    fn still_ends(&self) {}
     /// The session that the request is kept in, empty for none.
     fn session(&self, _name: &str) {}
     /// Waits until the reply was played. What of it was heard, if somebody cut it off.
@@ -135,6 +169,8 @@ pub trait Hears: Sync {
 pub trait Keeps: Sync {
     fn answer(&self, message: &Value, step: u64, seconds: f64, is_overheard: bool);
     fn result(&self, call: &str, tool: &str, text: &str, is_ok: bool, origin: &str);
+    /// Words that joined the request.
+    fn added(&self, words: &str);
 }
 
 /// What a request is worked out with.
@@ -296,6 +332,10 @@ struct Loop<'a, 'b> {
     /// The tools that the model read last.
     read: Value,
     raw: Arc<Mutex<Written>>,
+    /// The names of words that the engine got and the model did not read yet.
+    unread: HashSet<String>,
+    /// The answer was heard: what is said now is another request.
+    is_heard: bool,
     /// Calls that the engine showed, and those that were decided here.
     shown: Vec<(String, String, Value)>,
     here: Vec<String>,
@@ -439,6 +479,8 @@ impl Works<'_> {
                 told: Instant::now(),
                 read: json!([]),
                 raw: Arc::default(),
+                unread: HashSet::new(),
+                is_heard: false,
                 shown: Vec::new(),
                 here: Vec::new(),
                 said: Vec::new(),
@@ -501,6 +543,10 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                             .retain(|line| !text(finish, "reply").contains(line));
                         self.no_answer();
                     }
+                    if !self.unread.is_empty() && self.stopping.is_none() {
+                        let line = "A request failed before the model read what was said over it";
+                        log::Event::new(log::Level::Warning, "agent.words.lost", line).write();
+                    }
                     self.ended.finish = finish;
                     return;
                 }
@@ -533,6 +579,9 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         } else if self.running == 0 && self.turn.left() < -LATE_S {
             self.ended.is_late = true;
             self.stop();
+        } else if self.running == 0 && !self.is_heard && self.works.hears.is_spoken_over() {
+            // A tool at work is let to its end first.
+            self.takes_words();
         } else if self.is_cold
             && let Some(question) = &self.question
             && !question.has_begun.load(Ordering::Acquire)
@@ -576,8 +625,10 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         }
         self.give_up();
         while self.running > 0 {
-            if let Ok(Said::Ran(ran)) = said.recv() {
-                self.ran(*ran);
+            match said.recv_timeout(STILL_ENDS) {
+                Ok(Said::Ran(ran)) => self.ran(*ran),
+                Ok(_) => {}
+                Err(_) => self.works.hears.still_ends(),
             }
         }
         self.cues.settle();
@@ -622,12 +673,12 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 let args = self.works.calls.start_of(self.turn, name, cut);
                 self.tell(Message::CutArgs { request, id, args });
             }
-            // Nobody says anything over an answer that is read.
-            "heard_out" => self.tell(Message::Heard {
-                request,
-                id,
-                stopped_at: None,
-            }),
+            "heard_out" => self.heard_out(id),
+            "steered" => {
+                for id in said["ids"].as_array().into_iter().flatten() {
+                    self.unread.remove(id.as_str().unwrap_or_default());
+                }
+            }
             // Nothing asks the user (ADR 0041): the gate decides the call when it comes.
             "approve" => {
                 let (hash, answer) = (text(&said, "hash").into(), "once".into());
@@ -639,8 +690,72 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 });
             }
             "event" => self.event(&said["event"].take()),
-            "audit" => self.audited(&said["event"]),
+            "audit" => {
+                if text(&said["event"], "event") == "steer_refused" {
+                    self.unread.remove(text(&said["event"], "id")); // nobody will read them
+                }
+                self.audited(&said["event"]);
+            }
             _ => {}
+        }
+    }
+
+    /// Lets the words that were said over the request join it.
+    fn takes_words(&mut self) {
+        for over in self.works.hears.words() {
+            let words = over.text.trim();
+            if words.is_empty() {
+                continue;
+            }
+            let about = json!({"text": crate::tool::audited(words), "origin": over.origin});
+            if over.origin != OWNER {
+                self.record("steer_refused", about);
+                continue;
+            }
+            self.record("steered", about);
+            if let Some(keeps) = self.works.keeps {
+                keeps.added(words);
+            }
+            self.turn.adds(words);
+            for group in self.works.calls.groups {
+                group.heard(words);
+            }
+            let id = random();
+            self.unread.insert(id.clone());
+            self.tell(Message::Steer {
+                request: self.request.clone(),
+                id,
+                text: words.into(),
+                heard: over.heard.trim().into(),
+                origin: Origin::User,
+                note: String::new(),
+                granted: false,
+                typed: String::new(),
+                outside: false,
+            });
+        }
+    }
+
+    /// Waits until the answer was heard. The engine goes on with it when words were said over it.
+    fn heard_out(&mut self, id: String) {
+        let began = Instant::now();
+        let hears = self.works.hears;
+        let is_over = hears.is_spoken_over() || hears.until_heard();
+        let is_over = is_over && !self.works.calls.desk.stop.is_set();
+        if is_over {
+            let limits = &self.works.calls.setup.limits;
+            self.turn.goes_on(began.elapsed(), limits);
+            self.takes_words();
+        } else {
+            self.turn.limit += began.elapsed(); // the user listened: that is not the request's time
+        }
+        if self.unread.is_empty() {
+            self.is_heard = true;
+            self.tell(Message::Heard {
+                request: self.request.clone(),
+                id,
+                stopped_at: None,
+            });
         }
     }
 
@@ -648,7 +763,24 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
     where
         'b: 's,
     {
-        if self.stopping.is_none() {
+        let hears = self.works.hears;
+        if self.running == 0 && self.stopping.is_none() && hears.is_spoken_over() {
+            self.takes_words();
+        }
+        if !self.unread.is_empty() || hears.is_spoken_over() {
+            // The model reads the newest words before it does anything more.
+            let result = json!({
+                "ok": false,
+                "reason": "steered",
+                "text": TEXTS.at("request").at("words_first").words(),
+                "started": false,
+            });
+            self.tell(Message::ToolResult {
+                request: self.request.clone(),
+                id: wanted.id,
+                result: args(&result),
+            });
+        } else if self.stopping.is_none() {
             // The model's own name for the call, as the engine showed it.
             let same = |row: &&(String, String, Value)| {
                 row.1 == wanted.name && row.2.as_object() == Some(&wanted.args)
@@ -735,6 +867,9 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
         self.works.keeps(wanted, &told);
         if self.is_over {
             self.after.push((wanted.call.clone(), told.read));
+        } else if self.running == 0 && self.stopping.is_none() && self.works.hears.is_spoken_over()
+        {
+            self.takes_words(); // before the engine goes on, which it then does with them
         }
         let (request, id) = (self.request.clone(), wanted.id.clone());
         self.tell(Message::ToolResult {
@@ -1048,8 +1183,8 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
     fn event(&mut self, event: &Value) {
         let words = text(event, "text");
         match text(event, "type") {
-            // Nothing that was written before a stop is said after it.
-            "say" if self.stopping.is_none() => self.says_words(words),
+            // Nothing that was written before a stop, or before the user's newest words, is said after.
+            "say" if self.stopping.is_none() && self.unread.is_empty() => self.says_words(words),
             "answering" => {
                 self.said.clear();
                 if self.before.is_empty() {
@@ -1278,6 +1413,13 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             }
         }
     }
+}
+
+/// A name for one thing that the engine is told.
+fn random() -> String {
+    bytes::random::<4>()
+        .map(|random| bytes::hex(&random))
+        .unwrap_or_default()
 }
 
 /// The names of the tools that a question offers.

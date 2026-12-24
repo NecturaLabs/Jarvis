@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 import pytest
 from scripted_program import scripts
 
-from jarvis.agent import Hooks
+from jarvis.agent import Hooks, Steer
 from jarvis.agent.constants import LOST
 from jarvis.operations import (
     Operation,
@@ -143,7 +143,18 @@ def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> N
 
     assert _agent(script).handle("What time is it?", hooks) == "It is noon."
     assert set(ABOUT_A_REQUEST) == {
-        *("say", "answering", "hush", "quiet", "slow", "session", "cue", "row", "done")
+        *(
+            "say",
+            "answering",
+            "hush",
+            "quiet",
+            "slow",
+            "session",
+            "cue",
+            "row",
+            "done",
+            "still_ends",
+        )
     }
     assert told.count("waking") == 1  # beside the others, on a thread of its own
     told.remove("waking")
@@ -219,6 +230,41 @@ def test_what_was_heard_of_the_reply_is_asked(program: Make) -> None:
     assert _agent(script).handle("Hi", Hooks(heard_reply=lambda: None)) == "All of it."
 
 
+def test_words_over_a_request_are_told_of_once_and_given_as_they_were_heard(program: Make) -> None:
+    script = program(
+        "while hear()['type'] != 'spoken_over': pass\n"
+        "time.sleep(0.2)\n"
+        "first = asks('words')\n"
+        "while hear()['type'] != 'spoken_over': pass\n"
+        "done(json.dumps([first, asks('words')]))\n"
+    )
+    waiting: list[str | Steer] = ["And at sea?"]
+    later = Steer("Play it.", Origin.PC_AUDIO, heard="It is", pc_overlap=True)
+
+    def steer() -> list[str | Steer]:
+        taken = waiting[:]
+        waiting[:] = [later] if taken != [later] else []
+        return taken
+
+    reply = _agent(script).handle("Hi", Hooks(steer=steer, steering=lambda: bool(waiting)))
+
+    about = {"origin": "owner_speech", "heard": "", "overlap": False}
+    assert json.loads(reply) == [
+        [{"text": "And at sea?", **about}],
+        [{"text": "Play it.", "origin": "pc_audio", "heard": "It is", "overlap": True}],
+    ]
+    assert json.loads(reply)[1][0].keys() == LINES["questions"]["words"]["answers"][1][0].keys()
+    told = [line["type"] for line in script.told[1:]]
+    assert told == ["ask", "spoken_over", "answer", "spoken_over", "answer"]
+
+
+def test_the_program_hears_whether_words_came_over_the_answer(program: Make) -> None:
+    script = program("done('Over.' if asks('until_heard') else 'Heard.')\n")
+
+    assert _agent(script).handle("Hi", Hooks(until_heard=lambda: True)) == "Over."
+    assert _agent(script).handle("Hi", Hooks(until_heard=lambda: False)) == "Heard."
+
+
 # --- when the program fails -----------------------------------------------------------------------
 
 
@@ -262,6 +308,26 @@ def test_a_lost_program_says_nothing_to_someone_who_stopped_it(program: Make) ->
 
     assert not _agent(script).handle("Hi", hooks)
     assert (said, ended) == (["One."], ["stopped"])
+
+
+def test_a_program_that_does_not_stop_is_left(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(voiceagent, "SILENT_S", 0.6)
+    ended: list[str] = []
+    hooks = Hooks(cancelled=lambda: True, finished=ended.append)
+
+    # One whose tool runs on says so, and is waited for.
+    ends = "for _ in range(4):\n    time.sleep(0.3)\n    tell('still_ends')\ndone('', 'stopped')\n"
+    began = time.monotonic()
+    assert not _agent(program(ends)).handle("Hi", hooks)
+    assert time.monotonic() - began >= 1.2
+
+    agent = _agent(program("time.sleep(20)\n"))
+    began = time.monotonic()
+    assert not agent.handle("Hi", hooks)
+    assert 0.6 <= time.monotonic() - began < 5
+    assert ended == ["stopped", "stopped"]
 
 
 def test_without_a_program_each_request_says_so(tmp_path: Path) -> None:

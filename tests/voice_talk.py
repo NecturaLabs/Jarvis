@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis import config, paths
-from jarvis.agent import Hooks
+from jarvis.agent import Hooks, Steer
 from jarvis.policy import Origin
 from jarvis_host.app import Jarvis, build
 
@@ -26,17 +26,24 @@ class Voice:
         """`asked` may say `stops_at`, a thing told whose number ends the request, and `heard`.
 
         With `makes_out`, seconds and whether they were a stop, words are said there that have to be
-        made out first.
+        made out first. `over` holds words that are said over the request: `at` a thing told and its
+        number, their `text`, and with it what else a `Steer` has.
         """
         super().__init__()
         self.asked = asked
         self.told: list[list[object]] = []
         self.stopped = threading.Event()
+        self.waiting: list[Steer] = []
         self.until = 0.0  # when the words that are made out are known
 
     def note(self, what: str, *about: object) -> None:
         """Keep something, and end the request when it was to end there."""
         self.told.append([what, *about])
+        for over in self.asked.get("over", ()):
+            if over["at"] == [what, sum(row[0] == what for row in self.told)]:
+                said: dict[str, Any] = {name: over[name] for name in over if name != "at"}
+                said["origin"] = Origin(said.get("origin", "owner_speech"))
+                self.waiting.append(Steer(**said))
         name, count = self.asked.get("stops_at", ["", 0])
         if name == what and sum(row[0] == what for row in self.told) >= count:
             seconds, is_stop = self.asked.get("makes_out", [0, True])
@@ -48,6 +55,16 @@ class Voice:
         """Whether the request is to end, once that is known."""
         time.sleep(max(0.0, self.until - time.monotonic()))
         return self.stopped.is_set()
+
+    def steer(self) -> list[Steer]:
+        """Give the words that were said over the request, once."""
+        taken, self.waiting = self.waiting, []
+        return taken
+
+    def until_heard(self) -> bool:
+        """Whether words were said over the answer while it was heard."""
+        self.note("until heard?")
+        return bool(self.waiting)
 
     def heard(self) -> str | None:
         """What of the reply was heard."""
@@ -79,6 +96,9 @@ class Voice:
             input_recording=self.asked.get("recording", ""),
             finished=lambda outcome: self.note("finished", outcome),
             heard_reply=self.heard,
+            steer=self.steer,
+            steering=lambda: bool(self.waiting),
+            until_heard=self.until_heard,
             answering=lambda: self.note("answering"),
             started_slow=lambda op: self.note("slow", op),
             narrate=self.narrate,

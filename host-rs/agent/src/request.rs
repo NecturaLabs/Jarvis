@@ -4,7 +4,7 @@
 use std::{
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use jarvis_gate::{Args, Request};
@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     audit::{Audit, rules},
     calls::Calls,
-    conversation::Conversation,
+    conversation::{self, Conversation},
     endings,
     fit::Fits,
     gate::Rules,
@@ -193,6 +193,10 @@ impl Keeps for Session {
             origin,
         };
         self.keep(|it| it.result(call, &shown));
+    }
+
+    fn added(&self, words: &str) {
+        self.keep(|it| it.added(words));
     }
 }
 
@@ -594,6 +598,14 @@ enum Came {
     Switched(Box<Turn>),
 }
 
+/// What the model reads before a request, and what it reads beside it.
+struct Begins {
+    instructions: String,
+    language: String,
+    /// What long-term memory holds on the request, once it was asked.
+    beside: Option<String>,
+}
+
 /// A request as one mode answers it.
 struct Round<'a> {
     jarvis: &'a Jarvis<'a>,
@@ -653,45 +665,66 @@ impl Round<'_> {
             keeps: Some(self.keeps),
             log: log::place(),
         };
-        let plain = self.plain(&works, &mut turn, asked);
-        let answer = plain.as_ref().map_or("", |(answer, _)| answer).to_owned();
-        let mut ended = None;
-        if answer.is_empty() {
-            let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
-            talk.ahead.is_over(self.stop, left);
-            let mut start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
-            if let Some((_, ran)) = plain {
-                start["ran"] = ran;
-            }
-            if !self.stop.is_set() {
-                ended = Some(works.run(&mut turn, start));
-            }
-        }
-        talk.learns(&turn);
-        if ended.as_ref().is_some_and(|it| !it.switched.is_empty()) {
-            return Ok(Came::Switched(turn.into()));
-        }
-        if let Some(finish) = ended.as_mut().and_then(|it| it.finish.as_mut()) {
-            turn.work = match finish["turn"]["work"].take() {
-                Value::Array(work) => work,
-                _ => Vec::new(),
-            };
-            let chat = &finish["chat"]["data"];
-            if setup.limits.is_routed {
-                let loaded = chat["groups"].as_array().into_iter().flatten();
-                let loaded = loaded.filter_map(Value::as_str).map(str::to_owned);
-                turn.loaded = loaded.collect();
-            }
-            talk.folded(chat, &seen);
-        }
-        let mut text = if answer.is_empty() {
-            self.ending(ended, &mut turn, talk, &seen)
-        } else {
-            answer
+        let persona = Path::new(&jarvis.place.state).join("persona.json");
+        let mut begins = Begins {
+            instructions,
+            language: notes::language(&persona),
+            beside: None,
         };
-        if !turn.is_said && !text.trim().is_empty() && !self.stop.is_set() {
-            self.hears.say(text.trim());
-        }
+        let (mut done, ran) = self.plain(&works, &mut turn, asked).unzip();
+        let mut text = loop {
+            let done = done.take().filter(|answer| !answer.is_empty());
+            let mut ended = None;
+            if done.is_none() {
+                if begins.beside.is_none() {
+                    let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
+                    talk.ahead.is_over(self.stop, left);
+                    let beside = recalled(&works, &mut turn, asked.words, &begins.language);
+                    begins.beside = Some(beside.trim_matches('\n').into());
+                }
+                let mut start = self.start(&turn, &seen, talk, asked, &begins);
+                if let Some(ran) = &ran {
+                    start["ran"] = ran.clone();
+                }
+                if !self.stop.is_set() {
+                    ended = Some(works.run(&mut turn, start));
+                }
+            }
+            talk.learns(&turn);
+            if ended.as_ref().is_some_and(|it| !it.switched.is_empty()) {
+                return Ok(Came::Switched(turn.into()));
+            }
+            if let Some(finish) = ended.as_mut().and_then(|it| it.finish.as_mut()) {
+                turn.work = match finish["turn"]["work"].take() {
+                    Value::Array(work) => work,
+                    _ => Vec::new(),
+                };
+                let chat = &finish["chat"]["data"];
+                if setup.limits.is_routed {
+                    let loaded = chat["groups"].as_array().into_iter().flatten();
+                    let loaded = loaded.filter_map(Value::as_str).map(str::to_owned);
+                    turn.loaded = loaded.collect();
+                }
+                talk.folded(chat, &seen);
+            }
+            let is_lost = ended.as_ref().is_some_and(|it| it.finish.is_none());
+            let text = done.unwrap_or_else(|| self.ending(ended, &mut turn, talk, &seen));
+            if turn.is_said || self.stop.is_set() {
+                break text;
+            }
+            // What was said over the request comes before why it has no answer.
+            if !text.trim().is_empty() && !self.hears.is_spoken_over() {
+                self.hears.say(text.trim());
+            }
+            // It begins again with words said over that. One that did something would do it again, and
+            // one whose engine was lost may find none for ever: there the words are the next request.
+            let began = Instant::now();
+            let is_over = self.hears.is_spoken_over() || self.hears.until_heard();
+            if !is_over || is_lost || !turn.actions.is_empty() || self.stop.is_set() {
+                break text;
+            }
+            turn.goes_on(began.elapsed(), &setup.limits);
+        };
         let name = self.close(talk, asked, &text, &mut turn);
         if turn.has_answered {
             let fits = Fits {
@@ -771,18 +804,18 @@ impl Round<'_> {
     /// What the engine is given of it.
     fn start(
         &self,
-        works: &Works<'_>,
-        turn: &mut Turn,
+        turn: &Turn,
         seen: &Conversation,
         talk: &Talk,
         asked: &Words<'_>,
-        instructions: String,
+        begins: &Begins,
     ) -> Value {
-        let persona = Path::new(&self.jarvis.place.state).join("persona.json");
-        let language = notes::language(&persona);
-        let mut parts = vec![json!({"text": asked.words, "origin": "user"})];
-        let beside = recalled(works, turn, asked.words, &language);
-        let beside = beside.trim_matches('\n');
+        // With words that joined it before it went on in this mode.
+        let words = std::iter::once(asked.words).chain(turn.added.iter().map(String::as_str));
+        let mut parts: Vec<_> = words
+            .map(|words| json!({"text": words, "origin": "user"}))
+            .collect();
+        let beside = begins.beside.as_deref().unwrap_or_default();
         if !beside.trim().is_empty() {
             parts.push(json!({"text": beside, "origin": "own"}));
         }
@@ -794,8 +827,8 @@ impl Round<'_> {
             session: is_kept.then_some(session),
             parts,
             pictures: Vec::new(),
-            instructions,
-            language: &language,
+            instructions: begins.instructions.clone(),
+            language: &begins.language,
             is_heard: self.setup.front == Front::Voice,
             seconds: turn.left(),
             thinking: turn.thinking.as_ref(),
@@ -816,7 +849,7 @@ impl Round<'_> {
         let mut name = String::new();
         if turn.has_answered || !turn.has_failed {
             name = talk.remember(
-                asked.words.into(),
+                with_added(asked.words, turn),
                 as_said(text, turn.is_stopped),
                 turn,
                 asked.when,
@@ -919,6 +952,23 @@ impl Round<'_> {
             None => endings::without_answer(turn, text("code"), self.audit),
         }
     }
+}
+
+/// The words of a request, with those that joined it and that its work does not have.
+fn with_added(words: &str, turn: &Turn) -> String {
+    let mut all = words.to_owned();
+    for added in &turn.added {
+        let line = format!("{} {added}", conversation::added());
+        let is_there = |message: &Value| {
+            let words = message["content"].as_str().unwrap_or_default();
+            message["role"] == "user" && words.contains(&**added)
+        };
+        if !turn.work.iter().any(is_there) {
+            all += "\n";
+            all += &line;
+        }
+    }
+    all
 }
 
 /// What long-term memory holds on the user's words, for this request alone. Nothing when that takes long,

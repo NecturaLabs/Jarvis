@@ -14,6 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread,
@@ -35,7 +36,7 @@ use crate::{
     groups::{self, service},
     modes::Shared,
     request::{Beside, Jarvis, Reply, Wish},
-    run::Hears,
+    run::{Hears, Over},
     server::Servers,
     shortcuts::Reach,
     tool::Group,
@@ -84,6 +85,10 @@ enum Said {
         request: String,
         what: What,
     },
+    /// Words were said over the request. They wait until it asks for them.
+    SpokenOver {
+        request: String,
+    },
     /// Of a `question`, by its number.
     Answer {
         question: u64,
@@ -93,7 +98,24 @@ enum Said {
 
 struct Job {
     asks: Asks,
+    now: Now,
+}
+
+/// What the service says of a request while it runs.
+#[derive(Clone)]
+struct Now {
     stop: Stop,
+    /// Words that were said over it wait.
+    is_over: Arc<AtomicBool>,
+}
+
+impl Now {
+    fn of(service: &Arc<OwnedFd>) -> Self {
+        Self {
+            stop: Stop::asked_by(service.clone()),
+            is_over: Arc::default(),
+        }
+    }
 }
 
 enum Asks {
@@ -118,7 +140,7 @@ struct Link {
     write: Mutex<UnixStream>,
     /// None once the service is gone.
     open: Mutex<Option<Open>>,
-    running: Mutex<Option<(String, Stop)>>,
+    running: Mutex<Option<(String, Now)>>,
 }
 
 impl Link {
@@ -153,8 +175,8 @@ impl Link {
     /// Ends what waits for the service, as it is gone.
     fn is_over(&self) {
         *lock(&self.open) = None;
-        if let Some((_, stop)) = &*lock(&self.running) {
-            stop.set();
+        if let Some((_, now)) = &*lock(&self.running) {
+            now.stop.set();
         }
     }
 }
@@ -163,7 +185,7 @@ impl Link {
 struct Service<'a> {
     link: &'a Link,
     request: &'a str,
-    stop: &'a Stop,
+    now: &'a Now,
 }
 
 impl Service<'_> {
@@ -224,8 +246,30 @@ impl Hears for Service<'_> {
 
     fn before_a_step(&self) {
         if self.ask("goes_on", json!({})) != true {
-            self.stop.set();
+            self.now.stop.set();
         }
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.now.is_over.load(Ordering::Acquire)
+    }
+
+    fn words(&self) -> Vec<Over> {
+        // Before the question: what is said after its answer is told again.
+        self.now.is_over.store(false, Ordering::Release);
+        let said = self.ask("words", json!({}));
+        serde_json::from_value(said).unwrap_or_else(|_| {
+            self.now.stop.set(); // the service is gone, or makes no sense
+            Vec::new()
+        })
+    }
+
+    fn until_heard(&self) -> bool {
+        self.ask("until_heard", json!({})) == true
+    }
+
+    fn still_ends(&self) {
+        self.tell("still_ends", json!({}));
     }
 
     fn session(&self, name: &str) {
@@ -307,8 +351,8 @@ fn listen(
                 commands,
             } => {
                 ensure!(origin == "owner_speech", "nobody else may ask yet");
-                let stop = Stop::asked_by(service.clone());
-                let before = lock(&link.running).replace((request.clone(), stop.clone()));
+                let now = Now::of(service);
+                let before = lock(&link.running).replace((request.clone(), now.clone()));
                 ensure!(before.is_none(), "a second request came during one");
                 let wish = Wish {
                     words,
@@ -322,7 +366,7 @@ fn listen(
                     commands,
                 };
                 let asks = Asks::Answer(wish);
-                if gives.send(Job { asks, stop }).is_err() {
+                if gives.send(Job { asks, now }).is_err() {
                     bail!("nobody works any more");
                 }
             }
@@ -330,16 +374,23 @@ fn listen(
                 link.was_read(&request, None); // the request reads what it needs
             }
             Said::Ahead { request, what } => {
-                let (asks, stop) = (Asks::Ahead(request, what), Stop::asked_by(service.clone()));
-                if gives.send(Job { asks, stop }).is_err() {
+                let (asks, now) = (Asks::Ahead(request, what), Now::of(service));
+                if gives.send(Job { asks, now }).is_err() {
                     bail!("nobody works any more");
                 }
             }
             Said::Stop { request } => {
-                if let Some((name, stop)) = &*lock(&link.running)
+                if let Some((name, now)) = &*lock(&link.running)
                     && *name == request
                 {
-                    stop.set();
+                    now.stop.set();
+                }
+            }
+            Said::SpokenOver { request } => {
+                if let Some((name, now)) = &*lock(&link.running)
+                    && *name == request
+                {
+                    now.is_over.store(true, Ordering::Release);
                 }
             }
             Said::Answer { question, said } => {
@@ -410,7 +461,7 @@ fn lost(job: &Job, link: &Link, why: &str) {
     let service = Service {
         link,
         request: name,
-        stop: &job.stop,
+        now: &job.now,
     };
     service.say(&text);
     let outcome = "failed";
@@ -471,16 +522,16 @@ fn answers(
             Asks::Ahead(name, what) => {
                 let (link, name) = (link.clone(), name.clone());
                 let tells = Box::new(move |read| link.was_read(&name, read));
-                jarvis.reads_ahead(&mut talk, *what, &job.stop, tells);
+                jarvis.reads_ahead(&mut talk, *what, &job.now.stop, tells);
                 continue;
             }
         };
         let service = Service {
             link,
             request: &wish.name,
-            stop: &job.stop,
+            now: &job.now,
         };
-        match jarvis.answer(&mut talk, wish, &service, &job.stop) {
+        match jarvis.answer(&mut talk, wish, &service, &job.now.stop) {
             Ok(reply) => done(&service, &reply),
             Err(why) => lost(&job, link, &why),
         }
@@ -504,6 +555,13 @@ mod tests {
         let mut names: Vec<&str> = of.as_object().unwrap().keys().map(String::as_str).collect();
         names.sort_unstable();
         names
+    }
+
+    fn now() -> Now {
+        Now {
+            stop: Stop::default(),
+            is_over: Arc::default(),
+        }
     }
 
     /// The service and this program, with a line between them.
@@ -558,7 +616,7 @@ mod tests {
     fn the_service_is_read_by_the_contract() {
         let about: About = serde_json::from_value(CONTRACT["hello"].clone()).unwrap();
         assert!(about.voice.speaks && about.voice.recalls_s == 180);
-        let kinds = ["ahead", "answer", "ask", "stop"];
+        let kinds = ["ahead", "answer", "ask", "spoken_over", "stop"];
         assert_eq!(names(&CONTRACT["to_agent"]), kinds);
         for (kind, fields) in CONTRACT["to_agent"].as_object().unwrap() {
             let mut least = fields["required"].clone();
@@ -581,12 +639,12 @@ mod tests {
     #[test]
     fn the_service_is_told_by_the_contract() {
         let mut ends = Ends::new();
-        let stop = Stop::default();
+        let now = now();
         {
             let service = Service {
                 link: &ends.link,
                 request: "r",
-                stop: &stop,
+                now: &now,
             };
             service.say("It is noon.");
             service.answering();
@@ -596,13 +654,14 @@ mod tests {
             service.session("s1");
             service.waking();
             service.still_waiting();
+            service.still_ends();
             service.recorded(&json!({"event": "request"}));
             service.link.was_read("r", Some(true));
             let (text, outcome) = ("It is noon.".into(), "completed");
             done(&service, &Reply { text, outcome });
         }
         let mut told = Vec::new();
-        for _ in 0..11 {
+        for _ in 0..12 {
             let said = line(&mut ends);
             let kind = said["type"].as_str().unwrap().to_owned();
             let mut wanted = names(&CONTRACT["from_agent"][&kind]);
@@ -620,10 +679,19 @@ mod tests {
 
     #[test]
     fn a_question_waits_for_its_answer() {
-        let asks: [(&str, Question); 3] = [
+        let asks: [(&str, Question); 5] = [
+            ("until_heard", |it| it.until_heard().into()),
+            ("words", |it| {
+                let words = it.words().into_iter();
+                let words = words.map(|over| {
+                    json!({"text": over.text, "origin": over.origin, "heard": over.heard,
+                           "overlap": over.overlap})
+                });
+                words.collect()
+            }),
             ("goes_on", |it| {
                 it.before_a_step();
-                it.stop.is_set().into()
+                it.now.stop.is_set().into()
             }),
             ("narrate", |it| it.narrate("Let me look.").into()),
             ("heard", |it| it.heard().into()),
@@ -632,15 +700,15 @@ mod tests {
             let form = &CONTRACT["questions"][what];
             for answer in form["answers"].as_array().unwrap() {
                 let mut ends = Ends::new();
-                let stop = Stop::default();
+                let now = now();
                 let came = thread::scope(|scope| {
                     let asked = {
-                        let (link, stop) = (&ends.link, &stop);
+                        let (link, now) = (&ends.link, &now);
                         scope.spawn(move || {
                             ask(&Service {
                                 link,
                                 request: "r",
-                                stop,
+                                now,
                             })
                         })
                     };
@@ -720,6 +788,25 @@ mod tests {
     }
 
     #[test]
+    fn words_over_a_request_wait_until_it_asks_for_them() {
+        let over = r#"{"type": "spoken_over", "request": "r"}"#;
+        let another = over.replace(r#""r""#, r#""s""#);
+        for (lines, waits) in [
+            (&[ASK, over] as &[&str], true),
+            (&[ASK, &another], false),
+            (&[over, ASK], false),
+        ] {
+            let (read, jobs) = Ends::new().hears(lines);
+            read.unwrap();
+            assert_eq!(
+                jobs[0].now.is_over.load(Ordering::Acquire),
+                waits,
+                "{lines:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stop_ends_the_request_it_names() {
         let stop = |name: &str| format!(r#"{{"type": "stop", "request": "{name}"}}"#);
         for (name, ends) in [("r", true), ("another", false)] {
@@ -735,10 +822,10 @@ mod tests {
                 writeln!(sends, "{ASK}\n{}", stop(name)).unwrap();
                 let job = jobs.recv().unwrap();
                 let since = std::time::Instant::now();
-                while !job.stop.is_set() && since.elapsed() < Duration::from_millis(200) {
+                while !job.now.stop.is_set() && since.elapsed() < Duration::from_millis(200) {
                     thread::sleep(Duration::from_millis(1));
                 }
-                assert_eq!(job.stop.is_set(), ends);
+                assert_eq!(job.now.stop.is_set(), ends);
                 sends.shutdown(std::net::Shutdown::Both).unwrap();
                 listens.join().unwrap().unwrap();
             });
@@ -748,18 +835,14 @@ mod tests {
     #[test]
     fn a_service_that_is_gone_ends_its_request() {
         let both = Ends::new();
-        let stop = Stop::default();
-        *lock(&both.link.running) = Some(("r".into(), stop.clone()));
+        let now = now();
+        *lock(&both.link.running) = Some(("r".into(), now.clone()));
         thread::scope(|scope| {
             let asked = {
-                let (link, stop) = (&both.link, &stop);
+                let (link, now) = (&both.link, &now);
                 scope.spawn(move || {
                     let request = "r";
-                    let service = Service {
-                        link,
-                        request,
-                        stop,
-                    };
+                    let service = Service { link, request, now };
                     service.narrate("Let me look.")
                 })
             };
@@ -767,7 +850,7 @@ mod tests {
             both.link.is_over();
             assert!(!asked.join().unwrap());
         });
-        assert!(stop.is_set());
+        assert!(now.stop.is_set());
         // Nothing waits for one that is gone.
         assert_eq!(both.link.ask(json!({"what": "goes_on"})), Value::Null);
     }

@@ -19,10 +19,12 @@ import logging
 import queue
 import socket
 import threading
+import time
 import weakref
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 from jarvis import logfiles
+from jarvis.agent import Steer
 from jarvis.agent.constants import LOST
 from jarvis.jsonutil import obj
 from jarvis.policy import Origin
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LOOK_S: Final = 0.02  # how often a stop is looked for
+SILENT_S: Final = 30.0  # without a word from one that is to stop: it says so while a tool runs on
 AHEAD_S: Final = 75.0  # longer than the model may read ahead (`host-rs/agent/src/ahead.rs`)
 OUTCOMES: Final = frozenset({"completed", "stopped", "failed"})
 
@@ -104,7 +107,8 @@ class _Request:
         super().__init__()
         self._tools = VoiceTools(tools, hooks)
         self._line, self._name, self._hooks = line, name, hooks
-        self._stopped = False
+        self._stopped = self._told_over = False
+        self._last = time.monotonic()  # when it last said something, or was told to stop
         self._cue: threading.Thread | None = None
 
     def run(self, **asked: object) -> tuple[str, Outcome]:
@@ -133,7 +137,11 @@ class _Request:
                 said = self._line.said.get(timeout=LOOK_S)
             except queue.Empty:
                 self._look()
+                if self._stopped and time.monotonic() - self._last > SILENT_S:
+                    log.error("the program that answers does not stop")  # ruff: ignore[logging-error-instead-of-exception] - nothing was sent
+                    raise _LostError from None
                 continue
+            self._last = time.monotonic()
             if said is None:
                 self._line.said.put(None)  # for whoever asks next
                 raise _LostError
@@ -151,11 +159,16 @@ class _Request:
                 raise _LostError from exc
 
     def _look(self) -> None:
-        if not self._stopped and self._hooks.cancelled():  # waits while words are made out
+        if self._stopped:
+            return
+        if self._hooks.cancelled():  # waits while words are made out
             self._stop()
+        elif not self._told_over and self._hooks.steering():
+            self._told_over = True
+            self._line.send("spoken_over", request=self._name)
 
     def _stop(self) -> None:
-        self._stopped = True
+        self._stopped, self._last = True, time.monotonic()
         self._line.send("stop", request=self._name)
 
     def _settle(self) -> None:
@@ -178,7 +191,7 @@ class _Request:
             hooks.session(str(said["name"]))
         elif kind == "slow":
             hooks.started_slow(str(said["tool"]))
-        else:
+        elif kind != "still_ends":
             {"answering": hooks.answering, "hush": hooks.hush, "quiet": hooks.quiet}[kind]()
 
     def _says(self, said: dict[str, Any]) -> None:
@@ -214,6 +227,13 @@ class _Request:
                 said = self._hooks.narrate(str(asked["line"]))
             case "cut_call":
                 said = self._tools.start_of(str(asked["name"]), str(asked["arguments"]))
+            case "words":
+                self._told_over = False  # those said from now on are told again
+                said = [self._over(steer) for steer in self._hooks.steer()]
+            case "until_heard":
+                self._settle()
+                said = self._hooks.until_heard()
+                self._look()  # a stop, or the words, before the answer
             case "heard":
                 self._settle()
                 said = self._hooks.heard_reply()
@@ -221,9 +241,16 @@ class _Request:
                 raise _LostError
         self._line.send("answer", question=asked["question"], said=said)
 
+    @staticmethod
+    def _over(steer: str | Steer) -> dict[str, object]:
+        """Return words said over the request, as whose they are by how they were heard."""
+        said = steer if isinstance(steer, Steer) else Steer(steer)
+        about = {"origin": said.origin.value, "heard": said.heard, "overlap": said.pc_overlap}
+        return {"text": said.text, **about}
+
     def _hears_nothing(self, said: dict[str, Any]) -> None:
         if said["type"] == "question":
-            answer = False if said["what"] == "goes_on" else None
+            answer = {"goes_on": False, "until_heard": False, "words": []}.get(said["what"])
             self._line.send("answer", question=said["question"], said=answer)
 
 

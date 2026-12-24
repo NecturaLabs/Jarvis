@@ -115,6 +115,8 @@ pub struct Turn {
     pub introduced: HashSet<String>,
     /// The conversation is to be forgotten once the request is over.
     pub forgets: bool,
+    /// Words that the user added while it ran.
+    pub added: Vec<String>,
     /// The messages after the words of the request, as the model read them last.
     pub work: Vec<Value>,
 }
@@ -178,6 +180,7 @@ impl Turn {
             loaded: Vec::new(),
             introduced: HashSet::new(),
             forgets: false,
+            added: Vec::new(),
             work: Vec::new(),
         }
     }
@@ -193,6 +196,7 @@ impl Turn {
         self.had_tried = before.had_tried || before.has_tried;
         self.introduced = before.introduced;
         self.forgets = before.forgets;
+        self.added = before.added;
         // What it refused once, and what somebody gave it, counts for its messages to come.
         (self.once, self.message, self.beside) = (before.once, before.message, before.beside);
         let mut given = before.given;
@@ -200,6 +204,20 @@ impl Turn {
             .remembered
             .clone_from(&self.given.remembered);
         self.given = given;
+    }
+
+    /// Notes words that the user added while it ran. The model may act on them, and look things up for them.
+    pub fn adds(&mut self, words: &str) {
+        self.request().added(words.into());
+        Arc::make_mut(&mut self.given).words.push(words.into());
+        (self.lookups, self.idle, self.is_stalled) = (0, 0, false);
+        self.added.push(words.into());
+    }
+
+    /// Gives it back the time in which the user listened, and more for the words said over the answer.
+    pub fn goes_on(&mut self, listened: Duration, limits: &Limits) {
+        let more = self.started.elapsed() + Duration::from_secs_f64(limits.max_seconds);
+        self.limit = (self.limit + listened).max(more);
     }
 
     /// The request, to note something in it. Calls that run keep it as it was.

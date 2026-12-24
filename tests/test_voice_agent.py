@@ -141,6 +141,80 @@ TALKS = {
         [{"words": "Forget what we said."}, ASKS],
         [calls(("forget_conversation", {})), said("Forgotten."), said("Noon.")],
     ),
+    "spoken over while it is heard": Talk(
+        [
+            {
+                **ASKS,
+                "over": [{"at": ["until heard?", 1], "text": "And at sea?", "heard": "It is"}],
+            },
+            ASKS,
+        ],
+        [said("It is noon."), SUM, said("There too."), said("Noon.")],
+    ),
+    "spoken over twice": Talk(
+        [
+            {
+                **ASKS,
+                "over": [
+                    {"at": ["until heard?", 1], "text": "And at sea?", "heard": "It is"},
+                    {"at": ["until heard?", 2], "text": "And in 12 hours?"},
+                ],
+            },
+            ASKS,
+        ],
+        [said("It is noon."), said("There too."), said("Midnight."), said("Noon.")],
+    ),
+    "spoken over as it is written": Talk(
+        [{**ASKS, "over": [{"at": ["say", 1], "text": "Shorter.", "heard": "It is noon."}]}],
+        [{"slowly": ["It is noon. The", " sun is high. Have", " a good day."]}, said("Noon.")],
+    ),
+    "spoken over as a tool runs": Talk(
+        [{**ASKS, "over": [{"at": ["row", 3], "text": "Times 13."}]}],
+        [SUM, calls(("calculate", {"expression": "12 * 13"})), said("156.")],
+    ),
+    "spoken over before several tools": Talk(
+        [{**ASKS, "over": [{"at": ["row", 3], "text": "Never mind."}]}],
+        [
+            calls(("calculate", {"expression": "1 + 1"}), ("calculate", {"expression": "2 + 2"})),
+            said("Fine."),
+        ],
+    ),
+    "spoken over by PC audio": Talk(
+        [
+            {
+                **ASKS,
+                "over": [
+                    {"at": ["row", 2], "text": "Play a song.", "origin": "pc_audio"},
+                    {"at": ["until heard?", 1], "text": "Call me.", "origin": "pc_audio"},
+                ],
+            }
+        ],
+        [SUM, SUM, said("Noon."), said("Noon again.")],
+    ),
+    "spoken over without a word": Talk(
+        [{**ASKS, "over": [{"at": ["until heard?", 1], "text": " "}]}], [said("Noon.")]
+    ),
+    "spoken over, then stopped": Talk(
+        [
+            {
+                **ASKS,
+                "over": [{"at": ["until heard?", 1], "text": "And at sea?"}],
+                "stops_at": ["until heard?", 1],
+                "heard": "It is",
+            },
+            ASKS,
+        ],
+        [said("It is noon."), said("Noon.")],
+    ),
+    "spoken over by a model that is down": Talk(
+        [{**ASKS, "over": [{"at": ["until heard?", 1], "text": "And at sea?"}]}, ASKS],
+        [said("It is noon."), b"no", b"no", b"no", b"no", said("Noon.")],
+    ),
+    "spoken over without its work kept": Talk(
+        [{**ASKS, "over": [{"at": ["until heard?", 1], "text": "And at sea?"}]}, ASKS],
+        [said("It is noon."), SUM, said("There too."), said("Noon.")],
+        'memory_detail = "condensed"\n',
+    ),
     "in memory alone": Talk(
         [ASKS, {**ASKS, "restarts": True}],
         [SUM, said("144."), said("Noon.")],

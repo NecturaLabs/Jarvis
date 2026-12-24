@@ -16,6 +16,7 @@
       "optional": { "recording": "/run/user/1000/request.wav", "echo": "", "overlap": true, "wake_gap_s": 2.5, "commands": "any" }
     },
     "ahead": { "required": { "request": "a1", "what": "conversation" }, "optional": {} },
+    "spoken_over": { "required": { "request": "r1" }, "optional": {} },
     "stop": { "required": { "request": "r1" }, "optional": {} },
     "answer": { "required": { "question": 1, "said": true }, "optional": {} }
   },
@@ -24,6 +25,7 @@
     "answering": {},
     "hush": {},
     "quiet": {},
+    "still_ends": {},
     "slow": { "tool": "web_read" },
     "session": { "name": "s1" },
     "cue": { "name": "waking" },
@@ -34,6 +36,14 @@
   "questions": {
     "goes_on": { "asks": {}, "answers": [true, false] },
     "narrate": { "asks": { "line": "Let me look." }, "answers": [true, false] },
+    "words": {
+      "asks": {},
+      "answers": [
+        [],
+        [{ "text": "And tomorrow?", "origin": "owner_speech", "heard": "It is", "overlap": false }]
+      ]
+    },
+    "until_heard": { "asks": {}, "answers": [true, false] },
     "heard": { "asks": {}, "answers": ["It is", null] },
     "cut_call": { "asks": { "name": "sing", "arguments": "{\"notes\": [" }, "answers": [{}, null] },
     "tool": {

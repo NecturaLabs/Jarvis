@@ -43,6 +43,17 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   meanwhile is made ready beside it, and only its question to the model waits.
 - Nothing is read ahead while a request runs or another reading does.
 
+### Words over a request
+
+- The service says once that words wait. The program asks for them where the request can take them: while the model
+  writes, before a call begins, or after the calls that run. It asks after its last sentence, too, and waits until that
+  was heard. Words that it did not take are the next request.
+- A call that was decided before the words came is not made. The model reads them first.
+- Words over the sentence that says why there is no answer begin the request again, but only when it did nothing yet:
+  a second run would do the same again. Python's loop began it again in either case.
+- A program that is told to stop has 30 seconds to end, or to say that a tool still runs. Then the service starts
+  another, and the request counts as stopped.
+
 ## Consequences
 
 - Good: one loop, one gate and one set of tools for every front of the PC.

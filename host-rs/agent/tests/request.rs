@@ -11,7 +11,7 @@ use std::{
         mpsc::{Receiver, channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use home::{Home, Nowhere};
@@ -19,7 +19,7 @@ use jarvis_agent::{
     ahead::What,
     groups,
     request::{Jarvis, Mark, Modes, Reply, Wish},
-    run::Hears,
+    run::{Hears, Over},
     talk::Talk,
     tool::{Asked, Done, Failed, Group},
 };
@@ -127,6 +127,16 @@ fn ask_with(
     answers: Vec<Answers>,
     stop: &Stop,
 ) -> After {
+    ask_heard((groups, now), home, words, answers, (&Quiet, stop))
+}
+
+fn ask_heard(
+    (groups, now): (Groups, Mode),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
+    (hears, stop): (&dyn Hears, &Stop),
+) -> After {
     let model = Arc::new(Scripted {
         answers: Mutex::new(answers.into()),
         asked: Mutex::default(),
@@ -150,7 +160,7 @@ fn ask_with(
     };
     let mut talk = jarvis.talk().unwrap();
     let reply = jarvis
-        .answer(&mut talk, &Wish::of(words), &Quiet, stop)
+        .answer(&mut talk, &Wish::of(words), hears, stop)
         .unwrap();
     // The mark is gone with the request.
     assert!(mode::nobody_answering(&home.place).unwrap().is_some());
@@ -448,6 +458,83 @@ fn a_request_without_an_answer_says_why() {
     let empty = |_: &Stop, _: Duration| Ok(answer(json!({}), "stop"));
     let silent = said(vec![pause(), Box::new(empty), Box::new(empty)]);
     assert_eq!((&*silent.text, silent.outcome), ("Done.", "completed"));
+}
+
+/// Says words over what it hears first, once the model is asked again.
+#[derive(Default)]
+struct SpeaksOver {
+    said: Mutex<Vec<String>>,
+    from: Mutex<Option<Instant>>,
+}
+
+impl Hears for SpeaksOver {
+    fn say(&self, words: &str) {
+        self.said.lock().unwrap().push(words.into());
+    }
+
+    fn until_heard(&self) -> bool {
+        let mut from = self.from.lock().unwrap();
+        let is_first = from.is_none();
+        from.get_or_insert_with(|| Instant::now() + Duration::from_millis(200));
+        is_first
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.said.lock().unwrap().len() == 1
+            && self
+                .from
+                .lock()
+                .unwrap()
+                .is_some_and(|from| from < Instant::now())
+    }
+
+    fn words(&self) -> Vec<Over> {
+        self.said.lock().unwrap().push(String::new());
+        vec![Over {
+            text: "And at sea?".into(),
+            origin: "owner_speech".into(),
+            heard: String::new(),
+            overlap: false,
+        }]
+    }
+}
+
+#[test]
+fn words_over_why_there_is_no_answer_begin_the_request_again() {
+    let home = Home::new(SETTINGS);
+    let hears = SpeaksOver::default();
+    let fails = || -> Answers { Box::new(|_, _| Err(fault(Kind::Lost))) };
+    let answers = vec![fails(), Box::new(waits), replies("Cold.")];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard(
+        (tools, Mode::Normal),
+        &home,
+        "How warm is it?",
+        answers,
+        both,
+    );
+    assert_eq!(after.reply.text, "Cold.");
+    let asked = after.asked.last().unwrap()["messages"].to_string();
+    assert!(
+        asked.contains("How warm is it?") && asked.contains("And at sea?"),
+        "{asked}"
+    );
+}
+
+#[test]
+fn a_request_that_did_something_is_not_begun_again() {
+    let home = Home::new(SETTINGS);
+    let hears = SpeaksOver::default();
+    let pause = calls(&[("spotify_pause", json!({}))]);
+    let answers: Vec<Answers> = vec![pause, Box::new(|_, _| Err(fault(Kind::Lost)))];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard((tools, Mode::Normal), &home, "Pause.", answers, both);
+    assert_eq!(
+        after.reply.text,
+        "I paused it. My model isn't answering right now."
+    );
+    assert_eq!(after.asked.len(), 2);
+    assert!(!after.events().contains(&"steered")); // they are the next request
 }
 
 #[test]
