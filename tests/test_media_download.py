@@ -265,14 +265,13 @@ def test_what_a_sandbox_left_is_read_only_when_it_is_a_file(tmp_path: Path) -> N
     (tmp_path / "link").symlink_to(tmp_path / "file")
     (tmp_path / "folder").mkdir()
     os.mkfifo(tmp_path / "pipe")
-    before = open_files.count()
 
     assert download.read_regular(tmp_path / "file", 5) == b"words"
     assert download.read_regular(tmp_path / "file", 4) is None
     for name in ("link", "folder", "pipe", "none"):
         assert download.read_regular(tmp_path / name, 5) is None
 
-    assert open_files.count() == before
+    assert open_files.within(tmp_path) == []
 
 
 @pytest.mark.parametrize("kind", ["pipe", "folder"])
