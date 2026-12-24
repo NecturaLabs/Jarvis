@@ -201,6 +201,19 @@ fn no_memory_is_given_once_the_search_is_switched_off() {
 }
 
 #[test]
+fn the_audit_log_has_words_only_as_the_user_allows() {
+    for (settings, is_kept) in [("full", true), ("digest", false)] {
+        let home = Home::new(&format!("[privacy]\naudit_text = \"{settings}\"\n"));
+        voice(&home, &groups::all, vec![replies("Hm.")], |bench| {
+            bench.says(&mut bench.talk(|_| {}), "Remember the milk.", users());
+        });
+        let log = fs::read_to_string(state(&home).join("audit.jsonl")).unwrap();
+        assert_eq!(log.contains("the milk"), is_kept, "{log}");
+        assert_eq!(log.contains("text_sha256"), !is_kept, "{log}");
+    }
+}
+
+#[test]
 fn who_is_heard_is_named_by_the_programs_that_are_listened_to() {
     for (apps, source) in [
         ("[\" discord \"]", "discord"),
