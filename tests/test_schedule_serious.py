@@ -4,11 +4,12 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent
 from schedule_jobs import JobStore, ScheduleOps, schedule_program
 from test_agent import Counter, ScriptedModel
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Registry, request_scope
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation

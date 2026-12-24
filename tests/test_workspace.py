@@ -7,14 +7,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from run_commands import Ran, ShellOps, command_programs
+from rust_agent import Agent, Limits
 from test_agent import Clock, Counter, ScriptedModel
 from told_about import facts, needs_program, told_about
 from worked_files import FileOps, kept_program
 
 from jarvis import paths
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import DEFAULT_WORKSPACE, Config, ConfigError, FilesConfig, ShellConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     Operation,
     OperationError,

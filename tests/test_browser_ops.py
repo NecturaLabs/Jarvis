@@ -13,13 +13,14 @@ import httpx
 import pytest
 from looked_up import needs_program, ops_on, web_programs
 from PIL import Image
+from rust_agent import Agent
 from test_agent import Clock, ScriptedModel
 from test_web_browser import PAGE_REFS, FakeAgentBrowser, FakeProxy, Page, Timers
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     OperationError,

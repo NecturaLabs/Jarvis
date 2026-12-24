@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent
 from test_spotify_ops import (
     EPISODE,
     NIGHT_FERRY,
@@ -18,8 +19,8 @@ from test_spotify_ops import (
 )
 
 from jarvis import shortcuts
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach

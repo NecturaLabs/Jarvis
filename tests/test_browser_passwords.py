@@ -7,17 +7,16 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 from looked_up import web_programs
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 from test_browser_ops import PREVIEW, Previews, Setup
 from test_web_addresses import Net
 from test_web_browser import PAGE_REFS, Page
 from test_web_browser import browser_exit as browser_exit  # ruff: ignore[useless-import-alias] - share the autouse fixture
 
-from jarvis.agent import Agent, CallShown, Hooks, Steer
-from jarvis.agent.limits import Limits
-from jarvis.agent.turn import kept_work
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import CallShown, Hooks, Steer
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -439,9 +438,7 @@ def _png() -> bytes:
 def test_words_typed_into_a_page_are_not_kept_from_the_models_own_call() -> None:
     broken = _call("browser_act", {})
     broken["tool_calls"][0]["function"]["arguments"] = f'{{"text": "{PASSWORD}"'
-    answer = {"role": "tool", "tool_call_id": "c1", "content": "Done."}
-    work = kept_work([SIGN_IN, answer])
-    for kept in (work, assistant_content(SIGN_IN), assistant_content(broken)):
+    for kept in (assistant_content(SIGN_IN), assistant_content(broken)):
         assert "browser_act" in repr(kept)
         assert not _held(repr(kept))
     assert _held(repr(assistant_content(_call("web_search", {"query": PASSWORD}))))

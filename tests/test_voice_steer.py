@@ -8,6 +8,7 @@ request ended before taking are answered as a request of their own.
 import threading
 from typing import TYPE_CHECKING, override
 
+from rust_agent import Agent as RealAgent
 from scripted_model import ScriptedModel, say
 from test_voice import (
     CFG,
@@ -26,9 +27,8 @@ from test_voice import (
     until,
 )
 
-from jarvis.agent import Agent as RealAgent
-from jarvis.agent import Steer
 from jarvis.audit import AuditLog
+from jarvis.hooks import Steer
 from jarvis.operations import Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
@@ -42,8 +42,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
     from test_voice import Speaker
 
-    from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
+    from jarvis.hooks import Hooks
 
 PC_APPS = CFG  # PC audio listens to named apps (`audio.pc_audio_apps`), as by default
 EVERY_OUTPUT = CFG.model_copy(update={"pc_audio_apps": []})

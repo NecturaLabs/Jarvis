@@ -55,8 +55,8 @@ if TYPE_CHECKING:
     import onnxruntime as ort
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
+    from jarvis.hooks import Hooks
     from jarvis_host.audio import AzureWake
 
 # A request that ends on 0.7 s of silence, so a second of microphone follows the wake.

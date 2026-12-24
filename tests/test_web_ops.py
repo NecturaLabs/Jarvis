@@ -14,18 +14,18 @@ import httpx
 import pytest
 from looked_up import needs_program, ops_on, read_ahead, web_programs, wire
 from PIL import Image
+from rust_agent import Agent
 
 from jarvis import contract, pictures, wording
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import (
     ClockConfig,
     Config,
     OwnerConfig,
     ResearchConfig,
-    ToolsConfig,
     WeatherConfig,
 )
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -2443,7 +2443,7 @@ def _wired(
 ) -> Registry:
     """Return a channel's registry as `build` makes it, its web tools answered by `net`."""
     wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
-    config = Config(tools=ToolsConfig(gate="python"))  # Rust's needs its program
+    config = Config()
     return app_module.channel_registry(
         config, [], app_module.channel_limits(config, channel), channel, off=off
     )
