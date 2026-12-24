@@ -363,6 +363,8 @@
   {
     "why": "The reminder after a call written as text is the engine's. Neither says the text.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::a_call_that_is_written_as_text_is_not_shown_and_the_model_is_asked_again",
+      "host-rs/agent/tests/run.rs::marks_of_the_history_that_the_model_copied_are_not_shown",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
     "tests": [
