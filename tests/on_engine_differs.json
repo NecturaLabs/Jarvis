@@ -16,7 +16,9 @@
   {
     "why": "Only the page of Jarvis Web shows words before a sentence is whole. Its requests take another road.",
     "covered_by": [
-      "tests/test_webchat_engine.py"
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_growing_draft_is_sent_as_changes",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_shows_only_what_the_checks_let_through",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_never_shows_a_call_that_is_written_as_text"
     ],
     "tests": [
       "test_agent_stream.py::test_a_window_preview_gets_the_words_as_the_model_writes_them",
@@ -72,8 +74,9 @@
   {
     "why": "The plugin takes a message of several parts apart, which the tests look at one by one. The model reads the same bytes from both.",
     "covered_by": [
-      "tests/test_engineagent.py::test_the_model_reads_the_same_from_either_agent",
-      "tests/test_engineagent_wire.py::test_the_owners_words_join_a_request_and_those_of_pc_audio_do_not"
+      "host-rs/agent/tests/request.rs::words_that_were_added_are_remembered_with_their_request",
+      "host-rs/agent/tests/request.rs::a_memory_that_bears_on_a_request_follows_its_words",
+      "cli-rs/process/tests/process.rs::what_stands_beside_the_words_follows_them_also_with_a_picture"
     ],
     "tests": [
       "test_agent.py::test_words_the_owner_adds_while_it_works_are_remembered_with_the_request",
@@ -116,6 +119,8 @@
     "why": "The engine refuses such a call first, in its own words. The audit has one event for it.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::a_call_that_the_engine_refuses_is_in_the_log_as_what_it_is",
+      "host-rs/agent/tests/run.rs::arguments_that_are_no_valid_object_never_run",
+      "host-rs/agent/tests/run.rs::a_call_with_a_wrong_argument_is_told_which_ones_its_tool_takes",
       "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
       "cli-rs/process/tests/process.rs::a_tool_that_was_not_offered_does_not_run",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
@@ -155,6 +160,8 @@
   {
     "why": "A copy of a call in one message is refused as a repeat, not dropped. The call runs once in both.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::a_call_that_was_refused_twice_in_one_message_is_a_repeat_in_the_next",
+      "cli-rs/process/tests/process.rs::copies_of_a_call_that_differ_only_in_their_line_run_once",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
     "tests": [
@@ -212,6 +219,8 @@
   {
     "why": "The engine keeps the list of tasks and writes the reminder of open ones. Showing it is no tool call for the audit.",
     "covered_by": [
+      "cli-rs/process/tests/process.rs::a_reply_with_open_tasks_goes_back_after_new_work_and_stands_when_it_comes_again",
+      "cli-rs/process/tests/process.rs::a_list_of_tasks_stays_with_the_chat_and_through_a_summary",
       "cli-rs/engine/src/agent/plan_tests.rs::unfinished_work_reminds_once_for_plain_and_explicit_answers",
       "cli-rs/engine/src/agent/plan_tests.rs::plan_replaces_normalized_tasks_and_clears_without_granting_access"
     ],
@@ -311,6 +320,7 @@
     "why": "The message with the pictures of a result has the engine's words, and the names stand with the result.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::pictures_of_a_result_come_in_order_with_names_that_break_no_note",
+      "host-rs/agent/tests/run.rs::a_quote_in_the_name_of_a_picture_ends_no_name",
       "host-rs/agent/tests/run.rs::a_picture_that_the_model_sees_is_read_from_outside"
     ],
     "tests": [

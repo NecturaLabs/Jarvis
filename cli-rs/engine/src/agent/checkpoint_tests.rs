@@ -222,6 +222,23 @@ fn a_growing_draft_is_sent_as_changes() {
 }
 
 #[test]
+fn a_draft_never_shows_a_call_that_is_written_as_text() {
+    let guard = claims::Guard::default();
+    let mut draft = Draft::new(&guard, "");
+    let written = "I'll keep watch for a sale. <tool_call>\n<function=pc_watch>\n\
+                   <parameter=window>\n9\n</parameter>\n</function>\n</tool_call>";
+    let mut shown = String::new();
+    for (at, letter) in (1..).zip(written.chars()) {
+        let change = draft.add(&letter.to_string(), Duration::from_secs(at));
+        if let Some((from, text)) = change {
+            shown = shown.chars().take(from).collect::<String>() + &text;
+        }
+        assert!(!shown.contains(['<', '9']), "{shown}");
+    }
+    assert_eq!(shown.trim_end(), "I'll keep watch for a sale.");
+}
+
+#[test]
 fn old_work_is_shortened_until_it_fits_and_never_grows() {
     let step = |size: usize| {
         let content = "é".repeat(size);
