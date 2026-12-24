@@ -673,9 +673,14 @@ fn main() -> Fallible<()> {
                     link,
                     has: &line["hooks"],
                 };
-                match jarvis.answer(&mut talk, &wish(&line["wish"]), &told, &stop) {
-                    Ok(reply) => json!({"text": reply.text, "outcome": reply.outcome}),
-                    Err(why) => json!({"lost": why}),
+                if let Some(text) = jarvis.stale() {
+                    told.say(&text);
+                    json!({"text": text, "outcome": "failed"})
+                } else {
+                    match jarvis.answer(&mut talk, &wish(&line["wish"]), &told, &stop) {
+                        Ok(reply) => json!({"text": reply.text, "outcome": reply.outcome}),
+                        Err(why) => json!({"lost": why}),
+                    }
                 }
             } else if line["do"] == "ahead" {
                 let what = match words(&line, "what") {

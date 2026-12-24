@@ -34,7 +34,7 @@ from engine_messages import apart
 
 import jarvis.agent
 from jarvis import model as models
-from jarvis import operations, paths
+from jarvis import operations, paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
 from jarvis.agent.hooks import Steer
@@ -61,7 +61,8 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).parents[1]
 PROGRAM = Path(os.environ.get("JARVIS_AGENT_STAND", ROOT / "host-rs/target/debug/examples/stand"))
-DIFFERS = Path(__file__).with_name("on_rust_differs.json")
+# The engine that the agent has inside is meant to do some things differently, too.
+DIFFERS = [Path(__file__).with_name(f"on_{what}_differs.json") for what in ("engine", "rust")]
 OF_A_THREAD = re.compile(r"^(?:State|(?:non)?voluntary_ctxt_switches):\s+(\w+)", re.MULTILINE)
 GIVE_UP_S = 5.0  # it works on something of its own: go on, and let the test judge
 LOOKS = 2  # that find nothing under way
@@ -376,6 +377,9 @@ class OnRust(Agent):
         if any((pictures, noted, typed, resume)):
             pytest.fail("on_rust: a request that no voice makes")
         program = self._started()
+        chosen = program.home / "state/jarvis-host/profile"
+        chosen.parent.mkdir(parents=True, exist_ok=True)
+        chosen.write_text(profiles.chosen())
         persona = program.state / "persona.json"
         persona.parent.mkdir(parents=True, exist_ok=True)
         if program.has_own_state or not persona.exists():
@@ -819,10 +823,12 @@ def _ends_programs():  # ruff: ignore[missing-return-annotation-for-private-func
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Expect the known differences."""
-    if not DIFFERS.exists() or os.environ.get("JARVIS_ON_RUST_ALL"):
+    """Keep this part's tests (`JARVIS_ENGINE_PART`, "1/4"), and expect the known differences."""
+    part, _, parts = os.environ.get("JARVIS_ENGINE_PART", "0/1").partition("/")
+    items[:] = items[int(part) :: int(parts)]
+    if os.environ.get("JARVIS_ON_RUST_ALL"):
         return
-    groups = json.loads(DIFFERS.read_text(encoding="utf-8"))
+    groups = [group for file in DIFFERS for group in json.loads(file.read_text(encoding="utf-8"))]
     known = {test: group["why"] for group in groups for test in group["tests"]}
     for item in items:
         if why := known.get(item.nodeid.removeprefix("tests/")):
