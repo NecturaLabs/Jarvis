@@ -410,7 +410,7 @@ jobs:
           # Commands are offered only where their sandbox is.
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          cargo test --locked
+          JARVIS_NEEDS_SANDBOX=1 cargo test --locked # a test that finds no namespaces fails
           cargo build --release --locked --bins --examples
           mkdir dist
           cp target/release/jarvis-{ctl,engine,tools,web} dist/
