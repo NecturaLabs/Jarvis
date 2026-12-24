@@ -124,7 +124,8 @@
   {
     "why": "After a refused step the engine asks once more before it lets a deed stand, unless the request has a language.",
     "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/request.rs::a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own",
+      "host-rs/agent/tests/run.rs::a_mode_that_cannot_be_switched_to_is_told_and_the_request_goes_on"
     ],
     "tests": [
       "test_coding_mode.py::test_a_switch_that_cannot_be_made_lets_the_request_go_on_in_its_mode"

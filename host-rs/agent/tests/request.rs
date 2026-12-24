@@ -369,6 +369,54 @@ fn words_added_before_a_change_of_mode_are_in_the_request_that_begins_again() {
     assert!(first.is_some() && first < added, "{words}");
 }
 
+/// Stays in its mode, whatever is asked of it.
+struct Stuck;
+
+impl Modes for Stuck {
+    fn current(&self) -> Mode {
+        Mode::Normal
+    }
+
+    fn switch(&self, _: Mode, _: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
+        Err("The coding model's file is missing.".into())
+    }
+}
+
+#[test]
+fn a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own() {
+    let home = Home::new(SETTINGS);
+    let words = "I paused it here. The coding model's file is missing.";
+    let answers = vec![
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        calls(&[("spotify_pause", json!({}))]),
+        replies(words),
+        replies(words), // asked once more, as a step before it failed
+    ];
+    let both = (&Quiet as &dyn Hears, &Stop::default());
+    let after = ask_by((tools, &Stuck), &home, "Pause, then code.", answers, both);
+    assert!(after.reply.text.starts_with(words), "{}", after.reply.text);
+    assert_eq!(after.reply.outcome, "completed");
+    let told = read(&after.asked[1])[0];
+    assert!(
+        told.contains("The coding model's file is missing."),
+        "{told}"
+    );
+    let paused = |line: &&Value| line["event"] == "tool_result" && line["op"] == "spotify_pause";
+    assert_eq!(after.audit.iter().filter(paused).count(), 1);
+    let prompt = |body: &Value| body["messages"][0].clone();
+    assert!(
+        after
+            .asked
+            .iter()
+            .all(|body| prompt(body) == prompt(&after.asked[0]))
+    );
+    let modes = after
+        .transcript
+        .iter()
+        .filter_map(|line| line["mode"].as_str());
+    assert!(modes.eq(["normal"; 4]));
+}
+
 /// Is stopped while it changes the mode, and only then takes longer than the voice service waits for a
 /// word.
 struct Slow<'a> {
