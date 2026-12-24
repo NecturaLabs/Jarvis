@@ -184,23 +184,6 @@ def test_a_look_up_not_marked_concurrent_runs_on_its_own() -> None:
     assert board.most == 1
 
 
-def test_a_refused_look_up_runs_nothing_and_the_others_still_run() -> None:
-    board = Board()
-    model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
-    agent, audit = _agent(
-        model, [_lookup(board, "a"), _lookup(board, "b")], overrides={"a": "deny"}
-    )
-
-    agent.handle("look both up", NO_HOOKS)
-
-    assert "start a" not in board.log
-    assert "start b" in board.log
-    tools = _tool_messages(model)
-    assert tools[0]["content"].startswith("Refused")
-    assert "b found 2" in tools[1]["content"]
-    assert [e["verdict"] for e in audit.events if e["event"] == "tool_call"] == ["deny", "run"]
-
-
 def test_a_failing_look_up_is_reported_for_itself_only() -> None:
     board = Board()
     model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])

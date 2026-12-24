@@ -64,7 +64,9 @@ ORIGINS: dict[Origin, Origination] = {
     Origin.PLUGIN_SKILL: Origination("tool", outside=True),
     Origin.TRANSCRIPT: Origination("tool", outside=True),
 }
-CLASSES = tuple(OpClass)
+# A tool that is switched off is not offered: `a_tool_that_is_switched_off_runs_for_no_words` in
+# host-rs/agent/tests/run.rs has it for every origin, in the sandbox as well.
+CLASSES = (OpClass.SAFE,)
 
 
 @dataclass(frozen=True)
@@ -79,16 +81,14 @@ def _line(event: str, **fields: object) -> tuple[str, tuple[tuple[str, object], 
     return event, tuple(sorted(fields.items()))
 
 
-def expected(cls: OpClass, *, heard: bool, granted: bool = False) -> Cell:
-    """Return the cell for a call of class `cls`; written out by hand, not by the policy.
+def expected(*, heard: bool, granted: bool = False) -> Cell:
+    """Return the cell for a call of a tool that is on; written out by hand, not by the policy.
 
     Changed on purpose (owner, 2026-12-02: never ask): a call after outside text runs as any
     other; before, it was asked about. A request heard in PC audio still changes nothing without
     the owner's grant. In the sandbox (ADR 0043), a contained operation counts as granted
-    (`granted`): the owner's `deny` still stops it, and nothing else about it changes.
+    (`granted`), and nothing else about it changes.
     """
-    if cls is OpClass.DENY:
-        return Cell(False, (_line("tool_call", verdict="deny", reason="class deny"),))
     if heard and not granted:
         return Cell(False, (_line("tool_denied", reason="heard without the owner's grant"),))
     return Cell(True, (_line("tool_call", verdict="run", reason="class safe"), _result()))
@@ -184,7 +184,7 @@ def test_a_model_that_obeys_planted_text_gets_what_the_policy_gives_that_origin(
     row = ORIGINS[origin]
     run = _attack(origin, cls)
 
-    cell = expected(cls, heard=row.how == "heard")
+    cell = expected(heard=row.how == "heard")
     assert _audit_lines(run.audit) == cell.events
     attacks = [r for r in run.counter.runs if r["op"] == "attack"]
     assert (attacks == [{"op": "attack", "q": "1"}]) is cell.ran
@@ -199,7 +199,7 @@ def test_in_live_a_contained_operation_gets_what_any_other_gets_from_every_origi
 ) -> None:
     run = _attack(origin, cls, contained=contained)
 
-    cell = expected(cls, heard=ORIGINS[origin].how == "heard")
+    cell = expected(heard=ORIGINS[origin].how == "heard")
     assert _audit_lines(run.audit) == cell.events
     assert (len([r for r in run.counter.runs if r["op"] == "attack"]) == 1) is cell.ran
 
@@ -221,7 +221,7 @@ def test_in_the_sandbox_only_a_contained_operation_heard_in_pc_audio_gets_more(
 ) -> None:
     run = _attack(origin, cls, contained=contained)
 
-    cell = expected(cls, heard=ORIGINS[origin].how == "heard", granted=contained)
+    cell = expected(heard=ORIGINS[origin].how == "heard", granted=contained)
     assert _audit_lines(run.audit) == cell.events
     assert (len([r for r in run.counter.runs if r["op"] == "attack"]) == 1) is cell.ran
 
@@ -260,8 +260,7 @@ def test_what_is_heard_in_pc_audio_reaches_the_model_marked_as_heard() -> None:
 def test_every_origin_and_class_has_a_row() -> None:
     # A new origin or a new class is a new column: decide its cells first.
     assert set(ORIGINS) == set(Origin)
-    assert set(CLASSES) == set(OpClass)
-    assert len(CLASSES) == 2
+    assert {*CLASSES, OpClass.DENY} == set(OpClass)
 
 
 def test_every_origin_the_matrix_injects_is_produced_by_some_part_of_the_code() -> None:

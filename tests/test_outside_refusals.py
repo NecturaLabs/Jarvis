@@ -1268,21 +1268,6 @@ def test_a_scheduled_job_may_write_a_file_the_page_never_named() -> None:
     assert rig.ran == ["read_page", "write_file"]
 
 
-def test_an_operation_switched_off_is_reported_as_that_not_as_steered_by_a_page() -> None:
-    rig = Rig(
-        _call("read_page", {"url": URL}),
-        _call("write_file", {"path": "~/Documents/notes.txt", "content": "gone"}),
-        _say("No."),
-        overrides={"write_file": "deny"},
-    )
-
-    rig.ask(f"What does {URL} say?")
-
-    assert rig.ran == ["read_page"]
-    assert rig.rejected() == []
-    assert "switched off" in rig.told().lower()
-
-
 # --- a page's copy that only looks different, and a short copied order (#98 review) ------------
 
 

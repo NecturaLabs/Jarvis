@@ -468,21 +468,6 @@ def test_no_act_without_an_open_page(tmp_path: Path) -> None:
     assert setup.fake.calls == []
 
 
-def test_acting_switched_off_runs_nothing_and_is_audited(tmp_path: Path) -> None:
-    setup = Setup(tmp_path)
-    _opened(setup)
-    agent, audit, _ = setup.agent(
-        [_call("browser_act", {"element": "e1"}), _say("No.")],
-        overrides={"browser_act": "deny"},
-    )
-
-    agent.handle("press search", Hooks())
-
-    assert setup.clicks() == []
-    call = next(e for e in audit.events if e["event"] == "tool_call")
-    assert call["verdict"] == "deny"
-
-
 @pytest.mark.parametrize(
     "args",
     [{}, {"element": "e1", "text": "x" * 201}, {"element": "e1", "extra": True}],

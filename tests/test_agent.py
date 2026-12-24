@@ -2386,26 +2386,6 @@ def test_an_action_past_the_budget_is_still_refused() -> None:
     assert [e for e in audit.events if e["event"] == "tool_budget"]
 
 
-def test_the_last_step_offers_no_tools_when_the_reply_call_is_refused() -> None:
-    counter = Counter()
-    replies = [
-        _call("search", {"q": "a"}, "c1"),
-        _call("search", {"q": "b"}, "c2"),
-        _say("Here is what I found."),
-    ]
-    model = ScriptedModel(replies)
-    agent, _ = _agent(
-        model,
-        [counter.op("search")],
-        overrides={"no_action": "deny"},
-        limits=Limits(max_steps=3),
-    )
-
-    assert agent.handle("which wand", NO_HOOKS) == "Here is what I found."
-    assert model.tools_offered[-1] == 0
-    assert model.required[-1] is False
-
-
 def test_an_owner_denial_holds_after_outside_data_entered_the_request() -> None:
     counter = Counter()
     model = ScriptedModel([_call("search"), _call("next", call_id="c2"), _say("Not allowed.")])
