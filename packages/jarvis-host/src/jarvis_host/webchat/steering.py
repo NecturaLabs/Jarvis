@@ -114,17 +114,6 @@ class Steering:
             return tuple(self.words[: self.taken])
 
 
-def steer_reply(
-    body: dict[str, object], steer: Callable[[str], bool], max_input: int
-) -> tuple[dict[str, object], HTTPStatus]:
-    """Answer `/api/steer`; `steered` False: the browser sends the words as the next request."""
-    words = body.get("message")
-    if not isinstance(words, str) or not words.strip() or len(words) > max_input:
-        words = contract.TEXTS["message"]["words"].format(most=f"{max_input:,}")
-        return {"error": words}, HTTPStatus.BAD_REQUEST
-    return {"steered": steer(words.strip())}, HTTPStatus.OK
-
-
 def chat_effort_reply(history: Chats, body: dict[str, object]) -> tuple[dict[str, str], HTTPStatus]:
     """Answer `/api/chats/effort`: keep the effort a saved chat's next requests start at."""
     effort = body.get("effort")

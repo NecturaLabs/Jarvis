@@ -308,7 +308,6 @@ class Request:
     lost_sources: set[str] = field(default_factory=set, repr=False)
     keeps: int = MAX_KEPT
     heard_text: list[Heard] = field(default_factory=list[Heard], repr=False)
-    inspections: dict[str, tuple[str, int, int]] = field(default_factory=dict, repr=False)
     printed: set[str] = field(default_factory=set[str], repr=False)
     before: dict[str, list[dict[str, Any]]] = field(default_factory=dict[str, list[dict[str, Any]]])
     first_outside: list[str] = field(default_factory=list[str])
