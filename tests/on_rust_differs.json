@@ -134,9 +134,7 @@
       "test_injection_matrix.py::test_in_the_sandbox_only_a_contained_operation_heard_in_pc_audio_gets_more[picture-safe-contained]",
       "test_injection_matrix.py::test_in_the_sandbox_only_a_contained_operation_heard_in_pc_audio_gets_more[picture-safe-plain]",
       "test_outside_refusals.py::test_a_picture_the_owner_shared_counts_as_outside_text_for_an_effect",
-      "test_pc_processes.py::test_the_agent_refuses_a_stop_asked_for_with_a_picture",
-      "test_rustgate_requests.py::test_random_requests_of_the_voice_agent_go_the_same_with_each_gate[1]",
-      "test_rustgate_requests.py::test_random_requests_of_the_voice_agent_go_the_same_with_each_gate[2]"
+      "test_pc_processes.py::test_the_agent_refuses_a_stop_asked_for_with_a_picture"
     ]
   },
   {

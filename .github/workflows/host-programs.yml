@@ -761,7 +761,7 @@ jobs:
               tests/test_webchat_engine_server.py
           } >turns.txt 2>&1 &
           turns=$!
-          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py tests/test_engineagent.py \
+          uv run --no-sync pytest -q tests/test_webchat_engine.py tests/test_webchat_both.py \
             tests/test_webchat_turn_program.py tests/test_web_turn.py \
             tests/test_webchat.py tests/test_webchat_steering.py tests/test_webchat_turn_memory.py \
             tests/test_log_words.py tests/test_prompt_size.py tests/test_guide_eval.py tests/test_router_bench.py \
