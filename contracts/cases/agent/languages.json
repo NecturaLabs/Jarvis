@@ -30,12 +30,6 @@
       "maybe": "No estoy seguro de que eso se haya hecho.",
       "not_all": "No se hizo todo.",
       "undone": "Eso no se hizo."
-    },
-    "python": {
-      "expect": {
-        "answer": "Enviado."
-      },
-      "why": "The engine wins: an action that began and failed is not done."
     }
   },
   {

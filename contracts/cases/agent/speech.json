@@ -98,17 +98,7 @@
       "reply": "The note is ready. Nothing was sent.",
       "hushed": false
     },
-    "speaks": true,
-    "python": {
-      "expect": {
-        "said": [
-          "The note is ready.",
-          "The note is ready.",
-          "Nothing was sent."
-        ]
-      },
-      "why": "The engine wins: what the user heard is not said again."
-    }
+    "speaks": true
   },
   {
     "name": "an answer that changes after a check is said from where it changes",
@@ -205,16 +195,7 @@
         "Only the first one went out."
       ]
     },
-    "speaks": true,
-    "python": {
-      "expect": {
-        "said": [
-          "The line is bad.",
-          "I sent both."
-        ]
-      },
-      "why": "The engine wins: an action that began and failed is not done."
-    }
+    "speaks": true
   },
   {
     "name": "words before a call are heard to their end",
@@ -289,17 +270,7 @@
       ],
       "answer": "Let me look that up. High at nine."
     },
-    "speaks": true,
-    "python": {
-      "expect": {
-        "said": [
-          "Let me look that up.",
-          "Let me look that up.",
-          "High at nine."
-        ]
-      },
-      "why": "The engine wins: what the user heard is not said again."
-    }
+    "speaks": true
   },
   {
     "name": "a deed told before its own call is hushed",

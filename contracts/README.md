@@ -62,7 +62,7 @@ that needs it reads it ([ADR 0068](../docs/adr/0068-one-contract-folder.md)).
 | `shell.json` | How a shell command is run and what is said of it: the programs around it, where it finds its own, and the words of each end. |
 | `guides/` | `system.md`, the text the terminal client's prompt begins with, `callers.md`, all that it reads when the people in a call ask, and the guides the server gives the model, one of them also the client's. |
 | `sandbox/` | Of the sandbox a web chat works in: the defaults of Git, its hosts, and in `view.json` which of the PC's programs, libraries and shared files it shows. |
-| `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. `cases/agent/` holds whole requests: the replies of a scripted model and the results of its tools, then what must have run, what the user reads and what the chat keeps. Where Python still answers otherwise, `python` says how and which side wins. |
+| `cases/` | Inputs with the answer each side that has the rule must give, for rules that more than one language has to run. `cases/agent/` holds whole requests: the replies of a scripted model and the results of its tools, then what must have run, what the user reads and what the chat keeps. Where the voice on the PC, whose targets are strict, ends one otherwise, `strict` says how and why. |
 
 How each side reads them:
 

@@ -1,4 +1,7 @@
-"""The requests in `contracts/cases/agent`, which the Rust engine answers as well."""
+"""The requests in `contracts/cases/agent`, asked of the agent of the PC.
+
+The engine's own test `the_shared_requests_end_as_agreed` holds the engine to the same ends.
+"""
 
 import json
 import re
@@ -318,8 +321,8 @@ class Played:
 
 @pytest.mark.parametrize("case", CASES)
 def test_a_shared_request_ends_as_agreed(case: Json, tmp_path: Path) -> None:
-    """Hold the Python agent to the shared answer, or to the one it is known to give instead."""
-    expected = case["expect"] | case.get("python", {}).get("expect", {})
+    # The voice on the PC lets a file name no target.
+    expected = case["expect"] | case.get("strict", {}).get("expect", {})
     assert case.get("status", STATUS_LINES["es"]) == STATUS_LINES["es"]
     assert not Played(case, tmp_path).missed(expected)
 

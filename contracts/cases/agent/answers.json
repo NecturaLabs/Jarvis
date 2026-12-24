@@ -71,12 +71,6 @@
         "send"
       ],
       "answer": "It could not be sent."
-    },
-    "python": {
-      "expect": {
-        "answer": "I sent it."
-      },
-      "why": "The engine wins: an action that began and failed is not done."
     }
   },
   {
@@ -444,12 +438,6 @@
     "expect": {
       "ran": [],
       "answer": "High at nine."
-    },
-    "python": {
-      "expect": {
-        "answer": "<think>Nine or ten?</think>High at nine."
-      },
-      "why": "The engine wins. In Python only the page's preview removed the tags."
     }
   }
 ]
