@@ -1405,7 +1405,8 @@ def test_two_sources_never_share_a_folder() -> None:
 
     assert len(names) == 5  # a host's case is no difference; a path's is
     assert all("/" not in name and name not in {".", ".."} for name in names)
-    assert dir_name("https://git.example.org/acme/market").startswith("git.example.org")
+    readable, _, _digest = dir_name("https://git.example.org/acme/market").rpartition("-")
+    assert readable == "git.example.org-acme-market"
     assert len(dir_name("https://a.example/" + "x" * 500)) <= MOST["folder_name"] + 20
 
 
