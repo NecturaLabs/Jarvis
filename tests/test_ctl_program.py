@@ -224,7 +224,7 @@ def test_words_that_are_no_text_are_refused(environment: Path) -> None:
     done = ask_program(environment, b"\xff", "--help")
 
     assert (done.stdout, done.returncode) == ("", 2)
-    assert "no text" in done.stderr
+    assert "not valid UTF-8" in done.stderr
 
 
 def test_a_version_that_is_not_certain_is_not_told(environment: Path) -> None:
