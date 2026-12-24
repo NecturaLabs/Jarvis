@@ -83,17 +83,21 @@ pub(super) fn all(known: &Known) -> Part {
     part
 }
 
-/// The engine that answers in Jarvis Web. An update brings the checkout's own, but not one that the
-/// settings name by its path: when that is for another protocol, this version would start and answer
-/// nothing.
-pub(super) fn engines(known: &Known) -> Part {
+/// What answers in Jarvis Web, and what answers spoken requests. An update brings the checkout's own, but
+/// not one that the settings name by its path: when that is for another protocol, this version would
+/// start and answer nothing.
+pub(super) fn answering(known: &Known) -> Part {
     let mut digests = Digests::new();
     let mut part = Part::default();
-    let set = text(&known.values["webchat"]["engine_program"]);
-    let path = place(&known.checkout, &known.home, ENGINE, set);
-    let why = problem(&path, ENGINE, &mut digests);
-    let what = say("program_web_engine", &[]);
-    part.add(said(known, &what, &path, why, "program_needed"));
+    for (what, name, section, key) in [
+        ("program_web_engine", ENGINE, "webchat", "engine_program"),
+        ("program_voice", TOOLS, "tools", "program"),
+    ] {
+        let set = text(&known.values[section][key]);
+        let path = place(&known.checkout, &known.home, name, set);
+        let why = problem(&path, name, &mut digests);
+        part.add(said(known, &say(what, &[]), &path, why, "program_needed"));
+    }
     part
 }
 

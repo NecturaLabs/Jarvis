@@ -21,10 +21,11 @@ from strata_fixture import engine_run_config, install_engine
 from test_ctl_doctor import model_server
 
 from jarvis import config_migrate, paths
-from jarvis_host import enginelink, services
+from jarvis_host import enginelink, services, toolprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import ModuleType
 
 __all__ = ["environment", "pytestmark", "state"]
 
@@ -132,23 +133,35 @@ def test_an_update_goes_back_when_the_script_would_not_start_the_program(
 
 
 @pytest.mark.parametrize(
+    ("setting", "program"),
+    [("[webchat]\nengine_program", enginelink), ("[tools]\nprogram", toolprogram)],
+    ids=["web", "voice"],
+)
+@pytest.mark.parametrize(
     ("said", "is_well"),
-    [(f"protocol {enginelink.PROTOCOL}", True), ("protocol 0", False), ("", False), (None, False)],
+    [("protocol {}", True), ("protocol 0", False), ("", False), (None, False)],
+    ids=["this", "old", "mute", "missing"],
 )
 @pytest.mark.usefixtures("called")
-def test_an_engine_that_the_settings_name_is_of_this_version(
-    loads: Path, tmp_path: Path, said: str | None, *, is_well: bool
+def test_a_program_that_the_settings_name_is_of_this_version(
+    loads: Path,
+    tmp_path: Path,
+    setting: str,
+    program: ModuleType,
+    said: str | None,
+    *,
+    is_well: bool,
 ) -> None:
     """An update brings none for a path of the user's own, and nothing answers without."""
-    engine = tmp_path / enginelink.NAME
+    named = tmp_path / program.NAME
     if said is not None:
-        keep_file(engine, f"#!/bin/sh\necho '{enginelink.NAME} 0.1.0 {said}'\n").chmod(0o755)
-    settings = f'{REMOTE}[webchat]\nengine_program = "{engine}"\n'
-    keep_file(paths.config_file(), settings)
+        said = said.format(program.PROTOCOL)
+        keep_file(named, f"#!/bin/sh\necho '{program.NAME} 0.1.0 {said}'\n").chmod(0o755)
+    keep_file(paths.config_file(), f'{REMOTE}{setting} = "{named}"\n')
 
     done = finish(loads, "health")
 
-    lines = [line for line in done.stdout.splitlines() if f"{engine}" in line]
+    lines = [line for line in done.stdout.splitlines() if f"{named}" in line]
     assert bool(lines) is not is_well
     assert all("so Jarvis answers none of them" in line for line in lines)
 

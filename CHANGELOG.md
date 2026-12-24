@@ -1733,7 +1733,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   was still running.
 - Jarvis Web gives back the memory of a large call once it is answered. `jarvis-web` could hold 45 to 95 MB more for as
   long as it ran.
-- `jarvisctl update` goes back when the engine that `[webchat] engine_program` names does not fit the new version.
+- `jarvisctl update` goes back when a program that the settings name does not fit the new version: the engine of
+  `[webchat] engine_program`, or the program of `[tools] program`, without which no spoken request is answered.
 - With the Rust engine, look-ups that begin together are all decided and logged before the first one runs, for the voice
   service and for Jarvis Web. The engine now says with each call how many follow, so it and Jarvis have to be of the
   same version: `jarvisctl update` builds both.

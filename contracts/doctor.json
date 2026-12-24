@@ -158,6 +158,7 @@
     "program_ctl": "the Rust program for jarvisctl",
     "program_web": "Jarvis Web's Rust program",
     "program_web_engine": "the Rust engine for Jarvis Web",
+    "program_voice": "the Rust program for your spoken requests",
     "program_tools": "the Rust program for {names}",
     "program_gate": "the Rust program that decides about tool calls",
     "program_absent": "note {what}: {why}, so jarvisctl starts nothing",

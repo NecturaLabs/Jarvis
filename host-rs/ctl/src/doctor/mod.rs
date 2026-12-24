@@ -316,7 +316,7 @@ impl Report {
             let wake = look(known, "wake", python::MOST + MOST, python::ask);
             (
                 wake,
-                part("programs", programs::engines),
+                part("programs", programs::answering),
                 Needs::look(known, wants),
             )
         });
@@ -325,9 +325,9 @@ impl Report {
         found.add(programs::starts(known));
         found.add(settings.part());
         found.add(model.map(Looks::part).unwrap_or_default());
-        if let Some((wake, engines, needs)) = here {
+        if let Some((wake, answering, needs)) = here {
             found.add(wake.told().map_or_else(Part::from, |told| told.wake));
-            found.add(engines.part());
+            found.add(answering.part());
             let (first, _) = needs.told();
             found.add(first.voices);
             found.add(first.speech_model);
