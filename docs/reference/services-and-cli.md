@@ -160,7 +160,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `install.sh` and `tools/get_models.py`
 
-**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, then runs setup and doctor. `install.sh --programs` only repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
+**Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, gets the Rust programs, then runs `jarvisctl setup` and `doctor`, which need them. `install.sh --programs` only gets or repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
 
 **Must not.** Run a system package manager, replace a user's existing model, or start or put in place a program that was not checked.
 
