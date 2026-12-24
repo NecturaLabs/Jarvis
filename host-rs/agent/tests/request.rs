@@ -819,7 +819,10 @@ fn voice(
         groups: &groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
         modes: &Changes(&home.place, Mutex::new(Mode::Normal)),
-        voice: Voice::default(),
+        voice: Voice {
+            authority: true,
+            ..Voice::default()
+        },
         logs: None,
     };
     does(&jarvis, &mut jarvis.talk().unwrap(), &model);
@@ -1221,12 +1224,13 @@ fn what_the_voice_service_changed_holds_from_the_next_request_on() {
     let answers = ["One.", "Two.", "Three."].map(replies);
     let given = |asked: &Value| {
         let tools = asked["tools"].as_array().unwrap().iter();
-        let has_ears = tools
-            .clone()
-            .any(|it| it["function"]["name"] == "pc_audio_listen");
+        let ears = tools
+            .filter_map(|it| it["function"]["name"].as_str())
+            .filter(|name| name.starts_with("pc_audio_"))
+            .count();
         let says = asked["messages"][0]["content"].as_str().unwrap();
         let is_said = |words| says.contains(words);
-        (has_ears, is_said("You also hear"), is_said("You are male"))
+        (ears, is_said("You also hear"), is_said("You are male"))
     };
     voice(&home, stay, answers.into(), |jarvis, talk, model| {
         let mut asks = |voice: &str, hears_pc| {
@@ -1237,10 +1241,65 @@ fn what_the_voice_service_changed_holds_from_the_next_request_on() {
             says((jarvis, talk, model), "Go on.", Whose::default());
             given(model.asked.lock().unwrap().last().unwrap())
         };
-        assert_eq!(asks("", None), (false, false, false));
-        assert_eq!(asks("kokoro:bm_george", Some(true)), (true, true, true));
-        assert_eq!(asks("kokoro:bf_emma", Some(false)), (false, false, false));
+        assert_eq!(asks("", None), (0, false, false));
+        assert_eq!(asks("kokoro:bm_george", Some(true)), (2, true, true));
+        assert_eq!(asks("kokoro:bf_emma", Some(false)), (0, false, false));
+        // The conversation is still the same one.
+        let last = model.asked.lock().unwrap()[0]["messages"].to_string();
+        assert!(last.contains("One.") && last.contains("Two."), "{last}");
     });
+}
+
+/// The voice service, which plays a song or says why not.
+fn service(values: &Map<String, Value>, place: &Place, _: &str) -> Vec<Box<dyn Group>> {
+    let asks = |_: &str, asked: Value| {
+        let failed = |how, why| json!({"failed": {"how": how, "why": why, "origin": "tool_status", "note": ""}});
+        match (asked["step"].as_str(), asked["args"]["song"].as_str()) {
+            (Some("prepare"), _) => json!({"said": asked["args"]}),
+            (Some("run"), Some("Unheard")) => failed("failed", "nothing can be played here."),
+            (Some("run"), Some("Hushed")) => failed("stopped", "the owner stopped the song"),
+            (Some("run"), _) => json!({"said": {"text": "Sang.", "ok": true, "sound": true}}),
+            _ => json!({"said": {}}),
+        }
+    };
+    groups::of_the_service(Box::new(asks), Arc::new(|_, _| {}), values, place, "")
+}
+
+#[test]
+fn a_song_that_nobody_heard_is_told_as_that_and_the_request_goes_on() {
+    let cases = [
+        (
+            "Unheard",
+            "Failed: nothing can be played here.",
+            "tool_failed",
+        ),
+        (
+            "Hushed",
+            "Stopped: the owner stopped the song.",
+            "tool_stopped",
+        ),
+        ("Heard", "Sang.", "tool_result"),
+    ];
+    for (song, told, event) in cases {
+        let home = Home::new(SETTINGS);
+        let sings = json!({"song": song, "notes": [{"pitch": "C4", "beats": 1}], "lyrics": "la"});
+        let answers = vec![calls(&[("sing", sings)]), replies("That was all.")];
+        voice(&home, service, answers, |jarvis, talk, model| {
+            says((jarvis, talk, model), "Sing for me.", Whose::default());
+            let asked = model.asked.lock().unwrap();
+            let read = asked[1]["messages"].as_array().unwrap().last().unwrap();
+            let read = read["content"].as_str().unwrap();
+            assert!(read.starts_with(told), "{read}");
+            let reply = &talk.conversation.turns.last().unwrap().reply;
+            assert_eq!(reply, "That was all.");
+        });
+        let audit = lines(Path::new(&home.place.state)).unwrap();
+        let events: Vec<_> = audit.iter().filter(|it| it["op"] == "sing").collect();
+        assert!(events.iter().any(|it| it["event"] == event), "{events:?}");
+        // Only what was heard counts as done.
+        let is_done = events.iter().any(|it| it["ok"] == true);
+        assert_eq!(is_done, song == "Heard", "{events:?}");
+    }
 }
 
 #[test]

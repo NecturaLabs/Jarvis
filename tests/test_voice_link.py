@@ -745,10 +745,24 @@ def test_a_sound_is_played_unless_nobody_can_hear_it() -> None:
     def run(_args: dict[str, Any]) -> Result:
         return Result("Sang.", sound=sound)
 
-    assert _step(_tools(run), "run")["failed"]["how"] == "failed"
+    failed = _step(_tools(run), "run")["failed"]
+    assert (failed["how"], failed["why"]) == ("failed", "nothing can be played here.")
     assert _step(_tools(run, Hooks(play=played.append)), "run")["said"]["sound"] is True
     _step(_tools(run, Hooks(play=played.append, cancelled=lambda: True)), "run")
     assert played == [sound]
+
+
+@pytest.mark.parametrize(
+    ("fault", "how"), [(OperationError, "failed"), (OperationStoppedError, "stopped")]
+)
+def test_a_song_that_is_not_taken_or_is_stopped_says_so(fault: type[Exception], how: str) -> None:
+    def play(_sound: Sound) -> None:
+        raise fault("not this one")
+
+    tools = _tools(lambda _: Result("Sang.", sound=Sound(b"\0\0", 24_000)), Hooks(play=play))
+
+    failed = _step(tools, "run")["failed"]
+    assert (failed["how"], failed["why"]) == (how, "not this one")
 
 
 def test_the_facts_of_a_call_are_those_of_the_tool() -> None:
