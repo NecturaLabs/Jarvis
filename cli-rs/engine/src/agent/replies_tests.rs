@@ -136,7 +136,9 @@ fn the_note_on_a_cut_answer_stands_apart_from_what_was_cut() {
         ("```\nlet a = 1;", "\n```"),
         ("Two:\n```rust\na\n```\nand\n  ~~~~\n```\nb", "\n~~~~"),
         ("````\n```\nb\n```", "\n````"),
-        ("```\na\n````\nIt is `b", ""),
+        ("```\na\n````  \nIt is `b", ""),
+        // Only a line of marks alone closes a block.
+        ("```\nWrite:\n```rust\na", "\n```"),
     ] {
         let said = answer(vec![cut(text), cut("")], |_| {});
         assert_eq!(said, format!("{text}{closes}{END}"));

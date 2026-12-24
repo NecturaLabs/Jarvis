@@ -22,15 +22,6 @@
       "tests/test_engineagent.py::test_calls_that_bring_nothing_new_end_in_an_answer"
     ],
     "tests": [
-      "test_agent.py::test_a_model_that_never_answers_is_stopped_at_the_step_cap[1]",
-      "test_agent.py::test_a_model_that_never_answers_is_stopped_at_the_step_cap[3]",
-      "test_agent.py::test_a_repeat_made_again_after_being_told_ends_with_a_spoken_summary",
-      "test_agent.py::test_a_request_stops_after_the_step_limit",
-      "test_agent.py::test_running_out_of_steps_after_an_action_says_first_what_it_did",
-      "test_agent.py::test_the_last_step_runs_no_other_tool_even_when_the_server_returns_one",
-      "test_agent.py::test_the_step_and_call_limits_come_from_the_limits",
-      "test_agent_long_runs.py::test_a_quick_written_request_keeps_its_short_limits",
-      "test_agent_long_runs.py::test_a_run_whose_calls_all_fail_ends_with_a_report_after_the_guard_count",
       "test_first_audio_tool.py::test_a_request_that_failed_is_not_counted_and_the_run_exits_3[step cap]",
       "test_first_audio_tool.py::test_a_sample_says_why_it_failed"
     ]

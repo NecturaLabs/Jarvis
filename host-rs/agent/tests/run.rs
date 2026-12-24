@@ -1965,3 +1965,70 @@ fn an_answer_that_was_cut_goes_on_where_it_ended_and_the_log_says_so() {
         );
     }
 }
+
+/// The settings say how many steps a request may take. On the last one no call runs any more.
+#[test]
+fn a_request_that_never_answers_ends_at_its_last_step() {
+    let settings = "[agent]\ntools = \"all\"\nmax_steps = 3\n[spotify]\n\
+                    client_id = \"0123456789abcdef0123456789abcdef\"\n";
+    for tool in ["weather", "spotify_play"] {
+        let ask = Ask {
+            settings,
+            ..Ask::default()
+        };
+        let call = |at: u32| {
+            let name = format!("Hilltown {at}");
+            let args = match tool {
+                "weather" => json!({"place": name}),
+                _ => json!({"query": name, "kind": "track"}),
+            };
+            calls(&[(tool, args)])
+        };
+        let answers = (0..3).map(call).collect();
+        let after = ask.run(answers, |_| Ok(Done::of("One.")));
+        let reply = after.finish()["reply"].as_str().unwrap();
+        assert!(reply.starts_with("That needed more steps"), "{reply}");
+        let ran = after.events();
+        let ran = ran.iter().filter(|event| **event == "tool_result");
+        assert_eq!(ran.count(), 2, "{tool}");
+    }
+}
+
+/// A model that only fails may do nothing but answer after twelve calls.
+#[test]
+fn a_request_whose_calls_all_fail_ends_with_a_report() {
+    let search = |at: u32| calls(&[("web_search", json!({"query": format!("kettle {at}")}))]);
+    let report = "I could not find it, so nothing was changed.";
+    let answers = (0..12).map(search).chain([replies(report)]);
+    let ask = Ask {
+        settings: "[agent]\ntools = \"all\"\nmax_steps = 60\nmax_lookups = 0\n",
+        ..Ask::default()
+    };
+    let after = ask.run(answers.collect(), |_| {
+        Err(Failed::new(How::Failed, "No line."))
+    });
+    assert_eq!(after.finish()["reply"], report);
+    let read = after.read();
+    assert!(read.contains("no more look-ups or actions"), "{read}");
+    let last = after.asked.last().unwrap();
+    assert_eq!(last["tool_choice"]["function"]["name"], "no_action");
+    let line = after.line("no_progress");
+    let counts = ["calls", "steps", "made"].map(|name| line[name].as_u64());
+    assert_eq!(counts, [Some(12), Some(12), Some(0)]);
+}
+
+/// What ran and went wrong may be told as it was.
+#[test]
+fn a_true_report_of_what_went_wrong_is_not_sent_back() {
+    let reports: [(&str, &'static str); 3] = [
+        ("spotify_next", "It ran, but it exited with status 1."),
+        ("spotify_previous", "I couldn't go back: there is no sound."),
+        ("spotify_play", "It may or may not have started."),
+    ];
+    for (ran, report) in reports {
+        let after = after_calls(&[ran], &[report]);
+        assert_eq!(after.finish()["reply"], report);
+        let events = after.events();
+        assert!(!events.contains(&"claimed_without_action"), "{events:?}");
+    }
+}

@@ -17,8 +17,8 @@ import pytest
 from test_agent import Clock
 from test_model import sent_body
 
-from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks, Limits
-from jarvis.agent.constants import CARRY_ON, NO_PROGRESS_REMINDER
+from jarvis.agent import TOO_LONG, Agent, Hooks, Limits
+from jarvis.agent.constants import CARRY_ON
 from jarvis.audit import AuditLog
 from jarvis.memory import STEERED, Turn
 from jarvis.model import ModelCancelledError, ModelError
@@ -292,18 +292,6 @@ def test_a_thorough_research_run_goes_past_the_old_caps_and_the_fifteen_look_ups
     assert len(_events(audit, "research_deepened")) == 1
 
 
-def test_a_quick_written_request_keeps_its_short_limits() -> None:
-    bench = Bench()
-    worker = Worker(lambda n: _call("search", {"q": f"q{n}"}))
-    short = _long(max_steps=30, max_tool_calls=40, max_seconds=600.0, thorough_seconds=14400.0)
-    agent, _ = _agent(worker, bench, short)
-
-    reply = agent.handle("what is this", Hooks())
-
-    assert reply == TOO_MANY_STEPS
-    assert bench.ran.count("search") <= 30
-
-
 def test_a_long_run_ends_by_time_when_the_clock_runs_out() -> None:
     bench, worker = Bench(seconds=100.0), Worker(_reads(10_000))
     agent, _ = _agent(worker, bench, _long(max_seconds=3600.0))
@@ -315,28 +303,6 @@ def test_a_long_run_ends_by_time_when_the_clock_runs_out() -> None:
 
 
 # --- the guard against a run that goes nowhere --------------------------------------------------
-
-
-def test_a_run_whose_calls_all_fail_ends_with_a_report_after_the_guard_count() -> None:
-    bench = Bench()
-    worker = Worker(
-        lambda n: (
-            _call("broken", {"q": f"try{n}"})
-            if n <= 12
-            else _call("no_action", {"reply": "I could not fix it, so nothing was changed."})
-        )
-    )
-    agent, audit = _agent(worker, bench, _long(no_progress_calls=12))
-
-    reply = agent.handle("fix it", Hooks())
-
-    assert reply == "I could not fix it, so nothing was changed."
-    assert worker.answers == 13
-    assert worker.required[12] == "no_action"  # the call after twelve idle ones may only answer
-    assert NO_PROGRESS_REMINDER.format(count=12) in _texts(worker.seen[12])
-    [event] = _events(audit, "no_progress")
-    assert (event["calls"], event["steps"]) == (12, 12)
-    assert all(isinstance(v, int) for k, v in event.items() if k in {"calls", "steps", "made"})
 
 
 def test_a_run_that_makes_a_new_successful_call_now_and_then_is_never_stopped() -> None:

@@ -29,7 +29,6 @@ from jarvis.agent import (
     MAX_CALLS_PER_TURN,
     MAX_DONE_SHOWN,
     MAX_SECONDS,
-    MAX_STEPS,
     MAX_TOOL_TEXT,
     MODEL_DOWN,
     MODEL_MISSING,
@@ -38,7 +37,6 @@ from jarvis.agent import (
     QUIET_OVERRULED,
     STOPPED,
     STOPPED_AFTER_LOOKING,
-    TOO_MANY_STEPS,
     WATCH_CHECK_S,
     Agent,
     CallShown,
@@ -1182,29 +1180,6 @@ def _calls(name: str, n: int, args: dict[str, Any] | None = None) -> dict[str, A
     return message
 
 
-def test_a_repeat_made_again_after_being_told_ends_with_a_spoken_summary() -> None:
-    counter = Counter()
-    model = ScriptedModel(
-        [
-            _call("next"),
-            _call("next", call_id="c2"),
-            _call("next", call_id="c3"),
-            _say("Skipped one track."),
-        ]
-    )
-    agent, audit = _agent(model, [counter.op("next")])
-
-    reply = agent.handle("skip", NO_HOOKS)
-
-    assert len(counter.runs) == 1
-    assert "tool_repeated" in _events(audit)
-    assert reply == "Skipped one track."
-    assert model.required[2] is False  # told once: the request goes on
-    # The tools stay in the prompt, so the server reuses the pinned prompt; only a reply may come.
-    assert model.tools_offered[-1] == model.tools_offered[0] > 0
-    assert model.required[-1] == "no_action"
-
-
 def test_one_repeated_call_does_not_end_the_work() -> None:
     # A model that makes a call it already made once, then goes on with new calls, was made to
     # answer at once, so a long task ended on one stray repeat.
@@ -2222,27 +2197,6 @@ def test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cach
     assert len(changed) * 2 <= len(model.seen) - changed[0]
 
 
-@pytest.mark.parametrize("cap", [1, 3])
-def test_a_model_that_never_answers_is_stopped_at_the_step_cap(cap: int) -> None:
-    """The last of several steps offers only the answer; a single step has no such last one."""
-    model = ScriptedModel([_call("search", {"q": f"q{n}"}, f"c{n}") for n in range(9)])
-    agent, _ = _agent(model, [Counter().op("search")], limits=Limits(max_steps=cap))
-    assert agent.handle("find it", NO_HOOKS).endswith(TOO_MANY_STEPS)
-    assert len(model.seen) == cap
-
-
-def test_the_step_and_call_limits_come_from_the_limits() -> None:
-    counter = Counter()
-    replies = [_call("queue", {"q": str(i)}, f"c{i}") for i in range(4)]
-    model = ScriptedModel(replies)
-    agent, _ = _agent(model, [counter.op("queue")], limits=Limits(max_steps=3))
-
-    reply = agent.handle("queue", NO_HOOKS)
-
-    assert reply == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"  # it says it acted first
-    assert len(model.seen) == 3
-
-
 def test_context_use_reports_the_servers_count() -> None:
     answer = {**_say("Hi."), "usage": {"prompt_tokens": 900, "completion_tokens": 40}}
     model = ScriptedModel([_call("no_action"), answer])
@@ -2369,16 +2323,6 @@ def test_a_warm_request_waits_for_no_load() -> None:
     assert model.loads == [0.0, 0.0]
 
 
-def test_a_request_stops_after_the_step_limit() -> None:
-    counter = Counter()
-    replies = [_call("queue", {"q": str(i)}, f"c{i}") for i in range(MAX_STEPS + 1)]
-    model = ScriptedModel(replies)
-    agent, _ = _agent(model, [counter.op("queue")])
-
-    assert agent.handle("queue forever", NO_HOOKS) == f"{agent_module.ACTED_FIRST} {TOO_MANY_STEPS}"
-    assert len(model.seen) == MAX_STEPS
-
-
 def test_the_last_step_answers_from_what_was_found_instead_of_giving_up() -> None:
     counter = Counter()
     replies = [
@@ -2488,21 +2432,6 @@ def test_an_action_past_the_budget_is_still_refused() -> None:
 
     assert len(counter.runs) == 2
     assert [e for e in audit.events if e["event"] == "tool_budget"]
-
-
-def test_the_last_step_runs_no_other_tool_even_when_the_server_returns_one() -> None:
-    counter = Counter()
-    replies = [
-        _call("search", {"q": "a"}, "c1"),
-        _call("search", {"q": "b"}, "c2"),
-        _call("search", {"q": "c"}, "c3"),
-    ]
-    model = ScriptedModel(replies)
-    search = counter.op("search", side_effect=False)
-    agent, _ = _agent(model, [search], limits=Limits(max_steps=3))
-
-    assert agent.handle("which wand", NO_HOOKS) == TOO_MANY_STEPS
-    assert [run["q"] for run in counter.runs] == ["a", "b"]
 
 
 def test_the_last_step_offers_no_tools_when_the_reply_call_is_refused() -> None:
@@ -5449,14 +5378,6 @@ def test_a_call_refused_as_a_repeat_does_not_take_done_from_the_one_that_worked(
     assert agent.handle("pause", NO_HOOKS) == "Done."
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
-
-
-def test_running_out_of_steps_after_an_action_says_first_what_it_did() -> None:
-    counter = Counter()
-    model = ScriptedModel([_call("pause", {}, "c1"), _say(""), _say("")])
-    agent, _ = _agent(model, [counter.op("pause", spoken="Paused.")], limits=Limits(max_steps=2))
-
-    assert agent.handle("pause and more", NO_HOOKS) == f"Paused. {agent_module.TOO_MANY_STEPS}"
 
 
 def test_an_action_that_ran_badly_frees_a_look_up_to_read_what_it_changed() -> None:

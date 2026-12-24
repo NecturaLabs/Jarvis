@@ -211,7 +211,10 @@ pub(super) fn close_code(text: &mut String) {
         let fence = &words[..marks];
         match open {
             None => open = Some(fence),
-            Some(first) if fence.starts_with(first) => open = None,
+            // Words after the marks are of the code itself.
+            Some(first) if fence.starts_with(first) && words[marks..].trim().is_empty() => {
+                open = None;
+            }
             Some(_) => {}
         }
     }
