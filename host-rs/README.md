@@ -479,9 +479,7 @@ redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py
 
 The test files that import `tools/rust_agent.py` have the voice's agent work out their requests, with tools, a model and
 hooks of their own. `JARVIS_AGENT_STAND` names its program; without it they take the debug build, and where there is none they are
-skipped, or fail with `JARVIS_NEEDS_SANDBOX`. `tests/on_engine_differs.json` and `tests/on_rust_differs.json` name the
-tests where Rust is meant to do something else, with the reason and the tests that cover what it does. Those have to
-fail, so take a test off the list once it passes.
+skipped, or fail with `JARVIS_NEEDS_SANDBOX`.
 
 The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs all of them where the programs are built. The `Rust

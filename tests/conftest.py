@@ -11,7 +11,6 @@ import importlib.util
 import inspect
 import ipaddress
 import itertools
-import json
 import os
 import shlex
 import shutil
@@ -481,22 +480,3 @@ def _agents_end() -> Iterator[None]:
     yield
     if rust_agent := sys.modules.get("rust_agent"):
         rust_agent.ends_programs()
-
-
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Expect the known differences of the tests whose agent is Rust's (`tools/rust_agent.py`)."""
-    if not (rust_agent := sys.modules.get("rust_agent")):
-        return
-    known = {
-        test: group["why"]
-        for of in ("engine", "rust")
-        for group in json.loads(
-            Path(__file__).with_name(f"on_{of}_differs.json").read_text("utf-8")
-        )
-        for test in group["tests"]
-    }
-    for item in items:
-        why = known.get(item.nodeid.removeprefix("tests/"))
-        made = vars(getattr(item, "module", None) or rust_agent).values()
-        if why and any(one is rust_agent.Agent for one in made):
-            item.add_marker(pytest.mark.xfail(reason=why, strict=True))
