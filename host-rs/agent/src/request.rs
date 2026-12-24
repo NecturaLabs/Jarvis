@@ -349,6 +349,7 @@ impl Jarvis<'_> {
             channel: self.front.channel(),
             offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             version: self.version.into(),
+            session: String::new(),
             request,
             stop,
         }
@@ -670,7 +671,10 @@ impl Round<'_> {
         before: Option<Turn>,
     ) -> Result<Came, String> {
         let (jarvis, setup) = (self.jarvis, self.setup);
-        let desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
+        let mut desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
+        if jarvis.keeps_transcripts() {
+            desk.session.clone_from(&talk.conversation.session);
+        }
         let own = asked.whose.own(asked.words);
         if !own.is_empty() {
             self.tools.iter().for_each(|group| group.heard(own));

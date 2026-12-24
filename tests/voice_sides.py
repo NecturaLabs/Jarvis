@@ -20,7 +20,8 @@ from jarvis import contract
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_NAMES = re.compile(r"\[[0-9a-f]{6}\]")  # of sessions, in the list of earlier ones
+# Of sessions: in the list of earlier ones, and as files.
+_NAMES = re.compile(r"\[[0-9a-f]{6}\]|(?<=/)\d{8}-\d{6}-[0-9a-f]{6}(?=\.jsonl)")
 # The tools that ask another computer. With an address, only one of this computer may be named.
 GOES_OUT = frozenset(
     name
@@ -31,6 +32,10 @@ GOES_OUT = frozenset(
 
 def _first(file: Path) -> str:
     return json.loads(file.read_text(encoding="utf-8").splitlines()[0])["timestamp"]
+
+
+def _unnamed(value: object) -> object:
+    return json.loads(_NAMES.sub("[<name>]", json.dumps(value)))
 
 
 def _in_order(told: list[list[Any]]) -> list[list[Any]]:
@@ -71,9 +76,9 @@ class Spoke:
             "read ahead": [one["reads"] for one in self.came if "reads" in one],
             "seen": [one["seen"] for one in self.came if "seen" in one],
             "told": clean([_in_order(one["told"]) for one in self.came if "told" in one]),
-            "asked": json.loads(_NAMES.sub("[<name>]", json.dumps(clean(self.asked)))),
+            "asked": _unnamed(clean(self.asked)),
             "audit": self.side.audit(),
-            "transcript": [self.side.lines(file) for file in self._sessions()],
+            "transcript": [_unnamed(self.side.lines(file)) for file in self._sessions()],
             "files": self.side.files(),
             "conversation": self._conversation(),
         }
@@ -92,7 +97,7 @@ class Spoke:
             # Times, one of them of the process that wrote it, and a name of the program's own.
             turn["when"] = turn["when"] > 0
             del turn["at"], turn["uid"]
-        return self.side.clean(read)
+        return _unnamed(self.side.clean(read))
 
 
 @dataclass

@@ -104,16 +104,14 @@ pub struct Memories {
     state: PathBuf,
     settings: String,
     is_sandbox: bool,
-    session: String,
 }
 
 impl Memories {
-    pub fn new(place: &Place, session: &str) -> Self {
+    pub fn new(place: &Place) -> Self {
         Self {
             state: PathBuf::from(&place.state),
             settings: place.settings_file(),
             is_sandbox: place.sandbox,
-            session: session.into(),
         }
     }
 
@@ -219,7 +217,7 @@ impl Memories {
     /// Looks through the earlier sessions of the profile in use.
     fn search(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let request = &asked.moment.request;
-        let session = Some(&*self.session).filter(|session| !session.is_empty());
+        let session = Some(&*asked.desk.session).filter(|session| !session.is_empty());
         let args = json!({
             "args": asked.args,
             "request": {
@@ -318,7 +316,6 @@ mod tests {
             state: folder.path().into(),
             settings: String::new(),
             is_sandbox: false,
-            session: String::new(),
         };
         let told = |tool: &str, args: Value| {
             let done = memories.unknown(tool, args.as_object().unwrap());

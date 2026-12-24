@@ -202,6 +202,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             Arc::new(System::new(authorities(roots)?)?)
         }
     };
+    let session = std::env::var("JARVIS_SESSION").unwrap_or_else(|_| "a".into());
     let desk = Desk {
         toolbox: Arc::new(Toolbox::new(here, wire)?),
         place,
@@ -210,10 +211,10 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         channel,
         offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
         version: "1.2.3".into(),
+        session: session.clone(),
         request: "a".into(),
         stop: Stop::default(),
     };
-    let session = std::env::var("JARVIS_SESSION").unwrap_or_else(|_| "a".into());
     let groups = groups::all(&desk.values, &desk.place, &session);
     let mut once = Arc::default();
     for line in io::stdin().lock().lines() {

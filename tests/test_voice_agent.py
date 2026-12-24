@@ -22,6 +22,7 @@ HEARD = {"words": "And <i>here</i>?", "whose": {"origin": "pc_audio"}}
 # Of this computer, so the tool refuses it before it reaches anyone.
 PAGE: dict[str, object] = {"url": "http://127.0.0.1:9/"}
 CODES = calls(("switch_model", {"mode": "coding"}))
+ABOUT = calls(("about_jarvis", {}))
 SUM = calls(("calculate", {"expression": "12 * 12"}))
 
 
@@ -534,6 +535,10 @@ TALKS = {
         ],
         [said("Noon."), said("One.")],
         before=_sandbox,
+    ),
+    "about itself, before and after the user spoke": Talk([HEARD, ASKS], [ABOUT, ONE] * 2),
+    "about itself, without a transcript": Talk(
+        [ASKS], [ABOUT, ONE], "[privacy]\ntranscripts = false\n"
     ),
     "another voice": Talk(
         [

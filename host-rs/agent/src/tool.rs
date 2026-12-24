@@ -419,6 +419,8 @@ pub struct Desk {
     pub offered: Vec<String>,
     /// Jarvis's own.
     pub version: String,
+    /// The session of the user's that goes on, whose transcript is kept. Empty: there is none.
+    pub session: String,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.

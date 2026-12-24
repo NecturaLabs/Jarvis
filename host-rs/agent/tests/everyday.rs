@@ -46,6 +46,7 @@ impl Chat {
         let wire = Arc::new(Nowhere::default());
         let mut desk = home.desk(wire.clone());
         let tools = of_chat(Mode::Normal, &home).1;
+        desk.session = session.into();
         desk.offered = tools.iter().map(|tool| tool.name.clone()).collect();
         Self {
             groups: groups::all(&desk.values, &desk.place, session),
