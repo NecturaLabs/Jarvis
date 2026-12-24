@@ -10,7 +10,10 @@ use std::{
     os::unix::net::UnixListener,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU16, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU16, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -46,7 +49,11 @@ fn free_port() -> u16 {
     }
 }
 
+/// Starts the bridge. One at a time: a process that starts while `free_port` looks holds its listener
+/// until it runs, and a client would reach that one.
 fn start(folder: &Path, script: &str) -> (Child, u16) {
+    static STARTS: Mutex<()> = Mutex::new(());
+    let _one = STARTS.lock().unwrap_or_else(PoisonError::into_inner);
     let job = json!({"argv": ["/bin/sh", "-c", script], "env": {"ONLY": "this"}});
     fs::write(folder.join("job.json"), job.to_string()).unwrap();
     let port = free_port();

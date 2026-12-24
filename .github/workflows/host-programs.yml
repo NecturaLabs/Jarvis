@@ -442,7 +442,9 @@ jobs:
             tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
             tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
             tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
-            tests/test_webchat_front_queue.py tests/test_webchat_front_runs.py \
+            tests/test_webchat_front_page_voice.py tests/test_webchat_front_profile.py \
+            tests/test_webchat_front_queue.py tests/test_webchat_front_releases.py \
+            tests/test_webchat_front_runs.py \
             tests/test_webchat_front_research.py \
             tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
             tests/test_webchat_front_socket.py tests/test_webchat_front_spotify.py \
