@@ -1,5 +1,7 @@
 //! What a call to the model costs.
 
+use std::ops::AddAssign;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,6 +14,14 @@ pub struct Spent {
     pub prompt: i64,
     pub completion: i64,
     pub cached: i64,
+}
+
+impl AddAssign for Spent {
+    fn add_assign(&mut self, more: Self) {
+        self.prompt += more.prompt;
+        self.completion += more.completion;
+        self.cached += more.cached;
+    }
 }
 
 impl Spent {

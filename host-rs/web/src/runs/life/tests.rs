@@ -1,5 +1,6 @@
 //! A request's life, with the test in the place of the Python server.
 
+use jarvis_model::stand::{Does, Stand};
 use rusqlite::Connection;
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
@@ -9,7 +10,7 @@ use tokio::{
 
 use super::{super::queue::Place, *};
 use crate::{
-    runs::files::Scratch,
+    runs::{files::Scratch, turn::tests::engine_line},
     store::{Db, access::Access, usage::Usage},
 };
 
@@ -360,6 +361,52 @@ async fn what_a_request_used_is_counted_however_it_ends() {
         used["upload"]["used"], 7,
         "more than the limit, as it is written"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_model_did_is_counted_when_the_worker_is_lost() {
+    let state = State::new();
+    std::fs::create_dir_all(state.0.0.join("profiles/two/state/jarvis")).unwrap();
+    std::fs::create_dir_all(state.0.0.join("workspaces/two")).unwrap();
+    let answer = json!({
+        "choices": [{"delta": {"content": "At noon."}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 3},
+    });
+    let answer = format!("data: {answer}\n\ndata: [DONE]\n\n");
+    let model = Stand::new([Does::Says(200, answer)], 1 << 20).await;
+    let asks = json!({
+        "request": "1", "type": "model_call", "id": "m1", "body": {"stream": true, "messages": []},
+    });
+    let script = format!("read -r l; read -r l; echo '{asks}'; cat > /dev/null");
+    let mut line = engine_line(&state.0.0, "two", "1", Some(&script));
+    line["server"]["model"]["address"] = model.address().into();
+    line["server"]["model"]["key"] = "k".into();
+    let ready = json!({"ready": {"prompt": "You are Jarvis.", "tools": []}});
+    let tools = format!("read -r l; echo '{ready}'; cat > /dev/null");
+    line["server"]["tools"]["command"] = json!(["/bin/sh", "-c", tools]);
+
+    let mut now = state.serve();
+    let run = now.start(message("two", "1", CHAT)).await;
+    let mut worker = now.work().await;
+    worker.say(line).await;
+    let kept = worker.hear().await;
+    assert_eq!(kept["kind"], "checkpoint", "{kept}");
+    let kept = json!({"say": "checkpoint", "at": 1, "state": kept["value"]});
+    worker.say(kept).await;
+    assert_eq!(worker.hear().await["say"], "kept");
+    worker.say(json!({"say": "took"})).await;
+    let spent = loop {
+        let said = worker.hear().await;
+        if said["say"] != "here" {
+            break said;
+        }
+    };
+    assert_eq!(spent["value"], json!([9, 3, 0]), "{spent}");
+    drop(worker);
+    now.is_free("two").await;
+    assert_eq!(run.ended().0, Some("error"));
+    let used = now.life.usage.of("two", || Ok(false)).unwrap();
+    assert_eq!(used["five_hours"]["used"], 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
