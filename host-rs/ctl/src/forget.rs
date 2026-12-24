@@ -196,7 +196,7 @@ fn forget(place: &Place, _free: &File) -> ExitCode {
     }
 }
 
-/// How a line of a check begins, as `cliout.py` writes it.
+/// How a line of a check begins.
 fn mark(word: &str, colour: &str) -> String {
     marked(word, colour, is_coloured())
 }

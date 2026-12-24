@@ -65,13 +65,6 @@ SUBPROCESS_FILES = {
     "jarvis_host/webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's "
     "recordings to Opus and restore one to WAV when it is played, and to send a reply's speech to "
     "a page that plays Opus as Opus (the owner's request, 2026-12-09)",
-    "jarvis_host/cli/doctor.py": "`jarvisctl doctor`'s checks (the user manager's memlock limit "
-    "from `systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
-    "`jarvisctl update` and `jarvisctl plugins` start (git, uv, systemctl, the updated Jarvis)",
-    "jarvis_host/cli/lifecycle.py": "`journalctl --user` for the live log and the model's load, "
-    "and `systemctl --user show` for when a unit started",
-    "jarvis_host/cli/setup.py": "`systemctl --user` to enable and start the units `jarvisctl "
-    "setup` wrote, and `xdg-open` for the Spotify login link",
     "jarvis_host/cli/units.py": "`systemctl --user` for Jarvis's own units: `is-active`, "
     "`show`, and the start, stop, restart and `reset-failed` the commands ask for",
     "jarvis_host/audio/graph.py": "pw-dump, once and followed with `--monitor`, and `wpctl` and "
@@ -102,8 +95,8 @@ SUBPROCESS_FILES = {
 
 # Files that may build a path with a `voxtype` component other than the config directory.
 VOXTYPE_PATH_FILES = {
-    "jarvis_host/audio/warm.py": "`jarvisctl doctor` and the read-ahead at the wake word read "
-    "(never write) Voxtype's downloaded model in its data dir",
+    "jarvis_host/audio/warm.py": "the read-ahead at the wake word reads "
+    "(never writes) Voxtype's downloaded model in its data dir",
 }
 
 # Hosts a string literal may point at; everything else is a hosted service Jarvis must not call.

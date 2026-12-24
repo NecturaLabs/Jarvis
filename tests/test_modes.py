@@ -3,7 +3,7 @@
 import json
 import os
 import threading
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pytest
 from strata_fixture import engine_run_config, install_engine, touch
@@ -11,7 +11,7 @@ from strata_fixture import engine_run_config, install_engine, touch
 from jarvis import posixutil
 from jarvis.config import CodingConfig, Config, StrataConfig
 from jarvis.secretfile import write_private_json
-from jarvis_host import modes, services
+from jarvis_host import modes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -158,12 +158,6 @@ def test_coding_mode_can_set_the_model_servers_memory_and_picture_keys(tmp_path:
     assert coding.keep_in_ram is False
     assert coding.pictures is False
     assert coding.effort_position == "end"
-    profile = services.strata_profile(modes.effective(cfg, "coding"))
-    raw = profile["args"]
-    assert isinstance(raw, list)
-    args = [str(arg) for arg in cast("list[object]", raw)]
-    assert args[args.index("--kv-resident") + 1] == "32768"
-    assert profile["effort_position"] == "end"
 
 
 def test_remote_strata_gets_none_of_coding_modes_server_keys(tmp_path: Path) -> None:
@@ -211,20 +205,7 @@ def test_a_thinking_ceiling_never_ends_below_where_coding_starts(tmp_path: Path)
 def test_without_a_coding_run_config_coding_mode_keeps_the_model(tmp_path: Path) -> None:
     cfg = _config(tmp_path, own_model=False)
 
-    assert not modes.own_model(cfg)
     assert modes.effective(cfg, "coding").strata.run_config == cfg.strata.run_config
-
-
-def test_a_symlink_to_the_normal_run_config_is_the_same_model(tmp_path: Path) -> None:
-    cfg = _config(tmp_path, own_model=False)
-    alias = tmp_path / "same-config.json"
-    alias.symlink_to(cfg.strata.run_config)
-    cfg = cfg.model_copy(
-        update={"strata": cfg.strata.model_copy(update={"coding_run_config": alias})}
-    )
-
-    assert not modes.own_model(cfg)
-    assert modes.model_name(cfg, "coding") == "flash-q4"
 
 
 def test_an_unreadable_state_file_is_the_normal_mode() -> None:
@@ -394,7 +375,7 @@ def test_use_of_coding_mode_is_noted_once_a_switch_lets_the_lock_go() -> None:
         modes.mark_used(5000.0)
         noted.set()
 
-    with modes.locked():  # another process holds the lock, as a switch does
+    with modes._locked():  # another process holds the lock, as a switch does
         thread = threading.Thread(target=use)
         thread.start()
         assert not noted.wait(0.2)  # it waits; the time is not dropped

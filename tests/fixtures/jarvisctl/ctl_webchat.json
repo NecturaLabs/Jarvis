@@ -118,10 +118,10 @@
    {"code": 2, "out": "", "why": "the following arguments are required: <action>"}
   ],
   "test_a_line_that_is_not_right_is_refused[words10]": [
-   {"code": 2, "out": "", "why": "argument switch: invalid choice: 'of' (choose from on, off)"}
+   {"code": 2, "out": "", "why": "argument switch: invalid choice: 'of' (choose from 'on', 'off')"}
   ],
   "test_a_line_that_is_not_right_is_refused[words11]": [
-   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'nothing' (choose from serve, allow, revoke, tier, usage, maintenance, filter, reset-usage)"}
+   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'nothing' (choose from 'serve', 'allow', 'revoke', 'tier', 'usage', 'maintenance', 'filter', 'reset-usage')"}
   ],
   "test_a_line_that_is_not_right_is_refused[words1]": [
    {"code": 2, "out": "", "why": "the following arguments are required: --state-dir"}
@@ -133,7 +133,7 @@
    {"code": 2, "out": "", "why": "unrecognized arguments: more"}
   ],
   "test_a_line_that_is_not_right_is_refused[words4]": [
-   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'x' (choose from serve, allow, revoke, tier, usage, maintenance, filter, reset-usage)"}
+   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'x' (choose from 'serve', 'allow', 'revoke', 'tier', 'usage', 'maintenance', 'filter', 'reset-usage')"}
   ],
   "test_a_line_that_is_not_right_is_refused[words5]": [
    {"code": 2, "out": "", "why": "the following arguments are required: account"}
@@ -142,13 +142,13 @@
    {"code": 2, "out": "", "why": "unrecognized arguments: 2"}
   ],
   "test_a_line_that_is_not_right_is_refused[words7]": [
-   {"code": 2, "out": "", "why": "argument tier: invalid choice: 'T4' (choose from T0, T1, T2, T3)"}
+   {"code": 2, "out": "", "why": "argument tier: invalid choice: 'T4' (choose from 'T0', 'T1', 'T2', 'T3')"}
   ],
   "test_a_line_that_is_not_right_is_refused[words8]": [
    {"code": 2, "out": "", "why": "the following arguments are required: account"}
   ],
   "test_a_line_that_is_not_right_is_refused[words9]": [
-   {"code": 2, "out": "", "why": "argument switch: invalid choice: 'maybe' (choose from on, off)"}
+   {"code": 2, "out": "", "why": "argument switch: invalid choice: 'maybe' (choose from 'on', 'off')"}
   ],
   "test_a_mark_that_leads_nowhere_keeps_a_site_closed[gone/else]": [
    {"part": "15159643baa9"},

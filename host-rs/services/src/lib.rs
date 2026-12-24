@@ -1,8 +1,8 @@
 //! What the Jarvis host runs under: its systemd user units and the profile of its model server.
 //!
-//! Python's `jarvis_host/services.py` writes the same files for as long as `jarvisctl` is Python.
-//! The lines of each unit and the words of each refusal are in `contracts/services.json`, for both.
-//! The cases in `contracts/cases/services.json` hold both to the same bytes.
+//! The lines of each unit and the words of each refusal are in `contracts/services.json`. The cases
+//! in `contracts/cases/services.json` hold the files to their bytes, and what the voice service reads
+//! of a run config (`jarvis_host/services.py`) to the same answers.
 
 mod apply;
 pub mod builds;

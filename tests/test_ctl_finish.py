@@ -11,6 +11,7 @@ import json
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,7 @@ from ctl_cases import NAMED, STATUS, environment, keep_file, pytestmark, state, 
 from strata_fixture import engine_run_config, install_engine
 from test_ctl_doctor import model_server
 
-from jarvis import config, paths
+from jarvis import config_migrate, paths
 from jarvis_host import enginelink, services
 
 if TYPE_CHECKING:
@@ -166,8 +167,9 @@ def test_the_voice_service_answers_before_the_update_is_ready(
 
     said = "" if ok else "jarvis: voice service did not open its control socket\n"
     assert (done.returncode, done.stdout, done.stderr) == (int(not ok), "", said)
-    assert (config.pending_migration() is None) is ok
     text = file.read_text(encoding="utf-8")
+    version = config_migrate.file_version(tomllib.loads(text))
+    assert version == (config_migrate.SCHEMA_VERSION if ok else 1)
     assert text.startswith("# mine\n")
     assert (text != OLD.format(mode="local")) is ok
     assert client.read_text(encoding="utf-8") == "[broken\n"

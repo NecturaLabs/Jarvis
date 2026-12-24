@@ -1,5 +1,4 @@
-//! What the model server measured of its last request (`cli/performance.py`). It holds nothing that
-//! was said.
+//! What the model server measured of its last request. It holds nothing that was said.
 
 use serde_json::{Map, Number, Value};
 

@@ -1,5 +1,5 @@
 //! `contracts/services.json` and `contracts/updates.json`: the units, the numbers and the words
-//! Python has too.
+//! of both.
 
 use std::{collections::HashMap, sync::LazyLock};
 

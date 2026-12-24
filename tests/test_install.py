@@ -225,7 +225,7 @@ def test_the_programs_come_before_anything_is_asked_of_them(
     assert "The Rust programs are ready." in done.stdout
     assert "repaired" not in done.stdout
     target = _checkout() / "host-rs" / "target"
-    assert not hostprogram.outdated(_checkout())
+    assert not program_site.outdated(_checkout())
     assert {one.name for one in target.iterdir()} == {"programs", "release"}  # nothing is left
     assert not target.stat().st_mode & 0o022
 
@@ -271,7 +271,12 @@ def test_after_a_pull_by_hand_the_environment_and_the_programs_come_first(
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
     steps = ("uv sync --locked", "jarvisctl setup --has-run-config", "jarvisctl update --apply")
     assert [calls.index(step) for step in steps] == sorted(calls.index(step) for step in steps)
-    assert not hostprogram.outdated(_checkout())
+    sources = hostprogram.digest(_checkout())
+    for name in hostprogram.programs(_checkout()).names:
+        built = program.with_name(name)
+        assert hostprogram.is_whole(built)
+        said = subprocess.run([built, "--version"], capture_output=True, text=True, check=True)
+        assert said.stdout.split()[-1] == sources
     assert "--run-config" not in calls.replace("--has-run-config", "")
 
 

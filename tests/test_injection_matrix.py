@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from profile_chosen import choose
 from router_bench import CASES_FILE, load_cases
 from test_agent import SHOT, Clock, Counter, ScriptedModel
 
@@ -205,7 +206,7 @@ def test_in_live_a_contained_operation_gets_what_any_other_gets_from_every_origi
 
 @pytest.fixture
 def in_the_sandbox() -> Iterator[None]:
-    profiles.switch(paths.SANDBOX, source="test")
+    choose(paths.SANDBOX)
     profiles.start_process()
     yield
     paths.select_profile(paths.LIVE)

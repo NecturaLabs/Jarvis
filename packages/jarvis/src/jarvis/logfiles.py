@@ -374,15 +374,6 @@ class LogFiles(logging.Handler):
             with contextlib.suppress(OSError):
                 os.close(fd)
 
-    def reopen(self) -> None:
-        """Let go of the open file, so the next record starts a new one (the logs were deleted)."""
-        self.acquire()
-        try:
-            self._close_file()
-            self._day = None
-        finally:
-            self.release()
-
     @property
     def folder(self) -> Path:
         """The folder that holds the date folders."""
@@ -479,9 +470,3 @@ def uninstall() -> None:
 def installed() -> LogFiles | None:
     """Return the handler that writes this process's log files, None when it keeps none."""
     return _installed
-
-
-def reopen() -> None:
-    """Make this process's open log file be left: after the logs were deleted, a new one starts."""
-    if _installed is not None:
-        _installed.reopen()

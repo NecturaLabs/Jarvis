@@ -2,33 +2,27 @@
 links in the sandbox's folders, and announcements that cross from one profile to the other.
 """
 
-import argparse
 import json
 import socket
 import threading
-from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from announcement_feed import subscribe
+from profile_chosen import choose
 from scripted_model import ScriptedModel, call, say
+from strata_key import make_key
 
-from jarvis import config, paths, profiles
+from jarvis import paths, profiles
 from jarvis.agent import Hooks
 from jarvis.config import AgentConfig, Config, ToolsConfig
-from jarvis.secretfile import ensure_api_key
 from jarvis_host import announce, control
-from jarvis_host.app import build, files_boundary, strata_key_file
-from jarvis_host.cli import lifecycle as cli_lifecycle
-from jarvis_host.cli import main
-from jarvis_host.cli import profile as cli_profile
+from jarvis_host.app import build, files_boundary
 from jarvis_host.cli import run as cli_run
-from jarvis_host.cli import status as cli_status
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -45,90 +39,14 @@ def _live_after() -> Iterator[None]:
 @pytest.fixture
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
+    make_key()
+    choose(paths.SANDBOX)
     profiles.start_process()
     yield
     paths.select_profile(paths.LIVE)
 
 
-@pytest.fixture
-def restarts(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
-    """Fake the voice service's restart; the list holds one entry for each one asked for."""
-    asked: list[bool] = []
-    monkeypatch.setattr(cli_profile, "restart_if_running", lambda: asked.append(True) or True)
-    return asked
-
-
 # --- #8: the sandbox never manages the model server it shares -----------------------------------
-
-
-def _record(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
-    calls: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        return 0
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", lambda _unit: "inactive")
-    monkeypatch.setattr(cli_lifecycle, "reset_failed", lambda *_units: None)
-    return calls
-
-
-def test_in_the_sandbox_stop_stops_the_voice_service_and_leaves_the_model_server(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-    calls = _record(monkeypatch)
-
-    assert cli_lifecycle.cmd_stop(argparse.Namespace()) == 0
-
-    assert calls == [("stop", JARVIS_UNIT)]
-
-
-def test_in_live_stop_still_stops_both(monkeypatch: pytest.MonkeyPatch) -> None:
-    config.save(Config())
-    calls = _record(monkeypatch)
-
-    assert cli_lifecycle.cmd_stop(argparse.Namespace()) == 0
-
-    assert calls == [("stop", JARVIS_UNIT, STRATA_UNIT)]
-
-
-def test_in_the_sandbox_restart_restarts_the_voice_service_and_writes_nothing_of_the_server(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-    calls = _record(monkeypatch)
-
-    def refreshed() -> None:
-        msg = "the sandbox's restart rewrote the shared model server's profile"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(cli_lifecycle, "_refresh_strata", refreshed)
-
-    assert cli_lifecycle.cmd_restart(argparse.Namespace()) == 0
-
-    assert calls == [("restart", JARVIS_UNIT)]
-
-
-def test_in_the_sandbox_nobody_can_switch_the_model_server_mode(
-    sandbox: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del sandbox
-
-    def switcher(*_args: object, **_known: object) -> None:
-        msg = "the sandbox reached the model server's mode switch"
-        raise AssertionError(msg)
-
-    monkeypatch.setattr(cli_status, "Switcher", switcher)
-    said: list[str] = []
-
-    line = cli_status.switch_model(Config(), "coding", said.append, "chat")
-
-    assert "shares the model server" in line
-    assert said == []
 
 
 # --- #7: a switch that never finished is finished ------------------------------------------------
@@ -142,8 +60,8 @@ def test_the_voice_service_restarts_into_the_choice_it_has_not_followed_with_no_
         cli_run, "restart_if_running", lambda **_known: restarts.append(True) or True
     )
     monkeypatch.setattr(cli_run, "PENDING_CHECK_S", 0.01)
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")  # this process still runs in live
+    make_key()
+    choose(paths.SANDBOX)  # this process still runs in live
     paths.restart_pending_file().unlink(missing_ok=True)  # the note was never written
     stop = threading.Event()
     idle = SimpleNamespace(state="idle")
@@ -161,62 +79,6 @@ def test_the_voice_service_restarts_into_the_choice_it_has_not_followed_with_no_
     assert restarts == [True]
 
 
-def test_asking_again_for_the_choice_finishes_a_switch_the_service_has_not_followed(
-    restarts: list[bool], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(["profile", "sandbox"]) == 0
-    assert restarts == [True]
-    capsys.readouterr()
-    monkeypatch.setattr(cli_profile.control, "send", lambda _cmd: {"ok": True, "profile": "live"})
-
-    assert main(["profile", "sandbox"]) == 0  # the same choice: the service still runs live
-
-    assert restarts == [True, True]
-
-
-def test_a_note_that_cannot_be_written_is_said_and_asking_again_retries(
-    restarts: list[bool], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    @contextmanager
-    def busy() -> Generator[bool]:
-        yield False
-
-    real = cli_profile.write_atomic
-
-    def failing(*_args: object, **_known: object) -> None:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(cli_profile.modes, "voice_idle", busy)
-    monkeypatch.setattr(cli_profile, "write_atomic", failing)
-    assert main(["profile", "sandbox"]) == 1
-    assert "run this again" in capsys.readouterr().err
-    assert profiles.chosen() == paths.SANDBOX  # chosen, and the service follows it by itself
-
-    monkeypatch.setattr(cli_profile, "write_atomic", real)
-    monkeypatch.setattr(cli_profile.modes, "voice_idle", _idle)
-    monkeypatch.setattr(cli_profile.control, "send", lambda _cmd: {"ok": True, "profile": "live"})
-    assert main(["profile", "sandbox"]) == 0
-    assert restarts == [True]
-
-
-@contextmanager
-def _idle() -> Generator[bool]:
-    yield True
-
-
-def test_env_with_no_name_says_when_the_running_service_has_not_followed(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], restarts: list[bool]
-) -> None:
-    del restarts
-    main(["profile", "sandbox"])
-    capsys.readouterr()
-    monkeypatch.setattr(cli_profile.control, "send", lambda _cmd: {"ok": True, "profile": "live"})
-
-    assert main(["profile"]) == 0
-
-    assert "has not switched from live yet" in capsys.readouterr().out
-
-
 # --- #4: no link in the sandbox's folders --------------------------------------------------------
 
 
@@ -227,42 +89,12 @@ def _live_folders() -> tuple[Path, Path]:
     return live_config, live_state
 
 
-@pytest.mark.parametrize("which", ["config", "state"])
-def test_a_sandbox_root_that_is_a_link_to_live_is_refused(which: str) -> None:
-    live_config, live_state = _live_folders()
-    (live_state / "memory.sqlite").write_bytes(b"live")
-    target = live_config if which == "config" else live_state
-    root = paths.sandbox_config_dir() if which == "config" else paths.sandbox_state_dir()
-    root.symlink_to(target, target_is_directory=True)
-    ensure_api_key(strata_key_file())
-
-    with pytest.raises(profiles.SandboxLinkError, match="is a link"):
-        profiles.switch(paths.SANDBOX, source="test")
-
-    assert profiles.chosen() == paths.LIVE
-    assert (live_state / "memory.sqlite").read_bytes() == b"live"
-
-
-def test_a_link_to_a_file_of_lives_inside_the_sandbox_is_refused() -> None:
-    _live_folders()
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
-    paths.select_profile(paths.LIVE)
-    (paths.live_state_dir() / "memory.sqlite").write_bytes(b"live")
-    (paths.sandbox_state_dir() / "memory.sqlite").symlink_to(
-        paths.live_state_dir() / "memory.sqlite"
-    )
-
-    with pytest.raises(profiles.SandboxLinkError):
-        profiles.provision()
-
-
 def test_a_link_made_after_the_switch_sends_the_next_process_back_to_live(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _live_folders()
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
+    make_key()
+    choose(paths.SANDBOX)
     (paths.live_state_dir() / "notes.json").write_text("{}", encoding="utf-8")
     (paths.sandbox_state_dir() / "notes.json").symlink_to(paths.live_state_dir() / "notes.json")
 
@@ -273,22 +105,6 @@ def test_a_link_made_after_the_switch_sends_the_next_process_back_to_live(
     assert "is a link" in said
     assert "runs in live" in said
     capsys.readouterr()
-
-
-def test_the_command_line_says_why_it_left_the_sandbox(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _live_folders()
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
-    (paths.live_state_dir() / "notes.json").write_text("{}", encoding="utf-8")
-    (paths.sandbox_state_dir() / "notes.json").symlink_to(paths.live_state_dir() / "notes.json")
-
-    assert main(["profile"]) == 0
-
-    captured = capsys.readouterr()
-    assert "is a link" in captured.err
-    assert captured.out == "profile: live\n"
 
 
 def test_a_sandbox_without_links_starts_as_before(sandbox: None) -> None:
@@ -360,9 +176,9 @@ def _ask(server: control.ControlServer, request: dict[str, object]) -> dict[str,
 def test_a_subscriber_of_the_other_environment_is_refused_and_gets_nothing(
     running: str, asked: str
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     if running == "sandbox":
-        profiles.switch(paths.SANDBOX, source="test")
+        choose(paths.SANDBOX)
         profiles.start_process()
     hub = announce.Hub()
     server = control.ControlServer(lambda _command: {}, hub=hub)
@@ -380,9 +196,9 @@ def test_a_subscriber_of_the_other_environment_is_refused_and_gets_nothing(
 
 @pytest.mark.parametrize("running", ["live", "sandbox"])
 def test_a_subscriber_of_the_same_environment_gets_the_announcements(running: str) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     if running == "sandbox":
-        profiles.switch(paths.SANDBOX, source="test")
+        choose(paths.SANDBOX)
         profiles.start_process()
     hub = announce.Hub()
     server = control.ControlServer(lambda _command: {}, hub=hub)

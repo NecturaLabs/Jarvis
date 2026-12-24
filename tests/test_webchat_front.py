@@ -26,11 +26,10 @@ from front_program import needs_program, program
 from waiting import wait_until
 
 from jarvis import logfiles
-from jarvis.config import Config, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
-from jarvis_host.cli import doctor
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import front, maintenance, server
 from jarvis_host.webchat.auth import AuthStore
@@ -626,31 +625,6 @@ def test_the_program_holds_the_address_unless_python_is_chosen(tmp_path: Path) -
     settings = WebchatConfig(program=str(program()))
     with entry.listener(0, _site(tmp_path), None, settings) as running:
         assert isinstance(running, FrontServer)
-
-
-def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) -> None:
-    path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {front.PROTOCOL}")
-    cfg = Config(webchat=WebchatConfig(server="rust", start="python", program=str(path)))
-    assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
-    _script(path, "echo jarvis-web 0.1.0 protocol 0")
-    ((ok, what, fix),), notes = doctor.web_program_check(cfg)
-    assert not ok
-    assert "another version of Jarvis, so Jarvis Web answers no message" in what
-    assert "run cargo build --release" in fix
-    assert str(path) in fix  # where the new one goes, as it lies in no checkout
-    assert not notes
-    path.unlink()
-    ((ok, what, _),), notes = doctor.web_program_check(cfg)
-    assert not ok
-    assert what.startswith("Jarvis Web's Rust program: there is no program at")
-    assert what.endswith("so Jarvis Web answers no message")
-    assert not notes
-    alone = Config(webchat=WebchatConfig(server="python"))
-    ((ok, what, fix),), notes = doctor.web_program_check(alone)
-    assert not ok
-    assert what == '`[webchat] server` is "python", so Jarvis Web answers no message'
-    assert 'server = "rust"' in fix
-    assert not notes
 
 
 @needs_program

@@ -779,18 +779,6 @@ class StrataModel:
         self._probes.keep(status, self.clock())
         return status
 
-    def local_metrics(self) -> dict[str, Any]:
-        """Read the local monitor without loading the model. Never log its raw response."""
-        if self.remote:
-            return {}
-        try:
-            with self._client(REMOTE_CONNECT_S) as client:
-                response = client.get(client.base_url.copy_with(path="/metrics"))
-                response.raise_for_status()
-                return obj(response.json())
-        except httpx.HTTPError, ValueError, RecursionError:
-            return {}
-
     def _probe_once(self) -> ModelStatus:
         began = self.clock()
         issue = "unreachable"

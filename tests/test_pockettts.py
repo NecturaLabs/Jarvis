@@ -1,6 +1,5 @@
 """Pocket TTS ONNX synthesis, SentencePiece Viterbi tokenizer, voice catalogue and CLI wiring."""
 
-import argparse
 import stat
 import struct
 from dataclasses import replace
@@ -13,9 +12,6 @@ import pytest
 from jarvis import config
 from jarvis_host import pockettts, voicefallback, voices
 from jarvis_host.audio import POCKETTTS_PREFIX, voice_files
-from jarvis_host.cli import doctor as cli_doctor
-from jarvis_host.cli import entry as cli_entry
-from jarvis_host.cli import settings as cli_settings
 from jarvis_host.cloning import pocket
 from jarvis_host.cloning.fit import DEV_VAL_LINES
 from jarvis_host.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
@@ -309,9 +305,7 @@ def test_pockettts_config_catalogue_fallback_and_webchat(tmp_path: Path) -> None
     assert preferences(root, pockettts=pocket_cfg)["voice"] == "pockettts:butler"
 
 
-def test_pockettts_webchat_preview_and_cli(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_pockettts_webchat_preview(tmp_path: Path) -> None:
     voice_path = tmp_path / "butler.npz"
     pockettts.save_voice_npz(voice_path, np.ones((1, 4, 8), dtype=np.float32), {"gain_db": -4.0})
     pocket_cfg = config.PocketTtsConfig(
@@ -331,20 +325,6 @@ def test_pockettts_webchat_preview_and_cli(
     assert calls == ["pockettts:butler"]
     with pytest.raises(SpeechError):
         speech.preview_voice("kokoro:af_heart")
-
-    checks, _notes = cli_doctor.essential_checks(cfg)
-    checked_what = [what for _ok, what, _fix in checks]
-    assert any("flow_lm_main_int8.onnx" in what for what in checked_what)
-    assert any("butler.npz" in what for what in checked_what)
-
-    monkeypatch.setattr(cli_settings, "load_config", lambda: cfg)
-    monkeypatch.setattr(config, "load", lambda *_a, **_kw: cfg)
-    assert cli_settings.cmd_voice(argparse.Namespace(name=None)) == 0
-    assert "pockettts:butler" in capsys.readouterr().out
-    agent_data = cli_entry.AGENT_FIELDS["voice"](argparse.Namespace())
-    agent_voices = agent_data["voices"]
-    assert isinstance(agent_voices, list)
-    assert any(v["id"] == "pockettts:butler" for v in agent_voices)
 
 
 def test_pocket_cloning_resample_and_prompt_builder(tmp_path: Path) -> None:

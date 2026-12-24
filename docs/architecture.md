@@ -38,8 +38,7 @@ Paths are relative to either Python package.
 - [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072), `logs/` (0074).
 - `client/`: `documents.py`, `rustdocuments.py`: the document tools of Jarvis Web;
   `research.py`: gateway lookups.
-- `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
-  `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
+- `webchat/gateway_spotify.py`, `gateway_research.py`, `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
 
 ### Voice pipeline
 
@@ -96,10 +95,8 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
-| `prompts/skills/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
+| `contracts/guides/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
 | `plugins.py` | Plugin marketplace skills as `plugin:skill` (ADR 0027). | Read a plugin's code, hooks or servers; start anything. |
-| `pluginsync.py`, `plugingit.py`, `pluginchange.py` | `services/src/plugins/` in Python: hold, review. | Run downloaded code; fetch with no plugin enabled. |
-| `pluginheads.py` | The record of when each plugin commit was first seen and accepted. | Trust a commit's own date or a foreign record. |
 | `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py` | Operations and who has them; groups on request (ADR 0022). | Match phrases; run a tool. |
 | `rustguides.py`, `osskills.py` | Every guide, by `jarvis-tools`; Omarchy's. | Follow a link; run a guide's commands. |
 | `memory.py` | `Conversation`: turns and summary in a token budget, saved and loaded. | Decide what is trusted. |
@@ -141,18 +138,13 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 |---|---|---|
 | `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
-| `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
-| `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
-| `logsetup.py`, `logview.py`, `logfiles.py`, `logline.py`, `logread.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
+| `cli/`: `__main__.py`, `common.py`, `units.py`, `speechproc.py`, `frontends.py`, `run.py`, `speech.py`, `say.py` | What `jarvisctl` has Python do. | Read a command line; hold logic tests need elsewhere. |
+| `cliout.py` | How a Python command answers an agent, in one line. | Decide what a command says. |
+| `logsetup.py`, `logfiles.py`, `logline.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
 | `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
-| `services.py` | The Strata profile and the user units, written. | Write a control character or relative path into a unit. |
+| `services.py` | The model server's run config, key and unit names. | Write a unit or a profile. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
-| `update.py`, `unfinished.py`, `installed.py` | `jarvisctl update`: fast-forward, check, roll back; record. | Cut a request; overwrite edits; start stopped services. |
-| `programbuilds.py` | `host-rs/` builds (0077). | Skip the check. |
-| `strataupdate.py` | Keeping local Strata current (0032). | Touch a remote Strata or remove the engine in use. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
-| `loadbar.py` | The progress line while the model loads. | Read the journal; guess a time. |
 | `modes.py`, `agentmodes.py`, `switching.py`, `choices.py` | Coding mode (ADR 0017). | Run two models. |
 | `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
 | `control.py`, `mutes.py`, `unixsocket.py` | The control socket, same-user only; input mutes. | Take a command outside its list. |
@@ -161,7 +153,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `rvc_worker.py` | The RVC program `rvc.py` runs in the RVC WebUI's own Python. | Import Jarvis or be imported by it. |
 | `voices.py`, `voicefallback.py` | Voice catalogue (`jarvisctl voice`) and language fallback. | List missing voices; play audio. |
 | `session.py` | `Session`: one conversation shared by voice and chat (ADR 0035). | Write PC-audio requests, `ask` or ACP turns. |
-| `speechlang.py`, `languages.py` | The language of each piece of a reply; the languages heard and spoken. | Speak a language Kokoro lacks. |
+| `speechlang.py` | The language of each piece of a reply. | Speak a language Kokoro lacks. |
 | `persona.py` | `set_persona`: the style and language kept. | Change a tool, rule or class. |
 | `notes.py` | `remember` and `NotesStore`: the owner's standing instructions. | Keep anything else; change a rule. |
 | `longterm/cli.py` | `jarvisctl memory` without `host-rs/ctl`. | Forget without the owner's yes or `--yes`; print a memory into the audit log. |
@@ -226,10 +218,10 @@ See [PC operations](reference/pc-tools.md).
 | `webchat/`: `engine.py`, `toolhost.py`, `webfilter.py`, `behind.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `site_tools.py`, `download.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
-| `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |
+| `profiles.py`, `profileops.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes, text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |
-| `redact.py`, `archivezip.py` | Secrets masked in the audit log; its export. | Mask what the model reads. |
+| `redact.py` | Secrets masked in the audit log. | Mask what the model reads. |
 | `secretfile.py` | `write_private`, `read_private`: 0600 files, no links. | |
 | `statefile.py` | `StateFile`: versioned JSON; bad ones set aside. | |
 | `privacy.py` | What Jarvis keeps: narrowing modes and expiry. | |

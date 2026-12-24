@@ -29,7 +29,7 @@ from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
-from jarvis_host import modes, services
+from jarvis_host import modes
 from jarvis_host import paths as host_paths
 from jarvis_host.app import (
     AgentModes,
@@ -42,11 +42,6 @@ from jarvis_host.app import (
     system_prompt,
     unknown_overrides,
 )
-from jarvis_host.cli import doctor as cli_doctor
-from jarvis_host.cli import lifecycle as cli_lifecycle
-from jarvis_host.cli import main
-from jarvis_host.cli import status as cli_status
-from jarvis_host.cli import units as cli_units
 from jarvis_host.router import use_tools_operation
 
 if TYPE_CHECKING:
@@ -58,7 +53,6 @@ if TYPE_CHECKING:
 __all__ = ["web_programs"]  # asks the program from here
 
 HOOKS = Hooks()
-_coding_checks = cli_doctor._coding_checks  # the doctor's checks for coding mode
 
 
 def _call(name: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -670,91 +664,7 @@ def installed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     )
     config.save(cfg)
     write_private(paths.strata_key_file(), "STRATA_API_KEY=k\n")
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
     return cfg
-
-
-def _systemd(monkeypatch: pytest.MonkeyPatch, state: str) -> list[tuple[str, ...]]:
-    """Put the model server's unit in `state`; return the systemctl calls, recorded, never run."""
-    ran: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        ran.append(args)
-        return 0
-
-    def unit_state(_unit: str) -> str:
-        return state
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_status, "unit_state", unit_state)
-    monkeypatch.setattr(cli_units, "unit_state", unit_state)
-    monkeypatch.setattr(cli_status, "voice_busy", lambda: False)
-    return ran
-
-
-@pytest.fixture
-def stopped_server(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
-    """A model server that is not running: systemctl is recorded, never run."""
-    return _systemd(monkeypatch, "inactive")
-
-
-@pytest.mark.usefixtures("installed", "stopped_server")
-def test_jarvis_model_shows_the_mode_and_each_modes_model(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    assert main(["model"]) == 0
-
-    out = capsys.readouterr().out
-    assert "mode: normal (model server not running)" in out
-    lines = out.splitlines()
-    normal = lines.index("* normal: Flash, 49,152 tokens of context")
-    coding = lines.index("  coding: Flash Coder, 49,152 tokens of context")
-    assert lines[normal + 1] == f"    {modes.PURPOSE['normal']}"
-    assert lines[coding + 1] == f"    {modes.PURPOSE['coding']}"
-
-
-@pytest.mark.usefixtures("stopped_server")
-def test_jarvis_model_says_in_full_why_a_modes_model_cannot_be_named(
-    installed: Config, capsys: pytest.CaptureFixture[str]
-) -> None:
-    broken = installed.strata.coding_run_config
-    broken.unlink()
-
-    assert main(["model"]) == 0
-
-    assert (
-        f"coding: no model (cannot read the Strata run config {broken}" in capsys.readouterr().out
-    )
-
-
-@pytest.mark.usefixtures("stopped_server")
-def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Config) -> None:
-    modes._write_state(modes.State("coding"))
-    services.strata_profile_file().unlink()
-
-    cli_lifecycle._refresh_strata()  # what `jarvisctl restart` runs first
-
-    profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
-    assert (
-        str(installed.strata.coding_run_config.parent.parent / "models" / "coder.gguf")
-        in (profile["args"])
-    )
-
-
-@pytest.mark.usefixtures("stopped_server")
-def test_the_doctor_checks_the_coding_models_files(installed: Config, tmp_path: Path) -> None:
-    assert all(ok for ok, _what, _fix in _coding_checks(installed))
-
-    (tmp_path / "models" / "coder.gguf").unlink()
-
-    failed = [what for ok, what, _fix in _coding_checks(installed) if not ok]
-    assert any(what.startswith("coding mode: model ") for what in failed)
-
-
-def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
-    assert _coding_checks(Config()) == []
 
 
 def _followed(made: list[str]) -> AgentModes:
@@ -852,41 +762,6 @@ def test_a_refused_unoffered_call_does_not_stop_a_switch_to_coding_mode() -> Non
     assert kept.switched == ["coding"]  # and it was no action tried, so the switch was allowed
 
 
-@dataclass
-class _Unit:
-    restarts: int = 0
-
-    @staticmethod
-    def active() -> bool:
-        return True
-
-    @staticmethod
-    def turned_off() -> bool:
-        return False
-
-    @staticmethod
-    def stopping() -> bool:
-        return False
-
-    @staticmethod
-    def silent() -> bool:
-        return False
-
-    def restart(self) -> bool:
-        self.restarts += 1
-        return True
-
-
-class _Up:
-    @staticmethod
-    def status() -> str | None:
-        return "loaded"
-
-    @staticmethod
-    def load() -> bool:
-        return True
-
-
 def test_a_missing_model_file_is_the_one_of_the_mode_jarvis_is_in(
     installed: Config, tmp_path: Path
 ) -> None:
@@ -911,15 +786,6 @@ def test_the_switch_tool_can_be_denied_while_no_channel_offers_it() -> None:
     )
 
     assert unknown_overrides(cfg, []) == []
-
-
-def test_setup_keeps_the_config_when_the_coding_run_config_cannot_be_served(
-    installed: Config, tmp_path: Path
-) -> None:
-    code = main(["setup", "--coding-run-config", str(tmp_path / "missing.json")])
-
-    assert code == 2
-    assert config.load().strata.coding_run_config == installed.strata.coding_run_config
 
 
 def test_a_switch_in_a_reply_the_length_limit_cut_is_not_made() -> None:

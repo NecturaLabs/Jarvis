@@ -1,11 +1,14 @@
 """Made-up builds of the Rust programs, and the site, `gh` and Cargo an update gets them through."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pack_host_programs
+
+from jarvis_host import hostprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -153,3 +156,18 @@ class Site:
         target = Path(args[args.index("--target-dir") + 1])
         write_programs(target / "release", pack_host_programs.build_of(sources).digest)
         return subprocess.CompletedProcess(args, 0, "", "")
+
+
+def outdated(checkout: Path) -> list[str]:
+    """Return which programs of `checkout` are not there or damaged, or are of other sources."""
+    built = checkout / "host-rs" / "target" / "release"
+    now = hostprogram.digest(checkout)
+
+    def is_right(path: Path) -> bool:
+        if not hostprogram.is_whole(path) or not os.access(path, os.X_OK):
+            return False
+        done = subprocess.run([path, "--version"], capture_output=True, check=False, timeout=10)
+        said = done.stdout.decode().split()
+        return said[:1] == [path.name] and said[4:6] == ["sources", now]
+
+    return [name for name in hostprogram.programs(checkout).names if not is_right(built / name)]

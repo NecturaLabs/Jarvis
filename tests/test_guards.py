@@ -25,7 +25,7 @@ SOURCE = REPOSITORY / "packages"
 JOINED_THREADS: dict[str, str] = {}
 
 # Private accesses and imports in tests/. This ceiling only falls.
-PRIVATE_USAGE_CEILING = 132
+PRIVATE_USAGE_CEILING = 85
 
 # Lines a module under src/jarvis may hold (#95): past it, split the module along a seam (the
 # split-module skill). The modules above it today each have their own ceiling, which only falls:
@@ -34,7 +34,6 @@ PRIVATE_USAGE_CEILING = 132
 MODULE_LINES = 1500
 MODULE_LINES_ABOVE: dict[str, int] = {
     "jarvis-host/src/jarvis_host/spotify/ops.py": 1697,
-    "jarvis-host/src/jarvis_host/app.py": 1518,
 }
 MODULE_LINES_SLACK = 100  # how far a listed module may shrink before its ceiling must follow
 

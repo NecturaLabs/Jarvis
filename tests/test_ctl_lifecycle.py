@@ -1,16 +1,15 @@
-"""`jarvisctl start`, `stop`, `restart` and `migrate-paths` do and say what Python's did.
+"""`jarvisctl start`, `stop`, `restart` and `migrate-paths` do and say what is kept.
 
-Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. Every
-`systemctl` is `contracts/cases/systemctl.sh`, in made-up homes.
+Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl` and
+`JARVIS_SERVED_PROGRAM` (`served.py`). Every `systemctl` is `contracts/cases/systemctl.sh`, in
+made-up homes.
 """
 
 from __future__ import annotations
 
 import contextlib
 import fcntl
-import io
 import json
-import logging
 import os
 import random
 import re
@@ -18,7 +17,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,12 +26,11 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 import pytest
 from ctl_cases import NAMED, OLD_SETTINGS, environment, pytestmark
 from recorded_answers import recorded
+from served import served
 from services_cases import HOME, write
 
-from jarvis import config, config_migrate, contract, paths
-from jarvis_host import modes, ramguard, services
-from jarvis_host import paths as host_paths
-from jarvis_host.cli import start
+from jarvis import contract, paths
+from jarvis_host import modes, services
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -97,24 +94,22 @@ def _files(home: Path) -> dict[str, object]:
     return found
 
 
-class Both:
-    """Runs a command through each side from the same start, and looks at what each leaves."""
+class Home:
+    """Runs a command in a made-up home, and looks at what it leaves."""
 
     def __init__(
         self,
         environment: Path,
         home: Path,
-        capfd: pytest.CaptureFixture[str],
         recorded: Recorded,
     ) -> None:
         super().__init__()
-        self.capfd = capfd
         self.recorded = recorded
         self.environment = environment
         self.home = home
         self.bin = home / "stand-in" / "bin"
         self.has_systemctl = True
-        # What each side may leave in a way of its own, such as a new key, made the same.
+        # What is another in each run, such as a new key, made the same.
         self.settle: Callable[[Left], Left] = lambda left: left
         self.stdin = ""
 
@@ -150,13 +145,10 @@ class Both:
     @contextlib.contextmanager
     def ready(self, case: Case) -> Generator[None]:
         self.lay_out(case)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(sys, "executable", str(self.environment / "bin/python"))
-            if case.get("served"):  # what an earlier `setup` or `restart` wrote
-                text = case["settings"].replace(HOME, str(self.home))
-                cfg = modes.effective(config.parse(text, Path("config.toml")), modes.current())
-                services.write_strata_profile(cfg)
-                services.write_strata_unit(cfg, services.key_file(cfg))
+        if case.get("served"):  # what an earlier `setup` or `restart` wrote
+            mode = modes.current()
+            for what in ("profile", "unit"):
+                served(mode, what, self.environment / "bin/python")
         lock = self.home / "state/jarvis-host/mode-answering.lock"
         with contextlib.ExitStack() as held:
             if case.get("answering"):
@@ -188,42 +180,9 @@ class Both:
             assert "panicked" not in done.stderr
             return self.left(done.returncode, done.stdout, done.stderr)
 
-    def python(self, case: Case, *words: str) -> Left:
-        real = subprocess.run
-
-        def run(args: list[str], **how: Any) -> subprocess.CompletedProcess[Any]:  # ruff: ignore[any-type] - as `subprocess.run`
-            if args[0] != "systemctl":
-                pytest.fail(f"a command that no case has: {args}")
-            if not self.has_systemctl:
-                raise FileNotFoundError(2, "No such file or directory", "systemctl")
-            # The tests let nothing start a program of that name.
-            stand_in = self.bin / "stand-in"
-            if not stand_in.exists():
-                stand_in.symlink_to("systemctl")
-            return real([str(stand_in), *args[1:]], **how)
-
-        with self.ready(case), pytest.MonkeyPatch.context() as patch:
-            patch.setattr(subprocess, "run", run)
-            patch.setattr(sys, "executable", str(self.environment / "bin/python"))
-            patch.setattr(sys, "prefix", str(self.environment))
-            patch.setattr(sys, "stdin", io.StringIO(self.stdin))
-            patch.setattr(ramguard, "MEMINFO", Path("/proc/meminfo"))
-            # As in a process of its own: it said nothing before, and no one but it has the log.
-            patch.setattr(config_migrate, "_WARNED", set[str]())
-            patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
-            patch.setattr(paths, "_app", [paths.USER_APP])
-            patch.setattr(paths, "_selected", [paths.LIVE])
-            self.capfd.readouterr()
-            try:
-                code = start.main(words)
-            except SystemExit as exc:
-                code = exc.code if isinstance(exc.code, int) else 1
-            said = self.capfd.readouterr()
-            return self.left(code, said.out, said.err)
-
     def same(self, case: Case, *words: str) -> Left:
         rust = self.program(case, *words)
-        self.recorded.same(self.settle(rust), lambda: self.settle(self.python(case, *words)))
+        self.recorded.same(self.settle(rust))
         return rust
 
 
@@ -232,31 +191,30 @@ def both(
     environment: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
     recorded: Recorded,
-) -> Both:
+) -> Home:
     home = tmp_path / "a home"
     home.mkdir()
     for name in FOLDERS:
         monkeypatch.setenv(f"XDG_{name.upper()}_HOME", str(home / name))
-    return Both(environment, home, capfd, recorded)
+    return Home(environment, home, recorded)
 
 
-# Without how much memory is free and who waits for whom, which `test_lifecycle_cases.py` and its
-# Rust sister have. A program for users can be told neither.
+# Without how much memory is free and who waits for whom, which
+# `host-rs/services/tests/lifecycle.rs` has. A program for users can be told neither.
 WHOLE = [case for case in CASES["cases"] if not {"free_kib", "held", "locked"} & case.keys()]
 
 
 @pytest.mark.parametrize("case", WHOLE, ids=lambda case: f"{case['command']}: {case['about']}")
-def test_every_case_is_the_same_as_a_whole_command(both: Both, case: Case) -> None:
+def test_every_case_is_the_same_as_a_whole_command(both: Home, case: Case) -> None:
     for words in ([case["command"]], [case["command"], "--agent"]):
         left = both.same(case, *words)
-        assert left.code == case["does"]["code"]
+        assert (left.code, left.calls) == (case["does"]["code"], case["does"]["calls"])
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "restart"])
 @pytest.mark.parametrize("agent", [[], ["--agent"]])
-def test_what_is_known_before_is_the_same(both: Both, command: str, agent: list[str]) -> None:
+def test_what_is_known_before_is_the_same(both: Home, command: str, agent: list[str]) -> None:
     """Notes on old settings, a refusal for want of memory, a start that fails, a sandbox."""
     old = case_of(command, settings=OLD_SETTINGS)
     assert "no longer" in "".join(both.same(old, command, *agent)[1:3])
@@ -348,17 +306,16 @@ def _any_reader(left: Left) -> Left:
     return left._replace(out=re.sub(r"(config\.toml: ).*?( \(at line )", r"\1…\2", left.out))
 
 
-def test_homes_nobody_thought_of(both: Both) -> None:
+def test_homes_nobody_thought_of(both: Home) -> None:
     both.settle = _any_reader
     for at in range(COUNT):
         chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up homes
         case, words = _made_up(chance)
-        # Python's restart breaks off without the program, in its own words.
         both.has_systemctl = "restart" in words or chance.random() < 0.95
         both.same(case, *words)
 
 
-def test_a_restart_without_systemd_says_so(both: Both) -> None:
+def test_a_restart_without_systemd_says_so(both: Home) -> None:
     both.has_systemctl = False
     case = next(case for case in WHOLE if case["command"] == "restart" and case.get("served"))
 
@@ -377,7 +334,7 @@ def case_of(command: str, **about: Any) -> Case:  # ruff: ignore[any-type] - a c
     return {"command": command, "run": "engine", "settings": served["settings"], **about}
 
 
-def test_what_cannot_be_written_is_said(both: Both) -> None:
+def test_what_cannot_be_written_is_said(both: Home) -> None:
     folder = both.home / "config/jarvis-host"
     lay_out = both.lay_out
 
@@ -400,7 +357,7 @@ def test_what_cannot_be_written_is_said(both: Both) -> None:
 
 @pytest.mark.parametrize("command", ["start", "stop", "restart"])
 @pytest.mark.parametrize("state", ["active", "failed"])
-def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, state: str) -> None:
+def test_one_that_is_killed_is_made_good_by_the_next(both: Home, command: str, state: str) -> None:
     units = dict.fromkeys(UNITS, state) | {f"{services.STRATA_UNIT}.since": SINCE[0]}
     speech = {f"config/systemd/user/{services.SPEECH_UNIT}": "[Service]\n"}
     case = case_of(command, units=units, files=speech, served=True)
@@ -421,7 +378,7 @@ def test_one_that_is_killed_is_made_good_by_the_next(both: Both, command: str, s
         assert now == states, verb
 
 
-def test_a_restart_waits_for_another_that_writes_the_servers_files(both: Both) -> None:
+def test_a_restart_waits_for_another_that_writes_the_servers_files(both: Home) -> None:
     case = case_of("restart", served=True, units={services.STRATA_UNIT: "active"})
     with both.ready(case):
         lock = both.home / "state/jarvis-host/mode.lock"
@@ -469,7 +426,7 @@ class _Answers(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def _on_a_terminal(both: Both, after: int, url: str = "") -> Generator[tuple[_Loading, Any, int]]:
+def _on_a_terminal(both: Home, after: int, url: str = "") -> Generator[tuple[_Loading, Any, int]]:
     """Run `start` with its errors on a terminal, beside a model server."""
     with _Loading(after) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -499,7 +456,7 @@ def _on_a_terminal(both: Both, after: int, url: str = "") -> Generator[tuple[_Lo
         server.shutdown()
 
 
-def test_on_a_terminal_the_load_is_waited_for(both: Both) -> None:
+def test_on_a_terminal_the_load_is_waited_for(both: Home) -> None:
     with _on_a_terminal(both, 1) as (server, started, screen):
         out, _ = started.communicate(timeout=20)
         assert (started.returncode, out) == (0, "jarvis: active, model server: active\n")
@@ -507,7 +464,7 @@ def test_on_a_terminal_the_load_is_waited_for(both: Both) -> None:
         assert "Starting the engine" in os.read(screen, 1 << 16).decode()
 
 
-def test_ctrl_c_ends_the_wait_and_not_the_load(both: Both) -> None:
+def test_ctrl_c_ends_the_wait_and_not_the_load(both: Home) -> None:
     with _on_a_terminal(both, 1 << 30) as (server, started, screen):
         until = time.monotonic() + 10
         while not server.asked and time.monotonic() < until:
@@ -521,7 +478,7 @@ def test_ctrl_c_ends_the_wait_and_not_the_load(both: Both) -> None:
         ]
 
 
-def test_a_server_that_does_not_answer_does_not_end_the_start(both: Both) -> None:
+def test_a_server_that_does_not_answer_does_not_end_the_start(both: Home) -> None:
     with _on_a_terminal(both, 0, "https://127.0.0.1:1/v1") as (_, started, screen):
         assert "Starting the engine" in os.read(screen, 1 << 16).decode()
         os.write(screen, b"\x03")
@@ -530,7 +487,7 @@ def test_a_server_that_does_not_answer_does_not_end_the_start(both: Both) -> Non
         assert out.splitlines()[-1] == "jarvis: active, model server: active"
 
 
-def _older(both: Both, chance: random.Random) -> None:
+def _older(both: Home, chance: random.Random) -> None:
     """Fill the older folders, and some of the new ones."""
     both.lay_out({})
     shutil.rmtree(both.home / "config/jarvis-host")
@@ -583,48 +540,35 @@ def _clear(home: Path) -> None:
 
 
 @pytest.mark.parametrize("words", [[], ["--dry-run"], ["--agent"], ["--agent", "--dry-run"]])
-def test_the_older_folders_are_copied_as_in_python(both: Both, words: list[str]) -> None:
+def test_the_older_folders_are_copied(both: Home, words: list[str]) -> None:
     for at in range(max(4, COUNT // 4)):
-        rust = _copied(both, at, _by_program, words)
-        both.recorded.same(rust, lambda at=at: _copied(both, at, _by_python, words))
+        both.recorded.same(_copied(both, at, words))
 
 
-def _by_program(both: Both, words: list[str]) -> tuple[int, str, str]:
-    line = [NAMED, "command", str(both.environment), "migrate-paths", *words]
-    ran = subprocess.run(line, capture_output=True, text=True, check=False)
-    return ran.returncode, ran.stdout, ran.stderr
-
-
-def _by_python(both: Both, words: list[str]) -> tuple[int, str, str]:
-    both.capfd.readouterr()
-    code = start.main(["migrate-paths", *words])
-    return (code, *both.capfd.readouterr())
-
-
-def _copied(
-    both: Both,
-    at: int,
-    ask: Callable[[Both, list[str]], tuple[int, str, str]],
-    words: list[str],
-) -> list[object]:
+def _copied(both: Home, at: int, words: list[str]) -> list[object]:
     """What is said and there after the copy of a made-up home, and after another try."""
     chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - as above
     _older(both, chance)
-    left = [(ask(both, words), _files(both.home), _times(both.home)) for _again in range(2)]
+    line = [NAMED, "command", str(both.environment), "migrate-paths", *words]
+    left: list[object] = []
+    for _again in range(2):
+        ran = subprocess.run(line, capture_output=True, text=True, check=False)
+        said = (ran.returncode, ran.stdout, ran.stderr)
+        left.append((said, _files(both.home), _times(both.home)))
     _clear(both.home)
-    return [*left]
+    return left
 
 
-def _older_state(both: Both) -> tuple[Path, Path]:
+def _older_state(both: Home) -> tuple[Path, Path]:
     both.lay_out({})
-    old, new = host_paths.legacy_state_dir(), host_paths.host_state_dir()
+    old, new = (paths.xdg_state_home() / app for app in paths.APPS)
     (old / "transcripts").mkdir(parents=True)
     for at in range(300):
         (old / "transcripts" / f"{at}.jsonl").write_text("words " * 500)
     return old, new
 
 
-def test_a_copy_that_was_cut_short_is_none(both: Both) -> None:
+def test_a_copy_that_was_cut_short_is_none(both: Home) -> None:
     old, new = _older_state(both)
     line = [NAMED, "command", str(both.environment), "migrate-paths"]
     stopped = 0
@@ -647,7 +591,7 @@ def test_a_copy_that_was_cut_short_is_none(both: Both) -> None:
     assert len(list(old.glob("transcripts/*"))) == 300
 
 
-def test_what_cannot_be_copied_is_named_and_the_rest_is_copied(both: Both) -> None:
+def test_what_cannot_be_copied_is_named_and_the_rest_is_copied(both: Home) -> None:
     old, new = _older_state(both)
     (old / "audit.jsonl").write_text("an event\n")
     os.mkfifo(old / "transcripts" / "pipe")
@@ -673,7 +617,7 @@ def test_what_cannot_be_copied_is_named_and_the_rest_is_copied(both: Both) -> No
     assert [path.name for path in new.iterdir()] == ["audit.jsonl"]
 
 
-def test_a_name_cannot_write_on_the_terminal(both: Both) -> None:
+def test_a_name_cannot_write_on_the_terminal(both: Home) -> None:
     old, _ = _older_state(both)
     (old / "transcripts" / "\x1b]0;title\a").symlink_to("nowhere")
     os.mkfifo(old / "transcripts" / "pipe\x1b[2J")

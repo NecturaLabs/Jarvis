@@ -23,9 +23,8 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
 from jarvis.operations import Lyric, OperationError, OperationStoppedError, Sound
-from jarvis_host import announce, cli, control, voice
+from jarvis_host import announce, control, voice
 from jarvis_host.audio import FRAME, AudioError, MicPausedError, PausableMic
-from jarvis_host.cli import status as cli_status
 from jarvis_host.mutes import Mutes, PcMute, Saved
 from jarvis_host.sing import handover
 from jarvis_host.sing.handover import SongQueue
@@ -956,114 +955,6 @@ def test_the_mutes_are_commands_the_socket_takes_and_each_change_is_audited() ->
     ]
 
 
-def _serve_fake(reply: dict[str, object]) -> control.ControlServer:
-    server = control.ControlServer(lambda _c: reply)
-    server.start()
-    return server
-
-
-def _model_server(state: str | None) -> Callable[[object], Model]:
-    return lambda _cfg: Model(state)
-
-
-def test_status_json_when_jarvis_is_not_running(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server("loaded"))
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "state": "unavailable",
-        "paused": False,
-        "model": "loaded",
-        "running": False,
-        "profile": "live",
-    }
-
-
-def test_status_without_jarvis_names_a_missing_model_file(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def missing(_cfg: object) -> Model:
-        return Model(None, missing=True)
-
-    monkeypatch.setattr(cli_status, "strata_client", missing)
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["model"] == "missing"
-    assert cli.main(["status"]) == 1
-    assert capsys.readouterr().out == (
-        "jarvis: not running, model: file missing (is its drive mounted?), profile: live\n"
-    )
-
-
-def test_status_without_jarvis_or_model_server_fails(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server(None))
-
-    assert cli.main(["status"]) == 1
-    assert capsys.readouterr().out == (
-        "jarvis: not running, model: server unreachable, profile: live\n"
-    )
-
-
-def test_status_json_from_the_running_jarvis(capsys: pytest.CaptureFixture[str]) -> None:
-    server = _serve_fake({"state": "speaking", "paused": False, "model": "loaded"})
-    try:
-        assert cli.main(["status", "--json"]) == 0
-    finally:
-        server.close()
-
-    assert json.loads(capsys.readouterr().out) == {
-        "state": "speaking",
-        "paused": False,
-        "model": "loaded",
-        "running": True,
-        "profile": "live",
-    }
-
-
-def test_status_text_from_the_running_jarvis(capsys: pytest.CaptureFixture[str]) -> None:
-    server = _serve_fake({"state": "idle", "paused": False, "model": "loaded"})
-    try:
-        assert cli.main(["status"]) == 0
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == "jarvis: idle, model: loaded, profile: live\n"
-
-
-@pytest.mark.parametrize(
-    ("command", "reply", "said"),
-    [
-        ("pause", {"paused": True, "changed": True}, "jarvis: paused\n"),
-        ("pause", {"paused": True, "changed": False}, "jarvis: already paused\n"),
-        ("resume", {"paused": False, "changed": True}, "jarvis: listening again\n"),
-        ("resume", {"paused": False, "changed": False}, "jarvis: was not paused\n"),
-        ("hush", {}, "jarvis: hushed\n"),
-    ],
-)
-def test_control_commands_say_what_happened(
-    capsys: pytest.CaptureFixture[str], command: str, reply: dict[str, object], said: str
-) -> None:
-    server = _serve_fake(reply)
-    try:
-        assert cli.main([command]) == 0
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == said
-
-
-@pytest.mark.parametrize("command", ["pause", "resume", "hush"])
-def test_control_commands_without_a_running_jarvis_fail(
-    capsys: pytest.CaptureFixture[str], command: str
-) -> None:
-    assert cli.main([command]) == 1
-    assert "not running" in capsys.readouterr().out
-
-
 def test_commands_that_change_something_are_audited() -> None:
     audit = AuditLog(None)
     controls = control.Controls(Loop(), Mic(), Model(), audit, background=Later())
@@ -1119,15 +1010,6 @@ def test_a_jarvis_that_does_not_answer_in_time_is_not_reported_as_not_running() 
         server.close()
 
     assert reply == {"ok": False, "error": "Jarvis did not answer in time"}
-
-
-def test_status_json_exits_zero_even_with_nothing_reachable(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server(None))
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["state"] == "unavailable"
 
 
 def test_an_unload_and_the_load_a_quick_resume_starts_take_turns() -> None:
@@ -1203,39 +1085,6 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
     finally:
         release.set()
         warming.join(5)
-
-
-@pytest.mark.parametrize(
-    ("reply", "out"),
-    [
-        (
-            {"state": "model loading", "paused": False, "model": "loading"},
-            "jarvis: model loading, profile: live\n",
-        ),
-        (
-            {"state": "unavailable", "paused": False, "model": "unreachable"},
-            "jarvis: unavailable, model: server unreachable, profile: live\n",
-        ),
-        (
-            {"state": "unavailable", "paused": False, "model": "missing"},
-            "jarvis: unavailable, model: file missing (is its drive mounted?), profile: live\n",
-        ),
-        (
-            {"state": "paused", "paused": True, "model": "unloaded"},
-            "jarvis: paused, model: unloaded, profile: live\n",
-        ),
-    ],
-)
-def test_status_text_from_the_running_jarvis_in_each_state(
-    reply: dict[str, object], out: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    server = _serve_fake(reply)
-    try:
-        cli.main(["status"])
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == out
 
 
 def test_a_resume_s_load_is_no_longer_wanted_once_paused_again() -> None:

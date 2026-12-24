@@ -14,12 +14,10 @@ import pytest
 from ctl_cases import (
     STATUS,
     ask_program,
-    by_python,
     environment,
     forget_typing,
     keep_file,
     pytestmark,
-    python_forgets,
     same_answer,
     state,
     tree_of,
@@ -150,7 +148,7 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
 
     got = ask_program(environment, command, *agent)
 
-    recorded.same((got.returncode, got.stdout, got.stderr), lambda: by_python(command, *agent))
+    recorded.same((got.returncode, got.stdout, got.stderr))
     assert "run `jarvisctl profile live` first" in got.stdout + got.stderr
     assert (got.returncode, tree_of(paths.live_state_dir())) == (2, before)
     keep_file(sandbox.parent / "profile", "live\n")
@@ -217,8 +215,8 @@ def test_the_sandbox_forgets_its_own(
     for path, content in before.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-    recorded.same((got.returncode, got.stdout, got.stderr), lambda: python_forgets(typed))
-    recorded.same(left, lambda: tree_of(live))
+    recorded.same((got.returncode, got.stdout, got.stderr))
+    recorded.same(left)
     if got.returncode == 0:
         assert "the sandbox's session transcripts" not in got.stdout
         assert not kept

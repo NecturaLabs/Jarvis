@@ -16,7 +16,7 @@ from jarvis.audit import AuditLog
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
-from jarvis.transcript import Transcript, forget_all, index_note, sessions
+from jarvis.transcript import Transcript, index_note, sessions
 from jarvis_host.app import no_action_operation
 from jarvis_host.session import Session
 
@@ -413,14 +413,20 @@ def test_a_lone_surrogate_from_the_model_never_stops_the_request(tmp_path: Path)
     assert records[-1]["content"] == "I couldn't find it."
 
 
+def _delete_all(folder: Path) -> None:
+    """Delete every transcript, as `jarvisctl forget --everything` does."""
+    for file in folder.iterdir():
+        file.unlink()
+
+
 def test_forgetting_everything_leaves_no_transcript_behind(tmp_path: Path) -> None:
     kept = Transcript(tmp_path, "chat")
     model = ScriptedModel([say("Hi.")])
     agent = Agent(model, Registry([]), "system", AuditLog(None), {}, transcript=kept)
     agent.handle("hi", NO)
 
-    agent.forget()  # as `/forget all` does: the conversation first, then the files
-    forget_all(tmp_path)
+    agent.forget()  # the conversation first, then the files
+    _delete_all(tmp_path)
 
     assert sessions(tmp_path) == []
 
@@ -471,7 +477,7 @@ def test_an_index_worked_out_at_a_prime_is_worked_out_again_for_the_new_session(
         earlier=finder.index,
     )
     agent.prime()
-    forget_all(tmp_path)  # everything deleted elsewhere between the prime and the request
+    _delete_all(tmp_path)  # everything deleted elsewhere between the prime and the request
 
     agent.handle("hello", NO)
 

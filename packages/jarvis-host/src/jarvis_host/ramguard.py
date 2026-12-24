@@ -188,15 +188,6 @@ def refusal(where: str, verdict: Verdict) -> str:
     return verdict.text
 
 
-def served_model(cfg: config.Config) -> Path | None:
-    """Return the model file the run config of `cfg` names, or None when it is not known."""
-    try:
-        model = services.read_run_config(cfg).model
-    except services.StrataSetupError:
-        return None
-    return model if model != Path() else None
-
-
 def server_verdict(model: Path | None, strata: config.StrataConfig) -> Verdict:
     """Return whether `model` fits beside the memory the model server already holds.
 
@@ -204,15 +195,6 @@ def server_verdict(model: Path | None, strata: config.StrataConfig) -> Verdict:
     so it counts as free: the same figure whether the model is out of memory, going in or in.
     """
     return check(model, strata, credit=held_by_unit(services.STRATA_UNIT))
-
-
-def reload_reason(cfg: config.Config, where: str) -> str:
-    """Return why the model server must not be restarted on `cfg`'s model now, or "".
-
-    The memory the running server holds is counted as free: the restart gives it back first. A
-    refusal is audited as coming from `where`.
-    """
-    return refusal(where, server_verdict(served_model(cfg), cfg.strata))
 
 
 def run_model(path: Path, data: dict[str, object]) -> tuple[Path | None, bool]:

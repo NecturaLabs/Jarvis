@@ -14,7 +14,7 @@ The sidecar says where it was heard, the wake word and its scores, the time, the
 the request ended and its transcript, the label. Recordings are written on a thread of their own,
 `SETTLE_S` after the activation ended, so a wake PC audio reports late still marks it; a failure is
 logged and goes no further. Past the size cap the oldest go first. `privacy.keep_days` does not
-expire the library; forgetting deletes it (`privacy.forget_voice_library`).
+expire the library; forgetting deletes it (`jarvisctl forget voices`).
 """
 
 import io

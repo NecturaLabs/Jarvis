@@ -27,7 +27,6 @@ from jarvis.addresses import (
     DNS_HOST,
     URL_PATH,
     local_url,
-    loopback,
     no_control,
     private_address,
     remote_url,
@@ -310,14 +309,6 @@ class StrataConfig(_Section):
     def host(self) -> str:
         """Return the host of `url`, a name or an address."""
         return urlsplit(self.url).hostname or ""
-
-    def serves_beyond_loopback(self) -> bool:
-        """Whether a backend listens where other machines reach it, in cleartext HTTP."""
-        return self.mode == "backend" and not loopback(self.listen)
-
-    def plain_lan(self) -> bool:
-        """Whether client requests and credentials travel in cleartext beyond loopback."""
-        return self.url.startswith("http://") and not loopback(urlsplit(self.url).hostname or "")
 
     @model_validator(mode="before")
     @classmethod
@@ -1320,26 +1311,6 @@ def parse(text: str, path: Path) -> Config:
         msg = f"{path}: {exc}"
         raise ConfigError(msg) from exc
     return _without_derived_url(cfg)
-
-
-def pending_migration(path: Path | None = None) -> config_migrate.Migration | None:
-    """Return what loading the file changes when it is older than this release, else None.
-
-    Nothing is written: the next save writes the result (`jarvisctl update` saves it at once).
-
-    Raises:
-        ConfigError: the file is not valid TOML or its schema version is unknown.
-    """
-    path = path or paths.config_file()
-    try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
-        done = config_migrate.migrate(raw)
-    except FileNotFoundError:
-        return None
-    except (tomllib.TOMLDecodeError, ValueError) as exc:
-        msg = f"{path}: {exc}"
-        raise ConfigError(msg) from exc
-    return done if done.pending else None
 
 
 def backup_file(path: Path, version: int) -> Path:

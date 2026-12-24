@@ -442,7 +442,7 @@
    {"code": 2, "out": {"command": "speech-test", "exit": 2, "ok": false, "output": []}, "why": "the following arguments are required: action"}
   ],
   "test_what_is_wrong_with_a_line_is_told[words3]": [
-   {"code": 2, "out": {"command": "speech-test", "exit": 2, "ok": false, "output": []}, "why": "argument action: invalid choice: 'no such' (choose from record, score, compare)"}
+   {"code": 2, "out": {"command": "speech-test", "exit": 2, "ok": false, "output": []}, "why": "argument action: invalid choice: 'no such' (choose from 'record', 'score', 'compare')"}
   ],
   "test_what_is_wrong_with_a_line_is_told[words4]": [
    {"code": 2, "out": {"command": "logs", "exit": 2, "ok": false, "output": []}, "why": "argument --since: --since takes a number and a unit, like 30m, 2h or 1d, not 'soon'"}

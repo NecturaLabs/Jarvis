@@ -7,13 +7,14 @@ need hands (unplugging the microphone, suspending) are in `docs/playbook/session
 """
 
 import json
+import subprocess
 
 import pytest
 
 from jarvis import config
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import read_api_key
-from jarvis_host import cli, control, services
+from jarvis_host import control, services
 from jarvis_host.app import strata_model
 from jarvis_host.audio import MIC_STALL_S, AudioError, Microphone, lock_state
 
@@ -57,11 +58,11 @@ def test_strata_answers_and_its_model_file_is_there() -> None:
 
 
 @pytest.mark.timeout(15)
-def test_status_names_a_state_the_bar_knows(capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_names_a_state_the_bar_knows() -> None:
     """Read-only: asks the running Jarvis, or Strata alone when Jarvis is not running."""
-    assert cli.main(["status", "--json"]) == 0
+    said = subprocess.run(["jarvisctl", "status", "--json"], capture_output=True, check=True)
 
-    shown = json.loads(capsys.readouterr().out)
+    shown = json.loads(said.stdout)
     assert shown["state"] in control.STATES
     assert shown["model"] in {"loaded", "unloaded", "loading", "failed", "unreachable", "missing"}
     assert isinstance(shown["running"], bool)

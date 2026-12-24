@@ -48,7 +48,7 @@ from jarvis.pictures import Picture
 from jarvis.policy import Origin, action_hash
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -508,7 +508,7 @@ def test_the_jarvis_units_are_protected() -> None:
         JARVIS_UNIT,
         SPEECH_UNIT,
         STRATA_UNIT,
-        WEBCHAT_UNIT,
+        "jarvis-webchat.service",
     }
 
 

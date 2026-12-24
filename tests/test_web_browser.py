@@ -385,7 +385,6 @@ def test_the_chrome_found_in_the_owners_home_is_named_to_agent_browser(
     made.open("https://site.example/")
 
     assert _option(fake.calls[0][0], "--executable-path") == str(chrome)
-    assert browser_module.chrome_found(owners)
 
 
 def test_each_launch_has_its_own_session_and_private_sockets(tmp_path: Path) -> None:

@@ -137,37 +137,6 @@ def is_whole(program: Path) -> bool:
         return False
 
 
-def never_started(environment: Path) -> tuple[str, str]:
-    """Return why `jarvisctl` never starts the Rust program behind it, and what mends that.
-
-    The script beside the Python of `environment` starts it only when nobody but the user can have
-    written it (`is_own` in `scripts/jarvisctl`). Two empty texts when it would start it.
-    """
-    if environment.name != ".venv":
-        why = _said("program_environment", folder=environment)
-        return why, _said("program_environment_fix")
-    checkout = environment.parent
-    path = checkout / "host-rs" / "target" / "release" / "jarvis-ctl"
-    real = path.resolve()
-    if checkout not in real.parents:
-        way = [one for one in (*reversed(path.parents), path) if checkout in one.parents]
-        links = (one for one in way if one.is_symlink() and checkout not in one.resolve().parents)
-        link = next(links, path)
-        installer = shlex.quote(str(checkout / "install.sh"))
-        fix = _said("program_outside_fix", link=link, installer=installer)
-        return _said("program_outside", path=path, real=real), fix
-    places = [one for one in (*reversed(real.parents), real) if one.is_relative_to(checkout)]
-    found = [(place, place.stat()) for place in places]
-    if foreign := [str(place) for place, its in found if its.st_uid != os.getuid()]:
-        why = _said("program_foreign", places=", ".join(foreign))
-        return why, _said("program_foreign_fix")
-    if shared := [str(place) for place, its in found if its.st_mode & 0o022]:
-        command = "chmod go-w " + " ".join(map(shlex.quote, shared))
-        why = _said("program_open", places=", ".join(shared))
-        return why, _said("program_open_fix", command=command)
-    return "", ""
-
-
 def finish_update() -> int:
     """Have the Rust program of this checkout take a step of the update that an older Jarvis makes.
 
@@ -227,29 +196,6 @@ def nameless(why: str, path: Path) -> str:
     for checkout in checkouts_of(path):
         why = why.replace(str(checkout), "its checkout")
     return why
-
-
-def outdated(checkout: Path) -> list[str]:
-    """Return which programs of `checkout` are not there or damaged, or are of other sources.
-
-    A checkout from before the list of programs has none. Sources that cannot be read raise
-    `OSError`.
-    """
-    if not (checkout / LIST).is_file():
-        return []
-    built = checkout / "host-rs" / "target" / "release"
-    now = digest(checkout)
-    return [
-        name
-        for name in programs(checkout).names
-        if not is_whole(built / name) or built_from(built / name) != now
-    ]
-
-
-def built_from(path: Path) -> str:
-    """Return the digest of the sources the program at `path` says it was built from, or ""."""
-    said = _version(path)
-    return said[5] if said[:1] == [path.name] and said[4:5] == ["sources"] and said[5:] else ""
 
 
 def checkouts_of(path: Path) -> list[Path]:

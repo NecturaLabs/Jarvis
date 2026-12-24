@@ -8,11 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
-from jarvis_host import cli
-from jarvis_host.cli import parser
-
 # Numbers, inference, audio devices and the speech engines: none is needed to answer a web message.
 SPEECH = (
     "numpy",
@@ -123,37 +118,6 @@ def test_whatever_loads_the_inference_library_turns_its_telemetry_off_first() ->
         off = text.find('os.environ["ORT_DISABLE_TELEMETRY"] = "1"')
         first = min(at for name in INFERENCE for at in _places(text, name))
         assert 0 <= off < first, path
-
-
-# What `jarvisctl` needs only once it runs a command: the commands, the services and tools they
-# act on, the web chat server, and the config with its libraries.
-COMMAND_ONLY = (
-    *SPEECH,
-    "jarvis_host.webchat",
-    "jarvis_host.app",
-    "jarvis_host.cli.entry",
-    "jarvis.config",
-    "jarvis.agent",
-    "pydantic",
-    "httpx",
-)
-
-
-@pytest.mark.parametrize("option", ["--version", "--help"])
-def test_jarvisctl_version_and_help_load_no_command(option: str) -> None:
-    code = (
-        "from jarvis_host.cli import main\n"
-        "try:\n"
-        f"    main([{option!r}])\n"
-        "except SystemExit as stop:\n"
-        "    assert stop.code == 0"
-    )
-
-    assert _loaded(code, COMMAND_ONLY) == []
-
-
-def test_the_parser_names_every_command_that_runs() -> None:
-    assert set(cli.COMMANDS) == parser.COMMAND_NAMES
 
 
 def test_the_tests_themselves_send_no_telemetry() -> None:

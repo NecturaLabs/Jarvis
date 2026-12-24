@@ -1,4 +1,4 @@
-"""The settings commands of `jarvisctl` in Rust: they say, save and ask for what Python does.
+"""The settings commands of `jarvisctl` in Rust: they say, save and ask for what is kept.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
 import random
 import re
 import shutil
@@ -18,7 +17,7 @@ import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from ctl_cases import (
@@ -30,12 +29,9 @@ from ctl_cases import (
     same_answer,
     state,
 )
-from kept_tools import PROGRAM as TOOLS
 from recorded_answers import recorded
 
-from jarvis import config, config_migrate, contract, offers, paths
-from jarvis_host import toolprogram
-from jarvis_host.cli import start
+from jarvis import config, contract, offers, paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -155,19 +151,17 @@ class Left(NamedTuple):
     told: list[str]
 
 
-class Two:
-    """Runs a command through each side from the same start, and looks at what each leaves."""
+class Home:
+    """Runs a command from the same start each time, and looks at what it leaves."""
 
     def __init__(
         self,
         environment: Path,
         tmp_path: Path,
         stub: Callable[..., Path],
-        capfd: pytest.CaptureFixture[str],
         recorded: Recorded,
     ) -> None:
         super().__init__()
-        self.capfd = capfd
         self.recorded = recorded
         self.environment = environment
         self.kept = tmp_path / "before"
@@ -184,9 +178,7 @@ class Two:
             f"*is-active*jarvis.service) echo {voice};;\n"
             f"*is-active*jarvis-strata.service) echo {model};;\n*restart*) {restart};;\nesac\n"
         )
-        # The isolation of the tests lets no Python program start one of that name.
         self.stub("systemctl", script=script)
-        self.stand_in = self.stub("stand-in-for-systemctl", script=script)
 
     def keep(self) -> None:
         """Take what there is now as the start of each run."""
@@ -230,43 +222,24 @@ class Two:
         done = ask_program(self.environment, *words, **env)
         return self._left(done.returncode, done.stdout, done.stderr)
 
-    def python(self, *words: str) -> Left:
-        self._again()
-        self.capfd.readouterr()
-        run = cast("Callable[..., object]", subprocess.run)
-
-        def with_stand_in(args: list[str], **how: object) -> object:
-            known = args[0] == "systemctl"
-            return run([str(self.stand_in), *args[1:]] if known else args, **how)
-
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(subprocess, "run", with_stand_in)
-            # As in a process of its own: it said nothing before, and no one but it has the log.
-            patch.setattr(config_migrate, "_WARNED", set[str]())
-            patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
-            code = start.main(words)
-        said = self.capfd.readouterr()
-        return self._left(code, said.out, said.err)
-
 
 @pytest.fixture
 def two(
     environment: Path,
     state: Path,
     stub_program: Callable[..., Path],
-    capfd: pytest.CaptureFixture[str],
     recorded: Recorded,
-) -> Two:
+) -> Home:
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     wake = config.Config().data_dir / "wake"
     for name in ("hey_jarvis", "other"):
         keep_file(wake / f"{name}.onnx", "")
     assert state
-    return Two(environment, environment.parents[1], stub_program, capfd, recorded)
+    return Home(environment, environment.parents[1], stub_program, recorded)
 
 
 @contextlib.contextmanager
-def _service(two: Two, reply: bytes) -> Generator[None]:
+def _service(two: Home, reply: bytes) -> Generator[None]:
     """The voice service, as far as its control socket: it answers every word with `reply`."""
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)
     with socket.socket(socket.AF_UNIX) as door:
@@ -291,10 +264,7 @@ def _service(two: Two, reply: bytes) -> Generator[None]:
 
 
 def _read(left: Left) -> Left:
-    """The same with what the settings file says in place of how it is written.
-
-    Python also writes the defaults into each voice of the user's own. The program leaves them out.
-    """
+    """The same with what the settings file says in place of how it is written."""
     files = dict(left.files)
     if CONFIG in files:
         text, mode = files[CONFIG]
@@ -303,23 +273,18 @@ def _read(left: Left) -> Left:
     return left._replace(files=files)
 
 
-def _same(two: Two, *words: str, settle: Callable[[Left], Left] | None = None) -> Left:
+def _same(two: Home, *words: str, settle: Callable[[Left], Left] | None = None) -> Left:
     rust = two.program(*words)
     assert rust.code != 7, words  # the stand-in for Python was not asked
-    settle = settle or (lambda left: left)
-
-    def python() -> Left:
-        left = two.python(*words)
-        return settle(_read(_said_once(left) if words[0] == "tools" else left))
-
-    two.recorded.same(settle(_read(rust)), python)
+    left = _read(rust)
+    two.recorded.same(settle(left) if settle else left)
     return rust
 
 
 @pytest.mark.parametrize("words", CHANGES, ids=" ".join)
 @pytest.mark.parametrize("before", ["", OWN, OLD], ids=["new", "own", "old"])
 def test_a_change_says_saves_and_asks_for_what_python_does(
-    two: Two, before: str, words: list[str]
+    two: Home, before: str, words: list[str]
 ) -> None:
     if before:
         keep_file(paths.config_file(), before)
@@ -374,7 +339,7 @@ def test_a_change_says_saves_and_asks_for_what_python_does(
     ],
 )
 def test_what_there_is_to_choose_from_is_listed_as_in_python(
-    two: Two, find: str, put: str, words: list[str]
+    two: Home, find: str, put: str, words: list[str]
 ) -> None:
     keep_file(paths.config_file(), OWN.replace(find, put) if find else OWN)
     two.keep()
@@ -387,7 +352,7 @@ def test_what_there_is_to_choose_from_is_listed_as_in_python(
 
 @pytest.mark.parametrize("kind", ["gigaam", "sensevoice", "other", ""])
 def test_a_model_that_only_its_file_tells_of_is_read(
-    environment: Path, two: Two, tmp_path: Path, recorded: Recorded, kind: str
+    environment: Path, two: Home, tmp_path: Path, recorded: Recorded, kind: str
 ) -> None:
     del two
     model = tmp_path / "own.gguf"
@@ -427,7 +392,7 @@ def test_a_model_that_only_its_file_tells_of_is_read(
     ids=" ".join,
 )
 def test_the_running_service_takes_the_change_or_says_why_not(
-    two: Two, words: list[str], reply: bytes
+    two: Home, words: list[str], reply: bytes
 ) -> None:
     two.keep()
     with _service(two, reply):
@@ -439,7 +404,7 @@ def test_the_running_service_takes_the_change_or_says_why_not(
 
 
 @pytest.mark.parametrize("words", [["pc-audio", "off"], ["speed", "2", "--agent"]], ids=" ".join)
-def test_a_running_service_that_has_no_room_was_not_told(two: Two, words: list[str]) -> None:
+def test_a_running_service_that_has_no_room_was_not_told(two: Home, words: list[str]) -> None:
     """The user must not read "off" while a service still listens."""
     two.keep()
     paths.runtime_dir().mkdir(parents=True, exist_ok=True)
@@ -465,7 +430,7 @@ def test_a_running_service_that_has_no_room_was_not_told(two: Two, words: list[s
 )
 @pytest.mark.parametrize("model", ["active", "inactive"])
 def test_only_a_running_service_is_restarted_and_never_the_model(
-    two: Two, words: list[str], model: str
+    two: Home, words: list[str], model: str
 ) -> None:
     two.keep()
     for voice in ("inactive", "failed"):
@@ -502,7 +467,7 @@ def test_only_a_running_service_is_restarted_and_never_the_model(
     ],
     ids=ascii,
 )
-def test_what_is_wrong_is_refused_with_nothing_done(two: Two, words: list[str]) -> None:
+def test_what_is_wrong_is_refused_with_nothing_done(two: Home, words: list[str]) -> None:
     keep_file(paths.config_file(), OWN)
     two.keep()
 
@@ -512,7 +477,7 @@ def test_what_is_wrong_is_refused_with_nothing_done(two: Two, words: list[str]) 
     assert left.files == {CONFIG: (OWN, 0o600)}
 
 
-def test_a_file_that_is_wrong_is_refused(two: Two) -> None:
+def test_a_file_that_is_wrong_is_refused(two: Home) -> None:
     keep_file(paths.config_file(), "[audio]\nspeech_speed = 9\n")
     two.keep()
 
@@ -524,7 +489,7 @@ def test_a_file_that_is_wrong_is_refused(two: Two) -> None:
     "words", [["pc-audio", "on"], ["pc-audio", "--authority", "on"]], ids=" ".join
 )
 def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(
-    two: Two, words: list[str]
+    two: Home, words: list[str]
 ) -> None:
     name = "mutes.json" if words[-2] == "pc-audio" else "pc-audio-authority.json"
     keep_file(paths.state_dir() / name, '{"version": 2}')
@@ -537,7 +502,7 @@ def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(
 
 
 def test_a_file_that_somebody_holds_is_not_changed(
-    two: Two, monkeypatch: pytest.MonkeyPatch
+    two: Home, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import fcntl  # ruff: ignore[import-outside-top-level] - only here
 
@@ -547,13 +512,13 @@ def test_a_file_that_somebody_holds_is_not_changed(
     with config.lock_file().open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         rust = two.program("speed", "2")
-        two.recorded.same(rust, lambda: two.python("speed", "2"))
+        two.recorded.same(rust)
 
     assert "stayed locked" in rust.err
     assert paths.config_file().read_text() == OWN
 
 
-def test_a_file_that_cannot_be_written_is_said(two: Two) -> None:
+def test_a_file_that_cannot_be_written_is_said(two: Home) -> None:
     keep_file(paths.config_file(), OWN)
     paths.config_dir().joinpath(".config.toml.lock").mkdir()
     two.keep()
@@ -567,9 +532,9 @@ def test_a_file_that_cannot_be_written_is_said(two: Two) -> None:
 
 @pytest.mark.parametrize("other", ["the program", "Python"])
 def test_commands_at_the_same_moment_lose_nothing(
-    environment: Path, two: Two, tmp_path: Path, other: str
+    environment: Path, two: Home, tmp_path: Path, other: str
 ) -> None:
-    """Python may be at it as well, for as long as the web chat and the voice service are Python."""
+    """The voice service is Python, and saves the speed and the voice that a user asks it for."""
     keep_file(paths.config_file(), OWN)
     assert two
     codes = ["fr", "es", "de", "it", "pl", "nl"]
@@ -582,7 +547,11 @@ def test_commands_at_the_same_moment_lose_nothing(
     ]
     own = [NAMED, "command", str(environment)]
     python = tmp_path / "speed.py"
-    python.write_text("from jarvis_host.cli.start import main\nmain(['speed', '2'])\n")
+    python.write_text(
+        "from jarvis import config\nfrom jarvis_host import paths\npaths.activate()\n"
+        "now = config.load()\naudio = now.audio.model_copy(update={'speech_speed': 2.0})\n"
+        "config.save(now.model_copy(update={'audio': audio}), base=now)\n"
+    )
 
     def run(words: list[str]) -> int:
         return subprocess.run(words, check=False, capture_output=True, timeout=50).returncode
@@ -604,7 +573,7 @@ def test_commands_at_the_same_moment_lose_nothing(
         assert note in text
 
 
-def test_a_sandbox_changes_only_its_own_settings(two: Two) -> None:
+def test_a_sandbox_changes_only_its_own_settings(two: Home) -> None:
     keep_file(paths.config_file(), OWN)
     (paths.state_dir() / "profile").write_text("sandbox")
     two.keep()
@@ -637,7 +606,7 @@ def _own_folder(chance: random.Random) -> Path:
     return folder
 
 
-def _tools_there(chance: random.Random, two: Two) -> str:
+def _tools_there(chance: random.Random, two: Home) -> str:
     """Make up what there is on a PC for the tools, and return a settings file for it."""
     home = Path.home()
     if chance.random() < 0.5:
@@ -699,21 +668,6 @@ def _tools_there(chance: random.Random, two: Two) -> str:
     return "\n".join(line for name, lines in sections.items() for line in (f"[{name}]", *lines, ""))
 
 
-def _said_once(left: Left) -> Left:
-    """The same without the log of Python's readers, which say a thing each time they meet it."""
-
-    def once(lines: list[str]) -> list[str]:
-        return [line for line in dict.fromkeys(lines) if "left out" not in line]
-
-    out = left.out
-    if out.startswith("{"):
-        said = json.loads(out)
-        if errors := once(said.pop("errors", [])):
-            said["errors"] = errors
-        out = json.dumps(said, ensure_ascii=False) + "\n"
-    return left._replace(out=out, err="".join(f"{line}\n" for line in once(left.err.splitlines())))
-
-
 OF_OMARCHY = "os_skill"  # reads the guides of Omarchy, so it is listed only where they are
 
 
@@ -741,12 +695,7 @@ def _undescribed(left: Left) -> Left:
 
 
 @pytest.mark.parametrize("seed", range(20))
-def test_every_tool_is_listed_and_switched_as_in_python(
-    two: Two, monkeypatch: pytest.MonkeyPatch, seed: int
-) -> None:
-    if not TOOLS:
-        pytest.skip("needs the program that lists the guides for Python (JARVIS_TOOLS_PROGRAM)")
-    monkeypatch.setattr(toolprogram, "BUILT", Path(TOOLS))
+def test_every_tool_is_listed_and_switched_as_in_python(two: Home, seed: int) -> None:
     chance = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up setups, the same each time
     text = _tools_there(chance, two)
     keep_file(paths.config_file(), text)
@@ -826,7 +775,7 @@ def made_up_file(chance: random.Random) -> tuple[str, list[str]]:
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_a_made_up_file_becomes_what_it_does_in_python(two: Two, seed: int) -> None:
+def test_a_made_up_file_becomes_what_it_does_in_python(two: Home, seed: int) -> None:
     """The program may leave more of a file as it was; what the file says is the same."""
     text, words = made_up_file(random.Random(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up files, the same each time
     paths.config_file().write_bytes(text.encode())
@@ -837,7 +786,7 @@ def test_a_made_up_file_becomes_what_it_does_in_python(two: Two, seed: int) -> N
     after = paths.config_file().read_bytes().decode()
 
     assert rust.code != 7, (text, words)
-    two.recorded.same(_read(rust), lambda: _read(two.python(*words)))
+    two.recorded.same(_read(rust))
     for line in text.splitlines():
         if line.startswith("#"):
             assert line in after, (text, words)

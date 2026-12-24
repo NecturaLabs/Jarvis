@@ -10,6 +10,7 @@ import pytest
 from guides_read import osskills
 from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
+from strata_key import make_key
 
 from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
@@ -41,7 +42,6 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.transcript import Transcript
 from jarvis_host import app as app_module
@@ -68,7 +68,6 @@ from jarvis_host.app import (
     quiet_operation,
     self_note,
     speech_hint,
-    strata_key_file,
     system_prompt,
     unknown_overrides,
     voice_service_running,
@@ -922,7 +921,7 @@ def test_a_reply_from_outside_text_is_remembered_as_data_and_a_follow_up_action_
 
 
 def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config(
         spotify=SpotifyConfig(client_id="id"),
         boundaries=BoundariesConfig(classes={"reddit_search": "deny", "weather": "safe"}),
@@ -936,7 +935,7 @@ def test_a_tool_switched_off_is_not_offered_to_the_model() -> None:
 
 
 def test_how_jarvis_answers_cannot_be_switched_off() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config(
         spotify=SpotifyConfig(client_id="id"),
         boundaries=BoundariesConfig(classes={"no_action": "deny"}),
@@ -960,7 +959,7 @@ def test_a_registry_without_some_operations_keeps_the_others_and_their_resets() 
 
 @pytest.mark.parametrize(("via", "offered"), [(None, True), ("ask", False), ("speech-test", False)])
 def test_sing_is_offered_only_where_its_song_can_be_heard(via: str | None, offered: bool) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config(spotify=SpotifyConfig(client_id="id"))
 
     names = build(config, via=via).agent._registry.names()  # what the model is given
@@ -1005,7 +1004,7 @@ def test_the_coding_prompt_says_how_much_one_write_carries_as_the_write_enforces
 
 
 def test_an_agent_drops_what_coding_mode_switches_off() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config(spotify=SpotifyConfig(client_id="id"))
     names = build(
         config, via="ask", session="s1"
@@ -1240,7 +1239,7 @@ def test_a_setting_for_pc_audio_listen_is_known_while_pc_audio_is_off() -> None:
 
 def test_the_screen_watch_tools_are_offered_only_with_the_voice_services_watch() -> None:
     # A watch lives in the voice service's process: `jarvisctl -p` and the chat build none.
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config()
     names = ("pc_watch", "pc_watches", "pc_watch_stop")
     limits = channel_limits(config, "voice")
@@ -1274,7 +1273,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
     # Review of the notes: nothing showed `build` wiring the notes into the prompt.
-    ensure_api_key(strata_key_file())
+    make_key()
     NotesStore(paths.notes_file()).save(["The owner's name is Sam."])
     config = Config(agent=PYTHON, tools=GATE)
     jarvis = build(config, via=via)
@@ -1294,7 +1293,7 @@ def test_the_built_agent_offers_remember_and_reads_the_owners_notes(
 def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
     fact = "The owner's dentist is Dr. Okafor."
     model = ScriptedModel(
@@ -1316,7 +1315,7 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
 def test_the_built_agent_recalls_what_bears_on_the_owners_request(
     monkeypatch: pytest.MonkeyPatch, via: str
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     monkeypatch.setattr(memoryprogram, "RECALL_S", 10.0)  # a busy computer is not what this tests
     fact = "The owner's dentist is Dr. Okafor."
     MemoryStore(paths.memory_file()).save(fact)
@@ -1334,7 +1333,7 @@ def test_the_built_agent_recalls_what_bears_on_the_owners_request(
 def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
     config = Config.model_validate(
         {"agent": PYTHON, "boundaries": {"classes": {"memory_search": "deny"}}}
@@ -1349,7 +1348,7 @@ def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(
 
 
 def test_build_without_spotify_does_not_offer_spotify_tools() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     cfg = Config()
 
     jarvis = build(cfg)
@@ -1660,7 +1659,7 @@ def test_the_default_prompt_and_tools_stay_within_their_size(
 
 
 def test_starting_deletes_what_is_older_than_the_days_kept() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     old = paths.recordings_dir() / "output-1.wav"
     recent = paths.recordings_dir() / "output-2.wav"
     old.parent.mkdir(parents=True)
@@ -1676,7 +1675,7 @@ def test_starting_deletes_what_is_older_than_the_days_kept() -> None:
 
 
 def test_starting_keeps_everything_when_no_days_are_set() -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     old = paths.recordings_dir() / "output-1.wav"
     old.parent.mkdir(parents=True)
     old.write_bytes(b"RIFF")
@@ -1692,7 +1691,7 @@ def test_starting_keeps_everything_when_no_days_are_set() -> None:
 def test_the_audit_log_keeps_words_as_the_privacy_setting_says(
     words: Literal["full", "digest"], *, kept: bool
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     config = Config(
         spotify=SpotifyConfig(client_id="id"),
         privacy=PrivacyConfig(audit_text=words),  # "full" or "digest"
@@ -1710,7 +1709,7 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Review of the transcripts: nothing showed `build` wiring the transcript and the index.
-    ensure_api_key(strata_key_file())
+    make_key()
     earlier = "20261130-090000-aaaaaa"
     Transcript(paths.transcripts_dir(), "chat").user(
         earlier, "x", origin="owner_speech", words="plan the garden beds"

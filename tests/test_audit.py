@@ -548,7 +548,6 @@ SOURCE = pathlib.Path(__file__).resolve().parent.parent / "packages"
 # events they write: none of those events carries words, so digest mode and the days kept lose
 # nothing here (the days kept still apply to them when Jarvis starts).
 NO_PRIVACY = {
-    ("update.py", "_logged"): ("update.py",),
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),

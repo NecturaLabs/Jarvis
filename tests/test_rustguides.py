@@ -9,7 +9,7 @@ from scripted_program import scripts
 from jarvis.config import Config, PluginsConfig
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
-from jarvis_host import app, osskills, plugins, rustguides, skills
+from jarvis_host import app, osskills, rustguides
 from jarvis_host.rustguides import Guides, Prompt
 
 if TYPE_CHECKING:
@@ -186,4 +186,3 @@ def test_the_prompt_asks_for_the_guides(
 
     assert "- The guides of the program.\n" in app.system_prompt(Config(), "chat")
     assert asked == ["chat"]
-    assert skills.MAX_BODY_BYTES == plugins.MAX_SKILL_BYTES  # one bound for the parts of both

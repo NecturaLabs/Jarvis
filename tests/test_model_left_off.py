@@ -27,7 +27,7 @@ from jarvis.model import StrataModel
 from jarvis.operations import Registry
 from jarvis_host import app, services
 from jarvis_host.app import SetupError, no_action_operation
-from jarvis_host.cli import frontends, main
+from jarvis_host.cli import frontends
 from jarvis_host.cli import run as cli_run
 from jarvis_host.cli.units import KeptUnit, StrataUnits, restart_if_running
 from jarvis_host.strataguard import Keeper, UnitState
@@ -81,37 +81,6 @@ def _restarts(systemd: _Systemd) -> list[tuple[str, ...]]:
     return [args for args in systemd.asked if "restart" in args]
 
 
-CHANGES = [
-    ["tools", "web_search", "off"],
-    ["pc-audio", "--authority", "on"],
-    ["pc-audio", "--apps", "firefox"],
-    ["wake", "--words", "hey_jarvis"],
-    ["language", "add", "fr"],
-    ["profile", "sandbox"],
-]
-
-
-@pytest.mark.parametrize("change", CHANGES, ids=" ".join)
-def test_a_changed_setting_leaves_a_model_that_was_off_alone(
-    systemd: _Systemd, change: list[str]
-) -> None:
-    assert main(change) == 0
-
-    assert _restarts(systemd) == [("restart", VOICE, "--job-mode=ignore-requirements")]
-    assert systemd.running == {VOICE, SPEECH}
-
-
-@pytest.mark.parametrize("change", CHANGES, ids=" ".join)
-def test_a_changed_setting_restarts_as_before_while_the_model_runs(
-    systemd: _Systemd, change: list[str]
-) -> None:
-    systemd.running.add(MODEL)
-
-    assert main(change) == 0
-
-    assert _restarts(systemd) == [("restart", VOICE)]
-
-
 CASES = json.loads(
     (ROOT / "contracts" / "cases" / "voice-restarts.json").read_text(encoding="utf-8")
 )
@@ -133,14 +102,6 @@ def test_a_restart_for_a_setting_asks_systemd_what_the_shared_cases_say(
 
     assert restart_if_running(no_block=case.get("at_once", False)) is case["restarted"]
     assert calls == case["calls"]
-
-
-def test_a_changed_setting_starts_nothing_while_the_voice_service_is_off(systemd: _Systemd) -> None:
-    systemd.running.clear()
-
-    assert main(["wake", "--words", "hey_jarvis"]) == 0
-
-    assert systemd.running == set()
 
 
 def test_a_setting_changed_in_the_chat_leaves_a_model_that_was_off_alone(

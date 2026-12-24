@@ -4,7 +4,7 @@
 
 import pytest
 
-from jarvis_host.cli.parser import COMMAND_GROUPS
+from jarvis import contract
 from jarvis_host.pc.serious import JARVIS_COMMANDS, serious_command
 
 
@@ -749,9 +749,8 @@ def test_everyday_commands_of_the_other_package_runners_stay_not_serious(command
 
 
 def test_the_commands_read_after_a_jarvis_file_are_the_commands_it_has() -> None:
-    assert {name for _group, commands in COMMAND_GROUPS for name, _summary in commands} == (
-        JARVIS_COMMANDS
-    )
+    groups = contract.jarvisctl()["groups"]
+    assert {name for group in groups for name in group["commands"]} == JARVIS_COMMANDS
 
 
 @pytest.mark.parametrize(

@@ -1,4 +1,4 @@
-//! What `jarvisctl doctor` looks for and says, which Python's reads too.
+//! What `jarvisctl doctor` looks for and says. `doctorfacts.py` reads it, too.
 
 use std::{collections::HashMap, sync::LazyLock};
 

@@ -1,7 +1,5 @@
-//! The cases in `contracts/cases/strata-updates.json`, recorded from Python's `strataupdate.py`:
-//! what Strata is asked, what comes of it, what is said and which versions are left.
-//!
-//! `tests/strata_update_cases.py` puts a case to Python.
+//! The cases in `contracts/cases/strata-updates.json`, recorded from the Python it was
+//! first written in: what Strata is asked, what comes of it, what is said and which versions are left.
 
 mod laid_out;
 

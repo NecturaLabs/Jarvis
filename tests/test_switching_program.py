@@ -19,16 +19,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from ctl_cases import keep_file
 from rust_relay import RELAYED
 from switching_home import Home, home, request_of
 from switching_setups import RUNS, Setup, in_step, made_up
 
-from jarvis import config, contract, paths, profiles
+from jarvis import contract, paths, profiles
 from jarvis.config import ToolsConfig
 from jarvis.operations import OperationError, OperationRefusedError, Request, handling
 from jarvis.policy import Origin
 from jarvis_host import modes, profileops, switching, toolprogram
-from jarvis_host.cli import status
 from jarvis_host.toolprogram import ToolProgram
 
 if TYPE_CHECKING:
@@ -82,11 +82,8 @@ def _made_up(by: str, number: int) -> tuple[Setup, str, random.Random]:
 
 
 @pytest.mark.parametrize("by", ["model", "owner", "idle"])
-def test_made_up_homes_end_as_python_left_them(
-    home: Home, monkeypatch: pytest.MonkeyPatch, by: str
-) -> None:
+def test_made_up_homes_end_as_python_left_them(home: Home, by: str) -> None:
     was = json.loads(ENDS.read_text(encoding="utf-8"))
-    monkeypatch.setattr(status, "voice_busy", lambda: home.busy)
     for end in (end for end in was["ends"] if end["by"] == by):
         setup, to, chance = _made_up(by, end["number"])
         home.make(setup)
@@ -96,7 +93,10 @@ def test_made_up_homes_end_as_python_left_them(
         if by == "model":
             said = home.switch(to)
         elif by == "owner":
-            said = status.switch_model(config.load(), to, home.lines.append, "voice")
+            done = home.switcher().switch(
+                "coding" if to == "coding" else "normal", "owner", home.lines.append
+            )
+            said = done.error or done.line
         else:
             done = home.switcher().back_if_idle(home.lines.append)
             said = "" if done is None else done.error
@@ -332,16 +332,17 @@ def _profile(to: str, request: Request) -> tuple[str, str]:
 def test_a_profile_is_switched_for_the_user_alone(profile_home: Home, who: str, to: str) -> None:
     del profile_home
     other = "live" if to == "sandbox" else "sandbox"
-    profiles.switch(other, source="test")
+    keep_file(paths.profile_file(), f"{other}\n")
 
     said = _profile(to, request_of(**PROFILE_REFUSED.get(who, {})))
 
     ours = who == "the user"
     assert profiles.chosen() == (to if ours else other)
     assert paths.restart_pending_file().exists() is ours
-    events = paths.audit_file().read_text(encoding="utf-8").splitlines()
+    log = paths.audit_file()
+    events = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     switched = [json.loads(line) for line in events if "profile_switched" in line]
-    assert [event["source"] for event in switched] == ["test", *(["tool"] if ours else [])]
+    assert [event["source"] for event in switched] == (["tool"] if ours else [])
     if ours:
         words = [SAID[name].format(to=to) for name in ("profile_switched", "profile_spoken")]
         assert said == tuple(words)
@@ -368,7 +369,7 @@ def test_what_a_program_that_ended_had_chosen_is_said(
 ) -> None:
     def ends(*_args: object, **_how: object) -> dict[str, object]:
         if chosen == "sandbox":
-            profiles.switch("sandbox", source="tool")
+            keep_file(paths.profile_file(), "sandbox\n")
         return {}
 
     monkeypatch.setattr(profile_home.program, "call", ends)

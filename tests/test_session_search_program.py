@@ -7,11 +7,12 @@ relayed`. See ADR 0084.
 import logging
 from typing import TYPE_CHECKING, Any, cast, override
 
+import log_lines
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 from session_search_cases import folders, put
 
-from jarvis import contract, logfiles, logread, paths
+from jarvis import contract, logfiles, paths
 from jarvis.operations import OperationError, OperationRefusedError, handling
 from jarvis_host import rustsessions
 from jarvis_host.rustsessions import SessionSearch
@@ -137,7 +138,7 @@ def test_no_log_line_holds_a_word_of_it(program: ToolProgram, logs: Path) -> Non
         _said(finder, args, (True, False, False))
     program.close()
 
-    lines = logread.read(logs)
+    lines = log_lines.read(logs)
     ended = [line for line in lines if line.get("event") == "tools.call.ended"]
     assert len(ended) == finder.answered == len(CALLS)
     for word in ("heron", "stork", "roof", "trees", "0a1b2c", "20260102"):

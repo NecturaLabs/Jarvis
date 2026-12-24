@@ -4,29 +4,42 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ## Services and CLI
 
-### `toolswitch.py`
+### `host-rs/ctl/`: `jarvis-ctl`
 
-**Owns.** Each tool's setting for `jarvisctl tools` where `host-rs/ctl/src/tools.rs` leaves it to Python, and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.SOMETIMES` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
+**Owns.** Every command of `jarvisctl`, and what each says ([`host-rs/README.md`](../../host-rs/README.md) names the files).
+Python is started only for `run`, `speech`, `say`, `speech-test`, `-p` and `webchat serve` with
+`start = "python"`.
 
-**Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
+- `profile [live|sandbox]` shows the profile, or chooses one and restarts the voice service into it once no request is
+  under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload`
+  refuse, since the sandbox only shares the model server, and `stop` and `restart` touch only the voice service.
+  The voice service's restart watcher also restarts once idle when `profiles.stale()`, note or none; the same command again
+  finishes a switch the running service has not followed. `switch_profile` (`profileops`) also needs the owner's own words
+  in the request to name the profile (`grounding.owns_effect`), and in the sandbox `switch_model` refuses.
+- `status` also says the profile (`profile`, and `switching_to` while the voice service has not followed a switch). With a
+  local Strata, `status --performance` reads the latest request from `/metrics` without generating tokens. First token
+  measures the engine, before speech. RAM and VRAM cover the machine. Missing figures show as unknown (JSON null). It
+  leaves out prompts, answers and tool arguments.
+- `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the
+  start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null
+  device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
+- `update` never cuts a request, writes over edits in the checkout, starts a service that was stopped or changes anything
+  before the new version's Rust programs are ready ([ADR 0019](../adr/0019-install-and-update.md),
+  [ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). It keeps a local Strata current with Strata's own commands
+  ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): a newer engine or Control is test-started with a copy of
+  Jarvis's served profile, only while the model server runs and when that model fits the free memory. What nothing uses is
+  then removed through `strata components remove`. An engine that was installed without a full test start keeps the one before
+  it until a later update finds the new one running.
+- `tools` never switches off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
+
+**Must not.** Load the model or generate tokens in `doctor`, start a model that does not fit in free RAM, write a value the
+settings refuse, switch without the audit in both logs, or delete while the voice service or a chat runs.
 
 ### `cli/__main__.py`
 
 **Owns.** What `jarvis-ctl` has Python do: `run`, `speech`, `say`, `speech-test`, `-p` and `webchat serve`. It takes what was read of the line, as the command alone, a request, options in full or JSON by name, and answers an agent in one line for `say`. A command is loaded once it is asked for.
 
 **Must not.** Read a command line: `host-rs/line` does, by `contracts/jarvisctl.json`.
-
-### `cli/start.py`
-
-**Owns.** `main`: it reads the command line, then loads `cli/entry.py`, so `--version`, `--help` and a mistyped line load no command.
-
-**Must not.** Import a command, the config or anything they need before the line is read (`tests/test_startup_imports.py`). `cli/__init__.py` re-exports the public names, each loaded on first use, so `jarvis_host.cli` stays their import path.
-
-### `cli/entry.py`
-
-**Owns.** `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
-
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
 
 ### `cli/common.py`
 
@@ -36,36 +49,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/units.py`
 
-**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs, which leaves a model server that is off alone. `StrataUnits.turned_off` tells a request why nothing answers.
+**Owns.** The voice service's look at Jarvis's user units through `systemctl --user`: state, reset, and its own restart. `StrataUnits.turned_off` tells a request why nothing answers.
 
 **Must not.** Decide when a unit starts or stops; the commands do.
-
-### `cli/shared.py`
-
-**Owns.** `SHARED_SETTINGS`: the settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
-
-**Must not.** Restart the voice service; its caller does.
-
-### `cli/parser.py`
-
-**Owns.** `build_parser`: the commands by group, their help and arguments; `jarvisctl help`.
-
-**Must not.** Read the config or act on it; a command does.
-
-### `cli/setup.py`
-
-**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role) and `jarvisctl spotify-login` where the Rust
-program (`host-rs/ctl/src/setup.rs`, `spotify.rs`) leaves them to Python. Their words are in `contracts/services.json` and
-`contracts/spotify.json`.
-
-**Must not.** Save a config that fails its checks.
-
-### `cli/doctor.py`
-
-**Owns.** The program launcher of `jarvisctl update`, and `jarvisctl doctor` where the Rust program (`host-rs/ctl/src/doctor/`)
-does not start. The words of both are in `contracts/doctor.json`.
-
-**Must not.** Load the model or generate tokens.
 
 ### `doctorfacts.py`
 
@@ -73,42 +59,6 @@ does not start. The words of both are in `contracts/doctor.json`.
 whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
 
 **Must not.** Start anything, load another model or change a file.
-
-### `cli/lifecycle.py`
-
-**Owns.** `jarvisctl start`, `stop`, `restart` and `logs` where the Rust program (`host-rs/ctl/src/lifecycle.rs`, `journal.rs`)
-leaves them to Python; the load bar read from the model server's journal.
-
-**Must not.** Start a model that does not fit in free RAM.
-
-### `cli/settings.py`
-
-**Owns.** `jarvisctl speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`, with what each says in
-`contracts/jarvisctl.json` (`shown`). `host-rs/ctl` answers them (`shown.rs`, `change.rs`, `tools.rs`) and leaves to this
-file a value it refuses. The PC-audio listening switch applies
-over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
-`reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
-
-**Must not.** Write a value the config refuses.
-
-### `cli/profile.py`
-
-**Owns.** `jarvisctl profile [live|sandbox]`: show the profile, or choose one and restart the voice service into it once no request is under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload` refuse, since the sandbox only shares the model server (`cli/entry.py`, `LIVE_ONLY`). `switch_profile` (`profileops`) also needs the owner's own words in the request to name the profile (`grounding.owns_effect`). The voice service's restart watcher also restarts once idle when `profiles.stale()`, note or none; `jarvisctl profile <choice>` again finishes a switch the running service has not followed. In the sandbox `jarvisctl stop` and `restart` touch only the voice service, and `switch_model` refuses.
-
-Rust answers the command (`host-rs/ctl/src/switch.rs`), as it does `jarvisctl model`.
-
-**Must not.** Switch without the audit in both logs.
-
-### `cli/status.py`
-
-With local Strata, `jarvisctl status --performance` reads the latest request from
-`/metrics` without generating tokens. First token measures the engine, before speech.
-RAM and VRAM cover the machine. Missing figures show as unknown (JSON null).
-The output omits prompts, answers and tool arguments.
-
-**Owns.** `jarvisctl` alone, `status`, `model`, `pause`, `resume`, `hush` and `unload`. `status` also says the profile (`profile`, and `switching_to` while the voice service has not followed a switch).
-
-**Must not.** Start or stop the voice service.
 
 ### `cli/frontends.py`
 
@@ -134,69 +84,29 @@ The output omits prompts, answers and tool arguments.
 
 **Must not.** Load a voice; the first request for one does.
 
-### `cli/data.py`
-
-**Owns.** `jarvisctl archive` and `jarvisctl forget`. `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
-
-**Must not.** Delete while the voice service or a chat runs.
-
 ### `cliout.py`
 
-**Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.
+**Owns.** How a command in Python answers an agent: one JSON line, with all that the command and its child programs write caught, so that this line is the only output.
 
-**Must not.** Decide what a command checks or says; `cli/` passes it the lines.
-
-### `logview.py`
-
-**Owns.** Turns the journal entries streamed by `cli/lifecycle.py` into the live terminal log, with local timestamps, service tags and severity.
-
-**Must not.** Journal access stays in `cli/lifecycle.py`.
+**Must not.** Decide what a command says.
 
 ### `ramguard.py`
 
-**Owns.** Whether the model file fits in `MemAvailable` beside what runs, with the margin `strata.min_free_ram_mib`; the check the model server's unit runs before it starts (`python -I -m jarvis.ramguard`, an `ExecCondition=` that skips the start on exit 75 and fails open otherwise) and the one `start`, `restart`, a mode switch, a model load and `doctor` ask, counting the memory a running server holds as free and auditing each refusal as `ram_refused` (with the credit); in resident mode (`strata.resident_experts`) Strata fits the experts to the free memory itself, so only the margin is required ([ADR 0029](../adr/0029-refuse-a-load-that-does-not-fit.md)).
+**Owns.** Whether the model file fits in `MemAvailable` beside what runs, with the margin `strata.min_free_ram_mib`; the check the model server's unit runs before it starts (`python -I -m jarvis_host.ramguard`, an `ExecCondition=` that skips the start on exit 75 and fails open otherwise) and the one a model load of the voice service asks (`start`, `restart`, a mode switch and `doctor` ask the same of `host-rs/services/src/memory.rs`), counting the memory a running server holds as free and auditing each refusal as `ram_refused` (with the credit); in resident mode (`strata.resident_experts`) Strata fits the experts to the free memory itself, so only the margin is required ([ADR 0029](../adr/0029-refuse-a-load-that-does-not-fit.md)).
 
 **Must not.** Start, stop or load anything, or measure a load; it compares two numbers and says no.
 
 ### `services.py`
 
-**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and the speech process's, which lives as long as the voice service or the web chat's unit does.
+**Owns.** What the voice service asks of the model server's setup: the names of the units, the run config with the model's name and what it can do, the key and the mode. `host-rs/services` writes the units and the Strata profile.
 
-**Must not.** Write a value with a control character into a unit, or a relative program path.
+**Must not.** Write a unit or a profile.
 
 ### `install.sh` and `tools/get_models.py`
 
 **Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, gets the Rust programs, then runs `jarvisctl setup` and `doctor`, which need them. `install.sh --programs` only gets or repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
 
 **Must not.** Run a system package manager, replace a user's existing model, or start or put in place a program that was not checked.
-
-### `update.py`
-
-**Owns.** `jarvisctl update` where the Rust program (`host-rs/ctl/src/update.rs`) does not start. The steps that the new version takes itself are `jarvis-ctl finish` for both. Fetch one tracked branch and plan or apply a fast-forward. The updated program regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
-
-**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), write over a unit that Jarvis did not write, or change anything before the new version's Rust programs are ready.
-
-### `programbuilds.py`
-
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again and swaps the two in one step ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
-
-**Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
-
-### `unfinished.py`
-
-**Owns.** The note of an update that is being made (`update-unfinished.json`, mode 0600; in Rust
-`host-rs/services/src/unfinished.rs`): the commits, the build and the files of the services as they were, and which
-services ran. It is written before the first service stops and goes at the end. When the next `update --apply` finds one,
-it finishes that update first, without a network, or goes back. `jarvisctl update` and `jarvisctl doctor` say that there
-is one. `jarvisctl stop` and `uninstall` see to it that the next update starts nothing.
-
-**Must not.** Start what was off when the PC started, or name anything but commits, builds and the four files.
-
-### `strataupdate.py`
-
-**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only while the model server runs and when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
-
-**Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
 
 ### `childlog.py`
 
@@ -217,12 +127,6 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 **Owns.** Every switch of the mode that Python asks `jarvis-tools` for (`Switcher`): the model's, the owner's in a chat, the way back when coding mode went unused (`back_if_idle`) and the repair of a switch that was killed (`mend`, and `mend_when_due` with ever longer waits after one that failed). Also `switch_profile` for `profileops`. The program decides again whose request it is, takes the locks, writes, restarts and waits. Python says for whom the switch is and whether the voice service is in a request, takes the request's own mark back, shows its lines and keeps the audit log. After a program that ended during a switch, `mend` settles the mode and the answer says which one it is.
 
 **Must not.** Switch without the program, or make a switch again that the program had begun.
-
-### `loadbar.py`
-
-**Owns.** The terminal's progress line while the model loads (`jarvisctl start`, `jarvisctl model`): the step Strata's journal or its engine's log (`strata.log`) names, a bar counted by the layers copied or, without that, by time against the last measured load (never full before the end), and the seconds so far. Nothing on anything but a terminal.
-
-**Must not.** Read the journal itself (the CLI hands it the lines), or guess a time no load measured.
 
 ### `modes.py`
 

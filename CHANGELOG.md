@@ -1539,6 +1539,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
   that starts `jarvisctl acp` has to start `jarvis acp` instead
   ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.
+- The commands of `jarvisctl` that were written in Python. Its Rust program answers every command, as before; Python is
+  started only for the voice, `-p` and Jarvis Web's server
+  ([ADR 0082](docs/adr/0082-install-and-update-from-rust.md)).
 - Announcements no longer go into T3 Code, and Jarvis never runs its `t3` command or reads its folder. The `[acp]`
   settings are gone, and the host no longer reads `chat.archive_keep`, which only `jarvisctl acp` used. A configuration
   that still has them works and says that they can be removed.

@@ -14,10 +14,11 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+import log_lines
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis import logfiles, logread
+from jarvis import logfiles
 from jarvis.longterm.store import Memory, MemoryStore, SecretError, StoreError, UnknownError
 from jarvis_host.memoryprogram import ProgramStore, answer_by
 
@@ -155,6 +156,6 @@ def test_no_log_line_or_error_holds_a_word_of_a_memory(
     said.append(str(damaged.value))
     program.close()
 
-    lines = logread.read(logs)
+    lines = log_lines.read(logs)
     assert sum(line.get("event") == "tools.call.ended" for line in lines) >= 5
     assert not [line for line in [*said, *map(str, lines)] if "bike" in line or "ghp" in line]

@@ -16,7 +16,7 @@ import pytest
 from waiting import wait_until
 
 from jarvis import config
-from jarvis_host import azure_wake_helper, cli
+from jarvis_host import azure_wake_helper
 from jarvis_host.audio import (
     AZURE_LEAD_BACK,
     FRAME,
@@ -28,9 +28,8 @@ from jarvis_host.audio import (
     azure_wake_command,
     keyword_tail,
 )
-from jarvis_host.cli import doctor as cli_doctor
-from jarvis_host.cli import main
-from jarvis_host.cli import settings as cli_settings
+from jarvis_host.cli import common as cli_common
+from jarvis_host.cli import run as cli_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -534,7 +533,7 @@ def test_with_an_azure_model_a_sentence_naming_jarvis_cannot_be_spoken_over() ->
         def reset(self) -> None:
             self.frames = 0
 
-    check = OwnVoiceCheck(Never(), cli.WAKE_NAME)
+    check = OwnVoiceCheck(Never(), cli_run.WAKE_NAME)
     pcm = np.zeros(1600, dtype=np.int16).tobytes()
 
     assert check(pcm, 16000, "Jarvis here, at your service.")
@@ -566,7 +565,7 @@ def _engine(monkeypatch: pytest.MonkeyPatch, **audio: object) -> config.Config:
 
 
 def test_livekit_is_the_default_wake_word(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert isinstance(cli.wake_word(_engine(monkeypatch)), _LiveKit)
+    assert isinstance(cli_run.wake_word(_engine(monkeypatch)), _LiveKit)
 
 
 def test_azure_without_a_model_file_falls_back_to_livekit(
@@ -576,7 +575,7 @@ def test_azure_without_a_model_file_falls_back_to_livekit(
         monkeypatch, wake_engine="azure", azure_keyword_model=str(tmp_path / "missing.table")
     )
 
-    assert isinstance(cli.wake_word(cfg), _LiveKit)
+    assert isinstance(cli_run.wake_word(cfg), _LiveKit)
 
 
 def test_azure_that_cannot_start_falls_back_to_livekit(
@@ -594,7 +593,7 @@ def test_azure_that_cannot_start_falls_back_to_livekit(
     monkeypatch.setattr(jarvis_host.audio, "AzureWake", broken)
     cfg = _engine(monkeypatch, wake_engine="azure", azure_keyword_model=str(table))
 
-    assert isinstance(cli.wake_word(cfg), _LiveKit)
+    assert isinstance(cli_run.wake_word(cfg), _LiveKit)
 
 
 def test_azure_with_a_model_listens_through_the_no_network_helper(
@@ -613,91 +612,10 @@ def test_azure_with_a_model_listens_through_the_no_network_helper(
     monkeypatch.setattr(jarvis_host.audio, "AzureWake", azure)
     cfg = _engine(monkeypatch, wake_engine="azure", azure_keyword_model=str(table))
 
-    assert isinstance(cli.wake_word(cfg), FallbackWake)
+    assert isinstance(cli_run.wake_word(cfg), FallbackWake)
     assert started[0][:3] == ["unshare", "--map-current-user", "--net"]
-    assert started[0][4] == str(cfg.data_dir / cli.AZURE_PYTHON)
+    assert started[0][4] == str(cfg.data_dir / cli_common.AZURE_PYTHON)
     assert started[0][-1] == str(table)
-
-
-def test_the_wake_command_switches_the_engine_and_back(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    restarts: list[bool] = []
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
-    table = tmp_path / "hey.table"
-    table.write_bytes(b"model")
-
-    assert main(["wake", "azure", "--model", str(table)]) == 0
-    saved = config.load().audio
-    assert (saved.wake_engine, saved.azure_keyword_model) == ("azure", str(table))
-
-    assert main(["wake", "livekit"]) == 0
-    saved = config.load().audio
-    assert (saved.wake_engine, saved.azure_keyword_model) == ("livekit", str(table))
-    assert restarts == [True, True]
-    assert "LiveKit" in capsys.readouterr().out
-
-
-def test_switching_to_azure_without_a_model_says_livekit_stays(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
-
-    assert main(["wake", "azure"]) == 0
-
-    assert "listens with LiveKit's" in capsys.readouterr().out
-
-
-def test_switching_with_no_arguments_only_shows_the_setting(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: pytest.fail("no restart"))
-
-    assert main(["wake"]) == 0
-
-    assert capsys.readouterr().out.startswith("wake word: LiveKit")
-
-
-def _azure_cfg(tmp_path: Path) -> config.Config:
-    table = tmp_path / "hey.table"
-    table.write_bytes(b"model")
-    python = tmp_path / "python"
-    python.write_text("")
-    cfg = config.Config()
-    audio = cfg.audio.model_copy(
-        update={
-            "wake_engine": "azure",
-            "azure_keyword_model": str(table),
-            "azure_python": str(python),
-        }
-    )
-    return cfg.model_copy(update={"audio": audio})
-
-
-def test_the_doctor_tries_the_azure_model_in_its_helper(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    ran: list[list[str]] = []
-
-    def run(cmd: list[str], **_kw: object) -> SimpleNamespace:
-        ran.append(cmd)
-        return SimpleNamespace(returncode=1, stderr="the keyword model cannot be used: 0xc\n")
-
-    monkeypatch.setattr(cli_doctor.subprocess, "run", run)
-    checks = cli_doctor._azure_checks(
-        _azure_cfg(tmp_path)
-    )  # the helper that builds the Azure checks
-
-    assert [ok for ok, _, _ in checks] == [True, True, False]
-    assert "0xc" in checks[-1][1]
-    assert ran[0][:3] == ["unshare", "--map-current-user", "--net"]
-    assert ran[0][-1] == "--check"
-
-
-def test_the_doctor_checks_nothing_azure_with_livekit() -> None:
-    assert (
-        cli_doctor._azure_checks(config.Config()) == []
-    )  # the helper that builds the Azure checks
 
 
 @pytest.mark.local

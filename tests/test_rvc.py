@@ -375,32 +375,6 @@ def test_the_worker_imports_nothing_from_jarvis_or_the_environment(tmp_path: Pat
     assert "from jarvis" not in rvc.WORKER.read_text(encoding="utf-8")
 
 
-def test_the_doctor_checks_the_speaking_rvc_voice_without_loading_it(
-    checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("PATH", str(checkout))
-    voice = _voice(tmp_path)
-    audio = config.AudioConfig(voice="rvc:test", rvc=_rvc(checkout, voice))
-    hubert = checkout / "assets" / "hubert_base"
-    hubert.mkdir(parents=True)
-    for name in ("config.json", "preprocessor_config.json", "pytorch_model.bin"):
-        (hubert / name).touch()
-    voice.model.touch()
-
-    missing = [label for ok, label, _ in rvc.doctor_checks(audio) if not ok]
-    assert missing == [
-        "FFmpeg for RVC",
-        f"RVC file {checkout / 'assets/rmvpe/rmvpe.pt'}",
-        f"RVC file {voice.index}",
-    ]
-    (checkout / "ffmpeg").touch(mode=0o700)
-    (checkout / "assets/rmvpe").mkdir()
-    (checkout / "assets/rmvpe/rmvpe.pt").touch()
-    voice.index.touch()
-    assert all(ok for ok, _, _ in rvc.doctor_checks(audio))
-    assert rvc.doctor_checks(config.AudioConfig(rvc=audio.rvc)) == []
-
-
 def test_rvc_voices_round_trip_in_the_config_file(checkout: Path, tmp_path: Path) -> None:
     audio = config.AudioConfig(voice="rvc:test", rvc=_rvc(checkout, _voice(tmp_path)))
     target = tmp_path / "config.toml"
