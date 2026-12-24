@@ -127,7 +127,10 @@ def test_a_program_that_cannot_run_leaves_nothing_to_python(
 def test_the_start_of_a_program_writes_nothing_where_the_command_is_run(
     command: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`timeout` has a shell run it, and the machine a program is for is a `>` in its first line."""
+    """`timeout` has `sh` run it, and the machine a program is for is a `>` in its first line.
+
+    Bash refuses such a file. Dash, the `sh` of Ubuntu and so of GitHub's runs, follows it.
+    """
     (here := tmp_path / "here").mkdir()
     monkeypatch.chdir(here)
     _program(_rust(command), "\x7fELF\x02\x01\x01 \x02 >\x01\n")

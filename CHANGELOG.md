@@ -1563,8 +1563,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- `jarvisctl` no longer leaves an empty file with an odd name in the folder it is run in while its Rust program is only
-  half written.
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.

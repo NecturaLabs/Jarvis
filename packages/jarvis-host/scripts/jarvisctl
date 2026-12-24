@@ -120,8 +120,8 @@ runs() {
   # One for another processor, or cut short, fails here and not in the middle of a command. One
   # that hangs is ended. An empty one ends well, so what it says counts. One line of it is enough: a
   # process it left behind could keep the rest open. The braces keep what the shell says of a crash
-  # off the terminal, too. `timeout` has a shell run one cut short, whose bytes can name a file to
-  # write: in `/` it cannot.
+  # off the terminal, too. `timeout` has `sh` run one cut short, and where that is dash
+  # its bytes can name a file to write: in `/` it cannot.
   {
     said=$(command cd / && command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null \
       | PATH=/usr/bin:/bin command -p timeout --foreground -s KILL 2 head -n 1)
