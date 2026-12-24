@@ -144,10 +144,24 @@ def _write(file: Path, test: str, answers: list[Plain]) -> None:
         os.close(folder)
 
 
+def _lined(value: Plain) -> Plain:
+    """Return the same with each text of more lines than one as its lines."""
+    match value:
+        case dict():
+            return {name: _lined(one) for name, one in value.items()}
+        case list():
+            return [_lined(one) for one in value]
+        case str() if "\n" in value:
+            return value.split("\n")
+        case _:
+            return value
+
+
 def _unlike(kept: Plain, now: Plain) -> str:
     """Return the lines that are not the same."""
-    told, tells = (_once({"it": [one]})["answers"] for one in (kept, now))
-    was, is_ = (json.dumps(one, indent=1, sort_keys=True).splitlines() for one in (told, tells))
+    was, is_ = (
+        json.dumps(_lined(one), indent=1, sort_keys=True).splitlines() for one in (kept, now)
+    )
     return "\n".join(unified_diff(was, is_, "kept", "now", n=1, lineterm=""))
 
 

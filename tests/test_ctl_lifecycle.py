@@ -560,7 +560,7 @@ def _older(both: Both, chance: random.Random) -> None:
             else:
                 path.write_text(f"{folder.name} {chance.random()}")
                 path.chmod(chance.choice([0o600, 0o644, 0o400, 0o755]))
-        for path in (folder, *(one for one in folder.iterdir() if not one.is_symlink())):
+        for path in (folder, *(one for one in sorted(folder.iterdir()) if not one.is_symlink())):
             os.utime(path, ns=(chance.randrange(1 << 60), chance.randrange(1 << 60)))
 
     for top in ("config", "state", "cache"):
