@@ -1765,15 +1765,23 @@ def test_an_operations_own_failure_sentence_is_passed_on() -> None:
     assert model.seen[1][-1]["content"] == "Failed: Nothing is playing."
 
 
-def test_an_unexpected_failure_never_shows_its_text_to_the_model() -> None:
+@pytest.mark.parametrize(
+    ("changes", "event"),
+    [
+        (False, "tool_failed"),
+        # Changed on purpose: what changes something may have done it before it broke.
+        (True, "tool_uncertain"),
+    ],
+)
+def test_an_unexpected_failure_never_shows_its_text_to_the_model(changes: bool, event: str) -> None:
     crash = RuntimeError("token abc123 at /home/someone")
     model = ScriptedModel([_call("pause"), _say("Sorry, that failed.")])
-    agent, audit = _agent(model, [Counter().op("pause", error=crash)])
+    agent, audit = _agent(model, [Counter().op("pause", error=crash, side_effect=changes)])
 
     agent.handle("pause", NO_HOOKS)
 
     assert "abc123" not in model.seen[1][-1]["content"]
-    failed = next(e for e in audit.events if e["event"] == "tool_failed")
+    failed = next(e for e in audit.events if e["event"] == event)
     assert failed["error"] == "RuntimeError"
 
 

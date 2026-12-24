@@ -49,7 +49,6 @@ from jarvis_host.recording import OutputRecorder
 from jarvis_host.schedule import job_store
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 from jarvis_host.settingscheck import compare_in_background
-from jarvis_host.sing.handover import SongQueue, sweep
 from jarvis_host.voicesetup import VOICE_VIA, Parts, build, echoes_hint
 
 if TYPE_CHECKING:
@@ -556,7 +555,7 @@ def _acknowledgements(cfg: config.Config, speaker: Speaker) -> Acknowledgements:
 
 def _serve_controls(handler: control.Controls, audit: AuditLog) -> control.ControlServer:
     """Start the control socket; a run without one still listens, so a failure is only logged."""
-    controls = control.ControlServer(handler, audit=audit, songs=handler.play_song)
+    controls = control.ControlServer(handler, audit=audit)
     try:
         controls.start()
     except OSError as exc:
@@ -868,9 +867,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
     notices = _Notices()
     # A download's end is said like the service's notices.
     download.downloads(cfg.tools).speak_with(notices.put)
-    sweep()  # song files a chat left behind when it died mid-handover
-    # songs a chat window hands over (`control`'s `play_song`)
-    songs = SongQueue(audit=jarvis.audit)
     clips = _wake_clips(cfg.audio, jarvis.audit)
     library = _voice_library(cfg.audio)
     loop = VoiceLoop(
@@ -903,7 +899,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         watching=jarvis.watch,
         notices=notices.take,
         clips=clips,
-        songs=songs,
         acknowledgements=_acknowledgements(cfg, speaker),
         library=library,
     )
@@ -925,7 +920,6 @@ def _run_voice_service() -> int:  # ruff: ignore[too-many-locals,too-many-statem
         prime_if_changed=jarvis.agent.prime_if_changed,
         prime_conversation=jarvis.agent.prime_conversation,
         remote_status=_remote_status(cfg, jarvis.model),
-        songs=songs,
         mutes=mutes.Mutes(mic, pc_mute),
         reload_pc_audio=pc_input.reload,
         reload_speech=reload_speech,

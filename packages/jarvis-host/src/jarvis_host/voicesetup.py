@@ -179,7 +179,7 @@ def service_tools(
         parts.recording.operation(),
         parts.voice_control.operation(),
         *watch.operations(),
-        *sing_ops(config, "voice", lambda: True, voice).operations(),
+        *sing_ops(config, voice).operations(),
     ]
     off = switched_off(config)
     registry = Registry([tool for tool in tools if tool.name not in off])

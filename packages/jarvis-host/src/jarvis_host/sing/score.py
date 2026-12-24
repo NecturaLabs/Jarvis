@@ -35,7 +35,7 @@ MAX_BEATS = _NOTE["beats"]["maximum"]
 LOWEST = 36  # C2
 HIGHEST = 84  # C6
 MAX_SYLLABLE_CHARS = _NOTE["syllable"]["maxLength"] - 2
-MAX_WORD_CHARS = 64  # a word handed to the voice service (`sing.handover`) is at most this long
+MAX_WORD_CHARS = 64  # a word shown while it is sung is at most this long
 MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
 

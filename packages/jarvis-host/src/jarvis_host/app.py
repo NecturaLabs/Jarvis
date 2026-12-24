@@ -704,7 +704,7 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
             if "artifact_create" in offer
             else []
         ),
-        *sing_ops(config, channel, voice_running, speech_voice).operations(),
+        *(sing_ops(config, speech_voice).operations() if channel == "voice" else []),
         *(shell.operations() if shell is not None else []),
         *([think] if (think := think_operation(limits)) is not None else []),
         *([switch_operation(config, coding=coding)] if "switch_model" in offer else []),

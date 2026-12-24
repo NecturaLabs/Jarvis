@@ -4,9 +4,7 @@ The song is the model's own score (`jarvis_host.sing.score`), never a stored tun
 checked before any sound is made, rendered by the configured singer, and handed back as the
 result's `sound`, which the voice plays like a reply: after the words before it, spoken over by
 the wake word, ended by `jarvisctl hush` and silent while Jarvis is paused. The same signals stop a
-song while it is still being made, and the voice listens for the wake word meanwhile. In the chat
-window the same operation is offered while the voice service runs: the chat renders the song and
-hands it to the service (`jarvis_host.sing.handover`), which plays it, so the same signals stop it.
+song while it is still being made, and the voice listens for the wake word meanwhile.
 """
 
 import json
@@ -231,7 +229,6 @@ def cut_args(raw: str) -> dict[str, Any] | None:
 
 
 PLAYS_NOW = "It plays now, after what you said."
-PLAYS_FROM_CHAT = "It plays now through the voice service, and its words show in the chat window."
 MIN_PART = 12  # notes: a call with fewer is a line, not a verse, and the model is told so
 SHORT_PART = (
     " That was one line: a call holds a whole verse or more, all its lines together, up to "
@@ -254,18 +251,9 @@ class SingOps:
         singer: Callable[[], Singer],
         *,
         voice: Callable[[], str] | None = None,
-        offered: Callable[[], bool] | None = None,
-        plays: str = PLAYS_NOW,
     ) -> None:
-        """Sing with what `singer` returns; it raises OperationError when no singer can run.
-
-        `offered` says whether the model is offered the tool now: the chat has it only while the
-        voice service runs, which plays the song (`plays` says so in the result, as the chat's
-        way of playing it differs from the voice's own).
-        """
+        """Sing with what `singer` returns; it raises OperationError when no singer can run."""
         super().__init__()
-        self._offered = offered
-        self._plays = plays
         self._make = singer
         self._singer: Singer | None = None
         self._voice = voice
@@ -285,13 +273,9 @@ class SingOps:
 
         Raises:
             OperationError: the score cannot be sung as written (the model can fix it), no
-                singer can run, the request ran out of time, or the chat's voice service is gone.
+                singer can run, or the request ran out of time.
             OperationStoppedError: the song was stopped before it could be played.
         """
-        if self._offered is not None and not self._offered():
-            # The voice service stopped after this call's tool list was made: no render for it.
-            msg = "the voice service is not running, and only it can sing: singing needs the voice"
-            raise OperationError(msg)
         args = _fitted(args)
         score = _score(args)
         request = current_request()
@@ -336,7 +320,7 @@ class SingOps:
             cut += SHORT_PART  # a known song sung a line a call comes out in pieces
         return Result(
             f"The song is ready: {len(score.notes)} notes, {round(seconds)} "
-            f"second{'' if round(seconds) == 1 else 's'}{often}.{cut} {self._plays} "
+            f"second{'' if round(seconds) == 1 else 's'}{often}.{cut} {PLAYS_NOW} "
             "If the song has more (and the owner did not ask for only a part), sing "
             "the next verse in your next call, and so on to the song's end. Once all of it is "
             "sung, say a few words at most, never the lyrics.",
@@ -351,7 +335,6 @@ class SingOps:
                 self._sing,
                 spoken_summary=_summary,
                 prepare=_checked,
-                offered=self._offered,
                 cut_args=cut_args,
             )
         ]

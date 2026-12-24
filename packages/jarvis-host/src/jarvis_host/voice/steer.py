@@ -78,8 +78,6 @@ class VoiceSteer(VoiceRequest):
         if takes_over:
             with self._steer_lock:  # now the owner's: PC audio steers it no more
                 self._steer_origin = Origin.OWNER_SPEECH
-        if origin is Origin.OWNER_SPEECH:
-            self._stop_songs()  # the owner took over: no song from the chat plays on
         self._end_steer(wake_at, "answered")
         return "steered"
 

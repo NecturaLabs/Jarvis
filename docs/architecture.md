@@ -73,7 +73,6 @@ See [Voice and audio](reference/voice-and-audio.md).
 | `sing/budget.py` | `Budget`: what one song may spend. | Hold state. |
 | `sing/engines.py` | Which singer `[sing] engine` makes, and doctor's checks. | Load before the first song. |
 | `sing/ops.py` | `SingOps`: the `sing` operation. | Play sound itself. |
-| `sing/handover.py` | A chat's song as a private WAV. | Play sound. |
 
 ### Agent and policy
 

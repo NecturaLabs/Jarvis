@@ -301,10 +301,8 @@ class VoiceWatch(VoiceHearing):
                 if end is not None:
                     return end
                 self._barge_later(heard.samples, capture_s, wake_at)
-                self._stop_songs()  # the owner took over: no song from the chat plays on
         elif heard is None:
             self._muted = True
-            self._stop_songs()
         return None
 
     def _barge_later(self, samples: NDArray[np.int16], capture_s: float, wake_at: float) -> None:

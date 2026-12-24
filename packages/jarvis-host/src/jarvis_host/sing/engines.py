@@ -1,12 +1,11 @@
-"""Which singer sings: made from the config on the first song (`singer_for`), and who has it."""
+"""Which singer sings: made from the config on the first song (`singer_for`)."""
 
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
 from jarvis.operations import OperationError
-from jarvis_host.sing import handover
-from jarvis_host.sing.ops import PLAYS_FROM_CHAT, SingOps
+from jarvis_host.sing.ops import SingOps
 from jarvis_host.voices import with_voice
 
 if TYPE_CHECKING:
@@ -82,19 +81,6 @@ def singer_for(cfg: Config, *, voice: Callable[[], str] | None = None) -> Callab
     return make
 
 
-def sing_ops(
-    cfg: Config,
-    channel: str,
-    voice_running: Callable[[], bool],
-    voice: Callable[[], str] | None = None,
-) -> SingOps:
-    """Return the `sing` operation of a channel: the voice sings itself, the chat hands it over.
-
-    The chat has the tool only while the voice service runs (`voice_running`, asked at most once
-    in a few seconds): that service plays what the chat renders, so one process plays all the
-    audio and the wake word, `jarvisctl hush` and a pause stop the song (ADR 0018). `voice` is
-    the speaking voice the voice's own singer follows.
-    """
-    if channel == "voice":
-        return SingOps(singer_for(cfg, voice=voice), voice=voice)
-    return SingOps(singer_for(cfg), offered=handover.cached(voice_running), plays=PLAYS_FROM_CHAT)
+def sing_ops(cfg: Config, voice: Callable[[], str] | None = None) -> SingOps:
+    """Return the `sing` operation of the voice; `voice` is the speaking voice it follows."""
+    return SingOps(singer_for(cfg, voice=voice), voice=voice)

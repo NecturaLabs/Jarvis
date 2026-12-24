@@ -7,17 +7,11 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
-import song_files
-from rust_agent import Agent
-from test_agent import Clock, ScriptedModel
-from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
 from test_sing_score import rows
 
 from jarvis import operationdata
-from jarvis.audit import AuditLog
 from jarvis.config import Config
-from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -25,18 +19,15 @@ from jarvis.operations import (
     OperationRefusedError,
     OperationStoppedError,
     Registry,
-    Sound,
     request_scope,
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis_host import app, control, voicesetup
-from jarvis_host.app import no_action_operation
-from jarvis_host.sing import engines, handover, soulx
+from jarvis_host import app, voicesetup
+from jarvis_host.sing import engines, soulx
 from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
 from jarvis_host.sing.engines import kokoro_voice, singer_for
-from jarvis_host.sing.handover import SongQueue
-from jarvis_host.sing.ops import MAX_TIMES, PLAYS_FROM_CHAT, SingOps, cut_args
+from jarvis_host.sing.ops import MAX_TIMES, SingOps, cut_args
 from jarvis_host.sing.psola import PsolaSinger
 from jarvis_host.sing.score import MAX_NOTES
 
@@ -424,95 +415,12 @@ def test_sing_is_offered_by_voice_and_deny_switches_it_off() -> None:
     assert not voicesetup.unknown_overrides(off)
 
 
-def test_sing_is_offered_in_the_chat_only_while_the_voice_service_runs() -> None:
-    # Changed on purpose (owner, 2026-12-03, #109): the chat used to have no `sing`; it now hands
-    # the song to the voice service, so it is offered exactly while that service answers.
+def test_only_the_voice_sings() -> None:
+    # Changed on purpose: no chat hands its song to the voice service any more.
     cfg = Config()
-    limits = app.channel_limits(cfg, "chat")
-    running = app.channel_registry(cfg, [], limits, "chat", lambda: True)
-    stopped = app.channel_registry(cfg, [], limits, "chat", lambda: False)
+    chat = app.channel_registry(cfg, [], app.channel_limits(cfg, "chat"), "chat")
 
-    assert "sing" in _offered(running)
-    assert "sing" not in _offered(stopped)
-    assert stopped.get("sing") is not None  # known, so a call to it is answered, not run
-
-
-def test_a_song_made_for_the_chat_says_the_voice_service_plays_it() -> None:
-    singer = Singer()
-    (sing,) = SingOps(lambda: singer, plays=PLAYS_FROM_CHAT).operations()
-
-    result = sing.run({"song": "", "notes": rows(LINE)})
-
-    assert PLAYS_FROM_CHAT in result.text
-    assert "after what you said" not in result.text
-    assert result.sound is not None  # the chat's play hook hands it to the voice service
-
-
-def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> None:
-    # The whole way: the chat's agent calls `sing`, its play hook hands the song to the control
-    # socket, and the voice service ends up holding the sound, words and all, for its loop.
-    songs = SongQueue()
-    controls = control.Controls(Loop(), Mic(), Model(), songs=songs)
-    server = control.ControlServer(controls, songs=controls.play_song)
-    server.start()
-    try:
-        (sing,) = SingOps(
-            lambda: Singer(seconds=None), offered=lambda: True, plays=PLAYS_FROM_CHAT
-        ).operations()
-        args = {"song": "", "notes": rows(LINE), "tempo_bpm": 120}  # four beats: two seconds
-        call = {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {
-                    "id": "c1",
-                    "type": "function",
-                    "function": {"name": "sing", "arguments": json.dumps(args)},
-                }
-            ],
-        }
-        model = ScriptedModel([call, {"role": "assistant", "content": "Sung."}])
-        agent = Agent(
-            model,
-            Registry([sing, no_action_operation()]),
-            "system",
-            AuditLog(None),
-            {},
-            clock=Clock(),
-        )
-        stops: list[int | None] = [None]
-
-        def play(sound: Sound) -> None:
-            reply = control.Controls.play_song(controls, str(song_files.write(sound)), stops[0])
-            stops[0] = reply["stops"]
-
-        assert agent.handle("sing me a line", Hooks(play=play)) == "Sung."
-    finally:
-        server.close()
-
-    sound = songs.take()
-    assert sound is not None
-    assert (sound.rate, len(sound.pcm)) == (16000, 64000)
-    assert [lyric.text for lyric in sound.lyrics] == ["Morning", "light"]
-    assert stops == [0]
-    assert not list(handover.songs_dir().glob("*"))  # the service removed the file it read
-    assert PLAYS_FROM_CHAT in str(model.seen[1][-1]["content"])
-
-
-def test_a_call_to_sing_that_comes_after_the_voice_service_stopped_costs_no_render() -> None:
-    singer = Singer()
-    up = [True]
-    (sing,) = SingOps(lambda: singer, offered=lambda: up[0]).operations()
-    assert sing.offered is not None
-    assert sing.offered()
-    up[0] = False  # the service stopped after the tool list was built
-
-    assert not sing.offered()
-    with pytest.raises(OperationError, match="singing needs the voice"):
-        sing.run(validate_args(sing, {"song": "", "notes": rows(LINE)}))
-
-    assert not singer.scores
-    assert not singer.budgets  # nothing was rendered
+    assert "sing" not in _offered(chat)
 
 
 def test_the_singing_voice_is_the_speaking_kokoro_voice_or_the_default() -> None:

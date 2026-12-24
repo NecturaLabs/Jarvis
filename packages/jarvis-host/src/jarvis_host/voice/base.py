@@ -51,7 +51,6 @@ if TYPE_CHECKING:
     from jarvis.hooks import Hooks
     from jarvis_host.audio import Detection
     from jarvis_host.schedule import Due, Job, Outcome
-    from jarvis_host.sing.handover import SongQueue
     from jarvis_host.voice.acklines import Acknowledgements
     from jarvis_host.voicelibrary import VoiceLibrary
     from jarvis_host.wakeclips import WakeClips, WakeEnd
@@ -162,7 +161,6 @@ class VoiceBase:
         watching: Watching | None = None,
         notices: Callable[[], list[str]] = list,
         clips: WakeClips | None = None,
-        songs: SongQueue | None = None,
         acknowledgements: Acknowledgements | None = None,
         library: VoiceLibrary | None = None,
     ) -> None:
@@ -203,8 +201,6 @@ class VoiceBase:
         make are said between requests.
         `clips` keeps the audio of each microphone wake and how it ended (`audio.keep_wake_clips`);
         a wake PC audio heard too is never kept.
-        `songs` holds the songs a chat window handed over (`control`'s `play_song`), played between
-        requests; whatever stops the voice (`jarvisctl hush`, a pause, speech over it) drops them.
         `acknowledgements` are the spoken lines made ahead (`audio.acknowledge`); without them,
         or until they are made, the cues stand in.
         `library` keeps every request, microphone and PC audio alike, from its wake through what
@@ -268,7 +264,6 @@ class VoiceBase:
         self._due, self._ran, self._begin = due, ran, begin
         self._schedule_ready = schedule_ready
         self._notices = notices  # the voice service's own lines to say, between requests
-        self._songs = songs  # songs from the chat window, played between requests
         self._acks = acknowledgements
         self._screens = None if watching is None else ScreenChecks(watching)
         self._due_failed = False  # the last look at the due jobs failed (logged once)
@@ -421,14 +416,6 @@ class VoiceBase:
         with self._steer_lock:
             steered = bool(self._steers)
         return self._barged_at is not None or self._muted or self._paused() or steered
-
-    def _stop_songs(self) -> None:
-        """Drop the songs from the chat that wait, and count the stop (the owner ended the singing).
-
-        A request in the chat that still writes the next verse is refused it (`SongQueue.put`).
-        """
-        if self._songs is not None:
-            self._songs.stop()
 
     @property
     def paused(self) -> bool:

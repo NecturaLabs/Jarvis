@@ -237,7 +237,7 @@ singing. Option 2 was taken.
   service. A new control command, `play_song` (`packages/jarvis-host/src/jarvis_host/control.py`), names one file: a WAV the chat just
   wrote into `songs/` in Jarvis's state folder (the folder 0700, the file 0600 and the owner's). It is accepted
   only from the owner's own user, as every control command is (`SO_PEERCRED`).
-- The service trusts nothing in the request (`packages/jarvis-host/src/jarvis_host/sing/handover.py`, `take`). The path must be that
+- The service trusts nothing in the request (`take` in the module `sing/handover`). The path must be that
   folder and a name of the form the chat writes, with no `..`, no sub-folder and no link (it is resolved, and the
   file is opened without following one); the file a regular one of this user, mode 0600, with no second link, at
   most 8 MB; a 16-bit mono PCM WAV of 8 to 48 kHz holding one song (at most 35 s a pass, all passes within five
@@ -284,9 +284,9 @@ fallback when they are not. Not chosen: keeping the speaking-voice singer, whose
 synthetic on long notes, and a WORLD vocoder for long vowels, not shown to sound better. SoulX's VRAM use
 beside Strata on the current model is still to be measured (#105).
 
-## Note (2026-12-24): no front end sends a song today
+## Note (2026-12-24): only the voice sings
 
 The chat window that rendered songs is gone: the terminal client and Jarvis Web are programs of their own
-([ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)), and neither offers `sing`. The Python that wrote
-and sent the file went with this note. The voice service still answers `play_song` as the amendment of 2026-12-03
-says.
+([ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)), and neither offers `sing`. Nothing sent a song to
+the voice service any more, so both halves of the hand-over that the amendment of 2026-12-03 describes were removed:
+the `play_song` command, the `songs/` folder and the queue. The voice sings as before.

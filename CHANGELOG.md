@@ -1523,6 +1523,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The control command `play_song` and the `songs/` folder in the state folder: no front end sent a song to the voice
+  service any more. Jarvis sings by voice as before.
 - Python's agent loop and its check of tool calls, which `jarvis-tools` replaced. `program`, `engine` and
   `engine_program` under `[agent]` and `gate` under `[tools]` are no longer read; delete them from your settings.
   The voice service and the program that answers now take about 63 MB together when idle, where they took about 73 MB.

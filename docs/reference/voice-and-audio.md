@@ -111,9 +111,9 @@ even if PC audio has since been enabled again.
 
 ### `voice/due.py`
 
-**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, and for 10 s when another program holds the jobs file as one is to begin, a repeating job once at its latest time, how late each is counted up to when it runs; a stop or a pause begins no other, and leaves the rest held), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`; a request is said not to have been done, a one-off reminder to be perhaps missed, and a job of which nobody knows whether it ran, reminder or request, is said to be perhaps missed: so is one that a service before began and never ended or that its stop cut off, a request that a pause cut off, and one that the jobs file cannot tell of), and the service's own notices, held the same way, and the songs a chat window handed over (`songs`, a `SongQueue` that the control socket's `play_song` fills): each plays between requests through the loop's own `_play`, so a wake word held while it plays, `jarvisctl hush` or a pause ends it and a request is heard over it; no chime and no follow-up window follow it; a song waits while the owner dictates or a meeting runs, and is dropped once it waited a minute, when Jarvis is paused, when `jarvisctl hush` came, or when the owner spoke over Jarvis (`SongQueue.stop`, which the loop calls from `hush` and from a request heard over speech).
+**Owns.** `VoiceDue`: the reminders and scheduled requests whose time came (`due`, `JobStore.take_due`; held while the owner dictates or a meeting runs, and for 10 s when another program holds the jobs file as one is to begin, a repeating job once at its latest time, how late each is counted up to when it runs; a stop or a pause begins no other, and leaves the rest held), a reminder said after the chime, a scheduled request handed to the agent as the owner's request, one that came too late only audited (`schedule_missed`; a request is said not to have been done, a one-off reminder to be perhaps missed, and a job of which nobody knows whether it ran, reminder or request, is said to be perhaps missed: so is one that a service before began and never ended or that its stop cut off, a request that a pause cut off, and one that the jobs file cannot tell of), and the service's own notices, held the same way.
 
-**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due, or read a song's file (`sing/handover.py` does).
+**Must not.** Open a follow-up window after one, or run a job that was cancelled since it came due.
 
 ### `voice/screens.py`
 
@@ -327,7 +327,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 ### `sing/engines.py`
 
-**Owns.** Which singer `[sing] engine` makes (on the first song), which channel has the `sing` operation and how (`sing_ops`: the voice's own, the chat's only while the voice service runs), the singing voice's Kokoro files, and `jarvisctl doctor`'s checks and notes for them, the runner bundle checked whole (`soulx.runner_problem`).
+**Owns.** Which singer `[sing] engine` makes (on the first song), the voice's `sing` operation (`sing_ops`), the singing voice's Kokoro files, and `jarvisctl doctor`'s checks and notes for them, the runner bundle checked whole (`soulx.runner_problem`).
 
 **Must not.** Load anything before the first song.
 
@@ -335,13 +335,7 @@ How the thresholds were chosen, on synthetic speech-like signals (syllables of h
 
 **Owns.** `SingOps`: the `sing` operation (`safe`, an action), which checks the score before it runs (`prepare`), renders it inside `Request.making_sound` with a `Budget` that stops once the request is cut short or hushed, and returns it as the result's `sound`; a song stopped before it was finished raises `OperationStoppedError`.
 
-**Must not.** Play sound itself: the agent's `play` hook does. The voice channel's hook queues the song in the speaker; another front end could hand it to the voice service (`sing/handover.py`, the control socket's `play_song`), which none does today; `jarvisctl -p` is never offered `sing`.
-
-### `sing/handover.py`
-
-**Owns.** A song going from the chat to the voice service ([ADR 0018](../adr/0018-sing-a-song-the-model-writes.md), amended 2026-12-03). `write` (the chat's side) puts a song in `songs/` of the state folder (made 0700; a file named `song-<16 hex digits>.wav`, created new, never through a link, mode 0600): 16-bit mono PCM, then a `jlyr` chunk with the words and the seconds each is sung in and how many times it plays. `take` (the service's side) trusts nothing: the path must be exactly that folder and name (no `..`, no sub-folder, no link: the name is resolved and the file opened without following one), the folder this user's own and private, the file a regular file of this user with mode 0600 and no second link, at most 8 MB, a PCM WAV of one channel and 8 to 48 kHz holding a whole song (at most 35 s a pass, all passes within five minutes), its words at most 256, each at most 64 characters (the writer cuts a longer hyphen-joined word between its syllables), every character printable (no control, format, surrogate, unassigned, private-use or separator character other than an ordinary space) and its seconds within the song's own length (a quarter second over is taken, for a singer's rounding), in the form `encode` writes (a chunk claiming more bytes than the file holds, or a time past the song's end, is a refusal like any other); the file is removed whether it was taken or refused. `SongQueue` keeps the songs the service took (at most four, each waiting at most a minute from when the loop could first play it, not counting the time it played the song before) for the voice loop; a song that still waited too long is dropped with the rest, audited as `song_dropped` (how many, the seconds the first waited) and counts as a stop; it counts the stops (`jarvisctl hush`, a pause, speech over Jarvis): a request that sends its next verse with the count its last answer gave is refused it once a stop came between, so a request the owner stopped does not sing on. `sweep` removes song files left behind, at the service's start, never failing it (it logs the number it removed). `cached` asks whether the voice service runs at most every 3 s.
-
-**Must not.** Play sound, open the control socket or take a path it was not given for this folder.
+**Must not.** Play sound itself: the agent's `play` hook does, which queues the song in the speaker. Only the voice is offered `sing`.
 
 ## The voice loop
 

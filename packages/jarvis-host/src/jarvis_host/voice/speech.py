@@ -246,11 +246,9 @@ class VoiceSpeech(VoiceWatch):
         """Stop speaking now (`jarvisctl hush`, from another thread).
 
         The request in flight carries on but says nothing more; the next one speaks again. The
-        songs a chat handed over and the loop has yet to play are dropped. The loop's state is left
-        to the loop's own thread.
+        loop's state is left to the loop's own thread.
         """
         self._muted = True
-        self._stop_songs()
         self._speaker.hush()
 
     def _say(self, text: str) -> None:

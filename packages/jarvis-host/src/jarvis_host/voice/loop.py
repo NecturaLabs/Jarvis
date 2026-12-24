@@ -85,12 +85,7 @@ class VoiceLoop(VoiceScreens):
             if not self._mic_muted() and self._wake.heard(frame):  # muted: silence, no wake
                 self._microphone_woke()
                 continue
-            if (
-                self._serve_queued_pc()
-                or self._served_due()
-                or self._served_songs()
-                or self._served_watch()
-            ):
+            if self._serve_queued_pc() or self._served_due() or self._served_watch():
                 continue
 
     def _microphone_woke(self) -> None:

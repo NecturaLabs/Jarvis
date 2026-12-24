@@ -19,14 +19,6 @@ tell a quiet Jarvis from one that stopped answering. A subscriber that cannot ke
 its oldest lines (a `{"dropped": n}` line says how many) and never slows the voice loop; at most
 `MAX_SUBSCRIBERS` stream at once. The same same-user rule as every request applies.
 
-`play_song` is the one request that names a file: a front end renders a song into the songs
-folder of Jarvis's state folder (`jarvis_host.sing.handover`) and asks the voice service to play it
-(`{"command": "play_song", "path": "...", "stops": N}`), so one process plays all the audio and
-the wake word, `jarvisctl hush` and a pause stop the song as they stop a reply. The service reads
-only a file of that folder it can check (`handover.take`), removes it and queues the song for the
-voice loop; the reply says how often the singing was stopped (`stops`), which the front end sends
-with its next verse so a request the owner stopped is refused it. The same same-user rule applies.
-
 `mute_mic`, `unmute_mic`, `mute_pc` and `unmute_pc` are the owner's mutes (`jarvis_host.mutes`):
 each
 stops or starts Jarvis hearing one input and touches nothing else, the model included. The status
@@ -52,7 +44,6 @@ from jarvis.jsonutil import obj
 from jarvis.paths import runtime_dir
 from jarvis_host import announce, modes
 from jarvis_host.mutes import Input, MuteError, Mutes
-from jarvis_host.sing import handover
 from jarvis_host.unixsocket import listen, peer_credentials
 
 if TYPE_CHECKING:
@@ -63,7 +54,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 STATES = ("idle", "listening", "thinking", "speaking", "paused", "model loading", "unavailable")
-PLAY_SONG = "play_song"
 RELOAD_PC_AUDIO = "reload_pc_audio"
 RELOAD_SPEECH = "reload_speech"
 # Each mute command: the input it names, and whether it mutes it.
@@ -75,7 +65,7 @@ MUTES: dict[str, tuple[Input, bool]] = {
 }
 # What `jarvisctl` says of the commands and of a service that does not answer.
 SAID: Final[dict[str, str]] = contract.jarvisctl()["control"]
-COMMANDS = ("status", "pause", "resume", "hush", PLAY_SONG, RELOAD_PC_AUDIO, RELOAD_SPEECH, *MUTES)
+COMMANDS = ("status", "pause", "resume", "hush", RELOAD_PC_AUDIO, RELOAD_SPEECH, *MUTES)
 SUBSCRIBE = "subscribe"  # the one request that stays open and streams announcements
 MAX_SUBSCRIBERS = 8
 MAX_CONNECTIONS = 32  # live connection threads, streams included; one more is told to retry
@@ -101,7 +91,6 @@ IDLE_WAIT_S = 120.0  # how long a pause waits for the request in flight before u
 IDLE_POLL_S = 0.25
 
 type Handler = Callable[[str], Mapping[str, Any]]
-type SongHandler = Callable[[str, int | None], Mapping[str, Any]]
 
 
 class _Loop(Protocol):
@@ -190,7 +179,6 @@ class Controls:
         prime_if_changed: Callable[[], object] = lambda: None,
         prime_conversation: Callable[[], bool | None] = lambda: None,
         remote_status: Callable[[], dict[str, object]] | None = None,
-        songs: handover.SongQueue | None = None,
         mutes: Mutes | None = None,
         reload_pc_audio: Callable[[], bool] | None = None,
         reload_speech: Callable[[], None] | None = None,
@@ -204,8 +192,7 @@ class Controls:
         `prime` has the model read its prompt once it is loaded at start or on resume
         (`VoiceAgent.prime`), so the first request does not wait for that; `prime_if_changed` and
         `prime_conversation` read ahead at a wake word what the request will start with
-        (`VoiceAgent.prime_if_changed`, `VoiceAgent.prime_conversation`). `songs` is where the songs
-        the chat hands over wait for the voice loop (`play_song`); without it none is taken.
+        (`VoiceAgent.prime_if_changed`, `VoiceAgent.prime_conversation`).
         `mutes` are the owner's mutes of the microphone and PC audio; without them, a mute
         command is refused.
         """
@@ -213,7 +200,6 @@ class Controls:
         self._prime, self._prime_if_changed = prime, prime_if_changed
         self._prime_conversation = prime_conversation
         self._remote_status = remote_status
-        self._songs = songs
         self._mutes = mutes
         self._reload_pc_audio = reload_pc_audio
         self._reload_speech = reload_speech
@@ -249,39 +235,6 @@ class Controls:
             case _:
                 return self._status()
 
-    def play_song(self, path: str, stops: int | None = None) -> dict[str, Any]:
-        """Take the song file `path` names and queue it for the voice loop to play.
-
-        The file is read and removed whatever the outcome (`handover.take`). A refusal answers
-        `ok: false` with its reason, and `stopped: true` when the owner ended the singing (a
-        pause, a hush, speech over it) after the `stops` the request last saw. Success answers
-        the count of stops now, which the request sends with its next song.
-        """
-        songs = self._songs
-        if songs is None:
-            return {"ok": False, "error": "this Jarvis plays no songs from the chat"}
-        try:
-            sound = handover.take(path)
-        except handover.SongRefusedError as exc:
-            return self._refused_song(exc)
-        if self._mic.paused:
-            return self._refused_song(
-                handover.SongRefusedError(
-                    "Jarvis is paused: it sings nothing until the owner resumes it", stopped=True
-                )
-            )
-        try:
-            now = songs.put(sound, stops)
-        except handover.SongRefusedError as exc:
-            return self._refused_song(exc)
-        self._audit.record("song_taken", seconds=round(len(sound.pcm) / 2 / sound.rate, 1))
-        return {"stops": now}
-
-    def _refused_song(self, why: handover.SongRefusedError) -> dict[str, Any]:
-        log.info("a song from the chat was refused: %s", why)
-        self._audit.record("song_refused", reason=str(why), stopped=why.stopped)
-        return {"ok": False, "error": str(why), "stopped": why.stopped}
-
     def _apply_speech(self) -> dict[str, Any]:
         if self._reload_speech is None:
             return {"ok": False, "error": "this Jarvis cannot reload its speaking voice"}
@@ -315,11 +268,10 @@ class Controls:
 
     def _status(self) -> dict[str, Any]:
         report = self._report()
-        songs = self._songs
         report |= {"profile": paths.profile(), "mode": modes.current()}
         if self._mutes is not None:
             report |= self._mutes.status()
-        return report if songs is None else report | {"song_stops": songs.stops}
+        return report
 
     def _report(self) -> dict[str, Any]:
         if self._remote_status is not None:
@@ -529,22 +481,6 @@ def _subscriber_profile(line: bytes | None) -> str | None:
     return asked if isinstance(asked, str) else None
 
 
-def _song_request(line: bytes | None) -> tuple[str, int | None] | None:
-    """Return the file a `play_song` request names and the stops its request last saw, or None."""
-    if line is None:
-        return None
-    try:
-        request = obj(json.loads(line))
-    except ValueError:
-        return None
-    path, stops = request.get("path"), request.get("stops")
-    if not isinstance(path, str) or not path:
-        return None
-    if stops is not None and (isinstance(stops, bool) or not isinstance(stops, int) or stops < 0):
-        return None
-    return path, stops
-
-
 def _client_gone(conn: socket.socket) -> bool:
     """Whether the client of a streaming connection closed it (what it sends is ignored)."""
     if not select.select([conn], [], [], 0)[0]:
@@ -603,7 +539,7 @@ class _StatusWatch:
 class ControlServer:
     """Serves the control socket on a thread of its own until `close`."""
 
-    def __init__(  # ruff: ignore[too-many-parameters] - collaborators, each a test seam
+    def __init__(
         self,
         handler: Handler,
         path: Path | None = None,
@@ -611,19 +547,16 @@ class ControlServer:
         *,
         hub: announce.Hub | None = None,
         bell: statusbell.Bell | None = None,
-        songs: SongHandler | None = None,
     ) -> None:
         """Answer each known command with `handler(command)`; `path` defaults to `socket_path`.
 
         `subscribe` streams the announcements of `hub` (this process's `announce.HUB` by default),
         and the status when asked, read again each time `bell` rings (`statusbell.BELL`).
-        `play_song` is answered by `songs(file, stops)`; without it that command is refused.
 
         A connection refused for coming from another user is recorded in `audit`.
         """
         super().__init__()
         self._handler = handler
-        self._songs = songs
         self.path = path or socket_path()
         self._audit = audit or _NoAudit()
         self._hub = hub or announce.HUB
@@ -704,8 +637,6 @@ class ControlServer:
             reply: Mapping[str, Any] = {"ok": False, "error": "send one JSON line with a command"}
         elif command not in COMMANDS:
             reply = {"ok": False, "error": f"unknown command {command!r}"}
-        elif command == PLAY_SONG:
-            reply = self._play_song(_song_request(line))
         else:
             reply = self._handled(command)
         conn.sendall(json.dumps(reply).encode() + b"\n")
@@ -716,18 +647,6 @@ class ControlServer:
         except Exception:
             log.exception("control command %s failed", command)
             return {"ok": False, "error": f"{command} failed; see the log"}
-
-    def _play_song(self, asked: tuple[str, int | None] | None) -> Mapping[str, Any]:
-        """Answer a `play_song` request: the handler's reply, whose `ok` it may set to false."""
-        if self._songs is None:
-            return {"ok": False, "error": "this Jarvis plays no songs from the chat"}
-        if asked is None:
-            return {"ok": False, "error": "send the song's file as path, and stops if you know it"}
-        try:
-            return {"ok": True, **self._songs(*asked)}
-        except Exception:
-            log.exception("control command %s failed", PLAY_SONG)
-            return {"ok": False, "error": f"{PLAY_SONG} failed; see the log"}
 
     def _stream(self, conn: socket.socket, after: int | None, *, status: bool = False) -> None:
         """Write each announcement as one JSON line until the client goes, or this closes.

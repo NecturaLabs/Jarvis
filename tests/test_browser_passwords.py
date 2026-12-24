@@ -59,6 +59,15 @@ def _call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"role": "assistant", "content": "", "tool_calls": [call]}
 
 
+pytestmark = pytest.mark.usefixtures("nothing_typed_before")
+
+
+@pytest.fixture
+def nothing_typed_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forget what other tests typed: words that a page took once are not kept back any more."""
+    monkeypatch.setattr("jarvis.redact._typed", {})
+
+
 SIGN_IN = _call("browser_act", {"element": "e2", "text": PASSWORD})
 SAY = {"role": "assistant", "content": "Done."}
 ASK = {"role": "assistant", "content": "Which site is it?"}
