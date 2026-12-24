@@ -22,6 +22,7 @@ workflows and, in its own test, shown to fail on a synthetic bad one.
 import re
 import subprocess
 from dataclasses import dataclass, field
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -664,6 +665,34 @@ def test_weekly_stress_targets_still_exist() -> None:
     for filename, function in targets:
         source = (WORKFLOW_DIR.parents[1] / filename).read_text(encoding="utf-8")
         assert f"def {function}(" in source
+
+
+def test_the_tests_on_the_agents_program_all_run_where_it_is_built() -> None:
+    # Without the program they are skipped, which nobody would see.
+    root = WORKFLOW_DIR.parents[1]
+    text = (WORKFLOW_DIR / "host-programs.yml").read_text(encoding="utf-8")
+    driven = {
+        f"tests/{path.name}"
+        for path in (root / "tests").glob("test_*.py")
+        if re.search(r"^\s*(?:import|from) rust_agent\b", path.read_text("utf-8"), re.MULTILINE)
+    }
+    assert len(driven) > 50
+    begins, _, work = text.partition("\njobs:\n")
+    programs, _, engine = work.partition("\n  engine:\n")
+    chosen = r"grep -lw rust_agent tests/test_\*\.py \| grep -v (\w+)\)"
+    left_out = re.findall(chosen, programs)
+    for job in (programs, engine):
+        assert "JARVIS_AGENT_STAND" in job
+        assert "JARVIS_NEEDS_SANDBOX" in job
+    assert "cargo build --release --locked --bins --examples" in programs
+    assert "-p jarvis-agent --example stand" in engine
+    assert left_out == ["test_router_bench"]
+    assert {name for name in driven if left_out[0] in name} == {"tests/test_router_bench.py"}
+    assert "tests/test_router_bench.py" in engine
+    # And a change to one of them starts the workflow, on a branch and in a pull request.
+    for when in begins.split("  pull_request:"):
+        paths = re.findall(r'^      - "([^"]+)"$', when, re.MULTILINE)
+        assert not {name for name in driven if not any(fnmatch(name, path) for path in paths)}
 
 
 def test_advisory_checks_audit_the_same_external_packages() -> None:

@@ -461,7 +461,8 @@ uv run pytest tests/test_persona_program.py
 uv run pytest tests/test_rustcalc.py tests/test_client_office.py tests/test_client_pdf.py \
   tests/test_document_cases.py
 JARVIS_LOG_PROGRAM=$PWD/host-rs/target/release/examples/written uv run pytest tests/test_log_program.py
-uv run python tools/engine_tests.py
+cargo build --release --manifest-path host-rs/Cargo.toml -p jarvis-agent --example stand
+uv run python tools/run_tests.py $(grep -lw rust_agent tests/test_*.py)
 ~~~
 
 The tests of Jarvis Web start `apart`, a `jarvis-web` that takes what a test puts in the place of a real service
@@ -477,15 +478,12 @@ redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py
 `contracts/cases/session_search.json` holds made-up transcripts and what a search of them answers, for `cargo test` and
 `tests/test_session_search.py`. `contracts/cases/sources.json` holds the digest to one rule in both.
 
-`tools/engine_tests.py` runs every test of the Python agent with `jarvis-engine` working out the requests
-(`tests/on_engine.py`), in four parts side by side. `tests/on_engine_differs.json` names the tests where the engine is
-meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
-test off the list once it passes.
-
-With `--agent` the same tests run on the whole agent of the voice (`tests/on_rust.py`): build it with
-`cargo build --release -p jarvis-agent --example stand`. What the engine does otherwise holds there too, and
-`tests/on_rust_differs.json` names what is more.
+The test files that import `tools/rust_agent.py` have the voice's agent work out their requests, with tools, a model and
+hooks of their own. `JARVIS_AGENT_STAND` names its program; without it they take the debug build, and where there is none they are
+skipped, or fail with `JARVIS_NEEDS_SANDBOX`. `tests/on_engine_differs.json` and `tests/on_rust_differs.json` name the
+tests where Rust is meant to do something else, with the reason and the tests that cover what it does. Those have to
+fail, so take a test off the list once it passes.
 
 The `Host programs` workflow
-(`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
+(`.github/workflows/host-programs.yml`) runs all of them where the programs are built. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.
