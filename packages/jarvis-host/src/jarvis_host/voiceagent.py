@@ -223,7 +223,9 @@ class _Request:
             self._settle()
             cues = {"waking": self._hooks.waking, "still_waiting": self._hooks.still_waiting}
             says = cues[said["name"]]
-            self._cue = threading.Thread(target=says, name="jarvis-cue", daemon=True)
+            self._cue = threading.Thread(
+                target=logfiles.carrying(says), name="jarvis-cue", daemon=True
+            )
             self._cue.start()
         elif not self._stopped and self._hooks.speak is not None:
             # Nothing that was written before a stop is said after it.
