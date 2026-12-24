@@ -962,8 +962,8 @@ fn a_call_is_forgotten_with_the_conversation_and_in_another_style() {
     assert_eq!(cleared.unwrap()["reason"], "style");
 }
 
-/// Whose the gate and the tools hold each request for.
-static WHOSE: Mutex<Vec<Request>> = Mutex::new(Vec::new());
+/// Whose the gate and the tools hold each request for, and whether they gave words of their own.
+static WHOSE: Mutex<Vec<(Request, bool)>> = Mutex::new(Vec::new());
 
 /// What the tools hear as the user's own words.
 struct Hearing;
@@ -978,7 +978,10 @@ impl Group for Hearing {
     }
 
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
-        WHOSE.lock().unwrap().push((*asked.moment.request).clone());
+        let given = asked.moment.given.words.iter();
+        let has_given = given.into_iter().any(|words| !words.is_empty());
+        let request = (*asked.moment.request).clone();
+        WHOSE.lock().unwrap().push((request, has_given));
         Ok(Done::of("Noon."))
     }
 }
@@ -1020,9 +1023,12 @@ fn only_what_the_user_said_themselves_counts_as_their_words() {
         }
     });
     let seen = std::mem::take(&mut *WHOSE.lock().unwrap());
+    // Numbers in words that were handed over are the user's, though nothing may be done for them.
+    let given: Vec<_> = seen.iter().map(|it| it.1).collect();
+    assert_eq!(given, [true, false, false, false, true]);
     let whose = seen
         .iter()
-        .map(|it| (&*it.words[0], it.foreign, it.scheduled));
+        .map(|(it, _)| (&*it.words[0], it.foreign, it.scheduled));
     assert_eq!(
         whose.collect::<Vec<_>>(),
         [
@@ -1033,7 +1039,7 @@ fn only_what_the_user_said_themselves_counts_as_their_words() {
             ("", false, false)
         ]
     );
-    let last = seen.last().unwrap();
+    let (last, _) = seen.last().unwrap();
     assert!(last.private && last.outside.contains("web"));
     assert_eq!(last.first_outside.as_deref(), Some("shell"));
 }

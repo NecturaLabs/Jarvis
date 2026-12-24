@@ -855,6 +855,11 @@ impl Round<'_> {
                 turn.heard = asked.words.into();
             }
         }
+        if !is_call && !whose.is_scheduled && !whose.steered_by.is_empty() {
+            // Nothing may be done for them, and yet their numbers are the user's.
+            let given = Arc::make_mut(&mut turn.given);
+            given.words.push(asked.words.into());
+        }
         turn.outside = whose.steered_by.first().cloned().unwrap_or_default();
         turn.introduced = std::mem::take(&mut talk.introduced);
         Arc::make_mut(&mut turn.given).remembered = given(&messages, self.tools);

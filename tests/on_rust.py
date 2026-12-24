@@ -604,11 +604,7 @@ class OnRust(Agent):
             if hooks is not None and hooks.cancelled():
                 program.tell({"do": "stop"})
                 raise models.ModelCancelledError
-            if hooks is not None and hooks.steering():
-                until = time.monotonic() + GIVE_UP_S
-                while hooks.steering() and time.monotonic() < until:  # the program looks for them
-                    time.sleep(0.001)
-                raise models.ModelCancelledError
+            _cut_by_words(hooks)
 
         chat: Any = self._model.chat
         names = getattr(getattr(chat, "__code__", None), "co_varnames", ())
@@ -617,6 +613,7 @@ class OnRust(Agent):
         tools = body.get("tools") or []
         messages = [part for message in body["messages"] for part in apart(message)]
         try:
+            _cut_by_words(hooks)  # said before the model began
             answer = chat(messages, tools, on_delta=tell if asked["streams"] else None, **given)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - as `Agent` has it
             kind = next((name for sort, name in FAULTS if isinstance(exc, sort)), "lost")
@@ -698,6 +695,20 @@ class OnRust(Agent):
 def _all(registry: Registry) -> list[Operation]:
     found = [registry.get(name) for name in registry.names()]
     return [op for op in found if op is not None]
+
+
+def _cut_by_words(hooks: Hooks | None) -> None:
+    """End the model's answer when words wait, once the program took them, which looks for them.
+
+    Raises:
+        ModelCancelledError: they waited.
+    """
+    if hooks is None or not hooks.steering():
+        return
+    until = time.monotonic() + GIVE_UP_S
+    while hooks.steering() and time.monotonic() < until:
+        time.sleep(0.001)
+    raise models.ModelCancelledError
 
 
 def _over(steer: str | Steer) -> dict[str, object]:
