@@ -642,17 +642,12 @@ impl Calls<'_> {
                 "seconds": seconds.max(0.0),
             }));
         }
-        let left = turn.left();
         let least = if turn.has_succeeded {
             LEAST_AFTER_S
         } else {
             LEAST_S
         };
-        let wants = least - left;
-        if left <= 0.0 || wants <= 0.0 {
-            return None;
-        }
-        turn.limit += Duration::from_secs_f64(wants);
+        let wants = turn.lends(least)?;
         Some(json!({"seconds": wants}))
     }
 

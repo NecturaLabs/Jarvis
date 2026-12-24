@@ -438,6 +438,38 @@ mod tests {
         json!({"id": id, "type": "function", "function": function})
     }
 
+    /// In a time namespace of its own, where only the clock that runs on during sleep is eight hours ahead. A
+    /// computer that allows none at least tells how long it has been on by that clock.
+    #[test]
+    fn a_night_asleep_counts_as_a_silence() {
+        const SLEPT: &str = "JARVIS_TEST_SLEPT";
+        let ahead = |clock: Duration| now().as_secs_f64() - clock.as_secs_f64();
+        if std::env::var_os(SLEPT).is_some() {
+            let awake = Duration::try_from(clock_gettime(ClockId::Monotonic)).unwrap();
+            assert!(ahead(awake) >= 8.0 * 3600.0, "{}", ahead(awake));
+            return;
+        }
+        let up = std::fs::read_to_string("/proc/uptime").unwrap();
+        let up = up.split(' ').next().unwrap().parse().unwrap();
+        assert!(ahead(Duration::from_secs_f64(up)).abs() < 60.0);
+        let apart = |program: &str| {
+            let mut apart = std::process::Command::new("unshare");
+            apart.args(["--user", "--map-root-user", "--time", "--boottime", "28800"]);
+            apart.arg("--fork").arg(program).env(SLEPT, "1");
+            apart
+        };
+        if !apart("true").output().is_ok_and(|it| it.status.success()) {
+            return;
+        }
+        let own = std::env::current_exe().unwrap();
+        let name = "talk::tests::a_night_asleep_counts_as_a_silence";
+        let ended = apart(own.to_str().unwrap())
+            .args(["--exact", name])
+            .output();
+        let said = String::from_utf8(ended.unwrap().stdout).unwrap();
+        assert!(said.contains("1 passed"), "{said}");
+    }
+
     #[test]
     fn the_work_that_stays_is_whole_and_without_what_nobody_may_keep() {
         let types = json!({"action": "type", "text": "a password", "ref": "e1"});

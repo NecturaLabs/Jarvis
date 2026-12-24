@@ -294,9 +294,9 @@ struct Cues {
 }
 
 impl Cues {
-    fn say(&self, hears: &dyn Hears) {
+    fn say(&self, hears: &dyn Hears, still: Duration) {
         for is_first in [true, false] {
-            let wait = if is_first { Duration::ZERO } else { STILL };
+            let wait = if is_first { Duration::ZERO } else { still };
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let waited = self
                 .changed
@@ -474,7 +474,7 @@ impl Works<'_> {
         thread::scope(|scope| {
             if is_cold {
                 turn.limit += LOADS;
-                scope.spawn(|| cues.say(self.hears));
+                scope.spawn(|| cues.say(self.hears, STILL));
             }
             let start: Option<Start> = serde_json::from_value(start).ok();
             let (runs, ends, place) = (engine.clone(), says.clone(), self.log.clone());
@@ -1542,6 +1542,52 @@ fn in_words(message: &mut Value) {
         whole.insert("content".into(), reply.into());
         if whole.get("finish_reason").is_none_or(|why| why != "length") {
             whole.insert("finish_reason".into(), "stop".into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hears the lines about a model that loads. The first answer comes after so many of them.
+    struct Hearing<'a> {
+        said: Mutex<Vec<&'static str>>,
+        cues: &'a Cues,
+        answers_after: usize,
+    }
+
+    impl Hearing<'_> {
+        fn note(&self, line: &'static str) {
+            let mut said = self.said.lock().unwrap();
+            said.push(line);
+            if said.len() == self.answers_after {
+                self.cues.state.lock().unwrap().0 = true;
+            }
+        }
+    }
+
+    impl Hears for Hearing<'_> {
+        fn waking(&self) {
+            self.note("waking");
+        }
+
+        fn still_waiting(&self) {
+            self.note("still waiting");
+        }
+    }
+
+    #[test]
+    fn a_model_that_loads_for_long_gets_one_more_line() {
+        for (answers_after, lines) in [(1, &["waking"][..]), (2, &["waking", "still waiting"])] {
+            let cues = Cues::default();
+            let hears = Hearing {
+                said: Mutex::default(),
+                cues: &cues,
+                answers_after,
+            };
+            cues.say(&hears, Duration::from_millis(5));
+            assert_eq!(*hears.said.lock().unwrap(), lines);
         }
     }
 }

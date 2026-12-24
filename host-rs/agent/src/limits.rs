@@ -111,12 +111,12 @@ impl Limits {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::json;
 
     use super::*;
 
-    fn limits(changes: &Value) -> Limits {
+    pub(crate) fn limits(changes: &Value) -> Limits {
         let mut section = json!({
             "max_steps": 16, "max_tool_calls": 24, "max_seconds": 90.0, "reply_tokens": 1024,
             "tool_text_chars": 3000, "memory_tokens": 12000, "memory_idle_s": 900.0,
