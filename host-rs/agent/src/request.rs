@@ -493,8 +493,11 @@ impl Jarvis<'_> {
             talk.tools.push((setup.mode, tools));
             match done? {
                 Came::Over(reply, turn) => {
+                    // The tools are the conversation's again, so they end with it.
                     if turn.forgets {
                         self.forgets(talk, &audit);
+                    } else if !turn.request.foreign {
+                        self.keeps(talk, &audit);
                     }
                     self.modes.used();
                     return Ok(reply);
@@ -808,9 +811,6 @@ impl Round<'_> {
             talk.given(is_foreign)
                 .was_heard(&name, as_said(&heard, true));
             text = heard;
-        }
-        if !turn.forgets && !is_foreign {
-            jarvis.keeps(talk, self.audit);
         }
         let outcome = endings::outcome(&turn);
         Ok(Came::Over(Reply { text, outcome }, turn.into()))

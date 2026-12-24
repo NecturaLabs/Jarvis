@@ -682,6 +682,43 @@ fn chat(home: &Home, groups: Groups, requests: &[&str], answers: Vec<Answers>) -
     lines(Path::new(&home.place.state)).unwrap()
 }
 
+/// A front over which somebody deletes the file of the conversation while the reply is heard.
+struct Deletes<'a>(&'a Path);
+
+impl Hears for Deletes<'_> {
+    fn heard(&self) -> Option<String> {
+        fs::remove_file(self.0).unwrap();
+        None
+    }
+}
+
+/// What a page or a listing gave to a conversation is for nobody after it, also when it ended below a
+/// request.
+#[test]
+fn the_tools_forget_a_conversation_that_somebody_ended_during_a_request() {
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({"place": "Elsewhere"}))]);
+    let answers = vec![look(), replies("Mild."), replies("So."), replies("Hm.")];
+    voice(&home, groups::all, answers, |jarvis, talk, _| {
+        let known = || {
+            let mut names = jarvis.toolbox.remembers();
+            names.retain(|name| name.starts_with("web-"));
+            names.len()
+        };
+        let file = Path::new(&home.place.state).join("conversation.json");
+        let asks = |talk: &mut Talk, hears: &dyn Hears| {
+            let wish = Wish::of("Is it mild?");
+            jarvis.answer(talk, &wish, hears, &Stop::default()).unwrap();
+        };
+        asks(talk, &Quiet);
+        assert_eq!(known(), 1);
+        asks(talk, &Quiet);
+        assert_eq!(known(), 1);
+        asks(talk, &Deletes(&file));
+        assert_eq!(known(), 0);
+    });
+}
+
 /// What the voice does in one conversation.
 fn voice(
     home: &Home,
