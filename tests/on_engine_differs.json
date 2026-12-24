@@ -16,7 +16,9 @@
   {
     "why": "Only the page of Jarvis Web shows words before a sentence is whole. Its requests take another road.",
     "covered_by": [
-      "tests/test_webchat_engine.py"
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_growing_draft_is_sent_as_changes",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_shows_only_what_the_checks_let_through",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_never_shows_a_call_that_is_written_as_text"
     ],
     "tests": [
       "test_agent_stream.py::test_a_window_preview_gets_the_words_as_the_model_writes_them",
