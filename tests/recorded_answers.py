@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from jarvis import contract
+
 if TYPE_CHECKING:
     from collections.abc import Generator
 
@@ -35,6 +37,9 @@ IS_WRITING = os.environ.get("JARVIS_ANSWERS", "") == "program"
 # A port that the system gave: the ones a test names itself are lower.
 PORT = re.compile(
     r"(?:(?<=127\.0\.0\.1:)|(?<=\bport = )|(?<=\"port\": ))(?:3[2-9]|4\d|5\d|6[0-5])\d{3}\b"
+)
+THREADS = max(
+    1, min((os.cpu_count() or 1) // 2, contract.SERVICES["profile"]["most_reader_threads"])
 )
 LARGE = 160  # letters of JSON
 
@@ -146,10 +151,24 @@ def _write(file: Path, test: str, answers: list[Plain]) -> None:
         os.close(folder)
 
 
+def _lined(value: Plain) -> Plain:
+    """Return the same with each text of more lines than one as its lines."""
+    match value:
+        case dict():
+            return {name: _lined(one) for name, one in value.items()}
+        case list():
+            return [_lined(one) for one in value]
+        case str() if "\n" in value:
+            return value.split("\n")
+        case _:
+            return value
+
+
 def _unlike(kept: Plain, now: Plain) -> str:
     """Return the lines that are not the same."""
-    told, tells = (_once({"it": [one]})["answers"] for one in (kept, now))
-    was, is_ = (json.dumps(one, indent=1, sort_keys=True).splitlines() for one in (told, tells))
+    was, is_ = (
+        json.dumps(_lined(one), indent=1, sort_keys=True).splitlines() for one in (kept, now)
+    )
     return "\n".join(unified_diff(was, is_, "kept", "now", n=1, lineterm=""))
 
 
@@ -200,8 +219,10 @@ class Recorded:
                 return self._text(str(value))
 
     def _held(self, name: object, value: object) -> Plain:
-        is_given = name == "port" and PORT.search(f"port = {value}")
-        return "{port}" if is_given else self.plain(value)
+        if name == "port" and PORT.search(f"port = {value}"):
+            return "{port}"
+        # The model server's picture reader gets half of the computer's processors.
+        return "{threads}" if name == "threads" and value == THREADS else self.plain(value)
 
     def same(self, got: object) -> None:
         """Hold what the program did to what is kept."""

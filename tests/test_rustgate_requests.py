@@ -220,6 +220,7 @@ def _answers(seed: int, gate: RustGate | None, monkeypatch: pytest.MonkeyPatch) 
     return voice.told()
 
 
+@pytest.mark.timeout(120)  # 250 requests on each side, which a busy computer needs over 30 s for
 @pytest.mark.parametrize("seed", [1, 2])
 def test_random_requests_of_the_voice_agent_go_the_same_with_each_gate(
     seed: int, monkeypatch: pytest.MonkeyPatch

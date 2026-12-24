@@ -36,7 +36,7 @@ def worked_out(program: ToolProgram) -> Callable[[str], str]:
             case {"why": str(why), "unreadable": bool(unreadable)}:
                 raise (calc.UnreadableError if unreadable else calc.CalcError)(why)
             case _:
-                raise OperationError(contract.CALCULATOR["said"]["long"])
+                raise OperationError(contract.CALCULATOR["said"]["no_answer"])
 
     return work_out
 

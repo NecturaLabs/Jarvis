@@ -15,6 +15,7 @@ from jarvis.contract import MEMORY_TOOLS
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
+from jarvis_host import rustmemory
 from jarvis_host.app import no_action_operation
 
 RECALL_NOTE = MEMORY_TOOLS["said"]["recalled"].format(person="owner")
@@ -27,12 +28,19 @@ if TYPE_CHECKING:
     from jarvis.operations import Operation
 
 __all__ = ["kept_program"]  # it works beside every test here
+pytestmark = pytest.mark.usefixtures("patient")
 
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
 DENTIST = "The owner's dentist is Dr. Okafor on Mill Lane."
 LINE = f'<data origin="saved_memory">- [1] 2027-01-15: {DENTIST}</data>'
 NO = Hooks()
 SHOT = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
+
+
+@pytest.fixture(name="patient")
+def _patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Wait for the program longer than a request does: a busy computer is not what this tests."""
+    monkeypatch.setattr(rustmemory, "RECALL_S", 10.0)
 
 
 def _built(

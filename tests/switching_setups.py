@@ -155,8 +155,10 @@ class Machine:
         return path.read_text(encoding="utf-8").strip() if path.exists() else ""
 
     def keep(self, name: str, text: str) -> None:
-        """Write a file of the unit."""
-        (self.folder / name).write_text(f"{text}\n", encoding="utf-8")
+        """Write a file of the unit, whole at once: someone may read it meanwhile."""
+        half = self.folder / f".{name}.{threading.get_ident()}"
+        half.write_text(f"{text}\n", encoding="utf-8")
+        half.replace(self.folder / name)
 
     def serves(self) -> object:
         """Return the profile the server runs with, None when it is off."""

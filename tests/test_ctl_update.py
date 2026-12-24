@@ -321,9 +321,13 @@ def test_one_that_fails_before_the_checkout_moves_is_still_unfinished(
     def then(killed: _Killed) -> list[Case]:
         lock = killed.home / "jarvis/.git/index.lock"
         lock.touch()  # of a Git that runs
-        done = [killed.runs("update", "--apply"), killed.found()]
+        done, found = killed.runs("update", "--apply"), killed.found()
         lock.unlink()
-        return [*done, killed.runs("update", "--apply"), killed.found()]
+        # Each version of Git has its own words for it.
+        said = re.compile(r"^\S+: Unable to create .*?(?=^jarvis: )", re.DOTALL | re.MULTILINE)
+        assert said.search(done["err"]), done["err"]
+        done["err"] = said.sub("(what Git says)\n", done["err"])
+        return [done, found, killed.runs("update", "--apply"), killed.found()]
 
     at = KILLED["the environment on the way back"]
     done, found, again, after = _after_a_kill(tmp_path, monkeypatch, recorded, at, then)

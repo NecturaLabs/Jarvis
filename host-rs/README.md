@@ -71,11 +71,11 @@ and serves alone.
 ## `tools`: `jarvis-tools`
 
 Runs tools for the Python side ([ADR 0072](../docs/adr/0072-the-web-tools-move-to-rust.md)): the time and the
-weather whole, every request of web search, page reading and Reddit (their whole answers with `web_answers`),
+weather whole, every request of web search, page reading and Reddit (with their whole answers),
 everything on Spotify
 ([ADR 0075](../docs/adr/0075-spotify-moves-to-rust.md)), and downloading and watching videos
-([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call for a group
-that `[tools]` gives to Rust, as it does by default ([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
+([ADR 0076](../docs/adr/0076-videos-move-to-rust.md)). Python starts it with its first call
+([configuration](../docs/configuration.md#tools-tools-run-by-the-rust-program)).
 
 | File | Holds |
 |---|---|
@@ -459,9 +459,9 @@ uv run python tools/engine_tests.py
 
 The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
 the programs with `jarvis-tools` doing the work. `examples/plugins` does one task of the plugins, with a `git` that asks the test, and `examples/served` writes what `jarvisctl` gives the model server. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
-moments. `test_web_answers_program.py` compares the look-ups of both languages over a made-up web.
-`test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` compares both languages for every mix of what is known of a
-request. `test_notes_program.py` has six processes of both languages change one file of notes at once, and also ends the
+moments. `test_web_answers_program.py` holds look-ups over a made-up web to what both languages once said of it.
+`test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` ends recalls and changes
+halfway. `test_notes_program.py` has several processes change one file of notes at once, and also ends the
 program meanwhile; `test_persona_program.py` does the same with the style and the settings file. `contracts/cases/spotify_*.json` holds the rules for Spotify's requests, logins and names
 (`tests/test_spotify_cases.py`), and `contracts/cases/web_*.json` holds what both languages must do with addresses,
 redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py` run it.

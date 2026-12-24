@@ -5081,9 +5081,16 @@ def test_a_job_that_may_have_run_is_not_run_but_said_to_be_perhaps_missed(late_s
     assert runs.kept == []  # `begin` noted it, so that it is not done when the clock goes back
 
 
-def test_a_job_whose_file_is_busy_is_tried_again_and_the_voice_listens_meanwhile() -> None:
+@pytest.mark.parametrize("reply_s", [0.0, 0.2], ids=["reply at once", "slow reply"])
+def test_a_job_whose_file_is_busy_is_tried_again_and_the_voice_listens_meanwhile(
+    reply_s: float,
+) -> None:
+    def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
+        threading.Event().wait(reply_s)
+        return "Done."
+
     clock = Clock()
-    agent = Agent()
+    agent = Agent(reply)
     audit = AuditLog(None)
     jobs = [_job(6, "do", "close the blinds"), _job(7, "remind", "stretch")]
     due = DueJobs([Due(job, 1.0) for job in jobs])
@@ -5106,7 +5113,9 @@ def test_a_job_whose_file_is_busy_is_tried_again_and_the_voice_listens_meanwhile
     )
     speaker = Speaker()
 
-    _run(_loop(agent, mic, speaker, clock=clock, audit=audit, due=due, begin=begin))
+    # With barge-in on, the wake watcher would read the microphone while a slow reply is made.
+    cfg = CFG.model_copy(update={"barge_in": False})
+    _run(_loop(agent, mic, speaker, cfg=cfg, clock=clock, audit=audit, due=due, begin=begin))
 
     assert tries == [6, 6, 7]
     assert [text.rsplit(maxsplit=3)[-3:] for text, _ in agent.calls] == [

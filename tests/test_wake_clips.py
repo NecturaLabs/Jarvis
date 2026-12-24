@@ -168,7 +168,7 @@ def _loop(
     )
 
 
-def _taking(seconds: float) -> Agent:
+def taking(seconds: float) -> Agent:
     """An agent whose reply takes `seconds`."""
 
     def reply(_text: str, _hooks: Hooks, _origin: Origin) -> str:
@@ -639,7 +639,7 @@ def test_a_follow_up_wake_while_pc_audio_held_speech_is_not_kept(
 ) -> None:
     holder: list[VoiceLoop] = []
     pc_spoke = threading.Event()
-    agent = _taking(reply_s)
+    agent = taking(reply_s)
     pc_audio = PcAudio(
         until(lambda: bool(holder) and holder[0].state is State.FOLLOW_UP),
         SPEECH,
@@ -682,7 +682,7 @@ def test_follow_up_window_audio_is_not_kept_with_a_later_wake(
         *ASKED,
     )
     pc = PcListener(pc_audio, detector(), Vad())
-    loop = _loop(detector(), mic, clips, agent=_taking(reply_s), cfg=WINDOW, pc=pc)
+    loop = _loop(detector(), mic, clips, agent=taking(reply_s), cfg=WINDOW, pc=pc)
     holder.append(loop)
 
     _run(loop, clips)

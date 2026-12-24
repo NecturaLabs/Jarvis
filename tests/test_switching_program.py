@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import random
 import socket
 import sys
@@ -62,6 +63,12 @@ def _named(home: Home, value: object) -> Any:  # ruff: ignore[any-type] - as JSO
     return value
 
 
+def _here(text: str) -> str:
+    """Return recorded text as this computer has it: the one that wrote it has 16 processors."""
+    threads = min((os.cpu_count() or 8) // 2, contract.SERVICES["profile"]["most_reader_threads"])
+    return text.replace('"threads": 8,', f'"threads": {max(1, threads)},')
+
+
 def _made_up(by: str, number: int) -> tuple[Setup, str, random.Random]:
     """Return a home that Python's switch was given too, and the mode that is asked for."""
     seed = f"tool-1-{number}" if by == "model" else f"{by}-{number}"
@@ -94,8 +101,9 @@ def test_made_up_homes_end_as_python_left_them(home: Home, by: str) -> None:
             done = home.switcher().back_if_idle(home.lines.append)
             said = "" if done is None else done.error
         left = _named(home, home.left(said))
-        python = {name: is_ for name, is_ in end.items() if name not in {"by", "number", "to"}}
-        python["files"] = {name: was["texts"][key] for name, key in end["files"].items()}
+        kept = {name: is_ for name, is_ in end.items() if name not in {"by", "number", "to"}}
+        python = json.loads(_here(json.dumps(kept)))  # the model server's profile names them too
+        python["files"] = {name: _here(was["texts"][key]) for name, key in end["files"].items()}
         apart = {name: (is_, python[name]) for name, is_ in left.items() if is_ != python[name]}
         assert not apart, (end["number"], setup, to)
         if setup.state not in RUNS and setup.state:

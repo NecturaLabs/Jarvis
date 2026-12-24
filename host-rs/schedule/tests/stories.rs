@@ -1,5 +1,5 @@
-//! What the tools and the voice service get, step by step, for the stories that Python tells too
-//! (`contracts/cases/schedule.json`, `tests/schedule_story.py`).
+//! What the tools and the voice service get, step by step, for the stories of
+//! `contracts/cases/schedule.json`.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 

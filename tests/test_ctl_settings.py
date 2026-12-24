@@ -31,7 +31,7 @@ from ctl_cases import (
 )
 from recorded_answers import recorded
 
-from jarvis import config, offers, paths
+from jarvis import config, contract, offers, paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -668,8 +668,22 @@ def _tools_there(chance: random.Random, two: Home) -> str:
     return "\n".join(line for name, lines in sections.items() for line in (f"[{name}]", *lines, ""))
 
 
+OF_OMARCHY = "os_skill"  # reads the guides of Omarchy, so it is listed only where they are
+
+
+def _anywhere(left: Left) -> Left:
+    """The same list of tools as a PC without Omarchy has it."""
+    if not left.out.startswith("{"):
+        lines = left.out.splitlines(keepends=True)
+        return left._replace(out="".join(x for x in lines if x.split()[:1] != [OF_OMARCHY]))
+    said = json.loads(left.out)
+    said["tools"] = [tool for tool in said["tools"] if tool["name"] != OF_OMARCHY]
+    return left._replace(out=json.dumps(said, ensure_ascii=False) + "\n")
+
+
 def _undescribed(left: Left) -> Left:
-    """The same list of tools without what each is for."""
+    """The same without what each is for."""
+    left = _anywhere(left)
     if not left.out.startswith("{"):
         lines = [re.sub(r"^(\S+ +\S+ ) .*", r"\1", line) for line in left.out.splitlines()]
         return left._replace(out="\n".join(lines))
@@ -690,12 +704,15 @@ def test_every_tool_is_listed_and_switched_as_in_python(two: Home, seed: int) ->
         keep_file(paths.config_dir() / "sandbox" / "config.toml", text)
     two.keep()
 
-    settle = _undescribed if seed else None  # what each is for is recorded once
+    settle = _undescribed if seed else _anywhere  # what each is for is recorded once
     agent = _same(two, "tools", "--agent", settle=settle)
     people = _same(two, "tools", settle=settle)
     listed = [tool["name"] for tool in json.loads(agent.out)["tools"]]
     assert [line.split()[0] for line in people.out.splitlines()[:-1]] == listed
     assert set(listed) <= set(offers.RULES) - offers.ALWAYS
+    there = Path(contract.SKILLS["omarchy"]["root"]).is_dir()
+    assert OF_OMARCHY not in listed or there
+    listed = [name for name in listed if name != OF_OMARCHY]
     name = chance.choice([*listed, "run_command", "web_fetch"])
     left = _same(two, "tools", name, chance.choice(["on", "off", "default"]), "--agent")
     assert left.code == (0 if name in listed else 2), text

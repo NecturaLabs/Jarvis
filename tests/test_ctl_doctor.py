@@ -55,16 +55,34 @@ FREE = re.compile(r"\d+(\.\d+)? GiB (is )?available")
 FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
 
 
+@pytest.fixture(name="unbuilt")
+def _unbuilt(tmp_path: Path, recorded: Recorded) -> Path:
+    """The environment of this checkout, in a copy of it where no program is built yet."""
+    copy = tmp_path / "unbuilt"
+    host = copy / "host-rs"
+    host.mkdir(parents=True)
+    for one in (*ROOT.iterdir(), *(ROOT / "host-rs").iterdir()):
+        if one.name not in {"host-rs", "target", "dist", ".venv"}:
+            (host if one.parent.name == "host-rs" else copy).joinpath(one.name).symlink_to(one)
+    (copy / ".venv").symlink_to(HERE)
+    recorded.hide(copy, "checkout")
+    return copy / ".venv"
+
+
 @pytest.mark.parametrize("seed", range(40))
 def test_it_says_of_any_setup_what_is_kept(
-    seed: int, host_namespace: None, stub_program: Callable[..., Path], recorded: Recorded
+    seed: int,
+    host_namespace: None,
+    stub_program: Callable[..., Path],
+    unbuilt: Path,
+    recorded: Recorded,
 ) -> None:
     del host_namespace
     words = ["doctor", *doctor_setups.make(random.Random(seed), stub_program)]  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same setups each time
     if seed % 3 == 0:
         words.append("--agent")
 
-    got = ask_program(HERE, *words)
+    got = ask_program(unbuilt, *words)
 
     def lines(done: subprocess.CompletedProcess[str]) -> list[str]:
         text = done.stdout
@@ -82,7 +100,7 @@ def test_it_says_of_any_setup_what_is_kept(
 
 
 def test_it_says_when_nothing_failed(
-    host_namespace: None, stub_program: Callable[..., Path], recorded: Recorded
+    host_namespace: None, stub_program: Callable[..., Path], unbuilt: Path, recorded: Recorded
 ) -> None:
     del host_namespace
     stub_program("systemctl", script="echo infinity")
@@ -107,7 +125,7 @@ def test_it_says_when_nothing_failed(
         folder.chmod(0o700)
     words = ["doctor", "--no-service", "--quick"]
 
-    got = ask_program(HERE, *words)
+    got = ask_program(unbuilt, *words)
 
     assert got.stdout.splitlines()[-1].endswith("none failed")
     recorded.same(FREE.sub("", got.stdout))
