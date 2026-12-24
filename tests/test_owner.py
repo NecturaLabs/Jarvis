@@ -12,12 +12,13 @@ from typing import Any
 
 import pytest
 from kept_tools import OwnerDetails, kept_program
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import config, contract
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import MAX_ABOUT, MAX_OWNER_NAME, OwnerConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,

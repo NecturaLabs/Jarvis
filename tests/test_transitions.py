@@ -16,11 +16,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from agent_words import MODEL_DOWN, MODEL_MISSING
+from rust_agent import Agent
 from strata_fixture import engine_run_config
 
-from jarvis.agent import MODEL_DOWN, MODEL_MISSING, Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ModelConfig, StrataConfig
+from jarvis.hooks import Hooks
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
 from jarvis_host import control, voice

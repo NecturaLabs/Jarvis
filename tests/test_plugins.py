@@ -25,11 +25,12 @@ from plugins_program import (
     pluginsync,
     seen,
 )
+from rust_agent import Agent, Limits
 
 from jarvis import config, contract, paths
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
