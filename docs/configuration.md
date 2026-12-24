@@ -1450,7 +1450,8 @@ its settings files, and the guides that `read_skill` and `os_skill` give the mod
 `~/.config/jarvis/skills/`, those of the plugins you enabled and Omarchy's. They are read once, when Jarvis starts;
 without a usable program none is listed. What is due is said once the program answers. Of a key in `config.toml` that no setting has, such as a misspelt one, the value is left out. The
 switches of earlier versions, `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`,
-`media`, `pc`, `commands`, `processes` and `desktop`, are no longer read.
+`media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching`, are no longer read. A program that
+does not start, or crashed five times within a minute, is tried again a minute later.
 
 ## `[webchat]`: the programs behind Jarvis Web
 

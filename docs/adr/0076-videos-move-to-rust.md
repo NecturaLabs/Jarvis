@@ -38,8 +38,8 @@ processes would share the task of ending one job.
   runtime may end at any time.
 - **Stopping a request ends a watch at the step it is on.** Python tells the program, which kills the scope, waits
   until it is gone and answers. When Python is gone or the program is killed, the sandbox ends by itself.
-- **After a crash, Python does again only what costs little.** A download that had started has failed. A video starts
-  over in Python if the program had it for at most five seconds, and has failed otherwise.
+- **After a crash, nothing is done again.** A download that had started has failed, and so has a video. Until
+  2026-12-23 Python began a video anew that the program had for at most five seconds.
 - Python keeps who may ask and for which address or file, the speech server that turns sound into words, how a frame
   is prepared for the model, and who hears that a download has ended. The program asks for the words and hands over
   each frame while it works.

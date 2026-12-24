@@ -149,13 +149,12 @@ So what one call decided the next never decides again.
 - **The program remembers nothing.** What a store knows besides the file (whether it looked yet, what an earlier service
   left, what was told of and could not be noted, how far the clocks were apart, when each job was last looked at) stays
   in Python's `JobStore`. It goes along with each call and comes back in each answer (`memory`), also when the
-  program did nothing. So the program can end at any time, either side can do the next call, and a program that is
+  program did nothing. So the program can end at any time, another can do the next call, and a program that is
   started again beside the voice service takes no running job for one that was left. Only the voice service itself
   makes a first look.
 - **A lost answer.** When a look's answer does not arrive, jobs may have been given out without a word. The next look
   gives again all that came due and has not begun; `begin` lets each run once. It does not go by when the answer went
-  missing, as the clock may have been set since. Python makes that look, since a program that fails inside may do so
-  each time. When the program had set a damaged file aside, that look says so.
+  missing, as the clock may have been set since. When the program had set a damaged file aside, that look says so.
 - **A file that another program holds** is waited for at most five seconds, and half a second as the voice service
   looks for jobs or begins one, as it hears nothing meanwhile. Then the call changes nothing and says so, and the voice
   service asks again after ten seconds. A job that could not begin is kept until then, and the late rules apply to
