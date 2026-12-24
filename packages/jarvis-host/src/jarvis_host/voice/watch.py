@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.agent import Steer
+    from jarvis.hooks import Steer
 
 
 # How words said over the request in flight ended once it could take them (`_steer_with`): they

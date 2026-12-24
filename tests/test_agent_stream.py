@@ -1193,8 +1193,8 @@ def test_a_window_preview_moves_on_to_the_answer_after_a_tool_call() -> None:
 def test_a_window_keeps_showing_a_reply_past_a_sentence_speech_holds_back() -> None:
     # A researched reply said "the second test added macOS"; the claim check held speech there,
     # and the web chat's page then showed nothing more until the whole reply came 22 s later.
-    from jarvis.agent.hooks import Hooks  # ruff: ignore[import-outside-top-level]
     from jarvis.agent.stream import ReplyStream  # ruff: ignore[import-outside-top-level]
+    from jarvis.hooks import Hooks  # ruff: ignore[import-outside-top-level]
     from jarvis.model import Delta  # ruff: ignore[import-outside-top-level]
 
     text = (

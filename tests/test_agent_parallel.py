@@ -16,7 +16,7 @@ from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 
 if TYPE_CHECKING:
-    from jarvis.agent.hooks import CallShown
+    from jarvis.hooks import CallShown
 
 NO_HOOKS = Hooks()
 WAIT_S = 5.0

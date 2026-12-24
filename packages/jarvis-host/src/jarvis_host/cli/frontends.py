@@ -8,7 +8,7 @@ import time
 from typing import TYPE_CHECKING
 
 from jarvis import contract
-from jarvis.agent import Hooks
+from jarvis.hooks import Hooks
 from jarvis_host.activity import progress_label
 from jarvis_host.app import SetupError, build
 from jarvis_host.cli.common import load_config
@@ -18,7 +18,7 @@ from jarvis_host.logsetup import setup_logging
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.agent import Progress
+    from jarvis.hooks import Progress
 
 _PRINT: dict[str, str] = contract.jarvisctl()["print"]
 # How often a long answer in progress says so.

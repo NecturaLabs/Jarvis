@@ -22,8 +22,8 @@ from jarvis.redact import untyped_message
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.stream import ReplyStream
+    from jarvis.hooks import Hooks
     from jarvis.model import Thinking
     from jarvis.operations import Request
 

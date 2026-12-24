@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from jarvis import logfiles
-from jarvis.agent import Hooks
+from jarvis.hooks import Hooks
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach
 from jarvis_host import announce

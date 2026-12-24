@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from jarvis import contract
-from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.webchat.weblog import run_failed
 
 if TYPE_CHECKING:
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
 
 
 BUSY: str = contract.TEXTS["run"]["busy"]
+MAINTENANCE: str = contract.TEXTS["service"]["maintenance"]
 
 
 class ChatBusyError(Exception):

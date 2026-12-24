@@ -37,8 +37,8 @@ from jarvis import model as models
 from jarvis import operations, paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
-from jarvis.agent.hooks import Steer
 from jarvis.config import PC_SPEAKERS
+from jarvis.hooks import Steer
 from jarvis.memory import Conversation
 from jarvis.operations import (
     OperationError,
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
 
     from jarvis.agent import Limits
-    from jarvis.agent.hooks import ContextUse
+    from jarvis.hooks import ContextUse
     from jarvis.model import Delta
     from jarvis.operations import Operation, Registry, Result
     from jarvis.pictures import Picture
@@ -581,7 +581,7 @@ class OnRust(Agent):
         if name == "says":
             name = "speak"
         if name == "progress":
-            from jarvis.agent.hooks import Progress  # ruff: ignore[import-outside-top-level]
+            from jarvis.hooks import Progress  # ruff: ignore[import-outside-top-level]
 
             about = [Progress(*about)]
         if name == "steer":

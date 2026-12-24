@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis import contract, wording
 from jarvis.agent.constants import NAME_CHARS, PICTURE_NOTE, SCREENSHOT_NOTE
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import CHARS_PER_TOKEN, message_tokens
+from jarvis.memory import CHARS_PER_TOKEN, message_text, message_tokens
 from jarvis.operations import (
     REMEMBERED,
     REMEMBERED_LISTING,
@@ -47,14 +47,6 @@ def handed_body(result: Result, body: str) -> str:
     if result.delivered is not None:
         result.delivered(body)
     return body
-
-
-def message_text(message: Mapping[str, Any]) -> str:
-    """Return a message's text, its pictures left out."""
-    content: object = message.get("content")
-    if isinstance(content, str):
-        return content
-    return "\n".join(str(part.get("text", "")) for part in objs(content))
 
 
 def message_cost(message: Mapping[str, Any]) -> int:

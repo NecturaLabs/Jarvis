@@ -11,10 +11,10 @@ from datetime import date
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from jarvis.agent.constants import CALL_IDLE_S, CONTEXT_MARGIN, STILL_WAITING_S
-from jarvis.agent.hooks import ContextUse
 from jarvis.agent.limits import Limits, Modes, Setup
 from jarvis.clock import boot_clock
 from jarvis.config import PC_SPEAKERS
+from jarvis.hooks import ContextUse
 from jarvis.jsonutil import obj
 from jarvis.memory import Conversation, Turn, shared_budget, tokens
 from jarvis.model import date_line

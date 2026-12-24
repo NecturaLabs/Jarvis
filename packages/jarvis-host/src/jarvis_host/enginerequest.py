@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from jarvis.agent.constants import NOT_RUN_STEERED
-from jarvis.agent.hooks import Steer
+from jarvis.hooks import Steer
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError
 from jarvis_host import enginelink
@@ -25,7 +25,7 @@ from jarvis_host.engineprogram import EngineLostError
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from jarvis.agent.hooks import Hooks
+    from jarvis.hooks import Hooks
     from jarvis.model import Delta
     from jarvis.operations import Notice
     from jarvis_host.engineprogram import Line

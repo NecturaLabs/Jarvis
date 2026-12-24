@@ -21,11 +21,12 @@ from jarvis.agent.constants import (
     WATCH_CHECK_S,
     WATCH_NOTE,
 )
-from jarvis.agent.content import message_cost, message_text
+from jarvis.agent.content import message_cost
 from jarvis.agent.endings import after_acting
 from jarvis.agent.memory import AgentMemory
 from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.jsonutil import obj, objs
+from jarvis.memory import message_text
 from jarvis.model import ModelContextError
 from jarvis.policy import Verdict, decide
 

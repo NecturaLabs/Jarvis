@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from jarvis.agent.hooks import CallShown
+    from jarvis.hooks import CallShown
     from jarvis.model import Delta
 
 type Step = dict[str, Any]

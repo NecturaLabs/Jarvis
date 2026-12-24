@@ -7,31 +7,30 @@ from typing import TYPE_CHECKING, Any
 from jarvis import contract, paths, profiles
 from jarvis.agent.base import AgentBase
 from jarvis.agent.claims import newest_fit, whole_sentences
-from jarvis.agent.constants import (
-    CLAIM_TRIES,
-    MAX_LOOKED,
-    PICTURES_OFF,
-    PRIME_S,
-    PRIME_WORDS,
-    SUMMARY_ASK,
-    SUMMARY_PROMPT,
-    SUMMARY_TOKENS,
-)
-from jarvis.agent.content import message_text
-from jarvis.agent.digest import is_summary, rendered, result_limit, summary_tokens
+from jarvis.agent.constants import CLAIM_TRIES, MAX_LOOKED, PICTURES_OFF, PRIME_S, PRIME_WORDS
 from jarvis.failures import MAX_AUDIT_TEXT
-from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, view_of
+from jarvis.memory import SHED_TO, Conversation, Turn, fold_view, message_text, view_of
 from jarvis.model import ModelCancelledError, Thinking
 from jarvis.operations import REMEMBERED, Result
 from jarvis.policy import TRUSTED_ORIGINS, Origin
+from jarvis.summaries import (
+    SUMMARY_ASK,
+    SUMMARY_PROMPT,
+    SUMMARY_TOKENS,
+    is_summary,
+    rendered,
+    result_limit,
+    summary_chunks,
+    summary_tokens,
+)
 from jarvis.transcript import new_session_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from jarvis.agent.base import SharedSession
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks
     from jarvis.operations import Operation, Request
     from jarvis.pictures import Picture
 
@@ -661,29 +660,3 @@ class AgentMemory(AgentBase):
         self._call.add(kept)
         self._call.drop_to_fit()
         return kept
-
-
-def summary_chunks(turns: list[str], limit: int) -> list[str]:
-    """Prefer whole turns. Account for escaping when splitting one oversized turn."""
-    chunks: list[str] = []
-    part = ""
-    size = 0
-    for turn in turns:
-        cost = len(turn) + 3 * (turn.count("<") + turn.count(">"))
-        if size and cost + size + 2 > limit:
-            chunks.append(part)
-            part, size = "", 0
-        if cost > limit:
-            for ch in turn:
-                width = 4 if ch in "<>" else 1
-                if size + width > limit:
-                    chunks.append(part)
-                    part, size = "", 0
-                part += ch
-                size += width
-        else:
-            part += ("\n\n" if part else "") + turn
-            size += cost + 2
-    if part:
-        chunks.append(part)
-    return chunks

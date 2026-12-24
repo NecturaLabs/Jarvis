@@ -32,7 +32,7 @@ from jarvis.agent.constants import (
 from jarvis.agent.content import ON_THE_PC_VALUES, handed_body, wrapped_data
 from jarvis.agent.endings import tally
 from jarvis.agent.gate import AgentGate
-from jarvis.agent.limits import call_name, tell_owner
+from jarvis.agent.limits import tell_owner
 from jarvis.agent.narration import asks_thorough
 from jarvis.agent.turn import REPEATED, TurnState
 from jarvis.callgate import PATH_ARG, ApprovedCall
@@ -49,6 +49,7 @@ from jarvis.operations import (
     inert_chars,
 )
 from jarvis.policy import GIVES_ADDRESSES, ON_THE_PC, TRUSTED_ORIGINS, Origin
+from jarvis.summaries import call_name
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 from jarvis.toolgroups import USE_TOOLS
@@ -56,7 +57,7 @@ from jarvis.toolgroups import USE_TOOLS
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
-    from jarvis.agent.hooks import Hooks
+    from jarvis.hooks import Hooks
     from jarvis.model import Thinking
     from jarvis.operations import Operation, Request
 

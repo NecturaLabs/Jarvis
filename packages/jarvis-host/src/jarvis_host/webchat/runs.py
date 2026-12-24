@@ -8,7 +8,7 @@ import json
 from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
-from jarvis.agent.constants import MAINTENANCE
+from jarvis_host.webchat.chaterrors import MAINTENANCE
 from jarvis_host.webchat.wire import clean_todos
 
 if TYPE_CHECKING:

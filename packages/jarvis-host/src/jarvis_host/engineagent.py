@@ -30,13 +30,13 @@ from jarvis.agent.constants import (
     TOO_LONG_ALONE_AFTER,
     TOO_LONG_WORK,
 )
-from jarvis.agent.content import message_cost, message_text
+from jarvis.agent.content import message_cost
 from jarvis.agent.endings import after_acting, nothing_said, out_of_time, stopped_words
-from jarvis.agent.hooks import Hooks
 from jarvis.agent.steps import raw_reply
 from jarvis.agent.stream import Meter
+from jarvis.hooks import Hooks
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import MAX_THOUGHT, Conversation, fold_view, tokens
+from jarvis.memory import MAX_THOUGHT, Conversation, fold_view, message_text, tokens
 from jarvis.model import Delta, ModelCancelledError, ModelError, Thinking
 from jarvis.operations import ArgumentError, validate_args
 from jarvis.policy import Origin
@@ -50,8 +50,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
-    from jarvis.agent.hooks import Progress
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Progress
     from jarvis.memory import Turn
     from jarvis.model import StrataModel
     from jarvis_host.enginerequest import ToolCall

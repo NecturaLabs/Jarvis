@@ -24,9 +24,8 @@ import weakref
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
-from jarvis import logfiles
-from jarvis.agent import Steer
-from jarvis.agent.constants import LOST, NO_ENGINE
+from jarvis import contract, logfiles
+from jarvis.hooks import Steer
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError
 from jarvis.policy import Origin
@@ -38,13 +37,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
     from pathlib import Path
 
-    from jarvis.agent import Hooks
-    from jarvis.agent.hooks import Outcome
     from jarvis.audit import AuditLog
+    from jarvis.hooks import Hooks, Outcome
     from jarvis.operations import Registry
     from jarvis.pictures import Picture
 
 log = logging.getLogger(__name__)
+
+NO_ENGINE: Final[str] = contract.REPLIES["endings"]["no_engine"]
+LOST: Final[str] = contract.REPLIES["endings"]["lost"]  # after it may have acted
 
 LOOK_S: Final = 0.02  # how often a stop is looked for
 SILENT_S: Final = 30.0  # without a word from one that is to stop: it says so while a tool runs on

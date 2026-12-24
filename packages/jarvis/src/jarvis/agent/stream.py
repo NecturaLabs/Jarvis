@@ -12,7 +12,7 @@ from jarvis.agent.claims import (
     streamed_words,
 )
 from jarvis.agent.constants import MAX_STREAMED_CHARS, NO_ACTION
-from jarvis.agent.hooks import PROGRESS_EVERY_S, Hooks, Progress
+from jarvis.hooks import PROGRESS_EVERY_S, Hooks, Progress
 from jarvis.memory import CHARS_PER_TOKEN
 from jarvis.replyguard import is_offer, lead_trimmed, may_lead, may_open_with_lead
 from jarvis.sentences import first_clause_end, looped_at, sentence_end

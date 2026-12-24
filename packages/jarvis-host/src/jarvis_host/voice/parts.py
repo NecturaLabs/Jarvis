@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.agent import Steer
+    from jarvis.hooks import Steer
     from jarvis_host.voicelibrary import Recording
     from jarvis_host.wakeclips import WakeEnd
 

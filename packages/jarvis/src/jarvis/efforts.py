@@ -26,6 +26,8 @@ from jarvis import contract
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from jarvis.config import Effort, RequestConfig
+
 log = logging.getLogger(__name__)
 
 # Jarvis's thinking efforts, least first: `config.EFFORTS` without none.
@@ -115,3 +117,25 @@ def routing_in(tokenizer: Path | None) -> Routing:
         log.debug("thinking efforts: Jarvis's own words, the template is unreadable: %s", exc)
         return CLASSIC
     return _read[key]
+
+
+def thinking_budget(section: RequestConfig, effort: Effort) -> int:
+    """Return the thinking-token cap for `effort` under `section`.
+
+    `thinking_tokens` sets the cap for `low` and `thinking_raised_tokens` the cap for `high`,
+    with `medium` midway between them. A raised effort never thinks less than the starting one,
+    and a lower effort never thinks more than a higher one.
+    """
+    if effort == "none":
+        return 0
+    if section.thinking == "none":
+        high = section.thinking_raised_tokens
+        low = min(section.thinking_tokens, high)
+    else:
+        low = section.thinking_tokens
+        high = max(section.thinking_raised_tokens, low)
+    if effort == "low":
+        return low
+    if effort == "high":
+        return high
+    return (low + high) // 2

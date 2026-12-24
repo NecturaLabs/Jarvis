@@ -21,8 +21,8 @@ from jarvis_host import enginelink
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks
     from jarvis.memory import Turn
     from jarvis.operations import Operation
 

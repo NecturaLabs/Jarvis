@@ -27,20 +27,20 @@ from jarvis.agent.constants import (
     NOTHING_HEARD_BEFORE_STEER,
     WORDS_REMINDER,
 )
-from jarvis.agent.content import ON_THE_PC_VALUES, look_content, message_text
+from jarvis.agent.content import ON_THE_PC_VALUES, look_content
 from jarvis.agent.endings import (
     missed_actions,
     out_of_time,
     stopped_words,
     too_many_steps,
 )
-from jarvis.agent.hooks import Progress, Steer
 from jarvis.agent.narration import narration_of
 from jarvis.agent.stream import Meter, ReplyStream, StreamStopped, both_listeners
 from jarvis.agent.turn import hold_outside
 from jarvis.failures import MAX_AUDIT_TEXT
+from jarvis.hooks import Progress, Steer
 from jarvis.jsonutil import obj, objs
-from jarvis.memory import HEARD_STEERED, MAX_THOUGHT, NOTED, STEERED, tokens
+from jarvis.memory import HEARD_STEERED, MAX_THOUGHT, NOTED, STEERED, message_text, tokens
 from jarvis.model import ModelCancelledError
 from jarvis.operations import Result, inert
 from jarvis.policy import Origin
@@ -49,8 +49,8 @@ from jarvis.sentences import looped_at
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks
     from jarvis.model import Delta
     from jarvis.operations import Notice
 

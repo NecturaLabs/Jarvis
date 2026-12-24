@@ -6,7 +6,7 @@ from importlib.resources import files
 from typing import TYPE_CHECKING
 
 from jarvis import config
-from jarvis.agent.limits import thinking_budget
+from jarvis.efforts import thinking_budget
 from jarvis.model import Thinking
 from jarvis_host import voices
 from jarvis_host.personaprompt import browser_audience, identity_line, persona_block, voice_note

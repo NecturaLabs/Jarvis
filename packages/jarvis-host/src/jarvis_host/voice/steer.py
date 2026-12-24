@@ -11,7 +11,7 @@ import functools
 import logging
 from typing import TYPE_CHECKING, Literal, override
 
-from jarvis.agent import Steer
+from jarvis.hooks import Steer
 from jarvis.policy import Origin
 from jarvis_host.audio import AudioError, is_phantom
 from jarvis_host.audioerror import SpeechServerError

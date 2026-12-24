@@ -9,12 +9,12 @@ from functools import partial
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from jarvis.agent.constants import MAINTENANCE
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
 from jarvis.policy import Origin
 from jarvis.transcript import PICTURES, Transcript, new_session_id
 from jarvis_host.webchat import run_meta
 from jarvis_host.webchat.chaterrors import (
+    MAINTENANCE,
     ChatStoppedError,
 )
 from jarvis_host.webchat.engine import EngineSandbox

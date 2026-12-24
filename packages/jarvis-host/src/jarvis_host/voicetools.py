@@ -28,7 +28,7 @@ from jarvis.policy import Origin
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
-    from jarvis.agent import Hooks
+    from jarvis.hooks import Hooks
     from jarvis.operations import Operation, Registry, Result, Sound
 
 log = logging.getLogger(__name__)

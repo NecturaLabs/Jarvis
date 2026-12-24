@@ -18,12 +18,7 @@ from test_agent import Clock
 from test_model import sent_body
 
 from jarvis.agent import TOO_LONG, TOO_MANY_STEPS, Agent, Hooks, Limits
-from jarvis.agent.constants import (
-    CARRY_ON,
-    COMPACTED_HEAD,
-    NO_PROGRESS_REMINDER,
-    SUMMARY_ASK,
-)
+from jarvis.agent.constants import CARRY_ON, NO_PROGRESS_REMINDER
 from jarvis.audit import AuditLog
 from jarvis.memory import STEERED, Turn
 from jarvis.model import ModelCancelledError, ModelError
@@ -37,6 +32,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis.summaries import COMPACTED_HEAD, SUMMARY_ASK
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis_host.app import no_action_operation

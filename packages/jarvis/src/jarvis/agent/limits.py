@@ -1,7 +1,7 @@
 """What a request may use: `Limits` and `Setup`, the `Modes` it follows, and two helpers."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from jarvis.agent.constants import (
     CONTEXT_TOKENS,
@@ -16,40 +16,18 @@ from jarvis.agent.constants import (
     REPLY_TOKENS,
     THINKING,
 )
-from jarvis.config import EFFORTS, Effort, MemoryDetail, ToolMode
-from jarvis.jsonutil import obj
+from jarvis.config import EFFORTS, MemoryDetail, ToolMode
+from jarvis.efforts import thinking_budget
 from jarvis.model import Thinking
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from contextlib import AbstractContextManager
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.config import RequestConfig
+    from jarvis.hooks import Hooks
     from jarvis.model import ChatModel
     from jarvis.operations import Registry
-
-
-def thinking_budget(section: RequestConfig, effort: Effort) -> int:
-    """Return the thinking-token cap for `effort` under `section`.
-
-    `thinking_tokens` sets the cap for `low` and `thinking_raised_tokens` the cap for `high`,
-    with `medium` midway between them. A raised effort never thinks less than the starting one,
-    and a lower effort never thinks more than a higher one.
-    """
-    if effort == "none":
-        return 0
-    if section.thinking == "none":
-        high = section.thinking_raised_tokens
-        low = min(section.thinking_tokens, high)
-    else:
-        low = section.thinking_tokens
-        high = max(section.thinking_raised_tokens, low)
-    if effort == "low":
-        return low
-    if effort == "high":
-        return high
-    return (low + high) // 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,8 +180,3 @@ def tell_owner(hooks: Hooks, line: str) -> None:
         hooks.speak(line)
     elif hooks.draft is not None:
         hooks.draft(line)
-
-
-def call_name(call: Mapping[str, Any]) -> str:
-    """Return the name of the operation a call asks for."""
-    return str(obj(call.get("function")).get("name", ""))

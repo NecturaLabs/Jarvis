@@ -13,7 +13,6 @@ from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
 from jarvis import contract
-from jarvis.agent.constants import STOPPED
 from jarvis.jsonutil import obj
 from jarvis.memory import STEERED, Turn, origin_name, saved_turn
 from jarvis.operations import REMEMBERED, REMEMBERED_LISTING, REMEMBERED_ORIGINS
@@ -33,6 +32,7 @@ MAX_FOLDED_TURNS = 10_000
 MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the next one reads it
 MAX_STOPPED_TARGETS = 900  # ... of what it did it to
 MAX_STOPPED_SUMMARY = 4000  # ... and of the summary of its work
+STOPPED: str = contract.REPLIES["endings"]["mark"]
 STOPPED_FIRST = "stopped by the user before it finished"
 FAILED_FIRST = "failed before it finished"
 LOST_RESULTS = "What the last steps returned was not kept: look again before stating any of it"

@@ -25,7 +25,6 @@ from jarvis.agent.constants import (
     CHECKPOINT_EVERY,
     CLEAR_ROOM_SHARE,
     CLEARED_KEEP,
-    COMPACTED_HEAD,
     CONTEXT_MARGIN,
     CUT_ARG_KEEP,
     CUT_ARG_OVER,
@@ -37,13 +36,23 @@ from jarvis.agent.constants import (
     NO_ACTION,
     SUMMARY_CHUNK_SHARE,
     SUMMARY_GOAL_SHARE,
-    SUMMARY_TOKENS,
     TOUCHED_KEEP,
     WORK_SUMMARY_PROMPT,
     WORK_SUMMARY_TOKENS,
 )
-from jarvis.agent.content import message_cost, message_text
-from jarvis.agent.digest import (
+from jarvis.agent.content import message_cost
+from jarvis.agent.turn import REPEATED, kept_work
+from jarvis.agent.usage import AgentUsage
+from jarvis.callgate import PATH_ARG
+from jarvis.jsonutil import obj, objs
+from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, message_text, tokens
+from jarvis.model import ModelCancelledError
+from jarvis.operations import REMEMBERED_ORIGINS, heard_again, heard_row, inert, validate_args
+from jarvis.policy import Origin
+from jarvis.summaries import (
+    COMPACTED_HEAD,
+    SUMMARY_TOKENS,
+    call_name,
     excerpt,
     rendered,
     result_limit,
@@ -51,23 +60,14 @@ from jarvis.agent.digest import (
     short_result,
     summary_tokens,
 )
-from jarvis.agent.limits import call_name
-from jarvis.agent.turn import REPEATED, kept_work
-from jarvis.agent.usage import AgentUsage
-from jarvis.callgate import PATH_ARG
-from jarvis.jsonutil import obj, objs
-from jarvis.memory import CHARS_PER_TOKEN, HEARD_STEERED, NOTED, STEERED, tokens
-from jarvis.model import ModelCancelledError
-from jarvis.operations import REMEMBERED_ORIGINS, FileReference, Heard, inert, validate_args
-from jarvis.policy import Origin
 from jarvis.todos import NAME as TODO_WRITE
 from jarvis.todos import Status
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks
     from jarvis.operations import Operation, Result
 
 log = logging.getLogger(__name__)
@@ -221,42 +221,6 @@ def _strings(value: object) -> list[str]:
 
 def _line(name: str, args: str, *, ok: bool) -> str:
     return f"{name} {args}".strip()[:LEDGER_LINE] + ("" if ok else " (failed)")
-
-
-def heard_row(heard: Heard) -> dict[str, object]:
-    """Return an outside text as a checkpoint keeps it; `heard_again` reads it."""
-    row: dict[str, object] = {
-        "origin": heard.origin,
-        "text": heard.text,
-        "listing": heard.listing,
-    }
-    if heard.listing:
-        row.update(entries=[list(ref) for ref in heard.entries], prose=heard.prose)
-    return row
-
-
-def heard_again(row: dict[str, Any]) -> Heard:
-    """Return the outside text of a row `heard_row` wrote, or of an older one."""
-    origin, text = str(row.get("origin", "")), str(row.get("text", ""))
-    entries = row.get("entries")
-    if not isinstance(entries, list) or not isinstance(row.get("prose"), str):
-        return Heard(
-            origin,
-            text,
-            bool(row.get("listing")),
-            (),
-            text,
-        )
-    refs: list[FileReference] = []
-    for ref in entries:
-        if (
-            not isinstance(ref, list)
-            or len(ref) != len(FileReference._fields)
-            or not all(isinstance(v, str) for v in ref)
-        ):
-            return Heard(origin, text)
-        refs.append(FileReference(*ref))
-    return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
 
 
 def clear_tool_result(

@@ -22,12 +22,6 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Run or call anything; decide policy.
 
-### `agent/hooks.py`
-
-**Owns.** `Hooks`: everything a front end gives one request (speech, progress, the model's own lines about its work through `narrate`, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`; the arguments as the audit log keeps them (`audit_args`).
-
-**Must not.** Hold state between requests.
-
 ### `agent/content.py`
 
 **Owns.** Shaping messages for the model: outside text made inert and wrapped as data, pictures as message parts, the tokens a message costs and the characters an answer may have.
@@ -36,7 +30,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `agent/limits.py`
 
-**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helpers that tell the owner a line or name a call. A request the model made thorough (`depth`, [ADR 0045](../adr/0045-model-narrates-its-research.md)) may look up `thorough_lookups` in `thorough_seconds`, never fewer than a quick one, with as many more steps and tool calls as it gets look-ups (`Limits.deeper`).
+**Owns.** What a request may use: `Limits` and `Setup`, the `Modes` it follows, and the helper that tells the owner a line. A request the model made thorough (`depth`, [ADR 0045](../adr/0045-model-narrates-its-research.md)) may look up `thorough_lookups` in `thorough_seconds`, never fewer than a quick one, with as many more steps and tool calls as it gets look-ups (`Limits.deeper`).
 
 **Must not.** Raise a limit on its own.
 
@@ -63,12 +57,6 @@ The detail behind [the architecture map](../architecture.md): what each module o
 **Owns.** `AgentBase`, the bottom layer of `Agent`: its wiring (`__init__`), limits and token budgets, the system prompt and its digest, the thinking effort, and which tools a request is offered.
 
 **Must not.** Run a request or call the model.
-
-### `agent/digest.py`
-
-**Owns.** How finished work is written down for the model that summarizes it: each call and result on its own lines, how much of every result fits, how long a summary may be, and which answer is too short to be one. Every summary uses it: inside a request, after a Web reply and in Web's `/compact`.
-
-**Must not.** Call the model.
 
 ### `agent/memory.py`
 
@@ -136,6 +124,18 @@ admitting another batch, so several calls in one message still respect the reque
 **Owns.** `narration_of`: the first line the narrated calls of a model message carry, cut to whole sentences within `MAX_PROGRESS` (120 characters), or why it is not said: an address, a tag, brackets or a call written as text, or a claim of more deeds than the request's actions that succeeded. `asks_thorough`: whether a call asks a deepening search for a thorough look ([ADR 0045](../adr/0045-model-narrates-its-research.md)).
 
 **Must not.** Let the line run a call, join the request as the owner's words, or reach the operation.
+
+### `hooks.py`
+
+**Owns.** `Hooks`: everything a front end gives one request (speech, progress, the model's own lines about its work through `narrate`, steering, notices, PC-audio facts), and what it hears back: `Progress`, `Outcome`, `ContextUse`.
+
+**Must not.** Hold state between requests.
+
+### `summaries.py`
+
+**Owns.** How finished work is written down for the model that summarizes it: each call and result on its own lines, how much of every result fits, how long a summary may be, and which answer is too short to be one. Every summary uses it: inside a request, after a Web reply and in Web's `/compact`.
+
+**Must not.** Call the model.
 
 ### `callgate.py`
 

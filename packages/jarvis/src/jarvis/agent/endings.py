@@ -25,8 +25,8 @@ from jarvis.agent.constants import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from jarvis.agent.hooks import Hooks, Outcome
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks, Outcome
     from jarvis.operations import Result
 
 

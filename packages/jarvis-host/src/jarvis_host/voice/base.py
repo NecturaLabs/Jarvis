@@ -47,8 +47,8 @@ if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
     from jarvis.config import AudioConfig
+    from jarvis.hooks import Hooks
     from jarvis_host.audio import Detection
     from jarvis_host.schedule import Due, Job, Outcome
     from jarvis_host.sing.handover import SongQueue

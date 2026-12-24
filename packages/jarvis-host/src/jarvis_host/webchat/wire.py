@@ -10,8 +10,8 @@ import re
 from typing import Final
 
 from jarvis import contract
-from jarvis.agent.longrun import heard_again, heard_row
 from jarvis.jsonutil import strings
+from jarvis.operations import heard_again, heard_row
 from jarvis_host.modes import MODES
 from jarvis_host.webchat.steps import shown
 

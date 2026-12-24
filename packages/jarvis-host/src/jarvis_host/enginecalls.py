@@ -33,8 +33,8 @@ from jarvis_host.enginegiven import EngineGiven, Work
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
+    from jarvis.hooks import Hooks
     from jarvis.operations import Operation
     from jarvis_host.enginerequest import ToolCall
 

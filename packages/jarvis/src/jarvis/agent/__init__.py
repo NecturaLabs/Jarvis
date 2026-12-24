@@ -50,7 +50,6 @@ from jarvis.agent.constants import RAN_OUT as RAN_OUT
 from jarvis.agent.constants import SEEN_NEXT as SEEN_NEXT
 from jarvis.agent.constants import STOPPED as STOPPED
 from jarvis.agent.constants import STOPPED_AFTER_LOOKING as STOPPED_AFTER_LOOKING
-from jarvis.agent.constants import SUMMARY_TOKENS as SUMMARY_TOKENS
 from jarvis.agent.constants import SWITCH_MODEL as SWITCH_MODEL
 from jarvis.agent.constants import THINK_HARDER as THINK_HARDER
 from jarvis.agent.constants import TOO_LONG as TOO_LONG
@@ -63,11 +62,6 @@ from jarvis.agent.constants import UNDONE as UNDONE
 from jarvis.agent.constants import WATCH_CHECK_S as WATCH_CHECK_S
 from jarvis.agent.constants import WORDS_REMINDER as WORDS_REMINDER
 from jarvis.agent.content import part_chars as part_chars
-from jarvis.agent.hooks import CallShown as CallShown
-from jarvis.agent.hooks import ContextUse as ContextUse
-from jarvis.agent.hooks import Hooks as Hooks
-from jarvis.agent.hooks import Progress as Progress
-from jarvis.agent.hooks import Steer as Steer
 from jarvis.agent.limits import Limits as Limits
 from jarvis.agent.limits import Setup as Setup
 from jarvis.agent.loop import Agent as Agent
@@ -75,3 +69,9 @@ from jarvis.agent.stream import ReplyStream as ReplyStream
 from jarvis.agent.turn import TurnState as TurnState
 from jarvis.agent.turn import kept_work as kept_work
 from jarvis.callgate import HEARD_NEVER_CHANGES as HEARD_NEVER_CHANGES
+from jarvis.hooks import CallShown as CallShown
+from jarvis.hooks import ContextUse as ContextUse
+from jarvis.hooks import Hooks as Hooks
+from jarvis.hooks import Progress as Progress
+from jarvis.hooks import Steer as Steer
+from jarvis.summaries import SUMMARY_TOKENS as SUMMARY_TOKENS

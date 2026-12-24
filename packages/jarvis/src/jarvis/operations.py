@@ -237,6 +237,42 @@ class Heard(NamedTuple):
         return False
 
 
+def heard_row(heard: Heard) -> dict[str, object]:
+    """Return an outside text as a checkpoint keeps it; `heard_again` reads it."""
+    row: dict[str, object] = {
+        "origin": heard.origin,
+        "text": heard.text,
+        "listing": heard.listing,
+    }
+    if heard.listing:
+        row.update(entries=[list(ref) for ref in heard.entries], prose=heard.prose)
+    return row
+
+
+def heard_again(row: dict[str, Any]) -> Heard:
+    """Return the outside text of a row `heard_row` wrote, or of an older one."""
+    origin, text = str(row.get("origin", "")), str(row.get("text", ""))
+    entries = row.get("entries")
+    if not isinstance(entries, list) or not isinstance(row.get("prose"), str):
+        return Heard(
+            origin,
+            text,
+            bool(row.get("listing")),
+            (),
+            text,
+        )
+    refs: list[FileReference] = []
+    for ref in entries:
+        if (
+            not isinstance(ref, list)
+            or len(ref) != len(FileReference._fields)
+            or not all(isinstance(v, str) for v in ref)
+        ):
+            return Heard(origin, text)
+        refs.append(FileReference(*ref))
+    return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
+
+
 @dataclass(frozen=True, eq=False, slots=True)
 class Request:
     """The request the agent is handling, while it handles it.

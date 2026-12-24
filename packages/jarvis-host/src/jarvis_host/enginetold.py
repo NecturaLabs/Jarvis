@@ -11,8 +11,8 @@ from jarvis.agent.constants import (
     SWITCH_MODEL,
     THINK_HARDER,
 )
-from jarvis.agent.hooks import CallShown
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
+from jarvis.hooks import CallShown
 from jarvis.jsonutil import obj, objs
 from jarvis.memory import HEARD_STEERED
 from jarvis.operations import OperationError, inert
@@ -27,7 +27,7 @@ from jarvis_host.web.outgoing import masked
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from jarvis.agent.hooks import Steer
+    from jarvis.hooks import Steer
     from jarvis_host.enginegiven import Work
 
 log = logging.getLogger(__name__)

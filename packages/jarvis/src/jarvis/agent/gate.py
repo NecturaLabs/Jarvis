@@ -12,7 +12,6 @@ from jarvis.agent.constants import (
     NO_ACTION,
     SWITCH_MODEL,
 )
-from jarvis.agent.hooks import CallShown, Hooks
 from jarvis.agent.turn import (
     FOUND_ABOVE,
     REMEMBERED,
@@ -24,6 +23,7 @@ from jarvis.agent.words import AgentWords
 from jarvis.callgate import ApprovedCall, CallGate, Failed
 from jarvis.contract import TEXTS
 from jarvis.failures import MAX_AUDIT_TEXT, audit_args
+from jarvis.hooks import CallShown, Hooks
 from jarvis.jsonutil import obj
 from jarvis.logline import event
 from jarvis.operations import (

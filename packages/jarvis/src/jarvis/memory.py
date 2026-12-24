@@ -39,6 +39,7 @@ from jarvis.statefile import StateFile
 from jarvis.transcript import SESSION_ID
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -109,6 +110,14 @@ def plain_words(text: str) -> str:
 def channel_name(value: object) -> str:
     """Return a saved turn's channel ("voice" or "chat"), or "" for none or anything else."""
     return value if isinstance(value, str) and value in HOW else ""
+
+
+def message_text(message: Mapping[str, Any]) -> str:
+    """Return a message's text, its pictures left out."""
+    content: object = message.get("content")
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(part.get("text", "")) for part in objs(content))
 
 
 def message_tokens(message: dict[str, Any]) -> int:
