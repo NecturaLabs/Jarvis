@@ -1536,6 +1536,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web no longer loses an account's look and settings when they are read at the moment they are written
+  again.
 - With as many notes as Jarvis keeps, asking it to remember one that it has no longer names another note as
   forgotten.
 - Finding or listing the running programs no longer waits without end for one that hangs. That one is named and not
