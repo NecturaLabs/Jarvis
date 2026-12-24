@@ -6,7 +6,9 @@ import json
 from typing import Any
 
 from jarvis import contract
-from jarvis_host.cli.__main__ import main as main
+from jarvis_host.cli.__main__ import main
+
+__all__ = ["by_name", "main", "spoken"]
 
 
 def _command(name: str) -> dict[str, Any]:
@@ -15,13 +17,19 @@ def _command(name: str) -> dict[str, Any]:
 
 
 def by_name(command: str, given: dict[str, object]) -> dict[str, object]:
-    """Return every argument of `command`: what is `given`, else its default as the line has it."""
+    """Return every argument of `command`: what is `given`, else its default as the line has it.
+
+    Raises:
+        TypeError: the command takes no such argument.
+    """
     all_of_them: dict[str, object] = {}
     for argument in _command(command)["arguments"]:
         name = argument.get("options", [argument.get("name")])[0].lstrip("-").replace("-", "_")
         nothing = {None: False, "any": []}.get(argument.get("takes"))
         all_of_them[name] = argument.get("default", nothing)
-    assert given.keys() <= all_of_them.keys()
+    if unknown := given.keys() - all_of_them.keys():
+        msg = f"{command} takes no {unknown}"
+        raise TypeError(msg)
     return all_of_them | given
 
 

@@ -78,7 +78,7 @@ def test_any_other_line_is_refused_and_told_what_to_run(
     assert main(words) == 2
 
     said = capsys.readouterr()
-    assert said.out == ""
+    assert not said.out
     assert "Run jarvisctl itself" in said.err
 
 
@@ -155,7 +155,7 @@ def test_an_agent_gets_one_line_whatever_happens(
     said = capfd.readouterr()
     (line,) = said.out.splitlines()
     answered = json.loads(line)
-    assert said.err == ""
+    assert not said.err
     assert answered.pop("errors", [None])[-1] == errors
     words = {"words": 1} if fault is None else {}
     assert answered == {"command": "say", **words, "ok": code == 0, "exit": code}

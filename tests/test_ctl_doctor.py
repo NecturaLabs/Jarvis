@@ -66,9 +66,10 @@ FAULT = re.compile(r"(cannot read the Strata run config \S+: )[^\"]*")
 
 
 def ask_python(*words: str) -> subprocess.CompletedProcess[str]:
-    """Ask Python as `scripts/jarvisctl` does: a process, for the tests start no `systemctl`."""
+    """Ask the check that Python still has: in a process, for the tests start no `systemctl`."""
+    start = "import sys; from jarvis_host.cli.start import main; sys.exit(main())"
     return subprocess.run(
-        [sys.executable, "-P", "-m", "jarvis_host.cli", *words],
+        [sys.executable, "-P", "-c", start, *words],
         capture_output=True,
         text=True,
         check=False,
