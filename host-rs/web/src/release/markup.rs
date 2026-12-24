@@ -373,6 +373,8 @@ fn named(name: &str) -> Option<Cow<'static, str>> {
     if name.len() > LONGEST_NAME {
         return None;
     }
+    #[cfg(test)]
+    tests::LOOKS.set(tests::LOOKS.get() + 1);
     let written = format!("&{name};");
     let mut letters = String::new();
     for event in Parser::new(&written) {
@@ -401,7 +403,14 @@ fn letter(digits: &str, base: u32) -> Cow<'static, str> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// How often this thread looked a name up.
+        pub static LOOKS: Cell<u32> = const { Cell::new(0) };
+    }
 
     /// The names of the tags, each with the values of its attributes that say `a`.
     fn read(page: &str) -> Vec<(String, String)> {
@@ -468,19 +477,21 @@ mod tests {
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     }
 
-    /// Each look into the table of names takes as long as reading a hundred letters.
+    /// Each look into the table of names takes as long as reading a hundred letters. The looks are
+    /// counted: how long they take depends on what else the computer does.
     #[test]
     fn a_name_that_comes_again_is_not_looked_up_again() {
-        let start = std::time::Instant::now();
-        for (piece, letters) in [
-            ("&lt;", "<"),
-            ("&a;", "&a;"),
-            ("&a ", "&a "),
-            ("&lt ", "< "),
+        for (piece, letters, looks) in [
+            ("&lt;", "<", 1),
+            ("&a;", "&a;", 1),
+            ("&a ", "&a ", 0), // no name without a semicolon
+            ("&lt ", "< ", 1),
+            ("&lt;&a;", "<&a;", 2),
         ] {
-            let value = decoded(&piece.repeat(1_000_000)).unwrap().into_owned();
-            assert!(value == letters.repeat(1_000_000), "{piece}");
+            LOOKS.set(0);
+            let value = decoded(&piece.repeat(1000)).unwrap().into_owned();
+            assert!(value == letters.repeat(1000), "{piece}");
+            assert_eq!(LOOKS.get(), looks, "{piece}");
         }
-        assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
     }
 }
