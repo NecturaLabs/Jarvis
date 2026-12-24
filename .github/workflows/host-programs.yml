@@ -420,6 +420,7 @@ jobs:
           dist/jarvis-engine --version
 
       - name: Install uv and Python
+        id: python
         run: |
           set -euo pipefail
           . tools/ci-tool-install.sh
@@ -456,6 +457,8 @@ jobs:
         run: uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's tests, with the program at work
+        # Also when the web server's tests failed: what is wrong here is told in the same run.
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
