@@ -338,6 +338,7 @@ impl Has {
             wire,
             networks: "/proc/net".into(),
             filters: self.filters,
+            ratios: turn::ratio::Ratios::default(),
         })
     }
 }

@@ -1570,6 +1570,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had
   refused every request of theirs, because it could not note that they were there.
+- The next request of a long chat in Jarvis Web begins with what the model's own count said of its size, not with an
+  estimate, so that more or less of the chat is taken along from the start. This is kept until Jarvis Web restarts.
 - What the model did for a request counts against the account's limits also when the program that made the reply is lost.
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.

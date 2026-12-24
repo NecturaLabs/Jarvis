@@ -217,6 +217,8 @@ pub struct Reads {
     context: Option<(Object, bool)>,
     checkpoint: Object,
     memory: Option<Object>,
+    /// How many tokens the model server counts for each one that the engine estimates.
+    pub ratio: Option<f64>,
 }
 
 impl Reads {
@@ -273,6 +275,7 @@ impl Reads {
             context: None,
             checkpoint,
             memory: None,
+            ratio: None,
         };
         // The texts stand in their order. Of the web's text that is not among them nobody knows when it came.
         let texts = || rows.iter().flatten();
@@ -830,6 +833,7 @@ impl Reads {
     /// Takes the engine's word that the request is over.
     async fn finish(&mut self, finish: lines::Finish) -> Result<Finished, Ends> {
         self.is_over = true;
+        self.ratio = finish.chat["meta"]["token_ratio"].as_f64();
         let changed = finish.proof.get("changed"); // Before a restart, too.
         self.made.receipts.wrote |= changed.is_some_and(|it| !is_nothing(it));
         let memory = self.remembered(&finish.turn);

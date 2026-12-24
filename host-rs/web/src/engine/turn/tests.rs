@@ -174,6 +174,7 @@ impl Place {
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
             filters: folder.path().join("filters"),
+            ratios: Ratios::default(),
         };
         Self {
             folder,
@@ -287,6 +288,40 @@ OUT = os.environ["SHARED"] + "/network.sock"
 
 fn failed(why: Why) -> How {
     How::Failed { why, memory: None }
+}
+
+#[tokio::test]
+async fn the_next_request_of_a_chat_knows_how_its_tokens_are_counted() {
+    let learns = |outcome: &str, meta: &str| {
+        format!(
+            r#"say '"type": "finish", "outcome": "{outcome}", "reply": "At noon.", "chat": {{"data": {{}}, "meta": {meta}}}'"#
+        )
+    };
+    let mut place = Place::new("").await;
+    let mut begins = async |engine: String, session: &str| {
+        place.server.programs = Arc::new(Scripts {
+            engine,
+            tools: TOOLS.to_owned(),
+            is_usable: true,
+            may_run: true,
+        });
+        let mut asked = place.asked();
+        session.clone_into(&mut asked.session);
+        let _ = fs::remove_file(place.folder.path().join("p1/heard"));
+        place.ends(asked, None).await;
+        place.heard()[1]["chat"]["meta"].clone()
+    };
+    let first = begins(learns("completed", r#"{"token_ratio": 1.25}"#), "one").await;
+    assert_eq!(first, json!({}));
+    let next = begins(learns("completed", "{}"), "one").await;
+    assert_eq!(next, json!({"token_ratio": 1.25}));
+    // What is not learned anew stays, and one that was stopped has learned, too.
+    let next = begins(learns("stopped", r#"{"token_ratio": 0.9}"#), "one").await;
+    assert_eq!(next, json!({"token_ratio": 1.25}));
+    let next = begins(learns("completed", "{}"), "one").await;
+    assert_eq!(next, json!({"token_ratio": 0.9}));
+    let another = begins(learns("completed", "{}"), "two").await;
+    assert_eq!(another, json!({}));
 }
 
 #[tokio::test]
