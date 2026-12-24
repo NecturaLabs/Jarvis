@@ -60,7 +60,7 @@ class Ops(about.AboutOps):
 
     @override
     def readable(self) -> list[str]:
-        if self.named is None or self._web:
+        if self.named is None:
             return super().readable()
         return [
             name
@@ -125,7 +125,6 @@ def facts(
     limits: Limits,
     *,
     session_file: Path | None = None,
-    reported_model: str | None = None,
 ) -> str:
     """Return what `about_jarvis` says."""
     asked = ops(
@@ -133,7 +132,6 @@ def facts(
         channel,
         limits,
         session_file=lambda: session_file,
-        reported_model=reported_model,
     )
     return asked.about({}).text
 

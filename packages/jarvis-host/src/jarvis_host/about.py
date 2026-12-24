@@ -2,9 +2,9 @@
 
 The program `jarvis-tools` works out what is told and reads the files (`host-rs/tools-about`).
 Python says what Jarvis goes by now (its settings, limits and folders) and which files are offered
-by name: one of a fixed list, so no path comes from the model. For a request of Jarvis Web the
-program is sent only the name, the version and the context window. What a file says reaches the
-model as `file` text, like any file on the PC: data, never instructions. Both are read-only.
+by name: one of a fixed list, so no path comes from the model. What a
+file says reaches the model as `file` text, like any file on the PC: data, never instructions. Both
+are read-only.
 """
 
 from __future__ import annotations
@@ -66,8 +66,6 @@ class AboutOps:
         boundary: Boundary,
         *,
         session_file: Callable[[], Path | None] = lambda: None,
-        reported_model: str | None = None,
-        web: bool = False,
     ) -> None:
         """Answer for `channel` with its `limits`.
 
@@ -82,29 +80,17 @@ class AboutOps:
         self._boundary = boundary
         self._refused = profiles.own_files_refused(boundary)
         self._session_file = session_file
-        self._reported_model = reported_model
-        self._web = web
 
     def about(self, _args: dict[str, Any]) -> Result:
         """Say what Jarvis is and how it is set up."""
-        setting = {"web": self._of_web()} if self._web else {"here": self._here()}
-        return Result(self._ask("about_jarvis", {}, setting), Origin.TOOL_STATUS)
+        return Result(self._ask("about_jarvis", {}, {"here": self._here()}), Origin.TOOL_STATUS)
 
     def read(self, args: dict[str, Any]) -> Result:
-        """Read one of Jarvis's own configuration files, or one section of it.
-
-        Raises:
-            OperationError: the file is not there or cannot be read, or has no such section.
-        """
-        if self._web:  # nobody there reads one, also if a call came that was never offered
-            words: str = contract.ABOUT["read"]["not_set_up"]
-            raise OperationError(words.format(name=args["file"]))
+        """Read one of Jarvis's own configuration files, or one section of it."""
         return Result(self._ask("read_jarvis_file", args, self._folders()), Origin.FILE)
 
     def readable(self) -> list[str]:
         """Return the names of the files `read` may read: those set up and not refused."""
-        if self._web:
-            return []
         return [
             name
             for name, path in jarvis_files(self._config()).items()
@@ -132,13 +118,6 @@ class AboutOps:
             case _:
                 raise OperationError(contract.named("skills")["said"]["read"]["no_answer"])
 
-    def _of_web(self) -> dict[str, Any]:
-        return {
-            "name": self._config().persona.name,
-            "version": __version__,
-            "context": self._limits.context_tokens,
-        }
-
     def _here(self) -> dict[str, Any]:
         config, limits, session = self._config(), self._limits, self._session_file()
         settings = config.model_dump(mode="json", include=set(_TOLD))
@@ -158,7 +137,6 @@ class AboutOps:
             "files": self._folders(),
             "state": str(paths.state_dir()),
             "session": None if session is None else str(session),
-            "model": self._reported_model,
         }
 
     def _folders(self) -> dict[str, Any]:
@@ -183,10 +161,8 @@ class AboutOps:
         about = Operation.of(
             "about_jarvis",
             self.about,
-            {"web": self._web},
+            {"web": False},
         )
-        if self._web:
-            return [about]
         readable = self.readable()
         if not readable:
             return [about]
@@ -208,8 +184,6 @@ def about_ops(  # ruff: ignore[too-many-parameters] - as for `AboutOps`
     boundary: Boundary,
     *,
     session_file: Callable[[], Path | None] = lambda: None,
-    reported_model: str | None = None,
-    web: bool = False,
 ) -> AboutOps:
     """Return the two operations for a channel, answered by the program that `tools` names."""
     from jarvis_host import toolprogram  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
@@ -221,6 +195,4 @@ def about_ops(  # ruff: ignore[too-many-parameters] - as for `AboutOps`
         toolprogram.shared(toolprogram.chosen(tools)),
         boundary,
         session_file=session_file,
-        reported_model=reported_model,
-        web=web,
     )

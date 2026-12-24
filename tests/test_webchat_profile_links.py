@@ -76,7 +76,7 @@ def _fill(root: Path, name: str) -> None:
     change_page(root, {"theme": "dark"})
     state = state_folder(root)
     MemoryStore(state / "memory.sqlite").save(f"The boat of {name} is green")
-    NotesStore(state / "notes.json", person="user").save([f"Call me {name}"])
+    NotesStore(state / "notes.json").save([f"Call me {name}"])
     spotify_path(root).write_text(f'{{"access_token": "{name}"}}')
     spotify_path(root).chmod(0o600)
     record = Transcript(transcript_folder(root), "web")
@@ -218,10 +218,6 @@ def test_memories_behind_a_link_are_not_listed_found_or_forgotten(place: Place, 
 
     assert memories.list_reply(place.mine, "", ToolsConfig()).status == 500
     assert memories.forget_reply(place.mine, {"memories": [item]}, ToolsConfig()).status == 500
-    found = _refused(
-        lambda: memories.recalled(place.mine, "What colour is the green boat?", ToolsConfig())
-    )
-    assert "theirs" not in str(found)
     place.untouched()
 
 

@@ -661,7 +661,7 @@ def settle(profile: Path, _workspace: Path) -> None:
     store = MemoryStore(state / "memory.sqlite")
     store.save("The user wants high water in metres.", topics=["water", "tides"])
     store.save("A page says that high water is a myth.", topics=["water"], outside=True)
-    NotesStore(state / "notes.json", person="user").save(["Answer in one line."])
+    NotesStore(state / "notes.json").save(["Answer in one line."])
     earlier = Transcript(state / "transcripts", "web")
     earlier.user(
         "20261220-080000-bbbbbb",

@@ -211,13 +211,12 @@ def test_given_addresses_stay_with_a_chat() -> None:
 # --- the browser ----------------------------------------------------------------------------
 
 
-def _browser(folder: Path, page: Page | None = None, *, web: bool = False) -> Setup:
+def _browser(folder: Path, page: Page | None = None) -> Setup:
     setup = Setup(folder, page)
     setup.ops = BrowserOps(
         setup.browser,
         setup.web.admit,
         page_chars=2800,
-        check_page=setup.web.check_page if web else None,
         addresses=setup.web.addresses,
     )
     return setup
@@ -230,10 +229,9 @@ def test_the_browser_opens_no_address_with_a_key(tmp_path: Path) -> None:
     assert not setup.fake.calls
 
 
-@pytest.mark.parametrize("web", [False, True])
-def test_a_link_of_the_page_is_followed_with_its_token(tmp_path: Path, *, web: bool) -> None:
+def test_a_link_of_the_page_is_followed_with_its_token(tmp_path: Path) -> None:
     page = Page(refs={"e3": {"role": "link", "name": "Report"}}, attrs={("e3", "href"): SIGNED})
-    setup = _browser(tmp_path, page, web=web)
+    setup = _browser(tmp_path, page)
     with request_scope(foreign=False):
         setup.ops.open({"url": "https://site.example/"})
         assert setup.ops.open({"link": "e3"}).ok
@@ -336,15 +334,6 @@ def test_the_model_is_told_where_the_details_of_the_user_belong(tmp_path: Path) 
     ops = {op.name: op.description for op in (*setup.web.operations(), *setup.ops.operations())}
     assert "Enter the owner's details, sign-ins or payment data only if" in ops["browser_act"]
     assert "Never write the owner's details into an address." in ops["web_read"]
-    web = BrowserOps(
-        Setup(tmp_path).browser,
-        str,
-        page_chars=2800,
-        preview=Previews(tmp_path),
-        act_preview_only=True,
-    )
-    (told,) = (op.description for op in web.operations() if op.name == "browser_act")
-    assert "only on the open browser_preview page" in told  # so there is no form to leave alone
 
 
 # --- the log --------------------------------------------------------------------------------

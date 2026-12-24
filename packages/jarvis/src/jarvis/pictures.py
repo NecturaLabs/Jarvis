@@ -34,12 +34,10 @@ MAX_SIDE: Final[int] = _LIMITS[
 ]  # pixels on the longest side: a 1440p screenshot at its own size
 # Refused before decoding: a small file can claim a huge picture.
 MAX_PIXELS: Final[int] = _LIMITS["pc_pixels"]
-MAX_FILE_BYTES: Final[int] = _LIMITS["pc_file_bytes"]
 # A picture still larger as PNG is a photo: sent as JPEG.
 MAX_PNG_BYTES: Final[int] = _LIMITS["png_bytes"]
 JPEG_QUALITY: Final[int] = _LIMITS["jpeg_quality"]
 FORMATS = ("PNG", "JPEG", "WEBP", "GIF", "BMP")
-SUFFIXES = frozenset(f".{end}" for end in contract.FILES["pictures"])
 MANY_PICTURES_SIDE: Final[int] = _LIMITS["many_side"]  # so eight fit: about 900 tokens each
 SHOWN_SIDE: Final[int] = _LIMITS["shown_side"]  # in the chat: enough for a terminal's width
 KEPT_PICTURES: Final[int] = _LIMITS["shown_kept"]

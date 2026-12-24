@@ -36,8 +36,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072), `logs/` (0074).
-- `client/`: `documents.py`, `rustdocuments.py`: the document tools of Jarvis Web;
-  `research.py`: gateway lookups.
+- `client/research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
 
@@ -222,7 +221,7 @@ See [PC operations](reference/pc-tools.md).
 |---|---|---|
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_reply.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
+| `webchat/`: `sandbox.py`, `childio.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `seccomp.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
 | `webchat/`: `engine.py`, `webfilter.py`, `behind.py`, `program.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |

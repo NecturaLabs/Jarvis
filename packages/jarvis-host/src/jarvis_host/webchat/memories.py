@@ -21,8 +21,6 @@ from jarvis.audit import AuditLog
 from jarvis.longterm.store import MAX_ITEMS, ChangedError, StoreError, UnknownError
 from jarvis_host.memoryprogram import store as chosen_store
 from jarvis_host.notes import MAX_NOTE, MAX_NOTES, NotesStore
-from jarvis_host.persona import PersonaStore
-from jarvis_host.rustmemory import memory_ops
 from jarvis_host.webchat.profilefiles import checked
 from jarvis_host.webchat.runs import state_folder
 
@@ -31,7 +29,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis.config import ToolsConfig
-    from jarvis.longterm.ops import Recalled
     from jarvis.longterm.store import Memory
     from jarvis_host.memoryprogram import ProgramStore
 
@@ -55,22 +52,9 @@ def memory_store(
     return chosen_store(_state(root) / "memory.sqlite", tools, language=language)
 
 
-def recalled(root: Path, words: str, tools: ToolsConfig) -> Recalled:
-    """Return what the profile's memory holds on the user's words, as its Jarvis looks it up."""
-    language = PersonaStore(_state(root) / "persona.json").language
-    ops = memory_ops(
-        _state(root) / "memory.sqlite",
-        tools,
-        language=language,
-        web=True,
-        person="user",
-    )
-    return ops.recall(words, include_outside=False)
-
-
 def notes_store(root: Path) -> NotesStore:
     """Return the standing instructions of the profile kept in `root` (`remember`)."""
-    return NotesStore(_state(root) / "notes.json", person="user")
+    return NotesStore(_state(root) / "notes.json")
 
 
 def entry(memory: Memory) -> dict[str, object]:

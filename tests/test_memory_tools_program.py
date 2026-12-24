@@ -111,8 +111,7 @@ def _said(ops: MemoryOps, name: str, args: dict[str, Any], facts: tuple[bool, ..
 
 
 def _own(path: Path, program: ToolProgram, *, account: bool = False) -> MemoryOps:
-    person = "user" if account else ""
-    return MemoryOps(program, path, web=account, person=person)
+    return MemoryOps(program, path, person="user" if account else "owner")
 
 
 def test_the_web_never_gets_the_owners_memories(

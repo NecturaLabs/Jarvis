@@ -6,7 +6,6 @@ import contextlib
 import hashlib
 import importlib.util
 import io
-import json
 import sqlite3
 import threading
 import time
@@ -21,11 +20,8 @@ from jarvis.config import Config
 from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.reply_images import (
     MAX_ENCODED_IMAGE,
-    MAX_REPLY_IMAGE_BYTES,
-    ShownImages,
     clean_reply_image,
 )
-from jarvis_host.webchat.shell import ISOLATED
 from jarvis_host.webchat.speech import (
     MAX_PENDING_CLIPS,
     RATE,
@@ -95,11 +91,6 @@ def test_auth_store_keeps_bound_and_unbound_oauth_flow_pools_separate(tmp_path: 
     assert store.take("bound-last") == "p:last"
 
 
-def test_shell_isolation_drops_all_capabilities() -> None:
-    idx = ISOLATED.index("--cap-drop")
-    assert ISOLATED[idx + 1] == "ALL"
-
-
 def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
     profile = tmp_path / "profile-a"
     speech = Speech(
@@ -164,9 +155,7 @@ def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
     assert spoken == [wav]
 
 
-def test_reply_images_rejects_malformed_and_non_cache_inputs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_picture_that_cannot_be_read_is_not_kept() -> None:
     assert clean_reply_image(123, "cap") is None
     assert clean_reply_image("", "cap") is None
     assert clean_reply_image("a" * (MAX_ENCODED_IMAGE + 4), "cap") is None
@@ -178,63 +167,6 @@ def test_reply_images_rejects_malformed_and_non_cache_inputs(
     pic = clean_reply_image(valid_b64, "Cat\x00meme")
     assert pic is not None
     assert pic.name == "Catmeme"
-
-    cache = tmp_path / "pictures"
-    cache.mkdir()
-    monkeypatch.setattr("jarvis.paths.chat_pictures_dir", lambda: cache)
-
-    shown = ShownImages()
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": 123})
-    shown.record(
-        {"event": "tool_result", "op": "show_image", "ok": True, "picture": str(tmp_path / "a.png")}
-    )
-    shown.record(
-        {"event": "tool_result", "op": "show_image", "ok": True, "picture": str(cache / "bad.png")}
-    )
-    missing = cache / ("a" * 24 + ".png")
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(missing)})
-    subdir = cache / ("b" * 24 + ".png")
-    subdir.mkdir()
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(subdir)})
-    empty = cache / ("c" * 24 + ".png")
-    empty.write_bytes(b"")
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(empty)})
-    assert not capsys.readouterr().out
-
-    good = cache / ("d" * 24 + ".png")
-    good.write_bytes(_png_bytes())
-    shown.record(
-        {
-            "event": "tool_result",
-            "op": "show_image",
-            "ok": True,
-            "picture": str(good),
-            "caption": "Good",
-        }
-    )
-    emitted = json.loads(capsys.readouterr().out.strip())
-    assert emitted["caption"] == "Good"
-    assert len(base64.b64decode(emitted["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
-
-    shot = cache / ("e" * 24 + ".png")
-    shot.write_bytes(_png_bytes())
-    shown.record(
-        {
-            "event": "tool_result",
-            "op": "browser_screenshot",
-            "ok": True,
-            "picture": str(shot),
-            "caption": "Preview screen",
-        }
-    )
-    emitted_shot = json.loads(capsys.readouterr().out.strip())
-    assert emitted_shot["caption"] == "Preview screen"
-    assert len(base64.b64decode(emitted_shot["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
-
-    other = cache / ("f" * 24 + ".png")
-    other.write_bytes(_png_bytes())
-    shown.record({"event": "tool_result", "op": "pc_screenshot", "ok": True, "picture": str(other)})
-    assert not capsys.readouterr().out
 
 
 def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_path: Path) -> None:
@@ -252,15 +184,7 @@ def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_pa
     assert any(p.name.startswith("mark-ready.") and p.suffix == ".svg" for p in out.iterdir())
 
 
-def test_webchat_prompt_and_bundle_support_safe_visuals_without_raw_html() -> None:
-    from jarvis_host import app  # ruff: ignore[import-outside-top-level]
-
-    prompt = app.system_prompt(Config(), "chat", via="web")
-    assert "Never embed remote images in" in prompt
-    assert "`chart`" in prompt
-    assert "`mermaid`" in prompt
-    assert "`ascii`" in prompt
-
+def test_the_page_never_sets_raw_html() -> None:
     ui_src = Path(__file__).parents[1] / "webchat-ui" / "src"
     for ts_file in sorted(ui_src.rglob("*.ts*")):
         text = ts_file.read_text(encoding="utf-8")

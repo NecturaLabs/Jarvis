@@ -32,7 +32,6 @@ from jarvis.web.page import (
 )
 from jarvis_host.reader.apart import MOST_SAID, WALL_S, BrokenError, hear, say
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.shell import BWRAP
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -42,6 +41,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger(__name__)
 _SAID: Final[dict[str, str]] = contract.WEB["said"]["page"]
 _STOPPED: Final[str] = contract.MEDIA["said"]["watch"]["stopped"]
+BWRAP: Final = "/usr/bin/bwrap"
 PATIENCE_S: Final = WALL_S + 10.0  # for one page, whose child ends by itself before
 CHECK_S: Final = 0.25  # how often it is asked whether somebody still waits
 END_S: Final = 5.0

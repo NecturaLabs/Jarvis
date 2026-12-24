@@ -22,16 +22,10 @@ for `replace`, the old file; it runs only if that path still resolves to itself,
 the binding did not name and, for `replace`, finds the same file. Outside the workspace a write
 never touches a hidden file or folder (no `~/.bashrc`, `~/.config/…`); it never replaces a file by
 accident (`create` refuses an existing file) and never makes a file executable.
-
-`open_regular` opens for Python what the user names elsewhere, by the same rules.
 """
 
 from __future__ import annotations
 
-import errno
-import logging
-import os
-import stat
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -49,18 +43,14 @@ if TYPE_CHECKING:
     from jarvis.config_tools import ToolsConfig
     from jarvis_host.toolprogram import ToolProgram
 
-log = logging.getLogger(__name__)
 
 SESSION: Final = "files"  # the program keeps nothing between two calls
 WITHIN_S: Final = 60.0  # for a program that hangs: a search ends by itself long before
 MAX_CONTENT: int = operationdata.INDEX["answer"]["write_file_characters"]
 _LIMITS: dict[str, Any] = contract.FILES["limits"]
-MAX_READ_BYTES: int = _LIMITS["read_bytes"]
 # A result's header without its path, its closing line and the agent's wrapper around it.
 HEADROOM: int = _LIMITS["headroom"]
 PREVIEW_WIDTH: int = _LIMITS["preview"]
-_FOLDER_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_SWAPPED = frozenset({errno.ELOOP, errno.ENOTDIR})  # a name on the way became a link or a file
 
 
 def _say(group: str, what: str, shown: str = "", /, **values: object) -> str:
@@ -78,68 +68,6 @@ def _printable(line: str) -> str:
     """Return a line with every control character shown as a replacement mark."""
     text = "".join(ch if ch.isprintable() else "\ufffd" for ch in line.replace("\t", " "))
     return text if len(text) <= PREVIEW_WIDTH else text[: PREVIEW_WIDTH - 1] + "\u2026"
-
-
-def _open_folder(folder: Path) -> int:
-    """Open a resolved folder one name at a time from `/`, following no link on the way.
-
-    What `os.open` raises passes through: `FileNotFoundError` for a missing folder, `ELOOP` or
-    `ENOTDIR` for a link on the way and `ENOTDIR` for a name that is no folder.
-    """
-    fd = os.open("/", _FOLDER_FLAGS)
-    for name in folder.parts[1:]:
-        try:
-            inner = os.open(name, _FOLDER_FLAGS, dir_fd=fd)
-        finally:
-            os.close(fd)
-        fd = inner
-    return fd
-
-
-def open_regular(path: Path, shown: str, *, single: bool) -> tuple[int, os.stat_result]:
-    """Open a file for reading without following any link or blocking on a pipe.
-
-    With `single`, a file with more than one name on disk (a hard link) is refused.
-
-    Raises:
-        FileRefusalError: it is missing, a folder, not a regular file, reached through a link,
-            or hard-linked when `single`.
-    """
-    if not path.name:
-        raise FileRefusalError(_say("said", "folder", shown), note=_say("said", "folder_note"))
-    try:
-        folder = _open_folder(path.parent)
-    except FileNotFoundError as exc:
-        raise FileRefusalError(_say("said", "missing", shown)) from exc
-    except OSError as exc:
-        log.warning("a file could not be opened: %s", exc)
-        why = "swapped" if exc.errno in _SWAPPED else "unopened"
-        raise FileRefusalError(_say("said", why, shown)) from exc
-    try:
-        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-        fd = os.open(path.name, flags, dir_fd=folder)
-    except FileNotFoundError as exc:
-        raise FileRefusalError(_say("said", "missing", shown)) from exc
-    except IsADirectoryError as exc:
-        raise FileRefusalError(
-            _say("said", "folder", shown), note=_say("said", "folder_note")
-        ) from exc
-    except OSError as exc:
-        log.warning("a file could not be opened: %s", exc)
-        raise FileRefusalError(_say("said", "unopened", shown)) from exc
-    finally:
-        os.close(folder)
-    info = os.fstat(fd)
-    if stat.S_ISDIR(info.st_mode):
-        os.close(fd)
-        raise FileRefusalError(_say("said", "folder", shown), note=_say("said", "folder_note"))
-    if not stat.S_ISREG(info.st_mode):
-        os.close(fd)
-        raise FileRefusalError(_say("said", "not_regular", shown))
-    if single and info.st_nlink > 1:
-        os.close(fd)
-        raise FileRefusalError(_say("said", "linked", shown))
-    return fd, info
 
 
 class FileOps:

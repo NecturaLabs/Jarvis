@@ -22,7 +22,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from jarvis import contract
-from jarvis.web import guard, structured
+from jarvis.web import structured
 from jarvis.web.guard import WITHIN, UnknownCompressionError, inflater
 
 if TYPE_CHECKING:
@@ -901,44 +901,3 @@ class PageReader:
             msg = _SAID["not_page"]
             raise PageError(msg)
         return Body(str(resp.url), raw, kind, resp.charset_encoding or ""), "", resp.status_code
-
-
-def public_download(
-    url: str,
-    limit: int,
-    *,
-    cancelled: Callable[[], bool],
-    refuse: Callable[[str], bool] = lambda _url: False,
-) -> bytes:
-    """Download a public resource with checked redirects and no cookies.
-
-    A redirect to an address `refuse` is true for is not followed. What it raises comes through.
-
-    Raises:
-        PageError: interrupted, too large or unavailable.
-    """
-    try:
-        return _public_file(url, limit, cancelled, refuse)
-    except httpx.HTTPError, httpx.InvalidURL, ValueError:
-        raise PageError("Download unavailable.") from None
-
-
-def _public_file(
-    url: str, limit: int, cancelled: Callable[[], bool], refuse: Callable[[str], bool]
-) -> bytes:
-    with guard.public_client() as client:
-        for _ in range(MAX_REDIRECTS + 1):
-            if cancelled():
-                raise PageError("Download stopped.")
-            client.cookies.clear()
-            # The body has a limit of its own. This one ends an answer whose head never does.
-            within = {WITHIN: 2 * guard.ANSWER_LIMIT_S}
-            with client.stream("GET", check_url(url), extensions=within) as response:
-                if response.is_redirect and "location" in response.headers:
-                    url = check_url(urljoin(url, response.headers["location"]))
-                    if refuse(url):
-                        raise PageError(REFUSED_EARLIER)
-                    continue
-                response.raise_for_status()
-                return guard.read_capped(response, limit, whole=True)
-    raise PageError("Too many redirects.")

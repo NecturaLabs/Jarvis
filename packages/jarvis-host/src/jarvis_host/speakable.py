@@ -83,7 +83,6 @@ _SINGULAR = re.compile(
     r"^(degree|kilometre|metre|mile|millimetre|kilobyte|megabyte|gigabyte|terabyte"
     r"|megabit|gigabit)s"
 )
-_QUESTION_MARKS = re.compile(r"[\[\]()`*_]")
 # A currency sign before its figure: espeak-ng reads "$50" as "dollar fifty".
 CENT_DIGITS = 2  # "$4.99": dollars and cents, said "4 dollars 99"
 _CURRENCY_WORDS = {"$": ("dollar", "dollars"), "€": ("euro", "euros"), "£": ("pound", "pounds")}

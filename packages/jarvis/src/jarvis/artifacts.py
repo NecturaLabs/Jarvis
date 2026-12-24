@@ -9,7 +9,6 @@ folder or a signed-in tester's remote workspace backend.
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 from typing import Any, Protocol
@@ -21,7 +20,6 @@ from jarvis.operations import (
 
 ARTIFACTS_DIR = "artifacts"
 SAID: dict[str, str] = contract.TEXTS["artifact_tools"]  # to the model
-PAGE_REFUSED: str = contract.TEXTS["artifacts"]["page"]
 CATEGORIES: tuple[str, ...] = tuple(contract.CHOICES["artifact_category"])
 KINDS: tuple[str, ...] = tuple(contract.CHOICES["artifact_kind"])
 MADE: tuple[str, ...] = tuple(contract.CHOICES["artifact_made"])
@@ -74,11 +72,6 @@ def validate_artifact_path(rel: str) -> tuple[str, str]:
     if name in {".", ".."} or name.startswith("."):
         raise ValueError(SAID["visible"])
     return category, name
-
-
-def stamp(text: str) -> str:
-    """Return what tells one version of an artifact from another."""
-    return hashlib.sha256(text.encode()).hexdigest()
 
 
 class NotBuiltError(OperationError):

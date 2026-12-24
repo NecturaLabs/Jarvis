@@ -81,3 +81,107 @@ impl Shown {
         Some(json!({"shown_image": BASE64_STANDARD.encode(&made.bytes), "caption": caption}))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    const DOT: &[u8] = include_bytes!("../../../agent/tests/dot.png");
+
+    /// The folder of the pictures, one kept under each letter, and where they are.
+    fn kept(letters: &str) -> (tempfile::TempDir, Vec<String>) {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |letter: char| folder.path().join(letter.to_string().repeat(24) + ".png");
+        let files = letters.chars().map(|letter| {
+            fs::write(at(letter), DOT).unwrap();
+            at(letter).to_str().unwrap().to_owned()
+        });
+        let files = files.collect();
+        (folder, files)
+    }
+
+    #[test]
+    fn a_picture_of_a_tool_that_shows_is_handed_over_once() {
+        let (folder, files) = kept("abc");
+        let mut shown = Shown::new(folder.path().into());
+        let line = shown.line("show_image", &files[0], "Good").unwrap();
+        assert_eq!(line["caption"], "Good");
+        let sent = BASE64_STANDARD.decode(line["shown_image"].as_str().unwrap());
+        assert!(sent.unwrap().starts_with(b"\x89PNG"));
+        assert_eq!(shown.line("show_image", &files[0], "Good"), None);
+        assert!(shown.line("browser_screenshot", &files[1], "").is_some());
+        assert_eq!(shown.line("pc_screenshot", &files[2], ""), None);
+    }
+
+    #[test]
+    fn only_what_the_tools_kept_is_read() {
+        let (folder, files) = kept("a");
+        let (_other, elsewhere) = kept("b");
+        let at = |name: &str| folder.path().join(name);
+        fs::write(at("bad.png"), DOT).unwrap();
+        fs::write(at(&("c".repeat(24) + ".png")), "").unwrap();
+        fs::write(at(&("c".repeat(24) + ".jpg")), "no picture").unwrap();
+        fs::create_dir(at(&("d".repeat(24) + ".png"))).unwrap();
+        std::os::unix::fs::symlink(&elsewhere[0], at(&("e".repeat(24) + ".png"))).unwrap();
+        let huge = fs::File::create(at(&("f".repeat(24) + ".png"))).unwrap();
+        huge.set_len(LARGEST_KEPT + 1).unwrap();
+        let mut shown = Shown::new(folder.path().into());
+        for name in ["bad.png".to_owned(), "0".repeat(24) + ".png"]
+            .into_iter()
+            .chain(["c.png", "c.jpg", "d.png", "e.png", "f.png"].map(|name| {
+                let (letter, kind) = name.split_once('.').unwrap();
+                format!("{}.{kind}", letter.repeat(24))
+            }))
+        {
+            let path = at(&name);
+            assert_eq!(
+                shown.line("show_image", path.to_str().unwrap(), ""),
+                None,
+                "{name}"
+            );
+        }
+        assert_eq!(shown.line("show_image", &elsewhere[0], ""), None);
+        assert_eq!(shown.line("show_image", "", ""), None);
+        assert!(shown.line("show_image", &files[0], "").is_some());
+    }
+
+    #[test]
+    fn a_reply_shows_four_with_captions_of_one_plain_line() {
+        let (folder, files) = kept("abcde");
+        let mut shown = Shown::new(folder.path().into());
+        let long = "x".repeat(LONGEST_CAPTION + 1);
+        let captions = [
+            ("Cat\0meme\n", "Catmeme"),
+            ("\u{7}", NO_CAPTION),
+            ("", NO_CAPTION),
+        ];
+        let captions = captions.into_iter().chain([(&*long, &long[1..])]);
+        for (file, (said, told)) in files.iter().zip(captions) {
+            let line = shown.line("show_image", file, said).unwrap();
+            assert_eq!(line["caption"], told);
+        }
+        assert_eq!(shown.line("show_image", &files[4], ""), None);
+    }
+
+    /// A picture can name the program, the device or the person that made it.
+    #[test]
+    fn nothing_but_the_picture_itself_is_handed_over() {
+        let (folder, files) = kept("a");
+        let end = DOT.len() - 12; // before its last chunk
+        let mut named = DOT[..end].to_vec();
+        let mut chunk = b"tEXtAuthor\0somebody".to_vec();
+        let mut check = flate2::Crc::new();
+        check.update(&chunk);
+        named.extend(u32::try_from(chunk.len() - 4).unwrap().to_be_bytes());
+        chunk.extend(check.sum().to_be_bytes());
+        named.extend(chunk);
+        named.extend(&DOT[end..]);
+        fs::write(&files[0], &named).unwrap();
+        let mut shown = Shown::new(folder.path().into());
+        let line = shown.line("show_image", &files[0], "").unwrap();
+        let sent = BASE64_STANDARD.decode(line["shown_image"].as_str().unwrap());
+        assert!(!sent.unwrap().windows(8).any(|part| part == b"somebody"));
+    }
+}

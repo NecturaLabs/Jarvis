@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from jarvis.config import FilesConfig
 
 _NAMES: dict[str, Any] = contract.FILES["names"]
-_WORKSPACE: dict[str, str] = contract.FILES["workspace"]
 _DATA: dict[str, list[str]] = _NAMES["credential_data"]
 # Files that hold a key, a token or a login, by names nothing else uses (shell-style, matched
 # case-blind). Never served to others, even from a workspace whose every name opens.

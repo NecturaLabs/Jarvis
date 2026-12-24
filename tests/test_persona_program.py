@@ -9,7 +9,6 @@ import itertools
 import json
 import logging
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -20,10 +19,9 @@ from typing import TYPE_CHECKING, Any, Final, override
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis import contract, paths
+from jarvis import contract
 from jarvis.operations import (
     OperationError,
-    OperationRefusedError,
     OperationStoppedError,
     handling,
     request_scope,
@@ -72,13 +70,11 @@ class Scripted(ToolProgram):
         return said
 
 
-def _tools(
-    folder: Path, program: ToolProgram, *, person: str = "owner"
-) -> list[tuple[Operation, dict[str, str], Path]]:
+def _tools(folder: Path, program: ToolProgram) -> list[tuple[Operation, dict[str, str], Path]]:
     """Return both operations with a change for each and its file."""
     style, settings = folder / "state/persona.json", folder / "config/config.toml"
-    store = PersonaStore(style, program, person=person)
-    details = OwnerDetails(settings, program=program, person=person, web=person == "user")
+    store = PersonaStore(style, program)
+    details = OwnerDetails(settings, program=program)
     return [(store.operation(), STYLE, style), (details.operation(), NAMED, settings)]
 
 
@@ -121,14 +117,13 @@ def test_a_change_without_an_answer_is_not_made_again(
     assert len(program.asked) == 2
 
 
-@pytest.mark.parametrize(("person", "whose"), [("owner", "owner"), ("user", "account")])
-def test_the_program_is_told_whose_they_are(tmp_path: Path, person: str, whose: str) -> None:
+def test_the_program_is_told_whose_they_are(tmp_path: Path) -> None:
     program = Scripted(*[{"done": {"text": "Done.", "ok": True}}] * 2)
     files = []
-    for op, args, file in _tools(tmp_path, program, person=person):
+    for op, args, file in _tools(tmp_path, program):
         _run(op, args)
         files.append({"file": str(file)})
-    assert [asked["whose"] for asked in program.asked] == [whose, whose]
+    assert [asked["whose"] for asked in program.asked] == ["owner", "owner"]
     assert [asked["setting"] for asked in program.asked] == files
 
 
@@ -213,31 +208,6 @@ def test_the_program_refuses_for_itself(tmp_path: Path, program: ToolProgram) ->
     assert said is not None
     assert "do not name Japanese" in said["failed"]["text"]
     assert {file: file.read_bytes() for file in before} == before
-
-
-@needs_program
-def test_an_account_never_gets_the_owners_files(program: ToolProgram) -> None:
-    """Also when a fault in Python names the owner's file for an account."""
-    refused = contract.MEMORY_TOOLS["refused"]["not_theirs"]
-    for state, settings in (
-        (paths.xdg_state_home() / paths.HOST_APP, paths.xdg_config_home() / paths.HOST_APP),
-        (
-            paths.xdg_state_home() / paths.HOST_APP / "sandbox",
-            paths.xdg_config_home() / paths.HOST_APP / "sandbox",
-        ),
-    ):
-        ops = [
-            PersonaStore(state / "persona.json", program, person="user").operation(),
-            OwnerDetails(settings / "config.toml", program=program, person="user").operation(),
-            OwnerDetails(settings / "config.toml", program=program, web=True).operation(),
-        ]
-        for op in ops:
-            with pytest.raises(OperationRefusedError, match=re.escape(refused)):
-                _run(op, STYLE if op.name == persona.NAME else NAMED)
-        assert not (state / "persona.json").exists()
-        assert not (settings / "config.toml").exists()
-        assert _run(PersonaStore(state / "persona.json", program).operation(), STYLE).ok
-        assert _run(OwnerDetails(settings / "config.toml", program=program).operation(), NAMED).ok
 
 
 LOCKS: Final = [(0, "state/persona.json.lock", 2.0), (1, "config/.config.toml.lock", 5.0)]

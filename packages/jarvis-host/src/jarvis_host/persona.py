@@ -71,13 +71,10 @@ class Style:
 class PersonaStore:
     """The owner's current style, in a private file (`kept` reads it, the tool changes it)."""
 
-    def __init__(
-        self, path: Path, program: ToolProgram | None = None, *, person: str = "owner"
-    ) -> None:
-        """Read the style of `person` in `path` (mode 0600). `program` changes it for the tool."""
+    def __init__(self, path: Path, program: ToolProgram | None = None) -> None:
+        """Read the style in `path` (mode 0600). `program` changes it for the tool."""
         super().__init__()
         self._program = program
-        self._person = person
         self._path = path
         self._file = StateFile(path, FILE_VERSION, "the saved style")
 
@@ -110,11 +107,6 @@ class PersonaStore:
         kept = self.kept()
         return style_note(kept.words, kept.language, heard=kept.heard)
 
-    def web_note(self) -> str:
-        """Only the style affects written replies. Preserve the supplied text."""
-        style = self.style()
-        return contract.PROMPT["notes"]["style_web"].format(style=style) if style else ""
-
     def _run(self, args: dict[str, Any]) -> Result:
         """Have the program make the change, which it does for the user's own request alone.
 
@@ -126,13 +118,11 @@ class PersonaStore:
         words = request.asked_words if request is not None and args.get("language") else ""
         # The model's JSON may hold half a character, which no other language reads in the file.
         given = obj(unbroken_json(args))
-        stopped, person = ENDED["style"], self._person
+        stopped = ENDED["style"]
         done = (
             None
             if self._program is None
-            else ask(
-                self._program, NAME, given, self._path, person=person, stopped=stopped, words=words
-            )
+            else ask(self._program, NAME, given, self._path, stopped=stopped, words=words)
         )
         if done is None:
             raise OperationError(_SAID["not_saved"])
@@ -140,13 +130,13 @@ class PersonaStore:
             return uncertain("style")
         return Result(done["text"], ok=done["ok"])
 
-    def operation(self, *, spoken: bool = True) -> Operation:
+    def operation(self) -> Operation:
         """Return `set_persona`."""
         codes = ", ".join(f"{code} {lang.name}" for code, lang in LANGUAGES.items())
         return Operation.of(
             "set_persona",
             self._run,
-            {"spoken": spoken, "codes": codes},
+            {"spoken": True, "codes": codes},
             spoken_summary=lambda args: (
                 "change how I talk"
                 if args.get("style") or args.get("language")
@@ -155,6 +145,6 @@ class PersonaStore:
         )
 
 
-def persona_store(tools: ToolsConfig, *, person: str = "owner") -> PersonaStore:
+def persona_store(tools: ToolsConfig) -> PersonaStore:
     """Return the style kept for every front end, with the program that changes it."""
-    return PersonaStore(paths.persona_file(), program_of(tools), person=person)
+    return PersonaStore(paths.persona_file(), program_of(tools))

@@ -53,7 +53,7 @@ use tokio::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 /// The longest line Python may send, so that no more is ever held: what the gate is asked, with the
 /// million characters a request keeps of what it read. Each may stand there twice, with six bytes in
 /// JSON. As `LONGEST_LINE` in `jarvis_host/rustgate.py`; Python sends no other call as long.
@@ -1100,7 +1100,7 @@ mod tests {
                 "foreign": false, "delegated": false, "scheduled": false, "overlap": false,
                 "noted": "", "private": false, "words": ["Read it"], "outside": [],
                 "first_outside": null, "heard": [], "lost": [], "keeps": 1000, "printed": [],
-                "before": {}, "inspected": [],
+                "before": {},
             },
             "settings": {
                 "class": "safe", "profile": "live", "web_root": "",

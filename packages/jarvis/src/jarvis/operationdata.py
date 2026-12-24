@@ -219,13 +219,3 @@ AGENT_ARGUMENTS: Final[dict[str, dict[str, Any]]] = parts_of(INDEX["agent_argume
 def limit(name: str, argument: str, rule: str) -> Any:  # ruff: ignore[any-type] - a number or a list
     """Return a rule of an argument (`maxLength`, `enum`), for the code that keeps to it too."""
     return parts_of(DEFINED[name]["parameters"]["properties"][argument][rule])
-
-
-def for_web(name: str) -> dict[str, Any]:
-    """Return what Jarvis Web says of an operation in other words, {} for none.
-
-    `description` stands for its own and `more` goes behind it. `properties` change the schema's,
-    where null takes one away, `arguments` are other descriptions of single ones, and with `brief`
-    the rest have none.
-    """
-    return definition(name).web if name in DEFINED else {}

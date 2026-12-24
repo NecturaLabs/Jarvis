@@ -1,20 +1,14 @@
 """Keep server verification summaries distinct from text the model may echo."""
 
 import re
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 from jarvis import contract
-
-if TYPE_CHECKING:
-    from collections.abc import Collection
 
 TEXTS: Final[dict[str, Any]] = contract.TEXTS["receipt"]
 INTERRUPTED: Final[str] = contract.TEXTS["service"]["interrupted"]
 LABEL: Final[str] = TEXTS["label"]
 KNOWN: Final[dict[str, str]] = TEXTS["known"]
-EDIT_FAILED: Final = KNOWN["edit_failed"]
-CHANGES_SAVED: Final = KNOWN["changes_saved"]
-UNCERTAIN: Final = KNOWN["uncertain"]
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 RECEIPT_SENTENCE = re.compile(
     r"(?:"
@@ -23,19 +17,6 @@ RECEIPT_SENTENCE = re.compile(
     + contract.PATTERNS["receipt_check"]
     + r")(?=\s|$)"
 )
-
-
-def edit_notes(reasons: Collection[str], *, unnamed: bool) -> list[str]:
-    """Return what to say of the edits that did not go through, by why each did not.
-
-    `unnamed` says that one was refused for a reason that is not in `reasons`.
-    """
-    notes = [EDIT_FAILED] if "failed" in reasons else []
-    if others := sorted(set(reasons) - {"failed"}):
-        notes.append(TEXTS["edits_not_run"].format(why=", ".join(others)))
-    if unnamed:
-        notes.append(TEXTS["edit_refused"])
-    return notes
 
 
 def _without_note(line: str) -> str:

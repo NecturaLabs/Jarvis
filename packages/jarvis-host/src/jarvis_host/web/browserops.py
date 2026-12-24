@@ -12,7 +12,6 @@ import json
 import re
 import unicodedata
 from dataclasses import replace
-from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
@@ -28,7 +27,6 @@ from jarvis.operations import (
 from jarvis.pictures import SHOWN_SIDE, PictureError, prepare
 from jarvis.policy import Origin
 from jarvis.redact import BOUND, TYPED, typed
-from jarvis_host.web import inspection
 from jarvis_host.web.browser import (
     MAX_PARTS,
     TYPABLE,
@@ -47,8 +45,6 @@ if TYPE_CHECKING:
     from jarvis_host.web.browser import Browser, View
     from jarvis_host.web.outgoing import Addresses
 
-# Every operation's name, known to `boundaries.classes` even where the browser is not offered.
-NAMES = frozenset({"browser_open", "browser_preview", "browser_act", "browser_screenshot"})
 _ALIKE: Final[dict[str, Any]] = contract.WEB["browser"]
 _SAID: Final[dict[str, str]] = contract.WEB["said"]["browser"]
 _DOES: Final[dict[str, str]] = contract.WEB["said"]["browser_does"]
@@ -176,8 +172,6 @@ def act_summary(args: dict[str, Any]) -> str:
 
     A link's words say where it goes as well: its name alone can say anything.
     """
-    if args.get("action", "element") != "element":
-        return f"preview {args['action']}"
     if args.get("text") and BOUND not in args:
         return _DOES["types"]  # nobody asked it yet whether that is a password
     words = " ".join(str(args.get("text", "")).split())
@@ -198,8 +192,6 @@ class BrowserOps:
         page_chars: int,
         shown: PictureCache | None = None,
         preview: Callable[[str], tuple[Browser, str]] | None = None,
-        act_preview_only: bool = False,
-        check_page: Callable[[View, str], None] | None = None,
         why_not: Callable[[str], str] = lambda _address: "",
         addresses: Addresses | None = None,
     ) -> None:
@@ -207,28 +199,21 @@ class BrowserOps:
 
         `page_chars` is the room for one result. With `shown`, where the chat keeps the pictures it
         shows, `browser_screenshot` is offered too. With `preview`, `browser_preview` is: it starts
-        a preview of the owner's own build at a path (ADR 0016) and returns its browser session
-        and first address, raising OperationError for a path that may not be served. With
-        `act_preview_only`, `browser_act` is offered only alongside `browser_preview` and refuses
-        public web pages (read-only on the public web, interactive on local workspace builds).
-        `why_not` says why an address no call named may not be reached (`Found.why_not`).
-        `addresses` learns the ones that pages and previews show.
+        a preview of the owner's own build at a path (ADR 0016) and returns its browser session and
+        first address, raising OperationError for a path that may not be served. `why_not` says why
+        an address no call named may not be reached (`Found.why_not`). `addresses` learns the ones
+        that pages and previews show.
         """
         super().__init__()
         self._web = self._browser = browser
         self._admit = admit
-        self._check_page = check_page
         self._why_not = why_not
         self._addresses = addresses
         self._allowed = set[str]()  # the sites a call named or that were asked about
         self._room = page_chars
         self._shown = shown
         self._start_preview = preview
-        self._act_preview_only = act_preview_only
-        self._generation = 0
         self._serial = 0
-        self._references: dict[str, str] = {}
-        self._preview_path = ""
         self._preview: Browser | None = None  # the open preview, while the model works in it
         self._preview_origin = ""  # its server's scheme and host, while it is open
         self._passwords: re.Pattern[str] | None = None  # those typed, in every way to write them
@@ -246,52 +231,24 @@ class BrowserOps:
 
     def _end_preview(self) -> None:
         """Close the open preview, if any, and drive the web session again."""
-        self._preview_path = ""
         preview, self._preview = self._preview, None
         self._preview_origin = ""
-        self._references.clear()
         self._browser = self._web
         if preview is not None:
             preview.close()
 
     # --- reading ----------------------------------------------------------------------------
 
-    def _fresh(self, elements: tuple[Element, ...]) -> tuple[Element, ...]:
-        self._references.clear()
-        displayed: list[Element] = []
-        for element in elements:
-            self._serial += 1
-            ref = f"e{self._serial}"
-            self._references[ref] = element.ref
-            displayed.append(replace(element, ref=ref))
-        return tuple(displayed)
-
-    def _native(self, value: object) -> str:
-        ref = _ref(value)
-        if not self._act_preview_only or self._preview is None:
-            return ref
-        if ref not in self._references:
-            msg = "This reference expired. Use the latest preview."
-            raise OperationError(msg)
-        return self._references[ref]
-
-    def _page(self, view: View, part: int = 1, requested: str = "") -> Result:
+    def _page(self, view: View, part: int = 1) -> Result:
         """Word what a page shows: its address, a part of its text and the elements it offers."""
         self._shows(view.url)
-        if self._check_page and self._preview is None:
-            self._check_page(view, requested or view.url)
         if self._addresses is not None:
             named = (element.name for element in view.elements)
             self._addresses.shown(view.url, view.text, *named, preview=self._in_preview())
         address, view = self._hidden(view.url), self._without_passwords(view)
         titled = _SAID["titled"].format(title=view.title, host=view.host, address=address)
         head = titled if view.title else _SAID["page"].format(address=address)
-        elements = view.elements
-        if self._act_preview_only and self._preview is not None:
-            self._generation += 1
-            elements = self._fresh(elements)
-            head = f"Private static preview {urlsplit(address).path}: {view.title}"
-        listed, count = _listed(elements, self._room // ELEMENT_SHARE)
+        listed, count = _listed(view.elements, self._room // ELEMENT_SHARE)
         room = max(self._room - len(head) - len(listed) - 200, 200)
         parts = _parts(view.text, room)
         number = min(part, len(parts))
@@ -310,18 +267,13 @@ class BrowserOps:
             total = len(view.elements)
             some = _SAID["elements_some"].format(count=count, total=total)
             lines.extend((some if count < total else _SAID["elements"], listed))
-        if self._act_preview_only and self._preview_origin:
-            lines = [line.replace(self._preview_origin, "[preview]") for line in lines]
         return Result(cut_inert("\n".join(lines), self._room), Origin.WEB, note=" ".join(notes))
 
     def _link_address(self, link: str) -> str:
-        public = self._check_page if self._preview is None else None
-        if public and (view := self._browser.view):
-            public(view, view.url)
-        address = self._browser.link(self._native(link))
+        address = self._browser.link(_ref(link))
         if self._addresses is not None:
             self._addresses.shown(address, preview=self._in_preview())
-        return self._admit(address) if public else address
+        return address
 
     def _ask(self, address: str) -> None:
         """Ask before the page at an address is reached or shown.
@@ -380,7 +332,7 @@ class BrowserOps:
             self._end_preview()  # a web address is the web session's, never the preview's
         try:
             address = self._link_address(link) if link else url
-            return self._page(self._reached(address, link=bool(link)), part, address)
+            return self._page(self._reached(address, link=bool(link)), part)
         except BrowserError as exc:
             raise OperationError(_SAID["unopened"].format(why=exc)) from exc
 
@@ -400,32 +352,13 @@ class BrowserOps:
             raise OperationError(msg)
         self._end_preview()
         session, address = self._start_preview(str(args["path"]))
-        self._preview_path = str(args["path"])
         self._preview = self._browser = session
         self._preview_origin = _origin(address)
         try:
-            page = self._page(session.open(address), int(args.get("part", 1)))
-            result = self._observed(page, {}, "") if session.preview_build is not None else page
+            return self._page(session.open(address), int(args.get("part", 1)))
         except BrowserError as exc:
             self._end_preview()
             raise OperationError(_SAID["unpreviewed"].format(why=exc)) from exc
-        if not result.ok:
-            self._end_preview()
-        return result
-
-    def _refresh_preview(self) -> None:
-        """Reopen an idle private page only for fresh observations, never to replay an action.
-
-        Raises:
-            OperationError: the private build is no longer available.
-        """
-        if (
-            self._act_preview_only
-            and self._preview
-            and self._preview_path
-            and self._preview.view is None
-        ) and not self.preview({"path": self._preview_path}).ok:
-            raise OperationError("The current preview could not be reopened.")
 
     def screenshot(self, args: dict[str, Any]) -> Result:
         """Show the owner one screen of the open page in the chat.
@@ -435,15 +368,12 @@ class BrowserOps:
         Raises:
             OperationError: no page is open, or the picture could not be taken, read or kept.
         """
-        self._refresh_preview()
         view = self._browser.view
         if self._shown is None:
             msg = "pictures can only be shown in the chat window"
             raise OperationError(msg)
         if view is None:
             raise OperationError(_SAID["nothing_open"])
-        if self._check_page and self._preview is None:
-            self._check_page(view, view.url)
         part = int(args.get("part", 1))
         try:
             shot = self._browser.screenshot(part)
@@ -455,11 +385,7 @@ class BrowserOps:
         shot = replace(shot, title=self._hidden(shot.title))
         try:
             picture = prepare(data, shot.title or host, max_side=SHOWN_SIDE)
-            path = (
-                self._shown.keep(picture)
-                if not (self._act_preview_only and self._preview is not None)
-                else None
-            )
+            path = self._shown.keep(picture)
             # The model checks what it built. Its name is Jarvis's own: a page's title is the
             # page's words, and the picture's name reaches the model outside any data wrapper.
             look = prepare(data, _SAID["look"].format(number=part))
@@ -468,8 +394,6 @@ class BrowserOps:
         except OSError as exc:
             why = exc.strerror or type(exc).__name__
             raise OperationError(_SAID["unkept"].format(why=why)) from exc
-        if path is None:
-            return Result(f"Private preview capture {part}.", Origin.WEB, look=look)
         return Result(
             _SAID["screen"].format(number=part, host=host),
             Origin.WEB,
@@ -481,11 +405,6 @@ class BrowserOps:
 
     # --- acting -----------------------------------------------------------------------------
 
-    def _check_act_allowed(self) -> None:
-        if self._act_preview_only and (self._preview is None or self._browser is not self._preview):
-            msg = "browser_act is only allowed on a local browser_preview page, not public websites"
-            raise OperationRefusedError(msg)
-
     def bind(self, args: dict[str, Any]) -> dict[str, Any]:
         """Bind a click or typing to the element the page shows now, before it runs.
 
@@ -495,22 +414,8 @@ class BrowserOps:
             OperationError: no page is open, the page shows no such element, or text is to be
                 typed into an element that takes none.
         """
-        self._check_act_allowed()
-        if args.get("action") == "observe":
-            self._refresh_preview()
         view = self._browser.view
-        if self._act_preview_only:
-            commands = inspection.commands(args)
-            if view is None:
-                msg = "Open a fresh preview."
-                raise OperationError(msg)
-            args = {**args, "generation": self._generation}
-            if args.get("action", "element") != "element":
-                return {**args, "commands": commands, "page": view.url}
-        return self._bind_element(args, view)
-
-    def _bind_element(self, args: dict[str, Any], view: View | None) -> dict[str, Any]:
-        ref = self._native(args.get("element", ""))
+        ref = _ref(args.get("element", ""))
         element = view.element(ref) if view is not None else None
         if view is None or element is None:
             raise OperationError(_SAID["no_element"])
@@ -612,10 +517,6 @@ class BrowserOps:
                 the browser did not answer, or the page could not be read afterwards.
             OperationError: the page changed, or the click or typing failed.
         """
-        self._check_act_allowed()
-        if self._act_preview_only and args.get("generation") != self._generation:
-            msg = "The preview changed. Use the latest view."
-            raise OperationError(msg)
         hidden = self._bound.pop(args["hidden"], None) if "hidden" in args else {}
         if hidden is None:
             raise OperationError(_SAID["closed"])
@@ -623,77 +524,29 @@ class BrowserOps:
         args = {**args, **hidden}
         page, words = str(args["page"]), str(args.get("text", "")).strip()
         try:
-            before = self._browser.observe() if self._act_preview_only else {}
-            view = self._apply(args, page, words, password=password)
-            result = self._page(view)
+            return self._page(self._apply(args, page, words, password=password))
         except UncertainActionError as exc:
             raise UncertainOutcomeError(_SAID["uncertain"].format(why=exc)) from exc
         except BrowserError as exc:
             raise OperationError(_SAID["undone"].format(why=exc)) from exc
-        if not self._act_preview_only or self._browser.preview_build is None:
-            return result
-        try:
-            return self._observed(result, before, str(args.get("expect", "")))
-        except BrowserError as exc:
-            self._end_preview()
-            msg = "The input was sent but the result could not be checked."
-            raise UncertainOutcomeError(msg) from exc
 
     def _apply(self, args: dict[str, Any], page: str, words: str, *, password: bool) -> View:
-        if "commands" in args:
-            view = self._browser.preview_action(args["commands"], page)
-        else:
-            expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
-            if words:
-                view = self._browser.fill(
-                    expect,
-                    page,
-                    words,
-                    submit=bool(args.get("submit", True)),
-                    password=password,
-                )
-            else:
-                goes_to = args.get("goes_to")
-                view = self._browser.click(expect, page, None if goes_to is None else str(goes_to))
-        return view
-
-    def _observed(self, result: Result, before: dict[str, Any], check: str) -> Result:
-        after = self._browser.observe()
-        digest = self._browser.preview_build
-        build = digest() if digest else ""
-        complete = bool(build and after.get("status") == HTTPStatus.OK and not after.get("failed"))
-        ok = complete and (not check or inspection.compare(before, after, check))
-        measured = self._hidden(json.dumps(after, ensure_ascii=False))[:1200]
-        measured = measured.replace(self._preview_origin, "[preview]")
-        report = f"Output manifest {build[:12] or 'incomplete'}. {measured}\n{result.text}"
-        note = result.note
-        if not complete:
-            note = "A preview asset or response was missing. Check the build and reopen it."
-        elif check:
-            note = f"Measured {check}: {'passed' if ok else 'failed'}. {note}"
-        return inspection.Observation(
-            cut_inert(report, self._room),
-            Origin.WEB,
-            ok=ok,
-            note=note,
-            acted=bool(before),
-            build=build,
-            check=check,
-            measured=measured,
-            initial=inspection.initial_state(before),
-            viewport=(after.get("width", 0), after.get("height", 0)),
-        )
+        expect = Element(str(args["element"]), str(args["role"]), str(args["name"]))
+        if words:
+            submit = bool(args.get("submit", True))
+            return self._browser.fill(expect, page, words, submit=submit, password=password)
+        goes_to = args.get("goes_to")
+        return self._browser.click(expect, page, None if goes_to is None else str(goes_to))
 
     # --- the operations ---------------------------------------------------------------------
 
     def operations(self) -> list[Operation]:
         """Return the browser operations; `browser_screenshot` only where pictures are shown."""
-        offer_act = not self._act_preview_only or self._start_preview is not None
         ops = [
             Operation.of(
                 "browser_open",
                 self.open,
-                {"web": self._act_preview_only},
+                {"web": False},
                 # An address stays as read; reading on (`part` alone) follows the open page
                 kept=lambda args: bool(args.get("url")),
             ),
@@ -707,19 +560,13 @@ class BrowserOps:
                 if self._start_preview is not None
                 else []
             ),
-            *(
-                [
-                    Operation.of(
-                        "browser_act",
-                        self.act,
-                        {"web": self._act_preview_only},
-                        unsteered=lambda _args: self._in_preview(),
-                        spoken_summary=act_summary,
-                        prepare=self.bind,
-                    )
-                ]
-                if offer_act
-                else []
+            Operation.of(
+                "browser_act",
+                self.act,
+                {"web": False},
+                unsteered=lambda _args: self._in_preview(),
+                spoken_summary=act_summary,
+                prepare=self.bind,
             ),
         ]
         if self._shown is not None:
@@ -727,9 +574,6 @@ class BrowserOps:
                 Operation.of(
                     "browser_screenshot",
                     self.screenshot,
-                    prepare=(lambda args: {**args, "private_preview": self._preview is not None})
-                    if self._act_preview_only
-                    else None,
                 )
             )
         return ops

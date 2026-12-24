@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 type Input = Literal["mic", "pc"]
-INPUTS: tuple[Input, ...] = ("mic", "pc")
 FILE_VERSION = 1  # mutes.json: {"version", "mic", "pc"}
 
 

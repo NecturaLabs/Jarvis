@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from jarvis import config
+from jarvis.voiceconfig import BlueTtsVoiceConfig, PocketTtsVoiceConfig
 from jarvis_host import pockettts, voicefallback, voices
 from jarvis_host.audio import POCKETTTS_PREFIX, voice_files
 from jarvis_host.cli import doctor as cli_doctor
@@ -251,11 +252,11 @@ def test_pockettts_config_catalogue_fallback_and_webchat(tmp_path: Path) -> None
     pockettts.save_voice_npz(voice_path, np.ones((1, 4, 8), dtype=np.float32), {"gain_db": -4.0})
 
     with pytest.raises(ValueError, match=r"absolute path of a \.npz file"):
-        config.PocketTtsVoiceConfig(file=tmp_path / "wrong.json")
+        PocketTtsVoiceConfig(file=tmp_path / "wrong.json")
 
     pocket_cfg = config.PocketTtsConfig(
         voices={
-            "butler": config.PocketTtsVoiceConfig(
+            "butler": PocketTtsVoiceConfig(
                 file=voice_path,
                 about="smooth British assistant",
                 gender="male",
@@ -315,7 +316,7 @@ def test_pockettts_webchat_preview_and_cli(
     voice_path = tmp_path / "butler.npz"
     pockettts.save_voice_npz(voice_path, np.ones((1, 4, 8), dtype=np.float32), {"gain_db": -4.0})
     pocket_cfg = config.PocketTtsConfig(
-        voices={"butler": config.PocketTtsVoiceConfig(file=voice_path, gender="male")}
+        voices={"butler": PocketTtsVoiceConfig(file=voice_path, gender="male")}
     )
     calls: list[str] = []
     cfg = config.Config(
@@ -364,8 +365,8 @@ def test_pocket_cloning_resample_and_prompt_builder(tmp_path: Path) -> None:
 
 
 def test_local_voice_settings_stay_frozen(tmp_path: Path) -> None:
-    blue = config.BlueTtsVoiceConfig(file=tmp_path / "blue.json")
-    pocket = config.PocketTtsVoiceConfig(file=tmp_path / "pocket.npz")
+    blue = BlueTtsVoiceConfig(file=tmp_path / "blue.json")
+    pocket = PocketTtsVoiceConfig(file=tmp_path / "pocket.npz")
     for voice in (blue, pocket):
         with pytest.raises(ValueError, match="frozen"):
             voice.file = tmp_path / "changed"  # ty: ignore[invalid-assignment] - test runtime immutability

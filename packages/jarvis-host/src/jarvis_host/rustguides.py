@@ -187,7 +187,6 @@ class Prompt:
     """The prompt that a list of guides is for."""
 
     channel: str
-    web: bool = False
     coding: bool = False
     offered: frozenset[str] | None = None  # the tools the model has; None: any
     reads: bool = True  # whether `read_skill` is one of them
@@ -217,7 +216,7 @@ def section(
             for skill in found
         ],
         "omarchy": [asdict(skill) for skill in catalog],
-        "web": prompt.web,
+        "web": False,
         "channel": prompt.channel,
         "coding": prompt.coding,
         "offered": None if prompt.offered is None else sorted(prompt.offered),
@@ -344,7 +343,7 @@ class Guides:
 
     def section(self, prompt: Prompt) -> str:
         """Return the prompt's list of guides, "" when there are none."""
-        found, catalog = self.every(web=prompt.web), () if prompt.web else self.catalog()
+        found, catalog = self.every(web=False), self.catalog()
         on = self.loaded().always_on(prompt.slot)  # their text is in the prompt already
         return section(self._program, prompt, found, catalog, on) or ""
 

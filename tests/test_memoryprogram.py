@@ -224,8 +224,6 @@ def test_no_link_in_a_web_profile_leads_to_the_memories_of_another(
     monkeypatch.setattr("jarvis_host.toolprogram.shared", lambda _chosen: program)
     with pytest.raises(LinkError):
         memories.memory_store(mine, ToolsConfig())
-    with pytest.raises(LinkError):
-        memories.recalled(mine, "What colour is the bike of Ann?", ToolsConfig())
     assert not program.asked
     assert theirs.count() == 1
 

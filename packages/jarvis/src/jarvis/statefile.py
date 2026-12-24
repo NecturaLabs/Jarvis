@@ -337,20 +337,6 @@ class StateFile:
         self._prune()
         return aside
 
-    def keep_copy(self) -> Path | None:
-        """Keep the file as it is now as `<name>.bad-<UTC time>` too, for a write that drops some.
-
-        The file stays in its place. None when no copy could be made (logged).
-        """
-        aside = self._aside()
-        try:
-            os.link(self.path, aside, follow_symlinks=False)
-        except OSError as exc:
-            log.warning("the file holding %s could not be copied: %s", self.what, exc)
-            return None
-        self._prune()
-        return aside
-
     def _aside(self) -> Path:
         """Return a name of its own for a copy: the second, then its nanoseconds."""
         second = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

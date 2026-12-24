@@ -2,10 +2,7 @@
 
 import codecs
 
-from jarvis import contract
-
 BINARY_PROBE = 8192
-_SAID: dict[str, str] = contract.FILES["append"]  # after the name of the file
 
 
 def text_encoding(data: bytes) -> tuple[str, int] | None:

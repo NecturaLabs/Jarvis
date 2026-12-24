@@ -13,7 +13,7 @@ import messages
 import numpy as np
 import pytest
 
-from jarvis import config, config_migrate, contract, model, operationdata, todos
+from jarvis import config, config_migrate, contract, operationdata, todos
 from jarvis_host import activity
 from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.spotify.api import SpotifyApi
@@ -216,10 +216,8 @@ def test_numbers_and_notes_read_as_in_the_client_and_on_the_page() -> None:
         assert titles.provisional_title(message) == title
 
 
-def test_models_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> None:
+def test_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> None:
     words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
-    for name, label in words["model"]:
-        assert model.short_model_name(name) == label
     for text, shown in words["stars"]:
         page = html.unescape(artifact_view.render_markdown_html(text))
         assert page.strip() == f"<p>{shown}</p>"

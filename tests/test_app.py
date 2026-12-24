@@ -5,13 +5,12 @@ import time
 from pathlib import Path
 from typing import Any, Literal, override
 
-import httpx
 import pytest
 from guides_read import osskills
 from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import __version__, offers, paths
+from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import (
@@ -23,7 +22,6 @@ from jarvis.config import (
     CodingConfig,
     Config,
     FilesConfig,
-    ModelConfig,
     PersonaConfig,
     PrivacyConfig,
     SpotifyConfig,
@@ -31,7 +29,6 @@ from jarvis.config import (
     ToolsConfig,
 )
 from jarvis.longterm.store import MemoryStore
-from jarvis.model import StrataModel
 from jarvis.operations import (
     Operation,
     OperationError,
@@ -1482,44 +1479,6 @@ def test_the_persona_renders_as_set() -> None:
     assert 'Address the owner as "boss" now and then, never in every sentence.' in prompt
 
 
-def test_a_browser_persona_is_a_description_under_the_rules() -> None:
-    persona = PersonaConfig(name="Friday", personality="a quick-witted helper")
-
-    web = system_prompt(Config(persona=persona), "chat", via="web")
-    desktop = system_prompt(Config(persona=persona), "chat")
-
-    assert web.startswith("You are Friday. You run on the Jarvis server")
-    assert "The user describes how you come across: a quick-witted helper." in web
-    assert "Every other rule here comes first: these shape only how you say things." in web
-    assert desktop.startswith("You are Friday, a quick-witted helper. You run on this computer")
-    assert "The user describes" not in desktop
-    earlier = "Earlier replies in this chat may use another name or manner"
-    assert f"{earlier} from before the user changed them: answer as Friday" in web
-    assert earlier not in desktop
-
-
-def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
-    web = system_prompt(Config(), "chat", via="web", reported_model="example4-teacher-v3")
-    assert "example4" not in web
-    window = channel_limits(Config(), "chat").context_tokens
-    # Without these two it made them up.
-    assert f"Version: {__version__}. Context window: {window} tokens." in web
-    for name in ("Strata", "Qwen", "Kokoro", "BlueTTS", "Whisper", "Voxtype", "SearXNG"):
-        assert name.casefold() not in web.casefold()
-
-
-def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    # Web chat never sings, and a rule there about not singing made the model tell people asking
-    # for a song's lyrics that it can't sing.
-    web = system_prompt(Config(), "chat", via="web")
-    desktop = system_prompt(Config(), "chat")
-
-    assert not re.search(r"\bsing", web, re.IGNORECASE)
-    assert "sing" in offers.shut_out("web")  # nor is the tool offered there
-    assert "- Only the voice service sings, so `sing` is offered only while it runs." in desktop
-    assert "lyrics out instead.\n- Report what the tool results say" in desktop
-
-
 def test_the_prompt_names_its_version_and_model_only_when_asked() -> None:
     prompt = system_prompt(Config(), "chat")
     assert "served by Strata. Name these only when asked." in " ".join(prompt.split())
@@ -1722,42 +1681,3 @@ def test_the_built_agent_keeps_its_session_and_lists_the_earlier_ones(
     assert "plan the garden beds" in str(model.seen[0][0]["content"])
     files = {p.stem for p in paths.transcripts_dir().glob("*.jsonl")}
     assert files == {earlier, jarvis.agent.memory.session}
-
-
-def test_supplied_model_client_applies_coding_mode_timeout_and_sampling() -> None:
-    seen: list[tuple[dict[str, Any], float]] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200, json={"data": [{"id": "fixture", "status": {"value": "loaded"}}]}
-            )
-        timeout = request.extensions.get("timeout", {})
-        read_s = float(timeout.get("read", 0.0)) if isinstance(timeout, dict) else 0.0
-        seen.append((json.loads(request.content), read_s))
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"role": "assistant", "content": "Ready."}}]},
-        )
-
-    supplied = StrataModel(
-        ModelConfig(
-            base_url="http://127.0.0.1:9999/v1",
-            model="alias",
-            temperature=0.7,
-            thinking_temperature=0.5,
-            request_timeout_s=120.0,
-        ),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-        clock=lambda: 100.0,
-        pin_prefix=False,
-    )
-    jarvis = build(Config(), via="web", model_client=supplied, conversation_mode="coding")
-
-    jarvis.agent.handle("Check the code.", Hooks())
-
-    body, read_s = seen[0]
-    assert "temperature" not in body  # coding mode uses model-card sampling ("model")
-    assert "strata_prefix" not in body  # pin_prefix=False preserved
-    assert read_s == pytest.approx(Config().coding.request_timeout_s)

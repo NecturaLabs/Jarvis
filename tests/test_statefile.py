@@ -465,17 +465,6 @@ def test_a_damaged_or_newer_file_nothing_read_is_set_aside_before_it_is_written_
     assert '"new"' in path.read_text(encoding="utf-8")
 
 
-def test_a_copy_leaves_the_file_and_only_the_newest_copies_are_kept(tmp_path: Path) -> None:
-    path = tmp_path / "state.json"
-    file = StateFile(path, 1, "the state")
-    file.write({"a": 1})
-
-    copies = [file.keep_copy() for _ in range(KEPT_BAD + 2)]
-
-    assert json.loads(path.read_text(encoding="utf-8"))["a"] == 1
-    assert set_aside_copies(path) == copies[2:]
-
-
 @pytest.mark.parametrize("failing", [1, 2])
 def test_a_change_never_starts_from_nothing_while_a_good_file_is_there(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: int

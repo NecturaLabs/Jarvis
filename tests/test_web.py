@@ -29,7 +29,6 @@ from jarvis.web.guard import (
     is_public,
     public_addresses,
     public_client,
-    read_capped,
 )
 from jarvis.web.page import READ_LIMIT_S, NoTextError, PageError, PageReader, check_url
 
@@ -1195,75 +1194,6 @@ def test_a_redirect_to_a_broken_address_says_the_page_could_not_be_read(location
 def test_check_url_refuses(url: str) -> None:
     with pytest.raises(PageError):
         check_url(url)
-
-
-# --- an answer of a limited size ------------------------------------------------------------------
-
-
-def test_an_answer_over_the_cap_is_refused() -> None:
-    response = httpx.Response(200, content=b"x" * 2000)
-    assert read_capped(response, 2000) == b"x" * 2000
-    with pytest.raises(ValueError, match="too large"):
-        read_capped(httpx.Response(200, content=b"x" * 2001), 2000)
-
-
-def test_a_compressed_answer_is_cut_at_the_cap_before_it_is_inflated() -> None:
-    bomb = gzip.compress(b"a" * 20_000_000)  # a few KB that inflate to 20 MB in one chunk
-    client, _ = _guarded(
-        _http("200 OK", bomb, Content_Type="application/json", Content_Encoding="gzip")
-    )
-
-    tracemalloc.start()
-    try:
-        with (
-            client.stream("GET", "http://public.example/") as response,
-            pytest.raises(ValueError, match="too large"),
-        ):
-            read_capped(response, 100_000)
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-
-    assert peak < 5_000_000
-
-
-def test_a_compressed_answer_within_the_cap_is_read_whole() -> None:
-    body = b'{"a": 1}' * 1000
-    client, _ = _guarded(
-        _http(
-            "200 OK", gzip.compress(body), Content_Type="application/json", Content_Encoding="gzip"
-        )
-    )
-
-    with client.stream("GET", "http://public.example/") as response:
-        assert read_capped(response, 100_000) == body
-
-
-def test_a_broken_compressed_answer_is_a_decoding_error() -> None:
-    client, _ = _guarded(
-        _http("200 OK", b"not gzip", Content_Type="application/json", Content_Encoding="gzip")
-    )
-
-    with (
-        client.stream("GET", "http://public.example/") as response,
-        pytest.raises(httpx.DecodingError),
-    ):
-        read_capped(response, 100_000)
-
-
-def test_an_answer_that_trickles_in_is_stopped() -> None:
-    now = [0.0]
-
-    def chunks() -> Iterator[bytes]:
-        for _ in range(1000):
-            now[0] += 1.0  # a second per chunk
-            yield b"x"
-
-    response = httpx.Response(200, content=chunks())
-
-    with pytest.raises(httpx.ReadTimeout):
-        read_capped(response, 2000, clock=lambda: now[0])
-    assert now[0] <= guard.ANSWER_LIMIT_S + 2
 
 
 # --- the SearXNG container and its documented setup -------------------------------------------

@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent.hooks import Hooks
     from jarvis.agent.turn import TurnState
-    from jarvis.operations import Operation, Request, Result
+    from jarvis.operations import Operation, Result
 
 log = logging.getLogger(__name__)
 
@@ -257,17 +257,6 @@ def heard_again(row: dict[str, Any]) -> Heard:
             return Heard(origin, text)
         refs.append(FileReference(*ref))
     return Heard(origin, text, bool(row.get("listing")), tuple(refs), row["prose"])
-
-
-def take_in(request: Request, heard: Heard) -> None:
-    """Note outside text that another part of the request's work read."""
-    request.saw(
-        heard.origin,
-        heard.text,
-        printed=() if heard.listing else None,
-        entries=heard.entries,
-        prose=heard.prose,
-    )
 
 
 def clear_tool_result(

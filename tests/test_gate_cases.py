@@ -81,8 +81,6 @@ def _happens(request: Request, one: Json) -> None:
             request.ran(tool, args)
         case {"said": words}:
             request.added(words)
-        case {"inspected": files}:  # in a web chat: it looked at their names and text
-            request.inspections.update(dict.fromkeys(files, ("", 0, 1)))
         case {"taken_over": heard}:
             request.take_over(heard, pc_overlap=one["overlap"])
         case _:

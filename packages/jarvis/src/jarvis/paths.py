@@ -316,8 +316,3 @@ def memory_file() -> Path:
 def persona_file() -> Path:
     """Return the file that keeps the style the owner asked Jarvis to talk in (`set_persona`)."""
     return state_dir() / "persona.json"
-
-
-def workspace_ledger_file() -> Path:
-    """Return the legacy workspace ledger file (kept for wipe)."""
-    return state_dir() / "workspace-files.json"

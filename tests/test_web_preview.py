@@ -14,7 +14,7 @@ from waiting import wait_until
 
 from jarvis.config import Config, FilesConfig
 from jarvis.operations import OperationError
-from jarvis_host.app import preview_starter
+from jarvis_host.app import files_boundary, preview_starter
 from jarvis_host.pc.files import Boundary, FileRefusalError
 from jarvis_host.web import preview
 from jarvis_host.web.browser import Browser, BrowserError
@@ -474,7 +474,17 @@ def test_workspace_root_preview_allowed_only_when_opted_in(home: Path) -> None:
     (ws / "index.html").write_text("<h1>Root build</h1>", encoding="utf-8")
     cfg = Config(files=FilesConfig(workspace=str(ws), read_roots=[str(ws)], write_roots=[str(ws)]))
     desktop = preview_starter(cfg, "/usr/bin/agent-browser", home)
-    web = preview_starter(cfg, "/usr/bin/agent-browser", home, allow_workspace_root=True)
+
+    def whole(path: str) -> tuple[Browser, str]:  # as the page reader opens one for Jarvis Web
+        boundary = files_boundary(cfg, home)
+        return preview.open_preview(
+            path,
+            boundary,
+            "/usr/bin/agent-browser",
+            home / "preview",
+            idle_close_s=60,
+            allow_workspace_root=True,
+        )
 
     with pytest.raises(OperationError):
         desktop(str(ws / "index.html"))
@@ -482,7 +492,7 @@ def test_workspace_root_preview_allowed_only_when_opted_in(home: Path) -> None:
         desktop(str(ws))
 
     for target, expected in ((str(ws), "/"), (str(ws / "index.html"), "/index.html")):
-        session, address = web(target)
+        session, address = whole(target)
         try:
             assert address.startswith("http://127.0.0.1:")
             assert address.endswith(expected)

@@ -52,8 +52,6 @@ pub struct Here {
     pub state: PathBuf,
     /// The transcript of this session, if it has one.
     pub session: Option<PathBuf>,
-    /// The model that answers, when it is not told from the settings.
-    pub model: Option<String>,
 }
 
 /// How much one request may do.
@@ -277,9 +275,6 @@ impl Here {
 
     /// The model in plain words, and what only a question about the setup needs.
     fn model(&self, strata: &Strata) -> (String, Vec<String>) {
-        if let Some(model) = &self.model {
-            return (say("model_reported", &[("model", model)]), Vec::new());
-        }
         let sees = |place: &str, sees: bool| {
             let no = if sees { "" } else { "no_" };
             say(&format!("{no}pictures_{place}"), &[])
