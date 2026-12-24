@@ -353,10 +353,11 @@ impl Access {
                 "INSERT INTO flow VALUES (?, ?, ?)",
                 params![hashed(state), exchange, now + FLOW_SECONDS],
             )?;
+            // Those of a sign-in and the links a computer asks for do not push each other out.
             db.execute(
                 "DELETE FROM flow WHERE rowid IN (SELECT rowid FROM flow \
-                 WHERE verifier LIKE '%:%' ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
-                [MOST_FLOWS],
+                 WHERE (verifier LIKE '%:%') = ? ORDER BY rowid DESC LIMIT -1 OFFSET ?)",
+                params![exchange.contains(':'), MOST_FLOWS],
             )
         })?;
         Ok(())
@@ -974,4 +975,36 @@ fn browser_of(agent: &str) -> (&'static str, &'static str) {
         found.map_or("", |(_, name)| *name)
     };
     (first(&BROWSERS), first(&SYSTEMS))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trials::Kept;
+
+    #[test]
+    fn only_so_many_of_each_kind_wait_and_neither_takes_the_others_place() {
+        let kept = Kept::new("");
+        let written = json!({"email": ".+", "discord_id": "[0-9]+"});
+        let written: crate::words::Written = serde_json::from_value(written).unwrap();
+        let access = Access {
+            db: kept.db(),
+            patterns: written.try_into().unwrap(),
+            is_local: false,
+        };
+        access.prepare().unwrap();
+        access.begin("a sign-in", "verifier:").unwrap();
+        for at in 0..=MOST_FLOWS {
+            access.begin(&format!("link {at}"), "account").unwrap();
+        }
+        let waits = |state: &str| access.peek(state).unwrap().is_some();
+        assert!(!waits("link 0"), "the oldest makes room");
+        assert!(waits("link 1") && waits(&format!("link {MOST_FLOWS}")));
+        assert!(waits("a sign-in"));
+        for at in 0..=MOST_FLOWS {
+            access.begin(&format!("sign-in {at}"), "verifier:").unwrap();
+        }
+        assert!(!waits("a sign-in") && !waits("sign-in 0"));
+        assert!(waits("sign-in 1") && waits("link 1"));
+    }
 }
