@@ -1,7 +1,6 @@
 """Nothing that was asked for is lost or done twice when one web server follows another (ADR 0070).
 
-Each test runs with the Python server before the Rust one, the other way round, and with two Rust
-ones. The first ends as for an update (`drain`), or its state is copied as a crash would leave it.
+The first ends as for an update (`drain`), or its state is copied as a crash would leave it.
 """
 
 import shutil
@@ -13,7 +12,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import pytest
 from front_chats import Served, Working
 from front_files import Workspaces
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import Side, serving
 from waiting import wait_until
 
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.engine import EngineSandbox
 
-pytestmark = needs_program  # both servers, in each order
+pytestmark = needs_program
 CHAT = "c" * 32
 PICTURE = "b" * 32
 PNG = bytes.fromhex(
@@ -51,45 +50,33 @@ class _Changeover:
     """Servers that follow each other over one state."""
 
     folder: Path
-    is_rust: tuple[bool, bool]
     crashes: bool
     opened: ExitStack
 
-    def _serve(self, root: Path, number: int, before: Side | None) -> Served:
+    def _serve(self, root: Path, before: Side | None) -> Served:
         worker = Working(Workspaces(self.folder / "files"))
         self.opened.callback(worker.closing.set)
         sandbox = cast("EngineSandbox", worker)
-        side = self.opened.enter_context(
-            serving(root, rust=self.is_rust[number], before=before, sandbox=sandbox)
-        )
-        self.opened.callback(worker.closing.set)
+        # The program goes first: a worker that ended before it would be a reply that was stopped.
+        side = self.opened.enter_context(serving(root, before=before, sandbox=sandbox))
         return Served(side, worker)
 
     def first(self) -> Served:
-        return self._serve(self.folder / "first", 0, None)
+        return self._serve(self.folder / "first", None)
 
     def second(self, first: Served) -> Served:
         root = first.side.site.root
         if self.crashes:
             _copy(root, self.folder / "second")
-            return self._serve(self.folder / "second", 1, first.side)
-        first.side.site.chat.drain()
+            return self._serve(self.folder / "second", first.side)
         self.opened.close()
-        return self._serve(root, 1, first.side)
-
-
-@pytest.fixture(params=["python-rust", "rust-python", "rust-rust"])
-def servers(request: pytest.FixtureRequest) -> tuple[bool, bool]:
-    first, second = request.param.split("-")
-    return first == "rust", second == "rust"
+        return self._serve(root, first.side)
 
 
 @pytest.fixture(params=["update", "crash"])
-def changeover(
-    request: pytest.FixtureRequest, servers: tuple[bool, bool], tmp_path: Path
-) -> Generator[_Changeover]:
+def changeover(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[_Changeover]:
     with ExitStack() as opened:
-        yield _Changeover(tmp_path, servers, request.param == "crash", opened)
+        yield _Changeover(tmp_path, request.param == "crash", opened)
 
 
 def test_a_request_the_line_and_the_queue_go_on(changeover: _Changeover) -> None:
@@ -115,15 +102,13 @@ def test_a_request_the_line_and_the_queue_go_on(changeover: _Changeover) -> None
     assert second.worker.began.count("One") == 1
     assert "Two" not in second.worker.began  # nobody is known to be signed in who sent it
     # An answer is there to read a moment before its request has let go of the account.
-    assert wait_until(lambda: not second.side.site.chat.holds(second.side.kept["tester profile"]))
+    assert wait_until(lambda: not second.is_busy())
     for item in waiting:
         sent = second.ask("/api/queue/send", {"chat": chat, "id": item["id"]})
         assert sent.status_code == 200, sent.text
         second.end(item["text"])
         assert wait_until(lambda: second.said(chat)[-1:] == ["Done."])
-        assert wait_until(
-            lambda: not second.side.site.chat.holds(second.side.kept["tester profile"])
-        )
+        assert wait_until(lambda: not second.is_busy())
     assert second.said(chat) == ["One", "Done.", "Two", "Done.", "Three", "Done."]
     assert second.worker.pictures[second.worker.began.index("Two")] == 1
     assert len(second.worker.began) == 4
@@ -189,8 +174,7 @@ def test_a_chat_that_was_being_summed_up_stays_whole(changeover: _Changeover) ->
         asked.exception(20)  # its answer went with the first server
 
 
-@pytest.mark.parametrize("rust", [False, True])
-def test_neither_side_waits_for_good_when_both_are_busy(tmp_path: Path, *, rust: bool) -> None:
+def test_neither_side_waits_for_good_when_both_are_busy(tmp_path: Path) -> None:
     """Many requests of several accounts share one turn, and nobody reads their many events."""
 
     class _Busy(Working):
@@ -206,7 +190,7 @@ def test_neither_side_waits_for_good_when_both_are_busy(tmp_path: Path, *, rust:
             return "Done."
 
     worker = _Busy(Workspaces(tmp_path / "files"))
-    with serving(tmp_path / "state", rust=rust, sandbox=cast("EngineSandbox", worker)) as side:
+    with serving(tmp_path / "state", sandbox=cast("EngineSandbox", worker)) as side:
         server = Served(side, worker)
 
         def talk(who: str) -> None:

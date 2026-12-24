@@ -1,6 +1,6 @@
 //! The sites accounts host, each with its releases and how often it was opened.
 //!
-//! The rules are those of `webchat/site_store.py`. A change is one transaction: a release is there whole or
+//! A change is one transaction: a release is there whole or
 //! not at all, and until then visitors get the one before it.
 
 use std::{

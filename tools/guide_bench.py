@@ -10,16 +10,17 @@ import secrets
 import subprocess
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass, field
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, override
 from unittest.mock import patch
 
 import guide_coding
+import guide_gateway
 import guide_sessions
 import guide_sources
 import httpx
@@ -28,13 +29,12 @@ from guide_eval import SOURCE, Row, forced_answer, main_steps
 from web_turn import web_turn
 
 from jarvis import config, toolgroups
-from jarvis.config_testers import TestersConfig
+from jarvis.client.research import ROUTES
 from jarvis.model import StrataModel
 from jarvis.secretfile import read_api_key
 from jarvis_host.enginelink import BUILT
-from jarvis_host.webchat import gateway
-from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.gateway_filter import Asker
+from jarvis_host.reader.lookups import LookUps
+from jarvis_host.reader.pages import Pages
 from jarvis_host.webchat.store import Message
 
 if TYPE_CHECKING:
@@ -392,8 +392,7 @@ def web(
 
 def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff: ignore[complex-structure] - local fixture HTTP methods
     """Use the gateway's own request preparation without a device or account store."""
-    service = ChatService(trial.model())
-    bridge = gateway.Gateway(cast("Any", None), cast("Any", None), service, TestersConfig())
+    model = trial.model()
 
     class Handler(BaseHTTPRequestHandler):
         @override
@@ -402,7 +401,7 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
 
         def do_GET(self) -> None:
             trial.timings.setdefault("first_gateway_request_s", time.monotonic() - trial.launched)
-            if self.path == gateway.MODELS:
+            if self.path == guide_gateway.MODELS:
                 self.reply(httpx.Response(200, json=trial.models))
             else:
                 self.send_error(404)
@@ -428,27 +427,26 @@ def handler(trial: Trial, ticket: str) -> type[BaseHTTPRequestHandler]:  # ruff:
         def do_POST(self) -> None:
             if (
                 trial.research
-                and self.path in {"/gateway/v1/web/search", "/gateway/v1/web/read"}
+                and (name := ROUTES.get(self.path))
                 and self.headers.get("Authorization") == "Bearer " + ticket
             ):
-                exchange = SimpleNamespace(
-                    path=self.path,
-                    read_json=lambda **_: json.loads(
-                        self.rfile.read(int(self.headers["Content-Length"]))
-                    ),
-                    answer=lambda status, data: self.reply(httpx.Response(status, json=data)),
-                )
-                owner = Asker("", "", owner=True, chat=bridge.chat, gone=lambda: False)
-                bridge.research.serve(cast("Any", exchange), owner)
+                asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with closing(Pages()) as pages:  # it starts with a page
+                    said = LookUps(pages).look_up(name, asked, None, lambda: False)
+                status = int(str(said.pop("status", 200)))
+                if status != HTTPStatus.OK:
+                    said = {"error": {"message": said["why"]}}
+                self.reply(httpx.Response(status, json=said))
                 return
             if (
-                self.path != gateway.COMPLETIONS
+                self.path != guide_gateway.COMPLETIONS
                 or self.headers.get("Authorization") != "Bearer " + ticket
             ):
                 self.send_error(404)
                 return
             trial.timings.setdefault("first_submission_s", time.monotonic() - trial.launched)
-            body = bridge.prepared(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = guide_gateway.prepared(asked, model)
             if body is None:
                 self.send_error(400)
                 return

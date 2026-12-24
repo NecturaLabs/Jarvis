@@ -1,4 +1,4 @@
-//! The files the web server keeps about accounts, which the Python server uses too.
+//! The files the web server keeps about accounts, some of which the Python server uses too.
 //!
 //! Who may enter and what each account used is in `jarvis_accounts`, which `jarvisctl` uses, too.
 

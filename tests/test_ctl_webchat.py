@@ -26,14 +26,14 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
-from front_program import needs_program
-from front_sides import OWNER, TESTER, both, get, stand_ins
+from front_server import needs_program
+from front_sides import OWNER, TESTER, get, serving, stand_ins
+from web_accounts import Accounts, Identity, Use
 
 from jarvis import contract
 from jarvis_host.cli import start
 from jarvis_host.webchat import filterswitch
-from jarvis_host.webchat.auth import AuthStore, Identity
-from jarvis_host.webchat.usage import TIERS, Spent, UsageStore
+from jarvis_host.webchat.usage import TIERS, Spent
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -206,7 +206,7 @@ def _site(folder: Path, dice: random.Random) -> None:
     """Make the accounts of a site: approved, signed in, linked, revoked, with tiers and use."""
     if dice.random() < 0.05:
         return  # nothing was ever made
-    store = AuthStore(folder / "access.sqlite3")
+    store = Accounts(folder / "access.sqlite3")
     store.prepare()
     for account in (*EMAILS, *DISCORD):
         if dice.random() < 0.6:
@@ -216,7 +216,7 @@ def _site(folder: Path, dice: random.Random) -> None:
     if dice.random() < 0.3:
         store.allow(dice.choice(EMAILS), permitted=False)
     if dice.random() < 0.8:
-        _use(UsageStore(folder / "usage.sqlite3"), sorted(profiles - {""}), dice)
+        _use(Use(folder / "usage.sqlite3"), sorted(profiles - {""}), dice)
     if dice.random() < 0.3:
         (folder / "maintenance").touch(mode=0o600)
     for file, later in (("access", LATER), ("usage", LATER_USAGE)):
@@ -228,7 +228,7 @@ def _site(folder: Path, dice: random.Random) -> None:
         file.chmod(mode)
 
 
-def _signed_in(store: AuthStore, dice: random.Random) -> str:
+def _signed_in(store: Accounts, dice: random.Random) -> str:
     """Have someone sign in, maybe with another provider too; return their profile, if any."""
     email, name = dice.choice(EMAILS), dice.choice(NAMES)
     by_discord = Identity(dice.choice(DISCORD), name, email=email)
@@ -243,7 +243,7 @@ def _signed_in(store: AuthStore, dice: random.Random) -> str:
     return known.profile
 
 
-def _use(usage: UsageStore, profiles: list[str], dice: random.Random) -> None:
+def _use(usage: Use, profiles: list[str], dice: random.Random) -> None:
     usage.prepare()
     for profile in profiles:
         if dice.random() < 0.6:
@@ -254,7 +254,7 @@ def _use(usage: UsageStore, profiles: list[str], dice: random.Random) -> None:
             past = time.time() - dice.choice([600, 7200, 20_000, 200_000, 900_000])
             prompt = dice.choice([0, 1, 10, 400, 12_345, 9_999_999])
             spent = Spent(prompt, dice.choice([0, 7, 1_000_000]), dice.randint(0, prompt))
-            then = UsageStore(usage.file, clock=lambda past=past: past)
+            then = Use(usage.file, clock=lambda past=past: past)
             then.record(profile, spent)
             then.record_transfer(profile, dice.choice(["upload", "download"]), 1 + prompt)
 
@@ -302,7 +302,7 @@ def test_a_command_does_to_a_site_what_python_does(two: Two, seed: int) -> None:
 
 def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None:
     two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True, owner=True)
     store.allow("ben@example.org", permitted=True)
     for email, name in (("ada@example.org", "Ada"), ("ben@example.org", "דן")):
@@ -329,7 +329,7 @@ def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None
 
 def test_a_name_is_printed_as_plain_text(two: Two) -> None:
     two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     assert store.grant(_who("ada@example.org", "google", "A\x1b[2Kb\x07 \u202eדנה\u2066"))
     left = two.same(_words("usage", two.work))
@@ -350,7 +350,7 @@ def test_a_new_site_is_made_private(two: Two) -> None:
 
 def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
     two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True, owner=True)
     token = store.grant(_who("ada@example.org", "google", "Ada")) or ""
     assert store.link(_kept(token), Identity("1000", "ada", email="ben@example.org"))
@@ -368,7 +368,7 @@ def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
     profile = ""
     for action, words in harmless:
         assert two.same(_words(action, two.work, *words)).code == 0
-        after = AuthStore(two.work / "access.sqlite3")
+        after = Accounts(two.work / "access.sqlite3")
         new = after.grant(_who("ada@example.org", "google", "Ada"))
         assert new, (action, words)
         known = after.session(new)
@@ -377,17 +377,17 @@ def test_an_owner_stays_in_unless_the_command_says_revoke(two: Two) -> None:
         profile = known.profile
     assert two.same(_words("revoke", two.work, "ada@example.org")).code == 0
     # The approval is gone; the other one, of a tester, still lets them in.
-    assert not AuthStore(two.work / "access.sqlite3").is_owner(profile)
+    assert not Accounts(two.work / "access.sqlite3").is_owner(profile)
 
 
 @pytest.mark.parametrize("account", ["ada@example.org", "1000"])
 def test_an_owner_who_is_approved_again_stays_one(two: Two, account: str) -> None:
     two.start.mkdir(mode=0o700)
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     allow = store.allow if "@" in account else store.allow_discord
     allow(account, permitted=True, owner=True)
     assert two.same(_words("allow", two.work, account)).code == 0
-    assert [one["owner"] for one in AuthStore(two.work / "access.sqlite3").list_access()] == [True]
+    assert [one["owner"] for one, _ in Accounts(two.work / "access.sqlite3").accounts()] == [True]
 
 
 @pytest.mark.parametrize("words", [["on"], ["off"], []])
@@ -402,7 +402,7 @@ def test_maintenance_asks_for_a_site(two: Two, words: list[str]) -> None:
 @pytest.mark.parametrize("target", ["gone/else", "maintenance"])
 def test_a_mark_that_leads_nowhere_keeps_a_site_closed(two: Two, target: str) -> None:
     two.start.mkdir()
-    AuthStore(two.start / "access.sqlite3").prepare()
+    Accounts(two.start / "access.sqlite3").prepare()
     (two.start / "maintenance").symlink_to(target)
     for words in ([], ["on"]):
         assert two.same(_words("maintenance", two.work, *words)).out == SAID["closed"] + "\n"
@@ -414,7 +414,7 @@ def test_the_command_reads_a_folder_as_python_does(
     two: Two, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     two.start.mkdir()
-    AuthStore(two.start / "access.sqlite3").prepare()
+    Accounts(two.start / "access.sqlite3").prepare()
     two.same(_words("maintenance", two.work))
     monkeypatch.chdir(two.work.parent)
     for place in ("work", "./work/", "work/.", "start/../work", ".", "", "./.", "no//where/"):
@@ -503,7 +503,6 @@ def test_an_agent_is_told_to_ask_for_a_terminal(
         ["webchat", "tier", "--state-dir", "x", "T4", "1"],
         ["webchat", "tier", "--state-dir", "x", "T1"],
         ["webchat", "maintenance", "--state-dir", "x", "maybe"],
-        ["webchat", "serve", "--state-dir", "x", "--local"],
         ["webchat", "filter", "violence", "of"],
         ["webchat", "nothing"],
     ],
@@ -512,10 +511,6 @@ def test_a_line_that_is_not_right_is_pythons(
     state: Path, environment: Path, words: list[str]
 ) -> None:
     del state
-    from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
-
-    # The one that is right, `serve`, is Python's by this setting.
-    keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
     assert ask_program(environment, *words).returncode == 7
 
 
@@ -529,7 +524,7 @@ def test_settings_that_are_refused_are_pythons_to_tell(environment: Path, two: T
     assert not config.exists()
     file.write_text("[testers.t1]\nfive_hours = 1234567\n[testers.t2]\nweek = 5\n")
     two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     store.grant(_who("ada@example.org", "google", "Ada"))
     assert "5 h 0/1,234,567, week 0\n" in two.same(_words("usage", two.work)).out
@@ -539,10 +534,10 @@ def test_settings_that_are_refused_are_pythons_to_tell(environment: Path, two: T
 @pytest.mark.parametrize("damage", ["text", "cut", "folder", "link", "tables"])
 def test_a_damaged_file_is_told_and_left_as_it_is(two: Two, which: str, damage: str) -> None:
     two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     store.grant(_who("ada@example.org", "google", "Ada"))
-    UsageStore(two.start / "usage.sqlite3").prepare()
+    Use(two.start / "usage.sqlite3").prepare()
     file = two.start / f"{which}.sqlite3"
     whole = file.read_bytes()
     file.unlink()
@@ -579,7 +574,7 @@ def _run(environment: Path, words: list[str]) -> subprocess.Popen[str]:
 def test_a_command_waits_for_a_server_that_writes_and_says_when_it_was_too_long(
     environment: Path, tmp_path: Path
 ) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     for held_s, code in ((0.7, 0), (8.0, 1)):
         with closing(sqlite3.connect(store.file, isolation_level=None)) as server:
@@ -598,17 +593,17 @@ def test_a_command_waits_for_a_server_that_writes_and_says_when_it_was_too_long(
 def test_changes_beside_a_server_that_writes_are_all_kept(
     environment: Path, tmp_path: Path
 ) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow("ada@example.org", permitted=True)
     token = store.grant(_who("ada@example.org", "google", "Ada")) or ""
     profile = getattr(store.session(token), "profile", "")
-    usage = UsageStore(tmp_path / "usage.sqlite3")
+    usage = Use(tmp_path / "usage.sqlite3")
     over, counted = threading.Event(), []
 
     def serve() -> None:
         while not over.is_set():
             usage.record(profile, Spent(10, 1, 0))
-            store.touch_activity(profile, "Sent a message")
+            store.grant(_who("ada@example.org", "google", "Ada"))  # she signs in again
             counted.append(1)
 
     server = threading.Thread(target=serve)
@@ -627,15 +622,15 @@ def test_changes_beside_a_server_that_writes_are_all_kept(
     assert len(usage.calls(limit=100_000)) == len(counted) > 0
     assert usage.usage(profile).tier == "T3"
     assert len([one for one in usage.changes() if one["action"] == "tier"]) == 12
-    assert len(store.list_access()) == 13
+    assert len(store.accounts()) == 13
 
 
 @pytest.mark.timeout(120)
 @pytest.mark.parametrize("action", ["allow", "revoke", "tier", "reset-usage"])
 def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(two: Two, action: str) -> None:
     two.start.mkdir()
-    store = AuthStore(two.start / "access.sqlite3")
-    usage = UsageStore(two.start / "usage.sqlite3")
+    store = Accounts(two.start / "access.sqlite3")
+    usage = Use(two.start / "usage.sqlite3")
     for email, owner in (("ada@example.org", True), ("ben@example.org", False)):
         store.allow(email, permitted=True, owner=owner)
         token = store.grant(_who(email, "google", email)) or ""
@@ -650,8 +645,8 @@ def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(two: Two, action: str
         at += 1
         two.copied()
         is_over = _killed_at(at, [NAMED, "command", str(two.environment), *words])
-        after = AuthStore(two.work / "access.sqlite3")
-        assert any(person["owner"] for person in after.list_access())  # the owner is never lost
+        after = Accounts(two.work / "access.sqlite3")
+        assert any(person["owner"] for person, _ in after.accounts())  # the owner is never lost
         rows = _of_accounts(two.work)
         ways.add(repr(rows))
         # The same command again brings it to its end.
@@ -729,14 +724,14 @@ def test_a_server_that_runs_goes_by_each_change_at_its_next_request(
         done = ask_program(environment, *_words(action, folder, *words))
         assert done.returncode == 0, done.stderr
 
-    with stand_ins(monkeypatch), both(tmp_path) as (rust, _python):
-        root = rust.site.root
+    with stand_ins(monkeypatch), serving(tmp_path) as side:
+        root = side.site.root
 
         def answers(path: str, who: str) -> bytes:
-            return rust.send(get(path, who)(rust)).split(b" ", 2)[1]
+            return side.send(get(path, who)(side)).split(b" ", 2)[1]
 
         def used() -> dict[str, dict[str, Any]]:
-            page = rust.send(get("/api/accounts", "owner")(rust))
+            page = side.send(get("/api/accounts", "owner")(side))
             body = json.loads(page.split(b"\r\n\r\n", 1)[1])
             return {account["profile"]: account["usage"] for account in body["accounts"]}
 
@@ -745,7 +740,7 @@ def test_a_server_that_runs_goes_by_each_change_at_its_next_request(
         assert (answers("/api/usage", "owner"), answers("/api/usage", "tester")) == (b"200", b"503")
         run(root, "maintenance", "off")
         assert answers("/api/usage", "tester") == b"200"
-        tester = rust.kept["tester profile"]
+        tester = side.kept["tester profile"]
         assert used()[tester]["five_hours"]["used"] != 0
         run(root, "tier", "T3", TESTER)
         run(root, "reset-usage", TESTER)

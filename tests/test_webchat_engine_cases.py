@@ -15,7 +15,6 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from jarvis.config import ModelConfig
-from jarvis.contract import WEB
 from jarvis.efforts import LEVELS, Routing
 from jarvis.jsonutil import obj, unbroken_json
 from jarvis.model import ModelError, StrataModel
@@ -24,7 +23,6 @@ from jarvis.redact import TYPING, typed
 from jarvis.transcript import Transcript, index_note
 from jarvis_host.enginelink import ask_model, completion, failure
 from jarvis_host.webchat import seccomp
-from jarvis_host.webchat.webfilter import known, leaving
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -134,18 +132,6 @@ def _earlier(case: dict[str, Any]) -> str:
 def test_earlier_chats_are_named_as_the_shared_cases_say() -> None:
     for case in CASES["earlier"]:
         assert _earlier(case) == case["told"], case
-
-
-def _leaves(case: dict[str, Any]) -> dict[str, str] | None:
-    found = leaving(case["name"], case["args"], known(case["web_state"]))
-    return {"about_to": found.about_to, "sends": found.sends} if found is not None else None
-
-
-def test_a_look_up_sends_what_the_shared_cases_say() -> None:
-    for case in CASES["leaving"]:
-        if case["name"] in WEB["leaves"]["stay"]:
-            continue  # the gateway serves look-ups alone; the engine in Rust has the others
-        assert _leaves(case) == case["leaves"], case
 
 
 def _served(case: dict[str, Any], answer: Callable[[httpx.Request], httpx.Response]) -> StrataModel:

@@ -1,4 +1,4 @@
-//! Words as Python reads them, for what both servers must read alike.
+//! Words as Python reads them, for what was kept or is sent as Python has it.
 
 pub use jarvis_accounts::words::{Patterns, TEXTS, Written, is_space, lower, strip};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};

@@ -1,5 +1,5 @@
 //! Asks before anything leaves for the web whether one of the owner's filters refuses it
-//! (ADR 0079). `webchat/webfilter.py` in Rust.
+//! (ADR 0079).
 //!
 //! `jarvis_filter` holds the filters, writes the question and reads the answer; the model that is
 //! loaded anyway judges. Here is which tool sends what, and the one judge that each road to the web

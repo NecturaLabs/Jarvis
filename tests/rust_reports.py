@@ -21,7 +21,6 @@ from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.toolprogram import LONGEST_LINE, ToolProgram
 
 if TYPE_CHECKING:
-    from jarvis.artifacts import Reports
     from jarvis.operations import Operation
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
@@ -80,7 +79,7 @@ class MadeReports:
         return self.create({**fields, **changes, "sections": kept})
 
 
-def reports() -> Reports:
+def reports() -> BuiltReports | MadeReports:
     """Return what writes the pages in this run."""
     if not PROGRAM:
         return MadeReports()

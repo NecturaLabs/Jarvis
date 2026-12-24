@@ -414,7 +414,9 @@ def test_the_speech_process_comes_with_the_voice_service_while_the_model_runs(
     assert systemd.running == {_VOICE, _MODEL, services.SPEECH_UNIT}
 
 
-@pytest.mark.parametrize("broken", ["cli.entry", "voice.loop", "webchat.server", "reader.__main__"])
+@pytest.mark.parametrize(
+    "broken", ["cli.entry", "voice.loop", "webchat.__main__", "reader.__main__"]
+)
 def test_an_update_whose_services_do_not_load_is_not_healthy(
     monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:

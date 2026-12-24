@@ -1435,7 +1435,7 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. For what the accounts connected to your server ask of it with the terminal client, `jarvis-web` does it itself. Without a usable program Python does. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
+| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. Without a usable program Python does. For the accounts of Jarvis Web `jarvis-web` always does it itself. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
 | `gate` | `"rust"` | `"python"`, `"compare"`, `"rust"` | What decides whether a tool call may run. With `"python"` Python does. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. With `"rust"` `jarvis-tools` decides alone, by the same rules and with the same words, in a program of its own. **Python never decides in its place**: while there is no usable program, or when it does not answer within 5 seconds, the call is refused, Jarvis says that it could not decide, and the log gets `gate.unanswered`. The next call starts the program again. `jarvisctl doctor` fails when the program cannot be used. In Jarvis Web Python still decides with `"rust"`, and the program is asked as with `"compare"`. What your words allow in a web chat is not compared. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
@@ -1461,16 +1461,16 @@ Jarvis Web runs the tools of a request with its own program, `jarvis-web`, so `g
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and answers every request, with the Python server behind it for the work of a request. Without a usable program while `start = "python"`, and with `server = "python"`, the Python server holds the address alone and tells people that Jarvis is under maintenance; `jarvisctl doctor` names the cause and the repair. |
-| `start` | `"rust"` | `"python"`, `"rust"` | Which of the two is started first. With `"python"` the Python server reads the settings, makes the tables of accounts and starts `jarvis-web` in front of it. With `"rust"` `jarvis-web` does that itself and starts the Python server for what only that one does. This needs `server = "rust"` and a usable program. Without one Jarvis Web does not start and says what to do. |
-| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` that serves Jarvis Web. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. Without a usable program Jarvis Web does not start, and says what to do. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
+
+`server` and `start`, `engine` and `engine_accounts` of earlier versions are no longer read.
 
 ## `[testers]`: tester accounts and their limits
 
 Only the web chat's backend reads this section ([ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md)).
 Every account has a tier: T0 has no limit, T1 is the default, and your own `--owner` account is T0. You give
-an account another tier with `python -m jarvis.webchat --state-dir … --tier T2 <account>` or on the Accounts
+an account another tier with `jarvisctl webchat tier T2 <account> --state-dir …` or on the Accounts
 page. A tier's five-hour window starts at the account's first call and ends five hours later; its week
 resets at a fixed time set by the account's first use. The web chat and the CLI count against the same
 limits. Tokens are the ones Strata reports for a call, prompt and reply together. [Testers](testers.md)

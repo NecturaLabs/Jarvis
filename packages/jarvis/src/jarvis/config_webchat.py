@@ -1,7 +1,7 @@
 """`[webchat]` configuration: which programs serve Jarvis Web and answer it (ADR 0070, 0073)."""
 
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict
 
@@ -24,18 +24,12 @@ def whole_path(value: str) -> str:
 
 
 class WebchatConfig(BaseModel):
-    """With `server = "rust"` the program `jarvis-web` holds the address, before the Python server.
+    """`program` is the `jarvis-web` that serves, and `engine_program` the engine that answers.
 
-    Empty `program`: the one built in the checkout's `host-rs/`.
-
-    With `start = "rust"` that program is the first, too, and starts the Python server behind it.
-
-    `engine_program` answers the requests. Empty: the one built in the checkout's `cli-rs/`.
+    Empty: the one built in the checkout's `host-rs/`.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    server: Literal["python", "rust"] = "rust"
-    start: Literal["python", "rust"] = "rust"
     program: Annotated[str, AfterValidator(whole_path)] = ""
     engine_program: Annotated[str, AfterValidator(whole_path)] = ""

@@ -1,4 +1,4 @@
-"""What becomes of messages that wait when something goes wrong, on both servers (ADR 0070)."""
+"""What becomes of messages that wait when something goes wrong (ADR 0070)."""
 
 import json
 import time
@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from front_chats import Served, Working
 from front_files import Workspaces
-from front_program import needs_program
+from front_server import logged, needs_program
 from front_sides import TESTER, identity, serving
 from waiting import settle, wait_until
+from web_site import queue_file
 
 from jarvis import contract
 from jarvis.model import ModelError
-from jarvis_host.webchat.queue import queue_file
+from jarvis_host.webchat import maintenance
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -22,15 +23,16 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.engine import EngineSandbox
 
+pytestmark = needs_program
 CHAT = "c" * 32
 SAID = contract.TEXTS
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def server(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Served]:
+@pytest.fixture
+def server(tmp_path: Path) -> Generator[Served]:
     worker = Working(Workspaces(tmp_path / "files"))
     sandbox = cast("EngineSandbox", worker)
-    with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as side:
+    with serving(tmp_path / "state", sandbox=sandbox) as side:
         yield Served(side, worker)
         worker.closing.set()
 
@@ -109,9 +111,8 @@ def test_a_message_that_cannot_start_waits_first_again(server: Served) -> None:
     assert said.status_code == 503
     assert said.json()["error"] == SAID["queue"]["not_started"]
     assert [item["text"] for item in said.json()["queue"]["items"]] == ["Keep me"]
-    if server.side.front is not None:  # the Python server ends the answer without a word
-        page = server.ask("/api/send", {"message": "New", "request": "2" * 32})
-        assert json.loads(page.text) == {"type": "error", "error": SAID["run"]["unsaved"]}
+    page = server.ask("/api/send", {"message": "New", "request": "2" * 32})
+    assert json.loads(page.text) == {"type": "error", "error": SAID["run"]["unsaved"]}
     assert not server.is_busy()
     runs.unlink()
     aside.rename(runs)
@@ -122,11 +123,43 @@ def test_a_message_that_cannot_start_waits_first_again(server: Served) -> None:
 
 def test_a_held_queue_stays_held_when_the_service_restarts(server: Served) -> None:
     _hold(server, "Waits")
-    server.side.site.chat.drain()
-    said = server.ask("/api/send", {"message": "New", "request": "2" * 32})
-    assert json.loads(said.text) == {"type": "error", "error": SAID["run"]["restarting"]}
+    server.side.server.stop()
+    server.side.server.start()
     assert server.chat(CHAT)["queue"]["held"] is True
     assert _texts(server, CHAT) == ["Waits"]
+
+
+def test_a_message_that_waits_is_not_begun_once_the_site_is_closed(server: Served) -> None:
+    chat = server.send("One", "1")
+    server.works_on("One")
+    _queue(server, "Two", chat)
+    maintenance.switch(server.side.site.root, closed=True)
+    server.end("One")
+    assert wait_until(lambda: not server.is_busy())
+    settle(0.2)
+    assert server.worker.began == ["One"]
+    maintenance.switch(server.side.site.root, closed=False)
+    assert _texts(server, chat) == ["Two"]
+
+
+def test_a_message_stopped_before_its_turn_is_logged_without_a_wait(server: Served) -> None:
+    server.send("First", "1")
+    server.works_on("First")
+    second = "2" * 32
+    body = {"message": "Second", "request": second}
+    with ThreadPoolExecutor(1) as page:
+        shown = page.submit(server.ask, "/api/send", body, "owner")
+        assert wait_until(lambda: server.side.line()["waiting"] == 1)
+        assert server.ask("/api/stop", {"request": second}, "owner").json() == {"stopped": True}
+        assert [json.loads(line)["type"] for line in shown.result(20).text.splitlines()] == [
+            "queued",
+            "stopped",
+        ]
+    assert wait_until(lambda: logged("web.run.ended"))
+    (ended,) = logged("web.run.ended")
+    assert ended["outcome"] == "stopped"
+    assert "waited_ms" not in ended
+    assert server.worker.began == ["First"]
 
 
 def test_a_page_does_not_wait_for_a_message_that_another_chat_holds_up(server: Served) -> None:
@@ -165,8 +198,6 @@ def test_a_chat_is_never_lost_between_two_of_its_messages(server: Served) -> Non
         assert all(look.result(20) for look in looking)
 
 
-@needs_program
-@pytest.mark.parametrize("server", ["rust"], indirect=True)
 def test_a_chat_is_there_as_soon_as_its_first_message_failed(server: Served) -> None:
     """Nothing of it is kept but that message, which goes back into the queue."""
     server.worker.ends["Fails"] = ModelError("it is gone")

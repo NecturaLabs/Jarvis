@@ -47,6 +47,8 @@ pub struct Options {
     /// How many requests may use the model at once.
     pub slots: i64,
     pub certificate: Certificate,
+    /// Those that the Python process behind the server reads, too (`webchat/__main__.py`).
+    pub behind: Vec<String>,
 }
 
 fn wrong(name: &str, about: &[(&str, &str)]) -> Stop {
@@ -163,6 +165,22 @@ impl Options {
         }
         let state = asked.value("--state-dir").unwrap_or_default();
         let state = if state.is_empty() { "." } else { state };
+        let mut behind = vec!["--state-dir", state];
+        for name in [
+            "--workspaces",
+            "--fuse2fs",
+            "--agent-browser",
+            "--command-seconds",
+        ] {
+            behind.extend(
+                asked
+                    .value(name)
+                    .into_iter()
+                    .flat_map(|value| [name, value]),
+            );
+        }
+        behind.extend(asked.has("--spotify").then_some("--spotify"));
+        let behind = behind.into_iter().map(str::to_owned).collect();
         Ok(Self {
             state: absolute(Path::new(state)).map_err(|_| wrong("serve_how", &[]))?,
             port: u16::try_from(port).map_err(|_| wrong("serve_how", &[]))?,
@@ -175,6 +193,7 @@ impl Options {
             spotify: asked.has("--spotify"),
             slots,
             certificate,
+            behind,
         })
     }
 
@@ -243,9 +262,12 @@ mod tests {
         assert!(read(given).is_err());
         assert!(read(&format!("{given} --workspaces /w")).is_err());
         let site = read(&format!(
-            "{given} --workspaces /w --fuse2fs /f --origin https://a.example --slots 8"
+            "{given} --workspaces /w --fuse2fs /f --origin https://a.example --slots 8 --spotify"
         ));
         let site = site.unwrap();
+        // What the Python process behind it does not read, it does not get.
+        let behind = "--state-dir /a --workspaces /w --fuse2fs /f --spotify";
+        assert_eq!(site.behind.join(" "), behind);
         assert!(site.has_accounts());
         assert_eq!((site.slots, site.port), (8, 8765));
         assert_eq!(site.loopback, "http://127.0.0.1:8765");

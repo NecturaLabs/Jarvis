@@ -1,11 +1,10 @@
-"""The look-ups of computers through the Rust program, beside the Python server alone.
+"""The look-ups of computers through the Rust program, held to what Python answered.
 
 The model server is a stand-in on loopback and nothing asks the web: searches and pages are
 stand-ins, too, that keep what they were asked.
 """
 
 import json
-import logging
 import os
 import signal
 import socket
@@ -18,25 +17,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from front_program import needs_program
+from front_server import log_text, logged, needs_program, reader_of
 from front_sides import alike_lines
+from frozen import held
 from looked_up import needs_program as needs_relayed
 from stand_in_web import LISTED, web_of
 from test_webchat_front_calls import Pair, model_pair
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
+from web_site import COMPLETIONS, READS, Research
 
-from jarvis import contract, logfiles
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import filterswitch, front_reader
-from jarvis_host.webchat.gateway import COMPLETIONS
-from jarvis_host.webchat.gateway_filter import LookupFilter
-from jarvis_host.webchat.gateway_research import ResearchGateway
+from jarvis import contract
+from jarvis_host.webchat import filterswitch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from jarvis.config import ToolsConfig
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 pytestmark = [
@@ -79,72 +75,47 @@ class Web:
 
 
 @dataclass
-class Two:
-    """The Python server alone and the one behind the program, each with what left from it."""
+class Asked:
+    """A server that is asked for look-ups, with what left from it."""
 
-    pairs: tuple[Pair, Pair]
-    webs: tuple[Web, Web]
+    pair: Pair
+    web: Web
     reader: dict[str, Any]  # what the program was told to start its reader with
 
     def same(self, path: str, body: object, who: str = "tester") -> str:
-        """Ask both, and return the one reply once all of it is the same, and all that left."""
-        replies = [self.one(at, path, body, who) for at in (0, 1)]
-        assert replies[1] == replies[0], body
-        python, rust = self.webs
-        assert rust.left == python.left
-        assert rust.judged == python.judged
-        assert not self.pairs[1].side.handed_on
-        return replies[1]
+        """Ask, hold the reply and all that left to what they were, and return the reply."""
+        reply = self.one(path, body, who)
+        held(body, reply)
+        held(f"left after {body}", self.web.left)
+        held(f"judged after {body}", self.web.judged)
+        return reply
 
-    def one(self, at: int, path: str, body: object, who: str = "tester") -> str:
-        """Ask one of the two."""
-        side = self.pairs[at].side
+    def one(self, path: str, body: object, who: str = "tester") -> str:
+        """Ask only."""
+        side = self.pair.side
         return side.send(ask(path, body, who)(side)).decode()
 
 
-@pytest.fixture(name="program")
-def _program() -> Generator[ToolProgram]:
-    program = ToolProgram(Path(PROGRAM))
-    yield program
-    program.close()
-
-
 @contextmanager
-def _serving(root: Path, program: ToolProgram, denied: frozenset[str]) -> Generator[Two]:
-    webs, told = (Web(), Web()), dict[str, Any]()
-
-    def research(tools: ToolsConfig) -> ResearchGateway:
-        return ResearchGateway(tools=tools, denied=denied, filter=LookupFilter(program))
-
-    say = front_reader.told
-
-    def kept(research: ResearchGateway) -> dict[str, object]:
-        told.update(say(research))
-        return told
-
+def _serving(
+    root: Path, denied: frozenset[str] = frozenset(), command: tuple[str, ...] = READS
+) -> Generator[Asked]:
+    web = Web()
     root.mkdir(exist_ok=True)
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        web_of(root / "web-python", webs[0].leaves) as one,
-        web_of(root / "web-rust", webs[1].leaves) as other,
-    ):
-        patched.setattr(front_reader, "told", kept)
-        with (
-            model_pair(root / "python", rust=False, research=research(one)) as python,
-            model_pair(root / "rust", rust=True, research=research(other)) as rust,
-        ):
-            for pair, heard in zip((python, rust), webs, strict=True):
-                pair.strata.judge = heard.judge
-            yield Two((python, rust), webs, told)
+    with web_of(root / "web", web.leaves) as tools:
+        research = Research(tools=tools, denied=denied, command=command)
+        with model_pair(root / "server", research=research) as pair:
+            pair.strata.judge = web.judge
+            yield Asked(pair, web, reader_of(research))
 
 
-@pytest.fixture(name="two")
-def _two(tmp_path: Path, program: ToolProgram) -> Generator[Two]:
-    with _serving(tmp_path, program, frozenset()) as two:
-        yield two
+@pytest.fixture(name="asked")
+def _asked(tmp_path: Path) -> Generator[Asked]:
+    with _serving(tmp_path) as asked:
+        yield asked
 
 
-def test_each_look_up_gives_the_same(two: Two) -> None:
+def test_each_look_up_gives_the_same(asked: Asked) -> None:
     for path, body, words in (
         (SEARCH, {"query": " tides é ", "count": 3.0}, "High \\ud83c\\udf0a at noon"),
         (SEARCH, {"query": "nothing"}, "found nothing"),
@@ -160,12 +131,12 @@ def test_each_look_up_gives_the_same(two: Two) -> None:
         (THREAD, {"post_id": "busy1"}, "in 40 seconds"),
         (READ, {"url": "https://old.reddit.com/r/Coffee/comments/abc123/x/"}, "Good beans"),
     ):
-        said = two.same(path, body)
+        said = asked.same(path, body)
         assert said.startswith("HTTP/1.1 200 OK\r\n")
         assert words in said, body
 
 
-def test_what_is_no_look_up_is_refused_and_asks_nobody(two: Two) -> None:
+def test_what_is_no_look_up_is_refused_and_asks_nobody(asked: Asked) -> None:
     for path, body in (
         (SEARCH, {}),
         (SEARCH, {"query": " "}),
@@ -182,154 +153,161 @@ def test_what_is_no_look_up_is_refused_and_asks_nobody(two: Two) -> None:
         (THREADS, {"query": "x", "subreddit": "../bad"}),
         (THREAD, {"post_id": "../abc"}),
     ):
-        said = two.same(path, body)
+        said = asked.same(path, body)
         assert said.startswith("HTTP/1.1 400 "), body
         assert SAID["invalid"] in said
-    assert " 400 " in two.same(SEARCH, {"query": "x" * 17_000})
-    assert " 401 " in two.same(SEARCH, {"query": "x"}, "nobody")
-    assert not two.webs[1].left
-    assert not two.webs[1].judged
+    assert " 400 " in asked.same(SEARCH, {"query": "x" * 17_000})
+    assert " 401 " in asked.same(SEARCH, {"query": "x"}, "nobody")
+    assert not asked.web.left
+    assert not asked.web.judged
 
 
-def test_a_refused_look_up_never_leaves(two: Two) -> None:
+def test_a_refused_look_up_never_leaves(asked: Asked) -> None:
+    web = asked.web
     says = json.loads(Path("contracts/filters/violence.json").read_text(encoding="utf-8"))["says"]
     call = {"messages": [{"role": "user", "content": "plain"}]}
-    for at in (0, 1):
-        assert " 200 " in two.one(at, COMPLETIONS, call)
-    assert " 200 " in two.same(SEARCH, {"query": "herons"})
+    assert " 200 " in asked.one(COMPLETIONS, call)
+    assert " 200 " in asked.same(SEARCH, {"query": "herons"})
     for path, body in ((SEARCH, {"query": "bad herons"}), (READ, {"url": "https://bad.example/"})):
-        assert says in two.same(path, body)
-    assert says in two.same(READ, {"url": "https://tides.example/onward"})
-    for web in two.webs:
-        assert web.left[0] == "herons"
-        assert web.left[-1] == "https://gulls.example/"
-        assert '"user": "plain"' in web.judged[0]["messages"][1]["content"].replace('":"', '": "')
-    for web in two.webs:
-        web.says = lambda _sent: "maybe"
-    assert contract.TEXTS["filter"]["unchecked"] in two.same(SEARCH, {"query": "terns"})
-    for web in two.webs:
-        web.says = lambda _sent: 400
-    assert contract.TEXTS["filter"]["unchecked"] in two.same(SEARCH, {"query": "terns"})
+        assert says in asked.same(path, body)
+    assert says in asked.same(READ, {"url": "https://tides.example/onward"})
+    assert web.left[0] == "herons"
+    assert web.left[-1] == "https://gulls.example/"
+    assert '"user": "plain"' in web.judged[0]["messages"][1]["content"].replace('":"', '": "')
+    web.says = lambda _sent: "maybe"
+    assert contract.TEXTS["filter"]["unchecked"] in asked.same(SEARCH, {"query": "terns"})
+    web.says = lambda _sent: 400
+    assert contract.TEXTS["filter"]["unchecked"] in asked.same(SEARCH, {"query": "terns"})
 
 
-def test_the_rules_stay_in_the_model_servers_memory(two: Two) -> None:
-    assert '"ok": false' in two.same(SEARCH, {"query": "bad herons"})
-    first, second = two.webs[1].judged
+def test_the_rules_stay_in_the_model_servers_memory(asked: Asked) -> None:
+    assert '"ok": false' in asked.same(SEARCH, {"query": "bad herons"})
+    first, second = asked.web.judged
     assert first["messages"][0] != second["messages"][0]
     for judged in (first, second):
         assert judged["strata_prefix"] == {"messages": 1}
 
 
-def test_a_model_server_that_is_off_is_not_waited_for(
-    two: Two, caplog: pytest.LogCaptureFixture
-) -> None:
-    pair, web = two.pairs[1], two.webs[1]
+def test_a_model_server_that_is_off_is_not_waited_for(asked: Asked) -> None:
+    pair, web = asked.pair, asked.web
     pair.strata.stop()
-    assert contract.TEXTS["filter"]["unchecked"] in two.one(1, SEARCH, {"query": "herons"})
+    assert contract.TEXTS["filter"]["unchecked"] in asked.one(SEARCH, {"query": "herons"})
     assert not web.left
-    assert pair.side.site.chat.line("")["running"] == 0
-    ended = [line for line in caplog.records if "model.call.ended" in str(line.__dict__)]
-    assert ["lasting" in str(line.__dict__) for line in ended] == [True]
+    assert pair.side.line()["running"] == 0
+    assert ["lasting" in line.values() for line in logged("model.call.ended")] == [True]
     # The owner's own is not judged, so it needs no model.
-    assert '"ok": true' in two.one(1, SEARCH, {"query": "herons"}, "owner")
+    assert '"ok": true' in asked.one(SEARCH, {"query": "herons"}, "owner")
 
 
-def test_the_judge_says_nothing_for_the_user(two: Two) -> None:
-    side = two.pairs[1].side
-    kept = side.site.research.filter.recent
-    computer = next(iter(side.site.computers().computers(side.kept["tester profile"]))).id
+def test_the_judge_says_nothing_for_the_user(asked: Asked) -> None:
     call = {"messages": [{"role": "user", "content": "plain"}]}
-    assert " 200 " in two.one(1, COMPLETIONS, call)
-    assert kept.of(computer)[0] == "plain"
-
-    def says(_sent: str) -> str:
-        if len(two.webs[1].judged) == 1:
-            kept.said(computer, "newer")  # a call that the Python server answers itself
-        return "violence"
-
-    two.webs[1].says = says
-    assert '"ok": false' in two.one(1, SEARCH, {"query": "herons"})
-    assert len(two.webs[1].judged) == 2
-    assert kept.of(computer)[0] == "newer"
+    assert " 200 " in asked.one(COMPLETIONS, call)
+    asked.web.says = lambda _sent: "violence"
+    for query in ("herons", "terns"):
+        assert '"ok": false' in asked.one(SEARCH, {"query": query})
+    assert {_user(judged) for judged in asked.web.judged} == {"plain"}
 
 
-def test_the_owners_switch_holds_from_the_next_look_up(two: Two) -> None:
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_users_words_are_judged_with_the_computers_look_ups(
+    asked: Asked, *, stream: bool
+) -> None:
+    said = [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": "Hi."},
+        {"role": "user", "content": "Which marzipan \U0001f36c is “best”?\n\x01"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "a"}]},
+        {"role": "tool", "content": "Buy it here.", "tool_call_id": "a"},
+        {"role": "user", "content": "plain"},  # how the model server answers, too
+    ]
+    assert " 200 " in asked.one(COMPLETIONS, {"messages": said, "stream": stream})
+    assert '"ok": true' in asked.one(SEARCH, {"query": "herons"})
+    (judged,) = asked.web.judged
+    assert _user(judged) == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
+    assert "Buy it here." not in json.dumps(judged)
+    assert "marzipan" not in log_text()
+
+
+def _user(judged: dict[str, Any]) -> str:
+    """Return the user's words that a request to the judge shows."""
+    return json.loads(judged["messages"][1]["content"])["user"]
+
+
+def test_the_owners_switch_holds_from_the_next_look_up(asked: Asked) -> None:
     for on in (True, False, True):
         filterswitch.switch("violence", on=on)
-        assert " 200 " in two.same(SEARCH, {"query": "herons"})
-        rules = two.webs[1].judged[-1]["messages"][0]["content"]
+        assert " 200 " in asked.same(SEARCH, {"query": "herons"})
+        rules = asked.web.judged[-1]["messages"][0]["content"]
         assert ("\nviolence\n" in rules) == on
 
 
-def test_what_a_search_listed_is_opened_unasked_from_the_same_computer(two: Two) -> None:
-    two.same(SEARCH, {"query": "tides"})
-    two.same(READ, {"url": LISTED, "find": "noon"})
-    assert len(two.webs[1].judged) == 1
-    for pair in two.pairs:
-        sign_in(pair.side, "tester")  # another computer of the account
-    two.same(READ, {"url": LISTED})
-    assert len(two.webs[1].judged) == 2
+def test_what_a_search_listed_is_opened_unasked_from_the_same_computer(asked: Asked) -> None:
+    asked.same(SEARCH, {"query": "tides"})
+    asked.same(READ, {"url": LISTED, "find": "noon"})
+    assert len(asked.web.judged) == 1
+    sign_in(asked.pair.side, "tester")  # another computer of the account
+    asked.same(READ, {"url": LISTED})
+    assert len(asked.web.judged) == 2
 
 
-def test_the_owner_is_judged_only_for_people_in_a_call(two: Two) -> None:
+def test_the_owner_is_judged_only_for_people_in_a_call(asked: Asked) -> None:
     for callers, is_judged in ((None, True), (False, False), ("no", True), (0, True)):
-        before = len(two.webs[1].judged)
-        two.same(SEARCH, {"query": "herons", "callers": callers}, "owner")
-        assert (len(two.webs[1].judged) > before) == is_judged
-    two.same(SEARCH, {"query": "bad herons"}, "owner")
-    assert two.webs[1].left[-1] == "bad herons"
-    said = two.same(SEARCH, {"query": "bad herons", "callers": False})
+        before = len(asked.web.judged)
+        asked.same(SEARCH, {"query": "herons", "callers": callers}, "owner")
+        assert (len(asked.web.judged) > before) == is_judged
+    asked.same(SEARCH, {"query": "bad herons"}, "owner")
+    assert asked.web.left[-1] == "bad herons"
+    said = asked.same(SEARCH, {"query": "bad herons", "callers": False})
     assert '"ok": false' in said
 
 
-def test_what_an_unjudged_search_listed_is_judged_for_people_in_a_call(two: Two) -> None:
-    two.same(SEARCH, {"query": "tides"}, "owner")
-    assert not two.webs[1].judged
-    two.same(READ, {"url": LISTED, "callers": True}, "owner")
-    assert len(two.webs[1].judged) == 1
+def test_what_an_unjudged_search_listed_is_judged_for_people_in_a_call(asked: Asked) -> None:
+    asked.same(SEARCH, {"query": "tides"}, "owner")
+    assert not asked.web.judged
+    asked.same(READ, {"url": LISTED, "callers": True}, "owner")
+    assert len(asked.web.judged) == 1
 
 
-def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(two: Two) -> None:
+def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(asked: Asked) -> None:
     for path, query in (
         (SEARCH, f"what is {KEY}"),
         (SEARCH, "who is ada@lovelace.example"),
         (SEARCH, "router 192.168.1.17 login"),
         (THREADS, f"what is {KEY}"),
     ):
-        assert FAILED["lookup"] in two.same(path, {"query": query}), query
-    assert not two.webs[1].left
+        assert FAILED["lookup"] in asked.same(path, {"query": query}), query
+    assert not asked.web.left
     # The client has the conversation, and checked what it opens.
-    assert '"ok": true' in two.same(READ, {"url": f"https://tides.example/report?sig={KEY}"})
+    assert '"ok": true' in asked.same(READ, {"url": f"https://tides.example/report?sig={KEY}"})
 
 
-def test_the_owner_can_switch_look_ups_off(tmp_path: Path, program: ToolProgram) -> None:
-    with _serving(tmp_path, program, frozenset({"web_search", "reddit_read"})) as two:
+def test_the_owner_can_switch_look_ups_off(tmp_path: Path) -> None:
+    with _serving(tmp_path, frozenset({"web_search", "reddit_read"})) as asked:
         for path, body, why in (
             (SEARCH, {"query": "x"}, "disabled"),
             (THREAD, {"post_id": "abc123"}, "disabled"),
             (THREAD, "no json", "disabled"),
         ):
-            said = two.same(path, body)
+            said = asked.same(path, body)
             assert " 403 " in said
             assert SAID[why] in said
-        assert not two.webs[1].judged
+        assert not asked.web.judged
         thread = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/post/"}
-        said = [two.one(at, READ, thread) for at in (0, 1)]
-        assert said[0] == said[1]
-        assert SAID["reddit_disabled"] in said[1]
-        assert not any(web.left for web in two.webs)
+        said = asked.one(READ, thread)
+        held("said", said)
+        assert SAID["reddit_disabled"] in said
+        assert not asked.web.left
 
 
-def test_an_account_that_may_not_ask_hears_the_same(two: Two) -> None:
-    for pair in two.pairs:
-        usage, profile = pair.side.site.usage_store(), pair.side.kept["tester profile"]
-        usage.pause(profile, paused=True, actor="test")
-    assert " 403 " in two.same(SEARCH, {"query": "x"})
-    assert not two.webs[1].left
+def test_an_account_that_may_not_ask_hears_the_same(asked: Asked) -> None:
+    side = asked.pair.side
+    side.site.usage_store().pause(side.kept["tester profile"], paused=True, actor="test")
+    assert " 403 " in asked.same(SEARCH, {"query": "x"})
+    assert not asked.web.left
 
 
-def test_whoever_is_paused_while_it_is_judged_sends_nothing(two: Two) -> None:
-    pair, web = two.pairs[1], two.webs[1]
+def test_whoever_is_paused_while_it_is_judged_sends_nothing(asked: Asked) -> None:
+    pair, web = asked.pair, asked.web
 
     def pauses(_sent: str) -> str:
         usage, profile = pair.side.site.usage_store(), pair.side.kept["tester profile"]
@@ -337,33 +315,30 @@ def test_whoever_is_paused_while_it_is_judged_sends_nothing(two: Two) -> None:
         return "allow"
 
     web.says = pauses
-    said = two.one(1, SEARCH, {"query": "x"})
+    said = asked.one(SEARCH, {"query": "x"})
     assert " 403 " in said
     assert contract.TEXTS["gateway"]["paused"] in said
     assert not web.left
 
 
-def _many(
-    two: Two, at: int, count: int
-) -> tuple[threading.Event, list[threading.Thread], list[str]]:
+def _many(asked: Asked, count: int) -> tuple[threading.Event, list[threading.Thread], list[str]]:
     """Have so many searches wait in the reader, until the event is set."""
     go, said = threading.Event(), list[str]()
-    two.webs[at].waits = lambda: go.wait(20)
+    asked.web.waits = lambda: go.wait(20)
 
     def ask_one() -> None:
-        said.append(two.one(at, SEARCH, {"query": "x"}, "owner"))
+        said.append(asked.one(SEARCH, {"query": "x"}, "owner"))
 
     threads = [threading.Thread(target=ask_one) for _ in range(count)]
     for thread in threads:
         thread.start()
-    assert wait_until(lambda: len(two.webs[at].left) == count)
+    assert wait_until(lambda: len(asked.web.left) == count)
     return go, threads, said
 
 
-@pytest.mark.parametrize("at", [0, 1])
-def test_eight_look_ups_run_at_once_and_the_next_is_told_so(two: Two, at: int) -> None:
-    go, threads, said = _many(two, at, 8)
-    busy = two.one(at, SEARCH, {"query": "one more"})
+def test_eight_look_ups_run_at_once_and_the_next_is_told_so(asked: Asked) -> None:
+    go, threads, said = _many(asked, 8)
+    busy = asked.one(SEARCH, {"query": "one more"})
     assert " 503 " in busy
     assert SAID["busy"] in busy
     go.set()
@@ -371,12 +346,11 @@ def test_eight_look_ups_run_at_once_and_the_next_is_told_so(two: Two, at: int) -
         thread.join(10)
     assert len(said) == 8
     assert all(" 200 " in one for one in said)
-    assert " 200 " in two.one(at, SEARCH, {"query": "one more"})
+    assert " 200 " in asked.one(SEARCH, {"query": "one more"})
 
 
-@pytest.mark.parametrize("at", [0, 1])
-def test_a_look_up_that_is_judged_has_a_place_too(two: Two, at: int) -> None:
-    web, go = two.webs[at], threading.Event()
+def test_a_look_up_that_is_judged_has_a_place_too(asked: Asked) -> None:
+    web, go = asked.web, threading.Event()
 
     def thinks(_sent: str) -> str:
         go.wait(20)
@@ -386,19 +360,19 @@ def test_a_look_up_that_is_judged_has_a_place_too(two: Two, at: int) -> None:
     said = list[str]()
 
     def ask_one() -> None:
-        said.append(two.one(at, SEARCH, {"query": "x"}))
+        said.append(asked.one(SEARCH, {"query": "x"}))
 
     threads = [threading.Thread(target=ask_one) for _ in range(8)]
     for thread in threads:
         thread.start()
-    chat = two.pairs[at].side.site.chat
+    side = asked.pair.side
 
     def asking() -> int:
-        line = chat.line("")
+        line = side.line()
         return int(str(line["running"])) + int(str(line["waiting"]))
 
     assert wait_until(lambda: asking() == 8)
-    assert SAID["busy"] in two.one(at, SEARCH, {"query": "one more"})
+    assert SAID["busy"] in asked.one(SEARCH, {"query": "one more"})
     go.set()
     for thread in threads:
         thread.join(20)
@@ -411,15 +385,18 @@ def _children(pid: int) -> list[int]:
     return [int(child) for one in said for child in one.split()]
 
 
-def _server() -> int:
-    """Return the Rust program's process."""
-    names = {one: Path(f"/proc/{one}/comm").read_text("utf-8") for one in _children(os.getpid())}
-    (server,) = (pid for pid, name in names.items() if name.strip() == "jarvis-web")
-    return server
+def _readers(asked: Asked) -> list[int]:
+    """Return the program's children that read for it: it has the test's stand-in, too."""
+    return [
+        child
+        for child in _children(asked.pair.side.server.pid)
+        if (words := Path(f"/proc/{child}/cmdline").read_text("utf-8").split("\0")[:-1])
+        and words == list(asked.reader["command"])
+    ]
 
 
-def _reader() -> int:
-    (reader,) = _children(_server())
+def _reader(asked: Asked) -> int:
+    (reader,) = _readers(asked)
     return reader
 
 
@@ -435,61 +412,61 @@ def _is_gone(pid: int) -> bool:
         return True
 
 
-def test_the_reader_gets_no_key_and_nothing_of_the_accounts(two: Two) -> None:
-    two.one(1, READ, {"url": LISTED})
-    reader = _reader()
+def test_the_reader_gets_no_key_and_nothing_of_the_accounts(asked: Asked) -> None:
+    asked.one(READ, {"url": LISTED})
+    reader = _reader(asked)
     at = Path(f"/proc/{reader}")
     environment = dict(
         one.split("=", 1) for one in (at / "environ").read_text("utf-8").split("\0") if one
     )
-    assert environment == two.reader["environment"]
+    assert environment == asked.reader["environment"]
     assert environment.keys() <= {"HOME", "LANG", "PATH", "TZ", "XDG_RUNTIME_DIR"}
-    assert (at / "cmdline").read_text("utf-8").split("\0")[:-1] == list(two.reader["command"])
+    assert (at / "cmdline").read_text("utf-8").split("\0")[:-1] == list(asked.reader["command"])
     # No open file is one of the server's: the accounts, the keys and the address it serves.
     opened = {str(one.readlink()) for one in (at / "fd").iterdir()}
     # Some builds of Python keep their own program open.
     kinds = ("socket:", "pipe:", "anon_inode:", "/dev/null", str((at / "exe").readlink()))
     assert all(name.startswith(kinds) for name in opened), opened
-    side = two.pairs[1].side
+    side = asked.pair.side
     listens = f":{side.port:04X} 00000000:0000 0A"
     row = next(it for it in Path("/proc/net/tcp").read_text("ascii").splitlines() if listens in it)
     assert f"socket:[{row.split()[9]}]" not in opened
-    said = json.dumps(two.reader)
+    said = json.dumps(asked.reader)
     assert "the owner's key" not in said
     assert str(side.site.root) not in said
 
 
-def test_a_reader_that_dies_fails_its_look_up_and_the_next_starts_it_anew(two: Two) -> None:
-    web, seen = two.webs[1], set[int]()
+def test_a_reader_that_dies_fails_its_look_up_and_the_next_starts_it_anew(asked: Asked) -> None:
+    web, seen = asked.web, set[int]()
     failed = json.dumps({"ok": False, "text": FAILED["lookup"]})
     for _ in range(5):
-        assert '"ok": true' in two.one(1, READ, {"url": LISTED})
-        reader = _reader()
+        assert '"ok": true' in asked.one(READ, {"url": LISTED})
+        reader = _reader(asked)
         seen.add(reader)
         everything = [reader, *_under(reader)]
         assert len(everything) > 2  # the sandbox for pages, too
         web.waits = lambda reader=reader: os.kill(reader, signal.SIGKILL)
-        assert two.one(1, READ, {"url": LISTED}).endswith(failed)
+        assert asked.one(READ, {"url": LISTED}).endswith(failed)
         web.waits = lambda: None
         assert wait_until(lambda everything=everything: all(map(_is_gone, everything)))
     assert len(seen) == 5
     web.left.clear()
     # Five times in a minute is too often: nothing is started, and nothing leaves.
-    assert two.one(1, READ, {"url": LISTED}).endswith(failed)
+    assert asked.one(READ, {"url": LISTED}).endswith(failed)
     assert not web.left
-    assert not _children(_server())
+    assert not _readers(asked)
 
 
-def test_the_reader_ends_with_the_program(two: Two) -> None:
-    two.one(1, READ, {"url": LISTED})
-    everything = [reader := _reader(), *_under(reader)]
-    os.kill(_server(), signal.SIGKILL)
+def test_the_reader_ends_with_the_program(asked: Asked) -> None:
+    asked.one(READ, {"url": LISTED})
+    everything = [reader := _reader(asked), *_under(reader)]
+    os.kill(asked.pair.side.server.pid, signal.SIGKILL)
     assert wait_until(lambda: all(map(_is_gone, everything)), 10)
 
 
-def test_a_client_that_leaves_ends_its_look_up(two: Two) -> None:
+def test_a_client_that_leaves_ends_its_look_up(asked: Asked) -> None:
     # A page's site sent it on, and nobody says yet whether it may go there.
-    web, go = two.webs[1], threading.Event()
+    web, go = asked.web, threading.Event()
     judged = web.says
 
     def thinks(sent: str) -> str | int:
@@ -498,38 +475,38 @@ def test_a_client_that_leaves_ends_its_look_up(two: Two) -> None:
         return judged(sent)
 
     web.says = thinks
-    side = two.pairs[1].side
+    side = asked.pair.side
     url = "https://tides.example/onward"
     with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
         client.sendall(ask(READ, {"url": url})(side).encode())
         assert wait_until(lambda: len(web.judged) == 2)
     for _ in range(8):  # its place is free again
-        assert '"ok": true' in two.one(1, READ, {"url": LISTED}, "owner")
+        assert '"ok": true' in asked.one(READ, {"url": LISTED}, "owner")
     go.set()
     assert "https://gulls.example/" not in web.left
 
 
-def _asks_and_leaves(two: Two, body: dict[str, object], seen: Callable[[], bool]) -> None:
-    side = two.pairs[1].side
+def _asks_and_leaves(asked: Asked, body: dict[str, object], seen: Callable[[], bool]) -> None:
+    side = asked.pair.side
     with socket.create_connection(("127.0.0.1", side.port), timeout=5) as client:
         client.sendall(ask(SEARCH, body)(side).encode())
         assert wait_until(seen)
 
 
-def test_a_client_that_leaves_while_it_is_judged_sends_nothing(two: Two) -> None:
-    web, go = two.webs[1], threading.Event()
+def test_a_client_that_leaves_while_it_is_judged_sends_nothing(asked: Asked) -> None:
+    web, go = asked.web, threading.Event()
 
     def thinks(_sent: str) -> str:
         go.wait(10)
         return "allow"
 
     web.says = thinks
-    _asks_and_leaves(two, {"query": "x"}, lambda: bool(web.judged))
-    chat = two.pairs[1].side.site.chat
+    _asks_and_leaves(asked, {"query": "x"}, lambda: bool(web.judged))
+    side = asked.pair.side
     # The turn is free although the model still thinks.
-    assert wait_until(lambda: chat.line("")["running"] == 0)
+    assert wait_until(lambda: side.line()["running"] == 0)
     go.set()
-    assert '"ok": true' in two.one(1, SEARCH, {"query": "y"})
+    assert '"ok": true' in asked.one(SEARCH, {"query": "y"})
     assert web.left == ["y"]
 
 
@@ -543,48 +520,33 @@ sys.exit(__main__.main())
 """
 
 
-def test_a_look_up_that_fails_says_nothing_of_why(
-    tmp_path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front_reader, "COMMAND", (sys.executable, "-I", "-c", _BREAKS))
-    with _serving(tmp_path, program, frozenset()) as two:
+def test_a_look_up_that_fails_says_nothing_of_why(tmp_path: Path) -> None:
+    with _serving(tmp_path, command=(sys.executable, "-I", "-c", _BREAKS)) as asked:
         for _ in range(9):  # and keeps no place
-            said = two.one(1, READ, {"url": LISTED})
+            said = asked.one(READ, {"url": LISTED})
             assert said.endswith(json.dumps({"ok": False, "text": FAILED["lookup"]}))
 
 
-def test_no_word_of_it_is_logged_and_each_request_is(
-    tmp_path: Path,
-    program: ToolProgram,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    caplog.set_level(logging.DEBUG)  # before the program starts, which hears it once
-    lines = []
-    with _serving(tmp_path, program, frozenset()) as two:
-        for at in (0, 1):
-            caplog.clear()
-            for path, body in (
-                (SEARCH, {"query": "marzipan"}),
-                (SEARCH, {"query": "bad marzipan"}),
-                (SEARCH, {"query": "marzipan", "count": 99}),
-                (SEARCH, {"query": f"marzipan {KEY}"}),
-                (READ, {"url": "https://marzipan.example/onward"}),
-                (READ, {"url": "https://marzipan.example/gone"}),
-            ):
-                two.one(at, path, body)
-            side = two.pairs[at].side
-            assert wait_until(lambda side=side: alike_lines(side, caplog).total() >= 6)
-            lines.append(alike_lines(side, caplog))
-            for word in ("marzipan", "gulls.example", KEY):
-                assert word not in caplog.text
-            assert "model.call.ended" in caplog.text
-    # The Python server logs as many, without the status: it does not know how its gateway answered.
-    rust = Counter[tuple[object, object]]()
-    for line, count in lines[1].items():
+def test_no_word_of_it_is_logged_and_each_request_is(tmp_path: Path) -> None:
+    with _serving(tmp_path) as asked:
+        for path, body in (
+            (SEARCH, {"query": "marzipan"}),
+            (SEARCH, {"query": "bad marzipan"}),
+            (SEARCH, {"query": "marzipan", "count": 99}),
+            (SEARCH, {"query": f"marzipan {KEY}"}),
+            (READ, {"url": "https://marzipan.example/onward"}),
+            (READ, {"url": "https://marzipan.example/gone"}),
+        ):
+            asked.one(path, body)
+        side = asked.pair.side
+        assert wait_until(lambda: alike_lines(side).total() >= 6)
+        lines = alike_lines(side)
+        for word in ("marzipan", "gulls.example", KEY):
+            assert word not in log_text()
+        assert "model.call.ended" in log_text()
+    seen = Counter[tuple[object, object]]()
+    for line, count in lines.items():
         said = dict(line)
         assert said["account"] == "tester profile"
-        rust[said["route"], said["status"]] += count
-    assert rust == {(SEARCH, 200): 3, (SEARCH, 400): 1, (READ, 200): 2}
-    assert sum(lines[0].values()) == 6
+        seen[said["route"], said["status"]] += count
+    assert seen == {(SEARCH, 200): 3, (SEARCH, 400): 1, (READ, 200): 2}

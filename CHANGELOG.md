@@ -10,10 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
-  compresses quiet chats. `start = "python"` under `[webchat]` goes back.
-- When Python starts first and has no usable `jarvis-web`, Jarvis Web says that it is under maintenance. A request that was
-  cut goes on once the program runs again, unless it is stopped before that. `jarvisctl doctor` then fails and names the
-  cause and the repair, also for `server = "python"` under `[webchat]`.
+  compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
+  `jarvisctl doctor` name the cause and the repair. `spotify = "python"` under `[tools]` changes nothing there any more.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -110,14 +108,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
   model server off, a look-up that must be checked first is refused at once. It answers for an account's
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
-  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
+  and does what the client asks of it there. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart, with the pictures' names and what the memory held on it. A stop that arrives before its message now holds
   over a restart, too. Queued messages and words you add to a
   request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
   hangs, a request that needs it ends after half a minute and your next message can go out. The
-  Python server still makes the replies. It answers the rest, and everything without the program or with
-  `server = "python"` under `[webchat]`.
+  Python server still makes the replies.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -128,8 +125,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Without a usable engine Jarvis Web says that it is under maintenance,
   `jarvisctl doctor` fails and the log says why.
 - Jarvis Web's program, `jarvis-web`, now also runs the tools of a request: web look-ups, the browser, documents, artifacts,
-  sites, memories and Spotify. Python only reads pages for it. A long artifact can still be changed or deleted only once all
-  its parts were shown.
+  sites, memories and Spotify. Python only reads pages for it.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
   runs it and keeps the conversation. Python answers with `engine = "python"` under
   `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without
@@ -1507,6 +1503,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The settings `server` and `start` under `[webchat]`: the program `jarvis-web` alone serves Jarvis Web. A configuration that
+  still sets them loads, and `jarvisctl doctor` names them.
 - The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`,
   `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the Python code they
   chose. The program `jarvis-tools` does all of that work. A configuration that still has them works and gives a warning
@@ -1547,6 +1545,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
+- Jarvis Web no longer says now and then that a request is still running when it has just ended. A request that a restart
+  cut waits for as long as the program before takes to stop, instead of being given up after a minute.
+- Jarvis Web that cannot start ends at once and is started again, also with speech set up. It took half a minute.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.
 - In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say

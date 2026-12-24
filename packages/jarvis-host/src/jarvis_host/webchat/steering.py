@@ -10,18 +10,14 @@ the next one. The chat's thinking effort, the composer's other setting, is kept 
 
 import threading
 from dataclasses import dataclass, field
-from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from jarvis import contract
-from jarvis.config import EFFORTS
-from jarvis_host.webchat.store import chat_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis_host.webchat.store import Chats
 
 MAX_STEERS: int = contract.LIMITS["run"]["steers"]  # words added to one request
 
@@ -112,17 +108,3 @@ class Steering:
         with self._lock:
             self.closed = True
             return tuple(self.words[: self.taken])
-
-
-def chat_effort_reply(history: Chats, body: dict[str, object]) -> tuple[dict[str, str], HTTPStatus]:
-    """Answer `/api/chats/effort`: keep the effort a saved chat's next requests start at."""
-    effort = body.get("effort")
-    try:
-        key = chat_id(body.get("chat"))
-    except ValueError, TypeError:
-        key = ""
-    if not key or not isinstance(effort, str) or effort not in EFFORTS:
-        return {"error": contract.TEXTS["chats"]["effort"]}, HTTPStatus.BAD_REQUEST
-    if not history.set_effort(key, effort):
-        return {"error": contract.TEXTS["chats"]["missing"]}, HTTPStatus.NOT_FOUND
-    return {}, HTTPStatus.OK

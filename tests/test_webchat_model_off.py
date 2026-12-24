@@ -8,13 +8,15 @@ it. They read the general words, also with a model that knows that its server wa
 
 import contextlib
 import json
-import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from front_server import Server
 from gateway_client import Computer, run_turn
+from web_accounts import Accounts, Identity, Use
+from web_site import COMPLETIONS, MODELS, TERMS_VERSION, USAGE, DiscordAuth, Site
 
 from jarvis import config
 from jarvis.agent.constants import MAINTENANCE, MODEL_OFF
@@ -22,13 +24,8 @@ from jarvis.config import Config, ModelConfig
 from jarvis.model import ModelOffError, StrataModel
 from jarvis_host import enginelink
 from jarvis_host.app import strata_model
-from jarvis_host.webchat import chat, gateway
-from jarvis_host.webchat.auth import AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat import chat
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -64,18 +61,16 @@ def _model(*, lists: bool) -> StrataModel:
 
 
 @contextlib.contextmanager
-def _serving(site: Site, store: AuthStore | None = None) -> Generator[str]:
+def _serving(site: Site, store: Accounts | None = None) -> Generator[str]:
     with Server(0, site) as server:
         origin = f"http://127.0.0.1:{server.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store) if store else None
         server.site = replace(site, origin=origin, auth=auth, loopback="" if auth else origin)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server.start()
         try:
             yield origin
         finally:
             server.shutdown()
-            thread.join(timeout=5)
 
 
 @pytest.mark.parametrize("lists", [False, True], ids=["off", "goes off"])
@@ -105,24 +100,20 @@ def test_jarvis_web_says_only_that_it_is_under_maintenance(
 @pytest.fixture
 def computer(tmp_path: Path) -> Generator[Computer]:
     """Yield a tester's computer, signed in to a Jarvis whose model is off."""
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow_discord("1300", permitted=True)
     user = store.session(store.grant(Identity("1300", "Tester", email="t@example.com")) or "")
     assert user is not None
-    devices, limits = DeviceStore(tmp_path / "devices.sqlite3"), config.TestersConfig()
+    limits = config.TestersConfig()
     site = Site(
         "",
         tmp_path,
-        ChatService(_model(lists=False)),
-        devices=devices,
+        ChatService(replace(_model(lists=False), transport=None)),  # nothing listens there
         testers=limits,
-        usage=UsageStore(tmp_path / "usage.sqlite3", limits, store.is_owner),
+        usage=Use(tmp_path / "usage.sqlite3", limits, store.is_owner),
     )
     site.terms().accept(user.profile, TERMS_VERSION)
-    device, code = devices.start("laptop", "Linux", "0.1.0")
-    assert devices.decide(code, "session", user.profile, allow=True)
-    tokens = devices.poll(device)
-    assert isinstance(tokens, Tokens)
+    tokens = site.computers().sign_in(user.profile)
     with _serving(site, store) as origin:
         yield Computer(origin, tokens.access)
 
@@ -133,9 +124,9 @@ def test_the_gateway_tells_a_computer_only_that_the_server_did_not_answer(
 ) -> None:
     with computer.http() as client:
         answers = [
-            client.post(gateway.COMPLETIONS, json={**HI, "stream": stream}),
-            client.get(gateway.MODELS),
-            client.get(gateway.USAGE),
+            client.post(COMPLETIONS, json={**HI, "stream": stream}),
+            client.get(MODELS),
+            client.get(USAGE),
         ]
     with computer.chat() as socket:
         socket.receive()

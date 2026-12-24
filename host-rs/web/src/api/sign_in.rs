@@ -6,7 +6,7 @@ use jarvis_program::log::Outcome;
 use serde_json::{Value, json};
 
 use super::{
-    Answer, Api, Asked, Halt, NOWHERE, SESSION_COOKIE, SIGN_IN_FIRST, Said, gateway::Standing,
+    Answer, Api, Asked, NOWHERE, SESSION_COOKIE, SIGN_IN_FIRST, Said, gateway::Standing,
     shared::MARK,
 };
 use crate::{
@@ -138,9 +138,6 @@ impl Api {
         let key = flow_key(provider, &back, &state);
         if self.access.peek(&key)?.is_none() {
             return Ok(failed());
-        }
-        if !provider.exchange {
-            return Err(Halt::HandOn);
         }
         let Some(exchange) = self.access.take(&key)? else {
             return Ok(failed());

@@ -1,7 +1,7 @@
 //! What the page's Diagnostics say: which services work now, and what this PC is.
 //!
 //! Testers read this too, so a service is a fixed name and one word: never an address, a model, a version
-//! of anything but Jarvis, or what an error said. As `webchat/services.py`, and nothing beyond it.
+//! of anything but Jarvis, or what an error said.
 
 use std::{
     sync::{Arc, Mutex, PoisonError},

@@ -1,5 +1,4 @@
-//! Who may see an account's saved artifacts, as `webchat/artifact_store.py` keeps it: how each is
-//! shared, and the sessions of visitors who signed in only to see such a page. Those open nothing
+//! Who may see an account's saved artifacts: how each is shared, and the sessions of visitors who signed in only to see such a page. Those open nothing
 //! else, and are kept apart from the accounts.
 
 use jarvis_contracts::artifacts::LONGEST_TITLE;
@@ -283,8 +282,8 @@ impl Artifacts {
         })
     }
 
-    /// Since when only reports that our code builds are shown as pages. The Python server keeps it
-    /// when a version that builds them first opens the file.
+    /// Since when only reports that our code builds are shown as pages. It is kept when a
+    /// version that builds them first opens the file.
     pub fn since(&self) -> anyhow::Result<f64> {
         let since = self.0.read(|db| {
             db.query_row("SELECT min(at) FROM built_since", [], |row| {

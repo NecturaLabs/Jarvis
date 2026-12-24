@@ -1,4 +1,4 @@
-//! What each computer's user said last, and what its searches listed: `Recent` in `gateway_filter.py`.
+//! What each computer's user said last, and what its searches listed.
 //!
 //! A look-up comes without the user's words, and whoever sends it may leave out what it is for. The
 //! model call before it had them, so they are kept for a few minutes: in memory only, for that one

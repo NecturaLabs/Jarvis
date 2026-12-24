@@ -35,23 +35,20 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
   https://127.0.0.1:8765/api/status
 ~~~
 
-### The Rust front
+### The Rust server
 
-Jarvis Web's server is moving to Rust one group of addresses at a time
-([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
+The program `jarvis-web` serves Jarvis Web alone ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It shows and changes an account's personality and voices, lists and forgets its
 memories, checks the pictures people attach, and answers Diagnostics. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before Python
-makes them. It keeps saved artifacts, who may
+for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before
+`jarvis_host.reader` makes them. It keeps saved artifacts, who may
 see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
 it asks the speech service (`jarvisctl speech`) for that. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. It has the engine answer a request; the
 Python server still prepares one, saves its reply, names chats and compacts them. The program answers every request itself, and refuses one that is not
-written as the standards of HTTP have it. Only connecting Spotify goes to the Python server, while `spotify = "python"` is set
-under `[tools]`. `jarvisctl update --apply` brings the program, or
-you build it in the checkout:
+written as the standards of HTTP have it. `jarvisctl update --apply` brings the program, or you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target
@@ -61,16 +58,12 @@ cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir h
 it matches the checkout's sources ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)):
 `jarvisctl update --apply` brings a new one, also after a `git pull`, or you run the command above. Then restart the
 server. After a `git pull` restart the speech service, too (`systemctl --user try-restart jarvis-speech`): it keeps
-running while the server restarts. `jarvisctl doctor` says whether the program can be used. If the program crashes it starts again, and connections made
-meanwhile wait. Where the Python server starts first (`start = "python"`), it holds the address alone after five crashes in a
-minute or without a usable program: people can sign in and read their chats, and every message is told that Jarvis is
-under maintenance. The log and `jarvisctl doctor` name the cause, the doctor also the repair. A request that was cut then goes on
-once the program runs again, unless it was stopped meanwhile. `server = "python"` under
-`[webchat]` in the [configuration](configuration.md#webchat-the-programs-behind-jarvis-web) has the same effect, and the doctor fails on it.
+running while the server restarts. `jarvisctl doctor` says whether the program can be used.
 
-`jarvis-web` starts first and the Python server behind it (`start = "python"` turns that around). When one of the two ends, so does the
-other, and whatever keeps the server running starts both again. Without a usable program Jarvis Web then does not
-start, and says what to do.
+`jarvis-web` starts first and Python behind it, for what only Python does. When one of the two ends, so does the
+other, and whatever keeps the server running starts both again. A request that was cut then goes on, unless it was
+stopped meanwhile. Without a usable program nothing serves in its place: the command and `jarvisctl doctor` name the
+cause and the repair, and the command ends with 127.
 
 Jarvis writes no systemd unit for the web server. In one of your own, these lines start it again after a crash, and not
 when only you can mend what is wrong: 2 is a wrong option or setting, 127 a program that cannot be used.
@@ -333,8 +326,7 @@ The read-only viewer supports a smaller set of formats than the editor preview.
 A report or plan that Jarvis built is shown in a frame, as is an HTML artifact from before Jarvis built them. Any
 other HTML among the artifacts is shown as its text, and so is a page that you edit by hand. What others get of a
 report is only what its page shows. The frame is loaded from an address of its own (`/a/<id>/document`, in Files
-`/api/artifact/preview`). Without `jarvis-tools` the Python server shows no
-HTML artifact. Only the script of Jarvis's own reports runs there, never one the document brings.
+`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
 Styles and pictures must be inside the document, and links to other sites open in a new tab when
 they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
 A page that needs scripts of its own is a hosted site.
@@ -630,8 +622,8 @@ A workspace request can fail even while the model is online.
 
 Before a profile can chat, it must accept the terms of use at /terms. The terms say what is
 recorded, who may read it, how long it is kept and how to use the service. Acceptance is kept per
-profile with its version in consent.sqlite3 in the state directory. When TERMS_VERSION in
-packages/jarvis-host/src/jarvis_host/webchat/terms.py changes, every profile must accept the new terms. The page and the
+profile with its version in consent.sqlite3 in the state directory. When `terms` in
+`contracts/page.json` changes, every profile must accept the new terms. The page and the
 version change together.
 
 ## Line, voice and diagnostics
@@ -1294,7 +1286,7 @@ in the desktop Jarvis layout:
   signed-in computer is never kept.
 
 Recordings and transcripts are never deleted for being old. A chat none of whose files changed for
-seven days is compressed (`webchat/coldstore.py`, a few minutes after the service starts and every
+seven days is compressed (`host-rs/web/src/sweep.rs`, a few minutes after the service starts and every
 six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each recording
 `<name>.<rate>.opus` (Opus at 32 kbit/s, about a twelfth of the WAV, by FFmpeg; without FFmpeg the
 recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
@@ -1303,7 +1295,7 @@ is, opening the chat restores its transcript, and playing a reply restores only 
 The sandbox of a profile's tools can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
 sees nothing else of it: not `chat.sqlite3`, which holds its chats. The folders with its settings,
 memories, transcripts and checks are mounted by themselves, so it cannot put anything in their
-place. The server follows no link in a profile (`webchat/profilefiles.py`) and keeps any other
+place. The server follows no link in a profile and keeps any other
 folder, such as `speech/`, open while it works there. It refuses a link: memories, settings and the
 Spotify login behind it are not read or changed, and a transcript or recording stays where it is.
 

@@ -1,7 +1,6 @@
 """Saved artifacts through the Rust program: what their owner lists, changes and shares."""
 
 import json
-import logging
 import os
 import re
 import sqlite3
@@ -9,30 +8,25 @@ from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
-from front_files import alike_on_both, count_as_older, files_of, lend, words
-from front_program import needs_program
+from front_files import alike_as_before, count_as_older, files_of, lend, words
+from front_server import log_text, needs_program
 from front_sides import (
     Side,
     Step,
     alike_lines,
-    both,
     get,
     post,
     serving,
     told,
 )
+from frozen import held
 from waiting import wait_until
-
-from jarvis import logfiles
-from jarvis_host.webchat.server import MAX_BODY, MAX_EDIT_BODY
-from jarvis_host.webchat.workspaces import file_revision
+from web_site import MAX_BODY, MAX_EDIT_BODY, file_revision
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Generator, Mapping
     from pathlib import Path
 
-    from front_sides import Line
 
 pytestmark = needs_program
 FILES = {
@@ -57,13 +51,12 @@ LAUNCH, PAGE = "artifacts/plans/launch.md", "artifacts/html/page.html"
 
 
 @pytest.fixture
-def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
-    with both(tmp_path) as servers:
-        for side, name in zip(servers, ("python files", "rust files"), strict=True):
-            lend(side, tmp_path / name)
-            _seed(files_of(side))
-            count_as_older(side.site.artifact_store())
-        yield servers
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "site") as served:
+        lend(served, tmp_path / "files")
+        _seed(files_of(served))
+        count_as_older(served.site.artifact_store())
+        yield served
 
 
 def _seed(folder: Path) -> None:
@@ -297,25 +290,23 @@ def _shares(side: Side) -> dict[str, list[tuple[object, ...]]]:
         return {name: sorted(db.execute(query)) for name, query in queries.items()}
 
 
-def test_every_step_with_artifacts_is_the_same_on_both(sides: tuple[Side, Side]) -> None:
+def test_every_step_with_artifacts_is_the_same_on_both(side: Side) -> None:
     assert len(dict(STEPS)) == len(STEPS)
-    said = {name: alike_on_both(sides, name, step) for name, step in STEPS}
-    python, rust = (_shares(side) for side in sides)
-    assert rust == python
-    assert python["shares"]
-    assert not python["left over"]
-    kept = [
-        {str(file.relative_to(root)): file.read_bytes() for file in root.rglob("*.*")}
-        for root in (files_of(side) for side in sides)
-    ]
-    assert kept[1] == kept[0]
-    assert "artifacts/plans/launch-plan.md" in kept[0]
+    said = {name: alike_as_before(side, name, step) for name, step in STEPS}
+    now = _shares(side)
+    held("all", now)
+    assert now["shares"]
+    assert not now["left over"]
+    root = files_of(side)
+    kept = {str(file.relative_to(root)): file.read_bytes() for file in root.rglob("*.*")}
+    held("kept", kept)
+    assert "artifacts/plans/launch-plan.md" in kept
     assert '"mode": "public"' in said["share"]
     assert '"mode": "private"' in said["save"]
     assert {name for name, reply in said.items() if "HTTP/1.1 5" in reply} == set()
 
 
-def test_a_new_file_does_not_inherit_who_may_see_it(sides: tuple[Side, Side]) -> None:
+def test_a_new_file_does_not_inherit_who_may_see_it(side: Side) -> None:
     for name, step in (
         ("create", _change("create", _new("Kept"))),
         (
@@ -324,13 +315,13 @@ def test_a_new_file_does_not_inherit_who_may_see_it(sides: tuple[Side, Side]) ->
         ),
         ("create over it", _change("create", _new("Kept", overwrite=True))),
     ):
-        said = alike_on_both(sides, name, step)
+        said = alike_as_before(side, name, step)
         assert " 200 " in said, name
     assert '"mode": "private"' in said
     assert '"whitelist": []' in said
 
 
-def test_artifacts_without_a_workspace_are_refused_alike(sides: tuple[Side, Side]) -> None:
+def test_artifacts_without_a_workspace_are_refused_alike(side: Side) -> None:
     steps = [
         ("list", LIST),
         ("read", get(f"/api/artifact?path={LAUNCH}", "tester")),
@@ -339,99 +330,87 @@ def test_artifacts_without_a_workspace_are_refused_alike(sides: tuple[Side, Side
         ("delete", _change("delete", {"path": LAUNCH})),
         ("share", _change("share", _share())),
     ]
-    for side in sides:
-        workspaces = lend(side, files_of(side).parent)
-        workspaces.mounted = False
+    workspaces = lend(side, files_of(side).parent)
+    workspaces.mounted = False
     for name, step in steps:
-        assert " 503 " in alike_on_both(sides, f"no disk: {name}", step)
+        assert " 503 " in alike_as_before(side, f"no disk: {name}", step)
     keep = _change("share", _share(mode="private"))
-    assert " 200 " in alike_on_both(sides, "keep", keep)
+    assert " 200 " in alike_as_before(side, "keep", keep)
 
 
-def test_a_file_name_that_is_no_text_is_left_out_alike(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        (files_of(side) / os.fsdecode(b"artifacts/notes/\xff")).write_text("odd")
-    assert " 200 " in alike_on_both(sides, "list", LIST)
+def test_a_file_name_that_is_no_text_is_left_out_alike(side: Side) -> None:
+    (files_of(side) / os.fsdecode(b"artifacts/notes/\xff")).write_text("odd")
+    assert " 200 " in alike_as_before(side, "list", LIST)
 
 
-def test_the_hour_has_a_limit_on_artifacts_too(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        usage, profile = side.site.usage_store(), side.kept["tester profile"]
-        usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour - 5010)
-        usage.record_transfer(profile, "download", usage.limits.download_bytes_per_hour - 20)
+def test_the_hour_has_a_limit_on_artifacts_too(side: Side) -> None:
+    usage, profile = side.site.usage_store(), side.kept["tester profile"]
+    usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour - 5010)
+    usage.record_transfer(profile, "download", usage.limits.download_bytes_per_hour - 20)
     much = {"content": "x" * 100}
     for name, step in (
         ("read much", get("/api/artifact?path=artifacts/code/full.txt", "tester")),
         ("create much", _change("create", _new(**much))),
         ("save much", _change("save", {"path": LAUNCH, "revision": "NOW", **much})),
     ):
-        assert " 429 " in alike_on_both(sides, name, step), name
+        assert " 429 " in alike_as_before(side, name, step), name
 
 
-def test_a_large_artifact_is_read_for_an_account_alone(sides: tuple[Side, Side]) -> None:
+def test_a_large_artifact_is_read_for_an_account_alone(side: Side) -> None:
     large = _new(content="x" * MAX_BODY)
     for who, status in (("", " 401 "), ("second", " 403 ")):
         step = _change("create", large, who)
-        assert status in alike_on_both(sides, f"create as {who}", step)
+        assert status in alike_as_before(side, f"create as {who}", step)
     for what in ("create", "save"):
         small = _change(what, {})
 
         def over(side: Side, step: Step = small) -> str:
             return step(side).replace("Length: 2\r", f"Length: {MAX_EDIT_BODY + 1}\r")
 
-        assert " 400 " in alike_on_both(sides, f"{what} too much", over)
+        assert " 400 " in alike_as_before(side, f"{what} too much", over)
 
 
-def test_a_change_that_cannot_be_kept_has_no_answer(sides: tuple[Side, Side]) -> None:
+def test_a_change_that_cannot_be_kept_has_no_answer(side: Side) -> None:
     """The file is made, but who may see it cannot be written: nobody is told that it went well."""
-    for side in sides:
-        side.site.artifact_store().prepare()
-        with closing(sqlite3.connect(side.site.artifact_store().file)) as db:
-            db.execute(
-                "CREATE TRIGGER no BEFORE INSERT ON artifact_share BEGIN SELECT RAISE(ABORT, 'no');"
-                " END"
-            )
-            db.commit()
-        assert not side.send(_change("create", _new("Broken"))(side))
-        assert (files_of(side) / "artifacts/plans/broken.md").exists()
+    side.site.artifact_store().prepare()
+    with closing(sqlite3.connect(side.site.artifact_store().file)) as db:
+        db.execute(
+            "CREATE TRIGGER no BEFORE INSERT ON artifact_share BEGIN SELECT RAISE(ABORT, 'no'); END"
+        )
+        db.commit()
+    assert not side.send(_change("create", _new("Broken"))(side))
+    assert (files_of(side) / "artifacts/plans/broken.md").exists()
 
 
 def test_both_servers_log_the_same_of_artifacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    said: list[Counter[Line]] = []
     page = "ab" * 16
-    with caplog.at_level(logging.DEBUG):
-        for rust in (False, True):
-            caplog.clear()
-            with serving(tmp_path / str(rust), rust=rust) as side:
-                lend(side, tmp_path / f"{rust} files")
-                _seed(files_of(side))
-                for _name, step in STEPS:
-                    words(side, step)
-                side.send(get("/api/me", extra=f"Jarvis-Request: {page}\r\n")(side))
-                assert wait_until(lambda: page in caplog.text)
-                for private in ("launch", "Launch", "a@example", "report.md"):
-                    assert private not in caplog.text
-                assert [line for line in told(caplog) if line["request"] == page]
-                said.append(alike_lines(side, caplog))
-    assert said[0] == said[1]
+    with serving(tmp_path / "site") as side:
+        lend(side, tmp_path / "files")
+        _seed(files_of(side))
+        for _name, step in STEPS:
+            words(side, step)
+        side.send(get("/api/me", extra=f"Jarvis-Request: {page}\r\n")(side))
+        assert wait_until(lambda: page in log_text())
+        for private in ("launch", "Launch", "a@example", "report.md"):
+            assert private not in log_text()
+        assert [line for line in told() if line["request"] == page]
+        said = alike_lines(side)
+    held("said", said)
 
 
-def test_what_the_program_makes_the_python_server_reads(sides: tuple[Side, Side]) -> None:
-    side = sides[1]
+def test_what_the_program_makes_the_python_server_reads(side: Side) -> None:
     made = side.send(_change("create", _new("Both ways"))(side)).partition(b"\r\n\r\n")[2]
     share = json.loads(made)["share"]
     kept = side.site.artifact_store().get_by_id(share["id"])
     assert kept is not None
     assert re.fullmatch(r"[\w-]{24}", kept.id)
-    assert {**kept.entry()} == share
+    assert (kept.path, kept.title, kept.mode) == (share["path"], share["title"], share["mode"])
     shared = _people(_google("a@example.com"), _discord("7"), path=kept.path, title="Two")
     side.send(_change("share", shared)(side))
     now = side.site.artifact_store().get_by_id(kept.id)
     assert now is not None
     assert (now.mode, now.title, now.created_at) == ("whitelist", "Two", kept.created_at)
-    assert [item.target for item in now.whitelist] == ["7", "a@example.com"]
     content = (files_of(side) / kept.path).read_bytes()
     assert side.site.artifact_store().matches_content(now, content)

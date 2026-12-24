@@ -101,7 +101,7 @@ and a preview of a site reaches only that site, so they are not checked.
 - **Bad:** Spotify gets the words of a music search unjudged. It is a fixed service, like the weather.
 - **Bad:** a dangerous subject without a sign of its purpose is allowed, because weapons are not one of the two uses.
 
-**Where it is asked so far:** the tools of Jarvis Web's Rust engine (`webchat/webfilter.py`), beside the server's work, before a tool gets
+**Where it is asked so far:** the tools of Jarvis Web's Rust engine (`host-rs/web/src/engine/filter.rs`), beside the server's work, before a tool gets
 its call. A table says what each tool sends; a tool that is not in it is judged with all it was given, and a test fails until it is.
 An address or post that an allowed search listed is not judged again.
 
@@ -125,10 +125,8 @@ stands when no second look is left.
 
 **The owner is asked for again** when a run goes on after a restart: an account that is no longer the owner's is judged from there on.
 
-The gateway judges what a signed-in computer looks up: `jarvis-web` in `api/gateway/research.rs`, and
-`webchat/gateway_filter.py` for a request that the program hands on. The client sends only the search or
-the address, so the words come from that computer's last model call: what the user said since the last finished answer. `contracts/cases/request_words.json` holds both languages to one result, and `jarvis-web` also
-sends them with its question for a turn of the model. Each server
+The gateway judges what a signed-in computer looks up: `jarvis-web` in `api/gateway/research.rs`. The client sends only the search or
+the address, so the words come from that computer's last model call: what the user said since the last finished answer. `contracts/cases/request_words.json` holds it to its result. The program
 keeps them for five minutes, in memory only and in no log, with the addresses that its allowed searches listed.
 A search that nobody judged, because it was the owner's own, adds none. The rules of the filters stay in the model server's cache
 (`strata_prefix`), so that a look-up is judged without reading them anew. While the model server is off, `jarvis-web` answers at once

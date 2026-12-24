@@ -2207,8 +2207,6 @@ The local install omits the optional Frida bindings.
 
 | Package | Version | Licence (package metadata) |
 |---|---|---|
-| aioquic (HTTP/3 and TLS certificate handling) | 1.9.3 | BSD-3-Clause |
-| cryptography (local TLS certificates) | 51.0.1 | Apache-2.0 OR BSD-3-Clause |
 | h2 (HTTP/2) | 4.4.1 | MIT |
 | httpcore (used directly by the web guard) | 1.0.9 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
@@ -2227,7 +2225,6 @@ The local install omits the optional Frida bindings.
 | lxml (local Word and Excel XML, already used by trafilatura) | 6.1.3 | BSD-3-Clause |
 | pypdf (local PDF forms, no extra runtime dependencies) | 7.4.0 | BSD-3-Clause |
 | trafilatura (the main text of a web page) | 2.4.0 | Apache-2.0 |
-| wsproto (WebSocket framing for live speech and wake-listen; needs h11, already in the lock) | 1.3.2 | MIT |
 
 What prompt-toolkit pulls in: wcwidth 0.9.6 (MIT). Its LICENSE in dist-info is the three-clause BSD text.
 
@@ -2259,5 +2256,7 @@ libFuzzer; the harnesses in `fuzz/`, Linux x86-64 only, so it is not installed e
 installed package, development tools included, is checked by `tools/check_licences.py` in CI: its licence must be
 compatible with GPL-3.0-or-later, and `uv.lock` must resolve and download only from PyPI.
 
-The HTTPS listener uses aioquic with cryptography, pylsqpack, PyOpenSSL and service-identity.
+The development group has aioquic 1.10.0 (BSD-3-Clause), the HTTP/3 client of the tests, and cryptography 51.0.1
+(Apache-2.0 OR BSD-3-Clause), which makes their certificates. aioquic pulls in pylsqpack, PyOpenSSL and service-identity. wsproto
+1.3.2 (MIT) frames the tests' WebSockets.
 The HTTP/2 stack uses h2 with hpack and hyperframe.

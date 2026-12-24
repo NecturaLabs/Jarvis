@@ -25,7 +25,6 @@ from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.pictures import Picture
 from jarvis_host.enginelink import LONGEST_LINE, PROTOCOL
-from jarvis_host.webchat import webfilter
 from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
@@ -592,9 +591,12 @@ def test_a_question_that_names_no_call_gets_its_result_all_the_same(line: Line) 
     assert line.saved[-1]["finished"] == {}
 
 
+MOST_SITES = 20
+
+
 def test_one_request_reaches_only_so_many_sites_nobody_named(line: Line) -> None:
     model = ListModel([])
-    links = [[f"https://s{n}.example/" for n in range(webfilter.MOST_SITES)], "https://s0.example/"]
+    links = [[f"https://s{n}.example/" for n in range(MOST_SITES)], "https://s0.example/"]
     more = [["https://more.example/"], "https://s1.example/x"]
     wait = {"wait": "tool_result"}
     calls = [
@@ -604,7 +606,7 @@ def test_one_request_reaches_only_so_many_sites_nobody_named(line: Line) -> None
     ]
     line.ask(*calls, DONE, model=model)
     left = [json.loads(result["text"])[1]["left"][0] for result in _ran(line).values()]
-    assert left == [[""] * webfilter.MOST_SITES, [""], [webfilter.TOO_MANY.text], [""]]
+    assert left == [[""] * MOST_SITES, [""], [TEXTS["filter"]["too_many"]], [""]]
     assert "more.example" not in str(model.judged)
 
 

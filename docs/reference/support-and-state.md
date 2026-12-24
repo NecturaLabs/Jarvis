@@ -334,7 +334,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - pictures: `pictures.py` and `host-rs/pictures/`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;
 - the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
-- the web chat's sign-in and testers' access: `webchat/auth.py`, `webchat/devices.py`,
-  `webchat/device_api.py`, `webchat/gateway.py`, `webchat/usage.py` and `webchat/accounts.py`;
-- each account's own workspace files and shared artifacts: `artifacts.py`, `rustartifacts.py`, `webchat/workspaces.py`, `webchat/workspace_api.py`, `webchat/gateway_workspace.py`, `webchat/gateway_reports.py`, `webchat/artifact_store.py`, `webchat/artifact_view.py`, `webchat/artifact_api.py`, `webchat/site_store.py` and `webchat/site_api.py`;
+- the web chat's sign-in and testers' access: `host-rs/accounts/`, `host-rs/web/`, `host-rs/serving/`, `webchat/auth.py`
+  and `webchat/usage.py`;
+- each account's own workspace files and shared artifacts: `host-rs/web/`, `artifacts.py`, `rustartifacts.py` and
+  `webchat/workspaces.py`;
 - the terminal client, with its credentials, folder trust and approvals: `cli-rs/`.

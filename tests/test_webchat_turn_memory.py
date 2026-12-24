@@ -8,7 +8,9 @@ Without it a follow-up had only the earlier reply's words and searched or read a
 import hashlib
 import json
 import os
+import sqlite3
 import threading
+from contextlib import closing
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -21,14 +23,9 @@ from jarvis.config import ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.webchat.chat import (
-    ChatBusyError,
-    ChatDrainingError,
-    ChatService,
-    ChatStoppedError,
-)
-from jarvis_host.webchat.compact import CompactOptions, compact_chat, compact_request
-from jarvis_host.webchat.runs import ProfileLease
+from jarvis_host.webchat import tickets
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.compact import compact_held
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.turn_memory import (
     clean_summary,
@@ -38,12 +35,24 @@ from jarvis_host.webchat.turn_memory import (
     stopped_turn,
     trim_tail_boundary,
 )
+from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.store import Message
+
+
+def _compact(
+    service: ChatService, chats: Chats, chat: str, focus: str = "", *, is_stopped: bool = False
+) -> tuple[dict[str, object], int, Spent]:
+    """Sum a chat up as the page's button does, and return what it cost, too."""
+    ticket = tickets.Ticket("p", "", threading.Event(), cast("Any", None))
+    if is_stopped:
+        ticket.stop.set()
+    body, status = compact_held(service, chats, chat, focus, ticket)
+    return body, status, ticket.spent
 
 
 def _model(payloads: list[dict[str, Any]], *actions: tuple[str, dict[str, object]]) -> StrataModel:
@@ -177,11 +186,8 @@ def test_a_chat_keeps_each_reply_s_turn_for_requests_and_never_shows_it_to_the_p
 
     _title, history = chats.get("c1", with_memory=True) or ("", [])
     assert history[1].get("memory") == memory
-    _title, shown = chats.get("c1", with_images=True) or ("", [])
+    _title, shown = chats.get("c1", with_steps=True) or ("", [])
     assert "memory" not in shown[1]
-
-    chats.delete("c1")
-    assert chats.get("c1", with_memory=True) is None
 
 
 def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) -> None:
@@ -226,15 +232,15 @@ def test_the_chat_gives_a_reply_s_kept_turn_to_its_next_request(tmp_path: Path) 
     def send(kind: str, **data: object) -> None:
         events.append((kind, data))
 
-    with service.claim("p", "a" * 32, threading.Event()):
-        service.reply(chats, None, "What is 17 times 23?", lambda: False, send)
+    service.reply(chats, None, "What is 17 times 23?", lambda: False, send)
     chat = str(next(data["id"] for kind, data in events if kind == "started"))
-    with service.claim("p", "b" * 32, threading.Event()):
-        service.reply(chats, chat, "And plus 9?", lambda: False, send)
+    service.reply(chats, chat, "And plus 9?", lambda: False, send)
 
     assert sandbox.histories[0] == []
     assert sandbox.histories[1][1].get("memory") == kept
-    assert chats.context(chat) == {"used": 10300, "window": 66048}  # what a reload shows
+    with closing(sqlite3.connect(chats.file)) as db:  # what a reload shows
+        shown = db.execute("SELECT used, window FROM chat_context").fetchall()
+    assert shown == [(10_300, 66048)]
 
 
 def test_a_summary_of_earlier_turns_is_kept_with_its_marks(tmp_path: Path) -> None:
@@ -326,8 +332,7 @@ def test_sandbox_reply_passes_full_history_over_32k_chars(tmp_path: Path) -> Non
     chats.add("c1", "Big", big, big, 1)
     chats.add("c1", "Big", big, big, 2)
 
-    with service.claim("p", "a" * 32, threading.Event()):
-        service.reply(chats, "c1", "Follow-up", lambda: False, lambda _k, **_d: None)
+    service.reply(chats, "c1", "Follow-up", lambda: False, lambda _k, **_d: None)
 
     assert len(seen_histories[0]) == 4  # neither earlier turn was cut at 32,000 chars
 
@@ -351,8 +356,7 @@ def test_preview_does_not_double_add_thinking_tokens_to_max_tokens(tmp_path: Pat
     )
     service = ChatService(model)
     chats = Chats(tmp_path / "chat.sqlite3")
-    with service.claim("p", "a" * 32, threading.Event()):
-        service.reply(chats, None, "Hello", lambda: False, lambda _k, **_d: None, effort="high")
+    service.reply(chats, None, "Hello", lambda: False, lambda _k, **_d: None, effort="high")
 
     assert seen_bodies[0]["reasoning_budget_tokens"] == 4096
     assert seen_bodies[0]["max_tokens"] == 1024 + 4096  # added once by StrataModel.chat, not twice
@@ -412,15 +416,6 @@ def test_oversize_memory_preserves_provenance_and_shedding_keeps_web_steers() ->
     assert "choose the second" in str(turn.work) or "choose the second" in turn.request
 
 
-def test_exact_context_survives_stopped_successor(tmp_path: Path) -> None:
-    chats = Chats(tmp_path / "chat.sqlite3")
-    context = {"used": 123, "window": 8000, "turns": 1}
-    chats.add("c", "title", "q", "r", 1, request="a" * 32, context=context)
-    assert chats.context("c") == context
-    chats.add("c", "title", "q2", "r2", 2, request="b" * 32, stopped=True)
-    assert chats.context("c") == context
-
-
 def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -> None:
     calls: list[dict[str, Any]] = []
     cid = "a" * 32
@@ -467,8 +462,7 @@ def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -
         "fixture",
         transport=httpx.MockTransport(respond),
     )
-    spent_log: list[object] = []
-    service = ChatService(model, on_spent=lambda _p, spent: spent_log.append(spent))
+    service = ChatService(model)
     chats = Chats(tmp_path / "chat.sqlite3")
     work = [
         {
@@ -491,9 +485,7 @@ def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -
     chats.add(cid, "Auth work", "Recent 1", "Reply 1", 2)
     chats.add(cid, "Auth work", "Recent 2", "Reply 2", 3)
 
-    body, status = compact_chat(
-        service, chats, "profile-1", {"chat": cid, "focus": "keep token fix"}
-    )
+    body, status, spent = _compact(service, chats, cid, "keep token fix")
     assert status == 200
     assert body["compacted"] is True
     assert body["folded"] == 1
@@ -508,7 +500,7 @@ def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -
     found = chats.get(cid)
     assert found is not None
     assert len(found[1]) == 6  # visible history stays non-destructive
-    assert len(spent_log) == 1
+    assert (spent.prompt, spent.completion) == (410, 80)  # both calls
 
 
 def test_a_summary_keeps_every_task_a_list_may_hold() -> None:
@@ -547,12 +539,12 @@ def test_a_todo_list_jarvis_cleared_stays_cleared(tmp_path: Path) -> None:
     chats.add(cid, "Auth", "Recent 1", "Reply 1", 3)
     chats.add(cid, "Auth", "Recent 2", "Reply 2", 4)
 
-    found = chats.get(cid, with_images=True)
+    found = chats.get(cid, with_steps=True)
     assert found is not None
     lists = [reply.get("todos", "none written") for reply in found[1][1::2]]
     assert lists == [open_task, [], "none written", "none written"]
 
-    body, status = compact_chat(ChatService(model), chats, "profile-1", {"chat": cid})
+    body, status, _ = _compact(ChatService(model), chats, cid)
     assert (status, body["compacted"]) == (200, True)
     saved = chats.memory_summary(cid)
     assert saved is not None
@@ -644,30 +636,6 @@ def test_web_clear_results_is_idempotent_and_strictly_shrinks(tmp_path: Path) ->
     assert clear_tool_result(first, web_root=workspace, session="sess9", call_id="t1") is None
 
 
-def test_web_compact_lease_error_cleans_queue_and_partial_failure_meters(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cid = "b" * 32
-    chats = Chats(tmp_path / "chat.sqlite3")
-    chats.add(cid, "Title", "old " * 800, "answer", 1)
-    chats.add(cid, "Title", "latest", "ok", 2)
-
-    def fail_acquire(_self: object, _folder: object) -> None:
-        msg = "disk full"
-        raise OSError(msg)
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(lambda _r: httpx.Response(500)),
-    )
-    service = ChatService(model)
-    monkeypatch.setattr(ProfileLease, "acquire", fail_acquire)
-    with pytest.raises(OSError, match="disk full"):
-        compact_chat(service, chats, "prof1", {"chat": cid})
-    assert not service.holds("prof1")
-
-
 def test_web_compact_meters_partial_chunks_on_failure(tmp_path: Path) -> None:
     cid = "c" * 32
     calls = 0
@@ -704,21 +672,18 @@ def test_web_compact_meters_partial_chunks_on_failure(tmp_path: Path) -> None:
         "fixture",
         transport=httpx.MockTransport(respond),
     )
-    spent_log: list[Any] = []
-    service = ChatService(model, on_spent=lambda _p, spent: spent_log.append(spent))
+    service = ChatService(model)
     chats = Chats(tmp_path / "chat.sqlite3")
     chats.add(cid, "Title", "chunk1 " * 700, "reply1 " * 700, 1)
     chats.add(cid, "Title", "chunk2 " * 700, "reply2 " * 700, 2)
     chats.add(cid, "Title", "recent1", "ok1", 3)
     chats.add(cid, "Title", "recent2", "ok2", 4)
 
-    body, status = compact_chat(service, chats, "prof2", {"chat": cid})
+    body, status, spent = _compact(service, chats, cid)
     assert status == 503
     assert "error" in body
     assert calls >= 2
-    assert len(spent_log) == 1
-    assert spent_log[0].prompt == 300
-    assert spent_log[0].completion == 40
+    assert (spent.prompt, spent.completion) == (300, 40)
     assert chats.memory_summary(cid) is None
 
 
@@ -731,9 +696,7 @@ def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     assert trim_tail_boundary("alpha beta gamma delta", 12) == "gamma delta"
 
 
-def test_web_compact_edge_cases_and_request_wrapper(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_web_compact_edge_cases(tmp_path: Path) -> None:
     cid = "d" * 32
     model = StrataModel(
         ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
@@ -768,17 +731,15 @@ def test_web_compact_edge_cases_and_request_wrapper(
     service = ChatService(model)
     chats = Chats(tmp_path / "chat.sqlite3")
 
-    # Invalid chat ID and missing chat.
-    assert compact_chat(service, chats, "p1", {"chat": "bad"})[1] == 400
-    assert compact_chat(service, chats, "p1", {"chat": cid})[1] == 404
+    assert _compact(service, chats, cid)[1] == 404
 
     # Too few turns or too little text to compact returns 200 with compacted=False.
     chats.add(cid, "Short", "hi", "hello", 1)
-    short_body, short_status = compact_chat(service, chats, "p1", {"chat": cid})
+    short_body, short_status, _ = _compact(service, chats, cid)
     assert short_status == 200
     assert short_body["compacted"] is False
     chats.add(cid, "Short", "how are you", "good", 2)
-    short_body2, short_status2 = compact_chat(service, chats, "p1", {"chat": cid})
+    short_body2, short_status2, _ = _compact(service, chats, cid)
     assert short_status2 == 200
     assert short_body2["compacted"] is False
 
@@ -811,97 +772,14 @@ def test_web_compact_edge_cases_and_request_wrapper(
         },
     )
     chats.add(big_cid, "Big", "recent", "ok", 2)
-    assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == 502
+    assert _compact(service, chats, big_cid)[1] == 502
     assert chats.memory_summary(big_cid) is None
 
-    # Revoked approval cancels before model call.
-    body, status = compact_chat(
-        service, chats, "p1", {"chat": big_cid}, CompactOptions(alive=lambda: False)
-    )
+    # A stop that is there already cancels before the model is asked.
+    body, status, spent = _compact(service, chats, big_cid, is_stopped=True)
     assert status == 409
     assert "cancelled" in str(body["error"]).lower()
-
-    # Busy, draining, stopped, and BlockingIOError refusal codes.
-    for exc, expected in (
-        (ChatBusyError("busy"), 409),
-        (ChatDrainingError("draining"), 503),
-        (ChatStoppedError("stopped"), 409),
-    ):
-
-        def _raise(*_a: object, _e: Exception = exc, **_kw: object) -> object:
-            raise _e
-
-        with monkeypatch.context() as mp:
-            mp.setattr(ChatService, "admit", _raise)
-            assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == expected
-
-    with monkeypatch.context() as mp:
-
-        def _block(_self: object, _folder: object) -> None:
-            raise BlockingIOError
-
-        mp.setattr(ProfileLease, "acquire", _block)
-        assert compact_chat(service, chats, "p1", {"chat": big_cid})[1] == 409
-    assert not service.holds("p1")
-
-
-def test_web_compact_request_enforces_account_limit_before_activity(tmp_path: Path) -> None:
-    cid = "f" * 32
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(lambda _req: httpx.Response(500)),
-    )
-    service = ChatService(model)
-    chats = Chats(tmp_path / "chat.sqlite3")
-    chats.add(cid, "Short", "hi", "hello", 1)
-    touched_activity: list[tuple[str, str]] = []
-
-    class _FakeUsage:
-        def __init__(self, msg: str | None) -> None:
-            self._msg = msg
-
-        def refusal(self, _now: float) -> str | None:
-            return self._msg
-
-    class _FakeUsageStore:
-        def __init__(self, msg: str | None) -> None:
-            self._msg = msg
-
-        def usage(self, _profile: str) -> _FakeUsage:
-            return _FakeUsage(self._msg)
-
-    class _FakeAuthStore:
-        @staticmethod
-        def touch_activity(profile: str, kind: str) -> None:
-            touched_activity.append((profile, kind))
-
-        @staticmethod
-        def approved(_profile: str) -> bool:
-            return True
-
-    class _FakeSite:
-        def __init__(self, msg: str | None) -> None:
-            self.chat = service
-            self.auth_store = _FakeAuthStore()
-            self._usage = _FakeUsageStore(msg)
-
-        def usage_store(self) -> _FakeUsageStore:
-            return self._usage
-
-    denied_body, denied_status = compact_request(
-        cast("Any", _FakeSite("Limit reached")), chats, "p1", {"chat": cid}
-    )
-    assert denied_status == 429
-    assert denied_body["limit"] is True
-    assert touched_activity == []
-
-    admitted_body, admitted_status = compact_request(
-        cast("Any", _FakeSite(None)), chats, "p1", {"chat": cid}
-    )
-    assert admitted_status == 200
-    assert admitted_body["compacted"] is False
-    assert touched_activity == [("p1", "Compacted a chat")]
+    assert spent == Spent()
 
 
 def _row() -> dict[str, object]:
@@ -1029,7 +907,7 @@ def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_
     memory = {"request": "Read the sizes", "reply": "Read.", "work": work}
     chats.add(cid, "Sizes", "Read the sizes", "Read.", 1, memory=memory)
 
-    body, status = compact_chat(service, chats, "profile-1", {"chat": cid})
+    body, status, _ = _compact(service, chats, cid)
 
     assert (status, body["compacted"], body["folded"]) == (200, True, 1)
     assert "412 mm wide" in seen[0]
@@ -1039,5 +917,5 @@ def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_
     found = chats.get(cid)
     assert found is not None
     assert len(found[1]) == 2  # the chat still shows it
-    again, _ = compact_chat(service, chats, "profile-1", {"chat": cid})
+    again, _, _ = _compact(service, chats, cid)
     assert again["compacted"] is False

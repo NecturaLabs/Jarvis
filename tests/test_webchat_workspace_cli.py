@@ -5,7 +5,6 @@ import hashlib
 import io
 import json
 import os
-import threading
 import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -13,40 +12,29 @@ from typing import TYPE_CHECKING, override
 
 import httpx
 import pytest
+from front_server import Server
 from gateway_client import Computer
+from web_accounts import Accounts, Identity, Use
+from web_site import (
+    SESSION_COOKIE,
+    TERMS_VERSION,
+    DiscordAuth,
+    GoogleAuth,
+    Site,
+)
 
 from jarvis import config_testers
-from jarvis.config import Config, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
-from jarvis.contract import TEXTS
 from jarvis.model import ModelStatus, StrataModel
 from jarvis_host import enginelink
-from jarvis_host.reports import MISSING, BuiltReports
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import artifact_api, gateway_reports, workspace_api
-from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.turn_front import FrontTurn
-from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import (
-    MAX_UPLOAD_BYTES,
     Workspaces,
-    WorkspaceStaleError,
-    WorkspaceTooLargeError,
-    create_file,
-    delete_file,
-    download_file,
-    list_dir,
     meter_written,
-    open_download,
-    read_preview,
-    update_file,
-    zip_download,
 )
 
 if TYPE_CHECKING:
@@ -85,7 +73,7 @@ class FakeWorkspaces(Workspaces):
 class WorkspaceServer:
     origin: str
     site: Site
-    store: AuthStore
+    store: Accounts
     workspaces: FakeWorkspaces
     owner_profile: str
     owner_token: str
@@ -106,15 +94,7 @@ class WorkspaceServer:
         )
 
 
-def _signed_in(devices: DeviceStore, profile: str) -> str:
-    device, code = devices.start("laptop", "Linux", "0.1.0")
-    assert devices.decide(code, "session", profile, allow=True)
-    tokens = devices.poll(device)
-    assert isinstance(tokens, Tokens)
-    return tokens.access
-
-
-def _seed_accounts(store: AuthStore) -> tuple[list[Identity], list[str]]:
+def _seed_accounts(store: Accounts) -> tuple[list[Identity], list[str]]:
     store.allow_discord("1000", permitted=True, owner=True)
     store.allow_discord("1301", permitted=True)
     store.allow_discord("1302", permitted=True)
@@ -129,33 +109,30 @@ def _seed_accounts(store: AuthStore) -> tuple[list[Identity], list[str]]:
 
 @contextmanager
 def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     (owner, tester_a, tester_b), cookies = _seed_accounts(store)
     workspaces = FakeWorkspaces(tmp_path / "workspaces")
     model = StrataModel(ModelConfig(base_url="http://127.0.0.1:9/v1"), "key")
-    devices = DeviceStore(tmp_path / "devices.sqlite3")
-    usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
-    chat = ChatService(
-        model,
-        sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT),
-        on_workspace_written=lambda profile, amount: usage.record_transfer(
-            profile, "upload", amount, source="agent"
-        ),
-    )
-    site = Site("", tmp_path, chat, devices=devices, testers=SMALL_LIMITS, usage=usage)
+    usage = Use(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
+    chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
+    site = Site("", tmp_path, chat, testers=SMALL_LIMITS, usage=usage)
     for person in (owner, tester_a, tester_b):
         site.terms().accept(person.profile, TERMS_VERSION)
-    tokens = [_signed_in(devices, p.profile) for p in (owner, tester_a, tester_b)]
+    tokens = [site.computers().sign_in(p.profile).access for p in (owner, tester_a, tester_b)]
     with Server(0, site) as srv:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         srv.site = replace(
             site,
             origin=origin,
             auth=DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store),
-            google=GoogleAuth("fixture", "fixture", f"{origin}{GoogleAuth.callback}", store),
+            google=GoogleAuth(
+                "fixture.apps.googleusercontent.com",
+                "fixture",
+                f"{origin}{GoogleAuth.callback}",
+                store,
+            ),
         )
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield WorkspaceServer(
                 origin=origin,
@@ -172,54 +149,12 @@ def _running(tmp_path: Path) -> Generator[WorkspaceServer]:
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 @pytest.fixture
 def ws_server(tmp_path: Path) -> Generator[WorkspaceServer]:
     with _running(tmp_path) as running:
         yield running
-
-
-def test_workspace_crud_unit_safety(tmp_path: Path) -> None:
-    root = tmp_path / "ws"
-    root.mkdir()
-    created = create_file(root, "notes/plan.md", b"# Plan\n")
-    assert created["path"] == "notes/plan.md"
-    assert created["size"] == 7
-    with pytest.raises(FileExistsError):
-        create_file(root, "notes/plan.md", b"again")
-    replaced = create_file(root, "notes/plan.md", b"# Plan 2\n", overwrite=True)
-    assert replaced["size"] == 9
-    rev = str(replaced["revision"])
-    updated = update_file(root, "notes/plan.md", b"# Plan 3\n", revision=rev)
-    assert updated["size"] == 9
-    with pytest.raises(WorkspaceStaleError):
-        update_file(root, "notes/plan.md", b"stale", revision="0" * 64)
-    with pytest.raises(ValueError, match=r"^$"):
-        create_file(root, ".tmp/escape.txt", b"no")
-    with pytest.raises(ValueError, match=r"^$"):
-        create_file(root, "../escape.txt", b"no")
-    with pytest.raises(WorkspaceTooLargeError):
-        create_file(root, "huge.bin", b"x" * (MAX_UPLOAD_BYTES + 1))
-
-    # Symlinks are never followed on create, update, or delete
-    outside = tmp_path / "outside.txt"
-    outside.write_text("secret", encoding="utf-8")
-    (root / "link.txt").symlink_to(outside)
-    with pytest.raises(OSError, match=r"^$"):
-        create_file(root, "link.txt", b"pwn", overwrite=True)
-    with pytest.raises(OSError, match=r"^$"):
-        update_file(root, "link.txt", b"pwn")
-    with pytest.raises(OSError, match=r"^$"):
-        delete_file(root, "link.txt")
-    assert outside.read_text(encoding="utf-8") == "secret"
-
-    # Non-empty directory refuses without recursive=True
-    with pytest.raises(OSError, match="not empty"):
-        delete_file(root, "notes")
-    assert delete_file(root, "notes", recursive=True) == {"deleted": "notes"}
-    assert not (root / "notes").exists()
 
 
 def test_cli_workspace_requires_bearer_and_isolates_accounts(ws_server: WorkspaceServer) -> None:
@@ -315,7 +250,7 @@ def _seed_unlinked_workspace(
     assert old_identity is not None
     assert old_identity.profile != ws_server.tester_a_profile
     ws_server.site.terms().accept(old_identity.profile, TERMS_VERSION)
-    old_token = _signed_in(ws_server.site.computers(), old_identity.profile)
+    old_token = ws_server.site.computers().sign_in(old_identity.profile).access
 
     with ws_server.page(old_cookie) as old_page:
         assert (
@@ -471,28 +406,20 @@ def test_hourly_transfer_limits_enforced_and_t0_unlimited(ws_server: WorkspaceSe
             cli_owner.get("/gateway/v1/workspace/download", params={"path": "big.txt"}).status_code
             == 200
         )
-        owner_usage = ws_server.site.usage_store().usage(ws_server.owner_profile)
-        assert owner_usage.upload.limit is None
-        assert owner_usage.download.limit is None
-        assert owner_usage.upload.used == 2000
-        assert owner_usage.download.used == 2000
+        used = ws_server.site.usage_store()
+        moved = [used.transferred(ws_server.owner_profile, way) for way in ("upload", "download")]
+        assert moved == [2000, 2000]
 
 
-def test_meter_written_records_jarvis_workspace_growth(ws_server: WorkspaceServer) -> None:
-    profile = ws_server.tester_b_profile
-    ws_server.workspaces.reported_used[profile] = 100
-    usage = ws_server.site.usage_store()
-
-    def on_written(p: str, n: int) -> object:
-        return usage.record_transfer(p, "upload", n, source="agent")
-
-    with meter_written(ws_server.workspaces, profile, on_written):
-        ws_server.workspaces.reported_used[profile] = 350
-    assert usage.usage(profile).upload.used == 250
-    entries = usage.transfers(profile)
-    assert entries[0]["direction"] == "upload"
-    assert entries[0]["bytes"] == 250
-    assert entries[0]["source"] == "agent"
+def test_a_request_is_told_by_how_much_its_workspace_grew(tmp_path: Path) -> None:
+    workspaces = FakeWorkspaces(tmp_path)
+    workspaces.reported_used["one"] = 100
+    grew: list[int] = []
+    with meter_written(workspaces, "one", grew.append):
+        workspaces.reported_used["one"] = 350
+    with meter_written(workspaces, "one", grew.append):
+        workspaces.reported_used["one"] = 200  # what goes is no upload
+    assert sum(grew) == 250
 
 
 def test_bad_cli_workspace_json_returns_400(ws_server: WorkspaceServer) -> None:
@@ -535,43 +462,6 @@ def test_a_computer_writes_reads_renames_and_deletes_a_file(ws_server: Workspace
         assert cli.get(base + "file", params={"path": "next.txt"}).status_code == 404
 
 
-def test_a_host_from_before_saves_nothing_of_a_report(
-    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Without these two, the routes are what they were before a host built the pages.
-    monkeypatch.setattr(gateway_reports, "with_page", lambda _chat, _profile, body, **_more: body)
-    monkeypatch.setattr(gateway_reports, "with_report", lambda _mount, _file: {})
-    base, path = "/gateway/v1/workspace/", "artifacts/plans/garden.html"
-    old = {"path": path, "content": "<p>Made before", "overwrite": False}
-    sections = [{"name": "Goal", "icon": "goal", "content": "A pond."}]
-    report = {"kind": "plan", "title": "Garden", "sections": sections}
-    with ws_server.cli(ws_server.tester_a_token) as cli:
-        made = cli.post(base + "create", json={"path": path, "report": report, "overwrite": False})
-        assert (made.status_code, made.json()["error"]) == (400, TEXTS["files"]["content"])
-        assert cli.get(base + "file", params={"path": path}).status_code == 404
-        assert cli.post(base + "create", json=old).status_code == 200
-        read = cli.get(base + "file", params={"path": path}).json()
-        change = {"path": path, "report": {"status": "Begun"}, "revision": read["revision"]}
-        changed = cli.post(base + "update", json=change)
-        assert (changed.status_code, changed.json()["error"]) == (400, TEXTS["files"]["content"])
-        assert cli.get(base + "file", params={"path": path}).json() == read
-
-
-def test_without_the_program_a_report_is_not_the_clients_fault(
-    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    none = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
-    monkeypatch.setattr(artifact_api, "builder", lambda: none)
-    sections = [{"name": "Goal", "icon": "goal", "content": "A pond."}]
-    report = {"kind": "plan", "title": "Garden", "sections": sections}
-    body = {"path": "artifacts/plans/garden.html", "report": report}
-    with ws_server.cli(ws_server.tester_a_token) as cli:
-        made = cli.post("/gateway/v1/workspace/create", json=body)
-        assert (made.status_code, made.json()["error"]) == (503, MISSING)
-        read = cli.get("/gateway/v1/workspace/file", params={"path": body["path"]})
-        assert read.status_code == 404
-
-
 def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServer) -> None:
     root = ws_server.workspaces.mount(ws_server.tester_a_profile)
     with ws_server.cli(ws_server.tester_a_token) as client:
@@ -585,67 +475,6 @@ def test_internal_folders_cannot_be_requested_directly(ws_server: WorkspaceServe
                 assert b"private" not in reply.content
 
 
-def test_zip_omits_names_that_change_paths_on_windows(tmp_path: Path) -> None:
-    (tmp_path / "notes.txt").write_bytes(b"ok")
-    (tmp_path / r"..\outside.txt").write_bytes(b"bad")
-    (tmp_path / "C:folder").mkdir()
-    (tmp_path / "C:folder" / "file").write_bytes(b"bad")
-    data = b"".join(zip_download(tmp_path).pieces())
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        assert archive.namelist() == ["notes.txt"]
-
-
-def test_a_zip_leaves_out_what_went_and_never_follows_a_link_put_in_its_place(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "work"
-    root.mkdir()
-    (tmp_path / "secret.txt").write_bytes(b"secret")
-    for name in ("a.txt", "b.txt", "c.txt"):
-        (root / name).write_bytes(b"kept")
-    found = zip_download(root)
-    (root / "a.txt").unlink()
-    (root / "b.txt").unlink()
-    (root / "b.txt").symlink_to(tmp_path / "secret.txt")
-    (root / "c.txt").write_bytes(b"kept, and longer now")
-    with zipfile.ZipFile(io.BytesIO(b"".join(found.pieces()))) as archive:
-        assert archive.namelist() == ["c.txt"]
-        assert archive.read("c.txt") == b"kept"  # no more than what was charged
-
-
-def test_a_file_changed_before_it_is_sent_is_not_sent(tmp_path: Path) -> None:
-    (tmp_path / "a.txt").write_bytes(b"first")
-    found = open_download(tmp_path, "a.txt")
-    (tmp_path / "a.txt").write_bytes(b"second")
-    with pytest.raises(WorkspaceStaleError):
-        list(found.pieces())
-
-
-def test_a_zip_leaves_out_a_name_that_is_no_text(tmp_path: Path) -> None:
-    (tmp_path / "notes.txt").write_bytes(b"ok")
-    (tmp_path / os.fsdecode(b"old\xff.txt")).write_bytes(b"from an old archive")
-    data = b"".join(zip_download(tmp_path).pieces())
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        assert archive.namelist() == ["notes.txt"]
-
-
-def test_a_zip_of_empty_files_counts_what_it_sends(tmp_path: Path) -> None:
-    for number in range(50):
-        (tmp_path / f"{number:0100}.txt").touch()
-    found = zip_download(tmp_path)
-    assert found.size >= len(b"".join(found.pieces()))
-
-
-def test_a_file_dated_outside_the_years_a_zip_can_name_still_downloads(tmp_path: Path) -> None:
-    for name, changed in (("old.txt", -1_000_000_000), ("new.txt", 6_000_000_000)):
-        (tmp_path / name).write_text(name)
-        os.utime(tmp_path / name, (changed, changed))
-    data = b"".join(zip_download(tmp_path).pieces())
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        years = {entry.filename: entry.date_time[0] for entry in archive.infolist()}
-    assert years == {"old.txt": 1980, "new.txt": 2107}
-
-
 def test_a_download_is_held_to_what_is_left_of_the_hour_before_it_starts(
     ws_server: WorkspaceServer,
 ) -> None:
@@ -653,61 +482,92 @@ def test_a_download_is_held_to_what_is_left_of_the_hour_before_it_starts(
     (root / "notes.txt").write_bytes(b"x" * 200)
     usage = ws_server.site.usage_store()
     limit = usage.limits.download_bytes_per_hour
-    usage.charge_transfer(ws_server.tester_a_profile, "download", limit - 500)
-    used = usage.usage(ws_server.tester_a_profile).download.used
+    usage.record_transfer(ws_server.tester_a_profile, "download", limit - 500)
+
+    def used() -> int:
+        return usage.transferred(ws_server.tester_a_profile, "download")
+
+    before = used()
     route = "/gateway/v1/workspace/download"
     with ws_server.cli(ws_server.tester_a_token) as client:
         ask = {"format": "zip", "check": "1"}
         size = 200 + 2 * len("notes.txt") + 150  # the archive's own bytes count too
         assert client.get(route, params=ask).json() == {"files": 1, "bytes": size}
-        assert usage.usage(ws_server.tester_a_profile).download.used == used
+        assert used() == before
         assert client.get(route, params={"format": "zip"}).status_code == 200
-        assert usage.usage(ws_server.tester_a_profile).download.used == used + size
+        assert used() == before + size
         for params in (ask, {"format": "zip"}):
             refused = client.get(route, params=params)
             assert refused.status_code == 429
             assert "hourly download limit" in refused.json()["error"]
 
 
-def test_an_account_sends_one_large_download_at_a_time(
-    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(workspace_api, "LARGE_FILES", 1)
-    root = ws_server.workspaces.mount(ws_server.owner_profile)
-    for name in ("a.txt", "b.txt"):
-        (root / name).write_bytes(b"x")
-    chat = ws_server.site.chat
-    first = workspace_api.download(chat, ws_server.owner_profile, "format=zip")
-    assert first.done is not None
-    for query in ("format=zip", "format=zip&check=1"):
-        waits = workspace_api.download(chat, ws_server.owner_profile, query)
-        assert waits.status == 429
-    small = workspace_api.download(chat, ws_server.owner_profile, "path=a.txt")
-    assert small.status == 200
-    first.done()
-    for _ in range(2):  # over HTTP the place is given back by itself
-        with ws_server.cli(ws_server.owner_token) as client:
-            reply = client.get("/gateway/v1/workspace/download", params={"format": "zip"})
-            assert reply.status_code == 200
-
-
 @pytest.mark.parametrize("rel", ["../work-other/file", "sub/../../work-other/file", "sub/../file"])
-def test_workspace_rejects_traversal_before_normalizing(tmp_path: Path, rel: str) -> None:
-    root = tmp_path / "work"
-    (root / "sub").mkdir(parents=True)
-    (root / "sub" / "ok.txt").write_bytes(b"ok")
-    other = tmp_path / "work-other"
+def test_workspace_rejects_traversal_before_normalizing(
+    ws_server: WorkspaceServer, rel: str
+) -> None:
+    root = ws_server.workspaces.mount(ws_server.owner_profile)
+    (root / "sub").mkdir()
+    other = root.parent / "work-other"
     other.mkdir()
     (other / "file").write_bytes(b"other")
     (root / "file").write_bytes(b"own")
-    for path in (rel, str(other / "file")):
-        for operation in (list_dir, read_preview, download_file, open_download, zip_download):
-            with pytest.raises(ValueError, match=r"^$"):
-                operation(root, path)
-        with pytest.raises(ValueError, match=r"^$"):
-            create_file(root, path, b"bad", overwrite=True)
+    base = "/gateway/v1/workspace/"
+    with ws_server.cli(ws_server.owner_token) as cli:
+        for path in (rel, str(other / "file")):
+            for look in ("files", "file", "download"):
+                assert cli.get(base + look, params={"path": path}).status_code == 404
+            body = {"path": path, "content": "bad", "overwrite": True}
+            assert cli.post(base + "create", json=body).status_code == 400
     assert (other / "file").read_bytes() == b"other"
-    assert download_file(root, "sub//ok.txt") == ("ok.txt", b"ok")
+    assert (root / "file").read_bytes() == b"own"
+
+
+def test_a_zip_holds_what_any_computer_can_unpack(ws_server: WorkspaceServer) -> None:
+    root = ws_server.workspaces.mount(ws_server.owner_profile)
+    (root / "notes.txt").write_bytes(b"ok")
+    (root / r"..\outside.txt").write_bytes(b"bad")
+    (root / "C:folder").mkdir()
+    (root / "C:folder" / "file").write_bytes(b"bad")
+    (root / os.fsdecode(b"old\xff.txt")).write_bytes(b"from an old archive")
+    for name, changed in (("old.txt", -1_000_000_000), ("new.txt", 6_000_000_000)):
+        (root / name).write_text(name)
+        os.utime(root / name, (changed, changed))
+    empty = {f"{number:0100}.txt" for number in range(50)}
+    for name in empty:
+        (root / name).touch()
+    route, zipped = "/gateway/v1/workspace/download", {"format": "zip"}
+    with ws_server.cli(ws_server.owner_token) as client:
+        size = client.get(route, params={**zipped, "check": "1"}).json()["bytes"]
+        data = client.get(route, params=zipped).content
+    assert size >= len(data)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        years = {entry.filename: entry.date_time[0] for entry in archive.infolist()}
+    assert set(years) == {"notes.txt", "old.txt", "new.txt"} | empty
+    assert (years["old.txt"], years["new.txt"]) == (1980, 2107)
+
+
+def test_a_file_keeps_who_may_read_it_when_it_is_changed(ws_server: WorkspaceServer) -> None:
+    path = ws_server.workspaces.mount(ws_server.owner_profile) / "text.txt"
+    path.write_bytes(b"original")
+    path.chmod(0o664)
+    base, target = "/gateway/v1/workspace/", {"path": "text.txt"}
+    with ws_server.cli(ws_server.owner_token) as cli:
+        revision = cli.get(base + "file", params=target).json()["revision"]
+        change = {**target, "content": "current", "revision": revision}
+        assert cli.post(base + "update", json=change).status_code == 200
+    assert path.read_bytes() == b"current"
+    assert path.stat().st_mode & 0o777 == 0o664
+
+
+def test_a_revision_never_deletes_a_folder(ws_server: WorkspaceServer) -> None:
+    folder = ws_server.workspaces.mount(ws_server.owner_profile) / "directory"
+    folder.mkdir()
+    (folder / "keep").write_bytes(b"keep")
+    with ws_server.cli(ws_server.owner_token) as cli:
+        body = {"path": "directory", "revision": "0" * 64, "recursive": True}
+        assert cli.post("/gateway/v1/workspace/delete", json=body).status_code == 400
+    assert (folder / "keep").read_bytes() == b"keep"
 
 
 def test_gateway_spotify_requires_a_device(ws_server: WorkspaceServer) -> None:
@@ -718,29 +578,6 @@ def test_gateway_spotify_requires_a_device(ws_server: WorkspaceServer) -> None:
             "configured": False,
             "linked": False,
         }
-
-
-def test_gateway_voice_uses_the_signed_in_profile(
-    ws_server: WorkspaceServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    class Speaker:
-        cfg = Config()
-
-        @staticmethod
-        def can_speak() -> bool:
-            return True
-
-        @staticmethod
-        @contextmanager
-        def spoken(root: Path, text: str) -> Generator[bytes]:
-            assert root == ws_server.site.root / "profiles" / ws_server.tester_a_profile
-            assert text == "hello"
-            yield b"wave"
-
-    monkeypatch.setattr(ws_server.site.chat, "speech", Speaker())
-    with ws_server.cli(ws_server.tester_a_token) as client:
-        assert client.post("/gateway/v1/speech", json={"text": " "}).status_code == 400
-        assert client.post("/gateway/v1/speech", json={"text": "hello"}).content == b"wave"
 
 
 def test_conditional_workspace_writes_are_scoped_and_never_fall_back(
@@ -781,26 +618,6 @@ def test_delete_never_ignores_an_explicit_invalid_revision(
         assert cli.get(base + "download", params=target).content == b"saved"
 
 
-@pytest.mark.parametrize("initial", [None, b"original"])
-def test_overwrite_preserves_an_intervening_save(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial: bytes | None
-) -> None:
-    target = tmp_path / "notes.txt"
-    if initial is not None:
-        target.write_bytes(initial)
-    sync = os.fsync
-
-    def save(fd: int) -> None:
-        sync(fd)
-        target.write_bytes(b"new save")
-
-    monkeypatch.setattr(os, "fsync", save)
-    with pytest.raises((WorkspaceStaleError, FileExistsError)):
-        create_file(tmp_path, "notes.txt", b"old", overwrite=True)
-    assert target.read_bytes() == b"new save"
-    assert list(tmp_path.iterdir()) == [target]
-
-
 def test_create_never_discards_a_revision(ws_server: WorkspaceServer) -> None:
     with ws_server.cli(ws_server.tester_a_token) as cli:
         base = "/gateway/v1/workspace/"
@@ -837,16 +654,6 @@ def test_conditional_delete_never_removes_a_tree(ws_server: WorkspaceServer) -> 
             == 400
         )
         assert cli.get(base + "download", params={"path": "report.txt"}).content == b"ok"
-
-
-def test_conditional_update_keeps_original_permissions(tmp_path: Path) -> None:
-    path = tmp_path / "text.txt"
-    path.write_bytes(b"original")
-    path.chmod(0o664)
-    update_file(
-        tmp_path, path.name, b"current", revision=str(read_preview(tmp_path, path.name)["revision"])
-    )
-    assert path.stat().st_mode & 0o777 == 0o664
 
 
 def test_conditional_preview_checks_the_actual_normalized_target(
@@ -899,15 +706,6 @@ def test_conditional_delete_never_removes_a_new_revision(ws_server: WorkspaceSer
             == 200
         )
         assert a.get(endpoint + "file", params=target).status_code == 404
-
-
-def test_delete_revision_is_for_one_regular_file(tmp_path: Path) -> None:
-    path = tmp_path / "directory"
-    path.mkdir()
-    (path / "keep").write_bytes(b"keep")
-    with pytest.raises(ValueError, match=r"^$"):
-        delete_file(tmp_path, "directory", revision="0" * 64, recursive=True)
-    assert (path / "keep").read_bytes() == b"keep"
 
 
 def test_a_computer_manages_only_its_own_accounts_sites(ws_server: WorkspaceServer) -> None:

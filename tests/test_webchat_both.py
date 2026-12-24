@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
+from web_site import fingerprint
 from web_turn import AskedTurn
 from webchat_engine import REFUSED, ListModel, Videos, called, engine_sandbox, judged, said
 
@@ -25,7 +26,6 @@ from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis.pictures import Picture
-from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.wire import clean_checkpoint
@@ -873,7 +873,9 @@ def test_a_site_is_looked_at_and_handed_over_as_it_was_built(web: Program, folde
     )
     told = web.ask(model, f"Build a page of the tides{folder} and host it for me.")
     assert "Open the final build with browser_preview" in _results(model)[1]
-    build = fingerprint(collect(web.files(), "site"))
+    site = web.files() / "site"
+    files = [file for file in site.rglob("*") if file.is_file()]
+    build = fingerprint({str(file.relative_to(site)): file.read_bytes() for file in files})
     made = {"action": "build", "path": "site", "build": build, "visibility": "private"}
     assert told.turn.site_change == {**made, "title": "Tides"}, _results(model)
     assert told.reply == "The page is built."  # a look at one plain page leaves nothing open

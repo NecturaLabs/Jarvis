@@ -57,7 +57,6 @@ on:
       - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
-      - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -237,7 +236,6 @@ on:
       - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
-      - "packages/jarvis/src/jarvis/textfiles.py"
       - "packages/jarvis/src/jarvis/transcript.py"
       - "packages/jarvis/src/jarvis/web/*.py"
       - "contracts/*.json"
@@ -419,8 +417,10 @@ jobs:
           . tools/ci-tool-install.sh
           ci_install_python
 
-      - name: The web server's tests, with the program in front
+      - name: The web server's tests
         env:
+          JARVIS_APART_PROGRAM: ${{ github.workspace }}/host-rs/target/release/examples/apart
+          JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -431,27 +431,15 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           uv sync --locked
-          uv run --no-sync pytest -q tests/test_webchat_front.py \
-            tests/test_webchat_artifact_document.py \
-            tests/test_webchat_front_accounts.py tests/test_webchat_front_artifacts.py \
-            tests/test_webchat_front_calls.py tests/test_webchat_front_chats.py \
-            tests/test_webchat_front_files.py tests/test_webchat_front_gateway.py \
-            tests/test_webchat_front_page_voice.py tests/test_webchat_front_profile.py \
-            tests/test_webchat_front_queue.py tests/test_webchat_front_releases.py \
-            tests/test_webchat_front_runs.py \
-            tests/test_webchat_front_research.py \
-            tests/test_webchat_front_shared.py tests/test_webchat_front_sites.py \
-            tests/test_webchat_front_socket.py tests/test_webchat_front_spotify.py \
-            tests/test_webchat_front_voice.py tests/test_webchat_front_voice_waits.py \
-            tests/test_webchat_http3.py \
-            tests/test_webchat_line.py tests/test_webchat_changeover.py \
-            tests/test_webchat_removed_accounts.py
-          mapfile -t servers < <(grep -lE 'webchat\.server import .*\bServer\b' tests/test_webchat*.py \
-            | grep -vE 'test_webchat_(front.*|http3)\.py')
-          printf '%s\n' "${servers[@]}"
-          uv run --no-sync pytest -q -p front_plugin -m "not local" "${servers[@]}"
+          # Where Omarchy has the certificate authorities, without which the server does not start.
+          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
+          # Those that need the engine's sandbox run in the job below.
+          mapfile -t served < <(grep -lE '^from (front_|speech_sides)' tests/test_webchat*.py \
+            | grep -vE 'test_webchat_(front_turn|steering|serve)\.py')
+          printf '%s\n' "${served[@]}"
+          uv run --no-sync pytest -q -m "not local" "${served[@]}"
 
-      - name: Both ways to start the web server
+      - name: How the web server starts
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_WEB_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-web
@@ -459,8 +447,6 @@ jobs:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: |
           set -euo pipefail
-          # Where Omarchy has the certificate authorities.
-          sudo ln -sfn certs/ca-certificates.crt /etc/ssl/cert.pem
           uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's program beside Python's commands
@@ -508,8 +494,7 @@ jobs:
             tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py \
             tests/test_web_services.py tests/test_web_places.py tests/test_web_passages.py \
             tests/test_web_zonetimes.py tests/test_browser_ops.py tests/test_coding_mode.py \
-            tests/test_guide_eval.py tests/test_webchat_web_state.py tests/test_webchat_gateway.py \
-            tests/test_webchat_gateway_filter.py
+            tests/test_guide_eval.py tests/test_webchat_web_state.py
           uv run --no-sync pytest -q tests/test_web_answers_program.py
 
       - name: Spotify's tests, with the program at work
@@ -762,6 +747,7 @@ jobs:
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
           export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
+          export JARVIS_APART_PROGRAM=$PWD/host-rs/target/release/examples/apart
           export JARVIS_WEB_PROGRAM=$PWD/host-rs/target/release/jarvis-web
           export JARVIS_TOOLS_PROGRAM=$PWD/host-rs/target/release/jarvis-tools
           export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
@@ -771,7 +757,7 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-tools --example relayed
-          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --example turn
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --examples
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
           coding=$!

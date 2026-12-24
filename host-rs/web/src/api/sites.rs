@@ -1,5 +1,5 @@
 //! The sites an account hosts: what its owner sees and changes, and what everyone else is shown
-//! (ADR 0061). `webchat/site_api.py` in Rust; what makes a release is in `releases`.
+//! (ADR 0061). What makes a release is in `releases`.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

@@ -106,7 +106,7 @@ impl Devices {
                 if count >= MOST_PENDING {
                     return Ok(Err(Refused::Busy));
                 }
-                // The same code twice, one in 10^10, errs: the Python server then starts anew.
+                // The same code twice, one in 10^10, errs: the computer asks again.
                 let name = Some(field(name)).filter(|name| !name.is_empty());
                 db.execute(
                     "INSERT INTO pending (code, user, name, system, version, expires, interval) \
@@ -581,6 +581,45 @@ mod tests {
             Err(Refused::WrongCodes)
         );
         assert_eq!(store.waiting("BCDF-GHJK", "other").unwrap(), Ok(None));
+    }
+
+    #[test]
+    fn what_waits_ends_with_its_time_or_a_no_and_only_so_many_wait() {
+        let kept = Kept::new(SCHEMA);
+        let store = Devices(kept.db());
+        let sql = |change: &str| {
+            store.0.change(|db| db.execute(change, [])).unwrap();
+        };
+        let ask = || store.start(["PC", "", ""]).unwrap();
+        let (device, code) = ask().unwrap();
+        assert_eq!(store.decide(&code, "s", "me", false).unwrap(), Ok(true));
+        assert_eq!(store.poll(&device).unwrap().unwrap_err(), "access_denied");
+        assert_eq!(store.poll(&device).unwrap().unwrap_err(), "invalid_grant");
+        let (late, code) = ask().unwrap();
+        assert_eq!(store.decide(&code, "s", "me", true).unwrap(), Ok(true));
+        sql("UPDATE pending SET expires = expires - 100000");
+        assert_eq!(store.poll(&late).unwrap().unwrap_err(), "expired_token");
+        for _ in 0..MOST_PENDING {
+            ask().unwrap();
+        }
+        assert_eq!(ask(), Err(Refused::Busy));
+        sql("UPDATE pending SET expires = expires - 100000");
+        ask().unwrap();
+        assert!(store.computers("me").unwrap().is_empty());
+    }
+
+    #[test]
+    fn wrong_codes_are_forgotten_after_a_while() {
+        let kept = Kept::new(SCHEMA);
+        let store = Devices(kept.db());
+        let (_, code) = store.start(["PC", "", ""]).unwrap().unwrap();
+        while store.waiting("BCDF-GHJK", "s").unwrap() == Ok(None) {}
+        assert_eq!(store.waiting(&code, "s").unwrap(), Err(Refused::WrongCodes));
+        let refused = store.decide(&code, "s", "me", true).unwrap();
+        assert_eq!(refused, Err(Refused::WrongCodes));
+        let earlier = |db: &Transaction<'_>| db.execute("UPDATE miss SET at = at - 100000", []);
+        store.0.change(earlier).unwrap();
+        assert!(store.waiting(&code, "s").unwrap().unwrap().is_some());
     }
 
     #[test]

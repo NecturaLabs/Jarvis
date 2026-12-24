@@ -7,14 +7,18 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import Mock
-
-import pytest
 
 from jarvis_host import paths as host
 from jarvis_host.cli import lifecycle
 from jarvis_host.cli import main as host_main
-from jarvis_host.webchat import __main__ as web_main
+from jarvis_host.webchat import program as web_program
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pytest
 
 
 def test_migration_previews_then_copies_only_host_state() -> None:
@@ -57,36 +61,23 @@ def test_host_migration_cli_reports_config_and_cache(capsys: pytest.CaptureFixtu
         assert (path / "sample").read_text(encoding="utf-8") == "source"
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        (
-            ["allow", "user@example.com", "--owner"],
-            ["--allow-google", "user@example.com", "--owner"],
-        ),
-        (["allow", "123"], ["--allow", "123"]),
-        (["revoke", "123"], ["--revoke", "123"]),
-        (["revoke", "user@example.com"], ["--revoke-google", "user@example.com"]),
-        (["tier", "T2", "123"], ["--tier", "T2", "123"]),
-        (["usage"], ["--usage"]),
-        (["reset-usage", "123"], ["--reset-usage", "123"]),
-        (["reset-usage", "--all"], ["--reset-all-usage"]),
-        (
-            ["serve", "--local", "--port", "9050"],
-            ["--port", "9050", "--slots", "1", "--command-seconds", "300", "--local"],
-        ),
-    ],
-)
-def test_webchat_subcommands_keep_the_state_directory(
-    argv: list[str], expected: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_jarvis_web_is_served_with_what_was_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    captured: list[str] = []
-    previous = sys.argv
-    monkeypatch.setattr(web_main, "main", lambda: captured.extend(sys.argv[1:]))
-    directory = ["--state-dir", str(tmp_path)]
-    assert host_main(["webchat", *argv, *directory]) == 0
-    assert captured == directory + expected
-    assert sys.argv is previous
+    given: list[str] = []
+
+    def run(_path: Path, options: Sequence[str]) -> int:
+        given.extend(options)
+        return 5
+
+    monkeypatch.setattr(web_program, "problem", lambda _path: "")
+    monkeypatch.setattr(web_program, "run", run)
+    words = ["webchat", "serve", "--local", "--port", "9050", "--state-dir", str(tmp_path)]
+    assert host_main(words) == 5
+    assert given == [
+        f"--state-dir={tmp_path}",
+        *("--port=9050", "--slots=1", "--command-seconds=300", "--local"),
+    ]
 
 
 def test_host_load_bar_releases_journal_and_log_readers(monkeypatch: pytest.MonkeyPatch) -> None:

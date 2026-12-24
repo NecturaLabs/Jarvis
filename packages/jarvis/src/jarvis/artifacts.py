@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any, Protocol
 
 from jarvis import contract
 from jarvis.operations import (
@@ -80,43 +79,6 @@ class NotBuiltError(OperationError):
     def __init__(self) -> None:
         """Say what can be done instead."""
         super().__init__(NOT_BUILT)
-
-
-class Reports(Protocol):
-    """Writes the page of a report or plan. Each raises `OperationError` with what went wrong."""
-
-    def create(self, fields: dict[str, Any]) -> str:
-        """Return the page of these fields."""
-        ...
-
-    def read(self, page: str) -> dict[str, Any]:
-        """Return the fields a page was made from, or raise `NotBuiltError`."""
-        ...
-
-    def show(self, page: str) -> str:
-        """Return the page as others get it, built anew, or raise `NotBuiltError`."""
-        ...
-
-    def update(self, page: str, changes: dict[str, Any]) -> str:
-        """Return the page with these changes in it, or raise `NotBuiltError`."""
-        ...
-
-
-def as_shown(path: str, text: str, reports: Reports, *, earlier: bool) -> tuple[str, str]:
-    """Return the kind of an artifact by what it holds, and its text as it is sent.
-
-    Whatever way HTML came to the artifacts, only a page that our code builds is shown as a page,
-    and it is built anew for that. So nothing in the file is trusted, and what the page was made
-    from stays with its owner. Any other HTML is code, shown as its text. A page from before
-    reports were built is `earlier`, and stays one. Without what builds pages, `reports` raises.
-    """
-    kind = artifact_kind(path)
-    if kind != "html":
-        return kind, text
-    try:
-        return kind, reports.show(text)
-    except NotBuiltError:
-        return (kind if earlier else "code"), text
 
 
 NOT_BUILT: str = contract.TEXTS["artifacts"]["not_built"]

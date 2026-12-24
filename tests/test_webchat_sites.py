@@ -1,54 +1,38 @@
-"""Hosted workspace sites: SiteStore CRUD, owner routes, and public serving."""
+"""Hosted workspace sites: Sites CRUD, owner routes, and public serving."""
 
 from __future__ import annotations
 
-import re
 import sqlite3
-import threading
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, cast, override
 
 import httpx
-import pytest
+from front_server import Server
+from web_accounts import Accounts, Identity, Use
+from web_site import SESSION_COOKIE, TERMS_VERSION, DiscordAuth, GoogleAuth, Site
 
 from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
 from jarvis_host import enginelink
-from jarvis_host.webchat import site_api
-from jarvis_host.webchat.artifact_store import ArtifactStore
-from jarvis_host.webchat.auth import (
-    SESSION_COOKIE,
-    AuthError,
-    AuthStore,
-    DiscordAuth,
-    GoogleAuth,
-    Identity,
-)
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.preview import persona_prompt
-from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.site_build import collect, fingerprint
-from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
+    import pytest
+
 OWNER = Identity("1000", "Owner", email="owner@example.com")
 OTHER = Identity("1301", "Other", email="other@example.com")
-GOOGLE_GUEST = Identity("google:g-outsider", "Outsider", email="guest@example.com")
-DISCORD_GUEST = Identity("99999999999999999", "GuestD")
 SMALL_LIMITS = config_testers.TestersConfig(
     t1=TierLimits(five_hours=1000, week=5000),
     upload_bytes_per_hour=2000,
@@ -73,39 +57,13 @@ class FakeWorkspaces(Workspaces):
         return 0
 
 
-@dataclass(frozen=True, slots=True)
-class FakeGoogle(GoogleAuth):
-    """GoogleAuth stub returning a preset Identity without network calls."""
-
-    identity: Identity = GOOGLE_GUEST
-
-    @override
-    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
-        if code != "good-google":
-            raise AuthError
-        return self.identity
-
-
-@dataclass(frozen=True, slots=True)
-class FakeDiscord(DiscordAuth):
-    """DiscordAuth stub returning a preset Identity without network calls."""
-
-    identity: Identity = DISCORD_GUEST
-
-    @override
-    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
-        if code != "good-discord":
-            raise AuthError
-        return self.identity
-
-
 @dataclass(frozen=True)
 class SitesServer:
     """A running hosted site with its auth store and workspaces."""
 
     origin: str
     site: Site
-    store: AuthStore
+    store: Accounts
     workspaces: FakeWorkspaces
     owner_cookie: str
     other_cookie: str
@@ -131,9 +89,8 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
         "key",
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
     )
-    store = AuthStore(tmp_path / "auth.sqlite3")
-    usage = UsageStore(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
-    artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
+    store = Accounts(tmp_path / "auth.sqlite3")
+    usage = Use(tmp_path / "usage.sqlite3", SMALL_LIMITS, store.is_owner)
     chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
@@ -141,7 +98,6 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
         chat,
         testers=SMALL_LIMITS,
         usage=usage,
-        artifacts=artifacts,
     )
     store.allow_discord("1000", permitted=True, owner=True)
     store.allow_discord("1301", permitted=True)
@@ -158,11 +114,15 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
         srv.site = replace(
             site,
             origin=origin,
-            auth=FakeDiscord("2000", "fixture", f"{origin}/auth/callback", store),
-            google=FakeGoogle("2001", "fixture", f"{origin}/auth/google/callback", store),
+            auth=DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store),
+            google=GoogleAuth(
+                "2001.apps.googleusercontent.com",
+                "fixture",
+                f"{origin}/auth/google/callback",
+                store,
+            ),
         )
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield SitesServer(
                 origin=origin,
@@ -174,43 +134,6 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
-
-
-def test_site_store_crud_and_views(tmp_path: Path) -> None:
-    """SiteStore validates visibility and rel, isolates profiles, and counts views."""
-    store = SiteStore(tmp_path / "sites.sqlite3")
-    first = store.create(profile="p1", rel="one", title="First", visibility="public")
-    assert re.fullmatch(SITE_ID, first.site_id)
-    assert first.created > 0
-    with pytest.raises(SiteError, match="Visibility"):
-        store.create(profile="p1", rel="two", title="Two", visibility="weird")
-    time.sleep(0.01)
-    second = store.create(profile="p1", rel="two", title="Two", visibility="private")
-    assert [row.rel for row in store.list_for("p1")] == ["one", "two"]
-    assert store.list_for("p2") == ()
-    assert store.get(first.site_id) == first
-    assert store.get("nope") is None
-    with pytest.raises(SiteError, match="not found"):
-        store.owner("p2", first.site_id)
-    assert store.owner("p1", first.site_id) == first
-    renamed = store.update(first.site_id, title="Renamed", visibility="private")
-    assert renamed.title == "Renamed"
-    assert renamed.visibility == "private"
-    with pytest.raises(SiteError, match="Visibility"):
-        store.update(second.site_id, visibility="secret")
-    with pytest.raises(SiteError, match="not found"):
-        store.update("missing", title="X")
-    assert store.views_today(first.site_id) == 0
-    store.note_view(first.site_id)
-    store.note_view(first.site_id)
-    store.note_view(second.site_id)
-    assert store.views_today(first.site_id) == 2
-    assert store.views_today(second.site_id) == 1
-    store.delete(first.site_id)
-    assert store.get(first.site_id) is None
-    assert store.views_today(first.site_id) == 0
-    assert len(store.list_for("p1")) == 1
 
 
 def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
@@ -238,6 +161,9 @@ def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
             assert (tmp_path / "sites.sqlite3").stat().st_mode & 0o777 == 0o600
             again = owner.post("/api/sites/create", json={"path": "demo-site/", "title": "Demo"})
             assert again.json()["site"]["id"] == site_id
+            wider = {"path": "demo-site", "title": "Demo", "visibility": "public"}
+            answer = owner.post("/api/sites/create", json=wider)  # its audience stays as it is
+            assert (answer.status_code, "private" in answer.json()["error"]) == (409, True)
             listed = owner.get("/api/sites").json()["sites"]
             assert [row["id"] for row in listed] == [site_id]
             assert other.get("/api/sites").json()["sites"] == []
@@ -443,19 +369,16 @@ def test_release_is_private_atomic_and_reversible(tmp_path: Path) -> None:
         assert guest.get(url).status_code == 404
 
 
-def test_duplicate_folder_reports_existing_audience(tmp_path: Path) -> None:
-    store = SiteStore(tmp_path / "sites.sqlite3")
-    original = store.create(profile="a", rel="web", title="First", visibility="public")
-    with pytest.raises(SiteError, match="public"):
-        store.create(profile="a", rel="web", title="Second", visibility="private")
-    assert store.get(original.site_id) == original
-
-
 def test_inventory_never_publishes_an_unreleased_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
 
-    with _running(tmp_path) as srv, srv.page() as guest:
+    monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+    with (
+        _running(tmp_path) as srv,
+        srv.page(srv.owner_cookie) as owner,
+        srv.page() as guest,
+    ):
         user = srv.store.session(srv.owner_cookie)
         assert user
         folder = srv.workspaces.mount(user.profile) / "old"
@@ -465,8 +388,7 @@ def test_inventory_never_publishes_an_unreleased_folder(
         old = srv.site.site_store().create(
             profile=user.profile, rel="old", title="Demo", visibility="public"
         )
-        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-        assert not site_api.inventory(srv.site, user.profile)[0]["live"]
+        assert not owner.get("/api/sites").json()["sites"][0]["live"]
         index.write_text("draft")
         url = f"/sites/{old.site_id}/"
         assert guest.get(url).status_code == 404
@@ -477,28 +399,29 @@ def test_inventory_never_publishes_an_unreleased_folder(
 
 def test_restored_chat_only_shows_structured_server_receipts(tmp_path: Path) -> None:
 
-    with _running(tmp_path) as srv:
-        chats = Chats(tmp_path / "chat.sqlite3")
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        user = srv.store.session(srv.owner_cookie)
+        assert user
+        chats = Chats(tmp_path / "profiles" / user.profile / "chat.sqlite3")
         key = "a" * 32
-        chat = srv.site.chat
         chats.add(
             key,
             "Example",
             "Build",
             "[Open site](https://example.com/sites/fiction/) · public · revision 1",
             1,
-            mode="coding",
         )
-        detail = chat_detail(chat, chats, key)
-        assert detail
-        assert "mode" not in detail
+        with closing(sqlite3.connect(chats.file)) as db, db:
+            db.execute("INSERT INTO chat_mode VALUES (?, 'coding')", (key,))  # an earlier version's
+        asked = {"chat": key}
+        assert "mode" not in owner.get("/api/chat", params=asked).json()
         link: dict[str, object] = {
             "url": "/sites/abcdefghijklmnop/",
             "visibility": "private",
             "revision": 1,
         }
         chats.add(key, "Example", "Build", "Done", 2, site=link)
-        _, messages = chats.get(key, with_images=True) or ("", [])
+        messages = owner.get("/api/chat", params=asked).json()["messages"]
         assert "site" not in messages[1]
         assert messages[3]["site"] == link
 
@@ -506,7 +429,11 @@ def test_restored_chat_only_shows_structured_server_receipts(tmp_path: Path) -> 
 def test_unreleased_site_needs_an_explicit_update_even_after_mount_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _running(tmp_path) as srv, srv.page() as guest:
+    with (
+        _running(tmp_path) as srv,
+        srv.page(srv.owner_cookie) as owner,
+        srv.page() as guest,
+    ):
         user = srv.store.session(srv.owner_cookie)
         assert user
         folder = srv.workspaces.mount(user.profile) / "legacy"
@@ -521,15 +448,12 @@ def test_unreleased_site_needs_an_explicit_update_even_after_mount_recovery(
 
         with monkeypatch.context() as patch:
             patch.setattr(FakeWorkspaces, "mount", unavailable)
-            assert not site_api.inventory(srv.site, user.profile)[0]["live"]
+            assert not owner.get("/api/sites").json()["sites"][0]["live"]
         url = f"/sites/{row.site_id}/"
         assert guest.get(url).status_code == 404
         assert srv.site.site_store().get(row.site_id) == row
-        with srv.page(srv.owner_cookie) as owner:
-            result = owner.post(
-                "/api/sites/update", json={"id": row.site_id, "action": "release", "revision": 0}
-            )
-            assert result.status_code == 200
+        released = {"id": row.site_id, "action": "release", "revision": 0}
+        assert owner.post("/api/sites/update", json=released).status_code == 200
         assert guest.get(url).text == "original"
 
 
@@ -552,83 +476,15 @@ def test_site_release_refuses_an_inaccessible_candidate_and_keeps_last_good_vers
         assert client.get(row["url"]).text == "ok"
 
 
-def test_nested_build_embeds_fonts_modules_and_styles_without_exposing_source(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "build"
-    assets = root / "assets"
-    assets.mkdir(parents=True)
-    (root / "index.html").write_text(
-        '<link rel="stylesheet" href="assets/style.css">'
-        "<style>img{background:url(assets/dot.png)}</style>"
-        '<script type="module">import "./assets/main.mjs"</script>'
-        '<img alt="dot" src="assets/dot.png" srcset="assets/dot.png 1x, assets/dot.png 2x">'
-        '<a href="https://example.org/">External</a>'
-    )
-    (assets / "main.mjs").write_text('import {paint} from "./paint.js";paint()')
-    (assets / "paint.js").write_text("export function paint(){}")
-    (assets / "style.css").write_text('@font-face{font-family:Example;src:url("regular.woff2")}')
-    (assets / "regular.woff2").write_bytes(b"font")
-    (assets / "dot.png").write_bytes(b"dot")
-    (root / "draft.html").write_text("not in build")
-    files = collect(tmp_path, "build")
-    assert "draft.html" not in files
-    page = files["index.html"]
-    assert b"data:text/css;base64," in page
-    assert b"data:text/javascript;base64," in page
-    assert b"data:image/png;base64," in page
-    assert b"https://example.org/" in page
-    assert b"assets/" not in page
-    assert fingerprint(files) == fingerprint(collect(tmp_path, "build"))
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        '<base href="/">',
-        '<form action="/submit"></form>',
-        '<link rel="stylesheet" href="/styles.css">',
-        '<script src="absent.js"></script>',
-        '<script>fetch("./data.json").then(draw)</script>',
-        '<img src="https://example.org/picture.jpg">',
-        '<script type="module" src="cycle.js"></script>',
-    ],
-)
-def test_unsupported_static_builds_stay_in_files(tmp_path: Path, entry: str) -> None:
-    root = tmp_path / "demo"
-    root.mkdir()
-    (root / "index.html").write_text(entry)
-    (root / "cycle.js").write_text('import "./cycle.js"')
-    with pytest.raises(SiteError):
-        collect(tmp_path, "demo")
-
-
-def test_store_cancellation_preserves_current_and_previous_versions(tmp_path: Path) -> None:
-    store = SiteStore(tmp_path / "sites.sqlite3")
-    one = store.create(
-        profile="demo",
-        rel="site",
-        title="Example",
-        visibility="public",
-        files={"index.html": b"one"},
-    )
-    two = store.update(one.site_id, files={"index.html": b"two"})
-    with pytest.raises(SiteError, match="cancelled"):
-        store.update(one.site_id, files={"index.html": b"three"}, cancelled=lambda: True)
-    with pytest.raises(SiteError, match="cancellation"):
-        store.delete(one.site_id, cancelled=lambda: True)
-    assert store.get(one.site_id) == two
-    assert store.asset(two, "index.html") == b"two"
-    private = store.update(one.site_id, visibility="private")
-    restored = store.update(one.site_id, rollback=True, expected=private.revision)
-    assert store.asset(restored, "index.html") == b"one"
-    assert restored.visibility == "private"
-
-
 def test_unavailable_legacy_build_cannot_publish_a_later_draft(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with _running(tmp_path) as srv, srv.page() as guest:
+    monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
+    with (
+        _running(tmp_path) as srv,
+        srv.page(srv.owner_cookie) as owner,
+        srv.page() as guest,
+    ):
         user = srv.store.session(srv.owner_cookie)
         assert user
         folder = srv.workspaces.mount(user.profile) / "old"
@@ -636,9 +492,8 @@ def test_unavailable_legacy_build_cannot_publish_a_later_draft(
         old = srv.site.site_store().create(
             profile=user.profile, rel="old", title="Old", visibility="public"
         )
-        assert not site_api.inventory(srv.site, user.profile)[0]["live"]
+        assert not owner.get("/api/sites").json()["sites"][0]["live"]
         (folder / "index.html").write_text("private draft")
-        monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
         assert guest.get(f"/sites/{old.site_id}/").status_code == 404
 
 
@@ -646,43 +501,6 @@ def test_tool_free_preview_does_not_include_tool_instructions(tmp_path: Path) ->
     prompt = persona_prompt(tmp_path)
     assert "[[" not in prompt
     assert "{artifact_rule}" not in prompt
-
-
-def test_actual_serving_failure_rolls_back_before_readers_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        folder = srv.workspaces.mount(account.profile) / "demo"
-        folder.mkdir()
-        (folder / "index.html").write_text("working")
-        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
-        (folder / "index.html").write_text("not served")
-        with monkeypatch.context() as patch:
-            patch.setattr(site_api, "public_get", lambda *_args, **_opts: None)
-            result = client.post(
-                "/api/sites/update", json={"id": row["id"], "action": "release", "revision": 1}
-            )
-            assert result.is_error
-        assert client.get(row["url"]).text == "working"
-        assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 1
-
-
-def test_frozen_site_keeps_inventory_if_the_account_storage_limit_is_reached(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store = SiteStore(tmp_path / "sites.sqlite3")
-    old = store.create(
-        profile="user", title="Demo", rel="dist", files={"index.html": b"a"}, visibility="private"
-    )
-    monkeypatch.setattr("jarvis_host.webchat.site_store.MAX_STORAGE", 2)
-    with pytest.raises(SiteError, match="storage is full"):
-        store.update(old.site_id, files={"index.html": b"new"})
-    with pytest.raises(SiteError, match="nonempty"):
-        store.update(old.site_id, files={"index.html": b""})
-    assert store.asset(old, "index.html") == b"a"
-    assert store.list_for("user") == (old,)
 
 
 def _expire_site(db_path: Path, site_id: str) -> None:
@@ -818,28 +636,27 @@ def test_new_content_keeps_the_time_a_site_stays_online(tmp_path: Path) -> None:
         assert 11.9 * 3600 <= left <= 12.1 * 3600
 
 
-def test_site_store_migrates_legacy_db_without_expires_column(tmp_path: Path) -> None:
-    """An existing sites.sqlite3 without an `expires` column upgrades cleanly on open."""
-    db_path = tmp_path / "legacy-sites.sqlite3"
-    conn = sqlite3.connect(db_path)
-    conn.execute(
-        "CREATE TABLE site ("
-        "site_id TEXT PRIMARY KEY, profile TEXT NOT NULL, rel TEXT NOT NULL, "
-        "title TEXT NOT NULL, visibility TEXT NOT NULL, created REAL NOT NULL, "
-        "UNIQUE(profile, rel))"
-    )
-    conn.execute(
-        "INSERT INTO site VALUES ('legacy_site_id_1234', 'p1', 'demo', 'Legacy', 'private', 100.0)"
-    )
-    conn.commit()
-    conn.close()
-
-    store = SiteStore(db_path)
-    row = store.get("legacy_site_id_1234")
-    assert row is not None
-    assert not row.expires
-    assert row.expired() is False
-    created = store.create(
-        profile="p1", rel="fresh", title="Fresh", visibility="private", ttl_hours=6
-    )
-    assert 5.9 * 3600 <= created.expires - created.created <= 6.1 * 3600
+def test_sites_kept_before_they_ended_are_still_there(tmp_path: Path) -> None:
+    """The file of a version that had no `expires` is brought up to date when it is opened."""
+    identity = Accounts(tmp_path / "auth.sqlite3")
+    identity.allow_discord("1000", permitted=True, owner=True)
+    user = identity.session(identity.grant(OWNER) or "")
+    assert user
+    with closing(sqlite3.connect(tmp_path / "sites.sqlite3")) as db, db:
+        db.execute(
+            "CREATE TABLE site (site_id TEXT PRIMARY KEY, profile TEXT NOT NULL, rel TEXT NOT NULL,"
+            " title TEXT NOT NULL, visibility TEXT NOT NULL, created REAL NOT NULL,"
+            " UNIQUE(profile, rel))"
+        )
+        kept = ("legacy_site_id_1234", user.profile, "demo", "Legacy", "private", 100.0)
+        db.execute("INSERT INTO site VALUES (?, ?, ?, ?, ?, ?)", kept)
+    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as owner:
+        for name in ("demo", "fresh"):
+            folder = srv.workspaces.mount(user.profile) / name
+            folder.mkdir()
+            (folder / "index.html").write_text("Hello")
+        (old,) = owner.get("/api/sites").json()["sites"]
+        assert (old["id"], old["title"], old["expired"]) == (kept[0], "Legacy", False)
+        created = owner.post("/api/sites/create", json={"path": "fresh", "ttl_hours": 6}).json()
+        lasts = created["site"]["expires_at"] - created["site"]["created_at"]
+        assert 5.9 * 3600 <= lasts <= 6.1 * 3600

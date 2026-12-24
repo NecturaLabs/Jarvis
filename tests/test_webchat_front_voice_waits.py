@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import post
 from h2.events import DataReceived, ResponseReceived, StreamEnded, StreamReset
 from h2.settings import SettingCodes
@@ -36,7 +36,6 @@ from test_webchat_front_voice import (
 from waiting import wait_until
 from wsproto.events import CloseConnection, TextMessage
 
-from jarvis_host.webchat import front
 from jarvis_host.webchat.speech import wav_bytes
 
 if TYPE_CHECKING:
@@ -55,8 +54,8 @@ REPLY = 12 << 20
 
 @pytest.fixture
 def pair(tmp_path: Path) -> Generator[Pair]:
-    with signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as rust:
-        yield rust
+    with signed_in(tmp_path / "site", voices(tmp_path / "data")) as made:
+        yield made
 
 
 class Slow:
@@ -75,6 +74,17 @@ def slow() -> Generator[Slow]:
     work = Slow()
     yield work
     work.let_go.set()
+
+
+def test_a_start_that_fails_ends_at_once(pair: Pair, tmp_path: Path) -> None:
+    """What speech has begun by then does not hold it up: systemd starts it again once it ended."""
+    server = pair.side.server
+    server.stop()
+    server.knows["accounts"]["certificates"] = str(tmp_path / "none")
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="no-certificate-authorities"):
+        server.start()
+    assert time.monotonic() - began < 15
 
 
 def _rest(ws: WebSocket, within: float) -> tuple[list[str], object, float]:
@@ -253,22 +263,12 @@ def _is_spoken(pair: Pair, tls: Path, port: int) -> bool:
                     return dict(event.headers or ())[b":status"] == b"200"
 
 
-def test_replies_nobody_reads_hold_one_place_and_little_memory(
-    tmp_path: Path, pair: Pair, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_replies_nobody_reads_hold_one_place_and_little_memory(tmp_path: Path, pair: Pair) -> None:
     pair.voices.speak = lambda _voice, _text: (os.urandom(1024) * (REPLY >> 10), 24000)
-    started: list[front.FrontServer] = []
-    serve = front.serve_https
-
-    def noted(*given: object) -> front.FrontServer:
-        started.append(serve(*given))  # ty: ignore[invalid-argument-type] - as they were given
-        return started[-1]
-
-    monkeypatch.setattr(front, "serve_https", noted)
     body = json.dumps({"text": "Hello."}).encode()
     said: dict[int, str] = {}
     ended: set[int] = set()
-    with streams(pair.side, tmp_path / "tls") as (connection, client, port):
+    with streams(pair.side, tmp_path / "tls") as (connection, client, server):
         client.settimeout(0.2)
         connection.update_settings({SettingCodes.INITIAL_WINDOW_SIZE: 1})
         client.sendall(connection.data_to_send())
@@ -282,12 +282,12 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
                         ended.add(event.stream_id)
             client.sendall(connection.data_to_send())
 
-        before = held_memory(started[0].pid)
+        before = held_memory(server.pid)
         for _ in range(STREAMS):
             stream = connection.get_next_available_stream_id()
             connection.send_headers(
                 stream,
-                _asks_to_speak(pair, port, len(body)),
+                _asks_to_speak(pair, server.port, len(body)),
             )
             connection.send_data(stream, body, end_stream=True)
             client.sendall(connection.data_to_send())
@@ -295,14 +295,14 @@ def test_replies_nobody_reads_hold_one_place_and_little_memory(
             while stream not in said and time.monotonic() < end:
                 pump()
         assert sorted(said.values()) == ["200"] + ["429"] * (STREAMS - 1)
-        grown = held_memory(started[0].pid) - before
+        grown = held_memory(server.pid) - before
         assert grown < (REPLY >> 20) + 12, (
             f"{grown} MiB held for a reply of {REPLY >> 20} that nobody reads"
         )
         pair.voices.speak = lambda _voice, _text: (LOUD, 16000)
         client.close()
 
-        assert wait_until(lambda: _is_spoken(pair, tmp_path / "tls", port), 5)
+        assert wait_until(lambda: _is_spoken(pair, tmp_path / "tls", server.port), 5)
 
 
 SERVICE = """
@@ -335,7 +335,7 @@ def test_nobody_waits_long_for_a_speech_process_that_is_stopped(tmp_path: Path) 
             return client.recv(1 << 16), time.monotonic() - began
 
     with (
-        signed_in(tmp_path / "rust", voices(tmp_path / "data"), rust=True) as pair,
+        signed_in(tmp_path / "site", voices(tmp_path / "data")) as pair,
         contextlib.ExitStack() as open_ones,
     ):
         pair.process.close()
@@ -383,10 +383,10 @@ def test_of_many_texts_at_once_an_account_has_one_spoken(
     """A connection has 32 streams, and the others are told so at once."""
     _makes_slow(pair, "voice", slow)
     body = json.dumps({"text": "Hello."}).encode()
-    with streams(pair.side, tmp_path / "tls") as (connection, client, port):
+    with streams(pair.side, tmp_path / "tls") as (connection, client, server):
         for _ in range(12):
             stream = connection.get_next_available_stream_id()
-            connection.send_headers(stream, _asks_to_speak(pair, port, len(body)))
+            connection.send_headers(stream, _asks_to_speak(pair, server.port, len(body)))
             connection.send_data(stream, body, end_stream=True)
         client.sendall(connection.data_to_send())
         statuses, told = Counter[bytes](), b""

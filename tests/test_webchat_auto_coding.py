@@ -15,7 +15,6 @@ from jarvis.model import ModelError, StrataModel
 from jarvis_host.notes import NotesStore
 from jarvis_host.webchat import sandbox, wire
 from jarvis_host.webchat.steering import Steering
-from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -144,17 +143,6 @@ def test_every_chat_has_the_workspace_and_its_guide() -> None:
     assert "read_skill coding-workspace" in _system(first).split("Skills:")[0]
     assert "coding mode" not in _system(first)
     assert "normal mode" not in _system(first)
-
-
-def test_a_chat_keeps_its_mode_and_a_new_chat_starts_normal(tmp_path: Path) -> None:
-    chats = Chats(tmp_path / "chat.sqlite3")
-    assert chats.mode("missing") == "normal"
-    chats.add("one", "Game", "Build a game.", "Built.", 1, mode="coding")
-    chats.add("two", "Film", "A film?", "This one.", 2)
-    assert chats.mode("one") == "coding"
-    assert chats.mode("two") == "normal"
-    chats.add("one", "Game", "Thanks, done.", "Glad to help.", 3, mode="normal")
-    assert chats.mode("one") == "normal"
 
 
 @pytest.mark.parametrize("owner", [True, False])

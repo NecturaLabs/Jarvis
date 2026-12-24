@@ -1,4 +1,4 @@
-"""Following a request that runs, for people who are signed in, on both servers (ADR 0055, 0070)."""
+"""Following a request that runs, for people who are signed in (ADR 0055, 0070)."""
 
 import json
 import queue
@@ -12,14 +12,13 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 import httpx
 import pytest
-from front_files import Box, Workspaces
-from front_program import needs_program
+from front_files import Box, Workspaces, changing
+from front_server import needs_program
 from front_sides import TESTER, Side, identity, post, serving
 from waiting import settle, wait_until
 
+from jarvis import contract
 from jarvis.model import ModelCancelledError
-from jarvis_host.webchat import runs
-from jarvis_host.webchat.chat import ChatService
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -27,6 +26,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.engine import EngineSandbox
 
+pytestmark = needs_program
 FOLLOW = "/api/run/follow"
 REQUEST = "a" * 32
 
@@ -101,7 +101,7 @@ class _Running:
         self.worker.rows.put(words)
 
     def goes_on(self) -> bool:
-        return self.side.site.chat.holds(self.side.kept["tester profile"])
+        return self.side.is_busy()
 
     def change_sessions(self, change: str, *given: str) -> None:
         """Change every session of the tester, as another browser or the owner may."""
@@ -113,11 +113,11 @@ class _Running:
         self.change_sessions("DELETE FROM email_session")
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
+@pytest.fixture
+def side(tmp_path: Path) -> Generator[Side]:
     worker = _Worker(Workspaces(tmp_path / "files"))
     sandbox = cast("EngineSandbox", worker)
-    with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as server:
+    with serving(tmp_path / "state", sandbox=sandbox) as server:
         yield server
         worker.ends.set()
 
@@ -128,7 +128,6 @@ def running(side: Side) -> _Running:
     with _Page(side, body, path="/api/send") as page:
         first = page.next()
     assert first is not None
-    side.handed_on.clear()
     return _Running(side, cast("_Worker", side.site.chat.sandbox), first)
 
 
@@ -173,8 +172,6 @@ def test_every_page_gets_all_of_a_run_until_it_is_over(running: _Running) -> Non
     assert ends[0][-1]["text"] == "It will rain."
     numbers = [event["seq"] for event in ends[0]]
     assert numbers == list(range(numbers[0], numbers[0] + len(numbers)))
-    if running.side.front is not None:
-        assert not running.side.handed_on
 
 
 def test_a_page_goes_on_from_the_last_event_it_read(running: _Running) -> None:
@@ -192,7 +189,7 @@ def test_a_page_goes_on_from_the_last_event_it_read(running: _Running) -> None:
 
 def test_events_that_left_the_memory_come_from_the_file(running: _Running) -> None:
     for number in range(30):
-        running.tell(f"{number} {'x' * (runs.MEMORY_BYTES // 20)}")
+        running.tell(f"{number} {'x' * (contract.LIMITS['run']['memory_bytes'] // 20)}")
     running.tell("last")
     for _ in range(2):  # the second finds the events that the first asked for
         with running.page() as page:
@@ -245,7 +242,7 @@ def _browser(side: Side, name: str) -> None:
 
 
 def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side) -> None:
-    chat, profile = "c" * 32, side.kept["tester profile"]
+    chat = "c" * 32
     _browser(side, "phone")
 
     def queue(words: str) -> None:
@@ -254,7 +251,7 @@ def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side
 
     follow = {"chat": chat, "after": 0}
     with ThreadPoolExecutor(1) as pool:
-        with side.site.chat.workspace_change(profile):  # nothing of the account starts meanwhile
+        with changing(side):  # nothing of the account starts meanwhile
             queue("Will it rain?")
             asked = pool.submit(_Page, side, follow)
             settle(0.3)
@@ -268,28 +265,9 @@ def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side
             assert "run" not in json.loads(page.reply.read())
 
 
-@pytest.mark.parametrize("side", ["python"], indirect=True)
-def test_a_page_whose_session_ends_as_its_request_begins_gets_nothing(
-    side: Side, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`runs/feed.rs` has the same rule for the program."""
-    begins = side.site.chat.start_run
-
-    def ends(_self: object, *given: Any, **more: Any) -> runs.Run:  # ruff: ignore[any-type] - as it is
-        run = begins(*given, **more)
-        run.emit("todos", todos=[{"content": "already there", "status": "pending"}])
-        _Running(side, cast("_Worker", side.site.chat.sandbox), {}).sign_out()
-        return run
-
-    monkeypatch.setattr(ChatService, "start_run", ends)
-    body = {"message": "Will it rain?", "request": REQUEST, "announce": True}
-    with _Page(side, body, path="/api/send") as page:
-        assert page.rest() == []
-
-
 def test_nobody_else_follows_a_run(running: _Running) -> None:
     body = {"chat": running.run["chat"], "after": 0}
-    none = [{"type": "error", "error": runs.NO_RUN}]
+    none = [{"type": "error", "error": contract.TEXTS["run"]["none"]}]
     with _Page(running.side, body, "owner") as page:
         assert page.rest() == none
     with running.page(request="b" * 32) as page:
@@ -307,7 +285,7 @@ def test_a_request_that_is_over_says_how_it_ended(running: _Running) -> None:
     assert event["type"] == "done"
     assert event["text"] == "It will rain."
     with running.page() as page:
-        assert page.rest() == [{"type": "error", "error": runs.NO_RUN}]
+        assert page.rest() == [{"type": "error", "error": contract.TEXTS["run"]["none"]}]
 
 
 @pytest.mark.parametrize(
@@ -330,7 +308,6 @@ def test_what_names_no_run_is_refused(side: Side, body: dict[str, object]) -> No
         assert json.loads(page.reply.read()) == {"error": "Invalid request."}
 
 
-@pytest.mark.parametrize("side", [pytest.param("rust", marks=needs_program)], indirect=True)
 def test_pages_cost_the_python_server_no_thread(running: _Running) -> None:
     running.tell("at work")  # and so its own threads are there
     with running.page() as page:

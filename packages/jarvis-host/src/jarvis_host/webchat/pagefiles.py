@@ -28,10 +28,6 @@ ASSETS: dict[str, tuple[str, str]] = {
     **dict(_demo(voice.id) for voice in voices.VOICES if voice.prefix == voices.KOKORO),
     **dict(_demo(f"bluetts_{voice.id}") for voice in voices.BLUETTS_VOICES),
 }
-_SIGN_IN = contract.sign_in()
-AVATARS = f"{_SIGN_IN['discord']['pictures']} {_SIGN_IN['google']['pictures']}"
-# WebAssembly runs the wake word's engine; no other code is allowed by it.
-CSP: str = _PAGE["policy"].format(pictures=AVATARS)
 
 
 def _ui_build() -> str:

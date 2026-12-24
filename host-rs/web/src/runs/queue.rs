@@ -1,5 +1,5 @@
-//! The messages of an account that wait for the reply before them: `webchat/queue.py` in Rust, over the
-//! same file.
+//! The messages of an account that wait for the reply before them, in a file
+//! of its profile.
 //!
 //! They are kept for each chat, in order, and outlive the page and a restart. The browser session that
 //! queued one is never written down: after a restart a message has none, and only someone who sends it

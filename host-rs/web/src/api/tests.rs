@@ -2,11 +2,8 @@
 
 use std::{
     io::{Read as _, Write as _},
-    os::unix::net::UnixStream,
     time::Duration,
 };
-
-use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 
 use super::*;
 use crate::{
@@ -18,22 +15,15 @@ use crate::{
 
 /// An `Api` whose accounts all have the workspace `folder`, and no database.
 async fn serving(folder: &std::path::Path) -> Arc<Api> {
-    let (ours, theirs) = socketpair(
-        AddressFamily::UNIX,
-        SocketType::SEQPACKET,
-        SocketFlags::CLOEXEC,
-        None,
-    )
-    .unwrap();
-    let mut python = UnixStream::from(theirs);
+    let (link, mut python) = Link::to_test();
+    python.set_nonblocking(false).unwrap();
     let file = |name: &str| folder.join(name).display().to_string();
     let authority = include_str!("../../../tools-web/tests/authority.crt");
     std::fs::write(file("authorities"), authority).unwrap();
     let tier = json!({"five_hours": null, "week": null});
     let mut hello = json!({
-        "protocol": crate::link::PROTOCOL,
         "hosts": [], "page": "", "content_security_policy": "", "permissions_policy": "",
-        "assets": {}, "connections": 8, "largest_body": 1, "tls": null, "log_level": "INFO",
+        "assets": {}, "connections": 8, "tls": null, "log_level": "INFO",
         "accounts": {
             "profiles": folder, "access": file("a"), "consent": file("c"), "devices": file("d"),
             "usage": file("u"), "maintenance": file("m"), "artifacts": file("s"), "terms": "", "slots": 1,
@@ -47,18 +37,20 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
             "settings": {},
             "patterns": {"email": "", "discord_id": ""}, "discord": null, "google": null,
             "discord_pictures": "", "google_issuers": [], "google_pictures": "",
-            "certificates": file("authorities"), "user_agent": "", "model": null,
+            "certificates": file("authorities"), "user_agent": "", "model": {
+                "address": "http://127.0.0.1:9/v1", "key": "k", "patience_s": 1.0, "connect_s": 1.0,
+                "is_remote": false, "certificates": file("authorities"),
+            },
             "research": {
                 "denied": [], "filters": "",
                 "reader": {"command": [], "environment": {}, "first": null},
             },
-            "spotify": null, "spotify_in_python": false,
+            "spotify": null,
             "profile": {"audio": {}, "usual": "", "shown": "", "wait_s": 1.0}, "diagnostics": {"search": ""},
         },
     });
     hello["accounts"]["local"] = false.into();
-    python.write_all(hello.to_string().as_bytes()).unwrap();
-    let (link, hello, _) = Link::open(&ours).await.unwrap();
+    let hello = serde_json::from_value::<Hello>(hello).unwrap();
     let link = Arc::new(link);
     let folder = folder.to_owned();
     std::thread::spawn(move || {
@@ -75,7 +67,7 @@ async fn serving(folder: &std::path::Path) -> Arc<Api> {
         }
     });
     let listening = Arc::clone(&link);
-    tokio::spawn(async move { listening.listen(drop).await });
+    tokio::spawn(async move { listening.listen().await });
     let Hello { accounts, .. } = hello;
     Arc::new(Api::new(accounts.unwrap(), String::new(), String::new(), 8, link).unwrap())
 }

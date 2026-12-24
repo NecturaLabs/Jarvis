@@ -20,7 +20,7 @@ SILENCE = np.zeros(1600, np.int16)
 
 def _card(free: int | None, total: int | None = 20 * GIB) -> Gpu:
     used = None if free is None or total is None else total - free
-    return Gpu(0, used, total, None)
+    return Gpu(used, total)
 
 
 def _on(engine: str, model: Path | None, card: Gpu | None, *, built: bool = True) -> bool:

@@ -17,7 +17,7 @@ from jarvis_host.speechproc import wire
 if TYPE_CHECKING:
     import socket
 
-    from jarvis_host.webchat.server import Site
+    from jarvis_host.webchat.behind import Site
 
 type Question = dict[str, object]
 PIECE: Final = 64 * 1024  # of a recording that the program sends on as its client reads it

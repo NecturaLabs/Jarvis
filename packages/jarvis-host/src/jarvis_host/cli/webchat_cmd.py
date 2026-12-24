@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from jarvis import cliout, contract
+from jarvis import cliout, config, contract
 from jarvis_host import paths as host_paths
+from jarvis_host.cli import doctor
 from jarvis_host.services import said
 
 if TYPE_CHECKING:
     import argparse
 
 _SAID: dict[str, str] = contract.jarvisctl()["webchat"]
+# How the script ends without its program, too: systemd does not start the server again then.
+NO_PROGRAM: Final = 127
 
 
 def cmd_migrate_paths(args: argparse.Namespace) -> int:
@@ -38,38 +41,42 @@ def cmd_migrate_paths(args: argparse.Namespace) -> int:
 
 def cmd_webchat(args: argparse.Namespace) -> int:
     """Do what `jarvisctl webchat` was asked for (`contracts/jarvisctl.json` lists it)."""
-    from jarvis_host.webchat import __main__ as webchat_main  # ruff: ignore[import-outside-top-level] - webchat loads TLS/HTTP3 stack only when invoked
+    match args.webchat_action:
+        case "serve":
+            return _serve(args)
+        case "maintenance":
+            return _maintenance(args)
+        case "filter":
+            return _filter(args)
+        case _:
+            from jarvis_host.cli.webchat_accounts import cmd_accounts  # ruff: ignore[import-outside-top-level] - the accounts' files, which no other command needs
 
-    action: str = args.webchat_action
-    if action in {"maintenance", "filter"}:
-        return _maintenance(args) if action == "maintenance" else _filter(args)
-    argv: list[str] = ["--state-dir", str(args.state_dir)]
-    if action == "serve":
-        _serve_options(args, argv)
-    elif action in {"allow", "revoke"}:
-        argv.extend([f"--{action}-google" if "@" in args.account else f"--{action}", args.account])
-        if action == "allow" and args.owner:
-            argv.append("--owner")
-    elif action == "tier":
-        argv.extend(["--tier", args.tier, args.account])
-    elif action == "usage":
-        argv.append("--usage")
-    elif action == "reset-usage":
-        if not _reset_options(args, argv):
-            return 2
-    else:
-        print(f"jarvisctl webchat: unknown action {action!r}", file=sys.stderr)
-        return 2
+            return cmd_accounts(args)
 
-    old_argv = sys.argv
+
+def _serve(args: argparse.Namespace) -> int:
+    """Serve Jarvis Web with `jarvis-web`.
+
+    Nothing serves in its place when it cannot be used: what is wrong and what mends it is said.
+    """
+    from jarvis_host.webchat import program  # ruff: ignore[import-outside-top-level] - as above
+
     try:
-        sys.argv = ["jarvisctl webchat", *argv]
-        webchat_main.main()
-    except SystemExit as exc:
-        return exc.code if isinstance(exc.code, int) else 1
-    finally:
-        sys.argv = old_argv
-    return 0
+        path = program.program(config.load().webchat)
+    except config.ConfigError as exc:
+        print(_SAID["wrong"].format(why=exc), file=sys.stderr)
+        return 2
+    why, fix = program.problem(path), ""
+    if why:
+        fix = doctor.program_fix(path)
+    else:
+        try:
+            return program.run(path, _serve_options(args))
+        except OSError as exc:
+            why = f"{path} cannot be started: {exc}"
+    whole = _SAID["not_whole"].format(why=why, fix=fix).rstrip()
+    print(_SAID["wrong"].format(why=whole), file=sys.stderr)
+    return NO_PROGRAM
 
 
 def _maintenance(args: argparse.Namespace) -> int:
@@ -106,18 +113,8 @@ def _filter(args: argparse.Namespace) -> int:
     return 0
 
 
-def _reset_options(args: argparse.Namespace, argv: list[str]) -> bool:
-    if args.all:
-        argv.append("--reset-all-usage")
-    elif args.account:
-        argv.extend(["--reset-usage", args.account])
-    else:
-        print(_SAID["reset_whom"], file=sys.stderr)
-        return False
-    return True
-
-
-def _serve_options(args: argparse.Namespace, argv: list[str]) -> None:
+def _serve_options(args: argparse.Namespace) -> list[str]:
+    argv = [f"--state-dir={args.state_dir}"]
     for key in (
         "port",
         "slots",
@@ -134,5 +131,6 @@ def _serve_options(args: argparse.Namespace, argv: list[str]) -> None:
     ):
         value = getattr(args, key)
         if value is not None:
-            argv.extend(["--" + key.replace("_", "-"), str(value)])
+            argv.append(f"--{key.replace('_', '-')}={value}")
     argv.extend("--" + flag for flag in ("local", "spotify", "https") if getattr(args, flag))
+    return argv

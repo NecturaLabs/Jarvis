@@ -11,8 +11,6 @@ from jarvis import config
 from jarvis.voiceconfig import BlueTtsVoiceConfig
 from jarvis_host import bluetts, voicefallback, voices
 from jarvis_host.audio import BLUETTS_PREFIX, voice_files
-from jarvis_host.webchat.profile import change, preferences
-from jarvis_host.webchat.speech import Speech, SpeechError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -280,42 +278,6 @@ def test_bluetts_rejects_malformed_json_and_handles_null_optional_fields(
     )
     tts = bluetts.BlueTTS(tmp_path, nulls)
     assert tts.synthesize("Hello.").size > 0
-
-
-def test_webchat_profile_and_preview_voice_with_custom_bluetts(tmp_path: Path) -> None:
-    style_file = tmp_path / "butler.json"
-    style_file.write_text("{}", encoding="utf-8")
-    bluetts_cfg = config.BlueTtsConfig(
-        voices={
-            "butler": BlueTtsVoiceConfig(
-                file=style_file,
-                about="measured British assistant",
-                gender="male",
-                accent="British",
-            )
-        }
-    )
-    root = tmp_path / "profile"
-    prefs = preferences(root, bluetts=bluetts_cfg)
-    listed = prefs["voices"]
-    assert isinstance(listed, list)
-    assert "bluetts:butler" in [v["id"] for v in listed]
-
-    change(root, {"voice": "bluetts:butler", "fallback_voice": ""}, bluetts=bluetts_cfg)
-    assert preferences(root, bluetts=bluetts_cfg)["voice"] == "bluetts:butler"
-
-    calls: list[str] = []
-    cfg = config.Config(audio=config.AudioConfig(bluetts=bluetts_cfg))
-    speech = Speech(
-        cfg=cfg,
-        speaker=lambda setting, _text: (calls.append(setting), b"RIFFwav")[1],
-    )
-    assert speech.preview_voice("bluetts:butler") == b"RIFFwav"
-    assert speech.preview_voice("bluetts:butler") == b"RIFFwav"
-    assert calls == ["bluetts:butler"]  # second call served from cache
-
-    with pytest.raises(SpeechError):
-        speech.preview_voice("kokoro:af_heart")
 
 
 def test_bluetts_cfg_schedule_sway_and_rp_ipa_normalization(

@@ -4,7 +4,6 @@ The programs in Rust and Python wait for the same lock, on the folder of the fil
 process has it, which then ends without letting go of it.
 """
 
-import contextlib
 import errno
 import hashlib
 import os
@@ -28,7 +27,6 @@ from jarvis.operations import OperationError, Result
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.rustartifacts import ArtifactOps
-from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -65,7 +63,7 @@ def _second(file: Path, change: Callable[[], object]) -> str:
     def go() -> None:
         try:
             said.append(f"done {change()}")
-        except (OperationError, workspaces.WorkspaceStaleError, OSError) as exc:
+        except (OperationError, OSError) as exc:
             said.append(f"{type(exc).__name__} {exc}")
 
     with _held(file.parent) as holder:
@@ -312,134 +310,3 @@ def test_a_folder_that_another_write_makes_meanwhile_is_used(
     monkeypatch.setattr(os, "mkdir", twice)
     ops.write_file(bound)
     assert file.read_text("utf-8") == "mine\n"
-
-
-@pytest.mark.parametrize("change", ["update", "save", "delete", "rename", "overwrite"])
-def test_a_change_on_the_page_waits_for_the_one_before(tmp_path: Path, change: str) -> None:
-    file = tmp_path / "notes/a.md"
-    file.parent.mkdir()
-    file.write_text("old")
-    old = workspaces.file_revision(file.lstat())
-    changes: dict[str, Callable[[], object]] = {
-        "update": lambda: workspaces.update_file(tmp_path, "notes/a.md", b"mine", revision=old),
-        "save": lambda: workspaces.write_file(tmp_path, "notes/a.md", "mine", old),
-        "delete": lambda: workspaces.delete_file(tmp_path, "notes/a.md", revision=old),
-        "rename": lambda: workspaces.rename_file(tmp_path, "notes/a.md", "b.md", old),
-        "overwrite": lambda: workspaces.create_file(tmp_path, "notes/a.md", b"x", overwrite=True),
-    }
-    assert _second(file, changes[change]).startswith("WorkspaceStaleError")
-
-
-def test_a_file_is_deleted_from_the_page_after_the_change_before(tmp_path: Path) -> None:
-    file = tmp_path / "a.md"
-    file.write_text("old")
-    with ThreadPoolExecutor(1) as pool, _held(tmp_path) as holder:
-        late = pool.submit(workspaces.delete_file, tmp_path, "a.md")
-        assert not wait([late], 0.3).done
-        holder.kill()
-        late.result(10)
-    assert not file.exists()
-
-
-@pytest.mark.parametrize("held", ["notes", "notes/deeper"])
-def test_a_folder_is_deleted_whole_after_the_change_in_it(tmp_path: Path, held: str) -> None:
-    (tmp_path / "notes/deeper").mkdir(parents=True)
-    (tmp_path / "notes/deeper/a.md").write_text("old")
-    (tmp_path / "notes/away").symlink_to(tmp_path)
-    with ThreadPoolExecutor(1) as pool, _held(tmp_path / held) as holder:
-        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
-        assert not wait([late], 0.3).done
-        assert (tmp_path / "notes/deeper/a.md").exists()
-        holder.kill()
-        late.result(10)
-    assert not list(tmp_path.iterdir())
-
-
-def test_a_folder_moved_away_from_one_that_is_deleted_keeps_its_files(tmp_path: Path) -> None:
-    inside = tmp_path / "notes/deeper"
-    inside.mkdir(parents=True)
-    (inside / "a.md").write_text("old")
-    with ThreadPoolExecutor(1) as pool, _held(inside) as holder:
-        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
-        assert not wait([late], 0.3).done
-        inside.rename(tmp_path / "kept")
-        holder.kill()
-        late.result(10)
-    assert [path.name for path in tmp_path.iterdir()] == ["kept"]
-    assert (tmp_path / "kept/a.md").read_text("utf-8") == "old"
-
-
-def test_a_folder_is_deleted_whole_when_files_in_it_go_meanwhile(tmp_path: Path) -> None:
-    folder = tmp_path / "notes"
-    folder.mkdir()
-    files = [folder / f"{at}" for at in range(100)]
-    for file in files:
-        if file.name == "50":  # a disk may list them in either order of their making
-            (folder / "deeper").mkdir()
-        file.touch()
-    with ThreadPoolExecutor(1) as pool, _held(folder / "deeper") as holder:
-        late = pool.submit(workspaces.delete_file, tmp_path, "notes", recursive=True)
-        assert not wait([late], 0.3).done
-        for file in files:  # some were deleted before the folder that is held, some come after it
-            file.unlink(missing_ok=True)
-        holder.kill()
-        late.result(10)
-    assert not folder.exists()
-
-
-def test_a_delete_waits_no_longer_for_many_folders_than_for_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(locks, "FOLDER_WAIT_S", 1.0)
-    folders = [tmp_path / "a", tmp_path / "a/b", tmp_path / "a/b/c"]
-    folders[-1].mkdir(parents=True)
-    with ThreadPoolExecutor(1) as pool, contextlib.ExitStack() as rest:
-        holders = [rest.enter_context(_held(folder)) for folder in folders]
-        late = pool.submit(workspaces.delete_file, tmp_path, "a", recursive=True)
-        for holder in holders:  # each lets go before a wait of its own would be over
-            wait([late], 0.7)
-            holder.kill()
-        with pytest.raises(locks.FolderBusyError):
-            late.result(10)
-    assert folders[1].exists()
-
-
-def test_a_folder_of_any_depth_is_deleted_whole(tmp_path: Path) -> None:
-    (tmp_path / "/".join(["deep"] * 300)).mkdir(parents=True)
-    workspaces.delete_file(tmp_path, "deep", recursive=True)
-    assert not list(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize("change", ["update", "save", "overwrite", "create"])
-def test_what_a_change_on_the_page_tells_of_the_file_is_read_before_another_can_come(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    file = tmp_path / "a.md"
-    if change != "create":
-        file.write_text("old")
-    old = workspaces.file_revision(file.lstat()) if file.exists() else ""
-    seen: list[bool] = []
-
-    def looked(name: str) -> None:
-        look = getattr(workspaces, name)
-
-        def held(*args: object, **more: object) -> object:
-            monkeypatch.setattr(locks, "FOLDER_WAIT_S", 0)
-            with pytest.raises(TimeoutError), locks.alone_in(tmp_path):
-                pass
-            seen.append(True)
-            return look(*args, **more)
-
-        monkeypatch.setattr(workspaces, name, held)
-
-    looked("read_preview")
-    looked("_file_meta")
-    changes: dict[str, Callable[[], dict[str, object]]] = {
-        "update": lambda: workspaces.update_file(tmp_path, "a.md", b"mine", revision=old),
-        "save": lambda: workspaces.write_file(tmp_path, "a.md", "mine", old),
-        "overwrite": lambda: workspaces.create_file(tmp_path, "a.md", b"mine", overwrite=True),
-        "create": lambda: workspaces.create_file(tmp_path, "a.md", b"mine"),
-    }
-    told = changes[change]()["revision"]
-    assert seen == [True]
-    assert told == workspaces.file_revision(file.lstat())

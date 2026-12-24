@@ -117,7 +117,7 @@ def test_invalid_or_oversized_web_state_is_ignored(raw: str) -> None:
     assert not restore_web_state(raw).listed.items
 
 
-def test_web_state_belongs_to_one_chat_and_profile_and_is_deleted_with_it(tmp_path: Path) -> None:
+def test_web_state_belongs_to_one_chat_and_profile(tmp_path: Path) -> None:
     alice = Chats(tmp_path / "alice" / "chat.sqlite3")
     bob = Chats(tmp_path / "bob" / "chat.sqlite3")
     key, other = uuid4().hex, uuid4().hex
@@ -130,11 +130,6 @@ def test_web_state_belongs_to_one_chat_and_profile_and_is_deleted_with_it(tmp_pa
     assert alice.web_state(key) == saved
     assert not alice.web_state(other)
     assert not bob.web_state(key)
-    assert alice.delete(key)
-    assert not alice.web_state(key)
-    # A row with the same identifier cannot pick up orphaned provenance.
-    alice.add(key, "new chat", "hello", "hello", 4)
-    assert not alice.web_state(key)
 
 
 def test_web_state_persists_reddit_posts_and_images_across_turns() -> None:

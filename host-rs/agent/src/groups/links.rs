@@ -48,7 +48,7 @@ const LONGER: Duration = Duration::from_secs(15);
 /// The record never changes hands, so that it is always this one.
 const CONVERSATION: &str = "1";
 const FULL_SIDE: u32 = PICTURE.at("side").whole() as u32;
-/// What the reader gets of this program's environment (`webchat/front_reader.py`).
+/// What the reader gets of this program's environment.
 const KEPT: [&str; 4] = ["LANG", "PATH", "TZ", "XDG_RUNTIME_DIR"];
 
 const MEMORIES: usize = jarvis_contracts::MEMORY

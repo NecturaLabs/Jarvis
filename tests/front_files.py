@@ -3,23 +3,29 @@
 import base64
 import hashlib
 import io
-import math
 import os
 import re
 import sqlite3
 import time
 import zipfile
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from front_sides import Side, Step, alike
+import pytest
+from front_sides import Side, Step, alike, get, post
+from frozen import held
+from waiting import wait_until
 
 from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
-    from jarvis_host.webchat.artifact_store import ArtifactStore
+    from collections.abc import Generator
+
+    from web_site import Artifacts
+
     from jarvis_host.webchat.engine import EngineSandbox
 
 
@@ -67,7 +73,34 @@ def files_of(side: Side, who: str = "tester") -> Path:
     return side.site.chat.sandbox.workspaces.mount(side.kept[f"{who} profile"])
 
 
-def count_as_older(store: ArtifactStore, *, older: bool = True) -> None:
+@contextmanager
+def changing(side: Side) -> Generator[None]:
+    """Keep a change of the tester's files under way: its upload cannot be counted yet."""
+    create = post("/api/files/create", {"path": "meanwhile", "content": "x"}, "tester")
+    other = post("/api/files/delete", {"path": "none"}, "tester")
+    assert " 200 " in words(side, get("/api/usage", "tester"))  # its week has begun: no more writes
+    usage = closing(sqlite3.connect(side.site.root / "usage.sqlite3", isolation_level=None))
+    with ThreadPoolExecutor(1) as pool, usage as db:
+        for _ in range(20):
+            db.execute("BEGIN IMMEDIATE")
+            made = pool.submit(words, side, create)
+            try:
+                if wait_until(lambda: " 409 " in words(side, other), 1):
+                    yield
+                    break
+            finally:
+                db.execute("ROLLBACK")
+            # A look came first: the change is refused, but only once its upload is counted. Or the
+            # change did not even arrive in that time, and is made now.
+            made.result(8)
+            (files_of(side) / "meanwhile").unlink(missing_ok=True)
+        else:
+            pytest.fail("the change never came before a look")
+        assert " 200 " in made.result(8)
+    (files_of(side) / "meanwhile").unlink()
+
+
+def count_as_older(store: Artifacts, *, older: bool = True) -> None:
     """Make every artifact so far one from before reports were built, or none of them."""
     store.prepare()
     with closing(sqlite3.connect(store.file)) as db, db:
@@ -216,20 +249,12 @@ def words(side: Side, step: Step) -> str:
     return alike(f"{head}\r\n\r\n{said}")
 
 
-def alike_on_both(sides: tuple[Side, Side], name: str, step: Step) -> str:
-    """Take a step on both servers, check that they answer alike by themselves, and return it."""
-    began = time.monotonic()
-    python, rust = (words(side, step) for side in sides)
-    # The second was asked later, so it may have less to wait for: by that time and no more.
-    waits = [re.search(r"(?<=\r\nRetry-After: )\d+", said) for said in (python, rust)]
-    if waits[0] and waits[1]:
-        less = int(waits[0][0]) - int(waits[1][0])
-        if 0 < less <= math.ceil(time.monotonic() - began):
-            rust = rust[: waits[1].start()] + waits[0][0] + rust[waits[1].end() :]
-    assert (name, rust) == (name, python)  # so that a failure shows where they differ
-    assert python.startswith("HTTP/1.1 "), name
-    assert not sides[1].handed_on, name
-    return python
+def alike_as_before(side: Side, name: object, step: Step) -> str:
+    """Take a step, hold the answer to what Python's server said, and return it."""
+    said = words(side, step)
+    held(name, said)
+    assert said.startswith("HTTP/1.1 "), name
+    return said
 
 
 def in_base64(words: bytes) -> str:

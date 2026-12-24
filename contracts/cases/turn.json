@@ -26,7 +26,7 @@
     ["python", {"say": "event", "kind": "text", "values": {"text": "I read it. Shortly.", "accepted": true}}],
     ["python", {"say": "event", "kind": "done", "values": {"text": "I read it. Shortly.", "sent": 1, "timings": {"waited_s": 0.5}, "turn": 0, "request": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "steered": 1, "title_pending": true}}],
     ["python", {"say": "title", "chat": "cccccccccccccccccccccccccccccccc", "until": 1, "words": "Read my notes\n\nShortly.", "reply": "I read it. Shortly."}],
-    ["python", {"say": "over", "timings": {"waited_s": 0.5}, "failed": ""}],
+    ["python", {"say": "over", "timings": {"waited_s": 0.5}, "failed": "", "spent": [1200, 30, 1000], "written": 0}],
     ["python", {"say": "end"}]
   ]
 }

@@ -70,7 +70,7 @@ def test_an_incomplete_browser_turn_does_not_replace_its_web_state(
     )
     assert events[-1] == ("stopped" if failure == "cancel" else "error")
     assert chats.web_state("fixture") == prior
-    history = chats.get("fixture", with_images=True)
+    history = chats.get("fixture", with_steps=True)
     assert history is not None
     assert len(history[1]) == 2
     assert "reply_images" not in history[1][-1]
@@ -100,16 +100,14 @@ def test_an_address_the_user_wrote_stays_given_though_the_turn_called_nothing(
 
     site = ChatService(_strata(), sandbox=cast("EngineSandbox", FakeSandbox()))
     events: list[str] = []
-    site.reply(
-        chats,
-        "fixture" if known else None,
-        f"Here is my report: {signed}",
-        lambda: stopped,
-        lambda kind, **_v: events.append(kind),
-    )
+
+    def told(kind: str, **_more: object) -> None:
+        events.append(kind)
+
+    chat, words = "fixture" if known else None, f"Here is my report: {signed}"
+    site.reply(chats, chat, words, lambda: stopped, told, new_key="new")
     assert ("stopped" in events) is (end == "stopped")
-    key = "fixture" if known else str(chats.recent()[0]["id"])
-    found = restore_web_state(chats.web_state(key))
+    found = restore_web_state(chats.web_state(chat or "new"))
     assert signed in found.given
     assert f"{signed}&more=1" not in found.given
     assert list(found.listed.items.values()) == ([_PAGE] if known else [])
