@@ -1540,6 +1540,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- When the model calls a tool that is not there, it reads Jarvis's answer as Jarvis's own, no longer as text from a web page.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.

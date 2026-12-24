@@ -1398,7 +1398,10 @@ impl<H: Host> Runtime<H> {
                 source = Some(self.sources.len());
                 content = format!("[S{}] {content}", self.sources.len());
             }
+            // That there is no such tool is the engine's own word, however the name sounds.
+            let is_there = went || schemas.iter().any(|s| s["function"]["name"] == name);
             let from = given.origin(name, &result);
+            let from = if is_there { from } else { Some("own") };
             if from != Some("own")
                 && (from.is_some()
                     || !matches!(
