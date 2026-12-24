@@ -215,14 +215,42 @@ impl Usage {
         if amount <= 0 {
             return Ok(None);
         }
+        let is_free = self.is_free(profile, is_owner)?;
+        self.charge(profile, way, amount, by, is_free)
+    }
+
+    /// Counts what a request already wrote into its workspace, however much that is.
+    pub fn wrote(&self, profile: &str, amount: i64) -> anyhow::Result<()> {
+        if amount > 0 {
+            self.charge(profile, Way::Up, amount, Some("agent"), true)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the account's transfers have no limit.
+    fn is_free(
+        &self,
+        profile: &str,
+        is_owner: impl FnOnce() -> anyhow::Result<bool>,
+    ) -> anyhow::Result<bool> {
         let tier = self.db.read(|db| row(db, profile))?.tier;
-        let is_free = match TIERS
+        match TIERS
             .into_iter()
             .find(|known| tier.as_deref() == Some(*known))
         {
-            Some(tier) => tier == "T0",
-            None => is_owner()?,
-        };
+            Some(tier) => Ok(tier == "T0"),
+            None => is_owner(),
+        }
+    }
+
+    fn charge(
+        &self,
+        profile: &str,
+        way: Way,
+        amount: i64,
+        by: Option<&str>,
+        is_free: bool,
+    ) -> anyhow::Result<Option<(String, Option<f64>)>> {
         let (name, limit, sql) = match way {
             Way::Up => (
                 "upload",
@@ -512,6 +540,86 @@ mod tests {
             usage.windows("T0", &row, 1000.0)["upload"]["limit"],
             Value::Null
         );
+    }
+
+    /// Has everything of an account happened that much sooner.
+    fn back(usage: &Usage, seconds: f64) {
+        let change = "UPDATE account SET five_start = five_start - ?1, \
+             week_anchor = week_anchor - ?1, week_start = week_start - ?1";
+        let changed = usage.db.change(|db| db.execute(change, [seconds]));
+        changed.unwrap();
+    }
+
+    #[test]
+    fn a_call_starts_the_window_that_is_over_and_a_full_one_refuses_the_next() {
+        let kept = Kept::new("");
+        let usage = usage(&kept);
+        let call = |prompt| {
+            let spent = Spent {
+                prompt,
+                ..Spent::default()
+            };
+            usage.record("a", spent, "pc", "cli").unwrap();
+        };
+        let used = |window: &str| {
+            let now = usage.of("a", || Ok(false)).unwrap();
+            now[window]["used"].as_i64().unwrap()
+        };
+        let refused = || usage.refusal("a", || Ok(false)).unwrap();
+        call(4);
+        back(&usage, FIVE_HOURS - 60.0);
+        call(5);
+        assert_eq!((used("five_hours"), refused()), (9, None));
+        back(&usage, 61.0); // five hours after the first call, and not after the second
+        assert_eq!((used("five_hours"), used("week")), (0, 9));
+        call(10);
+        let words = refused().unwrap();
+        assert!(words.contains("5-hour") && words.contains("5 h"), "{words}");
+        call(81);
+        let words = refused().unwrap(); // both are full: the later end is told
+        assert!(words.contains("weekly") && words.contains("6 d"), "{words}");
+        back(&usage, WEEK);
+        assert_eq!((used("week"), refused()), (0, None));
+        call(3);
+        assert_eq!(used("week"), 3);
+        let resets = usage.of("a", || Ok(false)).unwrap()["week"]["resets"].clone();
+        let left = resets.as_f64().unwrap() - clock();
+        assert!(left < WEEK - FIVE_HOURS + 60.0, "from the first call on");
+    }
+
+    #[test]
+    fn a_wait_and_a_window_that_is_nearly_full_are_told_in_words() {
+        let cases = include_str!("../../../contracts/cases/words.json");
+        let cases: Value = serde_json::from_str(cases).unwrap();
+        for case in cases["wait"].as_array().unwrap() {
+            assert_eq!(
+                in_words(case[0].as_f64().unwrap()),
+                case[1].as_str().unwrap()
+            );
+        }
+        assert_eq!(in_words(3.0 * 86400.0 + 4.0 * 3600.0), "3 d 4 h");
+        let used = |used: i64| {
+            let five = window(used, Some(100), None);
+            warning(
+                &json!({"five_hours": five, "week": window(0, None, None)}),
+                0.8,
+            )
+        };
+        assert_eq!(used(79), None);
+        assert_eq!(used(85).unwrap(), "You've used 85% of your 5-hour limit.");
+        assert_eq!(used(100), None, "a full one refuses");
+    }
+
+    #[test]
+    fn what_a_request_wrote_counts_past_the_limit() {
+        let kept = Kept::new("");
+        let usage = usage(&kept);
+        usage.wrote("a", 0).unwrap();
+        usage.wrote("a", 9).unwrap();
+        let now = usage.of("a", || Ok(false)).unwrap();
+        assert_eq!(now["upload"]["used"], 9);
+        let more = usage.transfer("a", Way::Up, 1, None, || Ok(false));
+        assert!(more.unwrap().is_some(), "the hour is full");
     }
 
     #[test]

@@ -1,66 +1,40 @@
 """The gateway a signed-in computer reaches the model through (ADR 0061)."""
 
-import contextlib
 import json
-import logging
-import select
-import socket
-import threading
 import zlib
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from email.message import Message
-from http import HTTPStatus
-from pathlib import Path
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Literal, cast, override
+from typing import TYPE_CHECKING, Any, override
 
 import httpx
 import pytest
-from gateway_client import ACCEPTED, CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
-from looked_up import Made, html, needs_program, web_programs, wire
-from waiting import wait_until
-from webchat_engine import FilterProgram, require_sandbox
-from wsproto import WSConnection
-from wsproto.connection import ConnectionType
-from wsproto.events import CloseConnection, Request, TextMessage
+from front_server import Server
+from gateway_client import CHAT, Computer, finish_turn, generate, run_turn, said
+from looked_up import Made, html, needs_program
+from rust_relay import Handled, Relay
+from web_accounts import Accounts, Identity, Use
+from web_site import (
+    COMPLETIONS,
+    MAX_CALL_BODY,
+    MODELS,
+    SESSION_COOKIE,
+    TERMS_VERSION,
+    USAGE,
+    DiscordAuth,
+    Research,
+    Site,
+)
 
 from jarvis import config
-from jarvis.client.research import ROUTES
-from jarvis.config import Config, ModelConfig, SpotifyConfig, ToolsConfig
+from jarvis.config import ModelConfig, ToolsConfig
 from jarvis.config_testers import TierLimits
-from jarvis.contract import CALLERS, SPOTIFY
-from jarvis.efforts import Routing
 from jarvis.model import StrataModel
-from jarvis.operations import Result
-from jarvis.policy import Origin
-from jarvis.secretfile import write_private
-from jarvis.web import page as webpage
-from jarvis_host.reader import lookups
-from jarvis_host.spotify.api import SpotifyApi
-from jarvis_host.spotify.auth import TokenStore
-from jarvis_host.spotify.ops import SpotifyOps
-from jarvis_host.spotify.rustspotify import spotify_ops
-from jarvis_host.webchat import gateway_socket, listen
-from jarvis_host.webchat import gateway_spotify as music
-from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.chaterrors import ChatBusyError
-from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
-from jarvis_host.webchat.gateway_filter import LookupFilter
-from jarvis_host.webchat.gateway_research import ResearchGateway
-from jarvis_host.webchat.profile import SpotifyLink, spotify_path
-from jarvis_host.webchat.server import Handler, Server, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
-
-    from jarvis_host.webchat.workspace_api import Answer
-
-__all__ = ["web_programs"]  # asks the program from here
+    from collections.abc import Generator
+    from pathlib import Path
 
 
 ACCOUNT = "1300"
@@ -80,13 +54,14 @@ SSE = (
 
 def judges(body: dict[str, Any]) -> bool:
     """Whether a call is the filters' question about a look-up."""
-    return [tool["function"]["name"] for tool in body.get("tools") or ()] == ["judge"]
+    return [tool["function"]["name"] for tool in body.get("tools") or ()] == ["verdict"]
 
 
-def allowed(word: str = "allow") -> httpx.Response:
+def allowed() -> httpx.Response:
     """The answer to it."""
-    message = {"role": "assistant", "content": word}
-    return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
+    call = {"name": "verdict", "arguments": json.dumps({"verdict": "allow"})}
+    message = {"role": "assistant", "content": None, "tool_calls": [{"function": call}]}
+    return httpx.Response(200, json={"choices": [{"message": message}]})
 
 
 @dataclass
@@ -125,7 +100,7 @@ class Strata:
 @dataclass(frozen=True)
 class Served:
     origin: str
-    store: AuthStore
+    store: Accounts
     site: Site
     strata: Strata
     profile: str
@@ -138,16 +113,8 @@ class Served:
     def computer(self) -> Computer:
         return Computer(self.origin, self.access)
 
-    def usage(self) -> UsageStore:
+    def usage(self) -> Use:
         return self.site.usage_store()
-
-
-def signed_in(devices: DeviceStore, profile: str) -> Tokens:
-    device, code = devices.start("laptop", "Linux", "0.1.0")
-    assert devices.decide(code, "session", profile, allow=True)
-    tokens = devices.poll(device)
-    assert isinstance(tokens, Tokens)
-    return tokens
 
 
 @pytest.fixture
@@ -162,10 +129,13 @@ def serving(
     *,
     denied: frozenset[str] = frozenset(),
     strata: Strata | None = None,
-    lookups: LookupFilter | None = None,
+    web: Made | None = None,
 ) -> Generator[Served]:
-    """Serve one tester's computer, with a model that calls every look-up harmless."""
-    store = AuthStore(tmp_path / "access.sqlite3")
+    """Serve one tester's computer, with a model that calls every look-up harmless.
+
+    Look-ups reach `web`, and nothing when there is none.
+    """
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow_discord(ACCOUNT, permitted=True)
     token = store.grant(TESTER)
     user = store.session(token or "")
@@ -176,54 +146,31 @@ def serving(
         OWNER_KEY,
         transport=httpx.MockTransport(strata),
     )
-    devices = DeviceStore(tmp_path / "devices.sqlite3")
+    relay = None if web is None else Relay(Handled(web.client()), tmp_path)
+    tools = ToolsConfig(program=str(relay.path)) if relay else ToolsConfig()
     site = Site(
         "",
         tmp_path,
         ChatService(model),
-        devices=devices,
         testers=LIMITS,
-        research=ResearchGateway(denied=denied, filter=lookups or LookupFilter(FilterProgram())),
-        usage=UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
+        research=Research(tools=tools, denied=denied),
+        usage=Use(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
     )
     site.terms().accept(user.profile, TERMS_VERSION)
-    tokens = signed_in(devices, user.profile)
+    tokens = site.computers().sign_in(user.profile)
     with Server(0, site) as srv:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Served(
                 origin, store, srv.site, strata, user.profile, tokens.access, tokens.device
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
-
-
-@pytest.mark.parametrize("gate", ["compare", "rust"])
-def test_testers_research_goes_the_way_the_owners_settings_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gate: Literal["compare", "rust"]
-) -> None:
-    asked: list[ToolsConfig] = []
-
-    class _AskedError(Exception):
-        """Ends the request once the settings were seen."""
-
-    def web_ops(config: Config, **_more: object) -> None:
-        asked.append(config.tools)
-        raise _AskedError
-
-    monkeypatch.setattr(lookups, "web_ops", web_ops)
-    tools = ToolsConfig(gate=gate, program=str(tmp_path / "jarvis-tools"))
-    exchange = SimpleNamespace(path=next(iter(ROUTES)))
-
-    with pytest.raises(_AskedError):
-        ResearchGateway.of(Config(tools=tools)).serve(cast("Any", exchange), cast("Any", None))
-
-    assert asked == [tools]
+            if relay:
+                relay.close()
 
 
 def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -> None:
@@ -236,28 +183,6 @@ def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -
     with served.cli("not-a-token") as wrong:
         assert wrong.post(COMPLETIONS, json={"messages": [{"role": "user"}]}).status_code == 401
     assert not served.strata.sent
-
-
-def test_the_model_list_names_neither_the_model_nor_the_server(served: Served) -> None:
-    with served.cli() as cli:
-        listed = cli.get(MODELS)
-    assert listed.status_code == 200
-    (entry,) = listed.json()["data"]
-    assert entry == {
-        "id": "jarvis",
-        "object": "model",
-        "display_name": "Jarvis",
-        "status": {"value": "loaded"},
-        "context_length": 65536,
-        "vision": False,
-    }
-
-
-def test_the_model_list_says_whether_the_model_sees_pictures(served: Served) -> None:
-    served.strata.modalities = ["text", "image"]
-    with served.cli() as cli:
-        (entry,) = cli.get(MODELS).json()["data"]
-    assert entry["vision"] is True
 
 
 def test_a_call_goes_to_strata_with_the_owners_key_capped_and_unpinned(served: Served) -> None:
@@ -340,7 +265,7 @@ def test_a_paused_account_is_refused_and_a_revoked_one_signed_out(served: Served
         served.usage().pause(served.profile, paused=False, actor="owner")
         served.store.allow_discord(ACCOUNT, permitted=False)
         assert cli.get(MODELS).status_code == 401
-    assert served.site.computers().check(served.access) is None
+    assert not served.site.computers().knows(served.access)
 
 
 def test_a_call_that_is_no_chat_completion_is_refused(served: Served) -> None:
@@ -350,40 +275,6 @@ def test_a_call_that_is_no_chat_completion_is_refused(served: Served) -> None:
         assert listed.status_code == 400
         assert cli.get(COMPLETIONS).status_code == 404
     assert not served.strata.sent
-
-
-def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> None:
-    gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
-    stop = threading.Event()
-    with served.cli() as cli:
-        assert cli.get(MODELS).status_code == 200  # whoever answers is there to be asked
-    with served.site.chat.claim(f"{served.profile}:cli", "first", stop), served.cli() as cli:
-        busy = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
-    assert busy.status_code == 409
-    assert busy.json()["error"]["type"] == "busy"
-    assert busy.headers["Jarvis-Dispatch"] == "not-started"
-    assert gateway.prepared({"messages": "nope"}) is None
-
-
-def test_a_call_the_line_has_no_room_for_is_logged_as_refused(
-    served: Served, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    def full(*_args: object) -> None:
-        raise ChatBusyError
-
-    monkeypatch.setattr(type(served.site.chat), "claim", full)
-    with caplog.at_level(logging.INFO), served.cli() as cli:
-        body = {"messages": [{"role": "user", "content": "hi"}]}
-        assert cli.post(COMPLETIONS, json=body).status_code == 503
-        assert wait_until(lambda: any(r.msg == "A web request ended" for r in caplog.records))
-    fields = [r.__dict__.get("fields") for r in caplog.records if r.msg.startswith("A computer's")]
-    assert [found and found["outcome"] for found in fields] == ["refused"]
-    routes = [
-        found["route"]
-        for r in caplog.records
-        if (found := r.__dict__.get("fields")) and "route" in found
-    ]
-    assert routes == [COMPLETIONS]
 
 
 def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> None:
@@ -434,355 +325,33 @@ def test_voice_and_music_require_a_device_and_handle_unconfigured_services(serve
     assert not served.strata.sent
 
 
-def test_device_spotify_consent_is_single_use_and_bound_to_its_profile(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    link = SpotifyLink("demo", served.store)
-    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
-    headers = Message()
-    headers["Authorization"] = f"Bearer {served.access}"
-
-    def post(route: str, body: bytes = b"{}") -> Answer:
-        return gateway.serve_post(headers, route, lambda _: body, lambda _: "ok")
-
-    def status() -> dict[str, object] | None:
-        return gateway.serve_get(headers, music.STATUS_ROUTE, lambda _: "ok").body
-
-    assert status() == {"configured": True, "linked": False}
-    for invalid in (b"{", b"[]", b"{}"):
-        assert post(music.ACTION_ROUTE, invalid).status == 400
-    assert post(music.ACTION_ROUTE, b'{"op":"spotify_pause"}').status == 428
-    result = post(music.CONNECT_ROUTE)
-    assert result.body
-    ticket = str(result.body["url"]).split("?ticket=")[1]
-    callback = f"{served.origin}/spotify/callback"
-    started = music.start_cli_oauth(link, ticket, callback)
-    assert started
-    url, state = started
-    assert state in url
-    assert music.start_cli_oauth(link, ticket, callback) is None
-    saved: list[Path] = []
-
-    def save(_tools: ToolsConfig, _client: str, path: Path, **_: object) -> None:
-        saved.append(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("fixture", encoding="utf-8")
-
-    monkeypatch.setattr("jarvis_host.webchat.profile.save_callback", save)
-
-    def finish(browser: str) -> bool:
-        return music.finish_cli_oauth(
-            link,
-            served.site.root,
-            callback=callback,
-            browser_state=browser,
-            state=state,
-            code="example",
-            may_link=lambda name: name == served.profile,
-        )
-
-    assert not finish("wrong")
-    assert not saved
-    assert finish(state)
-    assert not finish(state)
-    assert saved == [spotify_path(served.site.root / "profiles" / served.profile)]
-    assert status() == {"configured": True, "linked": True}
-    assert post(music.ACTION_ROUTE, b'{"op":"unknown"}').status == 400
-    assert post(music.ACTION_ROUTE, b'{"op":"spotify_pause","args":{"bad":1}}').status == 400
-    assert post(music.DISCONNECT_ROUTE).status == 200
-    assert not saved[0].exists()
-    assert status() == {"configured": True, "linked": False}
-
-
-@pytest.mark.parametrize("side", ["python", "rust"])
-def test_testers_spotify_goes_the_way_the_owners_settings_say(
-    served: Served, monkeypatch: pytest.MonkeyPatch, side: Literal["python", "rust"]
-) -> None:
-    tools = ToolsConfig(spotify=side, program=str(served.site.root / "missing"))
-    link = SpotifyLink("client", served.store, tools)
-    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
-    file = spotify_path(served.site.root / "profiles" / served.profile)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("fixture", encoding="utf-8")
-    asked: list[tuple[Path, ToolsConfig]] = []
-
-    def ops(client: str, path: Path, settings: SpotifyConfig, tools: ToolsConfig) -> SpotifyOps:
-        asked.append((path, tools))
-        return spotify_ops(client, path, settings, tools)
-
-    monkeypatch.setattr(music, "spotify_ops", ops)
-    headers = Message()
-    headers["Authorization"] = f"Bearer {served.access}"
-    body = b'{"op":"unknown"}'
-
-    said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
-
-    assert said.status == 400
-    assert asked == [(file, tools)]
-
-
-def test_the_later_of_two_limits_holds_a_testers_spotify(tmp_path: Path, served: Served) -> None:
-    link = SpotifyLink("client", served.store)
-
-    assert link.held(tmp_path) is None
-    link.hold(tmp_path, 3600, quota=True)
-    link.hold(tmp_path, 2, quota=False)  # a request that was on its way when the first was told
-
-    held = link.held(tmp_path)
-    assert held is not None
-    assert 3590 < held[0] <= 3600
-    assert held[1]
-    assert link.held(tmp_path / "another") is None
-
-
-def test_callers_get_only_the_music_that_is_theirs(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    link = SpotifyLink("client", served.store)
-    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
-    file = spotify_path(served.site.root / "profiles" / served.profile)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("fixture", encoding="utf-8")
-    ran: list[tuple[str, object]] = []
-
-    def run(_link: object, _root: object, op: str, args: object) -> Result:
-        ran.append((op, args))
-        return Result("Done.", Origin.SPOTIFY)
-
-    monkeypatch.setattr(music, "_perform", run)
-    headers = Message()
-    headers["Authorization"] = f"Bearer {served.access}"
-
-    def runs(op: str, args: object = None, **who: object) -> bool:
-        ran.clear()
-        body = json.dumps({"op": op, "args": args, **who}).encode()
-        said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
-        assert said.body is not None
-        assert said.body["ok"] is bool(ran)
-        return bool(ran)
-
-    listed = set(CALLERS["tools"])
-    api = SpotifyApi(TokenStore("client", served.site.root / "token.json"))
-    names = [op.name for op in SpotifyOps(api, SpotifyConfig()).operations()]
-    assert listed.intersection(names)
-    for name in [*names, *CALLERS["refused"], "no_such_tool", "Spotify_play", ""]:
-        assert runs(name, callers=True) is (name in listed), name
-        assert runs(name), name  # the account's own requests are as before
-        assert runs(name, callers=False), name
-    # What is unclear counts as callers.
-    for unclear in (1, 0, None, "false", [], {}):
-        assert not runs("spotify_like", callers=unclear), unclear
-    assert runs("spotify_play", {"kind": "playlist", "query": "focus"}, callers=True)
-    assert not runs("spotify_play", {"kind": "liked"}, callers=True)
-    for more in (True, False, 1, 0, "false", None):
-        assert not runs("spotify_now_playing", {"more": more}, callers=True), more
-    # The refusal of a device that is unknown would name the others.
-    for device in ("Kitchen", "", None):
-        assert not runs("spotify_resume", {"device": device}, callers=True), device
-    assert runs("spotify_resume", {"device": "Kitchen"})
-    assert not runs("spotify_play", {"kind": "track", "query": "x", "Kind": "liked"}, callers=True)
-    assert not runs("spotify_play", {"kind": ["liked"]}, callers=True)
-    assert not runs("spotify_pause", ["more"], callers=True)
-
-
-class CallersMusic:
-    """Asks the gateway for music, with Spotify's answers scripted."""
-
-    def __init__(self, served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        self.queue: Sequence[object] = ()
-        self.refused: httpx.Response | None = None
-        self.goes_through = 0  # commands, before Spotify refuses
-        self.song = {"uri": "spotify:track:q", "name": "Next Song", "artists": [{"name": "A"}]}
-        self.file = spotify_path(served.site.root / "profiles" / served.profile)
-        link = SpotifyLink("client", served.store)
-        self._gateway = music.SpotifyGateway(
-            served.site.computers(), served.site.root, link, served.origin
-        )
-        self._headers = Message()
-        self._headers["Authorization"] = f"Bearer {served.access}"
-
-        def ops(*_: object) -> SpotifyOps:
-            client = httpx.Client(
-                base_url="https://spotify.example", transport=httpx.MockTransport(self._spotify)
-            )
-            tokens = TokenStore("client", tmp_path / "token.json")
-            return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
-
-        monkeypatch.setattr(music, "spotify_ops", ops)
-        monkeypatch.setattr(TokenStore, "access_token", lambda *_, **__: "a")
-        # Each request is looked at by itself: no limit is kept from the one before.
-        monkeypatch.setattr(SpotifyLink, "held", lambda *_: None)
-
-    def sign_in(self) -> None:
-        self.file.parent.mkdir(parents=True, exist_ok=True)
-        self.file.write_text("fixture", encoding="utf-8")
-
-    def _spotify(self, request: httpx.Request) -> httpx.Response:
-        if self.refused is not None:
-            if self.goes_through == 0:
-                return self.refused
-            self.goes_through -= request.method != "GET"
-        if request.url.path.endswith("/queue") and request.method == "GET":
-            return httpx.Response(200, json={"currently_playing": None, "queue": list(self.queue)})
-        if request.url.path.endswith("/search"):
-            other = {**self.song, "uri": "spotify:track:r", "name": "Another Song"}
-            songs = {"tracks": {"items": [self.song, other]}, "artists": {"items": []}}
-            return httpx.Response(200, json=songs)
-        return httpx.Response(204)
-
-    def ask(self, op: str, args: object, *, callers: bool) -> tuple[object, object]:
-        body = json.dumps({"op": op, "args": args, "callers": callers}).encode()
-        said = self._gateway.serve_post(
-            self._headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok"
-        )
-        assert said.body is not None
-        return said.body.get("ok"), said.body.get("text")
-
-
-def test_callers_do_not_learn_what_was_in_the_users_queue(
-    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    spotify = CallersMusic(served, monkeypatch, tmp_path)
-    spotify.sign_in()
-    wanted = {"query": "Next Song"}
-
-    def told(*, callers: bool) -> list[tuple[object, object]]:
-        answers = []
-        for waiting in ([], [spotify.song]):
-            spotify.queue = waiting
-            answers.append(spotify.ask("spotify_queue", wanted, callers=callers))
-        return answers
-
-    added, already = told(callers=False)
-    assert added != already
-    assert told(callers=True) == [(True, CALLERS["done"]["spotify_queue"])] * 2
-
-
-def test_callers_do_not_learn_how_the_users_spotify_stands(
-    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    spotify = CallersMusic(served, monkeypatch, tmp_path)
-    failed = (False, CALLERS["failed"])
-    wanted = {"query": "Next Song"}
-    # Nobody signed in to Spotify.
-    assert spotify.ask("spotify_queue", wanted, callers=True) == failed
-    assert spotify.ask("spotify_queue", wanted, callers=False) != failed
-    spotify.sign_in()
-    for refused in (
-        httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
-        httpx.Response(404, json={"error": {"status": 404, "reason": "NO_ACTIVE_DEVICE"}}),
-        httpx.Response(429, headers={"Retry-After": "600"}),
-        httpx.Response(504),
-    ):
-        spotify.refused = refused
-        assert spotify.ask("spotify_queue", wanted, callers=True) == failed, refused
-        assert spotify.ask("spotify_queue", wanted, callers=False) != failed, refused
-
-
-def test_what_stops_a_request_of_callers_half_way_is_not_named(
-    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    spotify = CallersMusic(served, monkeypatch, tmp_path)
-    spotify.sign_in()
-
-    def told(op: str, args: object, *, callers: bool) -> set[tuple[object, object]]:
-        answers = set()
-        for spotify.refused in (
-            httpx.Response(429, headers={"Retry-After": "600"}),
-            httpx.Response(429, json={"error": {"status": 429, "reason": "QUOTA_EXCEEDED"}}),
-            httpx.Response(401),
-            httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
-        ):
-            spotify.goes_through = 1
-            answers.add(spotify.ask(op, args, callers=callers))
-            assert spotify.goes_through == 0
-        return answers
-
-    # The first one did go through, so this is no plain failure.
-    ((ok, text),) = told("spotify_next", {"count": 3}, callers=True)
-    assert ok is False
-    assert f"skipped 1 of 3 tracks, then {SPOTIFY['said']['skip']['failed']}." in str(text)
-    several = {"query": "A", "count": 2}
-    ((_, text),) = told("spotify_queue", several, callers=False)
-    assert "Queued 1 of 2" in str(text)
-    assert told("spotify_queue", several, callers=True) == {
-        (True, CALLERS["done"]["spotify_queue"])
-    }
-
-
-def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
-    served: Served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    link = SpotifyLink("client", served.store)
-    gateway = music.SpotifyGateway(served.site.computers(), served.site.root, link, served.origin)
-    file = spotify_path(served.site.root / "profiles" / served.profile)
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text("fixture", encoding="utf-8")
-    write_private(
-        tmp_path / "token.json",
-        json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": 1e11}),
-    )
-    answers = [
-        httpx.Response(403, json={"error": {"status": 403, "message": "Premium required"}}),
-        httpx.Response(429, headers={"Retry-After": "600"}),
-    ]
-
-    def ops(*_: object) -> SpotifyOps:
-        # A new one for each request, as the gateway makes them.
-        client = httpx.Client(
-            base_url="https://spotify.example",
-            transport=httpx.MockTransport(lambda _: answers.pop(0)),
-        )
-        tokens = TokenStore("client", tmp_path / "token.json")
-        return SpotifyOps(SpotifyApi(tokens, client), SpotifyConfig())
-
-    monkeypatch.setattr(music, "spotify_ops", ops)
-    headers = Message()
-    headers["Authorization"] = f"Bearer {served.access}"
-
-    def ask() -> dict[str, Any]:
-        body = b'{"op":"spotify_now_playing","args":{}}'
-        said = gateway.serve_post(headers, music.ACTION_ROUTE, lambda _: body, lambda _: "ok")
-        assert said.body is not None
-        return said.body
-
-    refused, limited, held = ask(), ask(), ask()
-
-    assert (refused["ok"], refused["origin"]) == (False, "spotify")
-    assert "Premium required" in refused["text"]
-    assert limited["origin"] == held["origin"] == "tool_status"
-    assert "again in 10 minutes" in limited["text"]
-    assert "again in 10 minutes" in held["text"]
-    assert not answers  # nothing was sent while Spotify allowed nothing
-
-
 @needs_program
-def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_backend_research(tmp_path: Path) -> None:
     guide = {"title": "Guide", "url": "https://example.org/page", "content": "sample"}
     web = Made([guide, *({**guide, "url": f"{guide['url']}/{n}"} for n in range(5))])
-    wire(monkeypatch, web.client())
     route = "/gateway/v1/web/search"
-    with served.cli("") as visitor:
-        assert visitor.post(route, json={"query": "news"}).status_code == 401
-    with served.cli() as client:
-        for invalid in (
-            {},
-            {"query": "x", "url": "https://example.org"},
-            {"query": "x", "count": 99},
-            {"query": "x" * 201},
-        ):
-            assert client.post(route, json=invalid).status_code == 400
-        assert not web.asked
-        result = client.post(route, json={"query": "news", "count": 3})
-        assert result.status_code == 200
-        assert "https://example.org/page\n" in result.json()["text"]
-        assert "4. Guide" not in result.json()["text"]
-        assert web.searched() == ["news"]
-        denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
-        assert not denied.json()["ok"]
-        served.usage().pause(served.profile, paused=True, actor="test")
-        assert client.post(route, json={"query": "news"}).status_code == 403
-        assert web.searched() == ["news"]
+    with serving(tmp_path, web=web) as served:
+        with served.cli("") as visitor:
+            assert visitor.post(route, json={"query": "news"}).status_code == 401
+        with served.cli() as client:
+            for invalid in (
+                {},
+                {"query": "x", "url": "https://example.org"},
+                {"query": "x", "count": 99},
+                {"query": "x" * 201},
+            ):
+                assert client.post(route, json=invalid).status_code == 400
+            assert not web.asked
+            result = client.post(route, json={"query": "news", "count": 3})
+            assert result.status_code == 200
+            assert "https://example.org/page\n" in result.json()["text"]
+            assert "4. Guide" not in result.json()["text"]
+            assert web.searched() == ["news"]
+            denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
+            assert not denied.json()["ok"]
+            served.usage().pause(served.profile, paused=True, actor="test")
+            assert client.post(route, json={"query": "news"}).status_code == 403
+            assert web.searched() == ["news"]
 
 
 def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
@@ -797,30 +366,10 @@ def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
         assert client.post(search, json={"query": "x"}).status_code == 429
 
 
-def test_gateway_routes_cli_effort_like_host_chat(served: Served) -> None:
-    chat = served.site.chat
-    chat.model = replace(chat.model, efforts=Routing(("low", "high", "xhigh")))
-    gateway = Gateway(served.site.computers(), served.usage(), chat, LIMITS)
-    for effort, expected in (
-        ("none", "none"),
-        ("low", "low"),
-        ("medium", "high"),
-        ("high", "xhigh"),
-    ):
-        body = {"messages": [{"role": "user", "content": "hi"}], "reasoning_effort": effort}
-        sent = gateway.prepared(body)
-        assert sent
-        assert sent["reasoning_effort"] == expected
-        assert body["reasoning_effort"] == effort
-
-
 @needs_program
-def test_research_gateway_distinguishes_missing_threads_and_read_failures(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_research_gateway_distinguishes_missing_threads_and_read_failures(tmp_path: Path) -> None:
     web = Made()
-    wire(monkeypatch, web.client())
-    with served.cli() as client:
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         route = "/gateway/v1/web/read"
         data = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/test/"}
         reply = client.post(route, json=data).json()
@@ -834,38 +383,44 @@ def test_research_gateway_distinguishes_missing_threads_and_read_failures(
 
 
 @needs_program
-def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gateway_reddit_search_and_read(tmp_path: Path) -> None:
     beans = {"title": "Roasting", "url": "https://www.reddit.com/r/Coffee/comments/abc123/beans/"}
     post = {"id": "abc123", "subreddit": "Coffee", "title": "Roasting", "selftext": "Light roast"}
     web = Made([beans], posts={"abc123": post}, comments=[{"score": 4, "body": "Good beans"}])
-    wire(monkeypatch, web.client())
     route = "/gateway/v1/reddit/search"
     read = "/gateway/v1/reddit/read"
-    with served.cli("") as visitor:
-        assert visitor.post(route, json={"query": "beans"}).status_code == 401
-    with served.cli() as client:
-        for args in ({}, {"query": "beans", "count": 9}, {"query": "beans", "subreddit": "../bad"}):
-            assert client.post(route, json=args).status_code == 400
-        for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
-            assert client.post(read, json=args).status_code == 400
-        assert not web.asked
-        data = client.post(route, json={"query": "beans", "subreddit": "Coffee", "count": 2}).json()
-        assert data["ok"]
-        assert "post_id abc123" in data["text"]
-        assert web.searched() == ["site:reddit.com/r/Coffee beans"]
-        details = client.post(read, json={"post_id": "abc123"}).json()
-        assert details["ok"]
-        assert "Light roast" in details["text"]
-        assert "Good beans" in details["text"]
-        served.usage().pause(served.profile, paused=True, actor="test")
-        assert client.post(read, json={"post_id": "abc123"}).status_code == 403
+    with serving(tmp_path, web=web) as served:
+        with served.cli("") as visitor:
+            assert visitor.post(route, json={"query": "beans"}).status_code == 401
+        with served.cli() as client:
+            for args in (
+                {},
+                {"query": "beans", "count": 9},
+                {"query": "beans", "subreddit": "../bad"},
+            ):
+                assert client.post(route, json=args).status_code == 400
+            for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
+                assert client.post(read, json=args).status_code == 400
+            assert not web.asked
+            data = client.post(
+                route, json={"query": "beans", "subreddit": "Coffee", "count": 2}
+            ).json()
+            assert data["ok"]
+            assert "post_id abc123" in data["text"]
+            assert web.searched() == ["site:reddit.com/r/Coffee beans"]
+            details = client.post(read, json={"post_id": "abc123"}).json()
+            assert details["ok"]
+            assert "Light roast" in details["text"]
+            assert "Good beans" in details["text"]
+            served.usage().pause(served.profile, paused=True, actor="test")
+            assert client.post(read, json={"post_id": "abc123"}).status_code == 403
 
 
-def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@needs_program
+def test_gateway_can_disable_reddit_tools(tmp_path: Path) -> None:
     web = Made()
-    wire(monkeypatch, web.client())
     with (
-        serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
+        serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"}), web=web) as server,
         server.cli() as client,
     ):
         assert client.post("/gateway/v1/reddit/search", json={"query": "coffee"}).status_code == 403
@@ -891,40 +446,18 @@ def test_half_an_emoji_does_not_break_a_streamed_reply(
     assert answer.text.rstrip().endswith("data: [DONE]")
 
 
-def test_a_computer_never_hears_which_model_answers(served: Served) -> None:
-    asked: dict[str, Any] = {"messages": [{"role": "user", "content": "hi"}]}
-    with served.cli() as cli:
-        whole = cli.post(COMPLETIONS, json=asked)
-        streamed = cli.post(COMPLETIONS, json={**asked, "stream": True})
-        listed = cli.get(MODELS)
-    assert whole.json()["choices"][0]["message"]["content"] == "Hello"
-    assert '"content":" there"' in streamed.text
-    for answer in (whole, streamed):
-        assert '"model":"jarvis"' in answer.text
-    for answer in (whole, streamed, listed):
-        assert "example4" not in answer.text
-        assert "owner-model" not in answer.text
-
-
-@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout])
-def test_gateway_distinguishes_a_failed_connection_from_a_lost_reply(
-    served: Served, monkeypatch: pytest.MonkeyPatch, failure: type[httpx.HTTPError]
+def test_a_call_that_the_model_server_never_answers_is_not_told_as_not_started(
+    served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def unavailable(_self: Strata, _request: httpx.Request) -> httpx.Response:
-        raise failure("private transport details")
+        raise httpx.ReadTimeout("private transport details")
 
     monkeypatch.setattr(Strata, "__call__", unavailable)
     with served.cli() as cli:
         answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "Example"}]})
     assert "private transport details" not in answer.text
-    if failure is httpx.ReadTimeout:
-        assert answer.status_code == 502
-        assert "Jarvis-Dispatch" not in answer.headers
-    else:
-        assert answer.status_code == 503
-        assert answer.headers["Jarvis-Dispatch"] == "not-started"
-        assert int(answer.headers["Retry-After"]) > 0
-        assert answer.json()["error"]["type"] == "upstream"
+    assert answer.status_code == 502
+    assert "Jarvis-Dispatch" not in answer.headers
 
 
 def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
@@ -983,21 +516,6 @@ def test_a_call_shows_the_model_only_pictures_it_holds(served: Served, content: 
     assert served.strata.body()["messages"] == messages
 
 
-CASES = Path(__file__).parents[1] / "contracts/cases/model_calls.json"
-
-
-def test_a_call_goes_on_as_the_shared_cases_say(served: Served) -> None:
-    limits = LIMITS.model_copy(update={"reply_tokens": 1000})
-    gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, limits)
-    for case in json.loads(CASES.read_text("utf-8")):
-        sent = gateway.prepared(case["call"])
-        if sent is not None:
-            assert sent.pop("model") == "owner-model"
-        if sent is not None and "reasoning_effort" in sent:
-            sent["reasoning_effort"] = case["sent"]["reasoning_effort"]  # the model's word for it
-        assert sent == case["sent"], case["why"]
-
-
 def test_a_call_that_nests_too_deep_is_told_so(served: Served) -> None:
     deep = "[" * 200_000 + "]" * 200_000
     with served.computer().http() as cli:
@@ -1017,27 +535,6 @@ def test_a_call_sets_nothing_of_the_model_server_itself(served: Served) -> None:
     sent = served.strata.body()
     assert sent["seed"] == 7
     assert not [name for name in sent if name.startswith("strata_")]
-
-
-def test_model_steps_reuse_one_chat_socket(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
-    upgrades = 0
-    actual = Handler.do_GET
-
-    def count(handler: Handler) -> None:
-        nonlocal upgrades
-        if handler.path == CHAT:
-            upgrades += 1
-        actual(handler)
-
-    monkeypatch.setattr(Handler, "do_GET", count)
-    with served.computer().chat() as ws:
-        assert ws.receive() == {"type": "ready", "version": 1}
-        assert said(run_turn(ws, 1)) == "Hello"
-        assert said(run_turn(ws, 2, stream=True)) == "Hi there"
-        assert said(run_turn(ws, 3, stream=True)) == "Hi there"
-        assert upgrades == 1
-        assert len(served.strata.sent) == 3
-        assert served.usage().usage(served.profile).five.used == 45 + 2 * (10 + 9 + 2)
 
 
 def test_a_chat_socket_needs_a_token_and_checks_it_again_for_each_turn(served: Served) -> None:
@@ -1074,118 +571,6 @@ def test_a_generation_cut_short_is_told_and_counted_once(
         assert len(served.strata.sent) == 2
 
 
-def test_a_reply_that_could_not_start_is_counted(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    send = listen.Link.send
-
-    def interrupted(link: listen.Link, kind: str, **values: object) -> None:
-        if kind == "start":
-            raise listen.GoneError
-        send(link, kind, **values)
-
-    monkeypatch.setattr(listen.Link, "send", interrupted)
-    with served.computer().chat() as ws:
-        ws.receive()
-        assert run_turn(ws, 1, stream=True) == [{"type": "interrupted", "id": 1}]
-    assert len(served.strata.sent) == 1
-    assert served.usage().usage(served.profile).five.used > 0
-    assert len(served.usage().calls(served.profile)) == 1
-
-
-class _Stalled(httpx.SyncByteStream):
-    """A reply that says `first`, then nothing until the server gives up on it."""
-
-    def __init__(self, first: bytes = b"") -> None:
-        self.first = first
-        self.started = threading.Event()
-        self.aborted = threading.Event()
-
-    @override
-    def __iter__(self) -> Generator[bytes]:
-        if self.first:
-            yield self.first
-        self.started.set()
-        if self.aborted.wait(5.0):
-            raise httpx.ReadError("cancelled")
-
-    @override
-    def close(self) -> None:
-        self.aborted.set()
-
-
-def test_a_computer_lost_during_a_reply_ends_it_and_is_counted_once(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reply = _Stalled(SSE.split(b"\n\n", maxsplit=1)[0] + b"\n\n")
-    monkeypatch.setattr(
-        Strata,
-        "__call__",
-        lambda *_: httpx.Response(200, stream=reply, headers={"Content-Type": "text/event-stream"}),
-    )
-    ws = served.computer().chat("cancel")
-    ws.receive()
-    ws.send_json(generate(1, stream=True))
-    assert [ws.receive()["type"] for _ in range(2)] == ["start", "delta"]
-    ws.abort()
-    assert reply.aborted.wait(2.0), "the model kept writing for nobody"
-    assert wait_until(lambda: not served.site.chat.holds(f"{served.profile}:cli"))
-    (call,) = served.usage().calls(served.profile)
-    assert call["completion"] == 1  # the one piece that was said
-    assert served.usage().usage(served.profile).five.used > 1  # and a guess at the question
-
-
-def test_an_upgrade_given_up_dispatches_nothing_and_frees_its_place(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
-    asked, release, done = threading.Event(), threading.Event(), threading.Event()
-    actual = Handler.do_GET
-
-    def late(handler: Handler) -> None:
-        asked.set()
-        assert release.wait(timeout=3)
-        try:
-            actual(handler)
-        finally:
-            done.set()
-
-    with monkeypatch.context() as slow:
-        slow.setattr(Handler, "do_GET", late)
-        with pytest.raises(TimeoutError):
-            served.computer().chat(timeout_s=0.1)
-        assert asked.wait(timeout=3)
-        release.set()
-        assert done.wait(timeout=3)
-    assert not served.strata.sent
-    assert not served.usage().calls(served.profile)
-    with served.computer().chat() as ws:
-        assert ws.receive() == {"type": "ready", "version": 1}
-
-
-def test_a_socket_lost_between_turns_dispatches_nothing_and_frees_its_place(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
-    first = served.computer().chat()
-    first.receive()
-    assert said(run_turn(first, 1)) == "Hello"
-    with served.computer().chat() as second:
-        assert second.status == 503
-    first.abort()
-
-    def answered() -> bool:
-        with served.computer().chat() as ws:
-            if ws.status != 101:
-                return False
-            ws.receive()
-            return said(run_turn(ws, 1)) == "Hello"
-
-    assert wait_until(answered)
-    assert len(served.strata.sent) == 2
-    assert served.usage().usage(served.profile).five.used == 2 * 45
-
-
 def test_chat_socket_negotiates_zlib_and_in_band_cancel(served: Served) -> None:
     with served.computer().chat("cancel,zlib") as ws:
         assert ws.receive() == {
@@ -1215,264 +600,6 @@ def test_chat_socket_rejects_oversized_zlib_payload(served: Served) -> None:
         ws.send_bytes(zlib.compress(bomb, level=9))
         ws.closed()
     assert not served.strata.sent
-
-
-def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path) -> None:
-    """In-band cancel aborts a stalled upstream stream before the first token arrives."""
-    stalled = _Stalled()
-    calls = 0
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        if request.url.path.endswith("/models"):
-            listed = {"id": "x", "status": {"value": "loaded"}}
-            return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
-        calls += 1
-        if calls == 1:
-            return httpx.Response(
-                200, stream=stalled, headers={"Content-Type": "text/event-stream"}
-            )
-        return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
-
-    with serving(tmp_path) as s:
-        s.site.chat.model = StrataModel(
-            ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
-            OWNER_KEY,
-            transport=httpx.MockTransport(respond),
-        )
-        with s.computer().chat("cancel,zlib") as ws:
-            assert ws.receive()["capabilities"] == ["cancel", "zlib"]
-            ws.send_json(generate(1, "slow prefill", stream=True))
-            assert ws.receive()["type"] == "start"
-            assert stalled.started.wait(2.0)
-
-            # Cancel while upstream has emitted ZERO tokens.
-            ws.send_json({"type": "cancel", "id": 1})
-            assert stalled.aborted.wait(1.0), "upstream stream was not closed on in-band cancel"
-            assert ws.receive() == {"type": "interrupted", "id": 1}
-
-            # Same socket immediately serves the next turn with zero reconnect.
-            frames = run_turn(ws, 2, "next", stream=True)
-            assert frames[0]["type"] == "start"
-            assert frames[-1] == {"type": "done", "id": 2}
-
-
-def test_the_next_call_may_come_as_soon_as_one_is_done(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    send = listen.Link.send
-
-    def slowly(link: listen.Link, kind: str, **values: object) -> None:
-        send(link, kind, **values)
-        if kind in {"done", "result"}:  # the computer is faster than what is left to do here
-            assert not threading.Event().wait(0.1)
-
-    monkeypatch.setattr(listen.Link, "send", slowly)
-    with served.computer().chat("cancel,zlib") as ws:
-        ws.receive()
-        for key in (1, 2, 3):
-            ws.send_bytes(zlib.compress(json.dumps(generate(key, stream=True)).encode()))
-            assert said(finish_turn(ws, key)) == "Hi there"
-        served.strata.fail = 500
-        for key in (4, 5):
-            ws.send_json(generate(key, stream=True))
-            assert finish_turn(ws, key)[0]["status"] == 502
-
-
-@dataclass
-class _StubLink:
-    sent: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-    raw_sent: list[str] = field(default_factory=list)
-    incoming: list[list[bytes | str]] = field(default_factory=list)
-    closed: list[str] = field(default_factory=list)
-    fail_send: bool = False
-    fail_receive: bool = False
-
-    def send(self, kind: str, /, **values: object) -> None:
-        if self.fail_send:
-            raise listen.GoneError
-        self.sent.append((kind, dict(values)))
-
-    def send_raw_text(self, text: str) -> None:
-        if self.fail_send:
-            raise listen.GoneError
-        self.raw_sent.append(text)
-
-    def receive(self) -> list[bytes | str]:
-        return self.incoming.pop(0) if self.incoming else []
-
-    def receive_nowait(self) -> list[bytes | str]:
-        if self.fail_receive:
-            raise listen.GoneError
-        return self.incoming.pop(0) if self.incoming else []
-
-    def close(self, why: str = "") -> None:
-        self.closed.append(why)
-
-
-@dataclass(frozen=True)
-class _FailingRecvSock:
-    fd: int
-
-    def fileno(self) -> int:
-        return self.fd
-
-    @staticmethod
-    def recv(*_args: object, **_kwargs: object) -> bytes:
-        raise OSError("reset")
-
-
-def test_socket_turn_write_chunk_and_delta() -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 1, {})
-
-        turn.write(b"{bad")
-        assert link.sent[-1] == ("interrupted", {"id": 1})
-        assert turn.finished
-
-        turn.finished = False
-        turn.write(b'{"ok":true}')
-        assert link.sent[-1][0] == "result"
-        assert link.sent[-1][1]["body"] == {"ok": True}
-
-        turn.chunk(b": keepalive\n")
-        assert not link.raw_sent
-        turn.chunk(b'data: {"choices":[]}\n')
-        assert link.raw_sent == ['{"type":"delta","id":1,"event":{"choices":[]}}']
-        for bad_chunk in (b"data: \xff\n", b"data: {\n", b"data: []\n"):
-            with pytest.raises(OSError, match="Invalid model event"):
-                turn.chunk(bad_chunk)
-
-        turn.chunk(b"data: [DONE]\n")
-        assert turn.saw_end
-        turn.chunk(b'data: {"choices":[]}\n')
-        turn.send_delta_raw('{"ignored":true}')
-        assert len(link.raw_sent) == 1
-
-        turn.saw_end = False
-        link.fail_send = True
-        with pytest.raises(OSError, match="Chat socket closed"):
-            turn.send_delta_raw('{"a":1}')
-    finally:
-        server_sock.close()
-        client_sock.close()
-
-
-def test_socket_turn_gone_and_poll_cancel() -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 1, {})
-
-        assert not turn.gone()
-        client_sock.sendall(b"x")
-        assert not turn.gone()
-        assert not turn.disconnected
-
-        bad_recv_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link),
-            cast("socket.socket", _FailingRecvSock(server_sock.fileno())),
-            2,
-            {},
-        )
-        assert bad_recv_turn.gone()
-        assert bad_recv_turn.disconnected
-        assert server_sock.recv(1) == b"x"
-
-        cancel_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 7, {}, allow_cancel=True
-        )
-        client_sock.sendall(b"p")
-        link.incoming.append(['{"type":"ping"}', '{"type":"cancel","id":99}'])
-        assert not cancel_turn.gone()
-        assert not cancel_turn.cancelled
-
-        link.incoming.append(['{"type":"cancel","id":7}'])
-        assert cancel_turn.gone()
-        assert cancel_turn.cancelled
-        assert cancel_turn.gone()
-        with pytest.raises(OSError, match="cancelled"):
-            cancel_turn.send_delta_raw('{"a":1}')
-        with pytest.raises(OSError, match="cancelled"):
-            cancel_turn.chunk(b'data: {"a":1}\n')
-
-        bad_frame_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 8, {}, allow_cancel=True
-        )
-        link.incoming.append(["{bad"])
-        assert bad_frame_turn.gone()
-        assert bad_frame_turn.disconnected
-
-        gone_read_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 9, {}, allow_cancel=True
-        )
-        link.fail_receive = True
-        assert gone_read_turn.gone()
-        assert gone_read_turn.disconnected
-        link.fail_receive = False
-
-        assert server_sock.recv(1) == b"p"
-        client_sock.close()
-        eof_turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 10, {})
-        assert eof_turn.gone()
-        assert eof_turn.disconnected
-
-        server_sock.close()
-        closed_turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 11, {})
-        assert closed_turn.gone()
-        assert closed_turn.disconnected
-    finally:
-        server_sock.close()
-        client_sock.close()
-
-
-def test_socket_turn_watch_cancel_fallback_and_edges(monkeypatch: pytest.MonkeyPatch) -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        no_cancel = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 1, {}, allow_cancel=False
-        )
-        with no_cancel.watch_cancel(lambda: pytest.fail("should not cancel")):
-            assert not no_cancel.cancelled
-
-        turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 1, {}, allow_cancel=True
-        )
-        with monkeypatch.context() as mp:
-
-            def fail_pair(*_args: object, **_kwargs: object) -> tuple[socket.socket, socket.socket]:
-                raise OSError("emfile")
-
-            mp.setattr(socket, "socketpair", fail_pair)
-            with turn.watch_cancel(lambda: pytest.fail("should not cancel")):
-                assert not turn.gone()
-
-        with monkeypatch.context() as mp:
-            select_called = threading.Event()
-
-            def fail_select(*_args: object, **_kwargs: object) -> object:
-                select_called.set()
-                raise OSError("ebadf")
-
-            mp.setattr(select, "select", fail_select)
-            with turn.watch_cancel(lambda: pytest.fail("should not cancel")):
-                assert select_called.wait(1.0)
-                assert not turn.gone()
-
-        # Non-cancel frame loops back in watch thread, then matching cancel invokes on_cancel.
-        cancelled = threading.Event()
-        link.incoming.extend([['{"type":"ping"}'], ['{"type":"cancel","id":1}']])
-        with turn.watch_cancel(cancelled.set):
-            assert not turn.gone()
-            client_sock.sendall(b"1")
-            assert cancelled.wait(1.0)
-        assert turn.cancelled
-    finally:
-        server_sock.close()
-        client_sock.close()
 
 
 def test_chat_socket_capabilities_ping_and_frame_errors(served: Served) -> None:
@@ -1517,140 +644,12 @@ def test_chat_socket_rejects_malformed_and_invalid_frames(served: Served) -> Non
     assert not served.strata.sent
 
 
-def test_chat_socket_admission_cap(served: Served) -> None:
-    s_sock, c_sock = socket.socketpair()
-    try:
-        gw = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
-        bad = gateway_socket.serve(s_sock, Message(), "a=1", gw, lambda _p: "ok")
-        assert bad is not None
-        assert bad[0] == HTTPStatus.BAD_REQUEST
-    finally:
-        s_sock.close()
-        c_sock.close()
-
-    with contextlib.ExitStack() as opened:
-
-        def is_admitted() -> bool:
-            ws = opened.enter_context(served.computer().chat())
-            return ws.status == ACCEPTED and ws.receive() == {"type": "ready", "version": 1}
-
-        for _ in range(8):
-            assert wait_until(is_admitted)  # a socket of the test before may still be closing
-        with served.computer().chat() as refused:
-            assert refused.status == 503
-
-
-@pytest.mark.parametrize(("send_ping", "expected"), [(False, "idle"), (True, "expired")])
-def test_chat_socket_serve_timeouts(
-    served: Served, monkeypatch: pytest.MonkeyPatch, *, send_ping: bool, expected: str
-) -> None:
-    gw = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
-    server_sock, client_sock = socket.socketpair()
-    try:
-        client = WSConnection(ConnectionType.CLIENT)
-        req_lines = client.send(Request(host="127.0.0.1", target=CHAT)).decode().splitlines()
-        ws_key = next(
-            line.split(":", 1)[1].strip()
-            for line in req_lines
-            if line.lower().startswith("sec-websocket-key:")
-        )
-        headers = Message()
-        headers["Upgrade"] = "websocket"
-        headers["Connection"] = "Upgrade"
-        headers["Sec-WebSocket-Version"] = "13"
-        headers["Sec-WebSocket-Key"] = ws_key
-        headers["Authorization"] = f"Bearer {served.access}"
-
-        ticks = [0.0, 0.0, 100.0] if send_ping else [0.0, 100.0]
-
-        def fake_monotonic() -> float:
-            return ticks.pop(0) if ticks else 100.0
-
-        done = threading.Event()
-
-        def run() -> None:
-            try:
-                gateway_socket.serve(server_sock, headers, "", gw, lambda _p: "ok")
-            finally:
-                done.set()
-
-        monkeypatch.setattr(listen, "POLL_S", 2.0)
-        monkeypatch.setattr(gateway_socket, "time", SimpleNamespace(monotonic=fake_monotonic))
-        worker = threading.Thread(target=run, daemon=True)
-        worker.start()
-        client_sock.settimeout(2.0)
-        ready_seen = False
-        close_reason: str | None = None
-        while close_reason is None:
-            chunk = client_sock.recv(65536)
-            assert chunk
-            client.receive_data(chunk)
-            for ev in client.events():
-                if isinstance(ev, TextMessage):
-                    assert json.loads(ev.data) == {"type": "ready", "version": 1}
-                    ready_seen = True
-                    if send_ping:
-                        client_sock.sendall(client.send(TextMessage(data='{"type":"ping"}')))
-                elif isinstance(ev, CloseConnection):
-                    close_reason = ev.reason
-        assert ready_seen
-        assert close_reason == expected
-        assert done.wait(2.0)
-    finally:
-        server_sock.close()
-        client_sock.close()
-
-
-def test_chat_socket_binary_and_upstream_error_paths(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Non-zlib socket rejects a binary frame (listen.Link binary refusal).
-    with served.computer().chat() as ws:
-        ws.receive()
-        ws.send_bytes(zlib.compress(json.dumps(generate(1)).encode()))
-        assert ws.closed().code == DROPPED
-    assert not served.strata.sent
-
-    # Zlib socket accepts a fragmented binary frame and rejects an oversized binary frame.
-    with served.computer().chat("zlib") as ws:
-        ws.receive()
-        payload = zlib.compress(json.dumps(generate(1, "frag")).encode())
-        mid = len(payload) // 2
-        ws.send_bytes(payload[:mid], last=False)
-        ws.send_bytes(payload[mid:])
-        assert said(finish_turn(ws, 1)) == "Hello"
-
-        ws.send_bytes(b"\x00" * (MAX_CALL_BODY + 256))
-        assert ws.closed().code == DROPPED
-
-    # Malformed upstream SSE JSON, non-dict JSON, and mid-stream ReadError all send interrupted.
-    class _BrokenStream(httpx.SyncByteStream):
-        @override
-        def __iter__(self) -> Generator[bytes]:
-            yield b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
-            raise httpx.ReadError("upstream dropped")
-
-    for response in (
-        httpx.Response(
-            200, content=b"data: {not-json\n\n", headers={"Content-Type": "text/event-stream"}
-        ),
-        httpx.Response(200, content=b"data: []\n\n", headers={"Content-Type": "text/event-stream"}),
-        httpx.Response(200, stream=_BrokenStream(), headers={"Content-Type": "text/event-stream"}),
-    ):
-        monkeypatch.setattr(Strata, "__call__", lambda _self, _req, r=response: r)
-        with served.computer().chat() as ws:
-            ws.receive()
-            assert run_turn(ws, 1, "err", stream=True)[-1] == {"type": "interrupted", "id": 1}
-
-
 @needs_program
-def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(tmp_path: Path) -> None:
     screen = "A required part couldn't load. Disable any ad blockers. Private details."
     news = "https://example.org/news"
-    wire(monkeypatch, Made(pages={news: html("Client Challenge", screen)}).client())
-    with served.cli() as client:
+    web = Made(pages={news: html("Client Challenge", screen)})
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/news"}).json()
         assert not reply["ok"]
         assert reply["reason"] == "challenge"
@@ -1659,31 +658,11 @@ def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
 
 
 @needs_program
-def test_no_page_is_read_in_the_server_itself(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    require_sandbox(engine=False)
-    page = html("Tides", "High water is at noon today.")
-    wire(monkeypatch, Made(pages={"https://example.org/": page}).client())
-
-    def here(*_: object) -> None:
-        pytest.fail("a page was read in the server")
-
-    monkeypatch.setattr(webpage, "_extract", here)
-    with served.cli() as client:
-        reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/"}).json()
-    assert reply["ok"], reply
-    assert "High water" in reply["text"]
-
-
-@needs_program
-def test_a_signed_link_the_client_names_is_read(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_signed_link_the_client_names_is_read(tmp_path: Path) -> None:
     link = (
         "https://example.org/report?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
     )
-    wire(monkeypatch, Made(pages={link: html("Report", "Herons wade.")}).client())
-    with served.cli() as client:
+    web = Made(pages={link: html("Report", "Herons wade.")})
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": link}).json()
-    assert reply["ok"], reply
+        assert reply["ok"], reply

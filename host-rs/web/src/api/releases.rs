@@ -1,5 +1,4 @@
-//! Making a site from a folder of an account's workspace, and its later releases: the part of
-//! `webchat/site_api.py` that builds.
+//! Making a site from a folder of an account's workspace, and its later releases.
 
 use std::cell::RefCell;
 
@@ -30,9 +29,9 @@ pub(super) struct Wish<'a> {
 }
 
 /// The files of a release. While it lives, its account builds no other.
-struct Built<'a> {
+struct Built {
     files: Files,
-    _place: Walking<'a>,
+    _place: Walking,
 }
 
 fn invalid(name: &str) -> Said {
@@ -210,7 +209,7 @@ impl Api {
         root: &Inside,
         folder: &str,
         body: &Map<String, Value>,
-    ) -> anyhow::Result<Result<Built<'_>, Said>> {
+    ) -> anyhow::Result<Result<Built, Said>> {
         if !self.hosting.releases() {
             return Ok(Err(invalid("disabled")));
         }

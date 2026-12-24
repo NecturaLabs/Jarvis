@@ -13,8 +13,6 @@ from jarvis.operations import OperationRefusedError, Registry, request_scope
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileRefusalError
 from jarvis_host.web.preview import FolderServer
-from jarvis_host.webchat.site_build import collect
-from jarvis_host.webchat.site_store import SiteError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -131,20 +129,3 @@ def test_a_preview_serves_ordinary_names_and_never_a_credential_file(tmp_path: P
         assert [name for name in kept if server.read(name) is not None] == []
     finally:
         server.stop()
-
-
-def test_a_site_publishes_ordinary_names_and_never_a_credential_file(tmp_path: Path) -> None:
-    site = tmp_path / "site"
-    site.mkdir()
-    (site / "index.html").write_text('<a href="password-reset.html">Reset</a>')
-    (site / "password-reset.html").write_text("<p>Reset</p>")
-    assert set(collect(tmp_path, "site")) == {"index.html", "password-reset.html"}
-
-    (site / "id_rsa.pdf").write_text("key")
-    (site / "index.html").write_text('<a href="id_rsa.pdf">Key</a>')
-    with pytest.raises(SiteError, match="credential"):
-        collect(tmp_path, "site")
-    (tmp_path / ".ssh").mkdir()
-    (tmp_path / ".ssh" / "index.html").write_text("ok")
-    with pytest.raises(SiteError, match="credential"):
-        collect(tmp_path, ".ssh")

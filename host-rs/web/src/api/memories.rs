@@ -1,4 +1,4 @@
-//! What an account's Jarvis keeps in mind, as the page lists and forgets it: `webchat/memories.py`.
+//! What an account's Jarvis keeps in mind, as the page lists and forgets it.
 //!
 //! The memories and the standing instructions are in the account's own state folder. Each is forgotten
 //! only as it was listed: one that was changed or got another number since is kept, and the page hears it.

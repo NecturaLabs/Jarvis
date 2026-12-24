@@ -3,7 +3,6 @@
 import hashlib
 import shutil
 import sqlite3
-import threading
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -11,20 +10,17 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from front_server import Server
+from web_accounts import Accounts, Identity, Use
+from web_site import SESSION_COOKIE, TERMS_VERSION, DiscordAuth, Site
 
 from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
-from jarvis_host.webchat.__main__ import print_usage
-from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
-from jarvis_host.webchat.browsers import browser_of
+from jarvis_host.cli.webchat_accounts import print_usage
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.queue import Queues
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import PAUSED, Spent, UsageStore
+from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -52,27 +48,21 @@ class Running:
             headers={"Cookie": f"{SESSION_COOKIE}={cookie}", "Origin": self.origin},
         )
 
-    def usage(self) -> UsageStore:
+    def usage(self) -> Use:
         return self.site.usage_store()
 
 
-def _computer(devices: DeviceStore, profile: str) -> str:
-    device, code = devices.start("laptop", "Linux", "0.1.0")
-    assert devices.decide(code, "session", profile, allow=True)
-    tokens = devices.poll(device)
-    assert isinstance(tokens, Tokens)
-    return tokens.device
-
-
 @pytest.fixture
-def running(tmp_path: Path) -> Generator[Running]:
+def running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Running]:
+    status = ModelStatus(reachable=True, latency_ms=1, state="loaded")
+    monkeypatch.setattr(StrataModel, "probe", lambda _self: status)
     with _running(tmp_path) as live:
         yield live
 
 
 @contextmanager
 def _running(tmp_path: Path) -> Generator[Running]:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow_discord("1000", permitted=True, owner=True)
     store.allow_discord("1300", permitted=True)
     cookies = [store.grant(person) or "" for person in (OWNER, TESTER)]
@@ -80,25 +70,22 @@ def _running(tmp_path: Path) -> Generator[Running]:
     assert owner is not None
     assert tester is not None
     model = StrataModel(ModelConfig(base_url="http://127.0.0.1:9/v1"), "key")
-    devices = DeviceStore(tmp_path / "devices.sqlite3")
-    usage = UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner)
-    site = Site("", tmp_path, ChatService(model), devices=devices, testers=LIMITS, usage=usage)
+    usage = Use(tmp_path / "usage.sqlite3", LIMITS, store.is_owner)
+    site = Site("", tmp_path, ChatService(model), testers=LIMITS, usage=usage)
     for person in (owner, tester):
         site.terms().accept(person.profile, TERMS_VERSION)
-    computer = _computer(devices, tester.profile)
+    computer = site.computers().sign_in(tester.profile).device
     with Server(0, site) as srv:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Running(
                 origin, srv.site, owner.profile, tester.profile, *cookies, computer=computer
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_an_account_sees_its_own_tier_and_bars(running: Running) -> None:
@@ -171,7 +158,7 @@ def test_the_owner_resets_pauses_and_unlinks(running: Running) -> None:
     now = running.usage().usage(running.tester)
     assert now.five.used == 0
     assert now.week.used == 1100
-    assert now.refusal(0) == PAUSED
+    assert now.paused
     assert not running.site.computers().computers(running.tester)
 
 
@@ -207,8 +194,10 @@ def test_reset_all_windows_preserves_history_and_account_settings(running: Runni
         reply = page.post("/api/accounts/reset", json={"profile": running.tester, "window": "all"})
     assert reply.status_code == 200
     after = store.usage(running.tester)
-    assert after.five.used == after.week.used == after.upload.used == after.download.used == 0
-    assert after.five.resets is after.upload.resets is after.download.resets is None
+    assert after.five.used == after.week.used == 0
+    assert store.transferred(running.tester, "upload") == 0
+    assert store.transferred(running.tester, "download") == 0
+    assert after.five.resets is None
     assert after.week.resets == before.week.resets
     assert after.tier == before.tier
     assert after.paused
@@ -245,7 +234,7 @@ def test_bulk_reset_needs_an_owner_explicit_scope_and_confirmation(running: Runn
         reply = page.post(url, json=confirmed)
     assert reply.status_code == 200
     assert all(row["usage"]["five_hours"]["used"] == 0 for row in reply.json()["accounts"])
-    assert store.usage(running.tester).blocking() is None
+    assert store.usage(running.tester).week.used == 0
     assert store.usage("unknown").week.used == 1100
     assert {row["profile"] for row in store.changes() if row["detail"] == "all"} == {
         running.tester,
@@ -301,14 +290,13 @@ CHROME = (
         ("", ("", "")),
     ],
 )
-def test_a_browser_is_named_from_its_user_agent(agent: str, named: tuple[str, str]) -> None:
-    assert browser_of(agent) == named
-
-
-@pytest.fixture
-def ready(monkeypatch: pytest.MonkeyPatch) -> None:
-    status = ModelStatus(reachable=True, latency_ms=1, state="loaded")
-    monkeypatch.setattr(StrataModel, "probe", lambda _self: status)
+def test_a_browser_is_named_from_its_user_agent(
+    running: Running, agent: str, named: tuple[str, str]
+) -> None:
+    with running.page(running.tester_cookie) as page:
+        page.get("/api/me", headers={"User-Agent": agent})
+        (mine,) = [one for one in page.get("/api/devices").json()["devices"] if one["current"]]
+    assert (mine["name"], mine["system"]) == named
 
 
 def _second_browser(running: Running, principal: Identity) -> str:
@@ -317,7 +305,6 @@ def _second_browser(running: Running, principal: Identity) -> str:
     return store.grant(principal) or ""
 
 
-@pytest.mark.usefixtures("ready")
 def test_devices_lists_browsers_and_computers_with_the_asking_one_first(running: Running) -> None:
     phone = _second_browser(running, TESTER)
     with running.page(running.tester_cookie) as page, running.page(phone) as other:
@@ -353,26 +340,6 @@ def test_signing_out_another_browser_ends_only_that_session(running: Running) ->
         assert page.get("/api/chats").status_code == 200
 
 
-def test_a_browser_is_signed_out_before_its_messages_are_dropped(
-    running: Running, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Closed last, it could queue a message after the drop, and that would still be sent."""
-    phone = _second_browser(running, TESTER)
-    still_in: list[int] = []
-
-    def drop(*_args: object) -> None:
-        with running.page(phone) as other:
-            still_in.append(other.get("/api/chats").status_code)
-
-    monkeypatch.setattr(Queues, "drop_session", drop)
-    with running.page(running.tester_cookie) as page:
-        devices = page.get("/api/devices").json()["devices"]
-        chosen = next(d["id"] for d in devices if d["kind"] == "browser" and not d["current"])
-        assert page.post("/api/devices/revoke", json={"id": chosen}).status_code == 200
-    assert still_in == [401]
-
-
-@pytest.mark.usefixtures("ready")
 def test_web_settings_follow_the_account_and_no_one_else(running: Running) -> None:
     second = _second_browser(running, TESTER)
     with running.page(running.tester_cookie) as page:
@@ -389,7 +356,6 @@ def test_web_settings_follow_the_account_and_no_one_else(running: Running) -> No
         assert page.get("/api/me").json()["preferences"] == {}
 
 
-@pytest.mark.usefixtures("ready")
 @pytest.mark.parametrize(
     "wrong",
     [
@@ -409,7 +375,6 @@ def test_web_settings_refuse_what_is_not_a_setting(running: Running, wrong: obje
         assert page.get("/api/me").json()["preferences"] == {}
 
 
-@pytest.mark.usefixtures("ready")
 def test_a_page_left_open_cannot_save_into_the_account_signed_in_since(running: Running) -> None:
     with running.page(running.tester_cookie) as page:
         shown = page.get("/api/me").json()["subject"]
@@ -452,7 +417,8 @@ def test_the_sign_in_least_used_makes_room_for_one_too_many(
         db.execute("UPDATE email_session SET expires = expires - 1000")
         db.execute("DELETE FROM session_browser")
     for used in (running.tester_cookie, phone):  # the two oldest, and the only ones in use
-        assert store.session(used) is not None
+        with running.page(used) as page:
+            assert page.get("/api/usage").status_code == 200
     _second_browser(running, TESTER)
     assert store.session(running.tester_cookie) is not None
     assert store.session(phone) is not None
@@ -473,7 +439,6 @@ def _signed_in_before(file: Path, days_left: int) -> None:
     shutil.copy(kept, file)
 
 
-@pytest.mark.usefixtures("ready")
 @pytest.mark.parametrize("agent", [PHONE, PHONE.replace("Version/19.0", "FxiOS/140.0"), ""])
 def test_a_sign_in_from_before_goes_on_from_its_last_use(
     running: Running, tmp_path: Path, agent: str
@@ -494,7 +459,6 @@ def test_a_sign_in_from_before_goes_on_from_its_last_use(
         assert row[0] - int(time.time()) >= 14 * 86_400 - 5
 
 
-@pytest.mark.usefixtures("ready")
 @pytest.mark.parametrize("agent", [FIREFOX, CHROME])
 def test_a_sign_in_from_before_gets_the_long_cookie_where_the_browser_keeps_it(
     running: Running, tmp_path: Path, agent: str
@@ -508,7 +472,6 @@ def test_a_sign_in_from_before_gets_the_long_cookie_where_the_browser_keeps_it(
         assert "set-cookie" not in page.get("/api/me", headers={"User-Agent": agent}).headers
 
 
-@pytest.mark.usefixtures("ready")
 def test_a_page_that_stays_open_gets_its_cookie_again_too(running: Running, tmp_path: Path) -> None:
     """It asks who is signed in only when it loads, but how much is used all the time."""
     _signed_in_before(tmp_path / "access.sqlite3", 5)
@@ -530,5 +493,7 @@ def test_a_sign_out_while_a_request_is_checked_is_no_error(
             "CREATE TRIGGER signed_out AFTER UPDATE OF last_seen_at ON email_account "
             "BEGIN DELETE FROM email_session; END"
         )
-    store.session(running.tester_cookie)
+    with running.page(running.tester_cookie) as page:
+        assert page.get("/api/usage").status_code in {200, 401}
+        assert page.get("/api/usage").status_code == 401
     assert store.session(running.tester_cookie) is None

@@ -34,7 +34,7 @@
   "most_skipped": 20,
   "efforts": ["minimal", "low", "medium", "high", "xhigh", "max"],
   "samples_with_mtp": "0.1.69",
-  "programs": {"jarvis-ctl": 1, "jarvis-web": 22, "jarvis-engine": 2, "jarvis-tools": 8},
+  "programs": {"jarvis-ctl": 1, "jarvis-web": 24, "jarvis-engine": 2, "jarvis-tools": 8},
   "speech": {"name": "jarvis-speech", "version": 1},
   "tools_of": [
     ["web", "web tools"],
@@ -166,9 +166,6 @@
     "program_behind": "{what}: {why}, so jarvisctl has only doctor and update until then",
     "program_starts": "{what}: {why}, so Jarvis Web does not start",
     "program_needed": "{what}: {why}, so Jarvis answers none of them",
-    "program_web_needed": "{what}: {why}, so Jarvis Web answers no message",
-    "program_web_python": "`[webchat] server` is \"python\", so Jarvis Web answers no message",
-    "program_web_python_fix": "set server = \"rust\" under [webchat] in your config, then run systemctl --user restart jarvis-webchat",
     "program_refuses": "{what}: {why}, so Jarvis makes no tool call",
     "program_tools_fail": "{what}: {why}, so none of these tools work",
     "program_fix": "run jarvisctl update --apply. To build it yourself, run cargo build --release --locked --manifest-path {manifest} --target-dir {target}",

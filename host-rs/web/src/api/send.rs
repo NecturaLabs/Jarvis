@@ -1,5 +1,4 @@
-//! Sending a message, following its reply, stopping it, adding words to it and summing a chat up:
-//! `webchat/server.py` and `run_control.py` in Rust.
+//! Sending a message, following its reply, stopping it, adding words to it and summing a chat up.
 
 use std::sync::Arc;
 

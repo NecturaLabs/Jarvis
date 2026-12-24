@@ -2,9 +2,10 @@
 
 import json
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from front_files import Box
@@ -15,7 +16,11 @@ from jarvis.model import ModelCancelledError
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
+
+    from front_files import Workspaces
+
+    from jarvis_host.webchat.engine import EngineSandbox
 
 
 @dataclass
@@ -91,8 +96,8 @@ class Served:
         found = Chats(root / "chat.sqlite3").get(chat)
         return [message["content"] for message in found[1]] if found else []
 
-    def is_busy(self, who: str = "tester") -> bool:
-        return self.side.site.chat.holds(self.side.kept[f"{who} profile"])
+    def is_busy(self) -> bool:
+        return self.side.is_busy()
 
     def works_on(self, words: str) -> None:
         assert wait_until(lambda: words in self.worker.began), self.worker.began
@@ -100,3 +105,21 @@ class Served:
     def end(self, words: str, said: str | Exception = "Done.") -> None:
         self.works_on(words)
         self.worker.ends[words] = said
+
+
+@contextmanager
+def running(side: Side) -> Generator[None]:
+    """Have a request of the tester run, in the workspaces that the server has."""
+    box = side.site.chat.sandbox
+    assert box is not None
+    worker = Working(cast("Workspaces", box.workspaces))
+    side.site.chat.sandbox = cast("EngineSandbox", worker)
+    served = Served(side, worker)
+    served.send("Will it rain?", "f")
+    served.works_on("Will it rain?")
+    try:
+        yield
+    finally:
+        served.end("Will it rain?")
+        assert wait_until(lambda: not side.is_busy())
+        side.site.chat.sandbox = box

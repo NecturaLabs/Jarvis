@@ -8,15 +8,15 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from front_server import Server
+from web_site import TERMS_VERSION, Site
 from webchat_answer import answer
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat.chat import ChatBusyError, ChatService
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.steering import MAX_STEERS, Steering
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -105,7 +105,7 @@ def _site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
     server = Server(0, Site("", tmp_path, service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.start()
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         client.post("/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin})
     return server, origin
@@ -186,36 +186,6 @@ def test_steer_refuses_empty_or_oversized_words(tmp_path: Path) -> None:
         server.server_close()
 
 
-def test_a_reply_without_the_agent_takes_no_steers_and_thinks_at_the_chosen_effort(
-    tmp_path: Path,
-) -> None:
-    payloads: list[dict[str, Any]] = []
-    service = ChatService(_model(payloads))
-    chats = Chats(tmp_path / "local" / "chat.sqlite3")
-    events: list[tuple[str, dict[str, object]]] = []
-    service.reply(
-        chats, None, "Hi", lambda: False, lambda k, **v: events.append((k, v)), effort="medium"
-    )
-    assert payloads[-1]["reasoning_effort"] == "medium"
-    assert not service.steer("local", "e" * 32, "More.")
-    assert events[-1][0] == "done"
-    assert "steered" not in events[-1][1]
-
-
-def test_a_chat_keeps_the_effort_it_was_sent_or_set_to(tmp_path: Path) -> None:
-    chats = Chats(tmp_path / "local" / "chat.sqlite3")
-    assert not chats.set_effort("a" * 32, "low")  # not saved yet
-    chats.add("a" * 32, "Trip", "Plan it.", "Done.", 1, effort="medium")
-    chats.add("b" * 32, "Other", "Hi", "Hello", 2)
-    assert (chats.effort("a" * 32), chats.effort("b" * 32)) == ("medium", "")
-    chats.add("a" * 32, "Trip", "More.", "Done.", 3)  # a turn sent without one keeps it
-    assert chats.effort("a" * 32) == "medium"
-    assert chats.set_effort("a" * 32, "high")
-    assert chats.effort("a" * 32) == "high"
-    chats.delete("a" * 32)
-    assert not chats.effort("a" * 32)
-
-
 def test_the_effort_route_keeps_it_with_the_chat_and_the_chat_reports_it(tmp_path: Path) -> None:
     service = ChatService(_model())
     server, origin = _site(tmp_path, service)
@@ -236,61 +206,6 @@ def test_the_effort_route_keeps_it_with_the_chat_and_the_chat_reports_it(tmp_pat
     finally:
         server.shutdown()
         server.server_close()
-
-
-def test_an_effort_chosen_while_a_turn_ran_stays_when_the_turn_is_saved(tmp_path: Path) -> None:
-    chats = Chats(tmp_path / "local" / "chat.sqlite3")
-    chats.add("a" * 32, "Trip", "Plan it.", "Done.", 1, effort="low")
-    assert chats.set_effort("a" * 32, "high")  # chosen while the next turn runs at low
-    chats.add("a" * 32, "Trip", "More.", "Done.", 2, effort="low")
-    assert chats.effort("a" * 32) == "high"
-
-
-def test_words_steered_while_a_request_waits_in_line_join_it() -> None:
-    service = ChatService(_model(), slots=1, sandbox=cast("Any", _SteeredSandbox()))
-    in_line = threading.Event()
-
-    def waiting(_place: int) -> bool:
-        in_line.set()
-        return False
-
-    def queued() -> None:
-        with service.claim("b", "b" * 32, threading.Event(), waiting):
-            pass
-
-    with service.claim("a", "a" * 32, threading.Event()):
-        thread = threading.Thread(target=queued)
-        thread.start()
-        assert in_line.wait(5)
-        assert service.steer("b", "b" * 32, "Use the metric system.")
-        assert not service.steer("b", "c" * 32, "Not this request.")
-    thread.join(5)
-
-
-def test_the_next_request_sent_as_a_reply_ends_waits_for_its_turn(tmp_path: Path) -> None:
-    service = ChatService(_model())
-    chats = Chats(tmp_path / "p" / "chat.sqlite3")
-    outcome: list[str] = []
-    followers: list[threading.Thread] = []
-
-    def follow_up() -> None:
-        try:
-            with service.claim("p", "b" * 32, threading.Event()):
-                outcome.append("claimed")
-        except ChatBusyError:
-            outcome.append("busy")
-
-    def send(kind: str, **_values: object) -> None:
-        if kind == "done":  # the browser sends a queued message as soon as it reads this
-            followers.append(threading.Thread(target=follow_up))
-            followers[-1].start()
-            followers[-1].join(0.3)  # it arrives before this request lets its turn go
-
-    with service.claim("p", "a" * 32, threading.Event()):
-        service.reply(chats, None, "Hi", lambda: False, send)
-    for thread in followers:
-        thread.join(10)
-    assert outcome == ["claimed"]
 
 
 def test_the_server_sends_the_window_its_model_server_serves(tmp_path: Path) -> None:

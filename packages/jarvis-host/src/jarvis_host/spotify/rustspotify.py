@@ -20,7 +20,6 @@ import weakref
 from typing import TYPE_CHECKING, Any, Final, NoReturn, override
 
 from jarvis import contract, wording
-from jarvis.config import SpotifyConfig
 from jarvis.operations import OperationError, Result, UncertainOutcomeError
 from jarvis.policy import Origin
 from jarvis_host import espeak
@@ -40,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from jarvis.config import SpotifyConfig
     from jarvis.config_tools import ToolsConfig
     from jarvis.operations import Operation
     from jarvis_host.toolprogram import ToolProgram
@@ -267,23 +267,3 @@ def spotify_ops(
     if tools.spotify != "rust":
         return SpotifyOps(api, settings)
     return RustSpotifyOps(api, settings, (client_id, token_file), _program(tools))
-
-
-def save_callback(  # ruff: ignore[too-many-parameters] - one authorization code exchange
-    tools: ToolsConfig,
-    client_id: str,
-    token_file: Path,
-    *,
-    callback: str,
-    code: str,
-    verifier: str,
-    may_save: Callable[[], bool],
-) -> None:
-    """Exchange a verified callback and save the login, as `auth.save_callback` does.
-
-    `may_save` is asked right before the save. Without a usable grant, or when it may not be saved,
-    it fails with a `SpotifyAuthError`.
-    """
-    ops = spotify_ops(client_id, token_file, SpotifyConfig(), tools)
-    if not isinstance(ops, RustSpotifyOps) or not ops.sign_in(callback, code, verifier, may_save):
-        auth.save_callback(client_id, token_file, callback, code, verifier, may_save=may_save)

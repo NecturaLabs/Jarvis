@@ -1,10 +1,9 @@
 //! The requests of accounts: their line, what waits in each chat, and each one's life from its start to
-//! its end. `webchat/chat.py`, `queue.py`, `runs.py` and `run_control.py` in Rust.
+//! its end.
 //!
 //! The Python server does the work of a request (`turn`). Everything else about it is here, in the
 //! memory of this program and in the files that both read.
 
-mod asked;
 mod early;
 pub mod engine;
 mod feed;

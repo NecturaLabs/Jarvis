@@ -10,12 +10,9 @@ branch = "dev"
 # Use jarvisctl update --auto on or off to manage the user timer.
 auto = false
 
-# Which server holds Jarvis Web's address: "python", or "rust" for the program built in host-rs/
-# (docs/web-chat.md). `program` names another build of it.
+# The programs behind Jarvis Web (docs/web-chat.md).
 [webchat]
-server = "rust"
-# "rust": that program starts first, and the Python server behind it.
-start = "rust"
+# Another build of `jarvis-web`, which serves it; empty: the checkout's.
 program = ""
 # Another build of `jarvis-engine`, which answers the requests; empty: the checkout's.
 engine_program = ""

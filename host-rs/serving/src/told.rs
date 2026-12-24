@@ -1,7 +1,6 @@
 //! What the server knows before its first request: `Hello` in `jarvis-web`, as JSON.
 //!
-//! Python tells the same when it starts the program (`front.py`), and `tests/test_webchat_serve.py`
-//! compares the two.
+//! `tests/fixtures/web/serve.json` has what Python told of the same settings.
 
 use std::{
     collections::BTreeSet,
@@ -329,7 +328,6 @@ impl Known<'_> {
                 "reader": self.reader(),
             },
             "spotify": spotify,
-            "spotify_in_python": options.spotify && values["tools"]["spotify"] != "rust",
         }))
     }
 
@@ -373,7 +371,6 @@ impl Known<'_> {
             "permissions_policy": PAGE["permissions"],
             "assets": self.assets(),
             "connections": connections,
-            "largest_body": limit("picture", "bytes"),
             "tls": tls,
             "log_level": self.log_level(),
             "accounts": self.accounts()?,
@@ -433,7 +430,6 @@ fn provider(about: &Value, file: Option<&Path>) -> Result<Value, Stop> {
         "cookie": about["cookie"],
         "exchange_url": about["exchange_url"],
         "user_url": about["user_url"],
-        "exchange": true,
     }))
 }
 

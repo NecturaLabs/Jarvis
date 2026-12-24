@@ -2,27 +2,23 @@
 
 import json
 import logging
-import sqlite3
 import unicodedata
-from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from jarvis import contract
 from jarvis.redact import MARK, redact, visible
-from jarvis_host.webchat.store import chat_id
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from jarvis.model import StrataModel
-    from jarvis_host.webchat.store import Chats, Message
+    from jarvis_host.webchat.store import Message
 
 LOG = logging.getLogger(__name__)
 MAX_TITLE: int = contract.LIMITS["chat"]["title_characters"]
 TEXTS: dict[str, str] = contract.TEXTS["chats"]
 TITLE_WAIT_S = 18
 TITLE_TIMEOUT_S = 5
-TITLE_QUEUE_LIMIT = 12
 _TITLE_TOKENS = 40
 _TITLE_CONTEXT = 1600
 _TITLE_PROMPT = (
@@ -62,19 +58,6 @@ def _seen(text: str) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(_seen(text).split())
-
-
-def chat_title(value: object) -> str:
-    """Validate a user-supplied title as bounded plain text.
-
-    Raises:
-        ValueError: the title is empty, invalid or too long.
-    """
-    title = _one_line(value) if isinstance(value, str) and len(value) <= MAX_TITLE * 4 else ""
-    if not 1 <= len(title) <= MAX_TITLE:
-        msg = f"A chat title must contain 1 to {MAX_TITLE} characters."
-        raise ValueError(msg)
-    return title
 
 
 def provisional_title(message: str) -> str:
@@ -127,23 +110,3 @@ def infer_title(
         cut = text[: MAX_TITLE + 1].rsplit(" ", 1)[0]
         text = cut if len(cut) >= MAX_TITLE // 2 else text[:MAX_TITLE]
     return text.rstrip() or None
-
-
-def rename_chat(history: Chats, body: dict[str, object]) -> tuple[dict[str, str], HTTPStatus]:
-    """Build the rename response using only the authenticated profile's history."""
-    try:
-        key = chat_id(body.get("chat"))
-    except ValueError, TypeError:
-        return {"error": TEXTS["invalid"]}, HTTPStatus.BAD_REQUEST
-    try:
-        title = chat_title(body.get("title"))
-    except ValueError:
-        return {"error": TEXTS["title"].format(most=MAX_TITLE)}, HTTPStatus.BAD_REQUEST
-    try:
-        found = history.rename(key, title)
-    except sqlite3.Error:
-        LOG.exception("Could not update a chat database.")
-        return {"error": TEXTS["not_renamed"]}, HTTPStatus.INTERNAL_SERVER_ERROR
-    if not found:
-        return {"error": TEXTS["missing"]}, HTTPStatus.NOT_FOUND
-    return {"chat": key, "title": title}, HTTPStatus.OK

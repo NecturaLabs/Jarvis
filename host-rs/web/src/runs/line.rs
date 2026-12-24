@@ -1,4 +1,4 @@
-//! Who may start a request, and whose turn at the model it is: the line in `webchat/chat.py`.
+//! Who may start a request, and whose turn at the model it is.
 //!
 //! One lock decides all of it: the one request of an account, the line for the model, files that are
 //! being changed, stops that came before their request, and a restart.

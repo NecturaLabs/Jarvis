@@ -503,6 +503,24 @@ mod tests {
     }
 
     #[test]
+    fn an_overwrite_keeps_what_was_saved_meanwhile() {
+        for (before, wrong) in [(Some("old"), Wrong::Stale), (None, Wrong::Exists)] {
+            let (path, root) = place();
+            if let Some(words) = before {
+                std::fs::write(path.join("a"), words).unwrap();
+            }
+            let new = || create(&root, "a", b"mine", true);
+            let done = held(&path, new, || {
+                std::fs::write(path.join("a"), "saved").unwrap()
+            });
+            assert_eq!(done.err(), Some(wrong));
+            assert_eq!(std::fs::read(path.join("a")).unwrap(), b"saved");
+            assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1);
+            std::fs::remove_dir_all(path).unwrap();
+        }
+    }
+
+    #[test]
     fn a_file_that_is_stopped_while_it_is_written_does_not_get_its_name() {
         let (path, root) = place();
         let stopped = std::sync::atomic::AtomicBool::new(false);

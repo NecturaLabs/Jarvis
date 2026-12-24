@@ -32,9 +32,11 @@ const ACCOUNTS: &str = "
         ('2', 'google', '2', 'two', '', '', 9000000000);
     INSERT INTO email_session VALUES ('browser', '1', 9000000000);
     INSERT INTO session_browser VALUES ('browser', 9000000000);";
-const USAGE: &str =
-    "CREATE TABLE account (profile, tier, paused, five_start, five_used, week_anchor,
-    week_start, week_used, upload_start, upload_used, download_start, download_used);";
+const USAGE: &str = "CREATE TABLE account (profile UNIQUE, tier, paused DEFAULT 0, five_start,
+    five_used DEFAULT 0, week_anchor, week_start, week_used DEFAULT 0, upload_start,
+    upload_used DEFAULT 0, download_start, download_used DEFAULT 0);
+    CREATE TABLE call (at, profile, device, channel, prompt, completion, cached, counted);
+    CREATE TABLE transfer (at, profile, direction, bytes, source);";
 
 /// The service's state, which outlives the servers over it.
 struct State(Scratch);
@@ -67,6 +69,11 @@ impl State {
     }
 
     fn serve(&self) -> Serves {
+        self.serve_to(false)
+    }
+
+    /// Serves a site with accounts, or the one of this computer alone, which has none.
+    fn serve_to(&self, is_local: bool) -> Serves {
         let db = |name| Db::new(self.0.0.join(name), Duration::from_secs(5));
         let tier = json!({"five_hours": null, "week": null});
         let limits = json!({
@@ -77,7 +84,7 @@ impl State {
             serde_json::from_value(json!({"email": "", "discord_id": ""})).unwrap();
         let stores = Stores {
             access: Arc::new(Access {
-                is_local: false,
+                is_local,
                 db: db("access"),
                 patterns: patterns.try_into().unwrap(),
             }),
@@ -92,11 +99,11 @@ impl State {
         let (ours, theirs) = Link::pair();
         let link = Arc::new(ours);
         let listens = Arc::clone(&link);
-        tokio::spawn(async move { listens.listen(drop).await });
+        tokio::spawn(async move { listens.listen().await });
         let (asked, asks) = mpsc::unbounded_channel();
         let python = tokio::spawn(async move {
             theirs
-                .listen(|(_, socket)| asked.send(socket).unwrap())
+                .questions(|(_, socket)| asked.send(socket).unwrap())
                 .await;
         });
         Serves {
@@ -192,13 +199,21 @@ impl Worker {
     }
 
     /// Says how the reply ended, and that nothing more comes.
-    async fn ends(mut self, kind: &str) {
+    async fn ends(self, kind: &str) {
+        self.ends_with(kind, json!({"spent": [0, 0, 0], "written": 0}))
+            .await;
+    }
+
+    async fn ends_with(mut self, kind: &str, cost: Value) {
         self.say(json!({"say": "leaves"})).await;
         self.say(json!({"say": "ending"})).await;
         self.say(json!({"say": "event", "kind": kind, "values": {}}))
             .await;
-        self.say(json!({"say": "over", "timings": null, "failed": ""}))
-            .await;
+        let mut over = json!({"say": "over", "timings": null, "failed": ""});
+        over.as_object_mut()
+            .unwrap()
+            .extend(cost.as_object().unwrap().clone());
+        self.say(over).await;
         self.say(json!({"say": "end"})).await;
         // It is closed by the program, once that has read all of it.
         while timeout(SOON, self.lines.read_line(&mut String::new()))
@@ -254,6 +269,47 @@ async fn a_request_is_kept_while_it_runs_and_the_next_one_follows() {
     now.is_free("one").await;
     assert_eq!(state.kept("one"), [""; 0]);
     now.asks_for_nothing();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_request_used_is_counted_however_it_ends() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("two", "1", CHAT)).await;
+    let cost = json!({"spent": [100, 20, 30], "written": 7});
+    now.work().await.ends_with("stopped", cost).await;
+    now.is_free("two").await;
+    let life = Arc::clone(&now.life);
+    let asked = tokio::spawn(async move { life.compact("two", "browser", CHAT, "").await });
+    let mut worker = now.work().await;
+    let answer = json!({"status": 200, "body": {}, "spent": [5, 1, 0], "written": 0});
+    worker.answers(answer).await;
+    let (status, _) = asked.await.unwrap().unwrap().unwrap_or_default();
+    assert_eq!(status, 200);
+    let used = now.life.usage.of("two", || Ok(false)).unwrap();
+    assert_eq!(used["five_hours"]["used"], 126);
+    assert_eq!(
+        used["upload"]["used"], 7,
+        "more than the limit, as it is written"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_told_its_place_in_the_line_first() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    let first = now.work().await;
+    let Ok((_, page)) = now.life.start(message("two", "2", CHAT)).await else {
+        panic!("it starts");
+    };
+    let mut told = page.stream(false, || std::future::ready(Some(true)), ());
+    let said = timeout(SOON, told.recv()).await.unwrap().unwrap();
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(said, json!({"type": "queued", "seq": 1, "place": 1}));
+    first.ends("done").await;
+    now.work().await.ends("done").await;
+    now.is_free("two").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -321,8 +377,14 @@ async fn what_a_restart_sets_aside_goes_on_once() {
     worker.ends("stopped").await;
     assert_eq!(timeout(SOON, drained).await.unwrap().unwrap(), 2);
     first.asks_for_nothing();
-    let late = first.life.start(message("one", "3", CHAT)).await;
+    let queues = &first.life.queues;
+    let item = waiting("Waits");
+    queues.add("one", OTHER, item, Place::Last).unwrap();
+    queues.hold("one", OTHER, true);
+    let late = first.life.start(message("one", "3", OTHER)).await;
     assert!(matches!(late, Err(NotStarted::Refused(Refused::Draining))));
+    // What is refused lets no queue go.
+    assert_eq!(queues.view("one", OTHER)["held"], true);
     let is_kept = |name: &String| name.ends_with(".json");
     for profile in ["one", "two"] {
         assert_eq!(state.kept(profile).iter().filter(|n| is_kept(n)).count(), 1);
@@ -690,6 +752,21 @@ async fn a_message_that_waited_is_worked_on_only_for_who_is_signed_in() {
     assert_eq!(run.ended().0, Some("error"));
     now.asks_for_nothing();
     assert_eq!(now.life.queues.view("one", CHAT)["held"], true);
+}
+
+/// No browser signs in there, so a message that waits has none to its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_waited_is_worked_on_where_nobody_signs_in() {
+    let state = State::new();
+    let mut now = state.serve_to(true);
+    let item = Queued::new("Queued".to_owned()).unwrap();
+    let queues = &now.life.queues;
+    queues.add("local", CHAT, item, Place::Last).unwrap();
+    assert!(now.life.start_next("local", None).await.is_some());
+    let worker = now.work().await;
+    assert_eq!(worker.words(), "Queued");
+    worker.ends("done").await;
+    now.is_free("local").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

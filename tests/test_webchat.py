@@ -1,27 +1,28 @@
 """Verified Discord identities and independent browser chats."""
 
-import base64
 import hashlib
 import json
-import threading
-import time
-from dataclasses import replace
-from functools import partial
-from typing import TYPE_CHECKING, cast
-from urllib.parse import parse_qs, urlsplit
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from front_server import Server
+from web_accounts import Accounts, Identity
+from web_site import SESSION_COOKIE, TERMS_VERSION, DiscordAuth, Site
 from webchat_answer import answer
 
 from jarvis.config import FilesConfig, ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
-from jarvis_host.webchat.chat import ChatBusyError, ChatService
+from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
+
+
+NOBODY = httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
 
 
 def test_jarvis_sends_its_identity_and_never_the_served_model(tmp_path: Path) -> None:
@@ -52,70 +53,8 @@ def test_jarvis_sends_its_identity_and_never_the_served_model(tmp_path: Path) ->
     assert "previous replies" in prompt["content"]
 
 
-def test_discord_grants_only_verified_approved_accounts(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
-    seen: list[httpx.Request] = []
-
-    def discord(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        if request.url.path.endswith("/token"):
-            return httpx.Response(200, json={"access_token": "test-access"})
-        assert request.headers["Authorization"] == "Bearer test-access"
-        return httpx.Response(
-            200,
-            json={
-                "id": "1200",
-                "global_name": "Tester Name",
-                "username": "tester",
-                "avatar": "a" * 32,
-                "email": "Tester@example.com",
-                "verified": True,
-            },
-        )
-
-    callback = "https://jarvis.example/auth/callback"
-    auth = DiscordAuth("2000", "fixture", callback, store, httpx.MockTransport(discord))
-    location, state = auth.begin()
-    query = parse_qs(urlsplit(location).query)
-    assert query["redirect_uri"] == [callback]
-    assert query["scope"] == ["identify email"]
-    assert query["code_challenge_method"] == ["S256"]
-    with pytest.raises(AuthError):
-        auth.finish("code", state, "different browser")
-    assert not seen
-    user, linking = auth.finish("code", state, state)
-    assert not linking
-    token_request = parse_qs(seen[0].content.decode())
-    assert token_request["redirect_uri"] == [callback]
-    assert token_request["code_verifier"]
-    assert user.name == "Tester Name"
-    assert user.avatar.startswith("https://cdn.discordapp.com/avatars/1200/")
-    with pytest.raises(AuthError):
-        auth.finish("code", state, state)
-    assert store.grant(user) is None
-
-    store.allow_discord(user.principal, permitted=True, owner=True)
-    first, second = store.grant(user), store.grant(user)
-    assert first
-    assert second
-    assert first != second
-    session = store.session(first)
-    assert session is not None
-    assert (session.principal, session.name, session.avatar, session.owner, session.profile) == (
-        user.principal,
-        user.name,
-        user.avatar,
-        True,
-        user.profile,
-    )
-    store.allow_discord(user.principal, permitted=False)
-    assert store.session(first) is None
-    assert store.session(second) is None
-    assert store.grant(user) is None
-
-
 def test_reapproval_does_not_transfer_profile_to_reassigned_email(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     address = "tester@example.com"
     original = Identity("1200", "First tester", email=address)
     replacement = Identity("1201", "Second tester", email=address)
@@ -128,7 +67,7 @@ def test_reapproval_does_not_transfer_profile_to_reassigned_email(tmp_path: Path
 
 
 def test_google_email_approval_also_admits_discord_with_matching_email(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     email = "tester@example.com"
     discord = Identity("1200", "Discord user", email=email)
     google = Identity("google:" + "a" * 64, "Google user", email=email)
@@ -147,7 +86,7 @@ def test_google_email_approval_also_admits_discord_with_matching_email(tmp_path:
 
 
 def test_approved_discord_id_updates_its_cross_sign_in_email(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     old = Identity("1200", "Discord user", email="old@example.com")
     google = Identity("google:" + "a" * 64, "Google user", email=old.email)
     new = replace(old, email="new@example.com")
@@ -167,7 +106,7 @@ def test_approved_discord_id_updates_its_cross_sign_in_email(tmp_path: Path) -> 
 
 
 def test_link_cannot_take_an_account_from_another_profile(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     first = Identity("1200", "First tester", email="first@example.com")
     second = Identity("1201", "Second tester", email="second@example.com")
     google = Identity("google:" + "a" * 64, "Google user", email="google@example.com")
@@ -184,108 +123,6 @@ def test_link_cannot_take_an_account_from_another_profile(tmp_path: Path) -> Non
     user = store.session(google_cookie)
     assert user is not None
     assert user.profile == first.profile
-
-
-@pytest.mark.parametrize(
-    ("claim", "value"),
-    [
-        ("iss", "https://other.example"),
-        ("aud", "different.apps.googleusercontent.com"),
-        ("azp", "different.apps.googleusercontent.com"),
-        ("exp", 0),
-        ("nonce", "from another request"),
-        ("sub", ""),
-        ("hd", None),
-        ("email_verified", False),
-        ("email_verified", "true"),
-    ],
-)
-def test_google_does_not_accept_mismatched_identity_claims(
-    tmp_path: Path, claim: str, value: object
-) -> None:
-    claims: dict[str, object] = {
-        "iss": "https://accounts.google.com",
-        "aud": "fixture.apps.googleusercontent.com",
-        "exp": int(time.time()) + 600,
-        "sub": "1234",
-        "email": "tester@example.com",
-        "email_verified": True,
-        "hd": "example.com",
-    }
-
-    def token(_: httpx.Request) -> httpx.Response:
-        payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-        return httpx.Response(200, json={"id_token": f"header.{payload}.signature"})
-
-    google = GoogleAuth(
-        str(claims["aud"]),
-        "fixture",
-        "https://chat.example/auth/google/callback",
-        AuthStore(tmp_path / "access.sqlite3"),
-        httpx.MockTransport(token),
-    )
-    location, state = google.begin()
-    claims["nonce"] = parse_qs(urlsplit(location).query)["nonce"][0]
-    claims[claim] = value
-    with pytest.raises(AuthError):
-        google.finish("code", state, state)
-
-
-def test_chat_data_and_active_requests_are_bound_to_the_profile(tmp_path: Path) -> None:
-    nova, ari = Identity("1", "Nova"), Identity("2", "Ari")
-    first = Chats(tmp_path / nova.profile / "chat.sqlite3")
-    second = Chats(tmp_path / ari.profile / "chat.sqlite3")
-    first.add("key", "Hello", "Hello", "Hi", 0)
-    assert second.get("key") is None
-    assert second.recent() == []
-    assert first.get("key") is not None
-
-    service = ChatService(StrataModel(ModelConfig(), "fixture"), slots=2)
-    nova_stop, ari_stop = threading.Event(), threading.Event()
-    with service.claim(nova.profile, "key", nova_stop):
-        with service.claim(ari.profile, "key", ari_stop):
-            service.stop(ari.profile, "key")
-            assert ari_stop.is_set()
-            assert not nova_stop.is_set()
-        with (
-            pytest.raises(ChatBusyError),
-            service.claim(nova.profile, "another", threading.Event()),
-        ):
-            pytest.fail("The same profile got two simultaneous replies.")
-
-
-def test_spotify_flow_binds_to_the_signed_in_profile(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jarvis_host.webchat import profile  # ruff: ignore[import-outside-top-level]
-
-    store = AuthStore(tmp_path / "access.sqlite3")
-    link = profile.SpotifyLink("fixture", store)
-    first = tmp_path / "first"
-    second = tmp_path / "second"
-    paths: list[Path] = []
-    monkeypatch.setattr(
-        profile, "save_callback", lambda _tools, _client, path, **_: paths.append(path)
-    )
-    callback = "https://jarvis.example/spotify/callback"
-    finish = partial(link.finish, may_link=lambda _profile: True)
-    _, stolen = link.begin(first, callback, "session-one")
-    with pytest.raises(AuthError):
-        finish(second, callback, "session-two", browser=stolen, state=stolen, code="code")
-    assert paths == []
-    _, wrong_profile = link.begin(first, callback, "session-one")
-    with pytest.raises(AuthError):
-        finish(
-            second, callback, "session-one", browser=wrong_profile, state=wrong_profile, code="code"
-        )
-    assert paths == []
-    location, state = link.begin(first, callback, "session-one")
-    assert parse_qs(urlsplit(location).query)["redirect_uri"] == [callback]
-    finish(first, callback, "session-one", browser=state, state=state, code="code")
-    assert paths == [profile.spotify_path(first)]
-    with pytest.raises(AuthError):
-        finish(first, callback, "session-one", browser=state, state=state, code="code")
 
 
 def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
@@ -337,7 +174,40 @@ def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     assert "Before finalizing, run the project's check" in normal_system
 
 
-def _linked_tester(store: AuthStore) -> tuple[Identity, Identity, str, str]:
+@dataclass
+class _Whitelist:
+    """The owner's page of who may use the site. The owner is not among those it lists here."""
+
+    page: httpx.Client
+
+    def people(self) -> list[dict[str, Any]]:
+        entries = self.page.get("/api/access").json()["entries"]
+        return [entry for entry in entries if entry["label"] != "The owner"]
+
+    def revoke(self, provider: str, account: str) -> int:
+        body = {"provider": provider, "id": account}
+        return self.page.post("/api/access/revoke", json=body).status_code
+
+
+@pytest.fixture
+def owned(tmp_path: Path) -> Iterator[tuple[Accounts, _Whitelist]]:
+    store = Accounts(tmp_path / "access.sqlite3")
+    owner = Identity("9000", "The owner", email="owner@example.com")
+    store.allow_discord(owner.principal, permitted=True, owner=True)
+    cookie = f"{SESSION_COOKIE}={store.grant(owner)}"
+    model = StrataModel(ModelConfig(base_url="http://127.0.0.1:9/v1"), "k", transport=NOBODY)
+    auth = DiscordAuth("2000", "fixture", "http://127.0.0.1/auth/callback", store)
+    site = Site("", tmp_path, ChatService(model), auth=auth)
+    site.terms().accept(owner.profile, TERMS_VERSION)
+    with Server(0, site) as server:
+        server.site = replace(site, origin=server.origin)
+        server.start()
+        headers = {"Origin": server.origin, "Cookie": cookie}
+        with httpx.Client(base_url=server.origin, headers=headers, trust_env=False) as page:
+            yield store, _Whitelist(page)
+
+
+def _linked_tester(store: Accounts) -> tuple[Identity, Identity, str, str]:
     """A tester approved by Discord ID and Google email, the two sign-ins linked."""
     discord = Identity("1200", "Discord name", "https://cdn.example/d.png", email="d@example.com")
     google = Identity(
@@ -353,42 +223,47 @@ def _linked_tester(store: AuthStore) -> tuple[Identity, Identity, str, str]:
     return discord, google, discord_cookie, google_cookie
 
 
-def test_whitelist_lists_a_person_with_linked_sign_ins_once(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+def test_whitelist_lists_a_person_with_linked_sign_ins_once(
+    owned: tuple[Accounts, _Whitelist],
+) -> None:
+    store, whitelist = owned
     _linked_tester(store)
     store.approve_entry("google", "pending@example.com")
     store.allow_discord("3300", permitted=True)
 
-    entries = store.list_access()
+    entries = whitelist.people()
     assert len(entries) == 3
     (person,) = [e for e in entries if e["active"]]
     assert person["label"] == "Google name"
     assert person["avatar"] == "https://lh3.example/g"
     assert person["linked_providers"] == ["discord", "google"]
     approvals = person["approvals"]
-    assert isinstance(approvals, list)
     assert [a["provider"] for a in approvals] == ["google", "discord"]
     assert approvals[1]["id"] == "1200"
     assert approvals[0]["id"] == hashlib.sha256(b"g@example.com").hexdigest()
     assert (person["provider"], person["id"]) == ("google", approvals[0]["id"])
 
 
-def test_whitelist_merges_separate_profiles_that_share_one_email(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+def test_whitelist_merges_separate_profiles_that_share_one_email(
+    owned: tuple[Accounts, _Whitelist],
+) -> None:
+    store, whitelist = owned
     email = "tester@example.com"
     store.allow(email, permitted=True)
     store.allow_discord("1200", permitted=True)
     assert store.grant(Identity("1200", "Discord user", email=email)) is not None
     assert store.grant(Identity("google:" + "a" * 64, "Google user", email=email)) is not None
 
-    (person,) = store.list_access()
+    (person,) = whitelist.people()
     assert person["linked_providers"] == ["discord", "google"]
-    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
+    assert len(person["approvals"]) == 2
 
 
 @pytest.mark.parametrize("by", ["google", "discord"])
-def test_revoking_a_person_removes_every_approval_and_sign_in(tmp_path: Path, by: str) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+def test_revoking_a_person_removes_every_approval_and_sign_in(
+    owned: tuple[Accounts, _Whitelist], by: str
+) -> None:
+    store, whitelist = owned
     discord, google, discord_cookie, google_cookie = _linked_tester(store)
     other = Identity("3300", "Other", email="o@example.com")
     store.allow_discord(other.principal, permitted=True)
@@ -396,32 +271,29 @@ def test_revoking_a_person_removes_every_approval_and_sign_in(tmp_path: Path, by
     assert other_cookie is not None
 
     target = "G@example.com" if by == "google" else discord.principal
-    stopped = store.revoke_entry(by, target)
-
-    assert stopped == [discord.profile]
+    assert whitelist.revoke(by, target) == 200
     assert store.session(discord_cookie) is None
     assert store.session(google_cookie) is None
     assert store.grant(discord) is None
     assert store.grant(google) is None
     assert store.session(other_cookie) is not None
-    assert [e["id"] for e in store.list_access()] == [other.principal]
+    assert [e["id"] for e in whitelist.people()] == [other.principal]
 
 
-def test_revoking_a_person_keeps_owners_and_the_caller(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
-    discord, _google, discord_cookie, _ = _linked_tester(store)
-    with pytest.raises(PermissionError):
-        store.revoke_entry("google", "g@example.com", caller_profile=discord.profile)
+def test_revoking_a_person_keeps_owners_and_the_caller(owned: tuple[Accounts, _Whitelist]) -> None:
+    store, whitelist = owned
+    _, _, discord_cookie, _ = _linked_tester(store)
+    assert whitelist.revoke("discord", "9000") == 400  # whoever asks is an owner
     store.allow_discord("1200", permitted=True, owner=True)
-    with pytest.raises(PermissionError):
-        store.revoke_entry("google", "g@example.com")
-    with pytest.raises(LookupError):
-        store.revoke_entry("discord", "999")
+    assert whitelist.revoke("google", "g@example.com") == 400
+    assert whitelist.revoke("discord", "999") == 404
     assert store.session(discord_cookie) is not None
 
 
-def test_revoking_a_person_ends_a_linked_sign_in_that_was_never_approved(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+def test_revoking_a_person_ends_a_linked_sign_in_that_was_never_approved(
+    owned: tuple[Accounts, _Whitelist],
+) -> None:
+    store, whitelist = owned
     discord = Identity("1200", "Discord name", email="d@example.com")
     google = Identity("google:" + "a" * 64, "Google name", email="g@example.com")
     store.allow_discord(discord.principal, permitted=True)
@@ -430,40 +302,42 @@ def test_revoking_a_person_ends_a_linked_sign_in_that_was_never_approved(tmp_pat
     assert store.link(hashlib.sha256(discord_cookie.encode()).hexdigest(), google)
     google_cookie = store.grant(google)
     assert google_cookie is not None
-    (person,) = store.list_access()
+    (person,) = whitelist.people()
     assert person["linked_providers"] == ["discord", "google"]
 
-    store.revoke_entry("discord", discord.principal)
+    assert whitelist.revoke("discord", discord.principal) == 200
 
     assert store.session(google_cookie) is None
     assert store.grant(google) is None
-    assert store.list_access() == []
+    assert whitelist.people() == []
 
 
-def test_a_discord_email_change_onto_an_approved_email_joins_that_person(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+def test_a_discord_email_change_onto_an_approved_email_joins_that_person(
+    owned: tuple[Accounts, _Whitelist],
+) -> None:
+    store, whitelist = owned
     discord = Identity("1200", "Discord name", email="old@example.com")
     store.allow_discord(discord.principal, permitted=True)
     assert store.grant(discord) is not None
     store.approve_entry("google", "shared@example.com")
     google = Identity("google:" + "a" * 64, "Google name", email="shared@example.com")
     assert store.grant(google) is not None
-    assert len(store.list_access()) == 2
+    assert len(whitelist.people()) == 2
 
     assert store.grant(replace(discord, email="shared@example.com")) is not None
 
-    (person,) = store.list_access()
-    assert len(person["approvals"]) == 2  # ty: ignore[invalid-argument-type]
-    store.revoke_entry("discord", discord.principal)
+    (person,) = whitelist.people()
+    assert len(person["approvals"]) == 2
+    assert whitelist.revoke("discord", discord.principal) == 200
     assert store.grant(google) is None
-    assert store.list_access() == []
+    assert whitelist.people() == []
 
 
 def test_saved_chat_shows_one_verification_without_changing_history(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "profile" / "chat.sqlite3")
     note = "**Verification** A command failed or stopped. See Steps for details."
     chats.add("a", "Check", note, f"{note}\n\nCheck exited 1.\n\n{note}", 1)
-    shown = chats.get("a", with_images=True)
+    shown = chats.get("a", with_steps=True)
     assert shown is not None
     assert shown[1][0]["content"] == note
     assert str(shown[1][1]["content"]).count(note) == 1

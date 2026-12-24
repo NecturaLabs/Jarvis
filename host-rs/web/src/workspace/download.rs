@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     fs::File,
     io::{self, Read as _, Write},
-    sync::{Condvar, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -60,33 +60,40 @@ struct Found {
 /// The accounts whose folder is walked now. A walk may look at every file of a workspace, so there
 /// are only a few at once, and one of an account.
 #[derive(Default)]
-pub struct Walks {
+pub struct Walks(Arc<Places>);
+
+#[derive(Default)]
+struct Places {
     accounts: Mutex<HashSet<String>>,
     ended: Condvar,
 }
 
-/// A walk that has its place until this is dropped.
-pub struct Walking<'a>(&'a Walks, String);
+/// A walk, or the sending of a large folder, that has its place until this is dropped.
+pub struct Walking(Arc<Places>, String);
 
 impl Walks {
     const MOST: usize = 4;
 
     /// Waits for a place, `None` when there is none after `longest`.
-    pub fn begin(&self, account: &str, longest: Duration) -> Option<Walking<'_>> {
-        let accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+    pub fn begin(&self, account: &str, longest: Duration) -> Option<Walking> {
+        let accounts = self
+            .0
+            .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let is_full =
             |accounts: &mut HashSet<_>| accounts.len() >= Self::MOST || accounts.contains(account);
-        let waited = self.ended.wait_timeout_while(accounts, longest, is_full);
+        let waited = self.0.ended.wait_timeout_while(accounts, longest, is_full);
         let (mut accounts, waited) = waited.unwrap_or_else(PoisonError::into_inner);
         if waited.timed_out() {
             return None;
         }
         accounts.insert(account.to_owned());
-        Some(Walking(self, account.to_owned()))
+        Some(Walking(Arc::clone(&self.0), account.to_owned()))
     }
 }
 
-impl Drop for Walking<'_> {
+impl Drop for Walking {
     fn drop(&mut self) {
         let accounts = self.0.accounts.lock();
         let mut accounts = accounts.unwrap_or_else(PoisonError::into_inner);
@@ -432,6 +439,44 @@ mod tests {
         found.send(Leaves(&mut writes)).unwrap_err();
         assert_eq!(writes, [false, true]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_zip_leaves_out_what_went_and_follows_no_link_put_in_its_place() {
+        let place = tempfile::tempdir().unwrap();
+        let folder = place.path().join("work");
+        std::fs::create_dir(&folder).unwrap();
+        let secret = place.path().join("secret.txt");
+        std::fs::write(&secret, "secret").unwrap();
+        for name in ["a", "b", "c"] {
+            std::fs::write(folder.join(name), "kept").unwrap();
+        }
+        let found = super::folder(Inside::root(&folder).unwrap(), "").unwrap();
+        std::fs::remove_file(folder.join("a")).unwrap();
+        std::fs::remove_file(folder.join("b")).unwrap();
+        std::os::unix::fs::symlink(&secret, folder.join("b")).unwrap();
+        std::fs::write(folder.join("c"), "kept, and longer now").unwrap();
+        let mut sent = Vec::new();
+        found.send(&mut sent).unwrap();
+        let mut zip = zip::ZipArchive::new(io::Cursor::new(sent)).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut words = String::new();
+        zip.by_name("c")
+            .unwrap()
+            .read_to_string(&mut words)
+            .unwrap();
+        assert_eq!(words, "kept"); // no more than was counted
+    }
+
+    #[test]
+    fn a_file_that_changed_before_it_is_sent_is_not_sent() {
+        let place = tempfile::tempdir().unwrap();
+        std::fs::write(place.path().join("a"), "first").unwrap();
+        let found = super::file(Inside::root(place.path()).unwrap(), "a").unwrap();
+        std::fs::write(place.path().join("a"), "second").unwrap();
+        let mut sent = Vec::new();
+        found.send(&mut sent).unwrap_err();
+        assert!(sent.is_empty());
     }
 
     #[test]

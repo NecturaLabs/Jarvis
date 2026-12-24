@@ -1,12 +1,10 @@
-"""Whole requests of the page whose engine `jarvis-web` runs, beside those the Python server runs.
+"""Whole requests of the page whose engine `jarvis-web` runs, as a user has them.
 
 The page, the accounts, the sandboxes, the engine and its tools are the real ones. Only the model
 server is a stand-in, with its answers in order.
 """
 
 import json
-import os
-import signal
 import sqlite3
 import threading
 import time
@@ -17,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Self, override
 
 import httpx
 import pytest
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import SITE, Side, post, serving
 from test_webchat_turn_program import Strata, allows
 from waiting import wait_until
@@ -26,7 +24,7 @@ from webchat_engine import Videos, called, engine_sandbox, said
 from jarvis import contract
 from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.personaprompt import browser_audience
-from jarvis_host.webchat import front, turn_front
+from jarvis_host.webchat import turn_front
 from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.usage import Spent
 
@@ -108,8 +106,6 @@ class _Serves:
         self.workspace = root / "workspaces" / self.profile
         self.kept = root / "state" / "profiles" / self.profile
         self.sent = 0
-        self.spent: list[Spent] = []  # what each request counts against the account
-        side.site.chat.on_spent = self._spends
         self.chat = ""  # of the last request that was asked to its end
 
     def page(self, words: str = WORDS, **more: object) -> _Page:
@@ -141,10 +137,6 @@ class _Serves:
                 return db.execute(find, [request]).fetchone() is not None
             return False
 
-    def _spends(self, profile: str, spent: Spent) -> None:
-        assert profile == self.profile
-        self.spent.append(spent)
-
     def audit(self) -> list[str]:
         file = self.kept / "state" / "jarvis" / "audit.jsonl"
         return [json.loads(line)["event"] for line in file.read_text().splitlines()]
@@ -170,7 +162,7 @@ def _serving(
         patch.setattr(turn_front, "SCOPED", False)  # no systemd in a test
         patch.delattr(type(sandbox), "reply")  # only the program answers here
         state = root / "state"
-        with serving(state, rust=True, model=model.model, sandbox=sandbox, before=before) as side:
+        with serving(state, model=model.model, sandbox=sandbox, before=before) as side:
             try:
                 yield _Serves(side, model, root, who)
             finally:
@@ -230,7 +222,7 @@ def test_a_page_sees_how_a_request_works(server: _Serves) -> None:
         *("model_call", "tool_outcome", "model_call", "reply"),
         *("request", "model_call", "reply"),
     ]
-    assert all(spent.prompt for spent in server.spent)
+    assert all(call["prompt"] for call in server.side.site.usage_store().calls(server.profile))
 
 
 def _online(serves: _Serves) -> dict[str, Any]:
@@ -481,7 +473,7 @@ def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> No
     assert time.monotonic() - began < 10
     assert not (server.workspace / "over.txt").exists()
     server.model.answers = [said("I was stopped at begun.txt.")]
-    assert wait_until(lambda: not server.side.site.chat.holds(server.profile))
+    assert wait_until(lambda: not server.side.is_busy())
     assert server.asks("How far were you?", chat=page.chat)["text"]
     assert b"begun.txt" in server.model.asked[-1]
 
@@ -496,8 +488,6 @@ def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> No
 )
 def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told: str) -> None:
     with _serving(tmp_path) as server:
-        running = server.side.front
-        assert running is not None
         waits = threading.Event()
 
         def comes(count: int) -> None:
@@ -514,7 +504,7 @@ def test_a_request_goes_on_when_the_program_ends(tmp_path: Path, step: str, told
             assert wait_until((server.workspace / "done.txt").exists)
             if step == "an answer":
                 assert waits.wait(20)
-            os.kill(running.pid, signal.SIGKILL)
+            server.side.server.crash()
         assert wait_until(lambda: server.keeps(page.request), 30)
         chat = server.gets(f"/api/chat?chat={page.chat}", "owner")
         assert chat.status_code == 200, chat.text
@@ -528,56 +518,6 @@ def test_without_an_engine_a_page_hears_of_maintenance(server: _Serves) -> None:
     chat.sandbox = replace(chat.sandbox, program=server.workspace / "nothing")
     assert server.asks()["error"] == MAINTENANCE
     assert not server.model.asked
-
-
-def test_without_the_program_nothing_is_answered_and_what_was_cut_waits_for_it(
-    server: _Serves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front, "CRASHES", 1)
-    assert server.side.front is not None
-    server.model.answers = [_runs("echo begun > begun.txt; sleep 30")]
-    with server.page() as page:
-        page.until("step", kind="tool")
-        assert wait_until((server.workspace / "begun.txt").exists)
-        os.kill(server.side.front.pid, signal.SIGKILL)
-    assert wait_until(lambda: server.side.site.chat.keeper is None)
-    asked = len(server.model.asked)
-    assert server.asks("When was it?")["error"] == MAINTENANCE
-    assert len(server.model.asked) == asked
-    # It goes on once the program runs again.
-    kept = server.side.site.root / "runs" / server.profile
-
-    def waiting() -> list[str]:
-        return [file.stem.split(".")[1] for file in kept.glob("*.json")]
-
-    # The file of a request goes just after its page heard the end.
-    assert wait_until(lambda: waiting() == [page.request]), waiting()
-    assert not server.keeps(page.request)
-
-
-@pytest.mark.parametrize("by", ["request", "chat"])
-def test_what_was_cut_can_be_stopped_while_the_program_is_away(tmp_path: Path, by: str) -> None:
-    with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
-        patch.setattr(front, "CRASHES", 1)
-        assert server.side.front is not None
-        server.model.answers = [_runs("echo begun > begun.txt; sleep 30")]
-        with server.page() as page:
-            page.until("step", kind="tool")
-            assert wait_until((server.workspace / "begun.txt").exists)
-            os.kill(server.side.front.pid, signal.SIGKILL)
-        assert wait_until(lambda: server.side.site.chat.keeper is None)
-        named = {"request": page.request} if by == "request" else {"chat": page.chat}
-        assert server.posts("/api/stop", {"chat": "f" * 32}) == {"stopped": False}
-        assert server.posts("/api/stop", named) == {"stopped": True}
-        kept = server.side.site.root / "runs" / server.profile
-        assert not list(kept.glob("*.stop")), "it is no stop of a message that may still come"
-    with _serving(tmp_path, before=server.side) as again:
-        # The next program does not go on with it, and its chat says so.
-        assert wait_until(lambda: not list(kept.iterdir())), list(kept.iterdir())
-        assert again.keeps(page.request)
-        assert not again.model.asked
-        chat = again.gets(f"/api/chat?chat={page.chat}", "owner").json()
-        assert chat["messages"][1]["stopped"] is True
 
 
 # Nobody has such a host, and no server is asked for one.
@@ -636,9 +576,7 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
     tmp_path: Path, when: str
 ) -> None:
     with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
-        running = server.side.front
-        assert running is not None
-        waits = threading.Event()
+        waits, crashed = threading.Event(), threading.Event()
 
         def ends() -> None:
             with closing(sqlite3.connect(server.side.store.file)) as db, db:
@@ -647,7 +585,7 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
         def comes(count: int) -> None:
             if count == 3 and when == "it goes on":
                 waits.set()
-                time.sleep(1)
+                assert crashed.wait(20)
 
         tells = FrontTurn.server
 
@@ -665,7 +603,11 @@ def test_only_who_is_the_owner_when_the_engine_begins_has_the_owners_web(
             if when == "it goes on":
                 assert waits.wait(20)
                 ends()
-                os.kill(running.pid, signal.SIGKILL)
+                server.side.server.kill()
+                left = len(server.model.answers)
+                crashed.set()  # what the first program asked for is not left for the next one
+                assert wait_until(lambda: len(server.model.answers) < left)
+                server.side.server.start()
             else:
                 assert page.end()["text"].endswith("It is noon.")
         assert wait_until(lambda: server.keeps(page.request), 30)
@@ -739,8 +681,7 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
     with _serving(tmp_path) as server, pytest.MonkeyPatch.context() as patch:
         site = _online(server)["site"]
         assert wait_until(lambda: not server.model.answers)
-        running, key = server.side.front, site["url"].split("/")[2]
-        assert running is not None
+        key = site["url"].split("/")[2]
         waits = threading.Event()
 
         def comes(_count: int) -> None:
@@ -763,7 +704,7 @@ def test_a_change_of_a_site_that_a_restart_cut_is_not_made_again(
             with closing(sqlite3.connect(server.side.site.root / "sites.sqlite3")) as db, db:
                 claims = "UPDATE site_turn SET claimed = ? WHERE run = ?"
                 assert db.execute(claims, [was != "ready", page.request]).rowcount == 1
-            os.kill(running.pid, signal.SIGKILL)
+            server.side.server.crash()
         assert wait_until(lambda: server.keeps(page.request), 30)
         told = server.gets(f"/api/chat?chat={server.chat}", "owner").json()["messages"][-1]
         assert told["content"].endswith("It is offline.\n\n" + says)
@@ -839,9 +780,10 @@ def test_no_site_is_made_for_a_request_that_nobody_follows(tmp_path: Path) -> No
         patch.setattr(FrontTurn, "reply", reply)
         with closing(sites), server.page(SITE_WORDS) as page:
             page.until("started")
-            assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+            assert wait_until(lambda: not server.side.is_busy(), 30)
         patch.undo()
         assert not server.gets("/api/sites", "owner").json()["sites"]
+        server.side.server.kill()  # a stop would wait 20 s for the reply that nobody ends
 
 
 def test_a_stop_after_a_site_was_made_does_not_hide_it(tmp_path: Path) -> None:

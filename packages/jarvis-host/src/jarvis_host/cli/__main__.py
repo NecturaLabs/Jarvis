@@ -5,8 +5,7 @@ forms:
 
 - `run` or `speech`, for a service;
 - `say` or `speech-test`, with its arguments by name, as JSON;
-- `-p`, with the request, if there is any;
-- `webchat serve`, with the options of `jarvis_host.webchat`.
+- `-p`, with the request, if there is any.
 
 A command loads what it needs once it runs, so that none waits for the voice's libraries.
 """
@@ -70,8 +69,6 @@ def _command(words: Sequence[str]) -> int:
             from jarvis_host.cli.frontends import cmd_print
 
             return cmd_print("".join(words[1:]))
-        case ["webchat", "serve", *options]:
-            return _serve(options)
         case _:
             print(f"jarvisctl: {_UNKNOWN}", file=sys.stderr)
             return REFUSED
@@ -115,21 +112,6 @@ def _answer_agent(name: str, command: Callable[[], int], args: argparse.Namespac
         answer["errors"] = errors
     cliout.emit(answer)
     return code
-
-
-def _serve(options: Sequence[str]) -> int:
-    """Be Jarvis Web, whose own parser reads the options."""
-    from jarvis_host.webchat import __main__ as webchat  # ruff: ignore[import-outside-top-level] - as in `_command`
-
-    before = sys.argv
-    sys.argv = ["jarvisctl webchat", *options]
-    try:
-        webchat.main()
-    except SystemExit as exc:
-        return exc.code if isinstance(exc.code, int) else 1
-    finally:
-        sys.argv = before
-    return 0
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ from jarvis_host.pc.workspace import workspace_path, workspace_problem
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
 from jarvis_host.spotify.auth import TokenStore, scopes
 from jarvis_host.web import browser
+from jarvis_host.webchat import program as web_program
 
 if TYPE_CHECKING:
     import argparse
@@ -685,17 +686,10 @@ def own_program_check() -> _Checks:
 
 
 def web_program_check(cfg: config.Config) -> _Checks:
-    """Say whether the program behind Jarvis Web can hold its address (ADR 0070).
-
-    It alone has the engine answer, so without it no message gets an answer.
-    """
-    if cfg.webchat.server != "rust":
-        return [(False, _say("program_web_python"), _say("program_web_python_fix"))], []
-    from jarvis_host.webchat import front  # ruff: ignore[import-outside-top-level] - loads the web server, which no other check needs
-
-    path = front.program(cfg.webchat)
-    needed = "program_starts" if cfg.webchat.start == "rust" else "program_web_needed"
-    return _program_check(_say("program_web"), path, front.problem(path), needed=needed)
+    """Say whether the program that serves Jarvis Web can (ADR 0070). Nothing else does."""
+    path = web_program.program(cfg.webchat)
+    why = web_program.problem(path)
+    return _program_check(_say("program_web"), path, why, needed="program_starts")
 
 
 def engine_program_check(cfg: config.Config) -> _Checks:
@@ -744,7 +738,7 @@ def gate_program_check(cfg: config.Config) -> _Checks:
 
 def web_filter_notes(cfg: config.Config) -> list[str]:
     """Say which web filter is off, and when none can judge (ADR 0079)."""
-    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - as above
+    from jarvis_host.webchat import filterswitch  # ruff: ignore[import-outside-top-level] - loads the web filters, which no other check needs
 
     notes = [_say("filter_off", name=name) for name in filterswitch.off()]
     if why := toolprogram.problem(toolprogram.chosen(cfg.tools)):
@@ -762,17 +756,22 @@ def _program_check(what: str, path: Path, why: str, *, needed: str = "") -> _Che
         return [], [_say("program_absent", what=what, why=why)]
     if not why:
         return [(True, what, "")], []
+    return [(False, _say(needed or "program_wrong", what=what, why=why), program_fix(path))], []
+
+
+def _is_damaged(path: Path) -> bool:
+    return path.is_file() and not hostprogram.is_whole(path)
+
+
+def program_fix(path: Path) -> str:
+    """Return what brings a program that can be used to `path`."""
     checkouts = hostprogram.checkouts_of(path)
+    if checkouts and _is_damaged(path):
+        return _say("program_damaged_fix", installer=shlex.quote(str(checkouts[0] / "install.sh")))
     folder = (*checkouts, hostprogram.CHECKOUT)[0] / "host-rs"
     manifest, target = (shlex.quote(str(folder / name)) for name in ("Cargo.toml", "target"))
     fix = _say("program_fix", manifest=manifest, target=target)
-    if not checkouts:
-        fix = _say("program_fix_place", fix=fix, path=path)
-    is_damaged = path.is_file() and not hostprogram.is_whole(path)
-    if is_damaged and checkouts:
-        installer = shlex.quote(str(checkouts[0] / "install.sh"))
-        fix = _say("program_damaged_fix", installer=installer)
-    return [(False, _say(needed or "program_wrong", what=what, why=why), fix)], []
+    return fix if checkouts else _say("program_fix_place", fix=fix, path=path)
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:

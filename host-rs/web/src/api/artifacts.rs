@@ -1,5 +1,5 @@
-//! The saved artifacts of an account's workspace and how each is shared: `webchat/artifact_api.py`
-//! in Rust. What is done to their files is in `files`.
+//! The saved artifacts of an account's workspace and how each is shared. What is done to their files
+//! is in `files`.
 
 use http::StatusCode;
 use jarvis_contracts::artifacts::{

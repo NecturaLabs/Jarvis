@@ -1,5 +1,5 @@
-//! The pages this server writes itself, for whoever sees a shared artifact: `webchat/artifact_view.py`
-//! in Rust. How they look is in `contracts/pages.json`.
+//! The pages this server writes itself, for whoever sees a shared artifact.
+//! How they look is in `contracts/pages.json`.
 //!
 //! All that an account wrote is escaped. HTML of its own is a document of its own in a frame, so that
 //! nothing in it reaches this site's address.

@@ -380,7 +380,7 @@ def _search() -> Generator[tuple[str, list[str]]]:
             """Answer once another search is here too."""
             askers.append(self.headers.get("User-Agent", ""))
             both.wait()
-            found = {"title": "Tides", "url": "https://tides.example/", "content": "High at noon."}
+            found = {"title": "Tides", "url": "https://127.0.0.2/", "content": "High at noon."}
             body = json.dumps({"query": "tides", "results": [found]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -456,7 +456,7 @@ def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
             if is_high:
                 assert low_is_told.wait(15)
             text = "High at noon." if is_high else "Low at six."
-            found = {"title": "Tides", "url": "https://tides.example/", "content": text}
+            found = {"title": "Tides", "url": "https://127.0.0.2/", "content": text}
             body = json.dumps({"query": "tides", "results": [found]}).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

@@ -15,7 +15,7 @@ from weakref import WeakValueDictionary
 from jarvis import contract
 from jarvis.transcript import COLD_SUFFIX, SESSION_ID, SUFFIX, new_session_id, session_of
 from jarvis_host.webchat.profilefiles import database, held
-from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, MAX_REPLY_IMAGE_BYTES, ReplyImage
+from jarvis_host.webchat.reply_images import MAX_KEPT_IMAGES, ReplyImage
 from jarvis_host.webchat.steps import StepRow, read_trace
 from jarvis_host.webchat.turn_memory import clean_summary, trim_tail_boundary
 from jarvis_host.webchat.verification import without_echoes
@@ -43,12 +43,9 @@ class Message(TypedDict):
 
     role: str
     content: str
-    request: NotRequired[str]
-    deferred_steps: NotRequired[bool]
     sent: NotRequired[int]  # request submission or answer completion, Unix milliseconds
     timings: NotRequired[dict[str, float]]  # measured reply time and generation rate only
     site: NotRequired[dict[str, object]]
-    reply_images: NotRequired[list[ReplyImage]]
     steps: NotRequired[list[StepRow]]
     todos: NotRequired[list[dict[str, str]]]  # the todo list the reply ended with
     memory: NotRequired[dict[str, Any]]  # a reply's: the turn its worker kept (`turn_memory`)
@@ -193,19 +190,6 @@ class _ChatDatabase:
 class Chats(_ChatDatabase):
     """The retained conversations and per-turn state of one profile."""
 
-    def recent(self) -> list[dict[str, str | bool]]:
-        """Return recent conversations, marking first titles still being inferred."""
-        with self._open() as db:
-            return [
-                {"id": key, "title": title, **({"title_pending": True} if pending else {})}
-                for key, title, pending in db.execute(
-                    "SELECT c.id, c.title, j.until > ? FROM chat c "
-                    "LEFT JOIN chat_title_job j ON j.chat = c.id "
-                    "ORDER BY c.updated DESC LIMIT ?",
-                    (time.time_ns(), MAX_CHATS),
-                )
-            ]
-
     def rename(self, key: str, title: str) -> bool:
         """Set a title without changing recency, and retire any automatic title job."""
         with self._open() as db:
@@ -249,25 +233,20 @@ class Chats(_ChatDatabase):
         self,
         key: str,
         *,
-        with_images: bool = False,
+        with_steps: bool = False,
         with_memory: bool = False,
-        identified: bool = False,
-        paged: bool = False,
     ) -> tuple[str, list[Message]] | None:
         """Find a conversation by ID within this profile.
 
-        `with_images` adds what only the page shows: reply images, steps and when each request
-        was sent. `with_memory` adds what only the next request reads: the turn each reply's
-        worker kept (`turn_memory`), which the page is never sent.
+        `with_steps` adds the steps, the todo list, and when each request was sent. `with_memory`
+        adds what only the next request reads: the turn each reply's worker kept (`turn_memory`).
         """
         with self._open() as db:
             row = db.execute("SELECT title FROM chat WHERE id = ?", (key,)).fetchone()
             if row is None:
                 return None
             messages: list[Message] = []
-            images: dict[int, list[ReplyImage]] = {}
             activity: dict[int, list[StepRow]] = {}
-            deferred: set[int] = set()
             todos: dict[int, list[dict[str, str]]] = {}
             sites = (
                 _kept_turns(
@@ -276,20 +255,14 @@ class Chats(_ChatDatabase):
                     "SELECT s.turn,s.snapshot FROM turn_site s "
                     "JOIN turn t ON t.seq=s.turn WHERE t.chat=?",
                 )
-                if with_images or with_memory
+                if with_steps or with_memory
                 else {}
             )
             sent: dict[int, int] = {}
             memory = _kept_turns(db, key) if with_memory else {}
             stopped = _stopped_turns(db, key)
-            if with_images:
-                for seq, image, caption in db.execute(
-                    "SELECT i.turn, i.id, i.caption FROM reply_image i "
-                    "JOIN turn t ON t.seq = i.turn WHERE t.chat = ? ORDER BY i.pos",
-                    (key,),
-                ):
-                    images.setdefault(seq, []).append(ReplyImage(id=image, caption=caption))
-                activity, deferred = _activity_page(db, key, paged=paged)
+            if with_steps:
+                activity = _snapshots(db, _ACTIVITY, key, read_trace)
                 todos = _snapshots(db, _TODOS, key, read_todos)
                 sent.update(
                     db.execute(
@@ -298,9 +271,8 @@ class Chats(_ChatDatabase):
                         (key,),
                     )
                 )
-            for seq, message, reply, request, at_ms, elapsed, rate in db.execute(
-                "SELECT seq,message,reply,l.request,c.at,c.reply_s,c.tps FROM turn t "
-                "LEFT JOIN turn_link l ON t.seq=l.turn "
+            for seq, message, reply, at_ms, elapsed, rate in db.execute(
+                "SELECT seq,message,reply,c.at,c.reply_s,c.tps FROM turn t "
                 "LEFT JOIN turn_completion c ON t.seq=c.turn "
                 "WHERE t.chat=? ORDER BY seq",
                 (key,),
@@ -308,12 +280,10 @@ class Chats(_ChatDatabase):
                 answer = Message(
                     role="assistant", content=without_echoes(str(reply), keep_first=not with_memory)
                 )
-                if with_images:
+                if with_steps:
                     _show_completion(answer, _completion(at_ms, elapsed, rate))
-                _identify(answer, request, seq, identified=identified)
-                if seq in images:
-                    answer["reply_images"] = images[seq]
-                _attach_activity(answer, seq, activity, deferred)
+                if seq in activity:
+                    answer["steps"] = activity[seq]
                 if seq in sites:
                     answer["site"] = sites[seq]
                 if seq in todos:
@@ -362,50 +332,6 @@ class Chats(_ChatDatabase):
                 is not None
             )
 
-    def reply_image(self, key: str) -> tuple[str, bytes] | None:
-        """Read a saved image only from this authenticated profile's database."""
-        with self._open() as db:
-            row = db.execute(
-                "SELECT mime, data FROM reply_image "
-                "WHERE id = ? AND typeof(data) = 'blob' AND length(data) BETWEEN 1 AND ?",
-                (key, MAX_REPLY_IMAGE_BYTES),
-            ).fetchone()
-        return (str(row[0]), row[1]) if row is not None and isinstance(row[1], bytes) else None
-
-    def delete(self, key: str) -> bool:
-        """Remove a conversation and its turns from this profile's list; say if it was there.
-
-        Its transcript moves under `transcripts/deleted/` so the record stays on disk while Jarvis
-        no longer indexes or recalls it.
-        """
-        with self._open() as db:
-            row = db.execute("SELECT session FROM chat_session WHERE chat = ?", (key,)).fetchone()
-            deleted = db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0
-        if deleted and row is not None:
-            _archive_deleted_transcript(self.file.parent, str(row[0]))
-        return deleted
-
-    def delete_many(self, keys: Sequence[str]) -> list[str]:
-        """Remove these conversations in one transaction; return the ones that were there.
-
-        Like `delete`, their transcripts move under `transcripts/deleted/` so records stay on disk
-        without being indexed or recalled by Jarvis.
-        """
-        removed: list[str] = []
-        sessions: list[str] = []
-        with self._open() as db:
-            for key in dict.fromkeys(keys):
-                row = db.execute(
-                    "SELECT session FROM chat_session WHERE chat = ?", (key,)
-                ).fetchone()
-                if db.execute("DELETE FROM chat WHERE id = ?", (key,)).rowcount > 0:
-                    removed.append(key)
-                    if row is not None:
-                        sessions.append(str(row[0]))
-        for session in sessions:
-            _archive_deleted_transcript(self.file.parent, session)
-        return removed
-
     def active_sessions(self) -> frozenset[str]:
         """Return transcript session IDs for conversations currently in this profile's list."""
         with self._open() as db:
@@ -447,40 +373,6 @@ class Chats(_ChatDatabase):
         with self._open() as db:
             row = db.execute("SELECT effort FROM chat_effort WHERE chat = ?", (key,)).fetchone()
         return str(row[0]) if row is not None else ""
-
-    def set_effort(self, key: str, effort: str) -> bool:
-        """Keep the thinking effort for a saved chat's next requests; False if it is not saved."""
-        with self._open() as db:
-            if db.execute("SELECT 1 FROM chat WHERE id = ?", (key,)).fetchone() is None:
-                return False
-            _keep_effort(db, key, effort)
-        return True
-
-    def mode(self, key: str) -> str:
-        """Return the mode this chat's next request starts in: "normal" until Jarvis switched it."""
-        with self._open() as db:
-            row = db.execute("SELECT mode FROM chat_mode WHERE chat = ?", (key,)).fetchone()
-        return "coding" if row is not None and row[0] == "coding" else "normal"
-
-    def context(self, key: str) -> dict[str, int] | None:
-        """Return the context window use this chat's last measured request reported, if any."""
-        with self._open() as db:
-            row = db.execute(
-                "SELECT used, window FROM chat_context WHERE chat = ?", (key,)
-            ).fetchone()
-            if row is None:
-                return None
-            result = {"used": int(row[0]), "window": int(row[1])}
-            detail = db.execute(
-                "SELECT estimated,active FROM turn_link l JOIN turn t ON t.seq=l.turn "
-                "WHERE t.chat=? AND (active IS NOT NULL OR estimated) ORDER BY seq DESC LIMIT 1",
-                (key,),
-            ).fetchone()
-            if detail and detail[0]:
-                result["estimated"] = True
-            if detail and detail[1] is not None:
-                result["turns"] = int(detail[1])
-            return result
 
     def web_state(self, key: str) -> str:
         """Return admitted link state for this profile and chat, or an empty start."""
@@ -534,7 +426,6 @@ class Chats(_ChatDatabase):
         effort: str = "",
         sent: int = 0,
         timings: dict[str, float] | None = None,
-        mode: str = "",
         site: dict[str, object] | None = None,
         todos: Sequence[dict[str, str]] | None = None,
         memory: dict[str, Any] | None = None,
@@ -553,7 +444,7 @@ class Chats(_ChatDatabase):
         `stopped` marks a request the owner stopped: its reply is what it made before that.
 
         `effort`, the one the turn ran at, becomes the chat's thinking effort when it has none
-        yet. Legacy imports may include `mode`. New Web requests ignore it.
+        yet.
         """
         with self._open() as db:
             db.execute(
@@ -576,7 +467,6 @@ class Chats(_ChatDatabase):
                     "INSERT INTO chat_effort VALUES (?, ?) ON CONFLICT(chat) DO NOTHING",
                     (key, effort),
                 )
-            _legacy_mode(db, key, mode)
             if (measured := _measured(context)) is not None:
                 db.execute(
                     "INSERT INTO chat_context VALUES (?, ?, ?) ON CONFLICT(chat) "
@@ -634,29 +524,6 @@ class Chats(_ChatDatabase):
         return refs
 
 
-def _activity_page(
-    db: sqlite3.Connection, key: str, *, paged: bool
-) -> tuple[dict[int, list[StepRow]], set[int]]:
-    if not paged:
-        return _snapshots(db, _ACTIVITY, key, read_trace), set()
-    recent = _snapshots(db, _ACTIVITY + " ORDER BY a.turn DESC LIMIT 8", key, read_trace)
-    older = db.execute(
-        "SELECT a.turn FROM turn_activity a JOIN turn t ON t.seq=a.turn "
-        "WHERE t.chat=? ORDER BY a.turn DESC LIMIT -1 OFFSET 8",
-        (key,),
-    )
-    return recent, {row[0] for row in older}
-
-
-def _attach_activity(
-    answer: Message, seq: int, rows: dict[int, list[StepRow]], older: set[int]
-) -> None:
-    if seq in rows:
-        answer["steps"] = rows[seq]
-    elif seq in older:
-        answer["deferred_steps"] = True
-
-
 def _keep_link(db: sqlite3.Connection, turn: int | None, request: str, context: object) -> None:
     if request:
         ctx = context if isinstance(context, dict) else {}
@@ -664,11 +531,6 @@ def _keep_link(db: sqlite3.Connection, turn: int | None, request: str, context: 
             "INSERT INTO turn_link VALUES (?, ?, ?, ?)",
             (turn, request, int(ctx.get("estimated") is True), ctx.get("turns")),
         )
-
-
-def _identify(answer: Message, request: str | None, seq: int, *, identified: bool) -> None:
-    if identified:
-        answer["request"] = request or f"legacy-{seq}"
 
 
 def _mark(answer: Message, memory: dict[str, Any] | None, *, stopped: bool) -> None:
@@ -688,14 +550,6 @@ def _stopped_turns(db: sqlite3.Connection, key: str) -> set[int]:
             (key,),
         )
     }
-
-
-def _legacy_mode(db: sqlite3.Connection, key: str, mode: str) -> None:
-    if mode:
-        db.execute(
-            "INSERT OR REPLACE INTO chat_mode VALUES (?,?)",
-            (key, "coding" if mode == "coding" else "normal"),
-        )
 
 
 def _save_site(
@@ -788,14 +642,6 @@ def _measured(context: object) -> tuple[int, int] | None:
     if type(used) is int and type(window) is int and used >= 0 and window > 0:
         return used, window
     return None
-
-
-def _keep_effort(db: sqlite3.Connection, key: str, effort: str) -> None:
-    db.execute(
-        "INSERT INTO chat_effort VALUES (?, ?) "
-        "ON CONFLICT(chat) DO UPDATE SET effort = excluded.effort",
-        (key, effort),
-    )
 
 
 def _remember_eviction(db: sqlite3.Connection, key: str) -> None:

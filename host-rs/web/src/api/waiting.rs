@@ -1,5 +1,4 @@
-//! What a page asks of the messages that wait in a chat, and of the words added to its request:
-//! `webchat/run_control.py` in Rust.
+//! What a page asks of the messages that wait in a chat, and of the words added to its request.
 
 use std::sync::Arc;
 

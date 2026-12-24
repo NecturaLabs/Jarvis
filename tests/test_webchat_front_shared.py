@@ -6,8 +6,8 @@ import re
 from typing import TYPE_CHECKING
 
 import pytest
-from front_files import alike_on_both, count_as_older, files_of, lend
-from front_program import needs_program
+from front_files import alike_as_before, count_as_older, files_of, lend
+from front_server import log_text, needs_program
 from front_sides import (
     SECOND,
     SITE,
@@ -15,11 +15,12 @@ from front_sides import (
     Side,
     Step,
     alike,
-    both,
     get,
     post,
+    serving,
     stand_ins,
 )
+from frozen import held
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -52,14 +53,13 @@ LISTS = {
 
 
 @pytest.fixture
-def sides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[Side, Side]]:
-    with stand_ins(monkeypatch) as providers, both(tmp_path) as servers:
+def side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Side]:
+    with stand_ins(monkeypatch) as providers, serving(tmp_path / "site") as side:
         assert isinstance(providers, Providers)
-        for side, name in zip(servers, ("python files", "rust files"), strict=True):
-            lend(side, tmp_path / name)
-            _share(side)
-            count_as_older(side.site.artifact_store())
-        yield servers
+        lend(side, tmp_path / "files")
+        _share(side)
+        count_as_older(side.site.artifact_store())
+        yield side
 
 
 def _share(side: Side) -> None:
@@ -112,16 +112,15 @@ def _views(who: str = "", viewer: str = "") -> list[tuple[str, Step]]:
     ]
 
 
-def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
-    python, rust = (_signed_in(side) for side in sides)
-    assert rust == python
-    for side in sides:
-        assert {"guest viewer", "one viewer"} <= side.kept.keys()
-        assert "refused viewer" not in side.kept
+def test_everyone_sees_the_same_on_both(side: Side) -> None:
+    now = _signed_in(side)
+    held("all", now)
+    assert {"guest viewer", "one viewer"} <= side.kept.keys()
+    assert "refused viewer" not in side.kept
     asked = [("", ""), ("tester", ""), ("owner", ""), ("second", ""), ("discord", "")]
     asked += [("", "guest"), ("", "one"), ("owner", "guest"), ("tester", "one")]
     said = {
-        name: alike_on_both(sides, name, step)
+        name: alike_as_before(side, name, step)
         for who, viewer in asked
         for name, step in _views(who, viewer)
     }
@@ -148,17 +147,16 @@ def test_everyone_sees_the_same_on_both(sides: tuple[Side, Side]) -> None:
     assert "<script>alert" not in said["page of page for a stranger"]
 
 
-def test_a_sign_in_for_a_shared_page_opens_nothing_else(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        _signed_in(side)
-        assert side.store.session(side.kept["guest viewer"]) is None
-        side.kept["taken"] = side.kept["guest viewer"]
+def test_a_sign_in_for_a_shared_page_opens_nothing_else(side: Side) -> None:
+    _signed_in(side)
+    assert side.store.session(side.kept["guest viewer"]) is None
+    side.kept["taken"] = side.kept["guest viewer"]
     as_session = "__Host-jarvis-chat={taken}; __Host-jarvis-viewer={taken}"
     for path in ("/api/me", "/api/files", "/api/artifacts"):
-        said = alike_on_both(sides, path, get(path, cookies=as_session))
+        said = alike_as_before(side, path, get(path, cookies=as_session))
         assert '"subject": null' in said or " 401 " in said
     session = get("/a/{listed id}", cookies="__Host-jarvis-viewer={tester}")
-    assert " 403 " in alike_on_both(sides, "a session as a viewer", session)
+    assert " 403 " in alike_as_before(side, "a session as a viewer", session)
 
 
 ODD: list[tuple[str, Step]] = [
@@ -185,11 +183,11 @@ ODD: list[tuple[str, Step]] = [
 ]
 
 
-def test_odd_addresses_are_answered_alike(sides: tuple[Side, Side]) -> None:
+def test_odd_addresses_are_answered_alike(side: Side) -> None:
     for name, step in ODD:
-        alike_on_both(sides, name, step)
+        alike_as_before(side, name, step)
     for path in ("/a/", "/a/x/y", "/a", "/artifact-auth/github/start"):
-        assert " 404 " in alike_on_both(sides, path, get(path))
+        assert " 404 " in alike_as_before(side, path, get(path))
 
 
 def _out(query: str = "?artifact={listed id}", *, origin: str = SITE, length: str = "0") -> Step:
@@ -206,7 +204,7 @@ def _out(query: str = "?artifact={listed id}", *, origin: str = SITE, length: st
     return step
 
 
-def test_a_viewer_signs_out_alike(sides: tuple[Side, Side]) -> None:
+def test_a_viewer_signs_out_alike(side: Side) -> None:
     seen = _views(viewer="guest")
     page = next(step for name, step in seen if name == "page of listed for guest")
     for query, to in (
@@ -215,50 +213,44 @@ def test_a_viewer_signs_out_alike(sides: tuple[Side, Side]) -> None:
         ("?artifact={listed id}&artifact=x", "/"),
         ("", "/"),
     ):
-        for side in sides:
-            _signed_in(side)
-        assert " 200 " in alike_on_both(sides, "before", page)
-        said = alike_on_both(sides, f"out {query}", _out(query))
-        assert f"\r\nLocation: {to}\r\n" in said
-        assert " 403 " in alike_on_both(sides, "after", page)
-    for side in sides:
         _signed_in(side)
+        assert " 200 " in alike_as_before(side, "before", page)
+        said = alike_as_before(side, f"out {query}", _out(query))
+        assert f"\r\nLocation: {to}\r\n" in said
+        assert " 403 " in alike_as_before(side, "after", page)
+    _signed_in(side)
     for origin in ("https://elsewhere.example", "null"):
-        said = alike_on_both(sides, f"from {origin}", _out(origin=origin))
+        said = alike_as_before(side, f"from {origin}", _out(origin=origin))
         assert " 403 " in said
-    assert " 200 " in alike_on_both(sides, "still in", page)
+    assert " 200 " in alike_as_before(side, "still in", page)
     odd = _out(length="0\r\nTransfer-Encoding: chunked")
-    alike_on_both(sides, "with a body of pieces", odd)
+    alike_as_before(side, "with a body of pieces", odd)
 
 
-def test_what_visitors_read_counts_for_the_owner_of_the_file(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        usage, profile = side.site.usage_store(), side.kept["tester profile"]
-        usage.record_transfer(profile, "download", usage.limits.download_bytes_per_hour - 40)
+def test_what_visitors_read_counts_for_the_owner_of_the_file(side: Side) -> None:
+    usage, profile = side.site.usage_store(), side.kept["tester profile"]
+    usage.record_transfer(profile, "download", usage.limits.download_bytes_per_hour - 40)
     for name, status in (("code", "200"), ("words", "429"), ("listed", "403")):
         for path in (f"/a/{{{name} id}}", f"/api/shared/artifact?id={{{name} id}}"):
-            said = alike_on_both(sides, path, get(path))
+            said = alike_as_before(side, path, get(path))
             assert said.split()[1] == status, said
             if name == "code":
                 break
     own = get("/api/usage", "owner")
-    alike_on_both(sides, "the owner of the site pays nothing", own)
+    alike_as_before(side, "the owner of the site pays nothing", own)
 
 
-def test_a_disk_that_is_not_there_is_said_alike(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        lend(side, files_of(side).parent).mounted = False
+def test_a_disk_that_is_not_there_is_said_alike(side: Side) -> None:
+    lend(side, files_of(side).parent).mounted = False
     for path in ("/a/{words id}", "/api/shared/artifact?id={words id}"):
-        assert " 503 " in alike_on_both(sides, path, get(path))
+        assert " 503 " in alike_as_before(side, path, get(path))
 
 
 def test_the_log_does_not_name_what_was_shared(
-    sides: tuple[Side, Side], caplog: pytest.LogCaptureFixture
+    side: Side, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level("DEBUG")
-    for side in sides:
-        side.send(get("/a/{words id}")(side))
-        side.send(get("/api/shared/artifact?id={words id}")(side))
-    for side in sides:
-        assert side.kept["words id"] not in caplog.text
-    assert base64.b64encode(MARKDOWN.encode()).decode() not in caplog.text
+    side.send(get("/a/{words id}")(side))
+    side.send(get("/api/shared/artifact?id={words id}")(side))
+    assert side.kept["words id"] not in log_text()
+    assert base64.b64encode(MARKDOWN.encode()).decode() not in log_text()

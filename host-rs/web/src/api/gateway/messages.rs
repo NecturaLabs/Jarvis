@@ -1,8 +1,8 @@
 //! The messages of a computer's call, made anew from what each may hold.
 //!
 //! The model server may open a path or an address in a message by itself, on the owner's PC and
-//! network. So a picture is here as its own bytes, and nothing unknown goes on. `gateway.py` has the
-//! same rules, and `contracts/cases/model_calls.json` what both make of a call.
+//! network. So a picture is here as its own bytes, and nothing unknown goes on.
+//! `contracts/cases/model_calls.json` has what becomes of a call.
 
 use jarvis_contracts::{Json, LIMITS};
 use serde_json::value::RawValue;

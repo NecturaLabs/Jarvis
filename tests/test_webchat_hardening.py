@@ -6,41 +6,26 @@ import contextlib
 import hashlib
 import importlib.util
 import io
-import json
 import sqlite3
-import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 
-import httpx
 import pytest
+from front_server import needs_program
+from front_sides import get, serving
 from PIL import Image
-from speech_paths import Models
 
-from jarvis.config import Config, ModelConfig
-from jarvis.model import StrataModel
-from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.chat import ChatService
+from jarvis import contract
 from jarvis_host.webchat.reply_images import (
     MAX_ENCODED_IMAGE,
     clean_reply_image,
 )
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.speech import (
-    MAX_PENDING_CLIPS,
-    RATE,
-    Speech,
-    SpeechBusyError,
-    wav_bytes,
-)
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from types import ModuleType
 
-    import numpy as np
-    from numpy.typing import NDArray
+    from web_accounts import Accounts
 
 
 def _load_webchat_site() -> ModuleType:
@@ -59,12 +44,8 @@ def _png_bytes(size: tuple[int, int] = (16, 16)) -> bytes:
     return buf.getvalue()
 
 
-def _sample_wav(seconds: float = 0.5) -> bytes:
-    return wav_bytes(bytes(2 * int(RATE * seconds)), RATE)
-
-
-def _keep_flows(store: AuthStore, name: str, verifier: str, count: int) -> None:
-    """Put `count` sign-ins in the store with one write; `begin` flushes the disk for each."""
+def _keep_flows(store: Accounts, name: str, verifier: str, count: int) -> None:
+    """Put `count` sign-ins that are under way in the store."""
     expires = int(time.time()) + 600
     rows = [
         (hashlib.sha256(f"{name}-{n}".encode()).hexdigest(), f"{verifier}-{n}", expires)
@@ -74,158 +55,17 @@ def _keep_flows(store: AuthStore, name: str, verifier: str, count: int) -> None:
         db.executemany("INSERT INTO flow VALUES (?, ?, ?)", rows)
 
 
-def test_auth_store_keeps_bound_and_unbound_oauth_flow_pools_separate(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
-    store.begin("spotify-state", "profile-1:verifier")
-    _keep_flows(store, "login-state", "plain-verifier", 256)
-    store.begin("login-last", "plain-last")
-
-    # Flood of unbound login states must not evict the bound Spotify/link state.
-    assert store.take("spotify-state") == "profile-1:verifier"
-    # Unbound pool was trimmed to 256 entries: only the oldest is gone.
-    assert store.take("login-state-0") is None
-    assert store.take("login-state-1") == "plain-verifier-1"
-    assert store.take("login-last") == "plain-last"
-
-    # Conversely, flood of bound states must not evict an unbound login state.
-    store.begin("login-keep", "plain-keep")
-    _keep_flows(store, "bound-state", "p:v", 256)
-    store.begin("bound-last", "p:last")
-    assert store.take("login-keep") == "plain-keep"
-    assert store.take("bound-state-0") is None
-    assert store.take("bound-state-1") == "p:v-1"
-    assert store.take("bound-last") == "p:last"
-
-
-def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
-    profile = tmp_path / "profile-a"
-    speech = Speech(
-        Config(),
-        engine=Models(lambda _s: "hello").engine(Config()),
-        speaker=lambda _v, _t: _sample_wav(),
-    )
-    wav = _sample_wav()
-
-    for _ in range(MAX_PENDING_CLIPS + 4):
-        speech.hear(profile, wav)
-
-    pending = profile / "state" / "jarvis" / "speech" / "pending"
-    assert len(list(pending.glob("*.wav"))) == MAX_PENDING_CLIPS
-    assert len(list(pending.glob("*.txt"))) == MAX_PENDING_CLIPS
-
-    entered = threading.Event()
-    release = threading.Event()
-
-    def slow_transcribe(_samples: NDArray[np.int16]) -> str:
-        entered.set()
-        assert release.wait(5)
-        return "done"
-
-    busy_speech = Speech(
-        Config(), engine=Models(slow_transcribe).engine(Config()), speaker=lambda _v, _t: wav
-    )
-    result: list[tuple[str, str]] = []
-    worker = threading.Thread(target=lambda: result.append(busy_speech.hear(profile, wav)))
-    worker.start()
-    assert entered.wait(5)
-    try:
-        with pytest.raises(SpeechBusyError):
-            busy_speech.hear(profile, wav)
-    finally:
-        release.set()
-        worker.join(timeout=5)
-    assert result
-    assert result[0][0] == "done"
-
-    entered.clear()
-    release.clear()
-
-    def slow_speak(_voice: str, _text: str) -> bytes:
-        entered.set()
-        assert release.wait(5)
-        return wav
-
-    speak_busy = Speech(Config(), speaker=slow_speak)
-    spoken: list[bytes] = []
-    t2 = threading.Thread(
-        target=lambda: spoken.append(speak_busy.say(profile, "2026-12-05-000000-aaaaaaaa", "Hello"))
-    )
-    t2.start()
-    assert entered.wait(5)
-    try:
-        with pytest.raises(SpeechBusyError):
-            speak_busy.say(profile, "2026-12-05-000000-bbbbbbbb", "World")
-    finally:
-        release.set()
-        t2.join(timeout=5)
-    assert spoken == [wav]
-
-
-def test_server_daemon_threads_and_speech_busy_returns_429(tmp_path: Path) -> None:
-    assert Server.daemon_threads is True
-
-    class _BusySpeech(Speech):
-        @override
-        def hear(self, root: Path, data: bytes) -> tuple[str, str]:
-            del root, data
-            raise SpeechBusyError
-
-        @override
-        def say(self, root: Path, session: str, text: str) -> bytes:
-            del root, session, text
-            raise SpeechBusyError
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
-        piece = {"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "k",
-        transport=httpx.MockTransport(respond),
-    )
-    speech = _BusySpeech(Config(), speaker=lambda _v, _t: b"")
-    site = Site("", tmp_path, ChatService(model, speech=speech))
-    with Server(0, site) as srv:
-        port = srv.server_address[1]
-        origin = f"http://127.0.0.1:{port}"
-        srv.site = Site(origin, tmp_path, srv.site.chat)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
-        try:
-            with httpx.Client(trust_env=False) as client:
-                consent = client.post(
-                    f"{origin}/api/consent",
-                    headers={"Origin": origin},
-                    json={"version": TERMS_VERSION},
-                )
-                assert consent.status_code == 200
-                r_hear = client.post(
-                    f"{origin}/api/transcribe",
-                    headers={"Origin": origin, "Content-Type": "audio/wav"},
-                    content=_sample_wav(),
-                )
-                assert r_hear.status_code == 429
-
-                send = client.post(
-                    f"{origin}/api/send",
-                    headers={"Origin": origin},
-                    json={"message": "hi", "request": "c" * 32},
-                )
-                events = [json.loads(line) for line in send.text.splitlines() if line.strip()]
-                chat_key = next(e["id"] for e in events if e["type"] == "started")
-
-                r_speak = client.post(
-                    f"{origin}/api/speak",
-                    headers={"Origin": origin},
-                    json={"chat": chat_key, "turn": 0},
-                )
-                assert r_speak.status_code == 429
-        finally:
-            srv.shutdown()
-            thread.join(timeout=5)
+@needs_program
+def test_only_so_many_sign_ins_are_under_way_and_the_oldest_goes(tmp_path: Path) -> None:
+    with serving(tmp_path / "state") as side:
+        most: int = contract.LIMITS["session"]["flows"]
+        _keep_flows(side.store, "under-way", "verifier:", most)
+        assert side.send(get("/auth/start")(side)).startswith(b"HTTP/1.1 303 ")
+        with contextlib.closing(sqlite3.connect(side.store.file)) as db:
+            kept = {state for (state,) in db.execute("SELECT state FROM flow")}
+    assert len(kept) == most
+    names = [hashlib.sha256(f"under-way-{n}".encode()).hexdigest() for n in (0, 1)]
+    assert [name in kept for name in names] == [False, True]
 
 
 def test_a_picture_that_cannot_be_read_is_not_kept() -> None:

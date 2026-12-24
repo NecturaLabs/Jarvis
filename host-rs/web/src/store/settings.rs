@@ -1,6 +1,6 @@
 //! How Jarvis Web looks and behaves for one account: a small JSON file in the account's folder.
 //!
-//! Whoever changes it holds the folder's lock, here as in `webchat/webprefs.py`. A file that is not as
+//! Whoever changes it holds the folder's lock. A file that is not as
 //! Jarvis writes it is set aside, and the account starts from the defaults.
 
 use std::{

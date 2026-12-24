@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from jarvis.logline import LEVELS
 from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
@@ -359,6 +360,20 @@ def start(
         raise
     said.started(process.pid)
     return process
+
+
+def run(command: Sequence[str], also: Mapping[str, str]) -> int:
+    """Run a program in the place of this process until it ends, and return its exit code.
+
+    It has this process's environment with `also`, and its terminal. A stop of this process is
+    passed on; a key at the terminal reaches both. One that cannot be started raises `OSError`.
+    """
+    process = subprocess.Popen(command, env=os.environ | also)
+    signal.signal(signal.SIGINT, lambda _number, _frame: None)
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, lambda number, _frame: process.send_signal(number))
+    code = process.wait()
+    return code if code >= 0 else 128 - code
 
 
 def log_level() -> str:

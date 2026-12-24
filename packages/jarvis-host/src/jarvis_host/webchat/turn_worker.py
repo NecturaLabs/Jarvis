@@ -30,7 +30,7 @@ import socket
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from functools import partial
 from http import HTTPStatus
 from pathlib import Path
@@ -42,14 +42,14 @@ from jarvis.logline import event
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis_host import stratalog
 from jarvis_host.webchat import run_meta
-from jarvis_host.webchat.chat import ChatBusyError, ChatStoppedError, _Job, _Request
-from jarvis_host.webchat.chaterrors import end_told
+from jarvis_host.webchat.chat import _Job, _Request
+from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError, end_told
 from jarvis_host.webchat.compact import BUSY, CANCELLED, compact_held, compact_run
 from jarvis_host.webchat.runs import Run, event_line
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import keep_waiting
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.tickets import _Ticket
+from jarvis_host.webchat.tickets import Ticket
 from jarvis_host.webchat.titles import infer_title
 from jarvis_host.webchat.weblog import run_labels, title_labels
 
@@ -57,8 +57,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
     from typing import BinaryIO
 
+    from jarvis_host.webchat.behind import Site
     from jarvis_host.webchat.chat import ChatService
-    from jarvis_host.webchat.server import Site
 
 type Asked = dict[str, Any]
 
@@ -96,7 +96,7 @@ class _Program:
         self._asked = self._kept = 0  # checkpoints
         self._gone = False
         self._told: queue.SimpleQueue[Asked | None] = queue.SimpleQueue()  # of the engine's part
-        self.ticket = _Ticket(profile, "", threading.Event(), started=True, keeper=self)
+        self.ticket = Ticket(profile, "", threading.Event(), self)
         self.ticket.steering = _Steers(reads=partial(self.say, "reads"))
 
     def say(self, what: str, /, **values: object) -> None:
@@ -238,29 +238,6 @@ class _Program:
         self.say("title", chat=key, until=until, words=words, reply=reply)
 
 
-class _Run(Run):
-    """A run whose events the program numbers and keeps."""
-
-    def __init__(self, program: _Program, asked: Asked) -> None:
-        meta = asked["meta"]
-        super().__init__(
-            asked["profile"],
-            meta["chat"],
-            meta["request"],
-            title=meta["title"],
-            words=meta["display"],
-            started_at=meta["started_at"],
-            file=Path(asked["events"]) if asked["events"] else None,
-        )
-        self.seq = asked["seq"]  # the events up to here are in the file
-        self._program = program
-
-    @override
-    def emit(self, kind: str, /, **values: object) -> None:
-        kind, values = self.noted(kind, values)
-        self._program.say("event", kind=kind, values=values)
-
-
 def work(site: Site, _question: dict[str, object], held: socket.socket) -> None:
     """Do what the first line on `held` asks for. The last line says that it is over."""
     held.settimeout(SILENT_S)
@@ -278,11 +255,16 @@ def work(site: Site, _question: dict[str, object], held: socket.socket) -> None:
             program.say("end")
 
 
+def _run(program: _Program, asked: Asked) -> Run:
+    run = Run(program.say, asked["profile"], asked["meta"])
+    run.before = Path(asked["events"]) if asked["events"] else None
+    return run
+
+
 def _job(program: _Program, chats: Chats, asked: Asked) -> tuple[_Job, _Request]:
     """Return a request of the program's as `ChatService` has its own."""
     meta, ticket = asked["meta"], program.ticket
-    ticket.request, ticket.chat = meta["request"], meta["chat"]
-    ticket.command = asked["do"] == "command"
+    ticket.request = meta["request"]
     ticket.resume_file = (
         Path(asked["file"]) if asked["file"] else None
     )  # beside it are its pictures
@@ -296,14 +278,18 @@ def _job(program: _Program, chats: Chats, asked: Asked) -> tuple[_Job, _Request]
         speak=asked["speak"],
         opus=asked["opus"],
     )
-    return _Job(_Run(program, asked), ticket, meta), request
+    return _Job(_run(program, asked), ticket, meta), request
+
+
+def _cost(ticket: Ticket) -> dict[str, object]:
+    """Return what the work used, which the program counts against the account's limits."""
+    return {"spent": astuple(ticket.spent), "written": ticket.written}
 
 
 def _reply(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     job, request = _job(program, chats, asked)
     run, meta, stop = job.run, job.meta, job.ticket.stop
     speaking: threading.Thread | None = None
-    before = service.last_timings(run.profile)
 
     def stopped() -> None:
         """Keep a message that is stopped as it waits for cut work, like one in the line."""
@@ -332,8 +318,7 @@ def _reply(service: ChatService, program: _Program, chats: Chats, asked: Asked) 
                 resume=request.resume,
                 checkpoint=program.checkpoint,
             )
-        last = service.last_timings(run.profile)  # an earlier message's, if this one kept none
-        program.say("over", timings=None if last is before else last, failed=run.failure)
+        program.say("over", timings=job.ticket.timings, failed=run.failure, **_cost(job.ticket))
         if speaking is not None:
             speaking.join()
     stratalog.move_when_full()
@@ -344,20 +329,19 @@ def _command(service: ChatService, program: _Program, chats: Chats, asked: Asked
     with run_labels(job.run, str(job.meta["session"])):
         with end_told(job.run, job.ticket), service.lent(job.ticket, job, ENDS_WITHIN_S):
             compact_run(service, job, request, job.ticket.stop.is_set)
-        program.say("over", timings=None, failed=job.run.failure)
+        program.say("over", timings=None, failed=job.run.failure, **_cost(job.ticket))
 
 
 def _compact(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     ticket = program.ticket
     try:
         with service.lent(ticket, None, ENDS_WITHIN_S):
-            stopped = ticket.stop.is_set
-            body, status = compact_held(service, chats, asked["chat"], asked["focus"], stopped)
+            body, status = compact_held(service, chats, asked["chat"], asked["focus"], ticket)
     except ChatStoppedError:
         body, status = CANCELLED
     except ChatBusyError:
         body, status = {"error": BUSY}, HTTPStatus.CONFLICT
-    program.say("answer", value={"status": status, "body": body})
+    program.say("answer", value={"status": status, "body": body, **_cost(ticket)})
 
 
 def _title(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:

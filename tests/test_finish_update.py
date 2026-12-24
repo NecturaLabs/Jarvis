@@ -25,7 +25,7 @@ SERVICES = [
     "jarvis_host.reader.__main__",
     "jarvis_host.speechproc.server",
     "jarvis_host.voice.loop",
-    "jarvis_host.webchat.server",
+    "jarvis_host.webchat.__main__",
 ]
 
 

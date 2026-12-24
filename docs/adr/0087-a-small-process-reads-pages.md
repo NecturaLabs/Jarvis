@@ -93,4 +93,4 @@ Python (ADR 0016). When the program ends, its socket closes and the reader close
 - [ADR 0016](0016-headless-browser.md): the fences around the browser, which stay
 - [ADR 0069](0069-one-speech-process.md): the format of each talk (`speechproc/wire.py`)
 - [ADR 0070](0070-the-web-server-moves-to-rust.md): who lets a computer in and judges what it asks
-- `jarvis_host/web/online.py`, `jarvis_host/webchat/front_reader.py`, `host-rs/web/src/api/gateway/research.rs`
+- `jarvis_host/web/online.py`, `host-rs/web/src/api/gateway/research.rs`

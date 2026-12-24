@@ -12,8 +12,6 @@ from jarvis import contract
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from jarvis_host.webchat.server import Site
-
 FILE: Final = "maintenance"
 WORDS: str = contract.TEXTS["service"]["maintenance"]
 
@@ -41,9 +39,3 @@ def switch(root: Path, *, closed: bool) -> bool:
     else:
         (root / FILE).unlink(missing_ok=True)
     return True
-
-
-def turns_away(site: Site, profile: str) -> bool:
-    """Whether the account is refused because the site is closed."""
-    store = site.auth_store  # none in the owner's local preview
-    return store is not None and on(site.root) and not store.is_owner(profile)

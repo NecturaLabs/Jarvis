@@ -37,7 +37,7 @@ const ACCESS_WAIT: Duration = Duration::from_secs(5);
 const USAGE_WAIT: Duration = Duration::from_secs(10);
 /// How the script ends without its program, too: systemd does not start the server again then.
 const NO_PROGRAM: u8 = 127;
-/// `MEMORY` in `webchat/front.py` says why.
+/// `MEMORY` in `webchat/program.py` says why.
 const LARGE: (&str, &str) = ("MALLOC_MMAP_THRESHOLD_", "1048576");
 /// How far back `usage` looks at what the model server had in its cache.
 const DAY: f64 = 86_400.0;
@@ -85,18 +85,12 @@ impl Failed {
     }
 }
 
-/// Becomes `jarvis-web`, when the settings say that it is the first program of Jarvis Web. `None` when
-/// they have Python start it.
-///
-/// Nothing serves in its place when it cannot be used: the owner chose it, and is told what to do.
-pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done<Option<Answer>> {
+/// Becomes `jarvis-web`. Nothing serves in its place when it cannot be used: the owner is told what to do.
+pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done {
     let python = environment.join(PYTHON);
     // In the words of the program itself, for whoever reads the unit's journal.
     let refused = |why: String| Undone::new(&said("wrong", &[("why", &why)]), REFUSED);
     let Settings { values, notes } = status::read_settings(place).map_err(refused)?;
-    if !programs::starts_the_web(&values) {
-        return Ok(None);
-    }
     let checkout = environment.parent().unwrap_or(environment);
     let program = programs::of_the_web(&values, checkout, place.home());
     let mut command = Command::new(program.as_deref().unwrap_or(Path::new("")));
@@ -120,7 +114,7 @@ pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done<Option
         eprintln!("{}", said("wrong", &[("why", why.trim_end())]));
         ExitCode::from(NO_PROGRAM)
     }));
-    Ok(Some(noted(notes, goes, false)))
+    Ok(noted(notes, goes, false))
 }
 
 /// Does what is asked for when the answer is given, once.

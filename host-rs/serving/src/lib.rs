@@ -79,6 +79,8 @@ pub struct Site {
     engine: Option<PathBuf>,
     /// Where what it does is logged, by the settings.
     pub logs: LogFiles,
+    /// The options of the Python process behind it.
+    pub behind: Vec<String>,
 }
 
 impl Site {
@@ -192,6 +194,7 @@ pub fn open(options: &Options, python: &Path) -> Result<Site, Stop> {
         profiles: options.state.join("profiles"),
         engine: options.has_workspaces.then_some(engine),
         logs,
+        behind: options.behind.clone(),
     })
 }
 

@@ -7,40 +7,29 @@ is the one the turn's transcript keeps (`transcripts/pictures/`). One not sent w
 deleted at the next upload or send of any profile, or when the service starts (`sweep`).
 """
 
-import collections
 import contextlib
 import io
 import os
 import re
 import stat
-import threading
 import time
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from PIL import Image
 
 from jarvis import contract
 from jarvis.files import write_atomic_bytes
-from jarvis.pictures import Picture, PictureError, prepare
+from jarvis.pictures import Picture
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Sequence
     from pathlib import Path
 
 _LIMITS: Final[dict[str, int]] = contract.LIMITS["picture"]  # `host-rs/web` keeps to them too
-_SAID: Final[dict[str, str]] = contract.TEXTS["picture"]
 MAX_IMAGE_BYTES: int = _LIMITS["bytes"]  # upload cap per picture
 MAX_IMAGES_PER_TURN: int = _LIMITS["per_message"]
-MAX_PENDING_IMAGES: int = _LIMITS["waiting"]
-MAX_PENDING_BYTES: int = _LIMITS["waiting_bytes"]  # re-encoded pictures waiting, per profile
 PENDING_AGE_S: int = _LIMITS["waiting_seconds"]
-UPLOADS_PER_WINDOW: int = _LIMITS["uploads"]  # per profile
-UPLOAD_WINDOW_S: float = _LIMITS["uploads_seconds"]
-DECODES: int = _LIMITS["decoded_at_once"]  # pictures decoded at once, across every profile
-MAX_WEB_PIXELS: int = _LIMITS["pixels"]  # refused before; the desktop has `pictures.MAX_PIXELS`
-ALLOWED_MIMES = frozenset(contract.CHOICES["picture_type"])
 _IMAGE_ID = re.compile(r"[0-9a-f]{32}")
 _EXT_BY_MIME = {"image/png": ".png", "image/jpeg": ".jpg"}
 _MIME_BY_EXT = {ext: mime for mime, ext in _EXT_BY_MIME.items()}
@@ -59,14 +48,6 @@ class ImageUploadError(Exception):
         """Keep the plain-words `message` and whether the pictures must be attached again."""
         super().__init__(message)
         self.reattach = reattach
-
-
-class ImageBusyError(Exception):
-    """This profile already has an image upload being processed."""
-
-
-class ImageRateError(Exception):
-    """This profile sent too many images in the last few minutes."""
 
 
 def image_id(value: object) -> str:
@@ -91,110 +72,38 @@ def uploads_folder(root: Path) -> Path:
     return root.parent.parent / "uploads" / root.name
 
 
-@dataclass(slots=True)
-class WebImages:
-    """Decode, re-encode, bound, and hand over per-profile browser image uploads."""
+def take_pictures(root: Path, ids: Sequence[str], *, job: Path | None = None) -> list[Picture]:
+    """Remove the named pending pictures and return them for one turn.
 
-    clock: Callable[[], float] = time.monotonic
-    _lock: threading.Lock = field(default_factory=threading.Lock)
-    _busy: set[str] = field(default_factory=set[str])
-    _recent: dict[str, collections.deque[float]] = field(
-        default_factory=dict[str, collections.deque[float]]
-    )
-    _decodes: threading.BoundedSemaphore = field(
-        default_factory=lambda: threading.BoundedSemaphore(DECODES)
-    )
-
-    @contextlib.contextmanager
-    def admit(self, profile: str) -> Generator[None]:
-        """Hold this profile's one upload slot, counted against its rate, before reading a body.
-
-        Raises:
-            ImageBusyError: the profile already has an upload being read or decoded.
-            ImageRateError: the profile sent `UPLOADS_PER_WINDOW` uploads within the window.
-        """
-        now = self.clock()
-        with self._lock:
-            if profile in self._busy:
-                raise ImageBusyError
-            recent = self._recent.setdefault(profile, collections.deque())
-            while recent and now - recent[0] >= UPLOAD_WINDOW_S:
-                recent.popleft()
-            if len(recent) >= UPLOADS_PER_WINDOW:
-                raise ImageRateError
-            recent.append(now)
-            self._busy.add(profile)
+    Raises:
+        ImageUploadError: an image ID is invalid, missing or expired, or there are too many;
+            `reattach` is set when a picture is gone.
+    """
+    if not ids:
+        return []
+    keys = _dedupe_ids(ids)
+    sweep(root.parent.parent)
+    pending = uploads_folder(root)
+    retained = job.with_suffix(".pictures") if job else None
+    if retained is not None:
+        _private(retained)
+    found = [_source(pending, retained, key) for key in keys]
+    taken: list[Picture] = []
+    for path in found:
+        data = _read_private(path)
+        if retained and path.parent != retained:
+            write_atomic_bytes(retained / path.name, data, 0o600)
+        if path.parent != retained:
+            with contextlib.suppress(OSError):
+                path.unlink()
         try:
-            yield
-        finally:
-            with self._lock:
-                self._busy.discard(profile)
-
-    def store_pending(self, root: Path, raw: bytes) -> dict[str, object]:
-        """Validate, re-encode, and keep one uploaded picture until its message is sent.
-
-        Call it inside `admit` for the same profile.
-
-        Raises:
-            ImageUploadError: the bytes are too large or malformed, not an allowed image, or the
-                profile already has too much waiting.
-        """
-        if not 0 < len(raw) <= MAX_IMAGE_BYTES:
-            msg = "Upload an image up to 10 MB."
-            raise ImageUploadError(msg)
-        with self._decodes:
-            try:
-                pic = prepare(raw, "image", max_pixels=MAX_WEB_PIXELS, drop_metadata=True)
-            except PictureError as exc:
-                raise ImageUploadError(str(exc)) from exc
-        sweep(root.parent.parent)
-        pending = uploads_folder(root)
-        _private(pending)
-        _trim(pending, keep=MAX_PENDING_IMAGES - 1, room=MAX_PENDING_BYTES - len(pic.data))
-        key = uuid4().hex
-        write_atomic_bytes(pending / f"{key}{_EXT_BY_MIME.get(pic.mime, '.png')}", pic.data, 0o600)
-        return {"image": key, "width": pic.width, "height": pic.height, "mime": pic.mime}
-
-    @staticmethod
-    def check_pending(root: Path, ids: Sequence[str]) -> None:
-        """Check a queued message's pictures before interrupting an active reply."""
-        sweep(root.parent.parent)
-        for key in _dedupe_ids(ids):
-            _locate(uploads_folder(root), key)
-
-    @staticmethod
-    def take(root: Path, ids: Sequence[str], *, job: Path | None = None) -> list[Picture]:
-        """Remove the named pending pictures and return them for one turn.
-
-        Raises:
-            ImageUploadError: an image ID is invalid, missing or expired, or there are too many;
-                `reattach` is set when a picture is gone.
-        """
-        if not ids:
-            return []
-        keys = _dedupe_ids(ids)
-        sweep(root.parent.parent)
-        pending = uploads_folder(root)
-        retained = job.with_suffix(".pictures") if job else None
-        if retained is not None:
-            _private(retained)
-        found = [_source(pending, retained, key) for key in keys]
-        taken: list[Picture] = []
-        for path in found:
-            data = _read_private(path)
-            if retained and path.parent != retained:
-                write_atomic_bytes(retained / path.name, data, 0o600)
-            if path.parent != retained:
-                with contextlib.suppress(OSError):
-                    path.unlink()
-            try:
-                with Image.open(io.BytesIO(data)) as image:
-                    width, height = image.size
-            except (OSError, ValueError) as exc:
-                msg = "An attached image could not be read. Attach it again."
-                raise ImageUploadError(msg, reattach=True) from exc
-            taken.append(Picture("image", _MIME_BY_EXT[path.suffix], data, width, height))
-        return taken
+            with Image.open(io.BytesIO(data)) as image:
+                width, height = image.size
+        except (OSError, ValueError) as exc:
+            msg = "An attached image could not be read. Attach it again."
+            raise ImageUploadError(msg, reattach=True) from exc
+        taken.append(Picture("image", _MIME_BY_EXT[path.suffix], data, width, height))
+    return taken
 
 
 def _source(pending: Path, retained: Path | None, key: str) -> Path:
@@ -202,18 +111,6 @@ def _source(pending: Path, retained: Path | None, key: str) -> Path:
         with contextlib.suppress(ImageUploadError):
             return _locate(retained, key)
     return _locate(pending, key)
-
-
-def discard_pictures(job: Path) -> None:
-    """Remove only this run's temporary copies once it no longer needs recovery."""
-    folder = job.with_suffix(".pictures")
-    if folder.is_symlink() or not folder.is_dir():
-        return
-    with contextlib.suppress(OSError):
-        for path in folder.iterdir():
-            if path.suffix in _MIME_BY_EXT and _IMAGE_ID.fullmatch(path.stem):
-                path.unlink(missing_ok=True)
-        folder.rmdir()
 
 
 def _dedupe_ids(ids: Sequence[str]) -> list[str]:
@@ -299,22 +196,3 @@ def _waiting(pending: Path) -> list[tuple[float, int, Path]]:
         if stat.S_ISREG(info.st_mode):
             found.append((info.st_mtime, info.st_size, item))
     return found
-
-
-def _trim(pending: Path, *, keep: int, room: int) -> None:
-    """Drop the oldest uploads until `keep` files and `room` bytes are left.
-
-    Raises:
-        ImageUploadError: the new picture alone is larger than the room a profile has.
-    """
-    if room < 0:
-        msg = _SAID["no_room"]
-        raise ImageUploadError(msg)
-    kept = _waiting(pending)
-    kept.sort(reverse=True)  # newest first
-    used = 0
-    for index, (_, size, item) in enumerate(kept):
-        used += size
-        if index >= keep or used > room:
-            with contextlib.suppress(OSError):
-                item.unlink()

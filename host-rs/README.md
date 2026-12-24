@@ -13,9 +13,9 @@ publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-b
 
 ## `web`: `jarvis-web`
 
-Holds Jarvis Web's address in front of the Python server
-([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md)). `jarvisctl webchat serve` starts it when
-`[webchat] server` is `rust` ([web chat](../docs/web-chat.md#the-rust-front)).
+Serves Jarvis Web, with Python behind it
+([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md)). `jarvisctl webchat serve` starts it
+([web chat](../docs/web-chat.md#the-rust-server)).
 
 | File | Holds |
 |---|---|
@@ -54,20 +54,20 @@ Holds Jarvis Web's address in front of the Python server
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
-| `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `web/src/start.rs` | `jarvis-web serve`: reads what a site is served with, and starts Python behind it for what only Python does |
 | `web/src/toolhost/` | `jarvis-web tools`: runs a request's tools in a sandbox for this server, and says what the model is told and which tools it has. `host.rs` takes the calls, `record.rs` holds what the request did and checked, `edits.rs` the files it changes, `sites.rs` its sites, `settings.rs` the profile's settings within the server's limits. Pages are read by `jarvis_host.reader`, in Python |
 | `web/src/sweep.rs` | What `jarvis-web serve` tidies up every six hours: recordings that nobody sent, old logs, and chats that were quiet for a week, which it compresses |
-| `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
+| `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page |
 | `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
 | `store/` | The other files of accounts: computers, consent, settings, chats, artifacts and sites |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
-| `told.rs` | What the log says of each request and sign-in, as the Python server says it |
+| `told.rs` | What the log says of each request and sign-in |
 | `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
-`link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
-Raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, when a message changes. The Python server refuses a program with another number
-and serves alone.
+`link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/behind.py` are the two ends of one protocol.
+Raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, when a message changes. The Python side refuses a program with another number,
+and nothing is served.
 
 ## `tools`: `jarvis-tools`
 
@@ -436,14 +436,14 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo build --release --locked --bins --examples
 export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
-cd .. && uv run pytest tests/test_webchat_front*.py tests/test_webchat_http3.py
-uv run pytest -p front_plugin tests/test_webchat_service.py
+export JARVIS_APART_PROGRAM=$PWD/target/release/examples/apart
+cd .. && uv run pytest $(grep -lE '^from (front_|speech_sides)' tests/test_webchat*.py)
 export JARVIS_CTL_PROGRAM=$PWD/host-rs/target/release/jarvis-ctl JARVIS_PLUGINS_PROGRAM=$PWD/host-rs/target/release/examples/plugins
 uv run pytest -p rust_plugins_plugin tests/test_plugins.py tests/test_pluginsync_git.py
 export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
 uv run pytest tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py tests/test_web_services.py \
   tests/test_web_places.py tests/test_web_passages.py tests/test_web_zonetimes.py tests/test_web_answers_program.py
-uv run pytest tests/test_webchat_web_state.py tests/test_webchat_gateway.py tests/test_webchat_gateway_filter.py
+uv run pytest tests/test_webchat_web_state.py tests/test_webchat_gateway.py
 uv run pytest -p rust_spotify_plugin tests/test_spotify_ops.py tests/test_spotify_more.py tests/test_spotify_shortcuts.py
 uv run pytest tests/test_spotify_program.py
 uv run pytest tests/test_media_download.py tests/test_media_watch.py
@@ -465,8 +465,10 @@ JARVIS_LOG_PROGRAM=$PWD/host-rs/target/release/examples/written uv run pytest te
 uv run python tools/engine_tests.py
 ~~~
 
-The `-p` commands run the web server's own tests with `jarvis-web` in front, and those of the web tools, Spotify,
-the programs with `jarvis-tools` doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+The tests of Jarvis Web start `apart`, a `jarvis-web` that takes what a test puts in the place of a real service
+(`tests/front_server.py`); what it asks Python for reaches the test's own process. `tests/fixtures/web/*.json` holds what
+Python's server answered before it was removed. The `-p` commands run the tests of Spotify and the plugins with a program
+doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_web_answers_program.py` holds look-ups over a made-up web to what both languages once said of it.
 `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` ends recalls and changes
 halfway. `test_notes_program.py` has several processes change one file of notes at once, and also ends the

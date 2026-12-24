@@ -1,5 +1,4 @@
-//! What a site is made of: the files that its page needs, taken from a folder of a workspace, as
-//! `webchat/site_build.py` collects them.
+//! What a site is made of: the files that its page needs, taken from a folder of a workspace.
 //!
 //! A hosted page has no origin of its own, so a browser would load no module or font beside it. What a page
 //! needs is therefore put into the page itself. What no page names stays private.

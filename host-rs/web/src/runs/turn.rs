@@ -12,6 +12,7 @@
 use std::{io, path::Path, sync::Arc, time::Duration};
 
 use jarvis_contracts::{CHOICES, Json, LIMITS};
+use jarvis_model::spent::Spent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, value::RawValue};
 use tokio::{
@@ -110,6 +111,17 @@ pub struct Over {
     pub timings: Option<Map<String, Value>>,
     /// The kind of error that ended it, or "".
     pub failed: String,
+    #[serde(flatten)]
+    pub cost: Cost,
+}
+
+/// What a piece of work used, which counts against its account's limits.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Cost {
+    pub spent: Spent,
+    /// The bytes by which the workspace grew.
+    pub written: i64,
 }
 
 /// What the worker says.
@@ -641,7 +653,14 @@ mod tests {
             };
             tokio::join!(plays, work.run(&own, &inbox, &mut heard, &engines))
         };
-        assert_eq!(over.unwrap().failed, "");
+        let over = over.unwrap();
+        assert_eq!(over.failed, "");
+        let spent = Spent {
+            prompt: 1200,
+            completion: 30,
+            cached: 1000,
+        };
+        assert_eq!(over.cost, Cost { spent, written: 0 });
         let of = |what: &str| -> Vec<&Value> {
             told.iter().filter(|line| line["say"] == what).collect()
         };

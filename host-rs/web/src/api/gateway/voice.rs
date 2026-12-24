@@ -275,7 +275,7 @@ impl Api {
     ) -> Result<(), Answer> {
         match self.stands(pass, request).await {
             Ok(Ok(same)) if same == account => Ok(()),
-            Ok(Ok(_)) => Err(Err(Halt::Broken(anyhow::anyhow!("another account")))),
+            Ok(Ok(_)) => Err(Err(Halt(anyhow::anyhow!("another account")))),
             Ok(Err((said, _))) => Err(Ok(said)),
             Err(halt) => Err(Err(halt)),
         }

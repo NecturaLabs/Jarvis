@@ -1,4 +1,4 @@
-//! A picture that is to go with a message: `/api/image` of `webchat/server.py` and `images.py`.
+//! A picture that is to go with a message: `/api/image`.
 //!
 //! Whether an account may send one now is decided before its body is read.
 
@@ -177,7 +177,7 @@ impl Api {
             (api.keep_picture(&account, &body, &request), account)
         });
         done.await.unwrap_or_else(|_| {
-            let panicked = Halt::Broken(anyhow::anyhow!("it panicked"));
+            let panicked = Halt(anyhow::anyhow!("it panicked"));
             (Err(panicked), String::new())
         })
     }

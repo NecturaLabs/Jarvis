@@ -1,4 +1,4 @@
-//! What a computer looks up on the web: `webchat/gateway_research.py` in Rust.
+//! What a computer looks up on the web.
 //!
 //! Whoever may ask, what they ask and whether it may leave is decided here. The look-up itself is done
 //! by `jarvis-reader` (`reader`), over a talk of its own (`link::Talk`). It asks back before a page
@@ -255,7 +255,7 @@ struct Line {
 
 impl Line {
     async fn answer(&self, question: Value) -> anyhow::Result<Value> {
-        let model = self.api.model.as_ref().context("no model")?;
+        let model = &self.api.model;
         // Look-ups of an account come side by side.
         let place = format!("{}:filter:{}", self.account, hex(&random::<16>()?));
         let asked = runs::Asked {
@@ -267,11 +267,7 @@ impl Line {
         let seated = ticket.seat(|_| ()).await;
         seated.map_err(|why| anyhow::anyhow!("{why:?}"))?;
         // Asked once it has the turn, which may have been a while: it is of the model as it is now.
-        let said = self.api.link.ask(link::Question::Model {
-            effort: None,
-            computer: None,
-            words: "",
-        });
+        let said = self.api.link.ask(link::Question::Model { effort: None });
         let mut said: Value = serde_json::from_slice(&said.await.context("no model")?)?;
         let served = Served {
             name: serde_json::from_value(said["model"].take())?,
@@ -323,10 +319,6 @@ impl Api {
             Ok(Err((said, account))) => return (Ok(said), account),
             Err(halt) => return (Err(halt), String::new()),
         };
-        if self.model.is_none() {
-            // A test stands in for the model, in Python.
-            return (Err(Halt::HandOn), caller.computer.profile);
-        }
         let asker = Asker {
             bearer: &call.bearer,
             request,

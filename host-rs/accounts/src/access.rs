@@ -1,7 +1,6 @@
 //! Who may enter, the sign-ins they use, and the browser sessions open now.
 //!
-//! A person's email is kept as a hash alone. The statements are those of `webchat/auth.py` and
-//! `webchat/browsers.py`.
+//! A person's email is kept as a hash alone.
 
 use std::collections::{BTreeSet, HashMap};
 

@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/__main__.py`
 
-**Owns.** What `jarvis-ctl` has Python do: `run`, `speech`, `say`, `speech-test`, `-p` and `webchat serve`. It takes what was read of the line, as the command alone, a request, options in full or JSON by name, and answers an agent in one line for `say`. A command is loaded once it is asked for.
+**Owns.** What `jarvis-ctl` has Python do: `run`, `speech`, `say`, `speech-test` and `-p`. It takes what was read of the line, as the command alone, a request or JSON by name, and answers an agent in one line for `say`. A command is loaded once it is asked for.
 
 **Must not.** Read a command line: `host-rs/line` does, by `contracts/jarvisctl.json`.
 
@@ -371,7 +371,7 @@ style and memory notes can change without shifting that boundary.
 
 ### `sysinfo.py`
 
-**Owns.** `Sampler`: the CPU's busy share and temperature, memory, and the biggest graphics card's load, VRAM and temperature, read from `/proc` and `/sys`.
+**Owns.** `Sampler`: how much memory the biggest graphics card has and how much of it is taken, read from `/sys`.
 
 **Must not.** Start a program or fail on a missing file; a figure it cannot read is left out.
 

@@ -25,8 +25,6 @@ dependencies = [
     "numpy==2.5.5",
     "onnxruntime==1.32.0",
     "trafilatura==2.4.0",
-    "aioquic==1.10.0",
-    "cryptography==51.0.1",
     "livekit-wakeword==2.2.0",
     "piper-tts==1.9.2",
     "praat-parselmouth==0.4.7",

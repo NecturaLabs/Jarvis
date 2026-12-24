@@ -1,37 +1,53 @@
 """Jarvis Web closed for maintenance: everyone but its owners is turned away in words."""
 
 import stat
-import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from front_server import Server
+from web_accounts import Accounts, Identity, Use
+from web_site import SESSION_COOKIE, TERMS_VERSION, USAGE, DiscordAuth, Site, Tokens
 
 from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.cli import main
-from jarvis_host.webchat import (
-    gateway,
-    gateway_spotify,
-    gateway_voice,
-    gateway_workspace,
-    maintenance,
-)
-from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.run_control import queue_refusal
-from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
+LOOKS = (
+    "models",
+    "usage",
+    "workspace/files",
+    "workspace/file",
+    "workspace/download",
+    "sites",
+    "spotify/status",
+    "vad/model",
+    "wake",
+)
+CALLS = (
+    "chat/completions",
+    "speech",
+    "workspace/create",
+    "workspace/update",
+    "workspace/rename",
+    "workspace/delete",
+    "workspace/delete-if-current",
+    "sites/create",
+    "sites/update",
+    "sites/delete",
+    "spotify/connect",
+    "spotify/disconnect",
+    "spotify/action",
+)
 WORDS = "Jarvis is temporarily under maintenance. Please try again later."
 
 
@@ -66,17 +82,12 @@ class Running:
         return httpx.Client(base_url=self.site.origin, trust_env=False, headers=headers)
 
 
-def _person(site: Site, store: AuthStore, identity: Identity) -> Person:
+def _person(site: Site, store: Accounts, identity: Identity) -> Person:
     cookie = store.grant(identity) or ""
     user = store.session(cookie)
     assert user is not None
     site.terms().accept(user.profile, TERMS_VERSION)
-    devices = site.computers()
-    device, code = devices.start("laptop", "Linux", "0.1.0")
-    assert devices.decide(code, "session", user.profile, allow=True)
-    tokens = devices.poll(device)
-    assert isinstance(tokens, Tokens)
-    return Person(user.profile, cookie, tokens)
+    return Person(user.profile, cookie, site.computers().sign_in(user.profile))
 
 
 @pytest.fixture
@@ -87,7 +98,7 @@ def running(tmp_path: Path) -> Generator[Running]:
 
 @contextmanager
 def _running(root: Path) -> Generator[Running]:
-    store = AuthStore(root / "access.sqlite3")
+    store = Accounts(root / "access.sqlite3")
     store.allow_discord("1000", permitted=True, owner=True)
     store.allow_discord("1300", permitted=True)
     limits = config.TestersConfig()
@@ -95,9 +106,8 @@ def _running(root: Path) -> Generator[Running]:
         "",
         root,
         ChatService(_model()),
-        devices=DeviceStore(root / "devices.sqlite3"),
         testers=limits,
-        usage=UsageStore(root / "usage.sqlite3", limits, store.is_owner),
+        usage=Use(root / "usage.sqlite3", limits, store.is_owner),
     )
     people = [
         _person(site, store, Identity(account, name, email=f"{name}@example.com"))
@@ -107,13 +117,11 @@ def _running(root: Path) -> Generator[Running]:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Running(root, srv.site, *people)
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_everyone_but_the_owner_is_turned_away_until_it_ends(running: Running) -> None:
@@ -150,12 +158,9 @@ def test_a_visitor_still_reaches_the_sign_in_page_and_reads_why(running: Running
 def test_a_testers_terminal_client_is_told_and_stays_signed_in(running: Running) -> None:
     maintenance.switch(running.root, closed=True)
     with running.computer(running.tester) as client:
-        gets = {gateway.MODELS, gateway.USAGE} | gateway_workspace.GET_ROUTES
-        gets |= gateway_spotify.GET_ROUTES | gateway_voice.GET_ROUTES
-        posts = {gateway.COMPLETIONS} | gateway_spotify.POST_ROUTES
         for asked in (
-            *(client.get(route) for route in sorted(gets)),
-            *(client.post(route, json={}) for route in sorted(posts)),
+            *(client.get(f"/gateway/v1/{door}") for door in LOOKS),
+            *(client.post(f"/gateway/v1/{door}", json={}) for door in CALLS),
         ):
             assert asked.status_code == 503
             assert asked.json()["error"] == {"message": WORDS, "type": "maintenance"}
@@ -166,26 +171,18 @@ def test_a_testers_terminal_client_is_told_and_stays_signed_in(running: Running)
         assert client.post("/device/token", json=renewal).json()["access_token"]
     maintenance.switch(running.root, closed=True)
     with running.computer(running.owner) as client:
-        assert client.get("/gateway/v1/models").status_code == 200
-
-
-def test_a_message_waiting_in_line_is_not_started(running: Running) -> None:
-    def refusal(person: Person, *, owner: bool = False) -> str:
-        store = running.site.auth_store
-        assert store is not None
-        (session,) = (browser.key for browser in store.browsers(person.profile))
-        return queue_refusal(running.site, person.profile, session, owner)
-
-    assert not refusal(running.tester)
-    maintenance.switch(running.root, closed=True)
-    assert refusal(running.tester) == WORDS
-    assert not refusal(running.owner, owner=True)
+        assert client.get(USAGE).status_code == 200
 
 
 def test_the_local_preview_has_no_one_to_turn_away(tmp_path: Path) -> None:
-    site = Site("", tmp_path, ChatService(_model()))
-    maintenance.switch(tmp_path, closed=True)
-    assert not maintenance.turns_away(site, "local")
+    with Server(0, Site("", tmp_path, ChatService(_model()))) as server:
+        server.start()
+        maintenance.switch(tmp_path, closed=True)
+        with httpx.Client(base_url=server.origin, trust_env=False) as page:
+            consent = {"version": TERMS_VERSION}
+            accepted = page.post("/api/consent", json=consent, headers={"Origin": server.origin})
+            assert accepted.status_code == 200
+            assert page.get("/api/chats").status_code == 200
 
 
 def test_the_command_switches_it_and_says_which_it_is(
@@ -195,7 +192,7 @@ def test_the_command_switches_it_and_says_which_it_is(
         assert main(["webchat", "maintenance", "--state-dir", str(tmp_path), *words]) == 0
         return capsys.readouterr().out.strip()
 
-    AuthStore(tmp_path / "access.sqlite3").allow_discord("1000", permitted=True, owner=True)
+    Accounts(tmp_path / "access.sqlite3").allow_discord("1000", permitted=True, owner=True)
     closed, opened = "Jarvis Web is under maintenance: only owners get in.", "Jarvis Web is open."
     assert said() == opened
     assert said("on") == said("on") == said() == closed

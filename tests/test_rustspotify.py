@@ -29,9 +29,7 @@ from jarvis_host.spotify.errors import (
     SpotifyLoginExpired,
 )
 from jarvis_host.spotify.ops import QUEUED_LATELY, SpotifyOps
-from jarvis_host.spotify.rustspotify import RustSpotifyOps, save_callback, spotify_ops
-from jarvis_host.webchat import gateway_spotify, profile
-from jarvis_host.webchat.auth import AuthStore, Identity
+from jarvis_host.spotify.rustspotify import RustSpotifyOps, spotify_ops
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -455,39 +453,6 @@ def test_a_refresh_that_failed_is_logged_and_keeps_the_names(
     assert logged in caplog.text
 
 
-def _yes() -> bool:
-    return True
-
-
-def _saved(monkeypatch: pytest.MonkeyPatch) -> list[tuple[object, ...]]:
-    saved: list[tuple[object, ...]] = []
-    monkeypatch.setattr(
-        rustspotify.auth, "save_callback", lambda *given, **_may_save: saved.append(given)
-    )
-    return saved
-
-
-def test_a_login_is_saved_by_the_program_and_by_python_without_one(
-    tmp_path: Path, program: Make, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    by_python = _saved(monkeypatch)
-    script = program(_answers(answer=_DONE))
-    given = {"callback": "http://127.0.0.1:1/callback", "code": "c", "verifier": "v"}
-    file = tmp_path / "token.json"
-    rust = ToolsConfig(spotify="rust", program=str(script.path))
-
-    save_callback(rust, "client", file, **given, may_save=_yes)
-
-    (call,) = _calls(script)
-    assert (call["name"], call["args"]) == ("spotify_sign_in", {"step": "run", "args": given})
-    assert by_python == []
-
-    save_callback(ToolsConfig(), "client", file, **given, may_save=_yes)
-    missing = ToolsConfig(spotify="rust", program=str(tmp_path / "missing"))
-    save_callback(missing, "client", file, **given, may_save=_yes)
-    assert by_python == [("client", file, *given.values())] * 2
-
-
 @pytest.mark.parametrize("may", [True, False])
 def test_the_program_is_told_whether_a_login_may_still_be_saved(
     tmp_path: Path, program: Make, may: bool
@@ -511,23 +476,12 @@ def test_the_program_is_told_whether_a_login_may_still_be_saved(
 
 
 def test_a_code_the_program_had_when_it_ended_is_not_sent_again(
-    tmp_path: Path, program: Make, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, program: Make
 ) -> None:
-    by_python = _saved(monkeypatch)
-    rust = ToolsConfig(spotify="rust", program=str(program(_CRASH).path))
+    ops = _ops(FakeSpotify(), tmp_path, program(_CRASH))
 
     with pytest.raises(SpotifyAuthError, match="could not be reached"):
-        save_callback(
-            rust,
-            "client",
-            tmp_path / "t.json",
-            callback="u",
-            code="c",
-            verifier="v",
-            may_save=_yes,
-        )
-
-    assert by_python == []
+        ops.sign_in("u", "c", "v", lambda: True)
 
 
 # --- the setting --------------------------------------------------------------------------------
@@ -563,44 +517,3 @@ def test_the_setting_chooses_who_does_the_operations(
     app.spotify_operations(Config(spotify=SpotifyConfig(client_id="client"), tools=tools))
 
     assert [type(ops) for ops in made] == [RustSpotifyOps if side == "rust" else SpotifyOps]
-
-
-@pytest.mark.parametrize("side", _SIDES)
-def test_a_testers_login_goes_the_way_the_owners_settings_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, side: _Side
-) -> None:
-    tools = ToolsConfig(spotify=side)
-    asked: list[ToolsConfig] = []
-    monkeypatch.setattr(profile, "save_callback", lambda tools, *_, **__: asked.append(tools))
-    store = AuthStore(tmp_path / "access.sqlite3")
-    link = profile.SpotifyLink("client", store, tools)
-    callback = "https://jarvis.example/spotify/callback"
-
-    _, state = link.begin(tmp_path, callback, "session")
-    link.finish(
-        tmp_path,
-        callback,
-        "session",
-        browser=state,
-        state=state,
-        code="c",
-        may_link=lambda _profile: True,
-    )
-    store.allow_discord("77", permitted=True)
-    someone = Identity("77", "someone", email="someone@example.com")
-    assert store.grant(someone)
-    started = gateway_spotify.start_cli_oauth(
-        link, gateway_spotify.begin_cli_ticket(link, someone.profile), callback
-    )
-    assert started
-    gateway_spotify.finish_cli_oauth(
-        link,
-        tmp_path,
-        callback=callback,
-        browser_state=started[1],
-        state=started[1],
-        code="c",
-        may_link=lambda name: name == someone.profile,
-    )
-
-    assert asked == [tools, tools]

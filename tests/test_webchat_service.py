@@ -7,7 +7,6 @@ import io
 import json
 import os
 import runpy
-import socket
 import sqlite3
 import threading
 import time
@@ -16,48 +15,42 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import httpx
 import numpy as np
 import pytest
+from front_server import Answers, Server
 from speech_paths import PATHS, Models, SpeechMaker, making
-from waiting import wait_until
+from web_accounts import Accounts, Identity
+from web_site import (
+    MAX_EDIT_BYTES,
+    MAX_PENDING_IMAGES,
+    SESSION_COOKIE,
+    TERMS_VERSION,
+    DiscordAuth,
+    GoogleAuth,
+    Site,
+    SpotifyLink,
+)
 
-from jarvis.config import AudioConfig, Config, ModelConfig
+from jarvis.config import Config, ModelConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelStatus, StrataModel
 from jarvis.pictures import Picture
 from jarvis.transcript import SESSION_ID
-from jarvis_host.audio.speechserver import SpeechServer
-from jarvis_host.speechproc.bank import VoiceBank
-from jarvis_host.webchat import services, workspaces
-from jarvis_host.webchat.auth import GoogleAuth
-from jarvis_host.webchat.chat import (
-    ChatBusyError,
-    ChatService,
-    ChatStoppedError,
-)
-from jarvis_host.webchat.images import (
-    UPLOAD_WINDOW_S,
-    UPLOADS_PER_WINDOW,
-    ImageRateError,
-    ImageUploadError,
-    WebImages,
-    uploads_folder,
-)
-from jarvis_host.webchat.memories import notes_store
+from jarvis_host import webchat
+from jarvis_host.notes import NotesStore
+from jarvis_host.webchat.chat import ChatService
+from jarvis_host.webchat.images import ImageUploadError, sweep, take_pictures, uploads_folder
 from jarvis_host.webchat.runs import state_folder, transcript_folder
-from jarvis_host.webchat.server import Handler, Server, Site
-from jarvis_host.webchat.services import ServiceMonitor
-from jarvis_host.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
+from jarvis_host.webchat.speech import Speech, StreamSpeaker, speech_folder, wav_bytes
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator
 
     from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.runs import Run
     from jarvis_host.webchat.web_state import WebTurn
 
 
@@ -108,67 +101,6 @@ def _recording(seconds: float = 1.0, rate: int = 16_000) -> bytes:
 
 
 # --- the line --------------------------------------------------------------------------------
-
-
-def test_requests_wait_in_line_first_come_first_served() -> None:
-    service = ChatService(_model(), slots=1)
-    order: list[str] = []
-    places: dict[str, list[int]] = {"b": [], "c": []}
-    first = threading.Event()
-    release = threading.Event()
-
-    def run(name: str) -> None:
-        def told(place: int) -> bool:
-            places[name].append(place)
-            return False
-
-        with service.claim(name, name, threading.Event(), told):
-            order.append(name)
-
-    with service.claim("a", "a", threading.Event()):
-        first.set()
-        b = threading.Thread(target=run, args=("b",))
-        b.start()
-        while service.line("b")["place"] != 1:
-            release.wait(0.01)
-        c = threading.Thread(target=run, args=("c",))
-        c.start()
-        while service.line("c")["place"] != 2:
-            release.wait(0.01)
-        line = service.line("c")
-        assert (line["running"], line["waiting"], line["mine_running"]) == (1, 2, False)
-    b.join(5)
-    c.join(5)
-    assert order == ["b", "c"]
-    assert 1 in places["b"]
-    assert places["c"][0] == 2
-
-
-def test_a_profile_has_one_request_at_a_time_and_a_stopped_one_leaves_the_line() -> None:
-    service = ChatService(_model(), slots=1)
-    waiting = threading.Event()
-    outcome: list[str] = []
-
-    def queued() -> None:
-        try:
-            with service.claim("b", "req-b", waiting):
-                outcome.append("ran")
-        except ChatStoppedError:
-            outcome.append("stopped")
-
-    with service.claim("a", "req-a", threading.Event()):
-        with pytest.raises(ChatBusyError), service.claim("a", "again", threading.Event()):
-            pytest.fail("The same profile got a second request in line.")
-        thread = threading.Thread(target=queued)
-        thread.start()
-        while service.line("b")["place"] != 1:
-            waiting.wait(0.01)
-        service.stop("b", "someone-else's")
-        assert not waiting.is_set()
-        service.stop("b", "req-b")
-        thread.join(5)
-        assert outcome == ["stopped"]
-        assert service.line("b")["waiting"] == 0
 
 
 def test_a_request_waits_while_the_model_server_is_loading(tmp_path: Path) -> None:
@@ -229,7 +161,7 @@ def test_the_page_gets_when_each_request_was_sent_and_the_prompt_does_not(
     before = time.time_ns() // 1_000_000
     ChatService(_model()).reply(chats, "a" * 32, "Now", lambda: False, send, waited=2.0)
     after = time.time_ns() // 1_000_000
-    shown = chats.get(started[0], with_images=True)
+    shown = chats.get(started[0], with_steps=True)
     assert shown is not None
     old, old_reply, new, new_reply = shown[1]
     assert "sent" not in old_reply
@@ -253,29 +185,15 @@ def test_a_chat_saved_before_sessions_gets_one_and_unknown_chats_none(tmp_path: 
     assert not chats.session("b" * 32)
 
 
-def test_recordings_must_be_short_16_khz_mono_wav() -> None:
-    assert len(read_wav(_recording())) == 2 * 16_000
-    for bad in (
-        _recording(0.1),
-        _recording(301),
-        _recording(1, 8_000),
-        _recording(1)[:-1],  # cut in the middle of its last sample
-        wav_bytes(bytes(64_000), 16_000)[:44] + b"\0" * 10,
-        b"RIFF not a wave",
-    ):
-        with pytest.raises(ValueError):  # ruff: ignore[pytest-raises-too-broad] - the one error a bad recording raises
-            read_wav(bad)
-
-
 def test_a_spoken_request_is_kept_with_its_chat_and_named_in_the_transcript(
     tmp_path: Path,
 ) -> None:
-    speech = _speech()
-    service = ChatService(_model(), speech=speech)
-    root = tmp_path / "local"
-    words, clip = speech.hear(root, _recording())
-    assert words == "play something calm"
-    assert (speech_folder(root) / "pending" / f"{clip}.wav").is_file()
+    service = ChatService(_model(), speech=_speech())
+    root, clip = tmp_path / "local", "c" * 32
+    pending = speech_folder(root) / "pending"  # where the program put it as it was heard
+    pending.mkdir(parents=True)
+    (pending / f"{clip}.wav").write_bytes(_recording())
+    (pending / f"{clip}.txt").write_text("play something calm", encoding="utf-8")
     chats = Chats(root / "chat.sqlite3")
     service.reply(
         chats, None, "play something calm, please", lambda: False, lambda *_a, **_k: None, clip=clip
@@ -289,26 +207,6 @@ def test_a_spoken_request_is_kept_with_its_chat_and_named_in_the_transcript(
     assert named["file"] == f"speech/{kept.parent.name}/{kept.name}"
 
 
-def test_a_reply_is_spoken_once_in_the_profile_voice_and_kept(tmp_path: Path) -> None:
-    calls: list[tuple[str, str]] = []
-    speech = Speech(
-        Config(),
-        speaker=lambda setting, text: calls.append((setting, text)) or _recording(),
-    )
-    root = tmp_path / "local"
-    settings = root / "config" / "jarvis" / "config.toml"
-    settings.parent.mkdir(parents=True)
-    settings.write_text('[audio]\nvoice = "kokoro:bf_emma"\n')
-    session = "20261205-120000-abcdef"
-    first = speech.say(root, session, "The answer is four.")
-    again = speech.say(root, session, "The answer is four.")
-    assert first == again
-    assert calls == [("kokoro:bf_emma", "The answer is four.")]
-    assert len(list((speech_folder(root) / session).glob("reply-*.wav"))) == 1
-    (named,) = [r for r in _records(transcript_folder(root)) if r.get("subtype") == "speech"]
-    assert named["kind"] == "reply"
-
-
 # --- the site: terms, speech routes and diagnostics -------------------------------------------
 
 
@@ -317,8 +215,7 @@ def site(tmp_path: Path) -> Iterator[tuple[Server, str]]:
     server = Server(0, Site("", tmp_path, ChatService(_model(), speech=_speech())))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     yield server, origin
     server.shutdown()
     server.server_close()
@@ -360,77 +257,6 @@ def test_nothing_is_served_until_the_current_terms_are_accepted(site: tuple[Serv
     assert polled["status"]
 
 
-def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    status, _, body = _call(origin, "POST", "/api/transcribe", _recording(), "audio/wav")
-    assert status == 200
-    assert json.loads(body)["text"] == "play something calm"
-    assert _call(origin, "POST", "/api/transcribe", b"{}", "application/json")[0] == 400
-    assert _call(origin, "POST", "/api/transcribe", _recording(0.1), "audio/wav")[0] == 400
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
-    speak = json.dumps({"chat": "c" * 32, "turn": 0}).encode()
-    status, kind, audio = _call(origin, "POST", "/api/speak", speak)
-    assert (status, kind) == (200, "audio/wav")
-    assert audio.endswith(b"|Four.")
-    # The page asks for the pieces as they are ready, as the reply stream sends them.
-    streamed = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True}).encode()
-    status, kind, body = _call(origin, "POST", "/api/speak", streamed)
-    assert (status, kind) == (200, "application/x-ndjson; charset=utf-8")
-    events = [json.loads(line) for line in body.splitlines()]
-    assert [event["type"] for event in events] == ["audio", "done"]
-    assert base64.b64decode(events[0]["data"]) == audio  # the kept recording, as one piece
-    assert events[0]["whole"] is True
-    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
-    fresh = json.dumps({"chat": "e" * 32, "turn": 0, "stream": True}).encode()
-    events = [
-        json.loads(line) for line in _call(origin, "POST", "/api/speak", fresh)[2].splitlines()
-    ]
-    assert [(event["type"], "whole" in event) for event in events] == [
-        ("audio", False),
-        ("audio", False),
-        ("done", False),
-    ]
-    for wrong in (
-        {"chat": "c" * 32, "turn": 1},
-        {"chat": "d" * 32, "turn": 0},
-        {"chat": "c" * 32, "turn": True},
-    ):
-        assert _call(origin, "POST", "/api/speak", json.dumps(wrong).encode())[0] == 404
-
-
-def test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it(
-    site: tuple[Server, str], stub_program: Callable[..., Path]
-) -> None:
-    server, origin = site
-    _consent(origin)
-    stub_program("ffmpeg", script="printf 'OggS opus'")
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
-    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
-    assert (
-        _call(origin, "POST", "/api/speak", json.dumps({"chat": "c" * 32, "turn": 0}).encode())[0]
-        == 200
-    )  # now kept
-
-    def played(chat: str, audio: object) -> list[dict[str, object]]:
-        body = json.dumps({"chat": chat, "turn": 0, "stream": True, "audio": audio}).encode()
-        status, _, raw = _call(origin, "POST", "/api/speak", body)
-        assert status == 200
-        return [event for event in map(json.loads, raw.splitlines()) if event["type"] == "audio"]
-
-    (kept,) = played("c" * 32, "opus")
-    assert (kept["mime"], kept["whole"]) == ("audio/ogg; codecs=opus", True)
-    assert base64.b64decode(str(kept["data"])) == b"OggS opus"
-    spoken = played("e" * 32, "opus")  # not kept: spoken piece by piece, each one as Opus
-    assert [event["mime"] for event in spoken] == ["audio/ogg; codecs=opus"] * 2
-    assert played("c" * 32, "wav")[0]["mime"] == "audio/wav"
-    for wrong in ("mp3", 1, True, [], {}, ["opus"]):  # never a crash on a value that cannot hash
-        body = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True, "audio": wrong}).encode()
-        assert _call(origin, "POST", "/api/speak", body)[0] == 400
-
-
 def test_send_refuses_an_unknown_audio_format(site: tuple[Server, str]) -> None:
     _, origin = site
     _consent(origin)
@@ -449,102 +275,6 @@ def test_a_post_from_another_site_is_refused(site: tuple[Server, str]) -> None:
         )
     assert response.status_code == 403
     assert _call(origin, "GET", "/api/chats")[0] == 403
-
-
-def test_diagnostics_show_each_service_but_no_model_name_or_path(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    status, _, body = _call(origin, "GET", "/api/diagnostics")
-    assert status == 200
-    report = json.loads(body)
-    assert [(row["id"], row["state"]) for row in report["services"]] == [
-        ("web", "available"),
-        ("model", "available"),
-        ("hearing", "available"),
-        ("voice", "available"),
-        ("wake", "unavailable"),
-    ]
-    assert set(report) == {"version", "services", "recorded", "hardware", "terms"}
-    assert "fixture-model" not in body.decode()
-    assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
-    assert str(server.site.root) not in body.decode()
-
-
-def test_a_reply_streams_its_place_in_line_while_another_profile_runs(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    _consent(origin)
-    service = server.site.chat
-    body = json.dumps({"message": "Hello", "request": "e" * 32}).encode()
-    lines: list[str] = []
-    heard = threading.Event()
-
-    def send() -> None:
-        headers = {"Origin": origin, "Content-Type": "application/json"}
-        with (
-            httpx.Client(base_url=origin, timeout=10, trust_env=False) as client,
-            client.stream("POST", "/api/send", content=body, headers=headers) as response,
-        ):
-            for line in response.iter_lines():
-                lines.append(line)
-                heard.set()
-
-    with service.claim("someone-else", "x", threading.Event()):
-        thread = threading.Thread(target=send)
-        thread.start()
-        # Held until the page has its first line: let go as soon as the server counts the
-        # request in line, the run could start before the place was written (a flaky test).
-        assert heard.wait(10)
-    thread.join(10)
-    events = [json.loads(line) for line in lines if line]
-    assert events[0] == {"type": "queued", "seq": 1, "place": 1}
-    assert events[-1]["type"] == "done"
-
-
-def test_a_page_hosted_apart_may_call_the_backend_and_nothing_else_may(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    page = "https://chat.example.com"
-    server.site = replace(server.site, page=page)
-    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        preflight = client.options(
-            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
-        )
-        assert preflight.status_code == 204
-        assert preflight.headers["Access-Control-Allow-Origin"] == page
-        assert preflight.headers["Access-Control-Allow-Credentials"] == "true"
-        other = client.options(
-            "/api/send",
-            headers={
-                "Origin": "https://elsewhere.example",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-        assert other.status_code == 403
-        accepted = client.post(
-            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
-        )
-        assert accepted.status_code == 200
-        assert accepted.headers["Access-Control-Allow-Origin"] == page
-        me = client.get("/api/me", headers={"Origin": "https://elsewhere.example"})
-        assert "Access-Control-Allow-Origin" not in me.headers
-
-
-def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
-    site: tuple[Server, str],
-) -> None:
-    _, origin = site
-    status, _, body = _call(origin, "GET", "/api/status")
-    assert status == 200
-    report = json.loads(body)
-    assert report["online"] is True
-    assert report["model"] == {"reachable": True, "state": "loaded"}
-    assert set(report["line"]) == {"slots", "running", "waiting"}
-    assert isinstance(report["ui_build"], str)
-    assert len(report["ui_build"]) == 8
-    assert "fixture-model" not in body.decode()
 
 
 def test_the_static_site_names_the_wake_word_files_by_their_hash(tmp_path: Path) -> None:
@@ -660,10 +390,9 @@ def _files_the_page_loads(css: str, js: str) -> set[str]:
     return set(fonts) | set(chunks)
 
 
-def test_backend_serves_every_file_the_page_loads() -> None:
-    from jarvis_host.webchat import server  # ruff: ignore[import-outside-top-level]
-
-    ui = server.ASSET_DIR
+def test_backend_serves_every_file_the_page_loads(site: tuple[Server, str]) -> None:
+    _, origin = site
+    ui = Path(webchat.__file__).parent / "ui"
     named = _files_the_page_loads(
         (ui / "chat.css").read_text(encoding="utf-8"), (ui / "chat.js").read_text(encoding="utf-8")
     )
@@ -672,7 +401,8 @@ def test_backend_serves_every_file_the_page_loads() -> None:
     for name in named:
         assert (ui / name).is_file(), name
         mime = "font/woff2" if name.endswith(".woff2") else "text/javascript; charset=utf-8"
-        assert server.ASSETS.get(f"/{name}") == (name, mime)
+        answer = _call(origin, "GET", f"/{name}")
+        assert answer == (200, mime, (ui / name).read_bytes()), name
 
 
 def test_static_site_ships_every_file_the_page_loads(tmp_path: Path) -> None:
@@ -722,26 +452,9 @@ def test_static_site_script_runs_stdlib_only(tmp_path: Path) -> None:
     assert (out / "voice-demos" / "af_heart.mp3").is_file()
 
 
-def test_read_cookie_ignores_unrelated_cookies_and_rejects_duplicates() -> None:
-    from jarvis_host.webchat.auth import read_cookie  # ruff: ignore[import-outside-top-level]
-
-    token = "A" * 43
-    header = f"cf_clearance=odd:val; __Host-jarvis-chat={token}"
-    assert read_cookie(header, "__Host-jarvis-chat") == token
-    dup = f"__Host-jarvis-chat={token}; __Host-jarvis-chat={'B' * 43}"
-    assert not read_cookie(dup, "__Host-jarvis-chat")
-
-
 @pytest.fixture
 def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]:
-    from jarvis_host.webchat.auth import (  # ruff: ignore[import-outside-top-level]
-        AuthStore,
-        DiscordAuth,
-        Identity,
-    )
-    from jarvis_host.webchat.profile import SpotifyLink  # ruff: ignore[import-outside-top-level]
-
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     alice = Identity("1111", "Alice", email="alice@example.com")
     bob = Identity("2222", "Bob", email="bob@example.com")
     store.allow_discord(alice.principal, permitted=True, owner=True)
@@ -758,13 +471,12 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
             tmp_path,
             ChatService(_model(), speech=_speech()),
             auth=auth,
-            spotify=SpotifyLink("fixture", store),
+            spotify=SpotifyLink("fixture"),
         ),
     )
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     yield (
         server,
         origin,
@@ -782,8 +494,6 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
 def test_rendered_image_bytes_are_only_served_to_a_consented_owner_of_the_chat(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     server, origin, ids = discord_site
     chats = Chats(server.site.root / "profiles" / ids["alice_profile"] / "chat.sqlite3")
     chat = "a" * 32
@@ -818,30 +528,18 @@ def test_rendered_image_bytes_are_only_served_to_a_consented_owner_of_the_chat(
         assert response.content == data
         assert response.headers["content-type"] == "image/png"
         assert response.headers["cache-control"] == "no-store"
-        assert chats.delete(chat)
-        assert client.get(path).status_code == 404
-
-
-def test_reply_image_lookup_ignores_non_blob_storage(tmp_path: Path) -> None:
-    chats = Chats(tmp_path / "chat.sqlite3")
-    (image,) = chats.add(
-        "a" * 32,
-        "Fixture",
-        "Show a picture",
-        "Here it is.",
-        1,
-        images=[Picture("Caption", "image/png", _png_bytes(), 10, 10)],
-    )
-    with contextlib.closing(sqlite3.connect(chats.file)) as db, db:
-        db.execute("UPDATE reply_image SET data = ? WHERE id = ?", (42, image["id"]))
-    assert chats.reply_image(image["id"]) is None
+        with contextlib.closing(sqlite3.connect(chats.file)) as db, db:
+            db.execute("UPDATE reply_image SET data = ? WHERE id = ?", (42, image["id"]))
+        assert client.get(path).status_code == 404  # what is kept there is no picture
+        gone = client.post("/api/chats/delete", json={"chat": chat}, headers={"Origin": origin})
+        assert gone.status_code == 200
+    with contextlib.closing(sqlite3.connect(chats.file)) as db:
+        assert not db.execute("SELECT * FROM reply_image").fetchall()
 
 
 def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     _, origin, ids = discord_site
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         assert client.get("/api/me").json()["subject"] is None
@@ -866,8 +564,6 @@ def test_me_subjects_and_spotify_consent_are_isolated_per_identity(
 def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     audiences: list[bool] = []
 
     class FakeSandbox:
@@ -897,8 +593,8 @@ def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
 
 @pytest.fixture
 def google_site(
-    discord_site: tuple[Server, str, dict[str, str]],
-) -> tuple[Server, str, dict[str, str], dict[str, object]]:
+    discord_site: tuple[Server, str, dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Server, str, dict[str, str], dict[str, object]]]:
     server, origin, discord = discord_site
     auth = server.site.auth
     assert auth is not None
@@ -915,7 +611,7 @@ def google_site(
     }
 
     def google_token(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://oauth2.googleapis.com/token"
+        assert request.url.path == "/token"
         body = parse_qs(request.content.decode())
         assert body["redirect_uri"] == [origin + GoogleAuth.callback]
         assert body["client_id"] == [claims["aud"]]
@@ -930,10 +626,12 @@ def google_site(
         "fixture",
         origin + GoogleAuth.callback,
         auth.store,
-        httpx.MockTransport(google_token),
     )
-    server.site = replace(server.site, google=google, page="https://chat.example")
-    return server, origin, discord, claims
+    with Answers(httpx.MockTransport(google_token)) as provider:
+        monkeypatch.setattr(GoogleAuth, "exchange_url", f"{provider.address}/token")
+        server.site = replace(server.site, google=google, page="https://chat.example")
+        yield server, origin, discord, claims
+        provider.shutdown()
 
 
 def _google_params(location: str, claims: dict[str, object]) -> dict[str, str]:
@@ -949,73 +647,6 @@ def _google_params(location: str, claims: dict[str, object]) -> dict[str, str]:
 def _google_sign_in(client: httpx.Client, claims: dict[str, object]) -> httpx.Response:
     start = client.get("/auth/google/start")
     return client.get(GoogleAuth.callback, params=_google_params(start.headers["location"], claims))
-
-
-def test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days(
-    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
-
-    server, origin, _, claims = google_site
-    auth = server.site.auth
-    assert auth is not None
-    auth.store.allow("tester@example.com", permitted=True)
-    issued_at = int(time.time())
-    now = issued_at
-    monkeypatch.setattr(web_auth, "_now", lambda: now)
-    with httpx.Client(base_url=origin, trust_env=False) as client:
-        signed_in = _google_sign_in(client, claims)
-        assert signed_in.status_code == 303
-        session = next(
-            value
-            for value in signed_in.headers.get_list("set-cookie")
-            if value.startswith("jarvis-chat=")
-        )
-        # The server counts the days. The browser keeps the cookie for as long as browsers do.
-        assert "; Max-Age=34560000;" in session
-        fortnight = 1_209_600
-        for _ in range(4):
-            now += fortnight - 1
-            assert client.get("/api/me").json()["name"] == "Alice"
-        now += fortnight
-        assert client.get("/api/me").json()["name"] is None
-
-
-@pytest.mark.parametrize(
-    ("agent", "days"),
-    [("Version/19.0 Safari/605.1.15", [394, 395, 396, 397, 398]), ("Firefox/140.0", range(1, 399))],
-    ids=["safari", "firefox"],
-)
-def test_a_cookie_a_browser_may_soon_drop_is_given_again(
-    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-    agent: str,
-    days: Sequence[int],
-) -> None:
-    """Safari keeps one from a background request for a week only: not before the long one ends."""
-    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
-
-    server, origin, _, claims = google_site
-    assert server.site.auth is not None
-    server.site.auth.store.allow("tester@example.com", permitted=True)
-    day, now = 86_400, int(time.time())
-    issued_at = now
-    monkeypatch.setattr(web_auth, "_now", lambda: now)
-    with httpx.Client(base_url=origin, trust_env=False, headers={"User-Agent": agent}) as client:
-        _google_sign_in(client, claims)
-        token = client.cookies["jarvis-chat"]
-        given: list[int] = []
-        while now < issued_at + 398 * day:
-            now += day
-            reply = client.get("/api/me")
-            assert reply.json()["name"] == "Alice"
-            if again := reply.headers.get("set-cookie"):
-                assert again.startswith(f"jarvis-chat={token}; Path=/; Max-Age=34560000; HttpOnly")
-                given.append((now - issued_at) // day)
-        assert given == list(days)
-        assert "set-cookie" not in client.get("/api/me").headers
-        assert "set-cookie" not in httpx.get(f"{origin}/api/me", trust_env=False).headers
 
 
 def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(
@@ -1036,7 +667,7 @@ def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(
         wrong = client.get(
             "/auth/callback",
             params=params,
-            headers={"Cookie": f"{auth.flow_cookie}={params['state']}"},
+            headers={"Cookie": f"jarvis-discord={params['state']}"},
         )
         assert wrong.headers["location"] == "https://chat.example/?access=retry"
         denied = client.get(GoogleAuth.callback, params=params)
@@ -1145,58 +776,9 @@ def test_link_with_a_different_email_requires_an_enabled_source_session(
             assert client.get("/api/me").json()["subject"] == me["subject"]
 
 
-def test_logout_cancels_only_its_own_session_request(
-    discord_site: tuple[Server, str, dict[str, str]],
-) -> None:
-    import hashlib  # ruff: ignore[import-outside-top-level]
-
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
-    server, origin, ids = discord_site
-    service = server.site.chat
-    stop_a, stop_b = threading.Event(), threading.Event()
-
-    def queue_session(profile: str, tok: str, stop_ev: threading.Event, req: str) -> None:
-        try:
-            digest = hashlib.sha256(tok.encode()).hexdigest()
-            with service.claim(profile, req, stop_ev, session=digest):
-                pass
-        except ChatStoppedError:
-            pass
-
-    with service.claim("other", "r0", threading.Event()):
-        t_a = threading.Thread(
-            target=queue_session, args=(ids["alice_profile"], ids["alice_tok"], stop_a, "ra")
-        )
-        t_b = threading.Thread(
-            target=queue_session, args=(ids["bob_profile"], ids["bob_tok"], stop_b, "rb")
-        )
-        t_a.start()
-        t_b.start()
-        while (
-            service.line(ids["alice_profile"])["place"] == 0
-            or service.line(ids["bob_profile"])["place"] == 0
-        ):
-            threading.Event().wait(0.01)
-        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-            logout = client.post(
-                "/auth/logout",
-                json={},
-                headers={"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"},
-            )
-            assert logout.status_code == 204
-        assert stop_a.is_set()
-        assert not stop_b.is_set()
-        stop_b.set()
-    t_a.join(5)
-    t_b.join(5)
-
-
 def test_me_init_bundles_status_chats_and_active_only_when_admitted(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     server, origin, ids = discord_site
     alice_cookie = {"Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
     bob_cookie = {"Cookie": f"{SESSION_COOKIE}={ids['bob_tok']}"}
@@ -1267,110 +849,6 @@ def test_sandbox_draft_relay_waits_for_checked_answer_and_turn_index(tmp_path: P
     )
     assert events2[-1][0] == "done"
     assert events2[-1][1]["turn"] == 1
-
-
-def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    page = "https://chat.example.com"
-    server.site = replace(server.site, page=page)
-    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        preflight = client.options(
-            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
-        )
-        assert preflight.status_code == 204
-        assert preflight.headers["Access-Control-Max-Age"] == "7200"
-        consent = client.post(
-            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
-        )
-        assert consent.status_code == 200
-        sent = client.post(
-            "/api/send",
-            json={"chat": None, "message": "Hello", "request": "a" * 32},
-            headers={"Origin": page},
-        )
-        assert sent.status_code == 200
-        assert sent.headers["X-Accel-Buffering"] == "no"
-        assert "no-transform" in sent.headers["Cache-Control"]
-        lines = [json.loads(line) for line in sent.text.splitlines() if line]
-        assert lines[-1]["type"] == "done"
-        assert lines[-1]["turn"] == 0
-
-
-def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "id": "fixture-model",
-                            "status": {"value": "loaded"},
-                            "context_length": 32768,
-                        }
-                    ]
-                },
-            )
-        piece = {
-            "choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 120, "completion_tokens": 30},
-            "timings": {"predicted_n": 30, "predicted_ms": 500.0},
-        }
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-    )
-    server = Server(0, Site("", tmp_path, ChatService(model, speech=_speech())))
-    origin = f"http://127.0.0.1:{server.server_address[1]}"
-    server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-            unconsented = client.get("/api/me?init=1").json()
-            assert "context_window" not in unconsented
-            assert (
-                client.post(
-                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
-                ).status_code
-                == 200
-            )
-            me = client.get("/api/me?init=1").json()
-            assert me["context_window"] == 32768
-            before = time.time_ns() // 1_000_000
-            sent = client.post(
-                "/api/send",
-                json={"chat": None, "message": "Hello", "request": "b" * 32},
-                headers={"Origin": origin},
-            )
-            assert sent.status_code == 200
-            done = [json.loads(line) for line in sent.text.splitlines() if line][-1]
-            assert done["timings"]["tps"] == pytest.approx(60.0)
-            assert before <= done["sent"] <= time.time_ns() // 1_000_000
-            events = [json.loads(line) for line in sent.text.splitlines() if line]
-            chat = next(e["id"] for e in events if e["type"] == "started")
-            saved = client.get("/api/chat", params={"chat": chat}).json()["messages"][-1]
-            assert saved["sent"] == done["sent"]
-            assert saved["timings"] == {"tps": 60.0, "reply_s": done["timings"]["reply_s"]}
-            replay = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3").committed(
-                chat, "b" * 32
-            )
-            assert replay is not None
-            assert replay["sent"] == saved["sent"]
-            assert replay["timings"] == saved["timings"]
-            assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
-            diag = client.get("/api/diagnostics").json()
-            assert set(diag["hardware"]) == {"cpu", "ram", "gpu"}
-            assert "name" in diag["hardware"]["cpu"]
-            assert "total" in diag["hardware"]["ram"]
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_voice_demos_are_served_as_static_mp3_assets(
@@ -1466,8 +944,7 @@ def test_workspace_explorer_lists_and_reads_files_and_blocks_symlinks_and_traver
     tmp_path: Path,
 ) -> None:
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             assert client.get("/api/files").status_code == 403
@@ -1516,8 +993,7 @@ def test_workspace_download_serves_raw_files_and_safe_zips_without_symlinks(
     import zipfile  # ruff: ignore[import-outside-top-level]
 
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             assert (
@@ -1566,12 +1042,15 @@ def _png_bytes() -> bytes:
     return buf.getvalue()
 
 
-def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> None:
-    from jarvis_host.webchat.images import (  # ruff: ignore[import-outside-top-level]
-        MAX_PENDING_IMAGES,
-        uploads_folder,
-    )
+def _uploaded(root: Path) -> str:
+    """Put a picture where the program keeps one until its message is sent."""
+    image = uuid4().hex
+    uploads_folder(root).mkdir(parents=True, exist_ok=True)
+    (uploads_folder(root) / f"{image}.png").write_bytes(_png_bytes())
+    return image
 
+
+def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> None:
     png_bytes = _png_bytes()
     seen_requests: list[dict[str, object]] = []
 
@@ -1592,8 +1071,7 @@ def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> 
     server = Server(0, Site("", tmp_path, ChatService(model, vision=True)))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             headers_png = {"Origin": origin, "Content-Type": "image/png"}
@@ -1679,70 +1157,13 @@ def _consented_site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
     server = Server(0, Site("", tmp_path, service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.start()
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         accepted = client.post(
             "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
         )
     assert accepted.status_code == 200
     return server, origin
-
-
-@pytest.mark.parametrize(
-    ("path", "kind", "status"),
-    [
-        ("/api/image", "image/png", b" 408 Request Timeout"),
-        ("/api/transcribe", "audio/wav", b" 408 Request Timeout"),
-        ("/api/send", "application/json", b" 400 Bad Request"),
-    ],
-)
-def test_a_body_sent_a_byte_at_a_time_is_refused_at_its_deadline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, kind: str, status: bytes
-) -> None:
-    monkeypatch.setattr(Handler, "BODY_DEADLINE_S", 1.0)
-    monkeypatch.setattr(Handler, "UPLOAD_DEADLINE_S", 1.0)
-    server, origin = _consented_site(tmp_path, ChatService(_model(), speech=_speech(), vision=True))
-    try:
-        port = server.server_address[1]
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
-            sock.sendall(
-                f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\n"
-                f"Content-Type: {kind}\r\nContent-Length: 1000\r\n\r\n".encode()
-            )
-            began = time.monotonic()
-            sock.settimeout(0.3)
-            answer = b""
-            while time.monotonic() - began < 10 and not answer:
-                try:
-                    answer = sock.recv(4096)
-                except TimeoutError:
-                    with contextlib.suppress(OSError):
-                        sock.sendall(b"x")
-            took = time.monotonic() - began
-        assert answer.split(b"\r\n", 1)[0].endswith(status)
-        assert took < 3.0
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_an_upload_waits_for_no_body_while_its_profile_is_busy(tmp_path: Path) -> None:
-    service = ChatService(_model(), vision=True)
-    server, origin = _consented_site(tmp_path, service)
-    try:
-        with (
-            service.images.admit("local"),
-            httpx.Client(base_url=origin, timeout=5, trust_env=False) as client,
-        ):
-            busy = client.post(
-                "/api/image",
-                content=b"\0" * 1000,
-                headers={"Origin": origin, "Content-Type": "image/png"},
-            )
-        assert busy.status_code == 429
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _failing_model(content: str | None) -> StrataModel:
@@ -1770,8 +1191,7 @@ def test_a_failed_turn_keeps_its_pictures_only_with_its_transcript(
     root = tmp_path / "profiles" / "local"
     root.mkdir(parents=True)
     service = ChatService(_failing_model(content), vision=True)
-    with service.images.admit("local"):
-        image = str(service.images.store_pending(root, _png_bytes())["image"])
+    image = _uploaded(root)
     events: list[tuple[str, dict[str, object]]] = []
     service.reply(
         Chats(root / "chat.sqlite3"),
@@ -1804,8 +1224,7 @@ def test_a_sandboxed_turn_gets_the_picture_bytes_and_no_file_in_its_profile(
             return "A red rectangle."
 
     service = ChatService(_model(), sandbox=cast("EngineSandbox", FakeSandbox()), vision=True)
-    with service.images.admit("local"):
-        image = str(service.images.store_pending(root, _png_bytes())["image"])
+    image = _uploaded(root)
     events: list[tuple[str, dict[str, object]]] = []
     service.reply(
         Chats(root / "chat.sqlite3"),
@@ -1821,55 +1240,6 @@ def test_a_sandboxed_turn_gets_the_picture_bytes_and_no_file_in_its_profile(
     assert (picture.width, picture.height) == (32, 24)
     assert not list(uploads_folder(root).iterdir())
     assert not (root / "state").exists()
-
-
-def test_uploads_wait_outside_the_profile_within_a_byte_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "profiles" / "local"
-    images = WebImages()
-    first = images.store_pending(root, _png_bytes())
-    size = next(uploads_folder(root).iterdir()).stat().st_size
-    assert not uploads_folder(root).is_relative_to(root)
-    monkeypatch.setattr("jarvis_host.webchat.images.MAX_PENDING_BYTES", size * 2)
-    images.store_pending(root, _png_bytes())
-    images.store_pending(root, _png_bytes())
-    left = {path.stem for path in uploads_folder(root).iterdir()}
-    assert len(left) == 2
-    assert first["image"] not in left  # the oldest made room
-    monkeypatch.setattr("jarvis_host.webchat.images.MAX_PENDING_BYTES", size - 1)
-    with pytest.raises(ImageUploadError, match="too large"):
-        images.store_pending(root, _png_bytes())
-
-
-def test_an_uploaded_picture_loses_its_colour_profile(tmp_path: Path) -> None:
-    import io  # ruff: ignore[import-outside-top-level]
-
-    from PIL import Image, ImageCms  # ruff: ignore[import-outside-top-level]
-
-    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
-    buf = io.BytesIO()
-    Image.new("RGB", (16, 16), (1, 2, 3)).save(buf, format="PNG", icc_profile=srgb)
-    assert b"iCCP" in buf.getvalue()
-    root = tmp_path / "profiles" / "local"
-    WebImages().store_pending(root, buf.getvalue())
-    (stored,) = uploads_folder(root).iterdir()
-    assert b"iCCP" not in stored.read_bytes()
-
-
-def test_uploads_are_limited_per_profile_over_ten_minutes() -> None:
-    now = [0.0]
-    images = WebImages(clock=lambda: now[0])
-    for _ in range(UPLOADS_PER_WINDOW):
-        with images.admit("a"):
-            pass
-    with pytest.raises(ImageRateError), images.admit("a"):
-        pass
-    with images.admit("b"):  # another profile has its own count
-        pass
-    now[0] = UPLOAD_WINDOW_S
-    with images.admit("a"):
-        pass
 
 
 def _persona_settings(root: Path, text: str) -> None:
@@ -1967,35 +1337,19 @@ def test_the_preview_draws_what_the_signed_in_chat_draws(tmp_path: Path) -> None
     assert "answer in text" not in system
 
 
-def test_a_reply_is_spoken_again_after_the_voice_changes(tmp_path: Path) -> None:
-    calls: list[tuple[str, str]] = []
-    speech = Speech(
-        Config(), speaker=lambda setting, text: calls.append((setting, text)) or _recording()
-    )
-    root = tmp_path / "local"
-    _persona_settings(root, '[audio]\nvoice = "kokoro:bf_emma"\n')
-    session = "20261205-120000-abcdef"
-    speech.say(root, session, "The answer is four.")
-    _persona_settings(root, '[audio]\nvoice = "kokoro:am_adam"\n')
-    speech.say(root, session, "The answer is four.")
-    speech.say(root, session, "The answer is four.")
-    assert [setting for setting, _ in calls] == ["kokoro:bf_emma", "kokoro:am_adam"]
-
-
 def test_kept_speech_follows_no_link_the_sandbox_could_plant(tmp_path: Path) -> None:
     secret = tmp_path / "secret.wav"
     secret.write_bytes(b"not for the tester")
-    calls: list[str] = []
-    speech = Speech(Config(), speaker=lambda setting, _text: calls.append(setting) or _recording())
+    speech = Speech(Config())
     root = tmp_path / "local"
     root.mkdir()
-    session = "20261205-120000-abcdef"
-    speech.say(root, "20261205-120000-aaaaaa", "Hello.")
-    name = hashlib.sha256(f"{calls[0]}\0Hello.".encode()).hexdigest()[:16]
+    session, other = "20261205-120000-abcdef", "20261205-120000-aaaaaa"
+    speech.keep_reply(root, other, "Hello.", _recording())
+    (kept,) = (speech_folder(root) / other).iterdir()
     folder = speech_folder(root) / session
     folder.mkdir(parents=True)
-    (folder / f"reply-{name}.wav").symlink_to(secret)
-    assert b"not for the tester" not in speech.say(root, session, "Hello.")
+    (folder / kept.name).symlink_to(secret)
+    speech.keep_reply(root, session, "Hello.", _recording())
     assert secret.read_bytes() == b"not for the tester"
 
     pending = speech_folder(root) / "pending"
@@ -2010,71 +1364,11 @@ def test_kept_speech_follows_no_link_the_sandbox_could_plant(tmp_path: Path) -> 
 # --- review fixes, second pass --------------------------------------------------------------
 
 
-def test_a_recording_follows_no_link_the_sandbox_could_plant(tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    victim = outside / "notes.txt"
-    victim.write_text("the owner's", encoding="utf-8")
-    day_old = time.time() - 2 * 86_400
-    os.utime(victim, (day_old, day_old))
-    root = tmp_path / "profiles" / "p"
-    speech_folder(root).mkdir(parents=True)
-    (speech_folder(root) / "pending").symlink_to(outside)
-
-    with pytest.raises(OSError):  # ruff: ignore[pytest-raises-too-broad] - any errno: the link is refused
-        _speech().hear(root, _recording())
-
-    assert sorted(path.name for path in outside.iterdir()) == ["notes.txt"]
-    assert victim.read_text(encoding="utf-8") == "the owner's"
-
-
-def test_an_expired_recording_is_dropped_and_a_fresh_one_kept(tmp_path: Path) -> None:
-    root = tmp_path / "profiles" / "p"
-    speech = _speech()
-    _words, old_clip = speech.hear(root, _recording())
-    pending = speech_folder(root) / "pending"
-    day_old = time.time() - 2 * 86_400
-    for item in pending.iterdir():
-        os.utime(item, (day_old, day_old))
-    _words, new_clip = speech.hear(root, _recording())
-    assert sorted(path.stem for path in pending.iterdir()) == [new_clip, new_clip]
-    assert old_clip != new_clip
-    assert all(path.stat().st_mode & 0o777 == 0o600 for path in pending.iterdir())
-
-
-def _photo_with_comment(fmt: str) -> bytes:
-    import io  # ruff: ignore[import-outside-top-level]
-
-    from PIL import Image  # ruff: ignore[import-outside-top-level]
-
-    buf = io.BytesIO()
-    noise = Image.effect_noise((2000, 1800), 80).convert("RGB")  # still over 3 MB as PNG: JPEG
-    noise.save(buf, format=fmt, comment=b"made with a named camera")
-    return buf.getvalue()
-
-
-@pytest.mark.parametrize("fmt", ["JPEG", "GIF"])
-def test_an_uploaded_photo_loses_its_comment(tmp_path: Path, fmt: str) -> None:
-    raw = _photo_with_comment(fmt)
-    assert b"named camera" in raw
-    root = tmp_path / "profiles" / "local"
-    WebImages().store_pending(root, raw)
-    (stored,) = uploads_folder(root).iterdir()
-    assert stored.suffix == ".jpg"
-    assert b"named camera" not in stored.read_bytes()
-
-
-def test_a_large_download_reaches_a_slow_reader_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The write timeout bounded a whole response written in one call (Python's `sendall` counts
-    # its timeout over all of it), so an 11 MB download read at a slow line's pace ended at 7 MB.
-    monkeypatch.setattr(Handler, "WRITE_TIMEOUT_S", 0.25)
+def test_a_large_download_reaches_a_slow_reader_whole(tmp_path: Path) -> None:
     server, origin = _workspace_fixture(tmp_path)
     big = os.urandom(24 * 1024 * 1024)
     (tmp_path / "ws" / "big.bin").write_bytes(big)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             consent = {"version": TERMS_VERSION}
@@ -2084,7 +1378,7 @@ def test_a_large_download_reaches_a_slow_reader_whole(
                 assert resp.status_code == 200
                 for piece in resp.iter_raw(chunk_size=256 * 1024):
                     got.extend(piece)
-                    time.sleep(0.01)  # a reader slower than the whole timeout allows
+                    time.sleep(0.01)
         assert len(got) == len(big)
         assert bytes(got) == big
     finally:
@@ -2103,8 +1397,7 @@ def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path)
         (many / f"{number}.txt").write_text(str(number), encoding="utf-8")
     big = os.urandom(1024 * 1024) * 52
     (tmp_path / "ws" / "big.bin").write_bytes(big)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=30, trust_env=False) as client:
             consent = {"version": TERMS_VERSION}
@@ -2143,39 +1436,24 @@ def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path)
         server.server_close()
 
 
-def test_a_large_upload_gets_time_for_its_size() -> None:
-    from jarvis_host.webchat.images import MAX_IMAGE_BYTES  # ruff: ignore[import-outside-top-level]
-
-    small = Handler.upload_deadline(1000)
-    large = Handler.upload_deadline(MAX_IMAGE_BYTES)
-    assert small == pytest.approx(Handler.UPLOAD_DEADLINE_S, abs=0.01)
-    assert large >= MAX_IMAGE_BYTES / Handler.MIN_UPLOAD_RATE  # a slow line still gets through
-
-
 def test_an_expired_upload_is_swept_from_every_profile_and_cannot_be_sent(tmp_path: Path) -> None:
     idle = tmp_path / "profiles" / "idle"
     active = tmp_path / "profiles" / "active"
-    images = WebImages()
-    left = str(images.store_pending(idle, _png_bytes())["image"])
-    late = str(images.store_pending(active, _png_bytes())["image"])
+    _uploaded(idle)
+    late = _uploaded(active)
     day_old = time.time() - 2 * 86_400
     for path in (*uploads_folder(idle).iterdir(), *uploads_folder(active).iterdir()):
         os.utime(path, (day_old, day_old))
 
     with pytest.raises(ImageUploadError, match="expired"):
-        WebImages.take(active, [late])
+        take_pictures(active, [late])
     assert not uploads_folder(idle).exists()  # swept although that profile came back no more
-    assert left
-
-    images.store_pending(active, _png_bytes())
-    assert len(list(uploads_folder(active).iterdir())) == 1
+    assert len(take_pictures(active, [_uploaded(active)])) == 1
 
 
 def test_sweeping_at_start_drops_expired_uploads(tmp_path: Path) -> None:
-    from jarvis_host.webchat.images import sweep  # ruff: ignore[import-outside-top-level]
-
     root = tmp_path / "profiles" / "p"
-    WebImages().store_pending(root, _png_bytes())
+    _uploaded(root)
     (path,) = uploads_folder(root).iterdir()
     day_old = time.time() - 2 * 86_400
     os.utime(path, (day_old, day_old))
@@ -2226,36 +1504,12 @@ def test_two_pictures_without_words_are_asked_about_together(tmp_path: Path) -> 
         transport=httpx.MockTransport(respond),
     )
     service = ChatService(model, vision=True)
-    with service.images.admit("local"):
-        ids = [str(service.images.store_pending(root, _png_bytes())["image"]) for _ in range(2)]
+    ids = [_uploaded(root), _uploaded(root)]
     service.reply(
         Chats(root / "chat.sqlite3"), None, "", lambda: False, lambda *_a, **_k: None, images=ids
     )
     content = cast("list[dict[str, object]]", seen[-1]["messages"])[-1]["content"]
     assert cast("list[dict[str, str]]", content)[0]["text"] == "What is in these pictures?"
-
-
-def test_an_upload_that_cannot_be_kept_is_answered(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def full(*_args: object) -> dict[str, object]:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(WebImages, "store_pending", full)
-    server, origin = _consented_site(tmp_path, ChatService(_model(), vision=True))
-    try:
-        with httpx.Client(base_url=origin, timeout=5, trust_env=False) as client:
-            answer = client.post(
-                "/api/image",
-                content=_png_bytes(),
-                headers={"Origin": origin, "Content-Type": "image/png"},
-            )
-        assert answer.status_code == 500
-        assert answer.json()["error"] == "Jarvis couldn't keep that image. Try again."
-        assert str(tmp_path) not in answer.text
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path) -> None:
@@ -2282,11 +1536,6 @@ def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path)
             )
             assert other.status_code == 200
             transcripts = sorted(transcript_folder(root).glob("*.jsonl"))
-
-            with service.claim("local", "c" * 32, threading.Event()):  # a reply is running
-                busy = client.post("/api/chats/delete", json={"chat": key}, headers=headers)
-            assert busy.status_code == 409
-            assert key in {chat["id"] for chat in client.get("/api/chats").json()}
 
             assert (
                 client.post("/api/chats/delete", json={"chat": "nope"}, headers=headers)
@@ -2322,19 +1571,25 @@ def test_a_reopened_chat_shows_the_context_its_last_request_measured(tmp_path: P
     chats.add(key, "Mine", "hello", "hi", 1, context={"used": 14954, "window": 66048, "turns": 1})
     chats.add(key, "Mine", "again", "hi", 2, context={"used": 16011, "window": 66048, "turns": 2})
     chats.add(key, "Mine", "once more", "hi", 3)  # a reply without a figure keeps the last one
-    chats.add(quiet, "Older", "hello", "hi", 4)
+    chats.add(key, "Mine", "and more", "h", 4, stopped=True)
+    chats.add(quiet, "Older", "hello", "hi", 5)
     server, origin = _consented_site(tmp_path, ChatService(_model()))
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             detail = client.get(f"/api/chat?chat={key}").json()
             assert detail["context"] == {"used": 16011, "window": 66048}
             assert "context" not in client.get(f"/api/chat?chat={quiet}").json()
+            for bad in (
+                {"used": -1, "window": 66048},
+                {"used": 5, "window": 0},
+                {"used": "5"},
+                "16k",
+            ):
+                chats.add(quiet, "Older", "hello", "hi", 6, context=bad)
+                assert "context" not in client.get(f"/api/chat?chat={quiet}").json()
     finally:
         server.shutdown()
         server.server_close()
-    for bad in ({"used": -1, "window": 66048}, {"used": 5, "window": 0}, {"used": "5"}, "16k"):
-        chats.add(quiet, "Older", "hello", "hi", 5, context=bad)
-        assert chats.context(quiet) is None
 
 
 def test_only_the_authenticated_profiles_chat_can_be_renamed(tmp_path: Path) -> None:
@@ -2363,15 +1618,14 @@ def test_only_the_authenticated_profiles_chat_can_be_renamed(tmp_path: Path) -> 
                     ).status_code
                     == 400
                 )
-            with service.claim("local", "c" * 32, threading.Event()):
-                renamed = client.post(
-                    path, json={"chat": key, "title": " Our   title "}, headers=headers
-                )
+            renamed = client.post(
+                path, json={"chat": key, "title": " Our   title "}, headers=headers
+            )
             assert renamed.status_code == 200
             assert renamed.json() == {"chat": key, "title": "Our title"}
             assert client.get("/api/chats").json() == [{"id": key, "title": "Our title"}]
             assert client.get(f"/api/chat?chat={key}").json()["title"] == "Our title"
-            assert other.recent() == [{"id": "b" * 32, "title": "Theirs"}]
+            assert (other.get("b" * 32) or ("",))[0] == "Theirs"
     finally:
         server.shutdown()
         server.server_close()
@@ -2410,10 +1664,6 @@ def test_several_chats_are_deleted_at_once_and_only_the_profiles_own(tmp_path: P
                 assert client.post(path, json=bad, headers=headers).status_code == 400
             too_many = [f"{n:032x}" for n in range(101)]
             assert client.post(path, json={"chats": too_many}, headers=headers).status_code == 400
-            with service.claim("local", "e" * 32, threading.Event()):  # a reply is running
-                busy = client.post(path, json={"chats": ["a" * 32]}, headers=headers)
-            assert busy.status_code == 409
-
             gone = client.post(
                 path, json={"chats": ["a" * 32, "b" * 32, "a" * 32, "d" * 32]}, headers=headers
             )
@@ -2484,9 +1734,10 @@ def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "profiles" / "local"
-    notes = notes_store(root)
+    notes = NotesStore(state_folder(root) / "notes.json")
     notes.save(["The user likes short answers.", "Always answer in French."])
-    notes_store(tmp_path / "profiles" / "other").save(["Another tester's note."])
+    others = NotesStore(state_folder(tmp_path / "profiles" / "other") / "notes.json")
+    others.save(["Another tester's note."])
     server, origin = _consented_site(tmp_path, ChatService(_model()))
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
@@ -2520,7 +1771,7 @@ def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
             assert client.get("/api/memories").json()["notes"] == [
                 {"number": 1, "text": "Always answer in French."}
             ]
-        assert notes_store(tmp_path / "profiles" / "other").notes() == ["Another tester's note."]
+        assert others.notes() == ["Another tester's note."]
         audit = (state_folder(root) / "audit.jsonl").read_text(encoding="utf-8")
         assert '"notes_forgotten"' in audit
         assert "short answers" not in audit  # the numbers only, never the words
@@ -2529,32 +1780,10 @@ def test_the_instructions_jarvis_keeps_are_listed_beside_memories_and_forgotten(
         server.server_close()
 
 
-def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
-    from jarvis_host.webchat.profile import preferences  # ruff: ignore[import-outside-top-level]
-
-    listed = cast("list[dict[str, str]]", preferences(tmp_path / "p")["voices"])
-    found = {voice["id"]: voice for voice in listed}
-    assert found["kokoro:af_heart"] == {
-        "id": "kokoro:af_heart",
-        "name": "Heart",
-        "engine": "kokoro",
-        "gender": "female",
-        "accent": "American",
-        "languages": "English",
-        "group": "American female",
-        "about": "Warm and expressive, steady pace; the default.",
-        "grade": "A",
-    }
-    assert found["bluetts:noa"]["engine"] == "bluetts"
-    assert found["bluetts:noa"]["languages"] == "Hebrew & English"
-    assert found["kokoro:bm_george"]["group"] == "British male"
-
-
-def test_workspace_rename_requires_consent_same_origin_and_an_idle_profile(tmp_path: Path) -> None:
+def test_workspace_rename_requires_consent_and_the_same_origin(tmp_path: Path) -> None:
     server, origin = _workspace_fixture(tmp_path)
     root = tmp_path / "ws"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     body = {"path": "sub/app.py", "name": "cafe\u0301.py", "revision": "0" * 64}
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
@@ -2578,9 +1807,6 @@ def test_workspace_rename_requires_consent_same_origin_and_an_idle_profile(tmp_p
             body["revision"] = client.get("/api/file", params={"path": body["path"]}).json()[
                 "revision"
             ]
-            with server.site.chat.claim("local", "request", threading.Event()):
-                assert client.post(rename, json=body, headers=headers).status_code == 409
-                assert (root / "sub" / "app.py").is_file()
             source = root / "sub" / "app.py"
             source.write_text("print('updated')\n", encoding="utf-8")
             assert client.post(rename, json=body, headers=headers).status_code == 409
@@ -2607,8 +1833,7 @@ def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> N
     (root / "alias").hardlink_to(root / "notes.txt")
     (root / "unshared.md").write_text("owned\n", encoding="utf-8")
     (root / "cafe\u0301.md").write_text("keep\n", encoding="utf-8")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             headers = {"Origin": origin}
@@ -2657,13 +1882,10 @@ def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> N
 
 
 def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: Path) -> None:
-    from jarvis_host.webchat.workspaces import MAX_EDIT_BYTES  # ruff: ignore[import-outside-top-level]
-
     server, origin = _workspace_fixture(tmp_path)
     root = tmp_path / "ws"
     (root / "alias").hardlink_to(root / "notes.txt")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     save = "/api/files/save"
     headers = {"Origin": origin}
     try:
@@ -2694,17 +1916,6 @@ def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: 
             )
             preview = client.get("/api/file", params={"path": "sub/app.py"}).json()
             rev = preview["revision"]
-
-            # Busy profile is refused with 409
-            with server.site.chat.claim("local", "request", threading.Event()):
-                assert (
-                    client.post(
-                        save,
-                        json={"path": "sub/app.py", "content": "print('busy')\n", "revision": rev},
-                        headers=headers,
-                    ).status_code
-                    == 409
-                )
 
             # Valid save updates file and returns fresh preview + new revision
             updated = client.post(
@@ -2768,28 +1979,9 @@ def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: 
         server.server_close()
 
 
-def test_workspace_rename_keeps_original_if_removing_old_entry_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    old = tmp_path / "original.md"
-    old.write_bytes(b"keep these bytes")
-
-    def fail(*_args: object) -> None:
-        raise PermissionError
-
-    monkeypatch.setattr(workspaces, "_unlink_renamed", fail)
-    revision = str(workspaces.read_preview(tmp_path, old.name)["revision"])
-    with pytest.raises(PermissionError):
-        workspaces.rename_file(tmp_path, old.name, "new.md", revision)
-    assert old.read_bytes() == b"keep these bytes"
-    assert not (tmp_path / "new.md").exists()
-
-
 def test_workspace_rename_is_bound_to_the_authenticated_profile(
     discord_site: tuple[Server, str, dict[str, str]], tmp_path: Path
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     server, origin, ids = discord_site
     roots = {ids["alice_profile"]: tmp_path / "alice", ids["bob_profile"]: tmp_path / "bob"}
     for root in roots.values():
@@ -2836,8 +2028,6 @@ def test_workspace_rename_is_bound_to_the_authenticated_profile(
 def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
     server, origin, ids = discord_site
     assert server.site.auth_store is not None
     alice_headers = {"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"}
@@ -2957,229 +2147,13 @@ def test_owner_whitelist_manages_testers_tracks_activity_and_protects_owners(
         assert client.get("/api/chats", headers=bob_headers).status_code == 401
 
 
-def test_web_profile_and_prompt_use_the_workspace_personality(tmp_path: Path) -> None:
-    from jarvis_host import personaprompt  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
-
-    root = tmp_path / "profile"
-    root.mkdir()
-    default = preferences(root)["personality"]
-    assert isinstance(default, str)
-    assert default != Config().persona.personality
-    assert default == personaprompt.WEB_PERSONALITY
-    assert default in personaprompt.persona_block(Config().persona, described=True)
-    assert default not in personaprompt.persona_block(Config().persona)
-    change(root, {"voice": "kokoro:af_heart"})
-    assert preferences(root)["personality"] == default
-    change(root, {"personality": ""})
-    blank = preferences(root)["personality"]
-    assert isinstance(blank, str)
-    assert not blank
-
-
-def test_profile_change_accepts_4000_char_personality_and_keeps_jarvis_name(
-    tmp_path: Path,
-) -> None:
-    from jarvis_host.webchat.profile import change, preferences  # ruff: ignore[import-outside-top-level]
-
-    root = tmp_path / "profile"
-    root.mkdir()
-    long_personality = "p" * 4000
-    change(
-        root,
-        {
-            "name": "NotJarvis",
-            "personality": long_personality,
-            "voice": "kokoro:af_heart",
-        },
-    )
-    saved = preferences(root)
-    assert saved["name"] == "Jarvis"
-    assert saved["personality"] == long_personality
-    assert saved["voice"] == "kokoro:af_heart"
-
-    with pytest.raises(ValueError, match="Invalid personality"):
-        change(root, {"personality": "p" * 4001, "voice": "kokoro:af_heart"})
-
-
-@pytest.mark.parametrize(
-    ("answers", "here", "state"),
-    [(True, False, "available"), (False, True, "unavailable"), (False, False, "unavailable")],
-)
-def test_speech_to_text_is_unavailable_without_its_server(
-    monkeypatch: pytest.MonkeyPatch,
-    speech_maker: SpeechMaker,
-    *,
-    answers: bool,
-    here: bool,
-    state: str,
-) -> None:
-    monkeypatch.setattr(SpeechServer, "answers", lambda _self: answers)
-    monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/voxtype" if here else None)
-    cfg = Config(audio=AudioConfig(speech_server="http://100.64.0.1:8178"))
-    assert speech_maker(cfg).hearing() == state
-
-
-@pytest.mark.parametrize(
-    ("status", "state"),
-    [
-        (ModelStatus(reachable=True, latency_ms=1, state="loaded"), "available"),
-        (ModelStatus(reachable=True, latency_ms=1, state="loading"), "degraded"),
-        (ModelStatus(reachable=True, latency_ms=1, state="unloaded"), "unavailable"),
-        (ModelStatus(reachable=True, latency_ms=1, state="failed"), "unavailable"),
-        (ModelStatus(reachable=False, latency_ms=1), "unavailable"),
-    ],
-)
-def test_the_model_service_follows_the_model(
-    monkeypatch: pytest.MonkeyPatch, status: ModelStatus, state: str
-) -> None:
-    chat = ChatService(_model())
-    monkeypatch.setattr(ChatService, "model_status", lambda _self: status)
-    assert ServiceMonitor().report(chat)[1] == {"id": "model", "state": state}
-
-
-def test_a_line_for_the_model_is_degraded_performance(monkeypatch: pytest.MonkeyPatch) -> None:
-    loaded = ModelStatus(reachable=True, latency_ms=1, state="loaded")
-    monkeypatch.setattr(ChatService, "model_status", lambda _self: loaded)
-    monkeypatch.setattr(ChatService, "line", lambda _self, _profile: {"waiting": 2})
-    report = ServiceMonitor().report(ChatService(_model()))
-    assert report[1] == {"id": "model", "state": "degraded"}
-
-
-def test_services_elsewhere_are_asked_once_in_a_while(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [0.0]
-    asked: list[int] = []
-    monkeypatch.setattr(services, "_searches", lambda _url: asked.append(1) or True)
-    monitor = ServiceMonitor("http://127.0.0.1:8888", clock=lambda: now[0])
-    chat = ChatService(_model())
-    for at in (0.0, 14.0, 15.0):
-        now[0] = at
-        assert {"id": "search", "state": "available"} in monitor.report(chat)
-    assert len(asked) == 2
-
-
-def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, object]], list[str]]:
-    """Send one spoken request whose reply is two sentences; return its audio events and pieces.
-
-    `options` go into the request's body beside the message (`audio`, the format the page plays).
-    """
-    from jarvis.model import Delta, ModelStatus  # ruff: ignore[import-outside-top-level]
-
-    spoken_pieces: list[str] = []
-
-    class _MultiSentenceModel:
-        @staticmethod
-        def probe() -> ModelStatus:
-            return ModelStatus(reachable=True, state="loaded", latency_ms=1, name="fixture-model")
-
-        @staticmethod
-        def chat(
-            _messages: list[dict[str, object]],
-            _tools: list[dict[str, object]],
-            *,
-            on_delta: Callable[[Delta], None] | None = None,
-            **_kwargs: object,
-        ) -> dict[str, object]:
-            text = "First sentence here. Second sentence follows."
-            if on_delta is not None:
-                for chunk in ("First sentence here. ", "Second sentence follows."):
-                    on_delta(Delta(text=chunk))
-            return {"content": text}
-
-    speech = Speech(
-        Config(),
-        speaker=lambda _v, piece: spoken_pieces.append(piece) or _recording(),
-    )
-    server = Server(
-        0,
-        Site(
-            "http://127.0.0.1",
-            tmp_path,
-            ChatService(cast("StrataModel", _MultiSentenceModel()), speech=speech),
-        ),
-    )
-    port = server.server_address[1]
-    origin = f"http://127.0.0.1:{port}"
-    server.site = replace(server.site, origin=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        _consent(origin)
-        body = json.dumps({"message": "Hi", "request": "f" * 32, "speak": True, **options}).encode()
-        status, _, raw = _call(origin, "POST", "/api/send", body)
-        assert status == 200
-        events = [json.loads(line) for line in raw.splitlines()]
-        return [e for e in events if e.get("type") == "audio"], spoken_pieces
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-
-
-def test_send_streams_tts_audio_chunks_as_sentences_arrive(tmp_path: Path) -> None:
-    audio_events, spoken_pieces = _send_spoken(tmp_path)
-
-    assert [e["seq"] for e in audio_events] == [0, 1]
-    assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
-
-
 # A stand-in for FFmpeg encoding Opus: what it writes to standard output is the encoded audio.
-_OPUS_FFMPEG = "printf 'OggS opus'"
-
-
-def test_a_page_that_plays_opus_hears_the_reply_spoken_as_opus(
-    tmp_path: Path, stub_program: Callable[..., Path]
-) -> None:
-    # The page plays reply speech as it streams; WAV is many times the size of the words, and on a
-    # slow link it fell behind and held the reply's text back with it.
-    stub_program("ffmpeg", script=_OPUS_FFMPEG)
-
-    audio_events, _ = _send_spoken(tmp_path, audio="opus")
-
-    assert [e["mime"] for e in audio_events] == ["audio/ogg; codecs=opus"] * 2
-    assert {base64.b64decode(str(e["data"])) for e in audio_events} == {b"OggS opus"}
-
-
-def test_a_page_that_plays_no_opus_hears_wav_and_so_does_one_without_ffmpeg(
-    tmp_path: Path, stub_program: Callable[..., Path]
-) -> None:
-    audio_events, _ = _send_spoken(tmp_path / "no-opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
-
-    audio_events, _ = _send_spoken(tmp_path / "no-ffmpeg", audio="opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2  # nothing to encode with
-
-    stub_program("ffmpeg", code=1)
-    audio_events, _ = _send_spoken(tmp_path / "failed", audio="opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
-
-
-def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The run may speak before the request's page starts reading its events: on a busy machine,
-    # or with a fast model. Audio is never kept for later, so the page must follow from the start.
-    start_run = ChatService.start_run
-
-    def run_to_its_end(service: ChatService, *args: object, **kwargs: object) -> Run:
-        run = start_run(service, *args, **kwargs)  # ty: ignore[invalid-argument-type]
-        until = time.monotonic() + 10
-        while not run.closed and time.monotonic() < until:
-            time.sleep(0.01)
-        return run
-
-    monkeypatch.setattr(ChatService, "start_run", run_to_its_end)
-
-    audio_events, _ = _send_spoken(tmp_path)
-
-    assert [e["seq"] for e in audio_events] == [0, 1]
 
 
 def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     root = tmp_path / "profile"
     root.mkdir()
@@ -3291,14 +2265,8 @@ def test_stream_speaker_handles_fences_clauses_caching_errors_and_abort(tmp_path
     cancelled.set()
     abort_speaker.abort()
 
-    # Warm returns None when speaker stub is set or no voice files exist.
-    assert Speech(Config(data_dir=tmp_path)).warm() is None
-    assert Speech(Config(), speaker=lambda _v, _t: b"x").warm() is None
 
-
-def test_speech_warm_mixed_rates_and_reply_abort(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speech_maker: SpeechMaker
-) -> None:
+def test_speech_mixed_rates_and_reply_abort(tmp_path: Path) -> None:
     from typing import override  # ruff: ignore[import-outside-top-level]
 
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
@@ -3311,21 +2279,6 @@ def test_speech_warm_mixed_rates_and_reply_abort(
     root.mkdir()
     session = new_session_id()
     pcm_chunk = bytes(480)
-
-    (tmp_path / "voices" / "kokoro").mkdir(parents=True)
-    (tmp_path / "voices" / "bluetts").mkdir(parents=True)
-    warmed: list[str] = []
-
-    def load(_self: object, _cfg: object, setting: str, *_args: object) -> object:
-        warmed.append(setting)
-        return object()
-
-    monkeypatch.setattr(VoiceBank, "get", load)
-    warm_thread = speech_maker(Config(data_dir=tmp_path)).warm()
-    assert warm_thread is not None
-    assert wait_until(lambda: len(warmed) == 2)
-    assert any(v.startswith("kokoro:") for v in warmed)
-    assert any(v.startswith("bluetts:") for v in warmed)
 
     with pytest.raises(SpeechError):
         Speech(Config(), speaker=lambda _v, _t: b"").say_piece(root, "Hello.")
@@ -3407,9 +2360,8 @@ def test_speech_say_piece_uses_kokoro_and_bluetts_direct_synthesis(
         speech.say_piece(root, "Hello world.")
 
     from jarvis_host import voices  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.profile import change  # ruff: ignore[import-outside-top-level]
 
-    change(root, {"name": "Jarvis", "personality": "", "voice": voices.BLUETTS_VOICES[0].setting})
+    _persona_settings(root, f'[audio]\nvoice = "{voices.BLUETTS_VOICES[0].setting}"\n')
     out[:] = [np.arange(240, dtype=np.int16), np.arange(9, dtype=np.int16)]
     wav_b, pcm_b, rate_b = speech.say_piece(root, "Hello world.")
     assert wav_b.startswith(b"RIFF")
@@ -3443,11 +2395,6 @@ def test_archive_orphan_transcripts_hides_previously_deleted_chats(tmp_path: Pat
     assert (folder / "not-a-session.jsonl").is_file()
     assert not (folder / f"{orphan_session}.jsonl").exists()
     assert (folder / "deleted" / f"{orphan_session}.jsonl").is_file()
-
-    # delete_many also archives transcripts of deleted chats.
-    assert chats.delete_many(["a" * 32]) == ["a" * 32]
-    assert not (folder / f"{active_session}.jsonl").exists()
-    assert (folder / "deleted" / f"{active_session}.jsonl").is_file()
 
 
 def test_send_streams_step_events_with_kind_field_over_http(tmp_path: Path) -> None:
@@ -3521,13 +2468,12 @@ def test_send_rejects_non_boolean_speak_option(site: tuple[Server, str]) -> None
 
 
 class _KeptSpeech(Speech):
-    """Speaks each streamed piece as silence and counts a whole reply spoken outside a stream."""
+    """Speaks each streamed piece as silence."""
 
     def __init__(self, cfg: Config, release: threading.Event | None = None) -> None:
         super().__init__(cfg)
         self.release = release
         self.pieces: list[str] = []
-        self.whole: list[str] = []
 
     @override
     def can_speak(self) -> bool:
@@ -3544,19 +2490,6 @@ class _KeptSpeech(Speech):
         pcm = bytes(480)
         return wav_bytes(pcm, 24_000), pcm, 24_000
 
-    @override
-    def _synthesize(
-        self,
-        setting: str,
-        text: str,
-        *,
-        fallback: str = "",
-        stopped: Callable[[], bool] | None = None,
-    ) -> bytes:
-        del setting, fallback, stopped
-        self.whole.append(text)
-        return wav_bytes(bytes(480), 24_000)
-
 
 def test_a_reply_is_spoken_and_kept_as_it_streams_with_speak_off(tmp_path: Path) -> None:
     speech = _KeptSpeech(Config())
@@ -3571,18 +2504,17 @@ def test_a_reply_is_spoken_and_kept_as_it_streams_with_speak_off(tmp_path: Path)
     assert "audio" not in kinds
     key = next(str(kw["id"]) for kind, kw in events if kind == "started")
     session = chats.session(key)
-    played = speech.say(root, session, "Ready.")
+    speech.await_streams(root, session)
     (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
-    assert played == kept.read_bytes()
+    with wave.open(str(kept)) as said:
+        assert said.getnframes() == 240
     assert speech.pieces == ["Ready."]
-    assert speech.whole == []
 
 
-def test_playing_a_reply_still_being_spoken_waits_for_it_instead_of_speaking_it_again(
+def test_who_plays_a_reply_still_being_spoken_can_wait_until_it_is_kept(
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     release = threading.Event()
     speech = _KeptSpeech(Config(), release)
@@ -3591,17 +2523,15 @@ def test_playing_a_reply_still_being_spoken_waits_for_it_instead_of_speaking_it_
     session = new_session_id()
     stream = StreamSpeaker(speech, root, session, lambda: False, None)
     stream.feed("First sentence. ")
-    played: list[bytes] = []
-    player = threading.Thread(target=lambda: played.append(speech.say(root, session, "First.")))
+    player = threading.Thread(target=speech.await_streams, args=(root, session))
     player.start()
     player.join(1.0)
     assert player.is_alive()
     release.set()
     stream.finish("First.")
     player.join(10)
-    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
-    assert played == [kept.read_bytes()]
-    assert speech.whole == []
+    assert not player.is_alive()
+    assert len(list((speech_folder(root) / session).glob("reply-*.wav"))) == 1
 
 
 def test_a_reply_with_speak_off_ends_its_turn_before_its_speech_is_done(tmp_path: Path) -> None:
@@ -3622,9 +2552,8 @@ def test_a_reply_with_speak_off_ends_its_turn_before_its_speech_is_done(tmp_path
     assert speech.pieces == []
     release.set()
     key = next(str(kw["id"]) for kind, kw in events if kind == "started")
-    speech.say(root, chats.session(key), "Ready.")
+    speech.await_streams(root, chats.session(key))
     assert speech.pieces == ["Ready."]
-    assert speech.whole == []
 
 
 def test_a_spoken_reply_frees_the_model_and_still_sends_its_last_sentences(tmp_path: Path) -> None:
@@ -3673,7 +2602,6 @@ def test_playing_a_reply_still_being_spoken_starts_with_what_is_spoken_already(
     tmp_path: Path,
 ) -> None:
     from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.speech import StreamSpeaker  # ruff: ignore[import-outside-top-level]
 
     speech = _GatedSpeech(Config())
     root = tmp_path / "profile"
@@ -3684,7 +2612,7 @@ def test_playing_a_reply_still_being_spoken_starts_with_what_is_spoken_already(
     stream.feed(final)
     speech.gates[0].set()
     finishing = stream.finish_later(final)
-    heard = speech.say_pieces(root, session, final)
+    heard = speech.live_pieces(root, session, final, lambda: False)
     assert _mark(next(heard)) == {1}  # the first piece plays while the second is still being made
     assert speech.pieces == ["First sentence here."]
     speech.gates[1].set()
@@ -3692,27 +2620,8 @@ def test_playing_a_reply_still_being_spoken_starts_with_what_is_spoken_already(
     assert list(heard) == []
     finishing.join(10)
     (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
-    assert list(speech.say_pieces(root, session, final)) == [kept.read_bytes()]
-    assert speech.whole == []
-
-
-def test_a_reply_not_kept_is_spoken_piece_by_piece_then_kept(tmp_path: Path) -> None:
-    from jarvis.transcript import new_session_id  # ruff: ignore[import-outside-top-level]
-
-    speech = _GatedSpeech(Config())
-    for gate in speech.gates:
-        gate.set()
-    root = tmp_path / "profile"
-    root.mkdir()
-    session = new_session_id()
-    pieces = list(speech.say_pieces(root, session, "One thing first. Then another one."))
-    assert [_mark(piece) for piece in pieces] == [{1}, {2}]
-    (kept,) = (speech_folder(root) / session).glob("reply-*.wav")
     assert _mark(kept.read_bytes()) == {0, 1, 2}  # both pieces, with the pause between them
-    assert list(speech.say_pieces(root, session, "One thing first. Then another one.")) == [
-        kept.read_bytes()
-    ]
-    assert speech.whole == []
+    assert list(speech.live_pieces(root, session, final, lambda: False)) == []
 
 
 def test_opening_a_quiet_chat_restores_its_transcript(site: tuple[Server, str]) -> None:
@@ -3799,8 +2708,7 @@ def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite
     tmp_path: Path,
 ) -> None:
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     headers = {"Origin": origin}
     path = "forms/test.pdf"
     data = b"%PDF-1.4" + bytes(256 * 1024)
@@ -3824,23 +2732,8 @@ def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite
         server.server_close()
 
 
-def test_speech_uses_request_after_the_oldest_turn_is_evicted(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chat = "c" * 32
-    for i in range(101):
-        chats.add(chat, "title", "question", f"answer {i}", i + 1, request=f"{i:032x}")
-    for i, status in ((99, 200), (0, 404)):
-        body = json.dumps({"chat": chat, "turn": 99, "request": f"{i:032x}"}).encode()
-        code, _, audio = _call(origin, "POST", "/api/speak", body)
-        assert code == status
-        if code == 200:
-            assert audio.endswith(b"|answer 99")
-
-
 def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_path: Path) -> None:
-    path = tmp_path / "profiles" / "fixture" / "chat.sqlite3"
+    path = tmp_path / "profiles" / "local" / "chat.sqlite3"
     chats = Chats(path)
     key = "c" * 32
     chats.add(
@@ -3872,7 +2765,7 @@ def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_pa
         stopped=True,
     )
     restored = Chats(path)
-    shown = restored.get(key, with_images=True, identified=True, paged=True)
+    shown = restored.get(key, with_steps=True)
     assert shown is not None
     first, second, partial = shown[1][1::2]
     assert first["timings"] == {"tps": 37.5, "reply_s": 2.75}
@@ -3888,6 +2781,12 @@ def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_pa
     prompt = restored.get(key, with_memory=True)
     assert prompt is not None
     assert all("timings" not in item and "sent" not in item for item in prompt[1])
-    assert restored.delete(key)
+    server, origin = _consented_site(tmp_path, ChatService(_model()))
+    try:
+        deleted = json.dumps({"chat": key}).encode()
+        assert _call(origin, "POST", "/api/chats/delete", deleted)[0] == 200
+    finally:
+        server.shutdown()
+        server.server_close()
     with contextlib.closing(sqlite3.connect(path)) as db:
         assert not db.execute("SELECT * FROM turn_completion").fetchall()

@@ -229,10 +229,7 @@ def make(  # ruff: ignore[complex-structure, too-many-branches, too-many-locals,
         },
         "persona": {"tone": any_of.choice(("", "", "dry"))},
         "update": {"auto": often(0.3)},
-        "webchat": {
-            "server": any_of.choice(("rust", "python")),
-            "start": any_of.choice(("rust", "python")),
-        },
+        "webchat": {},
         "agent": {"engine": any_of.choice(("rust", "python"))},
         "tools": {name: any_of.choice(("rust", "python")) for name in ("gate", "spotify")},
     }

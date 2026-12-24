@@ -1,7 +1,6 @@
 //! What the log hears of a request: how it ended here, never what it was for.
 //!
-//! Each has one line, as the Python server would write it when it serves alone. For a request that it
-//! was handed, its own line is that one, and this program's only says what went wrong beside it.
+//! Each has one line.
 
 use std::{
     hash::{BuildHasher as _, RandomState},
@@ -76,8 +75,7 @@ impl Told {
         self.ended = (Outcome::Ok, "");
     }
 
-    /// Logs a request that this program answered instead of the Python server, as that logs its own
-    /// (`weblog.Exchange`): one that only read, quickly and well, is a measurement.
+    /// Logs a request: one that only read, quickly and well, is a measurement.
     pub fn answered(&self, wanted: &Wanted, status: StatusCode) {
         let is_read = matches!(wanted.method, "GET" | "HEAD" | "OPTIONS");
         let (level, outcome) = if status.is_server_error() {
@@ -111,13 +109,8 @@ impl Told {
 
     /// What becomes of a request that has no answer here.
     pub fn halted(&mut self, wanted: &Wanted, halt: Halt) -> Answered {
-        match halt {
-            Halt::HandOn => Answered::HandOn,
-            Halt::Broken(error) => {
-                self.unfinished(wanted, &error);
-                Answered::Failed
-            }
-        }
+        self.unfinished(wanted, &halt.0);
+        Answered::Failed
     }
 
     pub fn sign_in(&self, wanted: &Wanted, sign_in: &SignIn) {

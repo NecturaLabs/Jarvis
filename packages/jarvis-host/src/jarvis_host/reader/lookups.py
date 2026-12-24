@@ -1,11 +1,12 @@
 """The four look-ups of the terminal client, over the web tools' clients (ADR 0070, 0087).
 
-`jarvis-reader` runs them for the Rust program, and the Python server while it answers by itself.
+`jarvis-reader` runs them for the Rust program.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import threading
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
@@ -27,7 +28,6 @@ from jarvis_host.web.found import (
 )
 from jarvis_host.web.online import web_ops
 from jarvis_host.webchat.web_state import snapshot_web_state
-from jarvis_host.webchat.webfilter import known
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping, Sequence
@@ -125,7 +125,10 @@ class LookUps:
 
 def listed(found: Found) -> frozenset[str]:
     """Return the addresses and posts that searches listed, which may be opened unasked."""
-    return known(snapshot_web_state(found))
+    state = json.loads(snapshot_web_state(found) or "{}")
+    return frozenset(
+        str(value) for name in ("results", "posts") for _, value in state.get(name, ())
+    )
 
 
 def _refusal(status: HTTPStatus, why: str) -> dict[str, object]:

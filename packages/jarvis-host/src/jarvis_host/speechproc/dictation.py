@@ -1,4 +1,4 @@
-"""The words of a recording that is still being made (`webchat/listen.py` sends the sound).
+"""The words of a recording that is still being made (`jarvis-web` sends the sound).
 
 A pass transcribes everything since the last cut, always with Whisper's full window: a shorter one
 makes it repeat itself. Past `WINDOW_S` the sound is cut at its quietest moment and the words

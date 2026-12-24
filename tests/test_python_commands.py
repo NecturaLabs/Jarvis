@@ -13,7 +13,6 @@ from python_commands import by_name, main, spoken
 
 from jarvis import profiles
 from jarvis_host.cli import frontends, run, say, speech, speechproc
-from jarvis_host.webchat import __main__ as webchat
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -80,25 +79,6 @@ def test_any_other_line_is_refused_and_told_what_to_run(
     said = capsys.readouterr()
     assert not said.out
     assert "Run jarvisctl itself" in said.err
-
-
-@pytest.mark.parametrize(("ends", "code"), [(None, 0), (0, 0), (3, 3), ("a reason", 1)])
-def test_the_web_gets_its_options_and_its_exit_code_is_kept(
-    monkeypatch: pytest.MonkeyPatch, ends: int | str | None, code: int
-) -> None:
-    asked: list[list[str]] = []
-    before = sys.argv
-
-    def serve() -> None:
-        asked.append(sys.argv)
-        if ends is not None:
-            raise SystemExit(ends)
-
-    monkeypatch.setattr(webchat, "main", serve)
-
-    assert main(["webchat", "serve", "--state-dir=x y", "--local"]) == code
-    assert asked == [["jarvisctl webchat", "--state-dir=x y", "--local"]]
-    assert sys.argv is before
 
 
 def test_what_takes_too_long_is_said_in_a_sentence(

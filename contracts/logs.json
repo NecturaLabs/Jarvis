@@ -18,7 +18,7 @@
       "error": "ConnectError",
       "duration_ms": 412,
       "exc": "Traceback (most recent call last): ...",
-      "logger": "jarvis_host.webchat.server",
+      "logger": "jarvis_host.webchat.chat",
       "thread": "MainThread"
     }
   },
@@ -154,6 +154,7 @@
     "web.audit.overrun": "The engine of a request told of more decisions than the audit log keeps for one: no more of them are kept",
     "web.audit.unwritten": "The audit log of a request was not written: what kind of error stopped it",
     "web.transcript.unwritten": "The transcript of a request was not written: what kind of error stopped it",
+    "web.uncounted": "What a request used could not be counted against the limits of its account",
     "web.queue.unsaved": "Messages that wait could not be saved: a restart loses what changed",
     "web.runs.resumed": "Requests that a restart cut go on",
     "web.work.unreadable": "The Rust web server said something of a request that Python could not read: the work ended",

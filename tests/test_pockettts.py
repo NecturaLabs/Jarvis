@@ -22,8 +22,6 @@ from jarvis_host.cloning.fit import DEV_VAL_LINES
 from jarvis_host.cloning.pocket import PocketEncoder, pocket_speaker, resample_24k
 from jarvis_host.cloning.recordings import Clip
 from jarvis_host.pocket_tone import Tone, spectrum
-from jarvis_host.webchat.profile import change, preferences
-from jarvis_host.webchat.speech import Speech, SpeechError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -300,17 +298,8 @@ def test_pockettts_config_catalogue_fallback_and_webchat(tmp_path: Path) -> None
         "pockettts:butler", "שלום עולם", "", tmp_path, pockettts=pocket_cfg
     ) == ("bluetts:adam", "שלום עולם")
 
-    # Webchat profile, catalogue and live preview.
-    root = tmp_path / "profile"
-    prefs = preferences(root, pockettts=pocket_cfg)
-    listed = prefs["voices"]
-    assert isinstance(listed, list)
-    assert "pockettts:butler" in [v["id"] for v in listed]
-    change(root, {"voice": "pockettts:butler", "fallback_voice": ""}, pockettts=pocket_cfg)
-    assert preferences(root, pockettts=pocket_cfg)["voice"] == "pockettts:butler"
 
-
-def test_pockettts_webchat_preview_and_cli(
+def test_pockettts_doctor_and_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     voice_path = tmp_path / "butler.npz"
@@ -318,21 +307,10 @@ def test_pockettts_webchat_preview_and_cli(
     pocket_cfg = config.PocketTtsConfig(
         voices={"butler": PocketTtsVoiceConfig(file=voice_path, gender="male")}
     )
-    calls: list[str] = []
     cfg = config.Config(
         data_dir=tmp_path,
         audio=config.AudioConfig(voice="pockettts:butler", pockettts=pocket_cfg),
     )
-    speech = Speech(
-        cfg=cfg,
-        speaker=lambda setting, _text: (calls.append(setting), b"RIFFwav")[1],
-    )
-    assert speech.preview_voice("pockettts:butler") == b"RIFFwav"
-    assert speech.preview_voice("pockettts:butler") == b"RIFFwav"
-    assert calls == ["pockettts:butler"]
-    with pytest.raises(SpeechError):
-        speech.preview_voice("kokoro:af_heart")
-
     checks, _notes = cli_doctor.essential_checks(cfg)
     checked_what = [what for _ok, what, _fix in checks]
     assert any("flow_lm_main_int8.onnx" in what for what in checked_what)

@@ -149,7 +149,7 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     let read = line::read(&texts);
     let python = &environment.join(PYTHON);
     let asked = match read {
-        // Neither does the voice, nor Jarvis Web, end because its programs are behind: Python says so.
+        // The voice does not end because its programs are behind: Python says so.
         Ok(Read::Command(asked)) if SERVICES.contains(&asked.command) => {
             return Ok(match agent {
                 true => interactive(asked.command),
@@ -157,9 +157,8 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
             });
         }
         Ok(Read::Command(asked)) if matches!(asked.command, "doctor" | "update") => asked,
-        Ok(Read::Command(asked)) if !agent && serves(&asked) && !is_current(environment) => {
-            return Ok(served_by_python(python, &asked));
-        }
+        // Nor does Jarvis Web, whose own program is looked at before it starts.
+        Ok(Read::Command(asked)) if !agent && serves(&asked) => asked,
         // An older program would answer for another version.
         _ if !is_current(environment) => return Err(another(environment, python)),
         Err(Wrong { at, why }) => return Ok(misread(&texts, &at, &why, agent)),
@@ -200,7 +199,6 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     let done = match &*texts {
         ["webchat", "serve", options @ ..] if !agent => {
             webchat::serve(options, environment, &place)
-                .map(|answer| answer.unwrap_or_else(|| served_by_python(python, &asked)))
         }
         _ => command(&asked, agent, &place, &mut notes),
     };
@@ -216,12 +214,6 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
 /// Whether a line starts Jarvis Web.
 fn serves(asked: &Asked) -> bool {
     asked.command == "webchat" && asked.action == Some("serve")
-}
-
-/// Has Python be Jarvis Web, with the options that were given.
-fn served_by_python(python: &Path, asked: &Asked) -> Answer {
-    let words = ["webchat", "serve"].map(str::to_owned);
-    of_python(python, words.into_iter().chain(asked.in_full()))
 }
 
 /// Has Python answer (`jarvis_host/cli/__main__.py`).

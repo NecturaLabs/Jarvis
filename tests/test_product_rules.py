@@ -35,10 +35,6 @@ HTTPX_FILES = {
     "jarvis/web/page.py": "reads a web page a search returned, through web/guard.py's client",
     "jarvis_host/audio/speechserver.py": "the client of the owner's own speech-to-text server, at "
     "an address on their private network only (ADR 0057)",
-    "jarvis_host/webchat/auth.py": "Discord and Google sign-in for approved users (ADRs 0046 and "
-    "0047)",
-    "jarvis_host/webchat/services.py": "asks the local SearXNG search service whether it is up "
-    "(loopback only)",
     "jarvis_host/spotify/api.py": "the Spotify Web API client",
     "jarvis_host/spotify/auth.py": "the Spotify OAuth token exchange",
 }
@@ -60,8 +56,7 @@ SUBPROCESS_FILES = {
     "the speech process's unit while the server runs (ADR 0069)",
     "jarvis_host/webchat/workspaces.py": "mkfs.ext4 and fuse2fs for each browser profile's "
     "fixed-size workspace image (ADR 0046)",
-    "jarvis_host/webchat/coldstore.py": "`ffmpeg` with fixed arguments, to compress a quiet chat's "
-    "recordings to Opus and restore one to WAV when it is played, and to send a reply's speech to "
+    "jarvis_host/webchat/speech.py": "`ffmpeg` with fixed arguments, to send a reply's speech to "
     "a page that plays Opus as Opus (the owner's request, 2026-12-09)",
     "jarvis_host/cli/doctor.py": "`jarvisctl doctor`'s checks (the user manager's memlock limit "
     "from `systemctl show`, the Azure keyword helper inside `unshare --net`) and the programs "
@@ -115,16 +110,7 @@ ALLOWED_HOSTS = {
     "geocoding-api.open-meteo.com": "Open-Meteo's place lookup, for weather and time abroad",
     "arctic-shift.photon-reddit.com": "the Reddit archive, since Reddit refuses automated clients",
     "github.com": "where a plugin marketplace given as owner/repo is cloned (docs/adr/0027)",
-    "discord.com": "Discord's OAuth and identity API, sign-in for browser chat testers (ADR 0046)",
-    "cdn.discordapp.com": "testers' Discord pictures, which their own browsers load (ADR 0046)",
 }
-# Google is used only by the browser sign-in client. It is outside the model and tool paths.
-WEBCHAT_AUTH_HOSTS = {
-    "accounts.google.com": "authorization endpoint and identity issuer (ADR 0047)",
-    "oauth2.googleapis.com": "backend authorization code exchange (ADR 0047)",
-    "lh3.googleusercontent.com": "browser display of approved Google profile pictures (ADR 0047)",
-}
-
 # Words an operation or tool name may not contain: one agent does all the work.
 FORBIDDEN_NAME_WORDS = ("delegate", "subagent", "spawn", "agent", "assistant", "handoff")
 
@@ -209,20 +195,17 @@ scan_subprocess = _import_scanner(
 
 def scan_urls(path: str, source: str) -> list[Finding]:
     """Flag a string literal holding a web address whose host is not allowed."""
-    allowed = ALLOWED_HOSTS.keys() | (
-        WEBCHAT_AUTH_HOSTS.keys() if path == "jarvis_host/webchat/auth.py" else ()
-    )
     findings: list[Finding] = []
     for line, text in _strings(ast.parse(source)):
         for match in re.finditer(r"(?:https?|wss?)://[^\s\"'<>]+", text):
             host = urlsplit(match.group()).hostname
-            if host is not None and host not in allowed:
+            if host is not None and host not in ALLOWED_HOSTS:
                 findings.append(
                     Finding(
                         path,
                         line,
                         f"names {host}; Jarvis is local and free, with no hosted model or paid "
-                        f"API. Only {', '.join(sorted(allowed))} may appear.",
+                        f"API. Only {', '.join(sorted(ALLOWED_HOSTS))} may appear.",
                     )
                 )
     return findings
@@ -562,7 +545,6 @@ def test_the_allow_lists_name_real_files() -> None:
         *SUBPROCESS_FILES.values(),
         *VOXTYPE_PATH_FILES.values(),
         *ALLOWED_HOSTS.values(),
-        *WEBCHAT_AUTH_HOSTS.values(),
     ]
     assert all(reasons), "every allow-list entry needs a one-line reason"
 

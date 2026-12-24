@@ -1,8 +1,8 @@
 //! The accounts of Jarvis Web: who may enter, their sign-ins and sessions, and what they used.
 //!
 //! The web server and `jarvisctl webchat` work on the same files with this. Whoever finds one missing,
-//! or without a table, makes that from `contracts/accounts.json`, the Python server too. Whoever reads
-//! in order to change takes the write lock first (`Db::change`), here as there, so neither changes a
+//! or without a table, makes that from `contracts/accounts.json`. Whoever reads
+//! in order to change takes the write lock first (`Db::change`) so neither changes a
 //! file behind the other's back.
 
 pub mod access;

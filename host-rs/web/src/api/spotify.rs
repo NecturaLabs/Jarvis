@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use tokio::{net::TcpStream, runtime::Handle, time::timeout};
 
 use super::{
-    Answer, Api, Asked, Halt, NOWHERE, SESSION_COOKIE, Said, files,
+    Answer, Api, Asked, NOWHERE, SESSION_COOKIE, Said, files,
     places::Kind,
     sign_in::{MOST_FIELDS, is_code, only, redirect},
 };
@@ -295,24 +295,15 @@ fn answer(said: &Value) -> Value {
 }
 
 impl Api {
-    /// What does the operations, when accounts can link Spotify and it is not Python that does them.
-    fn music(&self) -> Result<Option<&Music>, Halt> {
-        if self.music_in_python {
-            Err(Halt::HandOn)
-        } else {
-            Ok(self.music.as_ref())
-        }
-    }
-
     fn spotify_file(&self, profile: &str) -> io::Result<PathBuf> {
         let state = inside::state_folder(&self.chats.profiles.join(profile))?;
-        // Both servers and what uses the login follow no link at the file.
+        // Nothing that uses the login follows a link at the file.
         Ok(state.join("spotify-token.json"))
     }
 
-    /// Whether accounts can link Spotify here, whichever server does it.
+    /// Whether accounts can link Spotify here.
     pub(super) fn offers_spotify(&self) -> bool {
-        self.music.is_some() || self.music_in_python
+        self.music.is_some()
     }
 
     /// Whether an account has a login of its own. A link is none.
@@ -322,7 +313,7 @@ impl Api {
     }
 
     pub(super) fn spotify_status(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let configured = self.music()?.is_some();
+        let configured = self.music.is_some();
         let linked = configured && self.has_spotify(profile);
         let said = json!({"configured": configured, "linked": linked});
         Ok(files::shown(asked, Said::json(StatusCode::OK, &said)))
@@ -330,7 +321,7 @@ impl Api {
 
     /// The address a computer opens for its user to sign in at Spotify, which works once.
     pub(super) fn spotify_connect(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let said = if self.music()?.is_some() {
+        let said = if self.music.is_some() {
             let ticket = token()?;
             self.access.begin(&format!("{TICKET}{ticket}"), profile)?;
             let url = format!("{}{COMPUTER_START}?ticket={ticket}", asked.call.origin);
@@ -345,7 +336,7 @@ impl Api {
     }
 
     pub(super) fn spotify_disconnect(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let said = match self.music()? {
+        let said = match &self.music {
             None => error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured"),
             Some(music) if self.forget_spotify(music, profile) => Said::json(
                 StatusCode::OK,
@@ -372,7 +363,7 @@ impl Api {
 
     /// Does an operation for a computer.
     pub(super) fn spotify_action(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let Some(music) = self.music()? else {
+        let Some(music) = &self.music else {
             let said = error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured");
             return Ok(files::shown(asked, said));
         };
@@ -465,7 +456,7 @@ impl Api {
 
     /// Where a computer sends the browser of its user.
     pub(super) fn spotify_for_computer(&self, asked: &Asked<'_>) -> Answer {
-        let Some(music) = self.music()? else {
+        let Some(music) = &self.music else {
             return Ok(error(StatusCode::UNAUTHORIZED, "sign_in"));
         };
         let ticket = only(&asked.call.query, "ticket", 4).filter(|ticket| super::is_token(ticket));
@@ -515,7 +506,7 @@ impl Api {
 
     /// Where the page sends its user.
     pub(super) fn spotify_start(&self, asked: &Asked<'_>) -> Answer {
-        let Some(music) = self.music()? else {
+        let Some(music) = &self.music else {
             return Ok(error(StatusCode::UNAUTHORIZED, "sign_in"));
         };
         let user = match self.listener(asked)? {
@@ -537,7 +528,7 @@ impl Api {
 
     /// The way back from Spotify.
     pub(super) fn spotify_back(&self, asked: &Asked<'_>) -> Answer {
-        let Some(music) = self.music()? else {
+        let Some(music) = &self.music else {
             return Ok(error(StatusCode::UNAUTHORIZED, "sign_in"));
         };
         let expired = asked.set_cookie(COOKIE, "", 0);
@@ -624,7 +615,7 @@ impl Api {
 
     /// Ends the login of whoever uses the page, and what they have running with it.
     pub(super) fn spotify_leave(&self, _: &Asked<'_>, user: &Identity) -> Answer {
-        let Some(music) = self.music()? else {
+        let Some(music) = &self.music else {
             return Ok(Said::error(StatusCode::NOT_FOUND, NOWHERE));
         };
         let profile = &user.profile;

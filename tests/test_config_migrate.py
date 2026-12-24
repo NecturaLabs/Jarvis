@@ -174,6 +174,8 @@ def test_a_second_save_keeps_the_first_backup(tmp_path: Path) -> None:
         ("[model]\nmax_tokens = 200", "model.max_tokens"),
         ('[webchat]\nengine = "python"', "webchat.engine"),
         ('[webchat]\nengine_accounts = ["a@example.com"]', "webchat.engine_accounts"),
+        ('[webchat]\nserver = "python"', "webchat.server"),
+        ('[webchat]\nstart = "python"', "webchat.start"),
     ],
 )
 def test_a_retired_key_is_ignored_with_one_warning(

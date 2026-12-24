@@ -16,8 +16,10 @@ use std::{
 
 use jarvis_accounts::site::is_closed;
 use jarvis_contracts::{Json, LIMITS, TEXTS};
+use jarvis_model::spent::Spent;
 use jarvis_program::log::{Event, Level, Outcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock};
+use serde::Deserialize as _;
 use serde_json::{Map, Value, json, value::RawValue};
 use tokio::{
     sync::watch,
@@ -34,7 +36,7 @@ use super::{
     queue::{Kind, Queued, Queues, request_words},
     run::{self, Meta, New, Owner, Run},
     titles::Titles,
-    turn::{Asked, Hears, Message, Over, Title, Work},
+    turn::{Asked, Cost, Hears, Message, Over, Title, Work},
 };
 use crate::{
     link::{Link, Question},
@@ -203,8 +205,6 @@ pub struct Life {
     root: PathBuf,
     runs: Mutex<HashMap<String, Arc<Run>>>,
     pub(super) titles: Titles,
-    /// How long the parts of each account's last answer took.
-    last: Mutex<HashMap<String, Map<String, Value>>>,
     pub engines: Engines,
     /// The requests that are not done with, for the end.
     under_way: watch::Sender<usize>,
@@ -269,7 +269,6 @@ impl Life {
             maintenance: stores.maintenance,
             runs: Mutex::default(),
             titles: Titles::default(),
-            last: Mutex::default(),
             under_way: watch::channel(0).0,
         })
     }
@@ -312,10 +311,6 @@ impl Life {
             self.queues.let_go(&run.profile, id);
         }
         is_added
-    }
-
-    pub fn last(&self, profile: &str) -> Map<String, Value> {
-        lock(&self.last).get(profile).cloned().unwrap_or_default()
     }
 
     /// The run in a chat, waiting a moment for the one its queue is starting or that a restart cut, and
@@ -537,6 +532,7 @@ impl Life {
         }
         match done {
             Ok(done) => {
+                block_in_place(|| self.count(&run.profile, &run.request, done.over.cost));
                 failed = done.over.failed;
                 timings = done.over.timings;
                 waited = Some(done.waited);
@@ -567,9 +563,6 @@ impl Life {
             is_gone
         });
         log_end(&run, told.cut, &failed, (began, waited), timings.as_ref());
-        if let Some(timings) = timings {
-            lock(&self.last).insert(run.profile.clone(), timings);
-        }
         let Drive {
             ticket,
             lease,
@@ -755,7 +748,7 @@ impl Life {
             let prefer = prefer.filter(|chat| self.queues.has(profile, chat));
             let chat = prefer.map(str::to_owned);
             let chat = chat.or_else(|| self.queues.oldest(profile))?;
-            let item = self.queues.pop(profile, &chat, true)?;
+            let item = self.queues.pop(profile, &chat, !self.access.is_local)?;
             Some((chat, item))
         })?;
         self.start_queued(profile, chat, item).await
@@ -1055,6 +1048,26 @@ impl Life {
         Ok(true)
     }
 
+    /// Counts what a piece of work used, finished or not.
+    fn count(&self, profile: &str, request: &str, Cost { spent, written }: Cost) {
+        let counted = || {
+            if spent != Spent::default() {
+                self.usage.record(profile, spent, "", "web")?;
+            }
+            self.usage.wrote(profile, written)
+        };
+        if counted().is_err() {
+            Event::new(
+                Level::Error,
+                "web.uncounted",
+                "What a message used was not counted",
+            )
+            .request(request)
+            .code("account", profile)
+            .write();
+        }
+    }
+
     /// Sums a chat up for the page's button. The answer is what the page gets: a status and a body.
     pub async fn compact(
         &self,
@@ -1063,9 +1076,10 @@ impl Life {
         chat: &str,
         focus: &str,
     ) -> anyhow::Result<Result<(u16, Value), Refused>> {
+        let request = new_id()?;
         let asked = line::Asked {
             profile: profile.to_owned(),
-            request: new_id()?,
+            request: request.clone(),
             session: session.to_owned(),
             chat: chat.to_owned(),
         };
@@ -1103,6 +1117,8 @@ impl Life {
                 ticket.told()
             };
             let said = work.answer(stopped).await?;
+            let cost = Cost::deserialize(&said)?;
+            block_in_place(|| self.count(profile, &request, cost));
             let status = said["status"]
                 .as_u64()
                 .and_then(|status| status.try_into().ok());

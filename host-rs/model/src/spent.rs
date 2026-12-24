@@ -1,12 +1,13 @@
 //! What a call to the model costs.
 
+use serde::Deserialize;
 use serde_json::Value;
 
 /// The most tokens one call may report: more is a damaged count.
 const MOST_TOKENS: i64 = 10_000_000;
 
 /// What one call used, as the model server says it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 pub struct Spent {
     pub prompt: i64,
     pub completion: i64,
