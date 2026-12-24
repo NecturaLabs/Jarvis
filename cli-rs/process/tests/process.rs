@@ -2360,6 +2360,46 @@ fn every_step_is_told_whole_and_no_secret_in_it() {
     assert_eq!(ask["type"], "tool_call", "{ask}");
 }
 
+/// A front shows how full the window is by the server's own count.
+#[test]
+fn how_full_the_window_is_comes_with_every_answer_of_the_model() {
+    let mut other = Other::new(false);
+    other.hello();
+    let abilities = json!({"channel":"web","outside":"web","steps":true});
+    let start = json!({"tools":tools(&["web_search"], "there"),"abilities":abilities});
+    other.start("r1", "Look up the tide", start);
+    let mut told = vec![];
+    for (step, count) in [1010, 2010, 3010].into_iter().enumerate() {
+        let call = other.next("model_call");
+        let mut choice = json!({"finish_reason":"stop",
+            "message":{"role":"assistant","content":"High at nine."}});
+        if step < 2 {
+            let args = json!({"query":format!("tide {step}")}).to_string();
+            let wanted = json!([{"id":"c1","type":"function",
+                "function":{"name":"web_search","arguments":args}}]);
+            choice = json!({"finish_reason":"tool_calls",
+                "message":{"role":"assistant","content":"","tool_calls":wanted}});
+        }
+        let usage = json!({"prompt_tokens":count - 10,"total_tokens":count});
+        let response = json!({"choices":[choice],"usage":usage});
+        other.answer(&call, "model_result", json!({"response":response}));
+        let line =
+            other.find(|line| line["event"]["type"] == "context" || line["type"] == "finish");
+        told.push((
+            line["event"]["used"].clone(),
+            line["event"]["window"].clone(),
+        ));
+        if step < 2 {
+            let ask = other.next("tool_call");
+            other.answer(&ask, "tool_result", found("High at nine."));
+        }
+    }
+    let of = |used: u64| (json!(used), json!(32768));
+    assert_eq!(told, [of(1010), of(2010), of(3010)]);
+    let rest = other.rest();
+    assert!(rest.iter().all(|line| line["event"]["type"] != "context"));
+}
+
 #[test]
 fn words_of_the_other_side_reach_only_the_model() {
     let mut other = Other::new(false);
@@ -3392,6 +3432,34 @@ fn look_ups_side_by_side_all_begin_before_one_ends() {
     for (text, query) in results.iter().zip(["tide", "wind", "sun"]) {
         assert!(text.contains(&format!("About the {query}")), "{text}");
     }
+}
+
+#[test]
+fn more_look_ups_than_may_run_at_once_wait_for_the_first_ones() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    other.start(
+        "r1",
+        "How are the six harbours?",
+        speaking(&json!([glance])),
+    );
+    let call = other.on_to("model_call");
+    let asks = [1, 2, 3, 4, 5, 6].map(|n| ("glance", json!({"query":format!("harbour {n}")})));
+    asks_for_all(&mut other, &call, &asks, "tool_calls");
+    let mut ran = vec![];
+    for together in [4, 2] {
+        let open: Vec<_> = (0..together)
+            .map(|_| other.past_audits("tool_call"))
+            .collect();
+        assert_eq!(open[0]["following"], together - 1);
+        assert_eq!(open[together - 1]["following"], 0);
+        for ask in open {
+            ran.push(ask["args"]["query"].clone());
+            other.answer(&ask, "tool_result", found("Calm."));
+        }
+    }
+    assert_eq!(ran, asks.map(|(_, args)| args["query"].clone()));
+    other.past_audits("model_call");
 }
 
 #[test]

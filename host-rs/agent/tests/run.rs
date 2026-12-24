@@ -335,6 +335,47 @@ fn an_answer_is_shown_noted_and_given_back() {
 }
 
 #[test]
+fn a_front_gets_the_first_clause_while_the_sentence_is_written() {
+    let words = "Here is what I found about the owls in the garden, and they sleep by day.";
+    let after = Ask::default().run(vec![replies(words)], nothing);
+    let drafts = after.said.iter();
+    let drafts: Vec<_> = drafts
+        .filter_map(|line| line.strip_prefix("draft "))
+        .collect();
+    let clause = "Here is what I found about the owls in the garden,";
+    assert_eq!(drafts, [clause, words]);
+    assert_eq!(after.finish()["reply"], words);
+}
+
+/// The engine's own call takes 4000 characters, and that of the channel more. What fits the second is an
+/// answer. What is longer still is asked for again.
+#[test]
+fn a_reply_that_is_longer_than_its_call_takes_is_no_mistake() {
+    let rows = |count: usize| {
+        let rows = (1..=count).map(|n| format!("Row {n} has a boat."));
+        rows.collect::<Vec<_>>().join(" ")
+    };
+    let words = rows(390);
+    let after = Ask::default().run(vec![replies(&words)], nothing);
+    let tools = after.asked[0]["tools"].as_array().unwrap().iter();
+    let mut reply = tools.filter(|tool| tool["function"]["name"] == "no_action");
+    let takes = &reply.next().unwrap()["function"]["parameters"]["properties"]["reply"];
+    let most = usize::try_from(takes["maxLength"].as_u64().unwrap()).unwrap();
+    assert!((4001..=most).contains(&words.len()), "{}", words.len());
+    assert_eq!(after.finish()["reply"], *words);
+    assert_eq!(after.events(), ["model_call"]);
+    let longer = rows(500);
+    assert!(longer.len() > most);
+    let after = Ask::default().run(vec![replies(&longer), replies("Many boats.")], nothing);
+    assert_eq!(after.finish()["reply"], "Many boats.");
+    let drafts = after
+        .said
+        .iter()
+        .filter_map(|line| line.strip_prefix("draft "));
+    assert!(drafts.map(str::len).max() <= Some(most));
+}
+
+#[test]
 fn a_call_runs_and_the_model_reads_what_it_brought() {
     let after = Ask::default().run(
         vec![
@@ -413,6 +454,38 @@ fn calls_of_one_answer_run_at_once() {
     });
     assert_eq!(after.finish()["outcome"], "completed");
     assert_eq!(after.turn.actions.len(), 2);
+}
+
+/// The log has each result when it is there, and the model reads them as it asked for them.
+#[test]
+fn results_are_read_in_the_order_of_the_calls_whichever_ends_first() {
+    let both = calls(&[("weather", json!({"when": "now"})), ("time_now", json!({}))]);
+    let has_ended = Arc::new(AtomicUsize::new(0));
+    let after = Ask::default().run(vec![both, replies("Good.")], move |asked| {
+        if asked.tool.name == "time_now" {
+            has_ended.store(1, Ordering::Release);
+            return Ok(Done::of("It is noon."));
+        }
+        let began = Instant::now();
+        while has_ended.load(Ordering::Acquire) == 0 && began.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(2));
+        }
+        thread::sleep(Duration::from_millis(100)); // so that the other is noted
+        Ok(Done::of("It is mild."))
+    });
+    let messages = after.asked[1]["messages"].as_array().unwrap().iter();
+    let read = messages.filter(|message| message["role"] == "tool");
+    let read: Vec<_> = read
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert!(
+        read[0].contains("It is mild.") && read[1].contains("It is noon."),
+        "{read:?}"
+    );
+    let results = after.audit.iter();
+    let results = results.filter(|line| line["event"] == "tool_result");
+    let results: Vec<_> = results.map(|line| line["op"].as_str().unwrap()).collect();
+    assert_eq!(results, ["time_now", "weather"]);
 }
 
 #[test]
