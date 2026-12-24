@@ -866,4 +866,41 @@ mod tests {
         fs::write(&program, "wholf").unwrap();
         assert!(!is_whole(folder.path(), &names));
     }
+    #[test]
+    fn sums_that_do_not_name_each_program_vouch_for_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let (name, sums) = ("jarvis-ctl", folder.path().join(&UPDATES.programs.sums));
+        fs::write(folder.path().join(name), "whole").unwrap();
+        let other = format!("{}  {name}\n", "0".repeat(64));
+        for said in [&b""[..], b"x", b"\xff", other.as_bytes()] {
+            fs::write(&sums, said).unwrap();
+            assert!(!is_whole(folder.path(), &[name.to_owned()]), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn an_archive_cannot_put_a_link_in_the_place_of_a_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut packed = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(EntryType::Symlink);
+        link.set_size(0);
+        packed
+            .append_link(&mut link, "jarvis-ctl", "/bin/sh")
+            .unwrap();
+        let level = ruzstd::encoding::CompressionLevel::Fastest;
+        let packed = ruzstd::encoding::compress_to_vec(&*packed.into_inner().unwrap(), level);
+        let (archive, to) = (folder.path().join("a"), folder.path().join("to"));
+        fs::write(&archive, packed).unwrap();
+        let build = Build {
+            names: vec!["jarvis-ctl".to_owned()],
+            digest: String::new(),
+        };
+        let why = unpack(&archive, &to, &build).unwrap_err().to_string();
+        assert_eq!(
+            why,
+            failed("no_program", &[("program", "jarvis-ctl")]).to_string()
+        );
+        assert_eq!(fs::read_dir(to).unwrap().count(), 0);
+    }
 }
