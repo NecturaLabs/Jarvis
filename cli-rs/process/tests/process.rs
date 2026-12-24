@@ -3394,6 +3394,34 @@ fn look_ups_side_by_side_all_begin_before_one_ends() {
 }
 
 #[test]
+fn more_look_ups_than_may_run_at_once_wait_for_the_first_ones() {
+    let glance = definition("glance", false, json!({"concurrent":true}));
+    let mut other = Other::ready();
+    other.start(
+        "r1",
+        "How are the six harbours?",
+        speaking(&json!([glance])),
+    );
+    let call = other.on_to("model_call");
+    let asks = [1, 2, 3, 4, 5, 6].map(|n| ("glance", json!({"query":format!("harbour {n}")})));
+    asks_for_all(&mut other, &call, &asks, "tool_calls");
+    let mut ran = vec![];
+    for together in [4, 2] {
+        let open: Vec<_> = (0..together)
+            .map(|_| other.past_audits("tool_call"))
+            .collect();
+        assert_eq!(open[0]["following"], together - 1);
+        assert_eq!(open[together - 1]["following"], 0);
+        for ask in open {
+            ran.push(ask["args"]["query"].clone());
+            other.answer(&ask, "tool_result", found("Calm."));
+        }
+    }
+    assert_eq!(ran, asks.map(|(_, args)| args["query"].clone()));
+    other.past_audits("model_call");
+}
+
+#[test]
 fn a_stop_ends_every_look_up_that_is_under_way() {
     let glance = definition("glance", false, json!({"concurrent":true}));
     let mut other = Other::ready();

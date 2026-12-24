@@ -91,8 +91,8 @@
   {
     "why": "The test's tools have digits in their names, which the engine does not take. No tool of Jarvis has one.",
     "covered_by": [
-      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "cli-rs/process/tests/process.rs::more_look_ups_than_may_run_at_once_wait_for_the_first_ones",
+      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
     ],
     "tests": [
       "test_agent_parallel.py::test_no_more_look_ups_run_at_once_than_the_cap"
