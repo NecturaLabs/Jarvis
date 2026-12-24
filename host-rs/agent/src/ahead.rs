@@ -7,6 +7,7 @@
 
 use std::{
     path::Path,
+    sync::{Arc, OnceLock},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -52,14 +53,26 @@ pub(crate) struct Ahead {
     pub known: Option<(String, Mode)>,
     /// The question whose beginning the model read last of all.
     read: Option<Value>,
-    reading: Option<JoinHandle<bool>>,
+    reading: Option<Reading>,
+}
+
+struct Reading {
+    /// Whether the model read it, once it is over: before anyone is told.
+    is_read: Arc<OnceLock<bool>>,
+    thread: JoinHandle<()>,
+}
+
+impl Reading {
+    fn is_over(&self) -> bool {
+        self.is_read.get().is_some() || self.thread.is_finished()
+    }
 }
 
 impl Ahead {
     /// Whether the model still reads. One that did not get to it read nothing.
     fn is_reading(&mut self) -> bool {
-        if let Some(done) = self.reading.take_if(|reading| reading.is_finished())
-            && !done.join().unwrap_or(false)
+        if let Some(done) = self.reading.take_if(|reading| reading.is_over())
+            && done.is_read.get() != Some(&true)
         {
             self.read = None;
         }
@@ -115,7 +128,9 @@ impl Jarvis<'_> {
         };
         talk.ahead.read = (what == What::Conversation).then(|| question.clone());
         let (place, stop) = (self.place.clone(), stop.clone());
-        talk.ahead.reading = Some(thread::spawn(move || {
+        let is_read = Arc::new(OnceLock::new());
+        let ends = is_read.clone();
+        let thread = thread::spawn(move || {
             let began = Instant::now();
             // No change of the mode ends the model below it.
             let held = mode::answering(&place, &|| stop.is_set());
@@ -137,9 +152,10 @@ impl Jarvis<'_> {
                 };
                 audit.record(event, line);
             }
+            let _ = ends.set(done.is_ok());
             tells(Some(done.is_ok()));
-            done.is_ok()
-        }));
+        });
+        talk.ahead.reading = Some(Reading { is_read, thread });
     }
 
     /// What the next request will ask first, without the user's words. None: something else comes first,

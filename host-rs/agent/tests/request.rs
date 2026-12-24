@@ -788,7 +788,8 @@ fn a_request_that_is_stopped_waits_for_no_reading() {
             drop(goes_on);
             assert_eq!(first.recv(), Ok(Some(false)));
             // What was not read is read with the next one.
-            while reads(jarvis, talk, What::Conversation).recv() != Ok(Some(true)) {}
+            let again = reads(jarvis, talk, What::Conversation).recv();
+            assert_eq!(again, Ok(Some(true)));
             assert_eq!(model.asked.lock().unwrap().len(), 2);
         },
     );
@@ -917,6 +918,25 @@ fn a_model_that_sees_nothing_is_not_asked() {
     voice(&Home::new(""), tools, Vec::new(), |jarvis, talk, model| {
         assert!(glance(jarvis, talk).is_err());
         assert!(model.asked.lock().unwrap().is_empty());
+    });
+}
+
+/// Whoever hears that it read may have it read more at once.
+#[test]
+fn a_reading_that_was_told_of_is_over() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![replies("It"), replies("It")];
+    voice(&home, tools, answers, |jarvis, talk, _| {
+        let (tells, told) = channel();
+        let (goes_on, may) = channel::<()>();
+        let tells = Box::new(move |read| {
+            tells.send(read).unwrap();
+            let _ = may.recv();
+        });
+        jarvis.reads_ahead(talk, What::Prompt, &Stop::default(), tells);
+        assert_eq!(told.recv(), Ok(Some(true)));
+        assert_eq!(reads(jarvis, talk, What::Prompt).recv(), Ok(Some(true)));
+        drop(goes_on);
     });
 }
 
