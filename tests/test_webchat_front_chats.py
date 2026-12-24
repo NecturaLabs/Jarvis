@@ -26,12 +26,12 @@ from front_sides import (
 )
 from frozen import held
 from waiting import wait_until
+from web_site import queue_file
 
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis.transcript import Transcript, freeze_transcript
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.queue import queue_file
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:

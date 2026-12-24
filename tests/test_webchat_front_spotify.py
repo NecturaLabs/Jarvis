@@ -37,12 +37,11 @@ from frozen import held
 from test_spotify_ops import GLASS_HARBOR, LOW_TIDE, NIGHT_FERRY, FakeSpotify
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
+from web_site import TERMS_VERSION, spotify_path
 
 from jarvis.secretfile import write_private_json
 from jarvis_host.spotify import api, auth
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.profile import spotify_path
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -611,15 +610,17 @@ def test_who_disconnects_has_no_request_that_goes_on_with_the_login(
     worker = Working(Workspaces(tmp_path / "files"))
     side.site.chat.sandbox = cast("EngineSandbox", worker)
     served = Served(side, worker)
+    chats: list[str] = []
     for who, words, request in (("tester", "Play it.", "a"), ("owner", "Will it rain?", "b")):
         side.site.terms().accept(side.kept[f"{who} profile"], TERMS_VERSION)
-        served.send(words, request, who=who)
+        chats.append(served.send(words, request, who=who))
     served.works_on("Play it.")
     assert b" 200 " in side.send(post("/spotify/disconnect", {}, "tester")(side))[:20]
-    assert wait_until(lambda: not served.is_busy())
-    assert served.is_busy("owner")
-    worker.closing.set()
-    assert wait_until(lambda: not served.is_busy("owner"))
+    # The owner's was in line behind it, and is answered.
+    served.end("Will it rain?")
+    assert wait_until(lambda: not side.is_busy())
+    assert served.said(chats[1], "owner") == ["Will it rain?", "Done."]
+    assert "Done." not in served.said(chats[0])
 
 
 def test_a_login_being_renewed_is_saved_before_the_program_ends(servers: Pair) -> None:

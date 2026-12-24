@@ -1,15 +1,16 @@
 """Workspace files through the Rust program: what is listed, read, changed and sent is the same."""
 
 import contextlib
+import io
 import os
 import re
 import socket
-import sqlite3
-import threading
 import time
+import zipfile
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from front_chats import running
 from front_files import (
     CROSS,
     FOLDERS,
@@ -20,10 +21,12 @@ from front_files import (
     Workspaces,
     alike_as_before,
     below,
+    changing,
     files_of,
     in_base64,
     lend,
     quoted,
+    reply,
     seed,
     words,
 )
@@ -40,16 +43,16 @@ from front_sides import (
 )
 from frozen import held
 from waiting import wait_until
+from web_site import MAX_BODY, MAX_DOCUMENT_BODY, MAX_EDIT_BODY, MAX_UPLOAD_BYTES, file_revision
 
-from jarvis_host.webchat import maintenance, workspace_api
-from jarvis_host.webchat.server import MAX_BODY, MAX_DOCUMENT_BODY, MAX_EDIT_BODY
-from jarvis_host.webchat.workspaces import file_revision
+from jarvis_host.webchat import maintenance
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
     from pathlib import Path
 
-    from jarvis_host.webchat.usage import UsageStore
+    from web_accounts import Use
+
 
 pytestmark = needs_program
 
@@ -377,41 +380,27 @@ def test_a_file_changes_only_while_nothing_else_of_the_account_runs(
 ) -> None:
     changes = [step for step in EACH if step[0] in {"save", "create", "rename", "delete"}]
     before = below(files_of(side))
-    with contextlib.ExitStack() as held:
-        held.enter_context(side.site.chat.workspace_change(side.kept["tester profile"]))
+    with running(side):
         for name, step in changes:
             assert " 409 " in alike_as_before(side, f"busy: {name}", step)
         look = get("/api/file?path=edit.txt", "tester")
         assert " 200 " in alike_as_before(side, "a look", look)
-    assert below(files_of(side)) == before
+        assert below(files_of(side)) == before
     for name, step in changes:
         assert " 200 " in alike_as_before(side, name, step)
-    assert not side.site.chat.holds(side.kept["tester profile"])
 
 
 def test_the_workspace_is_kept_until_a_change_is_made(tmp_path: Path) -> None:
     with serving(tmp_path / "state") as side:
         lend(side, tmp_path / "files")
         seed(files_of(side))
-        profile = side.kept["tester profile"]
-        create = change("create", {"path": "made", "content": "x"})
-        said: list[str] = []
-        request = threading.Thread(target=lambda: said.append(words(side, create)))
-        usage = side.site.root / "usage.sqlite3"
-        with contextlib.closing(sqlite3.connect(usage, isolation_level=None)) as db:
-            db.execute("BEGIN IMMEDIATE")  # the upload cannot be counted yet
-            request.start()
-            assert wait_until(lambda: side.site.chat.holds(profile))
+        delete = change("delete", {"path": "gone.txt"})
+        with changing(side):
             for _ in range(20):
-                assert side.site.chat.holds(profile)
+                assert " 409 " in words(side, delete)
                 time.sleep(0.01)
-            assert " 409 " in words(side, change("delete", {"path": "gone.txt"}))
-            assert not (files_of(side) / "made").exists()
-            db.execute("ROLLBACK")
-        request.join(8)
-        assert " 200 " in said[0]
-        assert (files_of(side) / "made").exists()
-        assert not side.site.chat.holds(profile)
+            assert not (files_of(side) / "meanwhile").exists()
+        assert " 200 " in words(side, delete)
 
 
 def test_a_name_that_is_no_text_is_listed_with_a_mark_in_it(side: Side) -> None:
@@ -438,7 +427,7 @@ def test_the_hour_has_a_limit_on_both(
     side: Side,
 ) -> None:
     now = time.time()
-    usage: UsageStore = side.site.usage_store()
+    usage: Use = side.site.usage_store()
     most = usage.limits
     profile = side.kept["tester profile"]
     usage.record_transfer(profile, "upload", most.upload_bytes_per_hour - 5020)
@@ -503,16 +492,28 @@ def test_an_account_takes_one_large_download_at_a_time(
     large, small = (get(f"/api/download?path={name}", "tester") for name in ("huge", "notes.txt"))
     ask = get("/api/download?path=huge&check=1", "tester")
     with (files_of(side) / "huge").open("wb") as file:
-        file.truncate(workspace_api.MAX_DOWNLOAD_BYTES + 1)
+        file.truncate(MAX_UPLOAD_BYTES + 1)
     assert " 200 " in words(side, ask)  # asking keeps no place
     client, _ = _opened(side, large)
     with client:
         for step in (large, ask):
             assert " 429 " in words(side, step)
         assert " 200 " in words(side, small)
-        # A computer of the account downloads through the Python server, and counts with it.
-        assert not workspace_api.LARGE.take(side.kept["tester profile"])
     assert wait_until(lambda side=side: " 200 " in words(side, ask))
+
+
+def test_the_scratch_folder_of_commands_is_none_of_the_files(side: Side) -> None:
+    scratch = files_of(side) / ".tmp"
+    scratch.mkdir()
+    (scratch / "scratch.txt").write_text("scratch")
+    whole = reply(side, get("/api/download?format=zip", "tester")(side))[1]
+    with zipfile.ZipFile(io.BytesIO(whole)) as archive:
+        assert "Sub/app.py" in archive.namelist()
+        assert not any("scratch" in name for name in archive.namelist())
+    listed = words(side, get("/api/files", "tester"))
+    assert "notes.txt" in listed
+    assert ".tmp" not in listed
+    assert " 200 " not in words(side, get("/api/file?path=.tmp/scratch.txt", "tester"))
 
 
 def test_a_download_that_cannot_end_is_cut_short(side: Side) -> None:

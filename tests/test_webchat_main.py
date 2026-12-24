@@ -6,11 +6,10 @@ import signal
 import socket
 import subprocess
 import sys
-import threading
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from web_accounts import Accounts, Identity, Use
 
 from jarvis import config, paths
 from jarvis.config import Config
@@ -20,33 +19,12 @@ from jarvis_host.cli.parser import build_parser
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import behind, sandbox
-from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.program import PROTOCOL as PROTOCOL_OF_WEB
-from jarvis_host.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    from jarvis_host.webchat.server import Site
-
-
-def test_a_stop_signal_drains_the_runs_and_then_stops_the_server() -> None:
-    drained: list[float] = []
-    stopped = threading.Event()
-    chat = SimpleNamespace(drain=drained.append)
-    site = SimpleNamespace(chat=chat)
-    server = SimpleNamespace(shutdown=stopped.set)
-    before = signal.getsignal(signal.SIGTERM)
-    try:
-        entry.drain_on_term(cast("Any", site), cast("Any", server))
-        handler = signal.getsignal(signal.SIGTERM)
-        assert callable(handler)
-        handler(signal.SIGTERM, None)
-        assert stopped.wait(5)
-        assert drained == [entry.DRAIN_S]
-    finally:
-        signal.signal(signal.SIGTERM, before)
 
 
 def test_the_server_starts_without_a_usable_engine(
@@ -123,14 +101,14 @@ def run_admin(root: Path, action: str, *words: str) -> int:
 def test_tier_changes_require_approval_and_previous_sign_in(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     run_admin(tmp_path, "allow", "1234")
     assert run_admin(tmp_path, "tier", "T2", "1234") == 2
     assert run_admin(tmp_path, "allow", "abc") == 2
     identity = Identity("1234", "Tester", email="tester@example.com")
     assert store.grant(identity)
     run_admin(tmp_path, "tier", "T2", "1234")
-    usage = UsageStore(tmp_path / "usage.sqlite3", config.load().testers, store.is_owner)
+    usage = Use(tmp_path / "usage.sqlite3", config.load().testers, store.is_owner)
     assert usage.usage(identity.profile).tier == "T2"
     capsys.readouterr()
     run_admin(tmp_path, "usage")
@@ -144,8 +122,8 @@ def test_tier_changes_require_approval_and_previous_sign_in(
 
 
 def test_reset_usage_for_an_account_or_everyone(tmp_path: Path) -> None:
-    store = AuthStore(tmp_path / "access.sqlite3")
-    usage = UsageStore(tmp_path / "usage.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
+    usage = Use(tmp_path / "usage.sqlite3")
     for identity in ("1234", "5678"):
         run_admin(tmp_path, "allow", identity)
         assert store.grant(Identity(identity, "Tester", email=f"{identity}@example.com"))
@@ -210,11 +188,12 @@ def program(monkeypatch: pytest.MonkeyPatch) -> Iterator[socket.socket]:
     monkeypatch.setattr(behind, "link_of_program", lambda: theirs)
     monkeypatch.setattr(behind, "choose_folders", lambda: None)
     monkeypatch.setattr(entry, "setup_logging", lambda _name: None)
-    monkeypatch.setattr(entry, "drain_on_term", lambda *_: None)
     monkeypatch.setattr(entry.services, "read_key", lambda _: "test")
     monkeypatch.setattr(entry.services, "reads_pictures", lambda _: False)
+    before = signal.getsignal(signal.SIGTERM)
     with ours:
         yield ours
+    signal.signal(signal.SIGTERM, before)
 
 
 def _starts(monkeypatch: pytest.MonkeyPatch, root: Path, *more: str) -> None:
@@ -226,39 +205,38 @@ def _starts(monkeypatch: pytest.MonkeyPatch, root: Path, *more: str) -> None:
         os.umask(previous)
 
 
-def test_it_says_that_it_answers_and_counts_what_requests_use(
+def test_it_says_that_it_answers_what_the_program_asks(
     program: socket.socket, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    sites: list[Site] = []
-    monkeypatch.setattr(behind.Behind, "relay", lambda server, _link: sites.append(server.site))
+    sites: list[behind.Site] = []
+    serve = behind.Behind.serve_forever
+
+    def serves(server: behind.Behind) -> None:
+        sites.append(server.site)
+        program.shutdown(socket.SHUT_WR)  # the program has nothing to ask, and ends
+        serve(server)
+
+    monkeypatch.setattr(behind.Behind, "serve_forever", serves)
     _Scope(monkeypatch)
-    _starts(monkeypatch, tmp_path, "--local", f"--workspaces={tmp_path}/ws", "--fuse2fs=test")
+    _starts(monkeypatch, tmp_path, f"--workspaces={tmp_path}/ws", "--fuse2fs=test")
     assert json.loads(program.recv(1000)) == {"protocol": PROTOCOL_OF_WEB}
     (site,) = sites
     assert site.chat.sandbox is not None
-    assert site.chat.on_spent is not None
-    assert site.chat.on_workspace_written is not None
-    site.chat.on_spent("local", Spent(prompt=12))
-    site.chat.on_workspace_written("local", 21)
-    used = site.usage_store().usage("local")
-    assert used.tier == "T0"
-    assert used.five.used == 12
-    assert used.upload.used == 21
 
 
 def test_it_asks_for_the_speech_process_until_the_program_ends(
     program: socket.socket, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    scope, relay = _Scope(monkeypatch), behind.Behind.relay
+    scope, serve = _Scope(monkeypatch), behind.Behind.serve_forever
     running: list[bool] = []
 
-    def relays(server: behind.Behind, link: socket.socket) -> None:
+    def serves(server: behind.Behind) -> None:
         running.append(scope.held[0].poll() is None)
         program.shutdown(socket.SHUT_RDWR)
-        relay(server, link)
+        serve(server)
 
-    monkeypatch.setattr(behind.Behind, "relay", relays)
-    _starts(monkeypatch, tmp_path, "--local")
+    monkeypatch.setattr(behind.Behind, "serve_forever", serves)
+    _starts(monkeypatch, tmp_path)
     assert running == [True]
     assert scope.held[0].poll() == 0
 
@@ -268,7 +246,7 @@ def test_only_the_program_starts_it(
 ) -> None:
     monkeypatch.setattr(behind, "link_of_program", lambda: None)
     with pytest.raises(SystemExit) as caught:
-        _starts(monkeypatch, tmp_path, "--local")
+        _starts(monkeypatch, tmp_path)
     assert caught.value.code == 2
     assert "jarvisctl webchat serve" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())

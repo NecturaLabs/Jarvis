@@ -2,13 +2,11 @@
 
 import json
 import sys
-import threading
 import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from itertools import starmap
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 from jarvis import contract
 from jarvis.agent.constants import SUMMARY_ASK, SUMMARY_PROMPT, SUMMARY_TOKENS
@@ -17,15 +15,9 @@ from jarvis.agent.digest import is_summary, rendered, result_limit, summary_toke
 from jarvis.agent.memory import summary_chunks
 from jarvis.memory import tokens as estimate_tokens
 from jarvis.model import ModelCancelledError, ModelError
-from jarvis_host.webchat.chat import (
-    ChatBusyError,
-    ChatDrainingError,
-    ChatElsewhereError,
-    ChatStoppedError,
-)
+from jarvis_host.webchat.chaterrors import ChatStoppedError
 from jarvis_host.webchat.preview import visible_answer
-from jarvis_host.webchat.runs import ProfileLease, runs_folder
-from jarvis_host.webchat.store import chat_id, save_compaction, turn_seqs
+from jarvis_host.webchat.store import save_compaction, turn_seqs
 from jarvis_host.webchat.turn_memory import clean_todos, remembered_turn
 from jarvis_host.webchat.usage import Spent
 
@@ -34,8 +26,8 @@ if TYPE_CHECKING:
 
     from jarvis.memory import Turn
     from jarvis_host.webchat.chat import ChatService, _Job, _Request
-    from jarvis_host.webchat.server import Site
     from jarvis_host.webchat.store import Chats, Message
+    from jarvis_host.webchat.tickets import _Ticket
 
 MIN_PREFIX = 2048
 MIN_SAVINGS = 256
@@ -51,21 +43,6 @@ CANCELLED: tuple[dict[str, object], HTTPStatus] = (
 KEEP_RECENT = (2, 1, 0)  # exchanges kept word for word: the most that leaves room and folds enough
 KEEP_SHARE = 0.3  # of the window: what they may take, or the summary would free too little
 _FILE_MUTATIONS = frozenset({"write_file", "edit_file", "delete_file", "rename_file"})
-
-
-@dataclass(frozen=True, slots=True)
-class CompactOptions:
-    """Optional session binding and liveness check for `compact_chat`."""
-
-    session: str = ""
-    alive: Callable[[], bool] | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class _Slot:
-    ticket: Any
-    lease: ProfileLease
-    stop: threading.Event
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,7 +218,7 @@ def _split(turns: list[Turn], window: int) -> tuple[int, int]:
 def _plan_compaction(
     history: Chats, key: str, focus: str, window: int
 ) -> _Plan | tuple[dict[str, object], HTTPStatus]:
-    found = history.get(key, with_images=True, with_memory=True)
+    found = history.get(key, with_steps=True, with_memory=True)
     if found is None:
         return {"error": contract.TEXTS["chats"]["missing"]}, HTTPStatus.NOT_FOUND
     _, messages = found
@@ -320,98 +297,15 @@ def _commit_compaction(
     }, HTTPStatus.OK
 
 
-def compact_request(
-    site: Site,
-    history: Chats,
-    profile: str,
-    body: dict[str, object],
-    session: str = "",
-) -> tuple[dict[str, object], HTTPStatus]:
-    """Enforce account limits, then compact a chat for `POST /api/chats/compact`."""
-    if refused := site.usage_store().usage(profile).refusal(time.time()):
-        return {"error": refused, "limit": True}, HTTPStatus.TOO_MANY_REQUESTS
-    store = site.auth_store
-    if store is not None:
-        store.touch_activity(profile, "Compacted a chat")
-    alive = None if store is None else lambda: store.approved(profile)
-    return compact_chat(
-        site.chat, history, profile, body, CompactOptions(session=session, alive=alive)
-    )
-
-
-def _acquire_slot(
-    service: ChatService,
-    history: Chats,
-    profile: str,
-    key: str,
-    session: str,
-) -> _Slot | tuple[dict[str, object], HTTPStatus]:
-    stop = threading.Event()
-    try:
-        ticket = service.admit(profile, uuid4().hex, stop, session=session, chat=key)
-    except ChatBusyError, ChatElsewhereError:
-        return {
-            "error": BUSY,
-        }, HTTPStatus.CONFLICT
-    except ChatDrainingError:
-        return {
-            "error": _TEXTS["restarting"],
-        }, HTTPStatus.SERVICE_UNAVAILABLE
-    except ChatStoppedError:
-        return CANCELLED
-    lease = ProfileLease()
-    try:
-        lease.acquire(runs_folder(history.file.parent))
-    except BlockingIOError:
-        service._leave(ticket)  # ruff: ignore[private-member-access] - matching ChatService cleanup path
-        return {
-            "error": BUSY,
-        }, HTTPStatus.CONFLICT
-    except BaseException:
-        service._leave(ticket)  # ruff: ignore[private-member-access] - never strand ticket in queue
-        raise
-    return _Slot(ticket=ticket, lease=lease, stop=stop)
-
-
-def compact_chat(
-    service: ChatService,
-    history: Chats,
-    profile: str,
-    body: dict[str, object],
-    options: CompactOptions | None = None,
-) -> tuple[dict[str, object], HTTPStatus]:
-    """Manually compact older turns of a Web chat under the profile lease and model queue."""
-    opts = options or CompactOptions()
-    try:
-        key = chat_id(body.get("chat"))
-    except ValueError, TypeError:
-        return {"error": contract.TEXTS["chats"]["invalid"]}, HTTPStatus.BAD_REQUEST
-    acquired = _acquire_slot(service, history, profile, key, opts.session)
-    if not isinstance(acquired, _Slot):
-        return acquired
-    ticket, lease, stop = acquired.ticket, acquired.lease, acquired.stop
-
-    def cancelled() -> bool:
-        return stop.is_set() or (opts.alive is not None and not opts.alive())
-
-    try:
-        with service.seated(ticket, waiting=lambda _place: cancelled()):
-            return compact_held(service, history, key, body.get("focus", ""), cancelled)
-    except ChatStoppedError:
-        return CANCELLED
-    finally:
-        lease.release()
-
-
 def compact_held(
     service: ChatService,
     history: Chats,
     key: str,
     focus: object,
-    cancelled: Callable[[], bool],
+    ticket: _Ticket,
 ) -> tuple[dict[str, object], HTTPStatus]:
-    """Compact a chat whose profile and turn of the model the caller holds, and count the tokens."""
-    spent = [Spent()]
+    """Compact a chat whose profile and turn of the model `ticket` holds, and count the tokens."""
+    cancelled, spent = ticket.stop.is_set, [Spent()]
     try:
         return compact_seated(service, history, key, _clean_focus(focus), cancelled, spent)
     except ChatStoppedError:
@@ -421,8 +315,7 @@ def compact_held(
             "error": "Jarvis couldn't summarize this chat right now. History is unchanged.",
         }, HTTPStatus.SERVICE_UNAVAILABLE
     finally:
-        if service.on_spent is not None and (spent[0].prompt or spent[0].completion):
-            service.on_spent(history.file.parent.name, spent[0])
+        ticket.spent = spent[0]
 
 
 def compact_seated(  # ruff: ignore[too-many-parameters,too-many-positional-parameters] - the caller owns the model seat and token counter
@@ -456,7 +349,7 @@ def compact_seated(  # ruff: ignore[too-many-parameters,too-many-positional-para
 def compact_run(
     service: ChatService, job: _Job, request: _Request, cancelled: Callable[[], bool]
 ) -> None:
-    """Compact a queued command without readmitting it or adding an exchange.
+    """Compact a chat for a message that says so, without adding an exchange.
 
     Raises:
         ChatStoppedError: The caller stopped before the summary was saved.
@@ -485,8 +378,7 @@ def compact_run(
             raise ChatStoppedError from None
         result = {"error": "Compaction failed. History is unchanged."}
     finally:
-        if service.on_spent is not None and (spent[0].prompt or spent[0].completion):
-            service.on_spent(run.profile, spent[0])
+        job.ticket.spent = spent[0]
     service._end(job.ticket)  # ruff: ignore[private-member-access] - finish the admitted run
     if "error" in result:
         run.emit("error", **result)

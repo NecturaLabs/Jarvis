@@ -69,7 +69,6 @@ class _Changeover:
         if self.crashes:
             _copy(root, self.folder / "second")
             return self._serve(self.folder / "second", first.side)
-        first.side.site.chat.drain()
         self.opened.close()
         return self._serve(root, first.side)
 
@@ -103,15 +102,13 @@ def test_a_request_the_line_and_the_queue_go_on(changeover: _Changeover) -> None
     assert second.worker.began.count("One") == 1
     assert "Two" not in second.worker.began  # nobody is known to be signed in who sent it
     # An answer is there to read a moment before its request has let go of the account.
-    assert wait_until(lambda: not second.side.site.chat.holds(second.side.kept["tester profile"]))
+    assert wait_until(lambda: not second.is_busy())
     for item in waiting:
         sent = second.ask("/api/queue/send", {"chat": chat, "id": item["id"]})
         assert sent.status_code == 200, sent.text
         second.end(item["text"])
         assert wait_until(lambda: second.said(chat)[-1:] == ["Done."])
-        assert wait_until(
-            lambda: not second.side.site.chat.holds(second.side.kept["tester profile"])
-        )
+        assert wait_until(lambda: not second.is_busy())
     assert second.said(chat) == ["One", "Done.", "Two", "Done.", "Three", "Done."]
     assert second.worker.pictures[second.worker.began.index("Two")] == 1
     assert len(second.worker.began) == 4

@@ -1,7 +1,6 @@
 //! What the log hears of a request: how it ended here, never what it was for.
 //!
-//! Each has one line, as the Python server would write it when it serves alone. For a request that it
-//! was handed, its own line is that one, and this program's only says what went wrong beside it.
+//! Each has one line.
 
 use std::{
     hash::{BuildHasher as _, RandomState},

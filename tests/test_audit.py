@@ -552,8 +552,6 @@ NO_PRIVACY = {
     ("ramguard.py", "refusal"): ("ramguard.py",),
     ("run.py", "_back_when_idle"): ("strataguard.py",),
     ("profiles.py", "audit_files"): ("profiles.py",),
-    ("memories.py", "forget"): ("webchat/memories.py",),  # the forgotten numbers, never the words
-    ("memories.py", "forget_notes"): ("webchat/memories.py",),  # the numbers, never the words
     ("rustgate.py", "_known"): ("rustgate.py",),  # a made-up call that is only asked about
 }
 

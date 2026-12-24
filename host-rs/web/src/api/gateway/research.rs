@@ -1,4 +1,4 @@
-//! What a computer looks up on the web: `webchat/gateway_research.py` in Rust.
+//! What a computer looks up on the web.
 //!
 //! Whoever may ask, what they ask and whether it may leave is decided here. The look-up itself is done
 //! by `jarvis-reader` (`reader`), over a talk of its own (`link::Talk`). It asks back before a page
@@ -267,11 +267,7 @@ impl Line {
         let seated = ticket.seat(|_| ()).await;
         seated.map_err(|why| anyhow::anyhow!("{why:?}"))?;
         // Asked once it has the turn, which may have been a while: it is of the model as it is now.
-        let said = self.api.link.ask(link::Question::Model {
-            effort: None,
-            computer: None,
-            words: "",
-        });
+        let said = self.api.link.ask(link::Question::Model { effort: None });
         let mut said: Value = serde_json::from_slice(&said.await.context("no model")?)?;
         let served = Served {
             name: serde_json::from_value(said["model"].take())?,

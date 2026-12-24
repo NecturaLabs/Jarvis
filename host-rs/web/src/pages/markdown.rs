@@ -1,5 +1,5 @@
 //! Markdown as safe HTML: headings, flat lists, tables, code and what may be in a line.
-//! `contracts/cases/artifact_page.json` holds the Python server to the same.
+//! `contracts/cases/artifact_page.json` has what becomes of a text.
 
 use std::sync::LazyLock;
 
@@ -351,6 +351,23 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+
+    #[test]
+    fn stars_mean_what_they_do_in_the_client_and_on_the_page() {
+        let cases = include_str!("../../../../contracts/cases/words.json");
+        let cases: Value = serde_json::from_str(cases).unwrap();
+        for case in cases["stars"].as_array().unwrap() {
+            let page = html(case[0].as_str().unwrap());
+            let page = page
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"");
+            let page = page.replace("&#x27;", "'").replace("&#42;", "*");
+            let page = page.replace("&amp;", "&");
+            let shown = case[1].as_str().unwrap();
+            assert_eq!(page.trim(), format!("<p>{shown}</p>"), "{case}");
+        }
+    }
 
     #[test]
     fn a_text_becomes_the_page_that_python_makes() {

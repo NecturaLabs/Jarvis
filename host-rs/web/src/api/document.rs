@@ -1,5 +1,4 @@
-//! HTML artifacts as documents of their own, which a page shows in a frame: `webchat/artifact_document.py`
-//! in Rust.
+//! HTML artifacts as documents of their own, which a page shows in a frame.
 //!
 //! An account's document may hold anything. Its header lets only the scripts of Jarvis's own reports
 //! run, and nothing is loaded from elsewhere. Opened outside a frame, no script runs at all. Elements

@@ -26,15 +26,13 @@ from aioquic.h3.events import DataReceived, HeadersReceived
 from aioquic.quic.configuration import QuicConfiguration
 from aioquic.quic.events import StreamReset
 from front_server import Server, certificate, needs_program
+from web_accounts import Accounts, Identity
+from web_site import MAX_UPLOAD_BYTES, TERMS_VERSION, GoogleAuth, Site
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import workspace_api
-from jarvis_host.webchat.auth import AuthStore, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
-from jarvis_host.webchat.server import Site
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -159,7 +157,7 @@ def accounts_server(tmp_path: Path) -> Iterator[tuple[Server, Path, str, str]]:
     tls = certificate(tmp_path / "accounts-tls")
     cert, _key = tls
     root = tmp_path / "accounts"
-    store = AuthStore(root / "access.sqlite3")
+    store = Accounts(root / "access.sqlite3")
     store.allow("someone@example.com", permitted=True)
     token = store.grant(Identity("google:1", "Someone", email="someone@example.com"))
     site = Site(
@@ -660,7 +658,7 @@ def files_server(
     folder = tmp_path / "workspace"
     (folder / "Sub").mkdir(parents=True)
     (folder / "Sub" / "notes.txt").write_text("hello\n", encoding="utf-8")
-    for name, size in (("large", CUT), ("huge", workspace_api.MAX_DOWNLOAD_BYTES + 1)):
+    for name, size in (("large", CUT), ("huge", MAX_UPLOAD_BYTES + 1)):
         with (folder / name).open("wb") as file:
             file.truncate(size)
 

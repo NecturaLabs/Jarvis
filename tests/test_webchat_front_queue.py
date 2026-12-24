@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from front_chats import Served, Working
 from front_files import Workspaces
-from front_server import needs_program
+from front_server import logged, needs_program
 from front_sides import TESTER, identity, serving
 from waiting import settle, wait_until
+from web_site import queue_file
 
 from jarvis import contract
 from jarvis.model import ModelError
-from jarvis_host.webchat.queue import queue_file
+from jarvis_host.webchat import maintenance
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -122,11 +123,43 @@ def test_a_message_that_cannot_start_waits_first_again(server: Served) -> None:
 
 def test_a_held_queue_stays_held_when_the_service_restarts(server: Served) -> None:
     _hold(server, "Waits")
-    server.side.site.chat.drain()
-    said = server.ask("/api/send", {"message": "New", "request": "2" * 32})
-    assert json.loads(said.text) == {"type": "error", "error": SAID["run"]["restarting"]}
+    server.side.server.stop()
+    server.side.server.start()
     assert server.chat(CHAT)["queue"]["held"] is True
     assert _texts(server, CHAT) == ["Waits"]
+
+
+def test_a_message_that_waits_is_not_begun_once_the_site_is_closed(server: Served) -> None:
+    chat = server.send("One", "1")
+    server.works_on("One")
+    _queue(server, "Two", chat)
+    maintenance.switch(server.side.site.root, closed=True)
+    server.end("One")
+    assert wait_until(lambda: not server.is_busy())
+    settle(0.2)
+    assert server.worker.began == ["One"]
+    maintenance.switch(server.side.site.root, closed=False)
+    assert _texts(server, chat) == ["Two"]
+
+
+def test_a_message_stopped_before_its_turn_is_logged_without_a_wait(server: Served) -> None:
+    server.send("First", "1")
+    server.works_on("First")
+    second = "2" * 32
+    body = {"message": "Second", "request": second}
+    with ThreadPoolExecutor(1) as page:
+        shown = page.submit(server.ask, "/api/send", body, "owner")
+        assert wait_until(lambda: server.side.line()["waiting"] == 1)
+        assert server.ask("/api/stop", {"request": second}, "owner").json() == {"stopped": True}
+        assert [json.loads(line)["type"] for line in shown.result(20).text.splitlines()] == [
+            "queued",
+            "stopped",
+        ]
+    assert wait_until(lambda: logged("web.run.ended"))
+    (ended,) = logged("web.run.ended")
+    assert ended["outcome"] == "stopped"
+    assert "waited_ms" not in ended
+    assert server.worker.began == ["First"]
 
 
 def test_a_page_does_not_wait_for_a_message_that_another_chat_holds_up(server: Served) -> None:

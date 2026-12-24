@@ -1,6 +1,7 @@
 """Accounts through the Rust program: what each answers, asks a provider and keeps is the same."""
 
 import hashlib
+import json
 import re
 import socket
 import sqlite3
@@ -12,7 +13,7 @@ from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
-from front_server import log_text, needs_program
+from front_server import certificate, log_text, needs_program
 from front_sides import (
     AGENT,
     OWNER,
@@ -33,12 +34,10 @@ from front_sides import (
 )
 from frozen import held
 from waiting import wait_until
+from web_site import MAX_COMPUTERS, TERMS_VERSION, GoogleAuth
 
-from jarvis_host.webchat import maintenance, webprefs
-from jarvis_host.webchat.auth import GoogleAuth
-from jarvis_host.webchat.devices import MAX_COMPUTERS, Tokens
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.transport import ensure_self_signed_cert
+from jarvis import contract
+from jarvis_host.webchat import maintenance
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -62,11 +61,7 @@ def side(tmp_path: Path, providers: Providers) -> Generator[Side]:
 
 def _gone(side: Side) -> Side:
     """Leave a revoked account a computer that is still signed in, and remember its token."""
-    store = side.site.computers()
-    device, code = store.start("PC", "Linux", "1.0")
-    assert store.decide(code, "a session", side.kept["gone profile"], allow=True)
-    tokens = store.poll(device)
-    assert isinstance(tokens, Tokens)
+    tokens = side.site.computers().sign_in(side.kept["gone profile"], "PC", "Linux", "1.0")
     side.kept["refresh_token"] = tokens.refresh
     return side
 
@@ -86,7 +81,7 @@ def _pin(side: Side) -> None:
         )
         db.execute("UPDATE session_browser SET seen = 1900000000 + rowid")
     computers = side.site.computers()
-    computers.computers()  # makes the tables
+    computers.prepare()
     with closing(sqlite3.connect(computers.file, timeout=5)) as db, db:
         db.execute("UPDATE computer SET seen = 1900000000 + rowid")
 
@@ -360,7 +355,7 @@ def test_every_step_of_an_account_is_the_same_on_both(
 def test_a_provider_must_prove_who_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, is_known: bool
 ) -> None:
-    cert, key = ensure_self_signed_cert(tmp_path / "tls", ("localhost",))
+    cert, key = certificate(tmp_path / "tls", "localhost")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     knows = {"accounts": {"certificates": str(cert)}} if is_known else None
@@ -539,13 +534,32 @@ def test_a_body_that_comes_late_or_not_at_all_is_refused_alike(side: Side) -> No
     assert not side.site.terms().accepted(side.kept["second profile"])
 
 
+def test_a_computer_of_who_has_not_accepted_the_terms_waits_for_it(side: Side) -> None:
+    tokens = side.site.computers().sign_in(side.kept["second profile"])
+    side.kept["refresh_token"] = tokens.refresh
+    said = side.send(post(TOKEN, RENEWAL)(side)).decode()
+    assert " 403 " in said
+    assert "terms" in said
+    consent = post("/api/consent", {"version": TERMS_VERSION}, "second")
+    assert b" 200 " in side.send(consent(side))[:20]
+    assert " 200 " in side.send(post(TOKEN, RENEWAL)(side)).decode()[:20]  # paused, not ended
+
+
+def _starts(side: Side) -> tuple[str, str]:
+    """Have a computer ask to sign in, and return its code and the one its owner types."""
+    said = side.send(post("/device/start", {"name": "PC"}, origin="")(side))
+    codes = json.loads(said.partition(b"\r\n\r\n")[2])
+    return codes["device_code"], codes["user_code"]
+
+
 def test_one_computer_signs_in_however_many_ask_at_once(
     side: Side,
 ) -> None:
     store = side.site.computers()
     for _ in range(4):
-        device, code = store.start("PC", "", "")
-        assert store.decide(code, "s", side.kept["tester profile"], allow=True)
+        device, code = _starts(side)
+        allowed = side.send(post(DEVICES + "allow", {"code": code}, "tester")(side))
+        assert b" 200 " in allowed[:20]
         ask = post(TOKEN, {"grant_type": GRANT, "device_code": device})(side)
 
         with ThreadPoolExecutor(12) as pool:
@@ -560,14 +574,15 @@ def test_settings_changed_at_once_are_all_kept(
     profile = side.kept["tester profile"]
     folder = side.site.root / "profiles" / profile
     subject = hashlib.sha256(f"web-ui:{profile}".encode()).hexdigest()[:16]
-    switches = [name for name, values in webprefs.CHOICES.items() if True in values]
+    switches = [name for name in contract.CHOICES["web_switch"] if name != "handsFree"]
     for value in (True, False):
         changes = [{name: value} for name in switches]
         with ThreadPoolExecutor(8) as pool:
             for chosen in changes:
                 body = {"subject": subject, "preferences": chosen}
                 pool.submit(side.send, post(PREFS, body, "tester")(side))
-        assert webprefs.read(folder) == dict.fromkeys(switches, value)
+        kept = json.loads((folder / "web-preferences.json").read_text("utf-8"))
+        assert {name: kept[name] for name in switches} == dict.fromkeys(switches, value)
 
 
 def test_a_change_that_fails_half_way_ends_without_an_answer(
@@ -663,7 +678,7 @@ def test_a_code_allowed_but_not_used_yet_counts_as_a_computer(side: Side) -> Non
     profile = side.kept["tester profile"]
     store = side.site.computers()
     said = [
-        side.send(post(DEVICES + "allow", {"code": store.start("PC", "", "")[1]}, "tester")(side))
+        side.send(post(DEVICES + "allow", {"code": _starts(side)[1]}, "tester")(side))
         for _ in range(MAX_COMPUTERS + 1)
     ]
     assert [reply.split()[1] for reply in said] == [b"200"] * MAX_COMPUTERS + [b"409"]

@@ -56,4 +56,4 @@ What changes:
 
 - ADR [0046](0046-browser-chat-profiles.md): the browser chat this renders for
 - `webchat-ui/src/markdown/parse.ts`, `webchat-ui/src/markdown/math.tsx`, `webchat-ui/src/markdown/lyrics.ts`
-- `packages/jarvis-host/src/jarvis_host/webchat/server.py`, `tools/webchat_site.py`, `docs/web-chat.md`
+- `tools/webchat_site.py`, `docs/web-chat.md`

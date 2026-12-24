@@ -25,18 +25,12 @@ LONGEST, BEGINS = 800, 200  # letters of an answer that is kept whole, and of a 
 RECORDS = bool(os.environ.get("JARVIS_RECORD"))
 
 
-def _of_the_page() -> dict[str, str]:
-    """What the contracts or the page say, which an answer has word for word, with its name."""
-    page = json.loads((contract.FOLDER / "page.json").read_text("utf-8"))
-    sign_in = json.loads((contract.FOLDER / "sign_in.json").read_text("utf-8"))
-    pictures = " ".join(sign_in[name]["pictures"] for name in ("discord", "google"))
-    return {
-        page["policy"].replace("{pictures}", pictures): "OF THE PAGE",
-        page["permissions"]: "OF THE PAGE",
-    }
-
-
-_NAMED = _of_the_page()
+_PAGE = json.loads((contract.FOLDER / "page.json").read_text("utf-8"))
+_SIGN_IN = json.loads((contract.FOLDER / "sign_in.json").read_text("utf-8"))
+_PICTURES = " ".join(_SIGN_IN[name]["pictures"] for name in ("discord", "google"))
+CSP: Final[str] = _PAGE["policy"].replace("{pictures}", _PICTURES)
+# What the contracts or the page say, which an answer has word for word, with its name.
+_NAMED = {CSP: "OF THE PAGE", _PAGE["permissions"]: "OF THE PAGE"}
 _FILES = {
     file.read_bytes().decode("latin-1"): file.name for file in PAGE.iterdir() if file.is_file()
 }

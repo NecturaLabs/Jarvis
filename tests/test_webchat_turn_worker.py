@@ -4,6 +4,7 @@
 and in `host-rs/web/src/runs/turn.rs`.
 """
 
+import io
 import json
 import socket
 import sqlite3
@@ -16,14 +17,18 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from PIL import Image
 from waiting import wait_until
+from web_site import Site
 
+from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import chaterrors, turn_worker
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.store import Chats
+from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -43,8 +48,9 @@ class _Engine:
     workspaces: None = None
     videos: None = None
 
-    def reply(self, *_given: object, **more: object) -> str:
-        return self.does(SimpleNamespace(**more))
+    def reply(self, *given: object, **more: object) -> str:
+        history = given[2] if len(given) > 2 else more.pop("history", [])
+        return self.does(SimpleNamespace(history=history, **more))
 
 
 @dataclass
@@ -156,6 +162,7 @@ def test_both_sides_hold_to_one_conversation(program: _Program) -> None:
         turn.model_wait(None)
         turns.done()
         turns.close()
+        turn.stats["spent"] = Spent(prompt=1200, completion=30, cached=1000)
         return f"I read it. {words[0]}"
 
     program.engine(does)
@@ -269,7 +276,6 @@ def test_no_work_waits_for_a_program_that_ended_or_cannot_be_read(
     work.thread.join(5)
     assert not work.thread.is_alive()
     assert told == [True]
-    assert not program.service.holds(PROFILE)
     assert program.chats.get(CHAT) is None
     assert ("could not be read" in caplog.text) == last.endswith(b"\n")
     assert "say" not in caplog.text
@@ -302,7 +308,6 @@ def test_work_ends_when_the_program_hangs(program: _Program, waits: str) -> None
     work = program.begin(_message())
     work.thread.join(20)
     assert not work.thread.is_alive()
-    assert not program.service.holds(PROFILE)
     assert program.chats.get(CHAT) is None
 
 
@@ -457,7 +462,7 @@ def test_a_request_goes_on_with_its_steps_and_words(program: _Program) -> None:
     asked = _message(events=str(events), seq=1, goes_on=True, words="", file=str(file))
     work = program.begin(asked)
     assert not work.until("over")["failed"]
-    _, messages = program.chats.get(CHAT, with_images=True) or ("", [])
+    _, messages = program.chats.get(CHAT, with_steps=True) or ("", [])
     assert messages[0]["content"] == "Read my notes"
     assert messages[1]["content"] == "On from None"
     assert "notes.md" in json.dumps(messages[1])
@@ -559,3 +564,211 @@ def test_a_message_stopped_in_the_line_is_kept_when_another_took_its_place(
     assert program.begin({**asked, "replaced": True}).until("answer")["value"] is True
     _, messages = program.chats.get(CHAT) or ("", [])
     assert messages[0]["content"] == "Read my notes"
+
+
+def test_the_meter_the_tasks_and_the_wait_reach_the_page_and_the_chat(program: _Program) -> None:
+    tasks = [{"content": "Plan it", "status": "in_progress"}]
+
+    def does(turn: SimpleNamespace) -> str:
+        turn.model_wait(2)
+        turn.model_wait(None)
+        turn.context({"used": 10, "window": 100, "estimated": False})
+        turn.todos(tasks)
+        return "Planned."
+
+    program.engine(does)
+    events = [line for line in program.begin(_message()).rest() if line["say"] == "event"]
+    told = [(line["kind"], line["values"]) for line in events]
+    assert [kind for kind, _ in told] == [
+        "started",
+        "model_wait",
+        "model_wait",
+        "context",
+        "todos",
+        "text",
+        "done",
+    ]
+    assert told[1][1] == {"waiting": True, "ahead": 2}
+    assert told[2][1] == {"waiting": False, "ahead": 0}
+    assert (told[3][1]["used"], told[3][1]["window"]) == (10, 100)
+    assert told[4][1] == {"todos": tasks}
+    _, messages = program.chats.get(CHAT, with_steps=True) or ("", [])
+    assert messages[1]["todos"] == tasks
+
+
+@dataclass
+class _Voice:
+    """Stands in for the reply's speech."""
+
+    heard: list[str]
+
+    def feed(self, text: str) -> None:
+        self.heard.append(text)
+
+    def abort(self) -> None: ...
+    def close(self) -> None: ...
+
+    def finish_later(self, reply: str) -> threading.Thread:
+        self.heard.append(reply)
+        thread = threading.Thread(target=str)
+        thread.start()
+        return thread
+
+
+def test_words_that_are_not_final_reach_neither_the_page_nor_speech(
+    program: _Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    heard: list[str] = []
+    monkeypatch.setattr(ChatService, "_make_speaker", lambda *_a, **_k: _Voice(heard))
+
+    def does(turn: SimpleNamespace) -> str:
+        turn.draft("REPLACED. It is not final.")
+        return "Final <think>PRIVATE</think>answer. `<tool_call>`<tool_call>ARGUMENT"
+
+    program.engine(does)
+    said = program.begin(_message(speak=True)).rest()
+    assert heard == ["Final answer. `<tool_call>`"]
+    assert all(word not in str(said) for word in ("REPLACED", "PRIVATE", "ARGUMENT"))
+
+
+def _breaks(how: Exception | str) -> Callable[[SimpleNamespace], str]:
+    def does(turn: SimpleNamespace) -> str:
+        turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        if isinstance(how, str):
+            return how
+        raise how
+
+    return does
+
+
+@pytest.mark.parametrize(
+    ("how", "reply", "failed"),
+    [
+        (ModelError("The engine stopped."), MAINTENANCE, "ModelError"),
+        (WorkspaceError(), "This profile's isolated workspace is unavailable.", "WorkspaceError"),
+        (" ", "The model returned an empty reply. Try sending again.", ""),
+    ],
+)
+def test_a_request_that_fails_after_it_began_something_is_kept_and_told_to_the_next(
+    program: _Program, how: Exception | str, reply: str, failed: str
+) -> None:
+    program.engine(_breaks(how))
+    said = program.begin(_message()).rest()
+    done = next(line["values"] for line in said if line.get("kind") == "done")
+    assert (done["text"], done["turn"]) == (reply, 0)
+    assert said[-2]["failed"] == failed
+    _, messages = program.chats.get(CHAT, with_steps=True) or ("", [])
+    assert [m["content"] for m in messages] == ["Read my notes", reply]
+    assert "stopped" not in messages[1]
+    assert [step["status"] for step in messages[1]["steps"]] == ["unconfirmed"]
+
+    histories: list[list[dict[str, Any]]] = []
+    program.engine(lambda turn: histories.append(turn.history) or "Fine.")
+    program.begin(_message(request="f" * 32, known=True)).rest()
+    memory = histories[0][-1]["memory"]
+    assert memory["actions"].startswith(
+        "failed before it finished, after: Running a workspace command (unc"
+    )
+    assert memory["unfinished"] == "failed"
+
+
+def test_a_request_that_fails_before_it_began_anything_keeps_nothing(program: _Program) -> None:
+    def does(_turn: SimpleNamespace) -> str:
+        raise ModelError
+
+    program.engine(does)
+    said = program.begin(_message()).rest()
+    assert [line["kind"] for line in said if line["say"] == "event"] == ["started", "error"]
+    assert program.chats.get(CHAT) is None
+
+
+def test_a_request_that_fails_as_it_is_stopped_was_stopped(program: _Program) -> None:
+    def does(turn: SimpleNamespace) -> str:
+        turn.step({"kind": "tool", "step_id": 1, "op": "run_command", "detail": "make"})
+        assert wait_until(turn.cancelled)
+        raise ModelError
+
+    program.engine(does)
+    work = program.begin(_message())
+    work.until("event")
+    work.until("event")
+    work.tell(_stop(asked=True))
+    ends = [line for line in work.rest() if line["say"] == "event"]
+    assert [(line["kind"], line["values"]) for line in ends] == [("stopped", {"saved": True})]
+
+
+def test_a_stopped_request_keeps_its_steps_and_no_unchecked_words(program: _Program) -> None:
+    def does(turn: SimpleNamespace) -> str:
+        turn.draft("Checkers is older than")
+        turn.step({"kind": "tool", "step_id": 1, "op": "web_search", "detail": "checkers"})
+        assert wait_until(turn.cancelled)
+        raise ModelCancelledError
+
+    program.engine(does)
+    work = program.begin(_message())
+    said = [work.until("event") for _ in range(2)]
+    work.tell(_stop(asked=True))
+    assert "Checkers is older" not in str([*said, *work.rest()])
+    _, messages = program.chats.get(CHAT, with_steps=True) or ("", [])
+    assert (messages[1]["content"], messages[1]["stopped"]) == ("", True)
+    steps = [(step["action"], step["status"]) for step in messages[1]["steps"]]
+    assert steps == [("search", "stopped")]
+
+    histories: list[list[dict[str, Any]]] = []
+    program.engine(lambda turn: histories.append(turn.history) or "Fine.")
+    program.begin(_message(request="f" * 32, known=True)).rest()
+    last = histories[0][-1]
+    assert "Checkers is older" not in str(last)
+    assert last["content"].endswith(STOPPED.replace("owner", "user"))
+    assert "Searching the web (unconfirmed)" in last["memory"]["actions"]
+
+
+def test_a_request_whose_past_is_not_known_is_told_and_not_done_again(program: _Program) -> None:
+    file = _cut_short(program)
+    asked: list[SimpleNamespace] = []
+    program.engine(lambda turn: asked.append(turn) or "Again.")
+    meta = _message(reconcile=True)["meta"] | {"reconcile": True}
+    program.begin(_message(goes_on=True, words="", file=str(file)) | {"meta": meta}).rest()
+    assert not asked
+    _, messages = program.chats.get(CHAT) or ("", [])
+    assert "interrupted" in messages[1]["content"].lower()
+
+
+def test_tasks_that_were_cleared_before_a_restart_stay_cleared(program: _Program) -> None:
+    file = _cut_short(program)
+    tasks = [{"content": "Plan it", "status": "pending"}]
+    program.chats.add(CHAT, "Plan", "Plan it", "Started.", 1, todos=tasks)
+    events = file.with_suffix(".ndjson")
+    told = ({"type": "todos", "seq": n, "todos": now} for n, now in enumerate((tasks, []), 1))
+    events.write_text("".join(json.dumps(event) + "\n" for event in told))
+    program.engine(lambda _turn: "Dropped.")
+    program.begin(
+        _message(events=str(events), seq=2, goes_on=True, known=True, words="", file=str(file))
+    ).rest()
+    _, messages = program.chats.get(CHAT, with_steps=True) or ("", [])
+    assert [message.get("todos") for message in messages[1::2]] == [tasks, []]
+
+
+def test_a_request_goes_on_with_its_picture(program: _Program) -> None:
+    file = _cut_short(program)
+    data = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(data, format="PNG")
+    image, uploads = "b" * 32, program.root / "uploads" / PROFILE
+    uploads.mkdir(parents=True)
+    (uploads / f"{image}.png").write_bytes(data.getvalue())
+    seen: list[Any] = []
+
+    def does(turn: SimpleNamespace) -> str:
+        seen.extend(turn.pictures)
+        return _until_stopped(turn)
+
+    program.engine(does)
+    first = program.begin(_message(images=[image], file=str(file)))
+    first.until("event")
+    first.until("event")
+    first.tell(_stop(cut=True))
+    first.rest()
+    program.engine(lambda turn: seen.extend(turn.pictures) or "Four by four.")
+    goes_on = _message(images=[image], file=str(file), goes_on=True, words="")
+    assert not program.begin(goes_on).until("over")["failed"]
+    assert [picture.width for picture in seen] == [4, 4]

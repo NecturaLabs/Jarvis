@@ -2,14 +2,13 @@
 //!
 //! Each message is one packet. The first comes from the Python server, once it can answer. This
 //! program sends questions with a number. The answer is that number, a space and JSON. Some questions
-//! come with a socket instead (`Link::hold`, `follow`, `talk`), and so does each that the Python
-//! server asks (`runs::asked`). When either end goes, the other reads the end of the socket.
+//! come with a socket instead (`Link::follow`, `talk`). The Python server asks nothing. When either end
+//! goes, the other reads the end of the socket.
 
 use std::{
     collections::HashMap,
-    io::{self, IoSliceMut, Read as _},
+    io::{self, IoSliceMut},
     mem::MaybeUninit,
-    net::Shutdown,
     os::fd::OwnedFd,
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
@@ -27,11 +26,9 @@ use jarvis_model::server;
 pub use jarvis_reader::{Talk, send};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use tokio::{
     io::Interest,
     net::UnixStream,
-    runtime::Handle,
     sync::{oneshot, watch},
     time::timeout,
 };
@@ -45,7 +42,7 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 23;
+pub const PROTOCOL: u32 = 24;
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
 /// For Python to load all it needs.
@@ -167,15 +164,7 @@ pub enum Question<'a> {
     /// Where an account's workspace is, and how much is in it when that `counts`.
     Workspace { profile: &'a str, counts: bool },
     /// The model's name, and its own word for a thinking effort.
-    Model {
-        effort: Option<&'a str>,
-        /// The computer's look-ups are judged by these words of its user (ADR 0079). A question of the
-        /// judge has no computer: nobody said anything new.
-        computer: Option<&'a str>,
-        words: &'a str,
-    },
-    /// A place for a large download of an account, asked with a socket, which `Link::hold` explains.
-    LargeDownload { profile: &'a str },
+    Model { effort: Option<&'a str> },
     /// A piece of a request's work: asked with a socket, which `runs::turn` explains.
     Work,
     /// A reply that is spoken while it is written: its text comes over the talk (`Link::talk`), then the
@@ -201,20 +190,8 @@ struct Round {
     next: Vec<Answer>,
 }
 
-/// What the Python server keeps for this program until this is dropped: a place for a large download.
-pub struct Held(StdUnixStream);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        // The next request may come at once, so this waits until the Python server let go.
-        if self.0.shutdown(Shutdown::Write).is_ok() {
-            let _ = self.0.read(&mut [0]);
-        }
-    }
-}
-
-/// A question of the Python server, and the socket it is answered on.
-pub type FromPython = (Bytes, UnixStream);
+/// What came with a socket: only in a test, where this is the other end.
+type WithSocket = (Bytes, UnixStream);
 
 pub struct Link {
     /// Any connected Unix socket fits the type: this one keeps packets apart.
@@ -294,26 +271,6 @@ impl Link {
         answer.ok()?.ok().filter(|answer| answer != "null")
     }
 
-    /// Asks for what is held until it is given back. The answer comes on a socket that both ends keep
-    /// meanwhile, so that it is free again however this program ends. Called on a thread that may wait.
-    pub fn hold(&self, question: Question<'_>) -> anyhow::Result<(Value, Held)> {
-        let (ours, theirs) = StdUnixStream::pair()?;
-        ours.set_read_timeout(Some(LONGEST_ANSWER))?;
-        let words = serde_json::to_vec(&Asked { ask: 0, question })?;
-        Handle::current().block_on(self.send(&words, Some(&theirs)))?;
-        drop(theirs);
-        let mut held = Held(ours);
-        let mut said = Vec::new();
-        // The answer ends in a line feed.
-        while said.last() != Some(&b'\n') {
-            let mut piece = [0; 4096];
-            let read = held.0.read(&mut piece)?;
-            anyhow::ensure!(read > 0, "no answer from the Python server");
-            said.extend_from_slice(&piece[..read]);
-        }
-        Ok((serde_json::from_slice(&said)?, held))
-    }
-
     /// Asks a question that is answered on a socket of its own, for as long as either end keeps it.
     pub async fn follow(&self, question: Question<'_>) -> io::Result<UnixStream> {
         let (ours, theirs) = StdUnixStream::pair()?;
@@ -378,9 +335,18 @@ impl Link {
         }
     }
 
-    /// Hands each answer to who asked, and each question of the Python server to `asked`, until that is
-    /// gone.
-    pub async fn listen(&self, mut asked: impl FnMut(FromPython)) {
+    /// Hands each answer to who asked, until the Python server is gone.
+    pub async fn listen(&self) {
+        self.hear(drop).await;
+    }
+
+    /// As `listen` for a test that is the other end: each question with a socket goes to `asked`.
+    #[cfg(test)]
+    pub async fn questions(&self, asked: impl FnMut(WithSocket)) {
+        self.hear(asked).await;
+    }
+
+    async fn hear(&self, mut asked: impl FnMut(WithSocket)) {
         while let Ok((mut said, mut sockets)) = self.receive().await {
             if let Some(socket) = sockets.pop() {
                 let socket = StdUnixStream::from(socket);

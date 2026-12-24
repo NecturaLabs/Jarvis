@@ -106,8 +106,6 @@ class _Serves:
         self.workspace = root / "workspaces" / self.profile
         self.kept = root / "state" / "profiles" / self.profile
         self.sent = 0
-        self.spent: list[Spent] = []  # what each request counts against the account
-        side.site.chat.on_spent = self._spends
         self.chat = ""  # of the last request that was asked to its end
 
     def page(self, words: str = WORDS, **more: object) -> _Page:
@@ -138,10 +136,6 @@ class _Serves:
             with suppress(sqlite3.OperationalError):  # no reply was ever kept
                 return db.execute(find, [request]).fetchone() is not None
             return False
-
-    def _spends(self, profile: str, spent: Spent) -> None:
-        assert profile == self.profile
-        self.spent.append(spent)
 
     def audit(self) -> list[str]:
         file = self.kept / "state" / "jarvis" / "audit.jsonl"
@@ -228,7 +222,7 @@ def test_a_page_sees_how_a_request_works(server: _Serves) -> None:
         *("model_call", "tool_outcome", "model_call", "reply"),
         *("request", "model_call", "reply"),
     ]
-    assert all(spent.prompt for spent in server.spent)
+    assert all(call["prompt"] for call in server.side.site.usage_store().calls(server.profile))
 
 
 def _online(serves: _Serves) -> dict[str, Any]:
@@ -479,7 +473,7 @@ def test_a_stop_ends_what_runs_and_the_next_request_knows(server: _Serves) -> No
     assert time.monotonic() - began < 10
     assert not (server.workspace / "over.txt").exists()
     server.model.answers = [said("I was stopped at begun.txt.")]
-    assert wait_until(lambda: not server.side.site.chat.holds(server.profile))
+    assert wait_until(lambda: not server.side.is_busy())
     assert server.asks("How far were you?", chat=page.chat)["text"]
     assert b"begun.txt" in server.model.asked[-1]
 
@@ -786,7 +780,7 @@ def test_no_site_is_made_for_a_request_that_nobody_follows(tmp_path: Path) -> No
         patch.setattr(FrontTurn, "reply", reply)
         with closing(sites), server.page(SITE_WORDS) as page:
             page.until("started")
-            assert wait_until(lambda: not server.side.site.chat.holds(server.profile), 30)
+            assert wait_until(lambda: not server.side.is_busy(), 30)
         patch.undo()
         assert not server.gets("/api/sites", "owner").json()["sites"]
         server.side.server.kill()  # a stop would wait 20 s for the reply that nobody ends

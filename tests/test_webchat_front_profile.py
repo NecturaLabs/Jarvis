@@ -24,21 +24,17 @@ from frozen import held
 from PIL import Image, ImageChops, ImageStat
 from speech_paths import Models
 from waiting import wait_until
+from web_site import MAX_PENDING_IMAGES, TERMS_VERSION, UPLOADS_PER_WINDOW
 
 from jarvis import contract
 from jarvis.config import AudioConfig, BlueTtsConfig, Config
 from jarvis.longterm.store import MAX_ITEMS, MemoryStore
 from jarvis.voiceconfig import BlueTtsVoiceConfig, PocketTtsConfig, PocketTtsVoiceConfig
-from jarvis_host.webchat import maintenance, memories, profile
-from jarvis_host.webchat.images import (
-    MAX_IMAGE_BYTES,
-    MAX_PENDING_IMAGES,
-    UPLOADS_PER_WINDOW,
-    uploads_folder,
-)
+from jarvis_host.notes import NotesStore
+from jarvis_host.webchat import maintenance, profile
+from jarvis_host.webchat.images import MAX_IMAGE_BYTES, uploads_folder
 from jarvis_host.webchat.runs import state_folder
 from jarvis_host.webchat.speech import Speech
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -60,6 +56,10 @@ def root_of(side: Side, who: str = "tester") -> Path:
     return side.site.root / "profiles" / side.kept[f"{who} profile"]
 
 
+def notes_of(root: Path) -> NotesStore:
+    return NotesStore(state_folder(root) / "notes.json")
+
+
 def seed(side: Side, count: int = 0) -> None:
     """Give two accounts what they remember."""
     for who, facts in (("tester", FACTS), ("owner", ("The owner's own",))):
@@ -68,7 +68,7 @@ def seed(side: Side, count: int = 0) -> None:
             store.save(fact, topics=["family"])
         for number in range(count):
             store.save(f"{number * 7919:x} {number * 104729:x}")
-        memories.notes_store(root_of(side, who)).save([*NOTES] if who == "tester" else [who])
+        notes_of(root_of(side, who)).save([*NOTES] if who == "tester" else [who])
 
 
 def speech(folder: Path) -> Speech:
@@ -240,7 +240,9 @@ def test_settings_that_cannot_be_read_are_told_and_left_alone(side: Side) -> Non
 @pytest.mark.parametrize("part", ["config", "config/jarvis", "config/jarvis/config.toml", "state"])
 def test_a_link_in_place_of_a_folder_or_file_reaches_nobody_else(side: Side, part: str) -> None:
     seed(side)
-    profile.change(root_of(side, "owner"), {"personality": "The owner's alone."})
+    theirs = profile.settings_path(root_of(side, "owner"))
+    theirs.parent.mkdir(parents=True)
+    theirs.write_text('[persona]\npersonality = "The owner\'s alone."\n', encoding="utf-8")
     ours, theirs = root_of(side) / part, root_of(side, "owner") / part
     ours.parent.mkdir(parents=True, exist_ok=True)
     if ours.exists():
@@ -267,6 +269,16 @@ def test_a_link_in_place_of_a_folder_or_file_reaches_nobody_else(side: Side, par
     assert below(root_of(side, "owner")) == before
 
 
+def test_the_lock_of_the_settings_is_no_link(side: Side) -> None:
+    lock = profile.settings_path(root_of(side)).with_name(".config.toml.lock")
+    lock.parent.mkdir(parents=True)
+    made = side.site.root / "made.lock"
+    lock.symlink_to(made)
+    changed = reply(side, post("/api/profile", {"personality": "x"}, "tester")(side))[0]
+    assert not changed.startswith("HTTP/1.1 200 ")
+    assert not made.exists()
+
+
 def test_settings_that_are_no_text_are_unread_too(side: Side) -> None:
     file = profile.settings_path(root_of(side))
     file.parent.mkdir(parents=True)
@@ -289,26 +301,21 @@ def test_a_pipe_in_place_of_the_settings_holds_nobody_up(side: Side) -> None:
     assert time.monotonic() - began < 3
 
 
-def test_both_languages_save_the_same_settings_and_lose_nothing(side: Side) -> None:
+def test_two_changes_at_once_lose_nothing(side: Side) -> None:
     """One changes the personality while the other changes the fallback voice, many times."""
-    root = root_of(side)
-    profile.change(root, {"personality": "0"})
     voices = ("kokoro:af_heart", "kokoro:bm_george")
 
-    def in_python() -> None:
-        for number in range(1, 26):
-            profile.change(root, {"personality": str(number)})
-
-    def in_rust() -> None:
-        for number in range(25):
-            step = post("/api/profile", {"fallback_voice": voices[number % 2]}, "tester")
+    def change(name: str, values: tuple[str, ...]) -> None:
+        for value in values:
+            step = post("/api/profile", {name: value}, "tester")
             assert reply(side, step(side))[0].startswith("HTTP/1.1 200 ")
 
+    ways = (("personality", tuple(map(str, range(25)))), ("fallback_voice", voices * 12))
     with ThreadPoolExecutor(2) as pool:
-        for done in [pool.submit(in_python), pool.submit(in_rust)]:
+        for done in [pool.submit(change, *way) for way in ways]:
             done.result(50)
-    saved = profile.settings(root)
-    assert (saved.persona.personality, saved.audio.fallback_voice) == ("25", voices[0])
+    saved = profile.settings(root_of(side))
+    assert (saved.persona.personality, saved.audio.fallback_voice) == ("24", voices[1])
 
 
 # Memories and notes.
@@ -441,6 +448,38 @@ def test_a_memory_that_is_gone_already_leaves_no_copy_from_before(side: Side) ->
     assert not copy.exists()
 
 
+def test_what_went_is_noted_also_when_a_later_memory_stays(side: Side) -> None:
+    seed(side)
+    found = cast("list[dict[str, object]]", said(side, get("/api/memories", "tester"))["memories"])
+    these = [{"id": one["id"], "stamp": one["stamp"]} for one in found]
+    first, second, _third = (one["id"] for one in these)
+    with closing(sqlite3.connect(root_of(side) / "state/jarvis/memory.sqlite")) as db:
+        db.execute(
+            "CREATE TRIGGER stays BEFORE DELETE ON memories"
+            f" WHEN old.id = {second} BEGIN SELECT RAISE(ABORT, 'stays'); END"
+        )
+    text = reply(side, post("/api/memories/forget", {"memories": these}, "tester")(side))
+    assert text[0].startswith("HTTP/1.1 500 ")
+    assert json.loads(text[1])["error"] == contract.TEXTS["memories"]["kept"]
+    assert [line["ids"] for line in audit(side)] == [[first]]
+    assert said(side, get("/api/memories", "tester"))["count"] == 2
+
+
+def test_a_copy_that_is_not_the_stores_own_stays_and_is_told(side: Side) -> None:
+    """Jarvis deletes no file that it did not make, so not every copy is gone."""
+    seed(side)
+    file = root_of(side) / "state/jarvis/memory.sqlite"
+    copy = file.with_name(file.name + contract.MEMORY["backup"])
+    copy.write_bytes(b"somebody else's")
+    found = cast("list[dict[str, object]]", said(side, get("/api/memories", "tester"))["memories"])
+    these = [{"id": found[0]["id"], "stamp": found[0]["stamp"]}]
+    text = reply(side, post("/api/memories/forget", {"memories": these}, "tester")(side))
+    assert text[0].startswith("HTTP/1.1 500 ")
+    assert json.loads(text[1])["error"] == contract.TEXTS["memories"]["kept"]
+    assert copy.read_bytes() == b"somebody else's"
+    assert [line["ids"] for line in audit(side)] == [[found[0]["id"]]]
+
+
 def audit(side: Side) -> list[dict[str, object]]:
     file = root_of(side) / "state/jarvis/audit.jsonl"
     assert file.stat().st_mode & 0o777 == 0o600
@@ -487,8 +526,8 @@ def test_notes_are_forgotten_as_they_were_listed(side: Side) -> None:
     logs = audit(side)
     held("logs", logs)
     assert [line["numbers"] for line in logs] == [[1]]
-    assert memories.notes_store(root_of(side)).notes() == [*NOTES[1:]]
-    assert memories.notes_store(root_of(side, "owner")).notes() == ["owner"]
+    assert notes_of(root_of(side)).notes() == [*NOTES[1:]]
+    assert notes_of(root_of(side, "owner")).notes() == ["owner"]
 
 
 @pytest.mark.parametrize("kept", ["no JSON", '{"version": 99, "notes": []}'])
@@ -506,7 +545,7 @@ def test_notes_that_cannot_be_read_are_set_aside_before_a_change(side: Side, kep
 def test_both_languages_forget_at_the_same_moment_and_lose_nothing(side: Side) -> None:
     """Python saves notes and memories while the program forgets others."""
     root = root_of(side)
-    notes = memories.notes_store(root)
+    notes = notes_of(root)
     store = MemoryStore(state_folder(root) / "memory.sqlite")
     for number in range(12):
         store.save(f"{number * 7919:x} old")
@@ -516,7 +555,7 @@ def test_both_languages_forget_at_the_same_moment_and_lose_nothing(side: Side) -
     def in_python() -> None:
         for number in range(12):
             store.save(f"{number * 7919 + 1:x} new")
-            memories.notes_store(root).save(["stays", f"n{number}"])
+            notes_of(root).save(["stays", f"n{number}"])
 
     def in_rust() -> None:
         for one in old:
@@ -844,10 +883,16 @@ def test_whoever_is_revoked_while_a_picture_comes_keeps_nothing(side: Side) -> N
 
 def test_a_picture_counts_against_what_an_account_may_send(side: Side) -> None:
     body = drawn("PNG", (400, 300))
-    before = side.site.usage_store().usage(side.kept["tester profile"])
+    names = ("tier", "paused", "five_hours", "week", "upload", "download")
+
+    def used() -> dict[str, object]:
+        whole = cast("dict[str, object]", said(side, get("/api/usage", "tester"))["usage"])
+        return {name: whole[name] for name in names}
+
+    before = used()
     assert " 200 " in send(side, body)[0]
-    after = side.site.usage_store().usage(side.kept["tester profile"])
-    spent = re.sub(r"'resets': [\d.]+", "", repr((before.entry(), after.entry())))
+    after = used()
+    spent = re.sub(r"'resets': [\d.]+", "", repr((before, after)))
     held("spent", spent)
     assert f"'used': {5000 + len(body)}" in spent
 
@@ -931,7 +976,7 @@ def test_both_servers_log_the_same_and_note_the_same_activity(
         assert wait_until(lambda: last in log_text())
         assert "rivate" not in log_text()
         lines = alike_lines(side)
-        people = side.store.list_access()
+        people = cast("list[dict[str, object]]", said(side, get("/api/access", "owner"))["entries"])
         # Listed by who was seen last, to the second, which a run may cross.
         activity = {str(one["label"]): one["last_activity"] for one in people}
     held("lines", lines)

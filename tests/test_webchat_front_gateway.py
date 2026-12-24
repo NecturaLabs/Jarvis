@@ -13,8 +13,10 @@ from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
+import httpx
 import pytest
 import rust_reports
+from front_chats import running
 from front_files import (
     FILES,
     FOLDERS,
@@ -37,21 +39,14 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ResponseReceived
 from waiting import settle, wait_until
+from web_site import COMPLETIONS, MAX_UPLOAD_BYTES, TERMS_VERSION, file_revision
 
 from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.files import alone_in, write_atomic_bytes
 from jarvis.model import StrataModel
-from jarvis_host.webchat import (
-    gateway_workspace,
-    maintenance,
-    workspace_api,
-)
-from jarvis_host.webchat.devices import Tokens
-from jarvis_host.webchat.gateway import COMPLETIONS
-from jarvis_host.webchat.terms import TERMS_VERSION
+from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.usage import Spent
-from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -65,11 +60,7 @@ WHO = ("owner", "tester", "second", "gone")
 
 def sign_in(side: Side, who: str) -> None:
     """Sign a computer in, and remember its access token."""
-    store = side.site.computers()
-    device, code = store.start("laptop", "Linux", "1.0")
-    assert store.decide(code, "a session", side.kept[f"{who} profile"], allow=True)
-    tokens = store.poll(device)
-    assert isinstance(tokens, Tokens)
+    tokens = side.site.computers().sign_in(side.kept[f"{who} profile"])
     side.kept[f"{who} computer"] = tokens.access
 
 
@@ -710,7 +701,7 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(side: Side) -> None:
         step = _change(path, {"path": "notes.txt", "content": content})
         said = alike_as_before(side, path, step)
         assert " 413 " in said.splitlines()[0]
-    over = f"Content-Length: {gateway_workspace.MAX_BODY + 1}\r\n"
+    over = f"Content-Length: {68 * MIB + 1}\r\n"
     step = _change("create", {})
 
     def longer(side: Side) -> str:
@@ -797,13 +788,13 @@ def another(tls: Path, port: int) -> Generator[tuple[H2Connection, ssl.SSLSocket
         yield connection, client
 
 
-def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:
+def _call_head(side: Side, port: int, size: int, who: str = "tester") -> list[tuple[str, str]]:
     return [
         (":method", "POST"),
         (":scheme", "https"),
         (":authority", f"127.0.0.1:{port}"),
         (":path", COMPLETIONS),
-        ("authorization", f"Bearer {side.kept['tester computer']}"),
+        ("authorization", f"Bearer {side.kept[f'{who} computer']}"),
         ("content-type", "application/json"),
         ("content-length", str(size)),
     ]
@@ -813,7 +804,8 @@ def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:
 def kept(tmp_path: Path) -> Side:
     """What a server left that is over: accounts and a computer, for one that asks a real model."""
     with serving(tmp_path / "state") as side:
-        sign_in(side, "tester")
+        for who in ("tester", "owner"):
+            sign_in(side, who)
     config = ModelConfig(base_url="http://127.0.0.1:9/v1", model="m")
     side.site.chat.model = StrataModel(config, "k")
     return side
@@ -836,21 +828,42 @@ def test_the_streams_of_a_connection_hold_one_large_call(tmp_path: Path, kept: S
 
 
 def test_a_stream_that_is_reset_leaves_the_line(tmp_path: Path, kept: Side) -> None:
-    chat, key = kept.site.chat, f"{kept.kept['tester profile']}:cli"
     body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "x"}]}).encode()
-    before = kept.site.usage_store().calls()
+    before, asked, ends = kept.site.usage_store().calls(), list[str](), threading.Event()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            asked.append(request.url.path)
+            ends.wait(10)
+        return httpx.Response(200, json={"data": []})
+
+    trusts = ssl.create_default_context(cafile=str(certificate(tmp_path / "tls")[0]))
+    config = ModelConfig(base_url="http://127.0.0.1:9/v1", model="m")
+    kept.site.chat.model = StrataModel(config, "k", transport=httpx.MockTransport(respond))
     with (
         streams(kept, tmp_path / "tls") as (connection, client, server),
-        chat.claim("another", "0" * 32, threading.Event()),
+        httpx.Client(verify=trusts, trust_env=False) as anyone,
     ):
-        connection.send_headers(1, _call_head(kept, server.port, len(body)))
-        connection.send_data(1, body, end_stream=True)
-        client.sendall(connection.data_to_send())
-        assert wait_until(lambda: chat.holds(key))
-        connection.reset_stream(1)
-        client.sendall(connection.data_to_send())
-        assert wait_until(lambda: not chat.holds(key))
-    assert kept.site.usage_store().calls() == before
+
+        def line() -> tuple[int, int]:
+            said = anyone.get(f"{server.origin}/api/status").json()["line"]
+            return said["running"], said["waiting"]
+
+        for stream, who in ((1, "owner"), (3, "tester")):
+            connection.send_headers(stream, _call_head(kept, server.port, len(body), who))
+            connection.send_data(stream, body, end_stream=True)
+            client.sendall(connection.data_to_send())
+            assert wait_until(lambda: bool(asked))
+        assert wait_until(lambda: line() == (1, 1))
+        for stream, left in ((3, (1, 0)), (1, (0, 0))):
+            connection.reset_stream(stream)
+            client.sendall(connection.data_to_send())
+            assert wait_until(lambda left=left: line() == left)
+        ends.set()
+    assert len(asked) == 1
+    profile = kept.kept["tester profile"]
+    calls = kept.site.usage_store().calls()
+    assert [one for one in calls if one["profile"] == profile] == before
 
 
 def test_a_body_of_many_small_values_takes_no_more_memory_than_itself(tmp_path: Path) -> None:
@@ -899,12 +912,12 @@ def test_nothing_changes_while_a_request_of_the_account_runs(side: Side) -> None
         "rename": {"path": "move.txt", "name": "x", "revision": "NOW"},
         "delete": {"path": "gone.txt"},
     }
-    with side.site.chat.workspace_change(side.kept["tester profile"]):
+    with running(side):
         for path, body in bodies.items():
             said = alike_as_before(side, path, _change(path, body))
             assert " 409 " in said.splitlines()[0]
     with (files_of(side) / "huge").open("wb") as file:
-        file.truncate(workspace_api.MAX_DOWNLOAD_BYTES + 1)
+        file.truncate(MAX_UPLOAD_BYTES + 1)
     download = ask(WORKSPACE + "download?path=huge")
     with socket.create_connection(("127.0.0.1", side.port), timeout=8) as client:
         client.sendall(download(side).encode())

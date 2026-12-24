@@ -424,8 +424,6 @@ impl Api {
         }
         let question = Question::Model {
             effort: call.effort(),
-            computer: Some(&computer.id),
-            words: &call.words,
         };
         let told = self.link.ask(question).await;
         let told = told.and_then(|told| serde_json::from_slice(&told).ok());

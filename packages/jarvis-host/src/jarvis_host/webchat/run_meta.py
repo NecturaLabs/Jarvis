@@ -1,6 +1,5 @@
 """What is kept of a web chat run to resume it after a restart, and the words it starts from."""
 
-import contextlib
 import json
 import math
 import time
@@ -10,9 +9,7 @@ from typing import TYPE_CHECKING
 from jarvis import config, contract
 from jarvis.transcript import SESSION_ID
 from jarvis_host.webchat.chaterrors import ChatBusyError, ChatStoppedError
-from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, discard_pictures, image_id
-from jarvis_host.webchat.runs import ProfileLease, Run, write_private
-from jarvis_host.webchat.stopped_turns import keep_waiting
+from jarvis_host.webchat.images import MAX_IMAGES_PER_TURN, image_id
 from jarvis_host.webchat.store import chat_id
 from jarvis_host.webchat.wire import CHECKPOINT_VERSION, ENGINE_CHECKPOINT, clean_checkpoint
 
@@ -23,60 +20,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.store import Chats
 
-_STOPS: dict[str, int] = contract.LIMITS["early_stop"]
 MAX_INPUT: int = contract.LIMITS["message"]["characters"]
-
-
-def _stop_file(folder: Path, request: str) -> Path:
-    return folder / f"{request}.stop"
-
-
-def _is_fresh(stop: Path) -> bool:
-    try:
-        return time.time() - stop.lstat().st_mtime < _STOPS["seconds"]
-    except OSError:
-        return False
-
-
-def keep_stop(folder: Path, request: str) -> None:
-    """Keep a stop that came before its request, over a slow line, also for after a restart.
-
-    `host-rs/web/src/runs/early.rs` reads and writes the same files.
-    """
-    with contextlib.suppress(OSError):  # it still holds until a restart
-        kept = [stop for stop in folder.glob("*.stop") if _is_fresh(stop)]
-        kept = sorted(kept, key=lambda stop: stop.lstat().st_mtime)[1 - _STOPS["account"] :]
-        for stop in folder.glob("*.stop"):
-            if stop not in kept:
-                stop.unlink(missing_ok=True)
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _stop_file(folder, request).touch(0o600)
-
-
-def take_stop(folder: Path, request: str) -> bool:
-    """Return whether the request was stopped before it came. That stop is used up."""
-    stop = _stop_file(folder, request)
-    if not _is_fresh(stop):
-        return False
-    stop.unlink(missing_ok=True)
-    return True
-
-
-def stop_cut(folder: Path, request: str, chat: str) -> bool:
-    """Stop the requests that wait on disk for the program; return whether one has either name.
-
-    Whoever takes them up next saves what they did and does not go on (`_noted_stop`).
-    """
-    stopped = False
-    for file in folder.glob("*.json"):
-        of_chat, _, of_request = file.stem.partition(".")
-        if (request and of_request == request) or (chat and of_chat == chat):
-            try:
-                write_private(file.with_suffix(".stopped"), b"")
-            except OSError:
-                file.unlink(missing_ok=True)  # sooner lost than done against someone's will
-            stopped = True
-    return stopped
 
 
 def wait_ended(ended: Callable[[float], bool], stop: threading.Event, wait_s: float) -> None:
@@ -204,53 +148,6 @@ class Resume:
         )
 
 
-@dataclass(slots=True)
-class Recovery:
-    """Reserve a profile before touching interrupted state, including stale jobs."""
-
-    lease: ProfileLease
-    run: Run
-    meta: dict[str, object]
-    resume: Resume
-    key: str | None
-
-
-def reserve_run(file: Path, chats: Chats) -> Recovery | str | None:
-    """Hand the caller either a leased run or an already completed chat."""
-    lease = ProfileLease()
-    lease.acquire(file.parent)
-    transferred = False
-    try:
-        restored = recover_run(file, chats)
-        if not isinstance(restored, tuple):
-            return restored
-        run, meta, resume = restored
-        key = run.chat if meta.get("existing") is True and chats.get(run.chat) is not None else None
-        transferred = True
-        return Recovery(lease, run, meta, resume, key)
-    finally:
-        if not transferred:
-            lease.release()
-
-
-def release_run(lease: ProfileLease, file: Path | None) -> None:
-    """A cut run keeps its recovery data. Retire finished inputs under the lease."""
-    if lease.fd is None:
-        return
-    try:
-        if file:
-            with contextlib.suppress(OSError):
-                discard_run(file)
-    finally:
-        lease.release()
-
-
-def discard_run(file: Path) -> None:
-    """Prevent further recovery of a finished or explicitly stopped request."""
-    file.unlink(missing_ok=True)
-    discard_pictures(file)
-
-
 def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
     """Return a cut run's kept request to go on with, counted as one resume more.
 
@@ -265,44 +162,3 @@ def cut_meta(file: Path, chats: Chats) -> dict[str, object] | str | None:
     ):
         return chat
     return None if resumes >= MAX_RESUMES else {**meta, "resumes": resumes + 1}
-
-
-def recover_run(file: Path, chats: Chats) -> tuple[Run, dict[str, object], Resume] | str | None:
-    """Under the profile lease, restore a cut run or return its already committed chat ID."""
-    meta = cut_meta(file, chats)
-    events = file.with_suffix(".ndjson")
-    if not isinstance(meta, dict):
-        _forget(file)
-        return meta
-    run = Run.restore(
-        events,
-        chats.file.parent.name,
-        str(meta["chat"]),
-        str(meta["request"]),
-        title=str(meta["title"]),
-        words=str(meta["display"]),
-        started_at=float(str(meta["started_at"])),
-    )
-    resume = Resume.from_meta(meta)
-    how = _noted_stop(file)
-    if how is None:
-        return run, meta, resume
-    is_kept = keep_waiting(chats, run, meta, resume, replaced=how == b"replaced")
-    _forget(file)
-    return run.chat if is_kept else None
-
-
-def _noted_stop(file: Path) -> bytes | None:
-    """Return how this run was stopped (`stop_cut`, and `host-rs/web/src/runs/run.rs`)."""
-    try:
-        return file.with_suffix(".stopped").read_bytes()
-    except FileNotFoundError:
-        return None
-
-
-def _forget(file: Path) -> None:
-    file.with_suffix(".ndjson").unlink(missing_ok=True)
-    file.with_suffix(".cursor").unlink(missing_ok=True)
-    discard_pictures(file)
-    file.unlink(missing_ok=True)
-    file.with_suffix(".stopped").unlink(missing_ok=True)

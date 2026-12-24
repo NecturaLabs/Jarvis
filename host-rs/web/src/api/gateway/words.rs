@@ -1,7 +1,7 @@
 //! What the user said in the request that a model call is part of. The web filters judge the
-//! computer's look-ups by it (ADR 0079). `request_words` in `gateway_filter.py` has the same rules, and
-//! `contracts/cases/request_words.json` what both find. `Recent` keeps them for a few minutes, they go to
-//! the Python server with the question for a turn, and are in no log.
+//! computer's look-ups by it (ADR 0079), and
+//! `contracts/cases/request_words.json` has what is found. `Recent` keeps them for a few minutes, and
+//! they are in no log.
 
 use serde_json::value::RawValue;
 

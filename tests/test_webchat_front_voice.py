@@ -20,12 +20,11 @@ from test_webchat_front_gateway import sign_in
 from waiting import wait_until
 from wsproto.events import CloseConnection, Ping, Pong, TextMessage
 
+from jarvis import contract
 from jarvis_host.audio.base import FRAME, RATE
 from jarvis_host.audioerror import HearingError
 from jarvis_host.speechproc.server import SpeechProcess
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat import listen
-from jarvis_host.webchat.wake_listen import BURST_CAP_S
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -305,7 +304,7 @@ def test_a_burst_without_an_end_is_not_listened_to(pair: Pair) -> None:
     with computer(pair).socket(WAKE_LISTEN) as ws:
         ws.receive()
         ws.send_json(BEGIN)
-        for _ in range(BURST_CAP_S):
+        for _ in range(contract.LIMITS["wake_listen"]["burst_s"]):
             ws.send_bytes(LOUD * SECOND + LOUD[: RATE * 2 - len(LOUD) * SECOND])
         ws.send_bytes(NAME * 2)
         ws.send_json(PING)
@@ -345,7 +344,7 @@ def test_an_account_has_one_dictation_and_one_wake_word(pair: Pair) -> None:
         wake.send_json(BEGIN)
         wake.send_bytes(NAME)
         assert wake.receive()["type"] == "wake"
-        assert wake.receive() == {"type": "error", "error": listen.BUSY[1]}
+        assert wake.receive() == {"type": "error", "error": contract.TEXTS["voice"]["listening"]}
         assert wake.receive()["mode"] == "wake"
         wake.send_json(STOP)
         assert wake.closed().reason == "stopped"

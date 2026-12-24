@@ -1,5 +1,5 @@
 //! The reports and plans of the terminal client. It sends what a page is made from, and the page is built here,
-//! so a client of any age gets the design of today (ADR 0085). `webchat/gateway_reports.py` is the same in Python.
+//! so a client of any age gets the design of today (ADR 0085).
 
 use jarvis_contracts::artifacts::{LARGEST, is_path, kind};
 use serde_json::{Map, Value, json};

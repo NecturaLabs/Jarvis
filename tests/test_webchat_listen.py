@@ -1,33 +1,20 @@
 """Live dictation: words while they are said, and when a request is over."""
 
-import contextlib
-import hashlib
 import threading
-from dataclasses import replace
 from typing import TYPE_CHECKING, override
-from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from speech_paths import PATHS, Models, SpeechMaker, making
+from speech_paths import Models
 
 from jarvis.config import Config
-from jarvis_host import models
 from jarvis_host.audio.base import FRAME, RATE
 from jarvis_host.speechproc.dictation import STEP_S, WINDOW_S, Dictation, LiveListening
 from jarvis_host.speechproc.engine import SpeechEngine
 from jarvis_host.voice.parts import VadModel
-from jarvis_host.webchat.speech import (
-    MAX_DICTATIONS,
-    Speech,
-    SpeechBusyError,
-    SpeechError,
-    speech_folder,
-)
-from jarvis_host.webchat.wake_listen import VAD_SETTINGS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
 
     from numpy.typing import NDArray
@@ -240,36 +227,6 @@ def test_half_a_sample_at_the_end_of_a_message_is_kept_for_the_next() -> None:
 # --- with the speech models ---------------------------------------------------------------------
 
 
-@pytest.fixture(params=PATHS)
-def speech_maker(request: pytest.FixtureRequest) -> Iterator[SpeechMaker]:
-    with making(request.param) as maker:
-        yield maker
-
-
-@pytest.fixture
-def ears() -> Models:
-    """What hears here; a test may change it."""
-    return Models(lambda _s: "play some jazz", lambda _s: "play jazz", _Vad)
-
-
-@pytest.fixture
-def speech(speech_maker: SpeechMaker, ears: Models) -> Speech:
-    return speech_maker(Config(), ears)
-
-
-def test_only_so_many_people_dictate_at_once(tmp_path: Path, speech: Speech) -> None:
-    with contextlib.ExitStack() as others:
-        for number in range(MAX_DICTATIONS):
-            others.enter_context(speech.dictation(tmp_path / str(number), request=False))
-        with (
-            pytest.raises(SpeechBusyError),
-            speech.dictation(tmp_path / "one more", request=False),
-        ):
-            pass
-    with speech.dictation(tmp_path / "one more", request=False):
-        pass
-
-
 def test_no_live_words_while_a_whole_recording_is_heard() -> None:
     hearing, heard = threading.Event(), threading.Event()
 
@@ -302,15 +259,6 @@ def test_words_in_another_language_are_left_to_the_whole_recording(
     engine = SpeechEngine(Config())
     assert engine.live(LOUD) is None
     assert engine.live(LOUD) == "play jazz"
-
-
-def test_a_missing_speech_detection_model_is_said(
-    tmp_path: Path, speech_maker: SpeechMaker
-) -> None:
-    speech = speech_maker(Config(data_dir=tmp_path))
-    with pytest.raises(SpeechError), speech.dictation(tmp_path / "local", request=False):
-        pass
-    assert not speech_folder(tmp_path / "local").exists()
 
 
 # --- hands-free: a request after the wake word --------------------------------------------------
@@ -348,80 +296,3 @@ def test_the_end_of_the_wake_word_or_noise_alone_is_no_request(said_s: float, li
     _say(dictation, audio.no_speech_timeout_s, QUIET)
     assert request.hear().ended
     assert not request.finish()
-
-
-# --- the wake word and the speech detection model ----------------------------------------------
-
-
-def test_vad_is_pinned_and_wake_weights_are_private(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, speech_maker: SpeechMaker
-) -> None:
-    speech = speech_maker(Config(data_dir=tmp_path))
-    pinned = next(m for m in models.KNOWN_MODELS if m.role == "vad")
-    digest = hashlib.sha256(b"public").hexdigest()
-    monkeypatch.setattr(models, "KNOWN_MODELS", [replace(pinned, file="vad.onnx", sha256=digest)])
-    vad_file = tmp_path / "vad.onnx"
-    vad_file.write_bytes(b"wrong model")
-    assert speech.vad_model_bytes() is None
-    vad_file.write_bytes(b"public")
-    assert speech.vad_model_bytes() == (b"public", digest)
-    vad_file.unlink()
-    assert speech.vad_model_bytes() == (b"public", digest)
-    with pytest.raises(SpeechError) as missing, speech.wake_session(tmp_path):
-        pytest.fail("there is no wake word model")
-    assert "no wake word" in str(missing.value.__cause__)
-    folder = tmp_path / "wake"
-    folder.mkdir()
-    word = speech.cfg.audio.wake_words[0]
-    private = folder / f"{word}.onnx"
-    private.write_bytes(b"private")
-    assert speech.wake_info() == {
-        "available": True,
-        "phrases": [word.replace("_", " ")],
-        "vad": dict(VAD_SETTINGS),
-    }
-    detector = Mock()
-    monkeypatch.setattr("jarvis_host.speechproc.engine.WakeWord", detector)
-    with speech.wake_session(tmp_path) as active:
-        detector.return_value.heard.side_effect = [False, True]
-        detector.return_value.take_detection.return_value = None
-        assert active.heard(LOUD.tobytes() * 3) == 1
-        detector.return_value.note_detections.assert_called_once()
-        with pytest.raises(SpeechBusyError), speech.wake_session(tmp_path):
-            pytest.fail("duplicate wake session")
-    detector.side_effect = ValueError("invalid model")
-    with pytest.raises(SpeechError), speech.wake_session(tmp_path):
-        pytest.fail("the wake word model is no model")
-
-
-@pytest.mark.parametrize(
-    ("engine", "extension", "factory"),
-    [("pockettts", "npz", "PocketTTS"), ("bluetts", "json", "BlueTTS")],
-)
-def test_custom_voice_previews_use_cached_audio(  # ruff: ignore[too-many-positional-parameters] - three of them are the case
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    speech_maker: SpeechMaker,
-    engine: str,
-    extension: str,
-    factory: str,
-) -> None:
-    path = tmp_path / f"sample.{extension}"
-    path.touch()
-    audio = {engine: {"voices": {"sample": {"file": path}}}}
-    speech = speech_maker(Config.model_validate({"data_dir": tmp_path, "audio": audio}))
-    synth = Mock()
-    synth.return_value.pieces.return_value = [LOUD]
-    monkeypatch.setattr(f"jarvis_host.{engine}.{factory}", synth)
-    setting = f"{engine}:sample"
-    with pytest.raises(SpeechError, match="previewed"):
-        speech.preview_voice("kokoro:af_heart")
-    wav = speech.preview_voice(setting)
-    assert wav.startswith(b"RIFF")
-    assert speech.preview_voice(setting) == wav
-    synth.assert_called_once()
-    assert synth.call_args.args[1] == path
-    synth.return_value.pieces.assert_called_once()
-    synth.return_value.pieces.return_value = [QUIET[:0]]
-    with pytest.raises(SpeechError, match="preview failed"):
-        speech_maker(speech.cfg).preview_voice(setting)

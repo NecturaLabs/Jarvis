@@ -6,11 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis_host.webchat.artifact_store import ArtifactStore
 from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.devices import DeviceStore
-from jarvis_host.webchat.site_store import SiteStore
-from jarvis_host.webchat.terms import Consent
 from jarvis_host.webchat.usage import UsageStore
 
 if TYPE_CHECKING:
@@ -20,12 +16,8 @@ if TYPE_CHECKING:
 # Without the lock about one round in twelve fails, so this many never all pass.
 ROUNDS = 100
 OPENS: dict[str, Callable[[Path], object]] = {
-    "artifacts": lambda file: ArtifactStore(file).for_profile("p1"),
     "accounts": lambda file: AuthStore(file).is_owner("p1"),
-    "computers": lambda file: DeviceStore(file).computers("p1"),
-    "sites": lambda file: SiteStore(file).list_for("p1"),
-    "terms": lambda file: Consent(file).accepted("p1"),
-    "usage": lambda file: UsageStore(file).paused("p1"),
+    "usage": lambda file: UsageStore(file).usage("p1").paused,
 }
 
 

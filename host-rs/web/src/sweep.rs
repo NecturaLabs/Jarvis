@@ -1,6 +1,5 @@
 //! What is tidied up while the server runs: pictures that nobody sent, and below the accounts' folders
-//! recordings that nobody sent, old logs, and chats that were quiet for long, which are compressed
-//! (`webchat/coldstore.py`).
+//! recordings that nobody sent, old logs, and chats that were quiet for long, which are compressed.
 //!
 //! A worker can write in these folders, so nothing in them is reached through a link.
 
@@ -230,10 +229,13 @@ mod tests {
             format!("{CLIP}.wav")
         };
         assert_eq!(names(old.parent().unwrap()), [kept]);
-        assert_eq!(
-            kept::reply(&profile(&site), SESSION, &format!("{CLIP}.wav")).unwrap()[..4],
-            *b"RIFF"
+        let (said, played) = (
+            wav(),
+            kept::reply(&profile(&site), SESSION, &format!("{CLIP}.wav")).unwrap(),
         );
+        assert_eq!(played[..4], *b"RIFF");
+        assert_eq!(played[20..28], said[20..28]); // the same kind of sound, at the same rate
+        assert!(played.len().abs_diff(said.len()) < said.len() / 10);
     }
 
     #[test]

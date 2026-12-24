@@ -42,8 +42,8 @@ page's files and `/api/status`. It signs people and their computers in and out, 
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It shows and changes an account's personality and voices, lists and forgets its
 memories, checks the pictures people attach, and answers Diagnostics. It lists, reads, changes and downloads the files of a workspace, for the page and
-for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before Python
-makes them. It keeps saved artifacts, who may
+for the terminal client, whose model calls it passes to the model server and whose web look-ups it checks before
+`jarvis_host.reader` makes them. It keeps saved artifacts, who may
 see them, and the pages others see of them. It listens to the page and to the terminal client and reads replies aloud;
 it asks the speech service (`jarvisctl speech`) for that. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. It has the engine answer a request; the
@@ -326,8 +326,7 @@ The read-only viewer supports a smaller set of formats than the editor preview.
 A report or plan that Jarvis built is shown in a frame, as is an HTML artifact from before Jarvis built them. Any
 other HTML among the artifacts is shown as its text, and so is a page that you edit by hand. What others get of a
 report is only what its page shows. The frame is loaded from an address of its own (`/a/<id>/document`, in Files
-`/api/artifact/preview`). Without `jarvis-tools` the Python server shows no
-HTML artifact. Only the script of Jarvis's own reports runs there, never one the document brings.
+`/api/artifact/preview`). Only the script of Jarvis's own reports runs there, never one the document brings.
 Styles and pictures must be inside the document, and links to other sites open in a new tab when
 they have `target="_blank"`. Frames, `<link>` and refreshes in the document are left out.
 A page that needs scripts of its own is a hosted site.
@@ -623,8 +622,8 @@ A workspace request can fail even while the model is online.
 
 Before a profile can chat, it must accept the terms of use at /terms. The terms say what is
 recorded, who may read it, how long it is kept and how to use the service. Acceptance is kept per
-profile with its version in consent.sqlite3 in the state directory. When TERMS_VERSION in
-packages/jarvis-host/src/jarvis_host/webchat/terms.py changes, every profile must accept the new terms. The page and the
+profile with its version in consent.sqlite3 in the state directory. When `terms` in
+`contracts/page.json` changes, every profile must accept the new terms. The page and the
 version change together.
 
 ## Line, voice and diagnostics
@@ -1287,7 +1286,7 @@ in the desktop Jarvis layout:
   signed-in computer is never kept.
 
 Recordings and transcripts are never deleted for being old. A chat none of whose files changed for
-seven days is compressed (`webchat/coldstore.py`, a few minutes after the service starts and every
+seven days is compressed (`host-rs/web/src/sweep.rs`, a few minutes after the service starts and every
 six hours): its transcript becomes `<session>.jsonl.zst` (Zstandard) and each recording
 `<name>.<rate>.opus` (Opus at 32 kbit/s, about a twelfth of the WAV, by FFmpeg; without FFmpeg the
 recordings stay WAV). Nothing waits on it: Jarvis searches and reads a compressed transcript as it
@@ -1296,7 +1295,7 @@ is, opening the chat restores its transcript, and playing a reply restores only 
 The sandbox of a profile's tools can write the folders `home/`, `data/`, `config/` and `state/` of its profile and
 sees nothing else of it: not `chat.sqlite3`, which holds its chats. The folders with its settings,
 memories, transcripts and checks are mounted by themselves, so it cannot put anything in their
-place. The server follows no link in a profile (`webchat/profilefiles.py`) and keeps any other
+place. The server follows no link in a profile and keeps any other
 folder, such as `speech/`, open while it works there. It refuses a link: memories, settings and the
 Spotify login behind it are not read or changed, and a transcript or recording stays where it is.
 

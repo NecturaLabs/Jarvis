@@ -21,18 +21,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from front_server import Server, logged
+from web_accounts import Accounts, Identity, Use
+from web_site import TERMS_VERSION, DiscordAuth, GoogleAuth, Research, Site, SpotifyLink
 
 from jarvis.config import ModelConfig
-from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.gateway_research import ResearchGateway
-from jarvis_host.webchat.profile import SpotifyLink
-from jarvis_host.webchat.server import Site
-from jarvis_host.webchat.services import ServiceMonitor
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import Spent, UsageStore
+from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -148,8 +143,18 @@ class Side:
                 reply += part
         return reply
 
+    def line(self) -> dict[str, int]:
+        """How many requests of all accounts run and wait, as anyone is told."""
+        said = self.send(get("/api/status")(self))
+        return json.loads(said.partition(b"\r\n\r\n")[2])["line"]
+
+    def is_busy(self) -> bool:
+        """Whether a request of any account runs or waits."""
+        line = self.line()
+        return bool(line["running"] or line["waiting"])
+
     @property
-    def store(self) -> AuthStore:
+    def store(self) -> Accounts:
         assert self.site.auth_store is not None
         return self.site.auth_store
 
@@ -183,7 +188,7 @@ def _seed(side: Side) -> None:
         if name != "second":
             site.terms().accept(user.profile, TERMS_VERSION)
         (site.root / "profiles" / user.profile).mkdir(parents=True)
-    store.revoke_entry("google", "gone@example.com")
+    store.allow("gone@example.com", permitted=False)
     site.site_store().prepare()  # as the program has it done when it starts
     usage, now = site.usage_store(), time.time()
     replace(usage, clock=lambda: now).record(side.kept["tester profile"], Spent(1234, 56, 1000))
@@ -201,7 +206,7 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     before: Side | None = None,
     sandbox: EngineSandbox | None = None,
     spotify: str = "",
-    research: ResearchGateway | None = None,
+    research: Research | None = None,
     search: str = "",
     speech: Speech | None = None,
     knows: Mapping[str, object] | None = None,
@@ -218,11 +223,11 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
 
     config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
     mocked = StrataModel(config, "k", transport=httpx.MockTransport(respond))
-    store = AuthStore(root / "access.sqlite3")
+    store = Accounts(root / "access.sqlite3")
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
-    usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
-    linked = SpotifyLink("a client", store, ToolsConfig(), stand_in=spotify) if spotify else None
+    usage = Use(root / "usage.sqlite3", owner=store.is_owner)
+    linked = SpotifyLink("a client", spotify) if spotify else None
     site = Site(
         SITE,
         root,
@@ -232,8 +237,8 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
         google=google,
         usage=usage,
         spotify=linked,
-        research=research or ResearchGateway(),
-        services=ServiceMonitor(search),
+        research=research or Research(),
+        search=search,
     )
     site.artifact_store().prepare()  # as the program has it done when it starts
     with Server(0, site, knows=knows) as server:

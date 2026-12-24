@@ -1,4 +1,4 @@
-//! What the terminal client asks with its computer's access token: `webchat/gateway*.py` in Rust.
+//! What the terminal client asks with its computer's access token.
 //!
 //! A cookie counts for nothing here, and a page of a browser never gets a token. Each request is
 //! let in by the computer's sign-in and by how its account stands now.
@@ -220,8 +220,8 @@ struct Guest {
 }
 
 impl Api {
-    /// Lets a computer or the page have a socket, or says why not, or leaves it to the Python server.
-    /// With the account.
+    /// Lets a computer or the page have a socket, or says why not. With the
+    /// account.
     pub async fn open(
         self: &Arc<Self>,
         wanted: &Wanted,

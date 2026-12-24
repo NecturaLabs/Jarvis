@@ -15,17 +15,16 @@ import httpx
 import pytest
 from front_server import Server, needs_program
 from frozen import held
+from web_site import MAX_BODY, TERMS_VERSION, Site
 
 from jarvis.config import Config, ModelConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import front, maintenance
+from jarvis_host.webchat import behind, maintenance
 from jarvis_host.webchat import program as web
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.pagefiles import ASSETS
-from jarvis_host.webchat.server import MAX_BODY, Site
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -208,13 +207,12 @@ def test_many_who_ask_for_the_status_cost_one_answer(
 ) -> None:
     asked: list[float] = []
 
-    def slow(chat: ChatService, *, closed: bool) -> dict[str, object]:
-        assert not closed
+    def slow(_site: behind.Site, _question: object) -> dict[str, object]:
         asked.append(time.monotonic())
         time.sleep(0.2)
-        return {"line": chat.line("")}
+        return {"line": None}
 
-    monkeypatch.setattr(front, "public_status", slow)
+    monkeypatch.setitem(behind.ANSWERS, "status", slow)
     with ThreadPoolExecutor(24) as pool:
         replies = list(pool.map(_get, [server.port] * 24))
     assert all(b'"running": 0' in reply for reply in replies)
@@ -235,11 +233,10 @@ def test_the_status_says_when_only_the_owner_is_served(server: Server, tmp_path:
 def test_a_status_the_program_was_not_told_ends_without_an_answer(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(_chat: ChatService, *, closed: bool) -> dict[str, object]:
-        assert not closed
+    def broken(_site: behind.Site, _question: object) -> dict[str, object]:
         raise OSError
 
-    monkeypatch.setattr(front, "public_status", broken)
+    monkeypatch.setitem(behind.ANSWERS, "status", broken)
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
     assert _get(server.port) == b""
 

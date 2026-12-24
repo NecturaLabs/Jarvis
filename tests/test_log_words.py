@@ -4,8 +4,6 @@ import json
 import logging
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
 
@@ -16,6 +14,7 @@ from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, 
 from test_voice import Agent as VoiceAgent
 from turn_program import WEB, RustEngine
 from waiting import wait_until
+from web_site import TERMS_VERSION, Site
 from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis import logfiles, logline, steplog
@@ -29,10 +28,8 @@ from jarvis_host.audioerror import AudioError
 from jarvis_host.logsetup import quiet_libraries
 from jarvis_host.schedule import Due, Job
 from jarvis_host.voice import PcListener, VoiceLoop
-from jarvis_host.webchat import sandbox, turn_front, weblog
+from jarvis_host.webchat import sandbox, turn_front
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.server import Site
-from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
@@ -248,41 +245,25 @@ def _at_rest(before: set[threading.Thread]) -> bool:
     return not busy & {thread.name for thread in set(threading.enumerate()) - before}
 
 
-def _send(
-    tmp_path: Path,
-    strata: _Strata,
-    ids: tuple[str, ...] = (REQUEST_ID,),
-    meanwhile: Callable[[ChatService, httpx.Client, str], None] | None = None,
-) -> list[dict[str, Any]]:
-    """Send messages to a whole Jarvis Web on the real engine; return the last one's events.
-
-    With `meanwhile`, somebody else has the model as each but the first is sent.
-    """
+def _send(tmp_path: Path, strata: _Strata) -> list[dict[str, Any]]:
+    """Send a message to a whole Jarvis Web on the real engine, and return its events."""
     python = sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
     engine = RustEngine(python, PROGRAM, WEB)
     service = ChatService(strata.model(), sandbox=engine)
     server = Server(0, Site("", tmp_path / "web", service))
     before = set(threading.enumerate())
     origin = server.start().origin
-    body, events = {"message": f"Buy {ASKED}."}, []
+    body = {"message": f"Buy {ASKED}.", "request": REQUEST_ID}
     try:
         with httpx.Client(
             base_url=origin, headers={"Origin": origin}, timeout=60, trust_env=False
         ) as client:
             client.post("/api/consent", json={"version": TERMS_VERSION})
-            for request in ids:
-                with ThreadPoolExecutor(1) as other, ExitStack() as held:
-                    if meanwhile is not None and request != ids[0]:
-                        held.enter_context(service.claim("another", "0" * 32, threading.Event()))
-                    if meanwhile is not None:
-                        done = other.submit(meanwhile, service, client, request)
-                        held.callback(done.result, 20)
-                    sent = body | {"request": request}
-                    with client.stream("POST", "/api/send", json=sent) as reply:
-                        events = [json.loads(line) for line in reply.iter_lines() if line]
-                # Not only until the run is over: naming the chat asks the model server after it,
-                # and the test closes that server.
-                assert wait_until(lambda: _at_rest(before)), "the run or the naming never ended"
+            with client.stream("POST", "/api/send", json=body) as reply:
+                events = [json.loads(line) for line in reply.iter_lines() if line]
+            # Not only until the run is over: naming the chat asks the model server after it, and
+            # the test closes that server.
+            assert wait_until(lambda: _at_rest(before)), "the run or the naming never ended"
     finally:
         server.server_close()
     return events
@@ -352,24 +333,6 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
     assert any("in fail" in line.get("exc", "") for line in lines)
 
 
-@needs_program
-@pytest.mark.usefixtures("sandboxed")
-def test_a_message_stopped_in_line_does_not_show_the_waits_of_the_one_before(
-    logs: Logs, strata: _Strata, tmp_path: Path
-) -> None:
-    def stopped(service: ChatService, client: httpx.Client, request: str) -> None:
-        if request != REQUEST_ID:
-            assert wait_until(lambda: service.line("")["waiting"] == 1)
-            assert client.post("/api/stop", json={"request": request}).json() == {"stopped": True}
-
-    _send(tmp_path, strata, (REQUEST_ID, "b2" * 16), meanwhile=stopped)
-
-    first, second = _named(logs, "web.run.ended")
-    assert (first["outcome"], second["outcome"]) == ("ok", "stopped")
-    assert "waited_ms" in first
-    assert "waited_ms" not in second
-
-
 def test_what_pc_audio_asked_is_told_from_the_microphone(logs: Logs) -> None:
     pc = PcListener(PcAudio(*[SILENCE] * 3, *REQUEST, *[SILENCE] * 8), Wake(), Vad())
     agent = VoiceAgent()
@@ -408,20 +371,6 @@ def test_a_waiting_line_that_fails_has_the_requests_id(logs: Logs) -> None:
         lines.settle()
 
     assert {line["request"] for line in logs()} == {"0f3c5a7e"}
-
-
-def test_connections_turned_away_get_one_line_for_many(logs: Logs) -> None:
-    now = [100.0]
-    turned_away = weblog.TurnedAway(lambda: now[0])
-    for _ in range(500):
-        turned_away.one_more()
-    turned_away.rest()  # a connection that was let in, too soon for a line
-    now[0] += weblog.FLOOD_S
-    turned_away.rest()
-    turned_away.one_more()
-    turned_away.rest(at_the_end=True)
-
-    assert [line["times"] for line in _named(logs, "web.refused")] == [1, 499, 1]
 
 
 def test_a_reminder_is_no_spoken_request(logs: Logs) -> None:

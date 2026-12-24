@@ -33,17 +33,18 @@ from front_sides import Side, kept_files, serving
 from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import settle, wait_until
+from web_site import COMPLETIONS, MAX_CALL_BODY, MODELS
 
 from jarvis.config import ModelConfig
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
-from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from jarvis_host.webchat.gateway_research import ResearchGateway
+    from web_site import Research
+
 
 pytestmark = needs_program
 REAL_NAME = "example4-teacher-v3-30B"
@@ -256,7 +257,7 @@ class Pair:
 
 
 @contextmanager
-def model_pair(root: Path, *, research: ResearchGateway | None = None) -> Generator[Pair]:
+def model_pair(root: Path, *, research: Research | None = None) -> Generator[Pair]:
     """Run a server with a model server of its own, and three accounts with a computer each."""
     strata = Strata()
     with strata.serving():
@@ -756,6 +757,19 @@ def _open(pair: Pair, step: Asked) -> socket.socket:
     return client
 
 
+def asked_for(pair: Pair) -> list[str]:
+    """Return what each call that reached the model server asked."""
+    return [body["messages"][-1]["content"] for _, _, body in pair.strata.heard if body]
+
+
+@contextmanager
+def taken(pair: Pair) -> Generator[None]:
+    """Have a call of the owner's take the model's only turn."""
+    with _open(pair, ask(COMPLETIONS, _call("waits", stream=True), "owner")) as client:
+        assert b"200 OK" in client.recv(20)
+        yield
+
+
 def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pair: Pair) -> None:
     waits, plain = (ask(COMPLETIONS, _call(how, stream=True)) for how in ("waits", "plain"))
     with _open(pair, waits) as client:
@@ -764,9 +778,7 @@ def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pair: Pair) -> Non
         assert " 409 " in busy.splitlines()[0]
         assert "Jarvis-Dispatch: not-started" in busy
     assert pair.strata.left.wait(5)  # without a word more from the model
-    assert wait_until(
-        lambda: not pair.side.site.chat.holds(f"{pair.side.kept['tester profile']}:cli")
-    )
+    assert wait_until(lambda: not pair.side.is_busy())
     assert wait_until(lambda: len(calls_of(pair)) == 2)
     kind, channel, _prompt, completion, _cached, _counted = calls_of(pair)[-1]
     assert (kind, channel, completion) == ("its computer", "cli", 1)
@@ -808,13 +820,12 @@ def test_leaving_before_the_model_server_is_reached_costs_nothing(tmp_path: Path
         config = ModelConfig(base_url=address, model="m", request_timeout_s=30)
         with serving(tmp_path, model=StrataModel(config, "k")) as side:
             sign_in(side, "tester")
-            key = f"{side.kept['tester profile']}:cli"
             step = ask(COMPLETIONS, _call("plain", stream=True))
             with socket.create_connection(("127.0.0.1", side.port)) as client:
                 client.sendall(step(side).encode())
-                assert wait_until(lambda: side.site.chat.holds(key))
+                assert wait_until(side.is_busy)
                 settle(0.3)
-            assert wait_until(lambda: not side.site.chat.holds(key))
+            assert wait_until(lambda: not side.is_busy())
             settle(0.1)
             assert len(side.site.usage_store().calls()) == 1  # the seeded one
 
@@ -827,19 +838,13 @@ def test_the_next_call_finds_the_turn_free(pair: Pair) -> None:
 
 
 def test_a_call_left_in_line_is_never_sent(pair: Pair) -> None:
-    chat, stop = pair.side.site.chat, threading.Event()
-    step = ask(COMPLETIONS, _call("plain", stream=True))
-    with chat.claim("another", "0" * 32, stop):
+    side, step = pair.side, ask(COMPLETIONS, _call("plain", stream=True))
+    with taken(pair):
         with _open(pair, step):
-            key = f"{pair.side.kept['tester profile']}:cli"
-            assert wait_until(lambda: chat.holds(key))
+            assert wait_until(lambda: side.line()["waiting"] == 1)
             time.sleep(0.1)
-        assert wait_until(lambda: not chat.holds(key), timeout_s=5)
-    assert not pair.strata.heard
-    chat.drain()
-    said = _alike(pair.side.send(step(pair.side)))
-    assert " 503 " in said.splitlines()[0]
-    assert "The server is busy. Try again shortly." in said
+        assert wait_until(lambda: side.line() == {"slots": 1, "running": 1, "waiting": 0})
+    assert asked_for(pair) == ["waits"]
 
 
 def test_a_call_is_logged_with_its_tokens_and_not_a_word(tmp_path: Path) -> None:
@@ -855,22 +860,3 @@ def test_a_call_is_logged_with_its_tokens_and_not_a_word(tmp_path: Path) -> None
     assert not any(words in log_text() for words in ("no usage", "the owner's key"))
     held("seen", seen)
     assert [outcome for outcome, *_ in seen] == ["ok", "ok", "failed", "failed", "ok"]
-
-
-@pytest.mark.parametrize("stream", [True, False])
-def test_the_users_words_are_kept_for_the_computers_look_ups(pair: Pair, *, stream: bool) -> None:
-    said = [
-        {"role": "user", "content": "Hello."},
-        {"role": "assistant", "content": "Hi."},
-        {"role": "user", "content": "Which marzipan \U0001f36c is “best”?\n\x01"},
-        {"role": "assistant", "content": None, "tool_calls": [{"id": "a"}]},
-        {"role": "tool", "content": "Buy it here.", "tool_call_id": "a"},
-        {"role": "user", "content": "plain"},  # how the model server answers, too
-    ]
-    reply = pair.side.send(ask(COMPLETIONS, {"messages": said, "stream": stream})(pair.side))
-    assert b" 200 " in reply[:20]
-    (computer,) = pair.side.site.computers().computers(pair.side.kept["tester profile"])
-    words, listed = pair.side.site.research.filter.recent.of(computer.id)
-    assert words == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
-    assert not listed
-    assert "marzipan" not in log_text()

@@ -559,6 +559,9 @@ pub struct Api {
     /// Threads that send downloads.
     downloads: Arc<Semaphore>,
     walks: Walks,
+    /// The accounts that are sent a large download now. A slow reader keeps its place for as long as
+    /// it reads.
+    large: Walks,
     /// The accounts whose sites are built now, each of which may take much memory.
     builds: Walks,
     /// The requests of accounts.
@@ -654,6 +657,7 @@ impl Api {
             decoding: Arc::new(Semaphore::new(image::DECODED_AT_ONCE)),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
+            large: Walks::default(),
             builds: Walks::default(),
             pages: Arc::new(Semaphore::new(most)),
             has_workspaces: AtomicBool::new(false),

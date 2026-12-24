@@ -9,8 +9,7 @@ import pytest
 from front_files import files_of, lend
 from front_server import needs_program
 from front_sides import OWNER, TESTER, Side, get, post, serving
-
-from jarvis_host.webchat.auth import Identity
+from web_accounts import Identity
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

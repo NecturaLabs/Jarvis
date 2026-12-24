@@ -1,8 +1,6 @@
 """`contracts/`: what Rust, Python and the web page share is written there and nowhere else."""
 
-import ast
 import base64
-import html
 import json
 import operator
 import re
@@ -21,10 +19,6 @@ from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.webchat import (
-    artifact_store,
-    artifact_view,
-    devices,
-    gateway,
     speech,
     steps,
     titles,
@@ -59,11 +53,8 @@ def test_python_types_name_the_shared_choices() -> None:
     # A type checker reads these from the code, so they are the one place a list is written twice.
     choices = contract.CHOICES
     assert get_args(config.Effort.__value__) == tuple(choices["effort"])
-    assert get_args(devices.GrantError.__value__) == tuple(choices["sign_in_error"][:5])
     assert contract.LIMITS["settings"]["schema_version"] == config_migrate.SCHEMA_VERSION
     assert tuple(choices["usage_tier"]) == usage.TIERS
-    assert get_args(artifact_store.ShareMode) == tuple(choices["artifact_share"])
-    assert get_args(artifact_store.ViewerProvider) == tuple(choices["share_provider"])
     assert [status.value for status in todos.Status] == list(choices["todo_status"])
 
 
@@ -122,31 +113,15 @@ def test_the_client_catalog_agrees_with_the_shared_limits() -> None:
     assert tools["site_change"]["title"]["maxLength"] == limits["site"]["title_characters"]
 
 
-def _error_codes(function: str) -> set[str]:
-    """Return the codes the server passes to `error(words, code)` or `_error(code)`."""
-    at = {"error": 1, "_error": 0}[function]
-    names = "gateway*.py" if function == "error" else "device_api.py"
-    calls = [
-        node
-        for file in (ROOT / "packages/jarvis-host/src/jarvis_host/webchat").glob(names)
-        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))
-        if isinstance(node, ast.Call)
-        and ast.unparse(node.func).removeprefix("gateway.") == function
-    ]
-    given = [call.args[at] for call in calls if len(call.args) > at]
-    return {str(code.value) for code in given if isinstance(code, ast.Constant)}
-
-
 def test_the_server_gives_only_the_error_codes_the_client_knows() -> None:
-    standing = {kind for _status, kind, _words in gateway.STANDING_REFUSALS.values()}
-    assert _error_codes("error") | standing == set(contract.CHOICES["gateway_error"])
-    assert _error_codes("_error") <= set(contract.CHOICES["sign_in_error"])
-
-    cases = _cases("gateway_errors")
-    bodies = [case["body"]["error"] for case in cases if case["code"] in _error_codes("error")]
-    assert bodies == [gateway.error(body["message"], body["type"])["error"] for body in bodies]
-    waits = {case["retry_s"] for case in cases} - {None}
-    assert waits == {gateway.BUSY_RETRY_S}
+    kept = (ROOT / "tests/fixtures/web").glob("front*.json")
+    said = "".join(file.read_text(encoding="utf-8") for file in kept).replace('\\"', '"')
+    codes = set(re.findall(r'\{"error": \{"message": "[^"]*", "type": "(\w+)"\}\}', said))
+    assert len(codes) > 5
+    assert codes <= set(contract.CHOICES["gateway_error"])
+    sign_in = set(re.findall(r'"error": "(\w+_(?:grant|type|pending|down|denied))"', said))
+    assert len(sign_in) > 3
+    assert sign_in <= set(contract.CHOICES["sign_in_error"])
 
 
 @pytest.mark.parametrize("case", _cases("step_log"), ids=operator.itemgetter("about"))
@@ -206,8 +181,6 @@ def test_numbers_and_notes_read_as_in_the_client_and_on_the_page() -> None:
     for count, text in words["tokens"]:
         if count < 1_000_000:  # one answer never writes more
             assert activity.progress_parts("reply", count, 0).tokens == text
-    for seconds, text in words["wait"]:
-        assert usage.in_words(seconds) == text
     for case in words["note"]:
         trace = steps.StepTrace()
         trace.observe(case["event"])
@@ -216,11 +189,7 @@ def test_numbers_and_notes_read_as_in_the_client_and_on_the_page() -> None:
         assert titles.provisional_title(message) == title
 
 
-def test_stars_and_recordings_read_as_in_the_client_and_on_the_page() -> None:
-    words = json.loads((CONTRACTS / "cases/words.json").read_text(encoding="utf-8"))
-    for text, shown in words["stars"]:
-        page = html.unescape(artifact_view.render_markdown_html(text))
-        assert page.strip() == f"<p>{shown}</p>"
+def test_recordings_read_as_in_the_client_and_on_the_page() -> None:
     wav = json.loads((CONTRACTS / "cases/wav.json").read_text(encoding="utf-8"))
     samples = np.array(wav["samples"], dtype=np.int16)
     recording = speech.wav_bytes(samples.tobytes(), wav["rate"])

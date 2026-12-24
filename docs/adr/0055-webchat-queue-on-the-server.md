@@ -73,5 +73,5 @@ message twice.
 
 - [ADR 0052](0052-long-runs.md): the run the queue waits on, and how a page follows it.
 - [ADR 0046](0046-browser-chat-profiles.md): what belongs to a profile.
-- `packages/jarvis-host/src/jarvis_host/webchat/chat.py` (`ChatService`), `packages/jarvis-host/src/jarvis_host/webchat/server.py`,
+- `host-rs/web/src/runs/queue.rs`, `host-rs/web/src/runs/life.rs`,
   `webchat-ui/src/App.tsx`, `docs/web-chat.md`

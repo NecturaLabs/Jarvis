@@ -27,7 +27,7 @@ from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
-from jarvis_host.webchat import site_api
+from jarvis import contract
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -69,7 +69,7 @@ def _seed(side: Side) -> None:
             title=f"Site {name}",
             visibility=visibility,
             files=None if name == "bare" else FILES,
-            ttl_hours=hours,
+            hours=hours,
         )
         side.kept[name] = made.site_id
     second = store.update(side.kept["public"], files=FILES | {"index.html": PAGE * 2})
@@ -273,7 +273,7 @@ def test_a_site_is_put_online_only_while_releases_are_on(
     with serving(tmp_path / "site") as side:
         _seed(side)
         sites = Sites(side)
-        said = site_api.SAID
+        said = contract.TEXTS["sites"]
         for name, change, words in (
             ("resumed", {"id": "$over", "action": "resume"}, "disabled"),
             ("published", {"id": "$private", "visibility": "public"}, "unreleased"),
@@ -327,8 +327,38 @@ def test_visitors_see_the_same(sites: Sites) -> None:
     assert [site["views_today"] for site in views] == [6, 1, 0, 0]
 
 
+ENDS = [
+    ".html",
+    ".htm",
+    ".css",
+    ".js",
+    ".mjs",
+    ".json",
+    ".txt",
+    ".md",
+    ".svg",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".avif",
+    ".mp4",
+    ".webm",
+    ".mp3",
+    ".wav",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".pdf",
+    ".xml",
+]
+
+
 def test_the_types_of_files_are_the_same(sites: Sites) -> None:
-    names = {f"f{end}": b"x" for end in (*site_api.CONTENT_TYPES, ".unknown", "")}
+    names = {f"f{end}": b"x" for end in (*ENDS, ".unknown", "")}
     side = sites.side
     side.site.site_store().update(side.kept["public"], files=FILES | names)
     for name in names:

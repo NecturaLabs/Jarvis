@@ -1,4 +1,4 @@
-"""The look-ups of computers through the Rust program, beside the Python server alone.
+"""The look-ups of computers through the Rust program, held to what Python answered.
 
 The model server is a stand-in on loopback and nothing asks the web: searches and pages are
 stand-ins, too, that keep what they were asked.
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from front_server import log_text, logged, needs_program
+from front_server import log_text, logged, needs_program, reader_of
 from front_sides import alike_lines
 from frozen import held
 from looked_up import needs_program as needs_relayed
@@ -25,18 +25,14 @@ from stand_in_web import LISTED, web_of
 from test_webchat_front_calls import Pair, model_pair
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
+from web_site import COMPLETIONS, READS, Research
 
 from jarvis import contract
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import filterswitch, front_reader
-from jarvis_host.webchat.gateway import COMPLETIONS
-from jarvis_host.webchat.gateway_filter import LookupFilter
-from jarvis_host.webchat.gateway_research import ResearchGateway
+from jarvis_host.webchat import filterswitch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-    from jarvis.config import ToolsConfig
 
 PROGRAM = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 pytestmark = [
@@ -100,37 +96,22 @@ class Asked:
         return side.send(ask(path, body, who)(side)).decode()
 
 
-@pytest.fixture(name="program")
-def _program() -> Generator[ToolProgram]:
-    program = ToolProgram(Path(PROGRAM))
-    yield program
-    program.close()
-
-
 @contextmanager
-def _serving(root: Path, program: ToolProgram, denied: frozenset[str]) -> Generator[Asked]:
-    web, told = Web(), dict[str, Any]()
-
-    def research(tools: ToolsConfig) -> ResearchGateway:
-        return ResearchGateway(tools=tools, denied=denied, filter=LookupFilter(program))
-
-    say = front_reader.told
-
-    def kept(research: ResearchGateway) -> dict[str, object]:
-        told.update(say(research))
-        return told
-
+def _serving(
+    root: Path, denied: frozenset[str] = frozenset(), command: tuple[str, ...] = READS
+) -> Generator[Asked]:
+    web = Web()
     root.mkdir(exist_ok=True)
-    with pytest.MonkeyPatch.context() as patched, web_of(root / "web", web.leaves) as tools:
-        patched.setattr(front_reader, "told", kept)
-        with model_pair(root / "server", research=research(tools)) as pair:
+    with web_of(root / "web", web.leaves) as tools:
+        research = Research(tools=tools, denied=denied, command=command)
+        with model_pair(root / "server", research=research) as pair:
             pair.strata.judge = web.judge
-            yield Asked(pair, web, told)
+            yield Asked(pair, web, reader_of(research))
 
 
 @pytest.fixture(name="asked")
-def _asked(tmp_path: Path, program: ToolProgram) -> Generator[Asked]:
-    with _serving(tmp_path, program, frozenset()) as asked:
+def _asked(tmp_path: Path) -> Generator[Asked]:
+    with _serving(tmp_path) as asked:
         yield asked
 
 
@@ -212,29 +193,44 @@ def test_a_model_server_that_is_off_is_not_waited_for(asked: Asked) -> None:
     pair.strata.stop()
     assert contract.TEXTS["filter"]["unchecked"] in asked.one(SEARCH, {"query": "herons"})
     assert not web.left
-    assert pair.side.site.chat.line("")["running"] == 0
+    assert pair.side.line()["running"] == 0
     assert ["lasting" in line.values() for line in logged("model.call.ended")] == [True]
     # The owner's own is not judged, so it needs no model.
     assert '"ok": true' in asked.one(SEARCH, {"query": "herons"}, "owner")
 
 
 def test_the_judge_says_nothing_for_the_user(asked: Asked) -> None:
-    side = asked.pair.side
-    kept = side.site.research.filter.recent
-    computer = next(iter(side.site.computers().computers(side.kept["tester profile"]))).id
     call = {"messages": [{"role": "user", "content": "plain"}]}
     assert " 200 " in asked.one(COMPLETIONS, call)
-    assert kept.of(computer)[0] == "plain"
+    asked.web.says = lambda _sent: "violence"
+    for query in ("herons", "terns"):
+        assert '"ok": false' in asked.one(SEARCH, {"query": query})
+    assert {_user(judged) for judged in asked.web.judged} == {"plain"}
 
-    def says(_sent: str) -> str:
-        if len(asked.web.judged) == 1:
-            kept.said(computer, "newer")
-        return "violence"
 
-    asked.web.says = says
-    assert '"ok": false' in asked.one(SEARCH, {"query": "herons"})
-    assert len(asked.web.judged) == 2
-    assert kept.of(computer)[0] == "newer"
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_users_words_are_judged_with_the_computers_look_ups(
+    asked: Asked, *, stream: bool
+) -> None:
+    said = [
+        {"role": "user", "content": "Hello."},
+        {"role": "assistant", "content": "Hi."},
+        {"role": "user", "content": "Which marzipan \U0001f36c is “best”?\n\x01"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "a"}]},
+        {"role": "tool", "content": "Buy it here.", "tool_call_id": "a"},
+        {"role": "user", "content": "plain"},  # how the model server answers, too
+    ]
+    assert " 200 " in asked.one(COMPLETIONS, {"messages": said, "stream": stream})
+    assert '"ok": true' in asked.one(SEARCH, {"query": "herons"})
+    (judged,) = asked.web.judged
+    assert _user(judged) == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
+    assert "Buy it here." not in json.dumps(judged)
+    assert "marzipan" not in log_text()
+
+
+def _user(judged: dict[str, Any]) -> str:
+    """Return the user's words that a request to the judge shows."""
+    return json.loads(judged["messages"][1]["content"])["user"]
 
 
 def test_the_owners_switch_holds_from_the_next_look_up(asked: Asked) -> None:
@@ -285,8 +281,8 @@ def test_a_search_with_a_secret_or_an_address_is_not_handed_to_the_reader(asked:
     assert '"ok": true' in asked.same(READ, {"url": f"https://tides.example/report?sig={KEY}"})
 
 
-def test_the_owner_can_switch_look_ups_off(tmp_path: Path, program: ToolProgram) -> None:
-    with _serving(tmp_path, program, frozenset({"web_search", "reddit_read"})) as asked:
+def test_the_owner_can_switch_look_ups_off(tmp_path: Path) -> None:
+    with _serving(tmp_path, frozenset({"web_search", "reddit_read"})) as asked:
         for path, body, why in (
             (SEARCH, {"query": "x"}, "disabled"),
             (THREAD, {"post_id": "abc123"}, "disabled"),
@@ -369,10 +365,10 @@ def test_a_look_up_that_is_judged_has_a_place_too(asked: Asked) -> None:
     threads = [threading.Thread(target=ask_one) for _ in range(8)]
     for thread in threads:
         thread.start()
-    chat = asked.pair.side.site.chat
+    side = asked.pair.side
 
     def asking() -> int:
-        line = chat.line("")
+        line = side.line()
         return int(str(line["running"])) + int(str(line["waiting"]))
 
     assert wait_until(lambda: asking() == 8)
@@ -506,9 +502,9 @@ def test_a_client_that_leaves_while_it_is_judged_sends_nothing(asked: Asked) -> 
 
     web.says = thinks
     _asks_and_leaves(asked, {"query": "x"}, lambda: bool(web.judged))
-    chat = asked.pair.side.site.chat
+    side = asked.pair.side
     # The turn is free although the model still thinks.
-    assert wait_until(lambda: chat.line("")["running"] == 0)
+    assert wait_until(lambda: side.line()["running"] == 0)
     go.set()
     assert '"ok": true' in asked.one(SEARCH, {"query": "y"})
     assert web.left == ["y"]
@@ -524,18 +520,15 @@ sys.exit(__main__.main())
 """
 
 
-def test_a_look_up_that_fails_says_nothing_of_why(
-    tmp_path: Path, program: ToolProgram, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front_reader, "COMMAND", (sys.executable, "-I", "-c", _BREAKS))
-    with _serving(tmp_path, program, frozenset()) as asked:
+def test_a_look_up_that_fails_says_nothing_of_why(tmp_path: Path) -> None:
+    with _serving(tmp_path, command=(sys.executable, "-I", "-c", _BREAKS)) as asked:
         for _ in range(9):  # and keeps no place
             said = asked.one(READ, {"url": LISTED})
             assert said.endswith(json.dumps({"ok": False, "text": FAILED["lookup"]}))
 
 
-def test_no_word_of_it_is_logged_and_each_request_is(tmp_path: Path, program: ToolProgram) -> None:
-    with _serving(tmp_path, program, frozenset()) as asked:
+def test_no_word_of_it_is_logged_and_each_request_is(tmp_path: Path) -> None:
+    with _serving(tmp_path) as asked:
         for path, body in (
             (SEARCH, {"query": "marzipan"}),
             (SEARCH, {"query": "bad marzipan"}),

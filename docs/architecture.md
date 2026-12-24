@@ -37,8 +37,7 @@ Paths are relative to either Python package.
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072), `logs/` (0074).
 - `client/research.py`: gateway lookups.
-- `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
-  `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
+- `cli/webchat_cmd.py`: host. `webchat/` is the Python that `jarvis-web` starts behind itself (0070).
 
 ### Voice pipeline
 
@@ -177,7 +176,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `schedule.py` | `ScheduleOps`: reminders, scheduled requests. | Say or run a job; write a unit or cron line. |
 | `about.py` | How Jarvis is set up. | Take a path from the model; change config. |
 | `calc.py`, `rustcalc.py` | `calculate`: whose numbers a sum has; `jarvis-tools` works it out. | Run the text; work a sum out. |
-| `sysinfo.py` | `Sampler`: CPU, memory and GPU readings. | Start a program. |
+| `sysinfo.py` | `Sampler`: the graphics card's memory. | Start a program. |
 | `activity.py` | `AuditTail` and how the chat shows each event. | Write the log. |
 | `config.py`, `voiceconfig.py`, `addresses.py`, `config_merge.py`, `config_migrate.py`, `config_testers.py`, `config_tools.py`, `config_webchat.py`, `bounds.py` | `config.toml`: schema, saves, migration, tester limits. | Accept an unknown key; save a stale snapshot; change a key's meaning silently. |
 | `filedefaults.py` | The file-access defaults: desktop settings read by default, system folders, the deny-entry form. | Read or write a file. |
@@ -220,11 +219,11 @@ See [PC operations](reference/pc-tools.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `paths.py` | XDG paths. | |
-| `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_reply.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
-| `webchat/`: `sandbox.py`, `childio.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `seccomp.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
-| `webchat/`: `engine.py`, `webfilter.py`, `behind.py`, `program.py` | ADR 0073 | |
-| `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
-| `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
+| `webchat/`: `__main__.py`, `behind.py`, `program.py`, `front_reply.py`, `pagefiles.py`, `weblog.py`, `maintenance.py`, `filterswitch.py`, `waldb.py` | What the program asks of Python | [Web chat](web-chat.md) |
+| `webchat/`: `chat.py`, `chaterrors.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `engine.py`, `run_meta.py`, `runs.py`, `wire.py`, `titles.py`, `compact.py`, `store.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `steps.py`, `web_state.py`, `preview.py` | The work on a request that is left | Serve a page. |
+| `webchat/`: `sandbox.py`, `childio.py`, `seccomp.py`, `workspaces.py`, `verification.py`, `steering.py`, `profile.py`, `profilefiles.py`, `images.py`, `reply_images.py`, `videos.py` | Workspaces, a profile and its files | Follow a link in a profile. |
+| `webchat/`: `speech.py` | Speech for the page | Load a model. |
+| `webchat/`: `auth.py`, `usage.py` | The files of accounts, for `jarvisctl` | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |
 | `files.py`, `textfiles.py` | Atomic writes, text decoding. | |
 | `pictures.py` | `Picture` and `prepare`: decoded safely, shrunk. | |

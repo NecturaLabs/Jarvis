@@ -236,6 +236,10 @@ class Folders:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
+    @staticmethod
+    def used(_profile: str) -> None:
+        """Say that nobody knows how much is in it."""
+
 
 def engine_sandbox(
     root: Path,

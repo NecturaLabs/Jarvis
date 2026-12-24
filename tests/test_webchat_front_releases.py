@@ -18,11 +18,10 @@ from front_sides import SITE, TESTER, Side, from_now, get, post, serving
 from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
+from web_site import MAX_STORAGE, fingerprint
 
-from jarvis.contract import TEXTS
+from jarvis.contract import LIMITS, TEXTS
 from jarvis_host.webchat import maintenance
-from jarvis_host.webchat.site_build import MAX_ASSETS, collect, fingerprint
-from jarvis_host.webchat.site_store import MAX_STORAGE, SAID
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -43,6 +42,10 @@ def side(tmp_path: Path) -> Generator[Side]:
         lend(side, tmp_path / "files")
         sign_in(side, "tester")
         yield side
+
+
+SAID = TEXTS["sites"]
+MAX_ASSETS = LIMITS["site"]["assets"]
 
 
 def write(side: Side, folder: str, files: Tree) -> None:
@@ -213,7 +216,7 @@ def test_releases_follow_each_other(side: Side) -> None:
     released("another build", 409, build="0" * 64)
     released("the second", 200, revision="NOW")
     assert shown().endswith("second")
-    build = fingerprint(collect(files_of(side), "web"))
+    build = fingerprint({"index.html": b"second"})
     released("the same again, as it was checked", 200, build=build, ttl_hours=3)
     for broken in ("<img src=none.png>", "", '<base href="/">', b"\xff"):
         write(side, "web", {"index.html": broken})
@@ -232,7 +235,7 @@ def test_releases_follow_each_other(side: Side) -> None:
         "the same site": {"path": "web"},
         "another title": {"path": "web", "title": "Other"},
         "for all": {"path": "web", "visibility": "public"},
-        "a first one": {"path": "web", "build": fingerprint(collect(files_of(side), "web"))},
+        "a first one": {"path": "web", "build": fingerprint({"index.html": b"third"})},
     }.items():
         same(side, name, post(CREATE, sent, "tester"))
     assert " 404 " in same(side, "another's", update("web", {"action": "release"}, "owner"))
@@ -475,6 +478,15 @@ def test_files_from_elsewhere_and_secrets_stay_out(side: Side, tmp_path: Path) -
     write(side, "many", {"index.html": many, **{f"{at}.png": b"" for at in range(MAX_ASSETS)}})
     write(side, "node_modules/.git/x", {"index.html": "x"})
     assert SAID["unsupported"] in same(side, "many", post(CREATE, {"path": "many"}, "tester"))
+
+
+@pytest.mark.parametrize("folder", [".ssh", ".git", ".aws"])
+def test_a_folder_of_secrets_is_no_site_nor_part_of_one(side: Side, folder: str) -> None:
+    write(side, folder, {"index.html": "<p>Keys</p>"})
+    write(side, "page", {"index.html": f'<img src="{folder}/a.png">', f"{folder}/a.png": b"x"})
+    for path in (folder, "page"):
+        told = post(CREATE, {"path": path}, "tester")
+        assert " 400 " in side.send(told(side)).decode().partition("\r\n")[0], path
 
 
 def test_a_page_too_large_for_the_hour_is_no_release(side: Side) -> None:

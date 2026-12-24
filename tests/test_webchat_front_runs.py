@@ -12,13 +12,13 @@ from typing import TYPE_CHECKING, Any, Self, cast
 
 import httpx
 import pytest
-from front_files import Box, Workspaces
+from front_files import Box, Workspaces, changing
 from front_server import needs_program
 from front_sides import TESTER, Side, identity, post, serving
 from waiting import settle, wait_until
 
+from jarvis import contract
 from jarvis.model import ModelCancelledError
-from jarvis_host.webchat import runs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -101,7 +101,7 @@ class _Running:
         self.worker.rows.put(words)
 
     def goes_on(self) -> bool:
-        return self.side.site.chat.holds(self.side.kept["tester profile"])
+        return self.side.is_busy()
 
     def change_sessions(self, change: str, *given: str) -> None:
         """Change every session of the tester, as another browser or the owner may."""
@@ -189,7 +189,7 @@ def test_a_page_goes_on_from_the_last_event_it_read(running: _Running) -> None:
 
 def test_events_that_left_the_memory_come_from_the_file(running: _Running) -> None:
     for number in range(30):
-        running.tell(f"{number} {'x' * (runs.MEMORY_BYTES // 20)}")
+        running.tell(f"{number} {'x' * (contract.LIMITS['run']['memory_bytes'] // 20)}")
     running.tell("last")
     for _ in range(2):  # the second finds the events that the first asked for
         with running.page() as page:
@@ -242,7 +242,7 @@ def _browser(side: Side, name: str) -> None:
 
 
 def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side) -> None:
-    chat, profile = "c" * 32, side.kept["tester profile"]
+    chat = "c" * 32
     _browser(side, "phone")
 
     def queue(words: str) -> None:
@@ -251,7 +251,7 @@ def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side
 
     follow = {"chat": chat, "after": 0}
     with ThreadPoolExecutor(1) as pool:
-        with side.site.chat.workspace_change(profile):  # nothing of the account starts meanwhile
+        with changing(side):  # nothing of the account starts meanwhile
             queue("Will it rain?")
             asked = pool.submit(_Page, side, follow)
             settle(0.3)
@@ -267,7 +267,7 @@ def test_a_page_whose_session_ends_before_its_run_begins_gets_nothing(side: Side
 
 def test_nobody_else_follows_a_run(running: _Running) -> None:
     body = {"chat": running.run["chat"], "after": 0}
-    none = [{"type": "error", "error": runs.NO_RUN}]
+    none = [{"type": "error", "error": contract.TEXTS["run"]["none"]}]
     with _Page(running.side, body, "owner") as page:
         assert page.rest() == none
     with running.page(request="b" * 32) as page:
@@ -285,7 +285,7 @@ def test_a_request_that_is_over_says_how_it_ended(running: _Running) -> None:
     assert event["type"] == "done"
     assert event["text"] == "It will rain."
     with running.page() as page:
-        assert page.rest() == [{"type": "error", "error": runs.NO_RUN}]
+        assert page.rest() == [{"type": "error", "error": contract.TEXTS["run"]["none"]}]
 
 
 @pytest.mark.parametrize(

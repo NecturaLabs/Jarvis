@@ -6,7 +6,6 @@ import re
 import socket
 import ssl
 import struct
-import threading
 import time
 import zlib
 from dataclasses import replace
@@ -22,20 +21,22 @@ from test_webchat_front_calls import (
     STREAMS,
     WHOLE,
     Pair,
+    asked_for,
     calls_of,
     cannot_count,
     forget_peak,
     memory,
     model_pair,
     peak,
+    taken,
 )
 from test_webchat_front_gateway import ask
 from waiting import settle, wait_until
+from web_site import COMPLETIONS, MAX_CALL_BODY
 from wsproto.events import CloseConnection, Ping, Pong, TextMessage
 from wsproto.frame_protocol import CloseReason
 
 from jarvis import contract
-from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
@@ -69,7 +70,7 @@ def opened(pair: Pair, caps: str = BOTH, who: str = "tester") -> Generator[WebSo
 
 
 def is_held(pair: Pair) -> bool:
-    return pair.side.site.chat.holds(f"{pair.side.kept['tester profile']}:cli")
+    return pair.side.is_busy()
 
 
 def timeless(frames: object) -> str:
@@ -338,7 +339,7 @@ def test_a_cancelled_call_ends_at_the_model_server_and_the_socket_goes_on(
 
 
 def test_a_call_is_cancelled_while_the_model_reads_and_in_line(pair: Pair) -> None:
-    chat = pair.side.site.chat
+    side = pair.side
     with opened(pair) as ws:
         ws.send_json(generate(1, "thinks", stream=True))
         assert wait_until(lambda: bool(pair.strata.heard))
@@ -349,14 +350,17 @@ def test_a_call_is_cancelled_while_the_model_reads_and_in_line(pair: Pair) -> No
         assert cast("int", prompt) > 0  # the model server had begun
         assert completion == 0
         pair.strata.go_on.set()
-        with chat.claim("another", "0" * 32, threading.Event()):
+        pair.strata.go_on.clear()
+        with taken(pair):
             ws.send_json(generate(2, "plain", stream=True))
-            assert wait_until(lambda: is_held(pair))
+            assert wait_until(lambda: side.line()["waiting"] == 1)
             ws.send_json({"type": "cancel", "id": 2})
             assert finish_turn(ws, 2) == [{"type": "interrupted", "id": 2}]
-            assert not is_held(pair)  # it gave its place back first, so the next call may come
-        assert len(pair.strata.heard) == 1
-        assert len(calls_of(pair)) == 2
+            # It gave its place back first, so the next call may come.
+            assert side.line()["waiting"] == 0
+        assert wait_until(lambda: not is_held(pair))
+        assert asked_for(pair) == ["thinks", "waits"]
+        assert wait_until(lambda: len(calls_of(pair)) == 3)
         assert said(run_turn(ws, 3, "plain", stream=True)) == "Hi you"
 
 

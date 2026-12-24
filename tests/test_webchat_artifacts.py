@@ -5,39 +5,19 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, override
 
 import httpx
-import pytest
-import rust_reports
 from front_files import count_as_older
 from front_server import Server
+from web_accounts import Accounts, Identity, Use
+from web_site import SESSION_COOKIE, TERMS_VERSION, Artifacts, DiscordAuth, GoogleAuth, Site
 
 from jarvis import config_testers
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import StrataModel
 from jarvis_host import enginelink
-from jarvis_host.webchat import artifact_api
-from jarvis_host.webchat.artifact_document import RIGHTS
-from jarvis_host.webchat.artifact_store import (
-    ArtifactStore,
-    ViewerIdentity,
-    can_view,
-    normalize_target,
-)
-from jarvis_host.webchat.artifact_view import render_markdown_html
-from jarvis_host.webchat.auth import (
-    SESSION_COOKIE,
-    AuthError,
-    AuthStore,
-    DiscordAuth,
-    GoogleAuth,
-    Identity,
-)
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.server import Site
-from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
@@ -46,8 +26,6 @@ if TYPE_CHECKING:
 
 OWNER = Identity("1000", "Owner", email="owner@example.com")
 OTHER = Identity("1301", "Other", email="other@example.com")
-GOOGLE_GUEST = Identity("google:g-outsider", "Outsider", email="guest@example.com")
-DISCORD_GUEST = Identity("99999999999999999", "GuestD")
 SMALL_LIMITS = config_testers.TestersConfig(
     t1=TierLimits(five_hours=1000, week=5000),
     upload_bytes_per_hour=2000,
@@ -72,38 +50,12 @@ class FakeWorkspaces(Workspaces):
         return 0
 
 
-@dataclass(frozen=True, slots=True)
-class FakeGoogle(GoogleAuth):
-    """GoogleAuth stub returning a preset Identity without network calls."""
-
-    identity: Identity = GOOGLE_GUEST
-
-    @override
-    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
-        if code != "good-google":
-            raise AuthError
-        return self.identity
-
-
-@dataclass(frozen=True, slots=True)
-class FakeDiscord(DiscordAuth):
-    """DiscordAuth stub returning a preset Identity without network calls."""
-
-    identity: Identity = DISCORD_GUEST
-
-    @override
-    def _identify(self, client: httpx.Client, code: str, verifier: str) -> Identity:
-        if code != "good-discord":
-            raise AuthError
-        return self.identity
-
-
 @dataclass(frozen=True)
 class ArtifactServer:
     origin: str
     site: Site
-    store: AuthStore
-    artifacts: ArtifactStore
+    store: Accounts
+    artifacts: Artifacts
     owner_cookie: str
     other_cookie: str
 
@@ -125,7 +77,7 @@ class ArtifactServer:
 def _running(
     tmp_path: Path, *, limits: config_testers.TestersConfig | None = None
 ) -> Generator[ArtifactServer]:
-    store = AuthStore(tmp_path / "access.sqlite3")
+    store = Accounts(tmp_path / "access.sqlite3")
     store.allow_discord("1000", permitted=True, owner=True)
     store.allow_discord("1301", permitted=True)
     owner_cookie = store.grant(OWNER) or ""
@@ -142,8 +94,8 @@ def _running(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []})),
     )
     active_limits = limits or SMALL_LIMITS
-    usage = UsageStore(tmp_path / "usage.sqlite3", active_limits, store.is_owner)
-    artifacts = ArtifactStore(tmp_path / "artifacts.sqlite3")
+    usage = Use(tmp_path / "usage.sqlite3", active_limits, store.is_owner)
+    artifacts = Artifacts(tmp_path / "artifacts.sqlite3")
     chat = ChatService(model, sandbox=EngineSandbox(Sandbox(workspaces), enginelink.BUILT))
     site = Site(
         "",
@@ -151,18 +103,16 @@ def _running(
         chat,
         testers=active_limits,
         usage=usage,
-        artifacts=artifacts,
     )
     site.terms().accept(owner_user.profile, TERMS_VERSION)
     site.terms().accept(other_user.profile, TERMS_VERSION)
-    with pytest.MonkeyPatch.context() as patched, Server(0, site) as srv:
-        patched.setattr(artifact_api, "builder", rust_reports.reports)
+    with Server(0, site) as srv:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         srv.site = replace(
             site,
             origin=origin,
-            auth=FakeDiscord("2000", "fixture", f"{origin}/auth/callback", store),
-            google=FakeGoogle(
+            auth=DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store),
+            google=GoogleAuth(
                 "cid.apps.googleusercontent.com",
                 "fixture",
                 f"{origin}/auth/google/callback",
@@ -181,64 +131,6 @@ def _running(
             )
         finally:
             srv.shutdown()
-
-
-def test_normalize_target_and_store_validation(tmp_path: Path) -> None:
-    assert normalize_target("google", " Alice@Example.COM ") == ("google", "alice@example.com")
-    assert normalize_target("discord", " 123456789012345678 ") == ("discord", "123456789012345678")
-    with pytest.raises(ValueError, match="email"):
-        normalize_target("google", "not-an-email")
-    with pytest.raises(ValueError, match="Discord"):
-        normalize_target("discord", "not-numeric")
-    with pytest.raises(ValueError, match="provider"):
-        normalize_target("github", "alice")
-
-    store = ArtifactStore(tmp_path / "artifacts.sqlite3")
-    share = store.ensure("p1", "artifacts/plans/roadmap.md", title="Roadmap")
-    assert share.mode == "private"
-    assert not share.entry()["share_url"]
-    assert store.get_by_id("bad id!") is None
-    assert store.viewer_session("") is None
-
-    with pytest.raises(ValueError, match="private, public, or whitelist"):
-        store.set_share("p1", "artifacts/plans/roadmap.md", mode="everyone")
-
-    updated = store.set_share(
-        "p1",
-        "artifacts/plans/roadmap.md",
-        mode="whitelist",
-        whitelist=[("google", "Bob@Example.com"), ("discord", "12345678901234567")],
-    )
-    assert updated.mode == "whitelist"
-    assert updated.entry()["share_url"] == f"/a/{updated.id}"
-    assert can_view(updated, owner_profile="p1")
-    assert can_view(updated, viewer=ViewerIdentity("google", email="bob@example.com"))
-    assert can_view(updated, viewer=ViewerIdentity("discord", discord_id="12345678901234567"))
-    assert not can_view(updated, viewer=ViewerIdentity("google", email="other@example.com"))
-
-    token = store.grant_viewer("google", email="bob@example.com", name="Bob")
-    viewer = store.viewer_session(token)
-    assert viewer is not None
-    assert viewer.email == "bob@example.com"
-    store.close_viewer(token)
-    assert store.viewer_session(token) is None
-    store.remove("p1", "artifacts/plans/roadmap.md")
-    assert store.get_by_id(updated.id) is None
-
-
-def test_markdown_renderer_escapes_html_and_renders_structures() -> None:
-    rendered = render_markdown_html(
-        "# Title <script>alert(1)</script>\n\n"
-        "- item **bold** *italic* `code` [link](https://example.com)\n"
-        "```py\nx = 1 < 2\n```\n"
-        "plain paragraph"
-    )
-    assert "<script>" not in rendered
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
-    assert "<strong>bold</strong>" in rendered
-    assert "<em>italic</em>" in rendered
-    assert '<a href="https://example.com" rel="noopener noreferrer">link</a>' in rendered
-    assert "<pre><code>x = 1 &lt; 2</code></pre>" in rendered
 
 
 def test_owner_crud_and_cross_profile_isolation(tmp_path: Path) -> None:
@@ -324,7 +216,8 @@ def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
 
         page = anon.get(share_url)
         assert page.status_code == 200
-        assert f'class="artifact-frame" sandbox="{RIGHTS}" src="{share_url}/document"' in page.text
+        rights = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+        assert f'class="artifact-frame" sandbox="{rights}" src="{share_url}/document"' in page.text
         assert "window.pwn=1" not in page.text
         document = anon.get(f"{share_url}/document", headers={"Sec-Fetch-Dest": "iframe"})
         assert document.text == "<h1>Hello</h1><script>window.pwn=1</script>"

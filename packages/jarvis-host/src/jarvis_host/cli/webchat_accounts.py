@@ -68,7 +68,7 @@ def _reset(store: AuthStore, args: argparse.Namespace) -> None:
         else set(_profiles(store, args.account))
     )
     usage = UsageStore(args.state_dir / "usage.sqlite3")
-    usage.reset_many(profiles, "all", actor="server command")
+    usage.reset_many(profiles, actor="server command")
     said = _SAID["reset_one" if len(profiles) == 1 else "reset"]
     print(said.format(count=len(profiles)))
 

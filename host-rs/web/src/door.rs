@@ -252,7 +252,7 @@ impl Door {
     }
 
     /// The answer to a request `look` gave this program, with the whole body it sent. One of `api`
-    /// has a line in the log, as the Python server writes one for each request it answers.
+    /// has a line in the log.
     pub async fn answer(&self, wanted: &Wanted, body: Bytes, told: &mut Told) -> Answered {
         if wanted.call.is_some() {
             let (answer, account) = self.api.answer(wanted, body, told.named(wanted).0).await;

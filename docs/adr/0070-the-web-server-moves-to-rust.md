@@ -561,6 +561,12 @@ was first, held the address after five crashes, and answered while the program w
   only the program's questions.
 - **What Python's server answered** is kept the same way (`tests/fixtures/web/front_*.json`, `tests/frozen.py`). The tests
   start `apart`, a `jarvis-web` that is told what a test puts in the place of a real service.
+- **Python's own server is deleted:** its transport, accounts, gateway, workspace pages, artifacts, sites, queue, line and
+  tidying up. The program starts `python -m jarvis_host.webchat` behind itself (`webchat/behind.py`), which opens no address.
+  That process says whether the model server answers, mounts the workspaces, prepares a request, saves its reply, names and
+  sums up chats, and passes a reply that is still being written to the speech service.
+- **What a request used** comes back with its end (`cost`), and the program counts it. Tokens of a request whose work breaks
+  off without an end are not counted. The log says so when a use cannot be written (`web.uncounted`).
 - **A site without accounts starts what waits in its queue,** as Python did it. The program held each such message for a browser
   that signs in.
 
@@ -568,4 +574,4 @@ was first, held the address after five crashes, and answered while the program w
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code
 - [ADR 0068](0068-one-contract-folder.md): where shared facts live
-- `host-rs/web/`, `webchat/front.py`, [web chat](../web-chat.md)
+- `host-rs/web/`, `webchat/behind.py`, [web chat](../web-chat.md)

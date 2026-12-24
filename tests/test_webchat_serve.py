@@ -25,14 +25,14 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 import pytest
+from front_server import certificate
 from front_sides import OWNER, PAGE, SITE, TESTER, alike, get, identity, post
 from frozen import Frozen, nameless, plain
 from waiting import wait_until
+from web_accounts import Accounts
+from web_site import TERMS_VERSION, Consent
 
 from jarvis_host.webchat import verification
-from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.terms import TERMS_VERSION, Consent
-from jarvis_host.webchat.transport import ensure_self_signed_cert
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -317,7 +317,7 @@ class Asked:
 def _seeded(folder: Path) -> dict[str, str]:
     """Make an owner, a tester and one who was turned away; return their cookies."""
     others = os.umask(0o077)  # as `jarvisctl` does for what makes accounts
-    store = AuthStore(folder / "access.sqlite3")
+    store = Accounts(folder / "access.sqlite3")
     kept = {}
     for name, email in (("owner", OWNER), ("tester", TESTER), ("gone", "gone@example.com")):
         store.allow(email, permitted=True, owner=name == "owner")
@@ -720,7 +720,7 @@ def test_a_key_that_others_can_read_is_not_used_and_said_to_be_open(site: Path) 
 def test_files_that_make_no_certificate_are_refused_by_name(site: Path, tmp_path: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     chain, key = tmp_path / "chain.pem", tmp_path / "key.pem"
-    whole = [ensure_self_signed_cert(tmp_path / name, ("a.example.org",)) for name in ("a", "b")]
+    whole = [certificate(tmp_path / name) for name in ("a", "b")]
     options = _options(site, f"--tls-cert={chain}", f"--tls-key={key}", port=_free())
     for of_chain, of_key in ((None, None), (whole[0][0], None), (whole[0][0], whole[1][1])):
         for file, content in ((chain, of_chain), (key, of_key)):
@@ -791,16 +791,10 @@ def test_a_certificate_is_kept_whoever_made_it(site: Path) -> None:
             timeout=60,
         )
 
-    tls, host = site / "tls", SITE.removeprefix("https://")
-    ensure_self_signed_cert(tls, (host,))
-    python = [(tls / name).read_bytes() for name in ("cert.pem", "key.pem")]
-    start()
-    assert [(tls / name).read_bytes() for name in ("cert.pem", "key.pem")] == python
-    shutil.rmtree(tls)
+    tls = site / "tls"
     start()
     ours = [(tls / name).read_bytes() for name in ("cert.pem", "key.pem")]
-    assert ours != python
-    ensure_self_signed_cert(tls, (host,))
+    start()
     assert [(tls / name).read_bytes() for name in ("cert.pem", "key.pem")] == ours
     assert _rights(tls) == {".": "700", "cert.pem": "600", "key.pem": "600"}
     options[1] = "--origin=https://other.example.org"

@@ -62,10 +62,10 @@ Serves Jarvis Web, with Python behind it
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
 | `store/` | The other files of accounts: computers, consent, settings, chats, artifacts and sites |
 | `shown.rs` | What is shown of a saved reply: its steps and todos, masked again |
-| `told.rs` | What the log says of each request and sign-in, as the Python server says it |
+| `told.rs` | What the log says of each request and sign-in |
 | `words.rs`, `query.rs` | Text and queries read exactly as Python does |
 
-`link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/front.py` are the two ends of one protocol.
+`link.rs` and `packages/jarvis-host/src/jarvis_host/webchat/behind.py` are the two ends of one protocol.
 Raise `PROTOCOL` and the number in `contracts/doctor.json`, which Python reads, when a message changes. The Python side refuses a program with another number,
 and nothing is served.
 

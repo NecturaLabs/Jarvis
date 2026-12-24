@@ -1,5 +1,4 @@
-//! The files of an account's workspace: `webchat/workspace_api.py` in Rust. What is done to a file
-//! is in `workspace`; here is who may, how much, and what the page is told.
+//! The files of an account's workspace. What is done to a file is in `workspace`; here is who may, how much, and what the page is told.
 
 use std::{
     path::Path,
@@ -25,13 +24,13 @@ use unicode_normalization::UnicodeNormalization as _;
 use super::{Answer, Api, Asked, Content, Halt, Said, gateway};
 use crate::{
     door::Call,
-    link::{Held, Question},
+    link::Question,
     query::Query,
     runs::Editing,
     store::{clock, inside::Inside, usage::Way},
     workspace::{
         self, LARGEST_FILE, LARGEST_PREVIEW, Wrong, change,
-        download::{self, Download, PIECE, WORKSPACE},
+        download::{self, Download, PIECE, WORKSPACE, Walking},
     },
 };
 
@@ -683,12 +682,10 @@ impl Api {
         };
         let mut place = None;
         if found.size > LARGE_BYTES || found.files > LARGE_FILES || found.names > LARGE_NAMES {
-            // The Python server counts them all: it sends those this program has no thread for.
-            let (told, held) = self.link.hold(Question::LargeDownload { profile })?;
-            if told["why"] == json!("busy") {
+            place = self.large.begin(profile, Duration::ZERO);
+            if place.is_none() {
                 return Ok(busy());
             }
-            place = Some(held);
         }
         // Each has a thread for as long as its reader takes, and there are as many as connections.
         let Ok(thread) = Arc::clone(&self.downloads).try_acquire_owned() else {
@@ -762,7 +759,7 @@ pub(super) fn attachment(name: &str) -> (&'static str, String) {
 }
 
 /// Begins to send a download, read on a thread of its own as fast as the client takes it.
-fn sent(found: Download, is_zip: bool, places: (Option<Held>, OwnedSemaphorePermit)) -> Said {
+fn sent(found: Download, is_zip: bool, places: (Option<Walking>, OwnedSemaphorePermit)) -> Said {
     static ODD: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}._-]").ok());
     let name = ODD.as_ref().map_or_else(String::new, |odd| {
         odd.replace_all(&found.name, "_").into_owned()

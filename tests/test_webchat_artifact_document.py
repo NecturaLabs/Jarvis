@@ -14,11 +14,11 @@ import rust_reports
 from front_files import count_as_older, files_of, lend
 from front_server import needs_program
 from front_sides import PAGE, SITE, TESTER, Side, get, post, serving
+from frozen import CSP
+from web_site import file_revision
 
 from jarvis import contract
 from jarvis.artifacts import MAX_ARTIFACT_BYTES
-from jarvis_host.webchat.pagefiles import CSP
-from jarvis_host.webchat.workspaces import file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Generator

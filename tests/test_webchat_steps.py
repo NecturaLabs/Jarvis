@@ -30,14 +30,12 @@ def test_parallel_outcomes_match_ids_and_preserve_missing_confirmation(
     key = "a" * 32
     history.add(key, "Title", "Question", "Answer", 1, activity=trace.saved())
     raw_chat = history.get(key)
-    detail = history.get(key, with_images=True)
+    detail = history.get(key, with_steps=True)
     assert raw_chat is not None
     assert "steps" not in raw_chat[1][-1]
     assert detail is not None
     assert detail[1][-1]["steps"] == rows
-    assert Chats(tmp_path / "other" / "chat.sqlite3").get(key, with_images=True) is None
-    assert history.delete(key)
-    assert history.get(key, with_images=True) is None
+    assert Chats(tmp_path / "other" / "chat.sqlite3").get(key, with_steps=True) is None
 
 
 def _row(**event: object) -> list[steps.StepRow]:

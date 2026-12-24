@@ -21,9 +21,7 @@ from front_sides import (
 )
 from frozen import held
 from waiting import wait_until
-
-from jarvis_host.webchat.server import MAX_BODY, MAX_EDIT_BODY
-from jarvis_host.webchat.workspaces import file_revision
+from web_site import MAX_BODY, MAX_EDIT_BODY, file_revision
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -408,12 +406,11 @@ def test_what_the_program_makes_the_python_server_reads(side: Side) -> None:
     kept = side.site.artifact_store().get_by_id(share["id"])
     assert kept is not None
     assert re.fullmatch(r"[\w-]{24}", kept.id)
-    assert {**kept.entry()} == share
+    assert (kept.path, kept.title, kept.mode) == (share["path"], share["title"], share["mode"])
     shared = _people(_google("a@example.com"), _discord("7"), path=kept.path, title="Two")
     side.send(_change("share", shared)(side))
     now = side.site.artifact_store().get_by_id(kept.id)
     assert now is not None
     assert (now.mode, now.title, now.created_at) == ("whitelist", "Two", kept.created_at)
-    assert [item.target for item in now.whitelist] == ["7", "a@example.com"]
     content = (files_of(side) / kept.path).read_bytes()
     assert side.site.artifact_store().matches_content(now, content)

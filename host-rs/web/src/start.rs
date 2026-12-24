@@ -1,7 +1,7 @@
-//! `jarvis-web serve <Python> <options of jarvisctl webchat serve>`: this program is first.
+//! `jarvis-web serve <Python> <options of jarvisctl webchat serve>`.
 //!
 //! It reads the settings and credentials, makes the tables, binds the address (`jarvis_serving`) and
-//! starts the Python server behind it for what only that one does yet. When either ends, so does the
+//! starts the Python server behind it for what only that one does. When either ends, so does the
 //! other.
 
 use std::{
@@ -105,7 +105,7 @@ pub fn serve_with(
         .build();
     let served = runtime
         .context("could not start")
-        .and_then(|runtime| runtime.block_on(run(site, behind, &words)));
+        .and_then(|runtime| runtime.block_on(run(site, behind)));
     match served {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => jarvis_program::failed("the Python server behind it ended"),
@@ -172,12 +172,12 @@ impl Stop {
 }
 
 /// Whether it ended because it was asked to.
-async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool> {
+async fn run(site: Site, python: &Path) -> anyhow::Result<bool> {
     let stop = Stop::begin()?;
     let hello: Hello = serde_json::from_value(site.hello).context("unreadable settings")?;
     let mut command = Command::new(python);
     command.args(["-P", "-m", "jarvis_host.webchat"]);
-    command.args(words);
+    command.args(site.behind);
     // A key at the terminal stops this program, which then ends the other.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let not_started = "the Python server behind it did not start";
@@ -258,9 +258,7 @@ async fn hold(
     };
     tokio::select! {
         () = ends => {}
-        () = link.listen(|asked| {
-            tokio::spawn(Arc::clone(&requests).tell(asked));
-        }) => {}
+        () = link.listen() => {}
     }
     tcp.abort();
     if let Some(udp) = udp {

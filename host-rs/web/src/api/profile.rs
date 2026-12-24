@@ -1,4 +1,4 @@
-//! What an account tells its Jarvis to be like, and the voices to choose from: `webchat/profile.py`.
+//! What an account tells its Jarvis to be like, and the voices to choose from.
 //!
 //! The settings are an ordinary `config.toml` in the account's own folder, of which the page shows and
 //! changes three. A worker can write there, so the folder is held open while it is worked in, and a

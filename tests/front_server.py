@@ -34,20 +34,18 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from cryptography.x509.oid import NameOID
 
 from jarvis.config import SpotifyConfig
+from jarvis_host import hostprogram
 from jarvis_host.speechproc import wire
-from jarvis_host.webchat import front_reader, turn_front
-from jarvis_host.webchat.auth import DiscordAuth
-from jarvis_host.webchat.behind import Behind
+from jarvis_host.webchat import behind, turn_front
 from jarvis_host.webchat.program import MEMORY
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from types import TracebackType
 
+    from web_site import Research, Site
+
     from jarvis_host.webchat.chat import ChatService
-    from jarvis_host.webchat.gateway_research import ResearchGateway
-    from jarvis_host.webchat.runs import Run
-    from jarvis_host.webchat.server import Site
 
 APART = os.environ.get("JARVIS_APART_PROGRAM", "")
 needs_program = pytest.mark.skipif(not APART, reason="JARVIS_APART_PROGRAM names no program")
@@ -79,13 +77,15 @@ def free_port() -> int:
             return port
 
 
-def certificate(folder: Path) -> tuple[Path, Path]:
-    """Return the certificate for 127.0.0.1 in a folder and its key, which are made only once."""
+def certificate(folder: Path, *names: str) -> tuple[Path, Path]:
+    """Return a certificate for 127.0.0.1 and `names`, and its key. They are made only once."""
     files = folder / "cert.pem", folder / "key.pem"
     if not files[0].exists():
         key, now = ec.generate_private_key(ec.SECP256R1()), dt.datetime.now(dt.UTC)
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "a test")])
-        own = x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))])
+        own = x509.SubjectAlternativeName(
+            [x509.IPAddress(ip_address("127.0.0.1")), *map(x509.DNSName, names)]
+        )
         made = (
             x509.CertificateBuilder()
             .subject_name(name)
@@ -180,12 +180,23 @@ def _stand_in(url: str) -> str:
     )
 
 
-def _reader(research: ResearchGateway) -> dict[str, object]:
+def reader_of(research: Research) -> dict[str, object]:
     """Return how the page reader starts: with a web of the test's own, or not at all."""
-    told, program = front_reader.told(research), research.tools.program
-    if program and Path(program).read_bytes().startswith(b"#!"):  # what `rust_relay.Relay` writes
-        return told
-    return told | {"command": ["/bin/false"]}
+    program = research.tools.program
+    # What `rust_relay.Relay` writes has a web of its own.
+    has_web = bool(program) and Path(program).read_bytes().startswith(b"#!")
+    kept = ("HOME", "LANG", "PATH", "TZ", "XDG_RUNTIME_DIR")
+    return {
+        "command": list(research.command) if has_web else ["/bin/false"],
+        "environment": {name: os.environ[name] for name in kept if name in os.environ},
+        "first": {
+            "log_level": hostprogram.log_level(),
+            "research": research.research.model_dump(mode="json"),
+            "tools": research.tools.model_dump(mode="json"),
+            "denied": sorted(research.denied),
+            "browser": None,
+        },
+    }
 
 
 def _of_the_test(site: Site) -> dict[str, Any]:
@@ -193,13 +204,13 @@ def _of_the_test(site: Site) -> dict[str, Any]:
     chat, usage, store, speech = site.chat, site.usage_store(), site.auth_store, site.chat.speech
     accounts: dict[str, Any] = {
         "access": str((store.file if store else site.root / "access.sqlite3").absolute()),
-        "slots": chat.slots,
+        "slots": site.slots,
         "limits": usage.limits.model_dump(),
-        "diagnostics": {"search": site.services.search_url},
+        "diagnostics": {"search": site.search},
         "model": turn_front.model_server(chat.model),
         "research": {
             "denied": sorted(site.research.denied),
-            "reader": _reader(site.research),
+            "reader": reader_of(site.research),
         },
         "spotify": site.spotify
         and {
@@ -217,7 +228,7 @@ def _of_the_test(site: Site) -> dict[str, Any]:
     if site.auth is not None:
         accounts["discord"] = {
             "exchange_url": _stand_in(site.auth.exchange_url),
-            "user_url": _stand_in(DiscordAuth.user_url),
+            "user_url": _stand_in(site.auth.user_url),
         }
     if site.google is not None:
         accounts["google"] = {"exchange_url": _stand_in(site.google.exchange_url)}
@@ -305,10 +316,10 @@ class Server:
         key = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "strata.env"
         if not key.exists():
             _private(key, f"STRATA_API_KEY={KEY}\n")
-        behind = folder / "behind"
-        if not behind.exists():
-            behind.write_text(_BEHIND.format(python=sys.executable), encoding="utf-8")
-            behind.chmod(0o700)
+        stand_in = folder / "behind"
+        if not stand_in.exists():
+            stand_in.write_text(_BEHIND.format(python=sys.executable), encoding="utf-8")
+            stand_in.chmod(0o700)
         site = self._site
         if site.auth_store is not None:
             site.auth_store.prepare()
@@ -325,7 +336,7 @@ class Server:
             | MEMORY
             | {
                 "JARVIS_APART": json.dumps(test),
-                "JARVIS_BEHIND": str(behind),
+                "JARVIS_BEHIND": str(stand_in),
                 "JARVIS_BEHIND_AT": name,
                 "JARVIS_LOG_LEVEL": "DEBUG",
             }
@@ -340,11 +351,11 @@ class Server:
             held = self._joined(listener)
         with held:
             _, (link,), _, _ = socket.recv_fds(held, 1, 1)
-            held = held.dup()
-        answers = Behind(
-            site, socket.socket(fileno=link), port=self.port, secure=self._tls is not None
-        )
-        self._behind = threading.Thread(target=self._answer, args=(answers, held), daemon=True)
+            held, link = held.dup(), socket.socket(fileno=link)
+        _ROOTS[id(site.chat)] = site.root
+        about = behind.Site(site.root, site.chat, spotify=site.spotify is not None)
+        given = (behind.Behind(about, link), link, held)
+        self._behind = threading.Thread(target=self._answer, args=given, daemon=True)
         self._behind.start()
         assert self._program.stdout is not None
         if not self._program.stdout.readline():
@@ -369,9 +380,10 @@ class Server:
         return (Path(self._folder.name) / "said").read_text("utf-8")
 
     @staticmethod
-    def _answer(answers: Behind, held: socket.socket) -> None:
-        with held, answers:
+    def _answer(answers: behind.Behind, link: socket.socket, held: socket.socket) -> None:
+        with held, link:
             answers.serve_forever()
+            answers.shutdown()
 
     def stop(self) -> None:
         """Stop the program as systemd does, and wait for it."""
@@ -447,28 +459,28 @@ def logged(event: str = "") -> list[dict[str, Any]]:
     return [line for line in lines if not event or line.get("event") == event]
 
 
-@dataclass(frozen=True)
-class _Elsewhere:
-    """A request that the program runs, as far as a test asks its server for it."""
+_ROOTS: Final[dict[int, Path]] = {}  # where the site of each service keeps what it has
 
-    service: ChatService
-    profile: str
+
+@dataclass(frozen=True)
+class Running:
+    """A request that the program works on, as its file says."""
+
+    file: Path
     request: str
     chat: str
     started_at: float
 
     @property
     def finished(self) -> bool:
-        now = run_of(self.service, self.profile)
-        return now is None or now.request != self.request
+        """Whether the request has ended."""
+        return not self.file.exists()
 
 
-def run_of(service: ChatService, profile: str, chat: str | None = None) -> _Elsewhere | Run | None:
-    """Return the request that a profile runs, wherever that is, or only the one of a chat."""
-    if service.keeper is None:
-        return service.run_of(profile, chat)
-    run = service.keeper.run(profile)
-    if run is None or chat not in {None, run["chat"]}:
-        return None
-    names = (str(run[name]) for name in ("request", "chat"))
-    return _Elsewhere(service, profile, *names, float(str(run["started_at"])))
+def run_of(service: ChatService, profile: str, chat: str | None = None) -> Running | None:
+    """Return the request that a profile runs, or only the one of a chat."""
+    for file in (_ROOTS[id(service)] / "runs" / profile).glob(f"{chat or '*'}.*.json"):
+        with suppress(OSError):  # it ended just now
+            kept = json.loads(file.read_text("utf-8"))
+            return Running(file, kept["request"], kept["chat"], kept["started_at"])
+    return None
