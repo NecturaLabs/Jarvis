@@ -1,4 +1,5 @@
-//! A request of the user from their words to the reply, with all that is kept of it. The engine works it out (`run.rs`).
+//! A request of the user from their words to the reply, with all that is kept of it. The engine works it
+//! out (`run.rs`).
 
 use std::{
     path::Path,

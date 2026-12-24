@@ -11,7 +11,7 @@ publish = false
 workspace = true
 
 [features]
-# What Python's gate reads otherwise than the terminal client (`Side::Host`).
+# What the PC's gate reads otherwise than the terminal client (`Side::Host`).
 host = ["dep:caseless", "dep:unicode-properties"]
 
 [dependencies]

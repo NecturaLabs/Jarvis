@@ -1,4 +1,4 @@
-"""A request as the gate in Rust reads it (`host-rs/gate/src/wire.rs`)."""
+"""A request as the gate in Rust reads it (`host-rs/gate/src/request.rs`)."""
 
 import re
 from typing import TYPE_CHECKING, Any, Final

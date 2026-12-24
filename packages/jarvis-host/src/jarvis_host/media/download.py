@@ -8,9 +8,8 @@ notices) or, in the chat window, shown there. One job runs at a time in each pro
 
 Here is who may ask, and for which address: one the owner wrote or said in their own words of the
 request, never one from a page, a file or PC audio. Without the program nothing is downloaded, and
-the tool says so. A program that answers the voice service's requests itself (`[agent] program`)
-decides and downloads the same way (`host-rs/agent/src/groups/media.rs`); only how it ended is
-told here.
+the tool says so. For a spoken request the program that answers it decides and downloads the same
+way (`host-rs/agent/src/groups/media.rs`); only how it ended is told here.
 """
 
 from __future__ import annotations

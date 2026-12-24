@@ -14,10 +14,10 @@ turns after it, so no turn is lost; what this side condensed meanwhile is conden
 Forgetting replaces the file (`replace`) and gives it a new `era`, by which the other side
 knows the conversation was replaced and makes its operations forget what they kept from it.
 A request heard in PC audio keeps its own conversation
-in memory only (`Agent`), as before: it is never written here.
+in memory only, as before: it is never written here.
 
 A write that fails keeps the revision this side last read, so the turns it could not write are
-written with the next (`Agent._pull` keeps them over the other side's newer file). A file that is
+written with the next, over the other side's newer file. A file that is
 there but cannot be read is set aside and the conversation this side holds is written in its
 place; a side that holds none of the session yet (it has neither read nor written it) has nothing
 to put back and goes on as if the file were new.

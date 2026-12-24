@@ -12,7 +12,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `limits.py`
 
-**Owns.** `Limits`: how many characters of a result and a page the model reads, from a mode's settings.
+**Owns.** `Limits`: how much one request may do and how much of a conversation is kept, from a mode's settings, for the operations and the prompt that Python still makes for the tests.
 
 **Must not.** Say more than the settings do.
 

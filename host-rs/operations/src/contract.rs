@@ -79,7 +79,7 @@ pub struct Index {
     order: Vec<String>,
 }
 
-/// What `[boundaries.classes]` may name although nobody here is offered it.
+/// What `[boundaries.classes]` may name although no channel here has it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Classes {
@@ -195,10 +195,18 @@ pub fn always_offered(tool: &str) -> bool {
         .any(|one| one.tool() == tool && one.rule.always)
 }
 
-/// Whether `[boundaries.classes]` may name `tool` although nobody here is offered it.
+/// Whether `[boundaries.classes]` may name `tool`: one that a channel of this computer has under some
+/// settings, or one of those that `index.json` adds.
 pub(crate) fn may_be_named(tool: &str) -> bool {
     let Classes { flags, names } = &INDEX.classes;
-    let needs = |one: &Defined| one.rule.when.iter().any(|flag| flags.contains(flag));
+    let is_added = |one: &Defined| one.rule.when.iter().any(|flag| flags.contains(flag));
+    let is_had = |one: &Defined| {
+        [Channel::Voice, Channel::Chat]
+            .into_iter()
+            .any(|channel| one.rule.holds(None, channel, &|_| true))
+    };
     names.iter().any(|name| name == tool)
-        || DEFINED.iter().any(|one| one.tool() == tool && needs(one))
+        || DEFINED
+            .iter()
+            .any(|one| one.tool() == tool && (is_added(one) || is_had(one)))
 }

@@ -35,7 +35,7 @@ pub fn classes(settings: &Map<String, Value>, there: &There) -> Result<(), Strin
         let wrong = (!names.is_empty()).then(|| said_of(name, &[("names", names.join(", "))]));
         wrong.map_or(Ok(()), Err)
     };
-    refused("classes_unknown", &unknown_classes(settings, there)?)?;
+    refused("classes_unknown", &unknown_classes(settings))?;
     let off = Ask::of(Front::Ask, false, settings, there).off;
     let needed: Vec<_> = off
         .into_iter()

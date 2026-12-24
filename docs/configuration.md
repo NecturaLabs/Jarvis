@@ -1560,8 +1560,9 @@ you do not trust.
 ## `[boundaries.classes]`
 
 A table from operation name to a class: `safe` (on: runs, as every operation ships) or `deny` (off: not
-offered to the model at all). A name that is no operation of Jarvis's stops `jarvisctl run`, `ask` and `chat`
-with an error, so a typo cannot leave an operation you meant to switch off on. A class from before schema 3
+offered to the model at all). A name that is no operation of Jarvis's stops `jarvisctl run` and `jarvisctl -p`
+with an error, so a typo cannot leave an operation you meant to switch off on. An operation that another setting
+leaves out may be named. A class from before schema 3
 (`confirm`, `strong`) is taken out by the migration, so that operation runs. `memory_search = "deny"` also
 stops Jarvis looking memory up with each request. `no_action`, `think_harder` and `stay_quiet` are how Jarvis
 answers, not tools, and cannot be switched off. Example:

@@ -82,7 +82,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | Module | Owns | Must not |
 |---|---|---|
 | `voiceagent.py`, `voicesetup.py`, `voicetools.py`, `modelclient.py` | Spoken requests, answered by `jarvis-tools` ([`host-rs/agent`](../host-rs/README.md)); the service's own tools; the model's client. | Say whose words they are by anything but how they were heard. |
-| `limits.py` | How much of a result the model reads. | Say more than the settings do. |
+| `limits.py` | How much a request may do. | Say more than the settings do. |
 | `hooks.py`, `summaries.py` | `Hooks`: what a front end gives one request and hears back; how work is written down for a summary. | Hold state between requests; call the model. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
 | `host-rs/gate`, `gatewire.py`, `failures.py` | Whether a call may run (ADR 0086); what is kept of one that failed. | Ask; run a refused call. |

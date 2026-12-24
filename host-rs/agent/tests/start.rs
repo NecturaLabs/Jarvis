@@ -88,6 +88,21 @@ fn classes_that_cannot_be_are_refused_by_name() {
     ] {
         assert_eq!(refused(&format!("{name} = \"deny\"")), None);
     }
+    // Nor what the settings have turned off already, which the voice service starts with, too
+    // (`tests/test_unknown_overrides.py`): it would answer nothing with one that is refused here.
+    for name in [
+        "pc_shell",
+        "open_app",
+        "search_transcripts",
+        "read_jarvis_file",
+        "artifact_create",
+    ] {
+        let home = Home::new(&format!(
+            "[boundaries.classes]\n{name} = \"deny\"\n[shell]\nenabled = false\n\
+             [apps]\ninstalled = false\n[privacy]\ntranscripts = false\n"
+        ));
+        assert_eq!(home.setup(Mode::Normal, false).err(), None, "{name}");
+    }
     // Nor what nobody is offered as things are set.
     assert_eq!(
         refused("switch_model = \"deny\"\nuse_tools = \"safe\""),

@@ -18,7 +18,7 @@ pub use caseless::default_case_fold_str as casefold;
 pub use effect::{owns_effect, repeats};
 pub use plain::{is_letter, is_space, plain, split};
 
-/// Whose reading of a text it is. Python's gate and the terminal client differ in four things, and
+/// Whose reading of a text it is. The PC's gate and the terminal client differ in four things, and
 /// each keeps its own: which control characters end a word, which signs are letters, how a letter
 /// without case is folded, and whether digits of other scripts are an amount.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
