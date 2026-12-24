@@ -19,11 +19,11 @@
   },
   "said": {
     "misread": "{name}: error: {why}",
-    "no_text": "jarvisctl: error: a word of the command is no text (UTF-8)",
+    "no_text": "jarvisctl: error: a word of the command is not valid UTF-8",
     "fault": "jarvisctl: a fault in this program ended the command. Look at what it had done before you run it again",
     "no_version": "jarvisctl: the version is not known, for there is not one Jarvis in this environment; run uv sync --locked in its checkout",
     "no_place": "jarvisctl: {why}",
-    "left": "jarvisctl: the sandbox was left, and this runs in live: {why}",
+    "left": "jarvisctl: Jarvis left the sandbox, so this runs in the live profile: {why}",
     "not_started": "jarvisctl: {program} cannot be started: {why}",
     "cut_short": "jarvisctl: an update was cut short. Finish it with: jarvisctl update --apply",
     "another": "jarvisctl: its program is of another version than its checkout. Repair it with: bash {installer} --programs",

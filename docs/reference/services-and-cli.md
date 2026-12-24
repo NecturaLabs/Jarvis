@@ -95,7 +95,7 @@ over the control socket as `reload_pc_audio`. Voice and speed changes update the
 
 **Owns.** `jarvisctl profile [live|sandbox]`: show the profile, or choose one and restart the voice service into it once no request is under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload` refuse, since the sandbox only shares the model server (`cli/entry.py`, `LIVE_ONLY`). `switch_profile` (`profileops`) also needs the owner's own words in the request to name the profile (`grounding.owns_effect`). The voice service's restart watcher also restarts once idle when `profiles.stale()`, note or none; `jarvisctl profile <choice>` again finishes a switch the running service has not followed. In the sandbox `jarvisctl stop` and `restart` touch only the voice service, and `switch_model` refuses.
 
-Rust answers the command (`host-rs/ctl/src/switch.rs`), as it does `jarvisctl model`; Python does without the program.
+Rust answers the command (`host-rs/ctl/src/switch.rs`), as it does `jarvisctl model`.
 
 **Must not.** Switch without the audit in both logs.
 

@@ -330,7 +330,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
   programs of its own goes back and says what to run: `git pull` and then `bash install.sh` in the checkout.
 - `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
-  been written by another user. It says which of these it is and what to run, and ends with 127.
+  been written by another user. It says which of these it is and what to run, and ends with 127. After a
+  `git pull` by hand it does the same, but `jarvisctl update` and `jarvisctl doctor` still work then.
 - `python -m jarvis_host.cli` is no longer a second way to run `jarvisctl`: it does only what the Rust program hands it.
   `jarvisctl say` and `speech-test` now ask for a repair, as the other commands do, when the Rust program is of another
   version than the checkout.
@@ -339,8 +340,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `say`, `speech-test`), for `-p`, and for `webchat serve` with `start = "python"` under `[webchat]`. A mistake on the
   line, refused settings, a model server on another machine and one that does not answer are told as before; where
   Python stopped with a traceback, `jarvisctl` now says what is wrong.
-- After a `git pull` by hand, `jarvisctl` says that its program is not of these sources, names the command that repairs
-  it (`install.sh --programs`) and ends with 127. `jarvisctl update` and `jarvisctl doctor` still work then.
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
@@ -438,8 +437,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
   Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
-  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
-  else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
+  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
   Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
   in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program

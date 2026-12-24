@@ -180,7 +180,7 @@ def test_a_sandbox_that_holds_a_link_is_left(
 
     done = ask_program(environment, *words)
 
-    assert "the sandbox was left, and this runs in live: " in done.stderr
+    assert "Jarvis left the sandbox, so this runs in the live profile: " in done.stderr
     assert done.returncode in {0, 1}
     assert (paths.live_state_dir() / "profile").read_text(encoding="utf-8") == "live\n"
     noted = (paths.live_state_dir() / "audit.jsonl").read_text(encoding="utf-8")
