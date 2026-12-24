@@ -1491,6 +1491,28 @@ fn offers(asked: &Value) -> Vec<&str> {
         .collect()
 }
 
+/// Else the server would read the whole prompt again for the one answer that is left.
+#[test]
+fn the_last_answer_keeps_the_tools_that_the_server_has_read() {
+    let ask = Ask {
+        settings: "[agent]\ntools = \"all\"\nmax_steps = 2\n",
+        ..Ask::default()
+    };
+    let look = calls(&[("weather", json!({}))]);
+    let after = ask.run(vec![look, replies("Mild.")], |_| Ok(Done::of("Mild.")));
+    assert_eq!(after.finish()["reply"], "Mild.");
+    let [first, last] = &after.asked[..] else {
+        panic!("{:?}", after.asked);
+    };
+    assert!(
+        first["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty())
+    );
+    assert_eq!(last["tools"], first["tools"]);
+    assert_eq!(last["tool_choice"]["function"]["name"], "no_action");
+}
+
 #[test]
 fn a_look_up_that_takes_all_the_time_ends_the_request() {
     let ask = Ask {

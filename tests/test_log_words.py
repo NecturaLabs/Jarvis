@@ -18,8 +18,6 @@ from web_site import TERMS_VERSION, Site
 from webchat_engine import PROGRAM, require_sandbox
 
 from jarvis import logfiles, logline, steplog
-from jarvis.agent import Hooks
-from jarvis.agent.turn import Cues
 from jarvis.audit import AuditLog
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
@@ -38,6 +36,7 @@ if TYPE_CHECKING:
 
     from test_voice import Step
 
+    from jarvis.hooks import Hooks
     from jarvis.policy import Origin
 
 type Logs = Callable[[], list[dict[str, Any]]]
@@ -358,19 +357,6 @@ def test_what_fails_while_a_reply_is_spoken_has_the_requests_id(logs: Logs) -> N
 
     failed = [line["request"] for line in logs() if "speech synthesis failed" in line["msg"]]
     assert failed == ["0f3c5a7e", "1f3c5a7e"]
-
-
-def test_a_waiting_line_that_fails_has_the_requests_id(logs: Logs) -> None:
-    def fail() -> None:
-        raise RuntimeError
-
-    with logfiles.request_labels(channel="voice", source="mic", request="0f3c5a7e"):
-        lines = Cues(Hooks(waking=fail, still_waiting=fail), still_waiting_s=0.0)
-        lines.start()
-        assert wait_until(lambda: len(logs()) == 2)
-        lines.settle()
-
-    assert {line["request"] for line in logs()} == {"0f3c5a7e"}
 
 
 def test_a_reminder_is_no_spoken_request(logs: Logs) -> None:

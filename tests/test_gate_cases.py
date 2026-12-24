@@ -1,42 +1,31 @@
-"""Whether a tool call may run, the same in Python as in Rust (`contracts/cases/gate*.json`).
+"""Which paths a listing prints, the same in Python as in Rust (`contracts/cases/gate.json`).
 
-A case holds a call, the request it belongs to and the settings, and then what came of it: whether
-it runs, the words the model reads and the lines of the audit log, the last of which has the reason.
-The Rust tests of the same files are in `host-rs/gate/`.
+Whether a call may run is decided in Rust: `host-rs/gate/tests/cases.rs` runs the calls of the same
+file. `told_request` and `operation` are what `rust_gate.py` makes its random calls of.
 """
 
 from __future__ import annotations
 
-import copy
 import json
-from collections import Counter
-from operator import itemgetter
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from jarvis import grounding, paths
-from jarvis.audit import AuditLog
-from jarvis.callgate import AFTER_OUTSIDE, NOT_GROUNDED, ApprovedCall, CallGate
+from jarvis import grounding
 from jarvis.operations import (
     FileReference,
     Operation,
     Request,
     Result,
     current_request,
-    handling,
 )
-from jarvis.policy import TRUSTED_ORIGINS, Origin, decide
-from jarvis.ratelimit import ActionRate
-from jarvis.redact import TYPING
+from jarvis.policy import Origin
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 
 type Json = dict[str, Any]
 FOLDER = Path(__file__).parents[1] / "contracts/cases"
 CALLS: Json = json.loads((FOLDER / "gate.json").read_text(encoding="utf-8"))
-SESSION = "20260101-120000-000001"
 
 
 def told_request(case: Json) -> Request:
@@ -121,95 +110,9 @@ def operation(name: str, tool: Json) -> Operation:
     )
 
 
-def _told(result: Result) -> Json:
-    """Return what a refusal says, without what is empty."""
-    said = {
-        "text": result.text,
-        "spoken": result.spoken,
-        "category": result.category,
-        "source": result.source,
-    }
-    assert not result.ok
-    return {key: value for key, value in said.items() if value}
-
-
-def decided(case: Json) -> Json:
-    """Return what Python's gate answers to the call of a case, and what the audit log keeps."""
-    name, args, settings = case["tool"], case["args"], case.get("settings", {})
-    classes = {name: settings["class"]} if "class" in settings else {}
-    if (tool := CALLS["tools"].get(name)) is None:
-        return {"runs": False, "unknown": decide(None, name, classes).reason}
-    audit, request = AuditLog(None), told_request(case["request"])
-    private = case["request"].get("private", False)
-    who = SimpleNamespace(foreign=request.foreign, private=private, request=request)
-    limit, window_s = settings.get("actions", (30, 60.0))
-    rate = ActionRate(None, limit=limit, window_s=window_s)
-    if settings.get("full"):
-        assert all(rate.take() for _ in range(limit))
-    gate = CallGate(audit, classes, rate, settings.get("web_root", ""))
-    op = operation(name, {**tool, **case.get("but", {})})
-    paths.select_profile(settings.get("profile", paths.LIVE))
-    try:
-        with handling(request):
-            found = gate.weighed(op, args, who)
-            if not isinstance(found, Result):
-                found = gate.decided(
-                    (op, args), ("", found), who, bound=lambda *_: None, unbound=lambda _: None
-                )
-    finally:
-        paths.select_profile(paths.LIVE)
-    lines = [{k: v for k, v in line.items() if k not in {"ts", "op"}} for line in audit.events]
-    if TYPING.get(name, "") in args:  # its digest holds what each start of Jarvis makes up anew
-        lines = [{**line, "action": "salted"} if "action" in line else line for line in lines]
-    if isinstance(found, ApprovedCall):
-        return {"runs": True, "audit": lines}
-    return {"runs": False, **_told(found), "audit": lines}
-
-
-@pytest.mark.parametrize("case", CALLS["calls"], ids=itemgetter("name"))
-def test_a_call_runs_or_not_as_the_shared_case_says(case: Json) -> None:
-    given = copy.deepcopy(case)
-    assert decided(case) == case["answer"]
-    assert case == given  # nothing of the call was changed to decide it
-
-
 def test_a_listing_prints_the_paths_of_the_shared_cases() -> None:
     for case in CALLS["printed"]:
         assert sorted(grounding.printed_paths(case["tool"], case["text"])) == case["paths"], case
         assert grounding.unprinted(case["tool"], case["text"]) == case["besides"], case
     for case in CALLS["read"]:
         assert sorted(grounding.read_path(case["path"])) == case["paths"], case
-
-
-def test_every_reason_of_the_gate_has_a_case() -> None:
-    reasons = Counter(
-        str(line.get("reason") or line["event"])
-        for case in CALLS["calls"]
-        for line in case["answer"].get("audit", ())
-        if not case["answer"]["runs"]
-    )
-    assert reasons.keys() >= {
-        "volume, heard in PC audio",
-        "serious, heard in PC audio",
-        "serious, PC audio just played",
-        "serious, scheduled",
-        "heard without the owner's grant",
-        "not available in the sandbox",
-        "not available to PC audio in the sandbox",
-        "private text, heard in PC audio",
-        "class deny",
-        NOT_GROUNDED,
-        AFTER_OUTSIDE,
-        "action_limit",
-        "tool_failed",
-    }
-    steered = {
-        line["origin"]
-        for case in CALLS["calls"]
-        for line in case["answer"].get("audit", ())
-        if line.get("reason") == NOT_GROUNDED
-    }
-    assert steered >= {origin.value for origin in Origin if origin not in TRUSTED_ORIGINS}
-
-
-# What the user of the web chat allows and rules out

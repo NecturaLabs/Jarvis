@@ -81,3 +81,47 @@ pub fn for_memory(limits: &Limits, fixed: u64, ratio: f64) -> u64 {
         .memory_tokens
         .map_or(room, |wanted| counted(wanted).min(room))
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// The first bytes of a PNG of that size, which are all that is read of it.
+    fn png(wide: u32, high: u32) -> String {
+        let sides = [wide.to_be_bytes(), high.to_be_bytes()].concat();
+        let start = [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", &sides[..]].concat();
+        format!("data:image/png;base64,{}", STANDARD.encode(start))
+    }
+
+    /// How many tokens a message with these pictures has more than its words alone.
+    fn pictures(addresses: &[&str]) -> u64 {
+        let looks = addresses
+            .iter()
+            .map(|address| json!({"type": "image_url", "image_url": {"url": address}}));
+        let words = [json!({"type": "text", "text": "look"})];
+        let shown = json!({"role": "user", "content": looks.chain(words).collect::<Value>()});
+        // One letter lies between two parts.
+        let words = format!("{}look", "\n".repeat(addresses.len()));
+        cost(&shown) - cost(&json!({"role": "user", "content": words}))
+    }
+
+    #[test]
+    fn a_message_costs_its_words_and_each_picture_by_its_size() {
+        let frame = png(1280, 720);
+        assert_eq!(pictures(&[]), 0);
+        assert_eq!(pictures(&[&frame, &frame]), 2 * 40 * 23);
+        assert_eq!(pictures(&[&png(1, 1)]), 1);
+        let most = picture_tokens();
+        assert_eq!(pictures(&[&png(100_000, 100_000)]), most);
+        for unread in [
+            "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJ",
+            "data:image/png;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEA",
+            "data:image/png;base64,%%%",
+            "https://pictures.example/a.png",
+        ] {
+            assert_eq!(pictures(&[unread]), most, "{unread}");
+        }
+    }
+}

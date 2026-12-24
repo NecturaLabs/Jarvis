@@ -9,10 +9,9 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from rust_agent import Limits
 
 from jarvis import offers
-from jarvis.agent import Limits
-from jarvis.agent.constants import LONG_RUN_CEILING
 from jarvis.config import AgentConfig, ChatConfig, CodingChatConfig, CodingVoiceConfig, Config
 from jarvis_host import app
 from jarvis_host import modes as mode_state
@@ -84,7 +83,7 @@ def test_limits_carry_the_guard_and_time_alone_ends_a_thorough_written_request()
 
     assert written.no_progress_calls == 12
     assert written.thorough_seconds == FOUR_HOURS
-    assert written.deeper == LONG_RUN_CEILING  # no look-up cap: steps and calls cannot end it
+    assert written.deeper == 1_000_000  # no look-up cap: steps and calls cannot end it
     assert spoken.deeper == 10  # 15 look-ups for a thorough one, 5 for a quick one: 10 more
 
 

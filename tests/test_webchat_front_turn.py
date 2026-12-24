@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, Self, override
 
 import httpx
 import pytest
+from agent_words import MAINTENANCE
 from front_server import needs_program
 from front_sides import SITE, Side, post, serving
 from test_webchat_turn_program import Strata, allows
@@ -22,7 +23,6 @@ from waiting import wait_until
 from webchat_engine import Videos, called, engine_sandbox, said
 
 from jarvis import contract
-from jarvis.agent.constants import MAINTENANCE
 from jarvis_host.personaprompt import browser_audience
 from jarvis_host.webchat import turn_front
 from jarvis_host.webchat.turn_front import FrontTurn

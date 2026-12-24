@@ -65,7 +65,7 @@
       "cli-rs/engine/src/agent/replies_tests.rs::a_part_that_begins_before_the_cut_is_joined_without_the_repeat",
       "cli-rs/engine/src/agent/replies_tests.rs::an_answer_that_says_the_same_over_and_over_stops_going_on",
       "cli-rs/engine/src/agent/replies_tests.rs::going_on_takes_no_step_of_the_work",
-      "tests/test_engineagent.py::test_a_long_written_answer_is_taken_whole"
+      "host-rs/agent/tests/run.rs::a_reply_that_is_longer_than_its_call_takes_is_no_mistake"
     ],
     "tests": [
       "test_agent.py::test_a_model_that_acts_instead_of_carrying_on_answers_afresh",
@@ -86,8 +86,7 @@
     "covered_by": [
       "cli-rs/engine/src/agent/limits_tests.rs::whatever_the_last_step_brings_the_request_ends_with_an_answer",
       "cli-rs/engine/src/agent/limits_tests.rs::answers_that_bring_nothing_new_end_the_request_only_where_that_is_set",
-      "cli-rs/engine/src/agent/limits_tests.rs::a_step_and_a_call_limit_reached_together_are_answered",
-      "tests/test_engineagent.py::test_calls_that_bring_nothing_new_end_in_an_answer"
+      "cli-rs/engine/src/agent/limits_tests.rs::a_step_and_a_call_limit_reached_together_are_answered"
     ],
     "tests": [
       "test_agent.py::test_a_model_that_never_answers_is_stopped_at_the_step_cap[1]",
@@ -110,8 +109,7 @@
       "cli-rs/engine/src/agent/summary.rs::only_notes_under_the_headings_replace_work",
       "cli-rs/engine/src/agent/summary.rs::short_result_preserves_data_wrapper_and_trailing_note",
       "cli-rs/engine/src/agent/plan_tests.rs::a_summary_allows_each_look_up_once_more_and_never_an_action",
-      "tests/test_engineagent.py::test_a_long_chat_is_read_once_in_a_small_window",
-      "tests/test_engineagent_wire.py::test_a_summary_the_engine_wrote_is_kept"
+      "host-rs/agent/tests/window.rs::a_full_conversation_is_summed_up_and_seldom_cut_while_that_fails"
     ],
     "tests": [
       "test_agent.py::test_clearing_old_results_leaves_room_so_the_next_steps_keep_the_prompt_cached",

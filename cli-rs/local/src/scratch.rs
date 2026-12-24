@@ -150,3 +150,38 @@ pub(crate) fn persist_output(
     }
     Some(results_path.join(file_name))
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+
+    /// Another process of the user's can lay something at the name that a result will have. The
+    /// result is not kept then: it neither goes through that nor waits for it.
+    #[test]
+    fn a_result_is_never_written_through_what_lies_at_its_name() {
+        const WHOLE: &str = "The whole result";
+        let base = tempfile::tempdir().unwrap();
+        let (scratch, identity) = bind(base.path(), "one").unwrap();
+        let saved = |call: &str| persist_output(&scratch, identity, call, WHOLE);
+        let other = base.path().join("other.txt");
+        fs::write(&other, "Its own words...").unwrap(); // as long as the result
+        // The place of a result, with nothing at it any more.
+        let place = |call: &str| {
+            let path = saved(call).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), WHOLE);
+            assert_eq!(saved(call).as_ref(), Some(&path));
+            fs::remove_file(&path).unwrap();
+            path
+        };
+
+        fs::hard_link(&other, place("linked")).unwrap();
+        assert_eq!(saved("linked"), None);
+        std::os::unix::fs::symlink(&other, place("pointed")).unwrap();
+        assert_eq!(saved("pointed"), None);
+        let mode = Mode::RUSR | Mode::WUSR;
+        mknodat(CWD, place("pipe"), FileType::Fifo, mode, 0).unwrap();
+        assert_eq!(saved("pipe"), None);
+        assert_eq!(fs::read_to_string(&other).unwrap(), "Its own words...");
+    }
+}
