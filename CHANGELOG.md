@@ -55,8 +55,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   without the program, and always with `spotify = "python"` under `[tools]`.
 - `jarvis-tools` also downloads and watches videos, in the same sandbox as before, for you and for Jarvis Web's
   accounts.
-- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say. The voice service takes about
-  2 MB more memory of its own when idle and about 6 MB more once most groups were used.
+- `jarvis-tools` now does nearly everything Jarvis does on your PC, as the points below say.
+  The voice service takes about 2 MB more memory of its own
+  when idle and about 6 MB more once most groups were used.
 - `jarvis-tools` keeps your reminders and scheduled requests, in the same file as before.
 - An answer of `jarvis-tools` that Jarvis cannot read ends only the call it belongs to. The others go on. When that
   call was to change something, Jarvis says that it may or may not have been done, and does not do it again.

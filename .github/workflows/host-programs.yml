@@ -644,7 +644,8 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q -m "not local" \
             tests/test_sandbox.py tests/test_sandbox_steering.py tests/test_sandbox_boundaries.py \
-            tests/test_switching.py tests/test_switching_program.py tests/test_switch_of_modes.py
+            tests/test_switching.py tests/test_switching_program.py tests/test_switch_of_modes.py \
+            tests/test_remote.py
 
       - name: What Jarvis says of itself, with the program at work
         env:
@@ -653,8 +654,7 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q tests/test_about.py tests/test_rustabout.py tests/test_workspace.py \
-            tests/test_remote_hardening.py tests/test_app.py tests/test_webchat_toolhost.py \
-            tests/test_remote.py
+            tests/test_remote_hardening.py tests/test_app.py tests/test_webchat_toolhost.py
 
       - name: Long-term memory, with the program at work
         env:
