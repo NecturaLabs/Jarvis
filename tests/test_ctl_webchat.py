@@ -549,9 +549,10 @@ def test_a_line_that_is_not_right_is_refused(
     assert same_refusal(environment, recorded, *words).returncode == 2
 
 
-def _served_by_python(environment: Path) -> bool:
+def _served_by_python(environment: Path, *after: str) -> bool:
     """Whether Python gets the options, each in full, for Jarvis Web's own parser."""
-    done = ask_program(environment, "webchat", "serve", "--state", "a b", "--port", "80", "--local")
+    options = ("--state", "a b", "--port", "80", "--local")
+    done = ask_program(environment, "webchat", *after, "serve", *options)
     words = "-m jarvis_host.cli webchat serve --state-dir=a b --port=80 --local\n"
     return done.returncode == 7 and done.stdout.endswith(words)
 
@@ -569,6 +570,7 @@ def test_python_serves_when_the_settings_say_so(state: Path, environment: Path) 
 
     keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
     assert _served_by_python(environment)
+    assert _served_by_python(environment, "--")  # as the line may have it, too
 
 
 def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None:
