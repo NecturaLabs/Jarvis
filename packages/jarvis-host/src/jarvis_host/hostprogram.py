@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -30,6 +31,7 @@ from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
+    from types import FrameType
 
 type Process = subprocess.Popen[bytes]  # a program that was started
 
@@ -173,13 +175,41 @@ def finish_update() -> int:
     finish_update; ..."`. This goes one release after 1.0, when no such Jarvis updates any more.
     """
     environment = Path(sys.prefix)
-    program = environment.parent / "host-rs" / "target" / "release" / "jarvis-ctl"
-    if not is_whole(program):
-        why: str = contract.UPDATES["said"]["not_finished"]
-        about = why.format(program=program, checkout=environment.parent)
-        print(f"jarvis: {about}", file=sys.stderr)
-        return 1
-    return subprocess.run([program, "finish", environment, *sys.argv[1:]], check=False).returncode
+    checkout = environment.parent
+    program = checkout / "host-rs" / "target" / "release" / "jarvis-ctl"
+    with contextlib.suppress(OSError):
+        if is_whole(program):
+            return _ends_with(program, "finish", environment, *sys.argv[1:])
+    why: str = contract.UPDATES["said"]["not_finished"]
+    folder, installer = (shlex.quote(str(path)) for path in (checkout, checkout / "install.sh"))
+    said = why.format(program=program, checkout=folder, installer=installer)
+    print(f"jarvis: {said}", file=sys.stderr)
+    return 1
+
+
+def _ends_with(program: Path, *words: str | Path) -> int:
+    """Run a program that ends when this process is told to, and return its exit code.
+
+    An update ends the process that it started and puts the files back at once. A program that went
+    on would write its own over them.
+    """
+    begun: list[Process] = []
+    told: list[int] = []
+
+    def end(number: int, _frame: FrameType | None) -> None:
+        told.append(number)
+        for process in begun:
+            process.send_signal(number)
+
+    before = signal.signal(signal.SIGTERM, end)
+    try:
+        process = subprocess.Popen([program, *words])
+        begun.append(process)
+        if told:  # it came as the program began
+            process.terminate()
+        return process.wait()
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def as_it_is(path: Path) -> tuple[int, ...]:

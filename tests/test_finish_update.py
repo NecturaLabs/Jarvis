@@ -4,7 +4,11 @@ It starts the Python of the new environment with `OLD_WAY`. This goes with
 `hostprogram.finish_update`, one release after 1.0.
 """
 
+import contextlib
+import os
+import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -45,6 +49,12 @@ def _asked(monkeypatch: pytest.MonkeyPatch, *words: str) -> object:
     return ended.value.code
 
 
+def _command(checkout: Path, *words: str) -> list[str]:
+    """What an older Jarvis runs, with this Python as that of the checkout's environment."""
+    code = f"import sys; sys.prefix = {str(checkout / '.venv')!r}; {OLD_WAY}"
+    return [sys.executable, "-c", code, *words]
+
+
 @pytest.mark.parametrize("words", [("health",), ("ready", "strata", "voice"), ("programs",)])
 def test_the_rust_program_takes_the_step(
     tmp_path: Path, program: Path, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...]
@@ -56,6 +66,41 @@ def test_the_rust_program_takes_the_step(
 
     asked = (tmp_path / "asked").read_text(encoding="utf-8")
     assert asked == f"finish {tmp_path}/.venv {' '.join(words)}\n"
+
+
+def test_a_step_that_is_stopped_does_nothing_more(tmp_path: Path, program: Path) -> None:
+    """The older Jarvis ends the process that it started, and goes back at once.
+
+    What still writes units then writes those of the new version over the ones that were put back.
+    """
+    script = f'#!/bin/sh\necho $$ >"{tmp_path}/at"\nread _\n'
+    program.write_text(script, encoding="utf-8")
+    program.chmod(0o755)
+    with subprocess.Popen(_command(tmp_path, "health"), stdin=subprocess.PIPE) as step:
+        until = time.monotonic() + 30
+        at = ""
+        while not at.endswith("\n") and time.monotonic() < until:
+            time.sleep(0.02)
+            with contextlib.suppress(FileNotFoundError):
+                at = (tmp_path / "at").read_text(encoding="ascii")
+        step.terminate()
+        step.wait(10)
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(at), 0)
+
+
+def test_the_update_goes_back_when_the_program_cannot_be_started(
+    tmp_path: Path,
+    program: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    program.write_text(f'#!/bin/sh\n: >"{tmp_path}/asked"\n', encoding="utf-8")  # not executable
+
+    assert _asked(monkeypatch, "health") == 1
+
+    assert str(program) in capsys.readouterr().err
+    assert not (tmp_path / "asked").exists()
 
 
 @pytest.mark.parametrize("damaged", [True, False])
@@ -78,7 +123,8 @@ def test_the_update_goes_back_without_a_whole_program(
 
     said = capsys.readouterr().err
     assert str(program) in said
-    assert said.endswith(f"run git pull and then bash install.sh in {tmp_path}\n")
+    where = f"{tmp_path} pull and then bash {tmp_path}/install.sh --install-dir {tmp_path}"
+    assert said.endswith(f"run git -C {where}\n")
     assert not (tmp_path / "asked").exists()
 
 
