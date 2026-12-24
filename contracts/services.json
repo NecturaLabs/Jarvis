@@ -250,7 +250,7 @@
     "unit_not_prepared": "could not prepare {unit}. Check jarvisctl setup and jarvisctl doctor.",
     "settings_left": "the model server's settings were left as they were: {why}",
     "switch_backend": "Change the served model in the backend setup.",
-    "switch_no_server": "Jarvis cannot ask this model server whether it answers: model.base_url must be an http:// address with a number and a port, such as http://127.0.0.1:8080/v1, and the file with the key must be readable.",
+    "switch_no_server": "Jarvis cannot ask this model server whether it answers: model.base_url must be an http:// address with localhost or an IP address, and a port, such as http://127.0.0.1:8080/v1, and the file with the key must be readable.",
     "switch_answering": "Jarvis is answering a request. Try again when it has finished.",
     "switch_no_mode": "No mode {to}: it is normal or coding.",
     "switch_sandbox": "The sandbox shares the model server and never switches its mode.",
