@@ -247,6 +247,11 @@ impl Group for Given {
         self.0.ask("over", json!({}));
     }
 
+    fn withheld(&self, tool: &str, args: &Args) -> Vec<String> {
+        let said = self.0.ask("withheld", json!({"tool": tool, "args": args}));
+        Self::names(&said)
+    }
+
     fn stays(&self, tool: &str, args: &Args) -> bool {
         self.0.ask("stays", json!({"tool": tool, "args": args})) == true
     }
@@ -306,6 +311,12 @@ impl Model for Scripted {
             }
             let said = &line["said"];
             let text = words(said, "text");
+            let fault = |kind, text| {
+                fault(kind, text).map_err(|fault| Fault {
+                    is_remote: said["remote"] == true,
+                    ..fault
+                })
+            };
             return match said["fault"].as_str() {
                 None => Ok(said.clone()),
                 Some("stopped") => fault(Kind::Stopped, text),
@@ -662,9 +673,14 @@ fn main() -> Fallible<()> {
                     link,
                     has: &line["hooks"],
                 };
-                match jarvis.answer(&mut talk, &wish(&line["wish"]), &told, &stop) {
-                    Ok(reply) => json!({"text": reply.text, "outcome": reply.outcome}),
-                    Err(why) => json!({"lost": why}),
+                if let Some(text) = jarvis.stale() {
+                    told.say(&text);
+                    json!({"text": text, "outcome": "failed"})
+                } else {
+                    match jarvis.answer(&mut talk, &wish(&line["wish"]), &told, &stop) {
+                        Ok(reply) => json!({"text": reply.text, "outcome": reply.outcome}),
+                        Err(why) => json!({"lost": why}),
+                    }
                 }
             } else if line["do"] == "ahead" {
                 let what = match words(&line, "what") {
