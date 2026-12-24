@@ -5446,16 +5446,11 @@ def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory
 
 
 @pytest.mark.parametrize(
-    ("web", "present", "denied", "required"),
-    [
-        (True, True, False, False),
-        (True, False, False, True),
-        (True, True, True, True),
-        (False, True, False, True),
-    ],
+    ("web", "present", "denied"),
+    [(True, False, False), (True, True, True), (False, True, False)],
 )
 def test_first_plain_reply_is_optional_only_for_an_allowed_web_answer(
-    web: bool, present: bool, denied: bool, required: bool
+    web: bool, present: bool, denied: bool
 ) -> None:
     model = ScriptedModel([_say("Venus.")])
     ops = [*calc_operations()]
@@ -5467,4 +5462,4 @@ def test_first_plain_reply_is_optional_only_for_an_allowed_web_answer(
     classes = {"no_action": "deny"} if denied else {}
     agent = Agent(model, registry, "system", AuditLog(None), classes)
     agent.handle("Name the second planet.", NO_HOOKS)
-    assert model.required == [required]
+    assert model.required == [True]

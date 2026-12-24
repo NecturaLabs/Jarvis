@@ -329,6 +329,30 @@ async fn a_request_ends_with_the_engines_reply() {
 }
 
 #[tokio::test]
+async fn a_request_that_goes_on_after_a_restart_is_the_same_request() {
+    let place = Place::new(&format!(
+        r#"say '"type": "checkpoint", "id": "s1", "state": {{"at": 1}}'
+        take
+        {DONE}"#
+    ))
+    .await;
+    let (_, told) = place.ends(place.asked(), None).await;
+    let Some(TurnEvent::Checkpoint(kept, _)) = told.last() else {
+        panic!("{told:?}");
+    };
+    let mut again = place.asked();
+    again.resume = Some(kept.clone());
+    let (end, _) = place.ends(again, None).await;
+    assert!(matches!(end, How::Reply(_)), "{end:?}");
+    let heard = place.heard();
+    let starts: Vec<_> = heard.iter().filter(|it| it["type"] == "start").collect();
+    assert_eq!(starts[0].get("resume"), None);
+    assert_eq!(starts[1]["resume"]["checkpoint"], json!({"at": 1}));
+    assert_eq!(starts[0]["parts"], starts[1]["parts"]);
+    assert_eq!(place.audited("request").len(), 1);
+}
+
+#[tokio::test]
 async fn a_tool_of_the_engines_own_choosing_gets_no_yes() {
     let place = Place::new(&format!(
         r#"say '"type": "check", "id": "k1", "name": "delete_all", "args": {{"command": "ls"}}'
