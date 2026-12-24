@@ -120,7 +120,7 @@ class _Answers(BaseHTTPRequestHandler):
             self._give(500, answer)
             return
         if "slowly" in answer:
-            self._write_slowly(answer["slowly"])
+            self._write_slowly(answer.get("thinks", []), answer["slowly"])
             return
         why = "tool_calls" if answer.get("tool_calls") else "stop"
         usage = {"prompt_tokens": 1200, "completion_tokens": 20}
@@ -137,15 +137,16 @@ class _Answers(BaseHTTPRequestHandler):
         lines = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         self._give(200, f"{lines}data: [DONE]\n\n".encode(), "text/event-stream")
 
-    def _write_slowly(self, parts: list[str]) -> None:
+    def _write_slowly(self, thoughts: list[str], parts: list[str]) -> None:
         """Send an answer as a model writes it, until nobody reads on."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.close_connection = True
         with suppress(OSError):
-            for part in parts:
-                event = {"choices": [{"delta": {"role": "assistant", "content": part}}]}
+            written = [("reasoning_content", part) for part in thoughts]
+            for name, part in [*written, *(("content", part) for part in parts)]:
+                event = {"choices": [{"delta": {"role": "assistant", name: part}}]}
                 self.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
                 time.sleep(PAUSE_S)
             ends = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
@@ -205,7 +206,9 @@ class Side:
         }
         before(self)
 
-    def start(self, *words: str, stdin: int = subprocess.DEVNULL) -> subprocess.Popen[bytes]:
+    def start(
+        self, *words: str, stdin: int = subprocess.DEVNULL, stderr: int = subprocess.PIPE
+    ) -> subprocess.Popen[bytes]:
         """Start `jarvisctl` with these words."""
         return subprocess.Popen(
             [NAMED, "command", str(self.checkout), *words],
@@ -213,7 +216,7 @@ class Side:
             cwd=self.root / "home",
             stdin=stdin,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=stderr,
         )
 
     def clean(self, value: object) -> object:

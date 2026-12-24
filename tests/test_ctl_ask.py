@@ -5,6 +5,8 @@ Needs the built programs: `JARVIS_CTL_PROGRAM` and `JARVIS_TOOLS_PROGRAM`.
 
 import json
 import os
+import pty
+import re
 import signal
 import subprocess
 import time
@@ -294,6 +296,37 @@ def test_the_log_has_no_words_of_the_request(environment: Path, tmp_path: Path) 
     assert "model.call.ended" in text
     assert "quince" not in text
     assert "medlar" not in text
+
+
+def test_the_key_of_the_model_server_is_in_nothing_that_a_request_leaves(
+    environment: Path, tmp_path: Path
+) -> None:
+    side = Side(tmp_path / "own", environment)
+    with serving([HANGS_UP] * 9) as model:
+        side.make(settings_of(), model.server_port, asks_elsewhere)
+        with side.start("-p", "Hello.") as started:
+            out, err = started.communicate(timeout=30)
+    assert model.asked  # and the server was shown the key
+    assert b"model server" in out
+    assert KEY.encode() not in out + err
+    kept = [path for path in side.root.rglob("*") if path.is_file()]
+    holding = [path.name for path in kept if KEY.encode() in path.read_bytes()]
+    assert sorted(holding) == ["strata-remote.json", "strata.env"]
+
+
+def test_a_terminal_is_told_how_the_answer_is_going(environment: Path, tmp_path: Path) -> None:
+    """Beside the reply, never in it. Without a terminal nothing is said (`Asks`)."""
+    side = Side(tmp_path / "own", environment)
+    ours, theirs = pty.openpty()
+    with serving([{"thinks": ["Let me see. "] * 4, "slowly": ["Hello."]}]) as model:
+        side.make(settings_of(), model.server_port, lambda _side: None)
+        with side.start("-p", "Hello.", stderr=theirs) as started:
+            os.close(theirs)
+            out, _ = started.communicate(timeout=20)
+        told = os.read(ours, 4096).decode()
+        os.close(ours)
+    assert (out, started.returncode) == (b"Hello.\n", 0)
+    assert re.fullmatch(r"(Thinking · about \d+ tokens( · \d+ tok/s)?\r\n)+", told), told
 
 
 def test_an_agent_is_told_that_it_is_interactive(environment: Path, tmp_path: Path) -> None:
