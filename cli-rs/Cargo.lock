@@ -1323,6 +1323,7 @@ dependencies = [
  "getrandom 0.4.4",
  "image",
  "jarvis-contracts",
+ "jarvis-local",
  "mime_guess",
  "percent-encoding",
  "rustix",

@@ -6,6 +6,7 @@
 //! and none of the engine's private files, sockets or processes.
 
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs, io,
     os::fd::OwnedFd,
@@ -19,6 +20,7 @@ use std::{
 use anyhow::Context as _;
 use command_fds::{CommandFdExt as _, FdMapping};
 use jarvis_contracts::TEXTS;
+use jarvis_local::layout::Place;
 use jarvis_system::{folder::Private, scope::launcher};
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -96,11 +98,6 @@ pub const ISOLATED: [&str; 6] = [
     "--cap-drop",
     "ALL",
 ];
-pub const LINKS: [(&str, &str); 3] = [
-    ("/bin", "usr/bin"),
-    ("/lib", "usr/lib"),
-    ("/lib64", "usr/lib"),
-];
 pub const TRUST: [&str; 2] = ["/etc/ssl", "/etc/ca-certificates"];
 
 /// How long the engine may take to read a line, and to end once its input did.
@@ -168,7 +165,7 @@ impl Lent {
         let shared = shared()?;
         let filter = seccomp::program().context("no filter for this kind of computer")?;
         fs::write(shared.path().join("filter"), filter)?;
-        let commands = commands_file(|path| Path::new(path).exists());
+        let commands = commands_file(&self.computer.places(), |path| Path::new(path).exists());
         fs::write(shared.path().join("commands.json"), commands.to_string())?;
         fs::write(shared.path().join("gitconfig"), GITCONFIG)?;
         fs::write(shared.path().join("hosts"), HOSTS)?;
@@ -194,9 +191,7 @@ impl Lent {
         let mut line = Line::default();
         line.add(SCOPE).add([BWRAP]).add(ISOLATED);
         line.add(["--ro-bind", "/usr", "/usr"]);
-        for (place, target) in LINKS {
-            line.add(["--symlink", target, place]);
-        }
+        line.add(self.computer.places().iter().flat_map(Place::options));
         line.add(self.view.of(&self.computer).iter());
         line.add(["--hostname", "jarvis-profile"]);
         line.mount("--ro-bind", &self.engine, PROGRAM);
@@ -289,11 +284,18 @@ fn environment(home: &str) -> [(&'static str, String); 15] {
 }
 
 /// What a command may see, in the format of `jarvis-engine --commands`.
-fn commands_file(is_there: impl Fn(&str) -> bool) -> Value {
+fn commands_file(places: &[Place], is_there: impl Fn(&str) -> bool) -> Value {
     let same = |path: &str| json!({"from": path, "to": path});
     let mut mounts = vec![same("/usr"), same(MEDIA)];
     mounts.extend(TRUST.map(|path| json!({"from": path, "to": path, "optional": true})));
     mounts.extend(["/etc/gitconfig", "/etc/hosts"].map(same));
+    let mut links = BTreeMap::new();
+    for place in places {
+        match place {
+            Place::Link { at, to } => drop(links.insert(at, to)),
+            Place::Folder(at) => mounts.push(json!({"from": at, "to": at})),
+        }
+    }
     mounts.push(json!({"from": SCRATCH, "to": SCRATCH, "write": true}));
     let hidden = UNREADABLE.map(|name| format!("/proc/{name}"));
     let named = |variables: Vec<(&str, String)>| -> Map<String, Value> {
@@ -307,7 +309,7 @@ fn commands_file(is_there: impl Fn(&str) -> bool) -> Value {
     alone.retain(|it| !everywhere.contains(it));
     json!({
         "mounts": mounts,
-        "links": LINKS.into_iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "links": links,
         "unreadable": hidden.iter().filter(|it| is_there(it)).collect::<Vec<_>>(),
         "environment": named(everywhere.to_vec()),
         "one_folder": named(alone),
@@ -536,7 +538,7 @@ mod tests {
     use jarvis_system::names::text;
     use rustix::fs::{Mode, OFlags};
 
-    use super::*;
+    use super::{super::usrview::lay_places, *};
 
     const CASES: &str = include_str!("../../../../contracts/cases/web_engine.json");
 
@@ -561,22 +563,33 @@ mod tests {
 
     #[test]
     fn a_sandbox_holds_what_pythons_does() -> anyhow::Result<()> {
-        let place = place()?;
         let cases: Value = serde_json::from_str(CASES)?;
-        let case = &cases["sandbox"];
         let folders = Folders {
             state: Path::new("/profile/engine"),
             workspace: Path::new("/files"),
             shared: Path::new("/shared"),
         };
-        let usr = place.path().join("usr");
-        let command = lent(place.path()).command(&folders, vec!["{masks}".into()]);
-        let command: Vec<_> = command
-            .iter()
-            .map(|it| text(it).replace(&*text(usr.as_os_str()), "/usr"))
-            .collect();
-        assert_eq!(json!(command), case["command"]);
-        assert_eq!(commands_file(|_| true), case["commands"]);
+        // The case is of a system with one folder of libraries. Others differ from it in one link.
+        for lib64 in ["usr/lib", "usr/lib64"] {
+            let mut case = cases["sandbox"].clone();
+            let command = case["command"].as_array_mut().context("no command")?;
+            let at = command.iter().position(|it| it == "/lib64");
+            command[at.context("no /lib64")? - 1] = lib64.into();
+            case["commands"]["links"]["/lib64"] = lib64.into();
+
+            let place = place()?;
+            lay_places(place.path(), lib64)?;
+            let lent = lent(place.path());
+            let command = lent.command(&folders, vec!["{masks}".into()]);
+            let usr = place.path().join("usr");
+            let command: Vec<_> = command
+                .iter()
+                .map(|it| text(it).replace(&*text(usr.as_os_str()), "/usr"))
+                .collect();
+            assert_eq!(json!(command), case["command"]);
+            let commands = commands_file(&lent.computer.places(), |_| true);
+            assert_eq!(commands, case["commands"]);
+        }
         Ok(())
     }
 

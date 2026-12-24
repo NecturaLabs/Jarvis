@@ -277,10 +277,17 @@ impl Media {
         let shows = video.opened.is_some();
         let input = video.opened.as_ref().map(File::try_clone).transpose()?;
         let job = Job {
-            command: in_sandbox(&command, video.folder(), shows, &unit, limit)
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            command: in_sandbox(
+                Path::new("/"),
+                &command,
+                video.folder(),
+                shows,
+                &unit,
+                limit,
+            )
+            .into_iter()
+            .map(Into::into)
+            .collect(),
             unit,
             limit,
             until: None,
@@ -498,8 +505,10 @@ fn seen(probe: Probe, shown: &[String]) -> String {
 }
 
 /// The command that runs `command` with no network in `folder`, the only one it can write to. With
-/// `shows`, a file of the user's is its standard input, and seen at `SOURCE`.
+/// `shows`, a file of the user's is its standard input, and seen at `SOURCE`. `system` is the folder with this
+/// computer's /usr.
 pub fn in_sandbox(
+    system: &Path,
     command: &[String],
     folder: &Path,
     shows: bool,
@@ -514,7 +523,7 @@ pub fn in_sandbox(
     let folder = folder.display().to_string();
     let mut all = sandbox::start(unit, &caps);
     all.extend(["--setenv", "HOME", "/tmp"].map(String::from));
-    all.extend(sandbox::SYSTEM.map(String::from));
+    all.extend(sandbox::system(system));
     all.extend(["--bind", &folder, &folder].map(String::from));
     if shows {
         all.extend(["--ro-bind-fd", "0", SOURCE].map(String::from));

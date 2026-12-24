@@ -8,10 +8,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use jarvis_local::layout::Place;
 use serde::Deserialize;
 
 use super::{
-    sandbox::{BWRAP, ISOLATED, LINKS, Line, SCOPE, TRUST},
+    sandbox::{BWRAP, ISOLATED, Line, SCOPE, TRUST},
     shut::WORKSPACE,
     transcript::PICTURES,
     usrview::{Computer, View},
@@ -77,9 +78,7 @@ impl Toolbox {
         let mut line = Line::default();
         line.add(SCOPE).add([BWRAP]).add(ISOLATED);
         line.add(["--share-net", "--ro-bind", "/usr", "/usr"]);
-        for (place, target) in LINKS {
-            line.add(["--symlink", target, place]);
-        }
+        line.add(computer.places().iter().flat_map(Place::options));
         line.add(view.of(computer).iter());
         line.add(["--hostname", "jarvis-profile"]);
         for (from, to) in [
@@ -145,7 +144,7 @@ mod tests {
 
     use jarvis_model::stand::cases;
 
-    use super::*;
+    use super::{super::usrview::lay_places, *};
 
     fn toolbox(all: bool) -> Toolbox {
         Toolbox {
@@ -164,6 +163,7 @@ mod tests {
         for case in cases("toolbox")? {
             let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
             let profile = place.path().join("profile"); // made with its first request
+            lay_places(place.path(), "usr/lib")?;
             let computer = Computer {
                 usr: place.path().join("usr"),
                 records: place.path().join("records"),

@@ -182,7 +182,7 @@ async fn job(media: &Media, what: Fetch<'_>, stop: Stop) -> Result<Ran, Trouble>
     let file = what.into.join(JOB_FILE);
     write_new(&file, &job.to_string()).map_err(failed)?;
     let unit = Media::unit("download");
-    let sandbox = in_sandbox(what.into, bridged.path(), &unit, what.limit);
+    let sandbox = in_sandbox(Path::new("/"), what.into, bridged.path(), &unit, what.limit);
     let ran = media.runner.run(
         Job {
             command: sandbox.into_iter().map(Into::into).collect(),
@@ -213,9 +213,16 @@ fn write_new(file: &Path, text: &str) -> io::Result<()> {
     file.write_all(text.as_bytes())
 }
 
-/// The command that runs the bridge, and with it the job, in `folder`. `sockets` holds the socket of
-/// the proxy. This program itself is the standard input, and shown in the sandbox from there.
-pub fn in_sandbox(folder: &Path, sockets: &Path, unit: &str, limit: Duration) -> Vec<String> {
+/// The command that runs the bridge, and with it the job, in `folder`. `system` is the folder with this
+/// computer's /usr, and `sockets` holds the socket of the proxy. This program itself is the standard
+/// input, and shown in the sandbox from there.
+pub fn in_sandbox(
+    system: &Path,
+    folder: &Path,
+    sockets: &Path,
+    unit: &str,
+    limit: Duration,
+) -> Vec<String> {
     let caps = Caps {
         what: "Jarvis download",
         tasks: FACTS.limits.download_tasks,
@@ -223,12 +230,10 @@ pub fn in_sandbox(folder: &Path, sockets: &Path, unit: &str, limit: Duration) ->
     };
     let folder = folder.display().to_string();
     let mut command = sandbox::start(unit, &caps);
-    command.extend(sandbox::SYSTEM.map(String::from));
+    command.extend(sandbox::system(system));
+    command.extend(sandbox::places(system, &["/sbin"]));
     command.extend(
         [
-            "--symlink",
-            "usr/bin",
-            "/sbin", //
             "--ro-bind",
             "/etc",
             "/etc", // the certificate authorities

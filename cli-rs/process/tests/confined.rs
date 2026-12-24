@@ -1,5 +1,6 @@
 //! Commands in a sandbox of their own, on a computer where the user can read the program file.
 #![cfg(target_os = "linux")]
+use jarvis_local::layout;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -36,12 +37,23 @@ impl Place {
             std::fs::create_dir(folder.path().join(name)).unwrap();
         }
         std::fs::write(folder.path().join("filter"), FILTER).unwrap();
+        let mut mounts = json!([
+            {"from":"/usr","to":"/usr"},
+            {"from":folder.path().join("tmp"),"to":"/tmp","write":true},
+            {"from":"/nowhere","to":"/opt/nowhere","optional":true}]);
+        let mut links = json!({});
+        for place in layout::places(Path::new("/"), &["/bin", "/lib", "/lib64"], &["/usr"]) {
+            match place {
+                layout::Place::Link { at, to } => links[at.to_str().unwrap()] = json!(to),
+                layout::Place::Folder(at) => mounts
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"from":at,"to":at})),
+            }
+        }
         let commands = json!({
-            "mounts":[
-                {"from":"/usr","to":"/usr"},
-                {"from":folder.path().join("tmp"),"to":"/tmp","write":true},
-                {"from":"/nowhere","to":"/opt/nowhere","optional":true}],
-            "links":{"/bin":"usr/bin","/lib":"usr/lib","/lib64":"usr/lib"},
+            "mounts":mounts,
+            "links":links,
             "unreadable":["/proc/version"],
             "environment":{"PATH":"/usr/bin","HOME":folder.path().join("project"),"TMPDIR":"/tmp"},
             "filter":folder.path().join("filter"),
