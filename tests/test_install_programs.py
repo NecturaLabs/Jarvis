@@ -557,6 +557,26 @@ def test_without_a_usable_published_build_cargo_makes_one_or_nothing_changes(
         assert computer.content() == before
 
 
+@pytest.mark.parametrize("changes", [True, False])
+def test_what_a_kept_build_put_in_place_is_not_called_unchanged(
+    computer: Computer, *, changes: bool
+) -> None:
+    """Sources that were edited are of no build, so it puts there what it was made for."""
+    (computer.tools / "cargo").unlink()
+    (computer.site / "offline").touch()
+    other = _programs(computer.folder / "other", "e" * 64)
+    puts = f'cp -r "{other}" "{computer.builds}/new"\n'
+    turns = f'ln -sfn new "{computer.builds}/current"\n'
+    _kept_build(computer, f"{puts}{turns}exit 0" if changes else "echo no network >&2; exit 1")
+    damage(computer.builds / computer.digest / CTL)
+
+    done = computer.repair()
+
+    assert done.returncode == 1
+    assert ("What was there is unchanged." in done.stderr) is not changes
+    assert ("A build that is kept here put others in place" in done.stderr) is changes
+
+
 @pytest.mark.parametrize("how", ["cut short", "of another branch"])
 def test_nothing_of_a_refused_build_is_unpacked_or_started(computer: Computer, how: str) -> None:
     computer.stub("tar", "exit 0")

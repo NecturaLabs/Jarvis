@@ -15,7 +15,7 @@ use std::{
 use jarvis_services::{
     Mode, Place, Strata,
     lifecycle::Talk,
-    strataupdate::{Installed, NotUpdated},
+    strataupdate::{Installed, NotUpdated, note},
     units,
     ways::{Call, Ended, Ways},
 };
@@ -120,7 +120,7 @@ fn lay_out(home: &str, case: &Value) -> Place {
 }
 
 fn step(
-    (strata, place, last): (&Strata, &Place, &str),
+    (strata, place, last, is_off): (&Strata, &Place, &str, bool),
     stand: &mut Stand<'_>,
     (said, audited): (&mut Said, &RefCell<Vec<Value>>),
     step: &[&str],
@@ -133,7 +133,7 @@ fn step(
         (["check"], Some(mut here)) => here
             .check()
             .map(|versions| json!([versions.to_string(), versions.behind()])),
-        (["note"], Some(mut here)) => Ok(json!([here.note(last)])),
+        (["note"], Some(mut here)) => Ok(json!([note(here.check(), last, is_off)])),
         (["update"], Some(mut here)) => here
             .update()
             .map(|done| json!([done.engine, done.control, done.unproven, done.changed()])),
@@ -189,7 +189,8 @@ fn answer(home: &str, case: &Value) -> Value {
     for asked in case["does"].as_array().unwrap() {
         let asked = asked.as_array().unwrap().iter();
         let asked: Vec<_> = asked.map(|word| word.as_str().unwrap()).collect();
-        let on = (&strata, &place, case["last"].as_str().unwrap_or_default());
+        let last = case["last"].as_str().unwrap_or_default();
+        let on = (&strata, &place, last, case["off"] == true);
         answers.push(step(on, &mut stand, (&mut said, &audited), &asked));
     }
     shut(0o700);

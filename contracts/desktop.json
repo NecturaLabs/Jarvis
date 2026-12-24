@@ -115,7 +115,7 @@
       "became_fullscreen": "The {app} window became fullscreen, and only the owner's own words just now move a fullscreen window.",
       "spared": "The {app} window is fullscreen, and a fullscreen program such as a game can crash when it is changed. Only showing it or taking it out of fullscreen is done to it.",
       "beside": "The {app} window shares its workspace with the fullscreen {beside}, which can crash when the windows around it change.",
-      "joins": "{place} has the fullscreen {app}, which can crash when a window joins it.",
+      "joins": "The fullscreen {app} is {place}. It can crash when a window joins it.",
       "covers": "Showing the {app} window would cover the fullscreen {covered}, which can crash.",
       "leaves": "The {app} window was left fullscreen. Take it out only if the owner asked for that window to leave fullscreen, never to make room for something else.",
       "leaves_step": "If they did ask, make the same call again.",

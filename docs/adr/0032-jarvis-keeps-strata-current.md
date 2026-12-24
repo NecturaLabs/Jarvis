@@ -62,8 +62,9 @@ read to the end stays, too. The cost is an old version left on disk when Strata 
 ## Amendment (2026-12-23): with the model server off, a newer Strata waits
 
 `strata update` loads the model to test the new engine. An update starts nothing that was stopped, so with
-the model server off it installs no newer Strata, says so (audited as `strata-update` `server off`, which
-`jarvis doctor` notes) and leaves it to a later apply. `jarvisctl update` without `--apply` says that it waits.
+the model server off it installs no newer Strata, says so (audited as `strata-update` `server off`)
+and leaves it to a later apply. `jarvisctl update` without `--apply` says that it waits, and so does `jarvisctl
+doctor` while the server is off.
 The cost is that a Strata whose server is always off stays old. A server that ran and does not come back after
 Strata's update is tried again, and fails the whole update when it stays away ([ADR 0019](0019-install-and-update.md)).
 

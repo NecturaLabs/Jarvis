@@ -462,6 +462,15 @@ fn the_voice_service_can_tell_that_the_mode_runs() {
     let none = tmp.path().join("none");
     let why = alone::announce(&none).unwrap_err().to_string();
     assert!(why.contains(none.to_str().unwrap()), "{why}");
+    // One that others may write to, and one that nothing can be written to.
+    for mode in [0o777, 0o770, 0o500] {
+        std::fs::create_dir(&none).unwrap();
+        std::fs::set_permissions(&none, std::fs::Permissions::from_mode(mode)).unwrap();
+        let why = alone::announce(&none).unwrap_err().to_string();
+        assert!(why.contains(none.to_str().unwrap()), "{mode:o}: {why}");
+        assert_eq!(std::fs::read_dir(&none).unwrap().count(), 0);
+        std::fs::remove_dir(&none).unwrap();
+    }
 }
 
 /// Two would answer every caller twice.

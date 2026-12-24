@@ -402,6 +402,29 @@ def test_a_message_that_is_too_long_or_none_is_not_taken() -> None:
                 apart.hear(ours, 1024)
 
 
+def test_what_chrome_asks_for_at_its_start_is_refused_unasked() -> None:
+    """No page asked for it, so there is nothing to judge. One that does is judged as any other."""
+    asked: list[str] = []
+
+    def ask(addresses: Sequence[str]) -> list[str]:
+        asked.extend(addresses)
+        return [""] * len(addresses)
+
+    sites = Sites(ask)
+    sites.named(URL)
+    assert sites.refuse("www.google.com") == UNCHECKED
+    assert not asked
+
+    assert not sites.refuse("www.tides.example")  # the page
+    assert not sites.refuse("www.google.com")
+    assert asked == ["https://www.google.com/"]
+
+    sites = Sites(ask)
+    sites.named("https://www.google.com/maps")
+    assert not sites.refuse("www.google.com")
+    assert len(asked) == 1
+
+
 def test_sites_are_asked_about_once_and_together() -> None:
     asked, go = list[list[str]](), threading.Event()
 

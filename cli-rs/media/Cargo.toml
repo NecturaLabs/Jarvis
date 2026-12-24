@@ -6,6 +6,9 @@ rust-version = "1.95"
 license = "GPL-3.0-or-later"
 publish = false
 
+# It calls Windows, which no safe code can. So it does not go by the workspace's lints.
+[lints]
+
 [dependencies]
 jarvis-contracts = { path = "../contracts" }
 base64 = "=0.23.1"

@@ -174,8 +174,11 @@ def test_an_uninstall_does_and_says_what_is_recorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: Recorded, at: int
 ) -> None:
     case = GONE["cases"][at]
-    if not any(name.startswith(f"{INSTALLED}/") for name in case.get("files", {})):
-        # A program cannot run from an environment that is gone.
+    is_there = any(name.startswith(f"{INSTALLED}/") for name in case.get("files", {}))
+    if not is_there or "0" in map(
+        case.get("rights", {}).get, (INSTALLED, INSTALLED.removesuffix("/.venv"))
+    ):
+        # A program cannot run from an environment that is gone or shut.
         case = {"runs_from": "jarvis/.venv"} | case
     flags = dict.fromkeys(case.get("flags", []), True)
     words, typed = _words("uninstall", flags), case.get("typed")

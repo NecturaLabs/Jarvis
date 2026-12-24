@@ -271,7 +271,7 @@ def test_what_a_sandbox_left_is_read_only_when_it_is_a_file(tmp_path: Path) -> N
     for name in ("link", "folder", "pipe", "none"):
         assert download.read_regular(tmp_path / name, 5) is None
 
-    assert open_files.within(tmp_path) == []
+    assert not open_files.within(tmp_path)
 
 
 @pytest.mark.parametrize("kind", ["pipe", "folder"])
