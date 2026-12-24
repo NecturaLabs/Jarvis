@@ -265,7 +265,7 @@ impl Record {
         let done = self.tried(call, has_effect, ask, run);
         if let Err(no) = &done
             && is_writer
-            && !matches!(no.why, Why::Review | Why::Extra)
+            && no.is_an_answer()
         {
             self.not_written(&destination(name, call.args), false);
         }
@@ -304,12 +304,14 @@ impl Record {
             self.is_pending = true;
         }
         let done = self.performed(call, run);
-        if has_effect && !matches!(&done, Err(no) if no.why == Why::Uncertain) {
+        // What a fault left behind, nobody knows either.
+        if has_effect && !matches!(&done, Err(no) if matches!(no.why, Why::Uncertain | Why::Broken))
+        {
             self.is_pending = false;
         }
         let is_check = CHECKS.contains(&name);
         let done = done.inspect_err(|no| {
-            if is_check {
+            if is_check && no.is_an_answer() {
                 let is_blocked = no.why == Why::Refused || no.category == "blocked";
                 let state = if is_blocked {
                     State::Blocked

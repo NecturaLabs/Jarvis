@@ -321,6 +321,45 @@ fn an_action_nobody_confirmed_holds_what_would_follow() -> Result<()> {
     Ok(())
 }
 
+/// Nothing was refused and nothing failed on the page: the user added words meanwhile, or nobody knows.
+#[test]
+fn what_ended_without_an_answer_is_no_refusal_and_no_failed_check() -> Result<()> {
+    for how in [Why::Stopped, Why::Uncertain, Why::Broken] {
+        let mut turn = Turn::new(&[])?;
+        let form = json!({"title": "Intake", "output": "form.docx", "fields": []});
+        let ended = |how| Err(No::new(how, "ended", ""));
+        assert!(
+            turn.reads("create_document", form, ended(how), None)
+                .is_err()
+        );
+        let refused = TEXTS.at("receipt").at("edit_refused").words();
+        assert!(!turn.said().contains(refused), "{how:?}");
+
+        let mut turn = Turn::new(&[("dist/index.html", "<p>Tides</p>")])?;
+        turn.preview("dist", "a").unwrap();
+        let wheel = json!({"action": "wheel", "dy": 400, "expect": "down"});
+        assert!(turn.reads(ACTS, wheel, ended(how), None).is_err());
+        assert_eq!(turn.states(), [State::Verified], "{how:?}");
+        assert!(turn.record.is_ready("dist"), "{how:?}");
+    }
+    Ok(())
+}
+
+/// A stopped action did nothing. What a fault of Jarvis left behind, nobody knows.
+#[test]
+fn a_fault_holds_what_would_follow_and_a_stop_does_not() -> Result<()> {
+    for (how, may) in [(Why::Stopped, true), (Why::Broken, false)] {
+        let mut turn = Turn::new(&[])?;
+        let form = json!({"title": "Intake", "output": "form.docx", "fields": []});
+        let ended = Err(No::new(how, "ended", ""));
+        assert!(turn.reads("create_document", form, ended, None).is_err());
+        assert_eq!(turn.said().contains(known("uncertain")), !may, "{how:?}");
+        let next = turn.edit("artifact_create", note(json!({"content": "two"})));
+        assert_eq!(next.is_ok(), may, "{how:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_file_is_changed_only_when_the_words_ask_for_a_change() -> Result<()> {
     for (label, may) in [
