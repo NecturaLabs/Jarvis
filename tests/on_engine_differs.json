@@ -328,7 +328,8 @@
   {
     "why": "What was said in the call follows the owner's words instead of coming before them.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_a_request_is_told_whole_and_its_answer_is_said"
+      "host-rs/agent/tests/request.rs::what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone",
+      "host-rs/agent/tests/request.rs::a_call_and_the_user_have_conversations_of_their_own"
     ],
     "tests": [
       "test_agent.py::test_the_owners_request_right_after_a_call_sees_its_last_exchange_as_heard_text"

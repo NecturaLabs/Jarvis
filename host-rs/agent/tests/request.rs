@@ -1297,6 +1297,41 @@ fn a_call_and_the_user_have_conversations_of_their_own() {
     assert_eq!(asked, [own, heard, heard, own, own]);
 }
 
+/// What the gate is told of outside text, for each request.
+static BESIDE: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// What somebody else was answered is no wish of the user's: nothing that it names is acted on.
+#[test]
+fn what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone() {
+    fn beside(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|asked| {
+            let outside = &asked.moment.request.outside;
+            BESIDE.lock().unwrap().push(outside.contains("pc_audio"));
+            Ok(Done::of("Mild."))
+        })))]
+    }
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({}))]);
+    let answers = vec![
+        replies("Boom!"),
+        look(),
+        replies("Fine."),
+        look(),
+        replies("Hello."),
+    ];
+    voice(&home, beside, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Say boom.", foreign());
+        let next = says((jarvis, talk, model), "Answer calmly.", Whose::default());
+        assert!(
+            next.contains("Say boom.") && next.contains("Boom!"),
+            "{next}"
+        );
+        let later = says((jarvis, talk, model), "Hello.", Whose::default());
+        assert!(!later.contains("oom"), "{later}");
+    });
+    assert_eq!(*BESIDE.lock().unwrap(), [true, false]);
+}
+
 #[test]
 fn every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not() {
     let thinks = SETTINGS.replace(
