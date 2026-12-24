@@ -142,16 +142,15 @@ class OwnerDetails(owner.OwnerDetails):
 class TranscriptSearch(rustsessions.SessionSearch):
     """The search of a test's folders, put where the program looks for whose they are."""
 
-    def __init__(
-        self, folder: Path, label: str = "", others: Sequence[tuple[str, Path]] = ()
-    ) -> None:
-        """Search `folder` and `others`."""
+    def __init__(self, folder: Path, others: Sequence[Path] = ()) -> None:
+        """Search `folder` and, as the user's own Jarvis does, that of the sandbox in `others`."""
         whose: Whose = "sandbox"  # one folder, unmarked
         if others:
             whose = "owner"
         elif folder.parent.name == paths.USER_APP:
             whose = "account"
-        super().__init__(folder, label, others, program=_RUNS[0], whose=whose)
+        super().__init__(folder, program=_RUNS[0], whose=whose)
+        self._others = tuple(others)
 
     @override
     def _call(self, args: dict[str, Any], room: int) -> dict[str, Any] | None:
@@ -166,7 +165,7 @@ class TranscriptSearch(rustsessions.SessionSearch):
             "sandbox": [own / paths.SANDBOX],
             "account": [state / paths.USER_APP],
         }[self.whose]
-        folders = [self._folder, *(folder for _, folder in self._others)]
+        folders = [self._folder, *self._others]
         if all(folder == at / "transcripts" for folder, at in zip(folders, places, strict=True)):
             return
         for app in paths.APPS:

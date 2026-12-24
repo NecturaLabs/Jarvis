@@ -33,7 +33,6 @@ use facts::{refused, say, wrapper};
 pub use languages::name as language_name;
 pub use persona::{Kept as Style, kept as style};
 use request::{Facts, Whose};
-pub use sessions::earlier;
 
 const TOOLS: [&str; 8] = [
     "memory_save",

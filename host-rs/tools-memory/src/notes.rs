@@ -31,7 +31,7 @@ pub struct Notes<'a> {
 }
 
 /// The text as one line of printable words, so that it adds no lines to a list.
-pub(crate) fn printed(text: &str) -> String {
+fn printed(text: &str) -> String {
     let shown = |letter| if is_printable(letter) { letter } else { ' ' };
     spaced(&text.chars().map(shown).collect::<String>())
 }

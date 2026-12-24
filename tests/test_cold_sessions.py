@@ -9,10 +9,7 @@ from jarvis import transcript
 from jarvis.transcript import (
     COLD_SUFFIX,
     Transcript,
-    first_request,
     freeze_transcript,
-    session_of,
-    sessions,
 )
 
 if TYPE_CHECKING:
@@ -37,17 +34,15 @@ def _kept(folder: Path) -> Path:
     return folder / f"{SESSION}.jsonl"
 
 
-def test_a_frozen_transcript_is_listed_searched_and_read_as_before(tmp_path: Path) -> None:
+def test_a_frozen_transcript_is_searched_as_before(tmp_path: Path) -> None:
     path = _kept(tmp_path)
-    before = (search(tmp_path, "lighthouse"), first_request(path))
+    before = search(tmp_path, "lighthouse")
+    assert before
     assert freeze_transcript(path)
     cold = tmp_path / f"{SESSION}{COLD_SUFFIX}"
     assert cold.exists()
     assert not path.exists()
-    (listed,) = sessions(tmp_path)
-    assert session_of(listed) == SESSION
-    assert search(tmp_path, "lighthouse") == before[0]
-    assert first_request(listed) == before[1]
+    assert search(tmp_path, "lighthouse") == before
     assert not path.exists()  # reading does not restore it
 
 

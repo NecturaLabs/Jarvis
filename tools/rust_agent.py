@@ -215,9 +215,7 @@ def _failed(exc: Exception) -> dict[str, Any]:
 
 
 # What the program has by itself: its clocks, the user's files, and its own waits.
-OWN = frozenset(
-    ("clock", "earlier", "names", "notes", "recall", "still_waiting_s", "style", "today", "wall")
-)
+OWN = frozenset(("clock", "names", "notes", "recall", "still_waiting_s", "style", "today", "wall"))
 MARGIN = 512  # tokens that `host-rs/agent/src/room.rs` keeps free
 
 

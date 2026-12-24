@@ -67,7 +67,6 @@ use super::{
     chat::{self, Exchange},
     childlog::{ChildLog, Speaker},
     described::Described,
-    earlier::earlier,
     filter::{Judge, Refusal},
     model::Client,
     network::Network,
@@ -748,18 +747,13 @@ impl<'a> Run<'a> {
         let hello = json!({"type": "hello", "versions": [PROTOCOL], "log_level": server.log_level});
         talk.write(&hello).await;
         let tools = &mut talk.reads.beside.tools;
-        let described = async {
-            let said = server.described.of(tools, &asked.profile).await?;
-            let (profile, session) = (asked.profile.clone(), asked.session.clone());
-            let zone = jiff::tz::TimeZone::system();
-            let told = tokio::task::spawn_blocking(move || earlier(&profile, &session, &zone));
-            anyhow::Ok((said, told.await??))
-        };
         let mut stop = self.stop.clone();
-        let (said, told) = tokio::select! {
+        let said = tokio::select! {
             biased;
             () = is_set(&mut stop) => return Err(Ends::Stopped),
-            described = described => described.map_err(|error| workspace(&error))?,
+            said = server.described.of(tools, &asked.profile) => {
+                said.map_err(|error| workspace(&error))?
+            }
         };
         let resumed = self.resumed();
         let steers = self.steers();
@@ -789,7 +783,7 @@ impl<'a> Run<'a> {
             shut: &prepared.shut,
             resume: resumed,
         };
-        let line = line.line(&budgets, &said, &told);
+        let line = line.line(&budgets, &said);
         talk.write(&line).await;
         talk.reads.offered();
         talk.until_reply().await

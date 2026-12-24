@@ -218,9 +218,8 @@ pub struct Start<'a> {
 }
 
 impl Start<'_> {
-    /// The line. `said` is what the profile's own Jarvis is told and may do, `earlier` what follows
-    /// its instructions.
-    pub fn line(self, budgets: &Budgets, said: &Object, earlier: &str) -> Value {
+    /// The line. `said` is what the profile's own Jarvis is told and may do.
+    pub fn line(self, budgets: &Budgets, said: &Object) -> Value {
         let part = |text: &str, origin: &str| json!({"text": text, "origin": origin});
         let words = self.words.iter().map(|text| part(text, "user"));
         let parts: Vec<_> = words
@@ -256,7 +255,7 @@ impl Start<'_> {
             "timezone": timezone(),
             "shut": self.shut,
             "tools": tools(said),
-            "instructions": {"system": format!("{prompt}{earlier}")},
+            "instructions": {"system": prompt},
         });
         if !self.logged.is_empty() {
             line["log_request"] = self.logged.into();

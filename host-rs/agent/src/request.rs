@@ -466,7 +466,7 @@ impl Jarvis<'_> {
             audit.record("request", wish.told());
             let (before_it, keeps) = match before.take() {
                 Some((turn, keeps)) => (Some(turn), keeps),
-                None => (None, self.opened(talk, wish, &audit, &setup)),
+                None => (None, self.opened(talk, wish, &audit)),
             };
             keeps.is_in(setup.mode);
             log::write_to(self.log(&audit.request, &keeps.name, &wish.whose));
@@ -553,7 +553,7 @@ impl Jarvis<'_> {
 
     /// Brings a conversation up to date for a request, and keeps the request in its session. One that was
     /// heard in PC audio reads nothing of the user's: it is kept in their session, but never gives them one.
-    fn opened(&self, talk: &mut Talk, wish: &Wish, audit: &Audit<'_>, setup: &Setup) -> Session {
+    fn opened(&self, talk: &mut Talk, wish: &Wish, audit: &Audit<'_>) -> Session {
         let (words, whose) = (&*wish.words, &wish.whose);
         if whose.is_foreign {
             self.expires(talk, audit);
@@ -566,33 +566,13 @@ impl Jarvis<'_> {
             *session = new_session().unwrap_or_default();
         }
         let keeps = self.session(session);
-        self.lists_earlier(talk, setup);
         let own = whose.own(words);
         keeps.keep(|it| it.request_of(words, own, whose.origin(), whose.is_scheduled, &[]));
         keeps
     }
 
-    /// The list of earlier sessions for the instructions. It stays as it is while the conversation goes
-    /// on, so that what the server read stays right.
-    pub(crate) fn lists_earlier(&self, talk: &mut Talk, setup: &Setup) {
-        let session = &talk.conversation.session;
-        if !talk
-            .earlier
-            .as_ref()
-            .is_some_and(|known| known.0 == *session)
-        {
-            talk.earlier = Some((session.clone(), setup.earlier(self.place, session)));
-        }
-    }
-
-    /// The prompt with all that follows it, as the user's own request begins.
+    /// The prompt with all that follows it, as a request begins.
     pub(crate) fn instructions(&self, talk: &mut Talk, setup: &Setup) -> String {
-        let said = self.instructions_of_any(talk, setup);
-        said + talk.earlier.as_ref().map_or("", |(_, earlier)| earlier)
-    }
-
-    /// The same without the list of earlier sessions, which is for nobody else.
-    pub(crate) fn instructions_of_any(&self, talk: &mut Talk, setup: &Setup) -> String {
         let owner = talk.owner.now(self.place, &setup.values["owner"]);
         setup.instructions(self.place, jiff::ZonedDateTime::now().date(), owner)
     }
@@ -687,7 +667,7 @@ impl Round<'_> {
         let rules = Rules::of(&Value::Object(setup.values.clone()), jarvis.place)
             .map_err(|error| error.to_string())?;
         let model = (jarvis.models)(setup, &self.audit.request)?;
-        let mut instructions = jarvis.instructions(talk, setup);
+        let instructions = jarvis.instructions(talk, setup);
         talk.ahead.known = Some((instructions.clone(), setup.mode));
         talk.fixed = fixed(&instructions, &setup.tools);
         talk.makes_room(&setup.limits);
@@ -695,9 +675,6 @@ impl Round<'_> {
         let seen = talk.given(is_call).fitted();
         let has_switched = before.is_some();
         let (mut turn, just_before) = self.begun(talk, asked, before, &seen, &rules);
-        if turn.request.foreign || turn.request.scheduled {
-            instructions = jarvis.instructions_of_any(talk, setup);
-        }
         let switch = |to: &str| {
             let to = if to == "coding" {
                 Mode::Coding

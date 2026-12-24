@@ -66,12 +66,7 @@ impl Jarvis<'_> {
             Ok(model) => model,
             Err(why) => return tells(Err(why)),
         };
-        let question = question(
-            &setup,
-            &self.instructions_of_any(talk, &setup),
-            picture,
-            condition,
-        );
+        let question = question(&setup, &self.instructions(talk, &setup), picture, condition);
         // The server's memory of the last question is this one now.
         talk.ahead.forget();
         let (place, stop) = (self.place.clone(), stop.clone());

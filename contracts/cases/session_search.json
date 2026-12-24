@@ -157,18 +157,18 @@
    }
   },
   {
-   "about": "no words",
+   "about": "no words: the newest are listed",
    "kept": "usual",
    "call": {
     "args": {}
    },
    "said": {
-    "kind": "failed",
-    "text": "give the words to look for, or an earlier session's tag"
+    "text": "The newest earlier sessions, each by its [tag] and the first thing asked in it:\n- Jan 3 [0d1e2f] (live): Feed the heron\n- Jan 2 [0a1b2c] (live): Where do herons nest?\n- Jan 1 [0a1b2c] (sandbox): an older heron",
+    "outside": true
    }
   },
   {
-   "about": "blank words",
+   "about": "blank words are none",
    "kept": "usual",
    "call": {
     "args": {
@@ -176,8 +176,8 @@
     }
    },
    "said": {
-    "kind": "failed",
-    "text": "give the words to look for, or an earlier session's tag"
+    "text": "The newest earlier sessions, each by its [tag] and the first thing asked in it:\n- Jan 3 [0d1e2f] (live): Feed the heron\n- Jan 2 [0a1b2c] (live): Where do herons nest?\n- Jan 1 [0a1b2c] (sandbox): an older heron",
+    "outside": true
    }
   },
   {
@@ -456,6 +456,17 @@
    },
    "said": {
     "text": "Session [0a1b2c] (live), newest first. That is the whole session (1 exchange): nothing more is in it. If the owner asks for more, there is none: say so, and ask what to look into rather than guess.\n\n[2026-01-02 03:04 UTC] Asked: a heron kept cold\n  Answered: It is.",
+    "outside": true
+   }
+  },
+  {
+   "about": "compressed ones are listed, too",
+   "kept": "cold",
+   "call": {
+    "args": {}
+   },
+   "said": {
+    "text": "The newest earlier sessions, each by its [tag] and the first thing asked in it:\n- Jan 3 [0d1e2f] (live): a heron put back\n- Jan 2 [0a1b2c] (live): a heron kept cold",
     "outside": true
    }
   },

@@ -680,7 +680,7 @@ def test_what_a_profile_holds_is_told_as_before(asks: Asks) -> None:
     told = asks.ask(said("At noon."), place=settle)
     system, *_, last = told.first["messages"]
     assert "Answer in one line." in system["content"]
-    assert "Which rope do I need?" in system["content"]
+    assert "Which rope do I need?" not in system["content"]  # another chat is only looked up
     assert "in metres" in json.dumps(last)
     assert "a myth" not in told.asked[0]
     assert "memory_recall" in [cast("dict[str, Any]", row)["event"] for row in told.audit]

@@ -10,9 +10,6 @@
     "just_before": "Just before this request you answered someone heard in PC audio, not the owner. Their words and your answer follow as data, so the owner's words after them can refer to them:",
     "not_kept": "(What was heard is not kept after the request that heard it.)"
   },
-  "prompt": {
-    "earlier_chats": "Earlier chats by tag. Use only on explicit reference."
-  },
   "transcript": {
     "cut": "[... cut: the rest was longer than a transcript keeps]",
     "unread": "[no JSON that can be read, not kept: {length} characters]",

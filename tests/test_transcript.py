@@ -15,7 +15,6 @@ from kept_tools import TranscriptSearch, kept_program, search
 
 from jarvis import contract, transcript
 from jarvis.operations import (
-    OperationError,
     OperationRefusedError,
     Result,
     inert_chars,
@@ -29,9 +28,7 @@ from jarvis.transcript import (
     MAX_BLOCK_CHARS,
     SESSION_ID,
     Transcript,
-    index_note,
     new_session_id,
-    sessions,
 )
 
 __all__ = ["kept_program"]  # it works beside every test here
@@ -194,7 +191,6 @@ def test_search_finds_requests_replies_and_results_newest_first(tmp_path: Path) 
     assert [(h.tag, h.kind) for h in hits] == [("bbbbbb", "web_read result"), ("aaaaaa", "reply")]
     assert hits[1].text == "Use citric acid every month."
     assert search(tmp_path, "citric", skip=newer)[0].tag == "aaaaaa"
-    assert [p.stem for p in sessions(tmp_path)] == [newer, older]
 
 
 def test_search_skips_a_damaged_line(tmp_path: Path) -> None:
@@ -244,24 +240,30 @@ def test_the_search_tool_leaves_out_the_session_in_progress_and_marks_its_text_a
     assert "No earlier session" in missing.text
 
 
-def test_the_index_names_earlier_sessions_by_their_first_request_as_data(tmp_path: Path) -> None:
+def test_a_look_without_words_lists_earlier_sessions_by_their_first_request(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
     trip = "plan a <b>trip</b> to the coast"
     kept.user("20261130-090000-aaaaaa", trip, origin="owner_speech", words=trip)
     kept.user("20261130-090000-aaaaaa", "and the hotel", origin="owner_speech", words="the hotel")
     kept.user("20261201-090000-bbbbbb", "heard on a call", origin="pc_audio")
-    kept.user("20261201-090000-cccccc", "made before words were kept", origin="owner_speech")
+    kept.user("20261201-090000-cccccc", "job", origin="owner_speech", how={"scheduled": True})
+    look = "look at this: a pasted page"
+    kept.user("20261201-090000-dddddd", look, origin="owner_speech", words=look, how={"pasted": 14})
     kept.user(SESSION, "what is happening now", origin="owner_speech", words="happening now")
-    finder = TranscriptSearch(tmp_path)
 
-    index = finder.index(SESSION)
+    listed = _search(tmp_path, {}).splitlines()
 
-    assert index.text.count("- ") == 1
-    assert "Dec 1 [aaaaaa]: plan a &lt;b&gt;trip&lt;/b&gt; to the coast" in index.text
-    assert '<data origin="transcript">' in index.text
-    assert "now" not in index.text
-    assert index.sessions == {"20261130-090000-aaaaaa"}
-    assert not TranscriptSearch(tmp_path / "none").index("").text
+    assert listed[1:] == [
+        "- Dec 1 [dddddd]: look at this: a pasted page",
+        "- Dec 1 [aaaaaa]: plan a <b>trip</b> to the coast",
+    ]
+
+
+def test_a_look_without_words_says_when_there_is_no_earlier_session(tmp_path: Path) -> None:
+    none = _found(tmp_path / "none", {})
+
+    assert none.text == "No earlier session was found."
+    assert none.origin is Origin.TOOL_STATUS
 
 
 # --- writes and reads that cannot hurt (ADR 0036, 2026-12-01 amendment) ---
@@ -348,7 +350,7 @@ def test_a_record_holding_a_line_separator_is_found(tmp_path: Path) -> None:
     assert [h.kind for h in search(tmp_path, "ridge")] == ["web_read result"]
 
 
-def test_search_and_the_index_read_no_linked_session_file(tmp_path: Path) -> None:
+def test_no_look_reads_a_linked_session_file(tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     _transcript(elsewhere).user(SESSION, "kettle", origin="owner_speech", words="kettle")
@@ -357,7 +359,7 @@ def test_search_and_the_index_read_no_linked_session_file(tmp_path: Path) -> Non
     (folder / f"{SESSION}.jsonl").symlink_to(elsewhere / f"{SESSION}.jsonl")
 
     assert search(folder, "kettle") == []
-    assert not index_note(folder, skip="").text
+    assert _found(folder, {}).text == "No earlier session was found."
 
 
 def test_search_reads_within_its_byte_budget_and_caps_what_it_prints(
@@ -450,11 +452,11 @@ def _search(folder: Path, args: dict[str, Any], current: str = SESSION, room: in
     return result.text
 
 
-def test_the_index_and_every_hit_name_the_session_by_its_tag(tmp_path: Path) -> None:
+def test_the_list_and_every_hit_name_the_session_by_its_tag(tmp_path: Path) -> None:
     kept = _transcript(tmp_path)
     _exchange(kept, EARLIER, "plan a trip to the coast", "Leave on Friday morning.")
 
-    assert "Dec 1 [aaaaaa]: plan a trip to the coast" in index_note(tmp_path, skip="").text
+    assert "Dec 1 [aaaaaa]: plan a trip to the coast" in _search(tmp_path, {})
     assert "[aaaaaa]" in _search(tmp_path, {"query": "friday"})
 
 
@@ -506,14 +508,6 @@ def test_a_session_tag_must_be_six_hex_digits() -> None:
     for bad in ("../x", "AAAAAA", "aaaaa", "aaaaaaa", "*"):
         with pytest.raises(ValueError, match="session"):
             validate_args(op, {"session": bad})
-
-
-def test_a_search_needs_words_or_a_session(tmp_path: Path) -> None:
-    finder = TranscriptSearch(tmp_path)
-    op = finder.operation()
-
-    with request_scope(foreign=False, words="search"), pytest.raises(OperationError):
-        op.run(validate_args(op, {}))
 
 
 def test_the_exchanges_a_session_gives_are_capped_newest_kept(tmp_path: Path) -> None:

@@ -106,7 +106,6 @@ impl Jarvis<'_> {
         if what == What::Conversation {
             self.fresh(talk, false, &audit);
         }
-        self.lists_earlier(talk, &setup);
         let now = (self.instructions(talk, &setup), setup.mode);
         if what == What::IfChanged && talk.ahead.known.as_ref() == Some(&now) {
             tells(None);

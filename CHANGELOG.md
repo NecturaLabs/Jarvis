@@ -329,6 +329,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- Jarvis is no longer told of your other chats unasked, in the voice, `jarvisctl -p` or Jarvis Web. It looks them up when
+  what you say calls for it, also when you name no word of them ("what did we talk about last time?"). A chat that began
+  with pasted text can now be found without a word to search for, too
+  ([ADR 0037](docs/adr/0037-memory-across-sessions.md), amended).
 - An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
   programs of its own goes back and says what to run: `git pull` in the checkout and then its `install.sh`.
 - `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust

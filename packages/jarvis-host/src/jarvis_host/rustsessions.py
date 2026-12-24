@@ -2,7 +2,7 @@
 
 The program does a call whole: it judges the request, finds the folders, reads them and words the
 answer (ADR 0084). A call names no folder, only whose sessions are meant. Python keeps what the
-operation is (its schema, its spoken form) and the index of the prompt.
+operation is: its schema and its spoken form.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from jarvis.transcript import EXCHANGE_CHARS, SEARCH_NAME, TranscriptSearch
 from jarvis_host.rustmemory import asker, done_with, program_of
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Mapping
     from pathlib import Path
 
     from jarvis.config import ToolsConfig
@@ -32,17 +32,9 @@ type Whose = Literal["owner", "sandbox", "account"]
 class SessionSearch(TranscriptSearch):
     """The search of earlier sessions, done by the program."""
 
-    def __init__(
-        self,
-        folder: Path,
-        label: str = "",
-        others: Sequence[tuple[str, Path]] = (),
-        *,
-        program: ToolProgram,
-        whose: Whose,
-    ) -> None:
-        """Use `program` for `whose` sessions; the prompt's index is of the folders."""
-        super().__init__(folder, label, others)
+    def __init__(self, folder: Path, *, program: ToolProgram, whose: Whose) -> None:
+        """Use `program` for `whose` sessions; the one in progress is kept in `folder`."""
+        super().__init__(folder)
         self._program = program
         self.whose: Whose = whose
 
@@ -89,11 +81,10 @@ def _summary(args: Mapping[str, Any]) -> str:
     where = f"the earlier session {args['session']}" if args.get("session") else "earlier sessions"
     if args.get("query"):
         return f"look through {where} for {args['query']}"
-    return f"read back {where}"
+    return f"read back {where}" if args.get("session") else f"list the newest {where}"
 
 
 def transcript_search(tools: ToolsConfig) -> SessionSearch:
     """Return the search for the profile in use."""
-    (label, folder), *others = paths.transcript_folders()
     whose: Whose = "sandbox" if paths.profile() == paths.SANDBOX else "owner"
-    return SessionSearch(folder, label, others, program=program_of(tools), whose=whose)
+    return SessionSearch(paths.transcripts_dir(), program=program_of(tools), whose=whose)

@@ -2200,7 +2200,7 @@
    "type": "function",
    "function": {
     "name": "search_transcripts",
-    "description": "Search earlier sessions (voice and chat) only when the user explicitly refers to a past conversation or asks what was discussed earlier (this conversation you already know). Never call this or mention earlier sessions unprompted. `session`: a [tag] from the index or a hit, to read that session's exchanges.",
+    "description": "Look up earlier sessions (voice and chat) when the request calls for one: the user mentions something said, asked or done before that this conversation does not hold, or wants to go on with it. Otherwise never look, and never bring earlier sessions up. Without arguments: the newest sessions, each with its [tag]. `query`: finds words said in them. `session`: a [tag], to read that session's exchanges.",
     "parameters": {
      "type": "object",
      "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 200}, "session": "dict"},

@@ -1,6 +1,6 @@
 # ADR: A sandbox environment beside live, where PC audio may use what cannot touch the PC
 
-**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio
+**Status:** accepted 2026-12-08 as built; amended 2026-12-03 (below): a persona set from PC audio in the sandbox; amended by [ADR 0056](0056-no-refusal-without-an-echo-check.md) (2026-12-10): no refusal for other audio; amended 2026-12-24 (below): no list of sessions in a prompt
 **Date:** 2026-12-03
 **Amends:** [ADR 0031](0031-pc-audio-authority.md)
 
@@ -278,3 +278,9 @@ The owner decided the sandbox may play, queue and control Spotify on their accou
 
 `switch_environment` is no longer refused for other audio playing with none listened to, as said above. With PC audio off or muted, a microphone
 request is the owner's ([ADR 0056](0056-no-refusal-without-an-echo-check.md)).
+
+## Amendment (2026-12-24): no list of sessions in a prompt
+
+The prompt no longer has the index of earlier sessions named above
+([ADR 0037](0037-memory-across-sessions.md), amended the same day). `search_transcripts` without arguments lists the
+newest sessions by the same rule: in the sandbox only its own, in live both, each marked `(live)` or `(sandbox)`.

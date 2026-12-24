@@ -117,7 +117,7 @@ impl Kept {
         file.and_then(|file| {
             if session.ending == COLD {
                 let packed = packed(file)?;
-                let (whole, unpacked) = thawed(&packed, is_over);
+                let (whole, unpacked) = thawed(&packed, u64::MAX, is_over);
                 let mut end = whole.map_or_else(End::default, |whole| {
                     let most = usize::try_from(most).unwrap_or(usize::MAX);
                     let start = whole.len().saturating_sub(most);
@@ -136,15 +136,15 @@ impl Kept {
     }
 
     /// The start of a transcript, at most `most` bytes of it, without a line that goes on after them.
-    /// Nothing when it cannot be read.
-    pub fn start(&self, session: &Session, most: u64) -> Vec<u8> {
+    /// Nothing when it cannot be read, or once `is_over` says that no more is to be done.
+    pub fn start(&self, session: &Session, most: u64, is_over: &dyn Fn() -> bool) -> Vec<u8> {
         let name = format!("{}.{}", session.name, session.ending);
         let folder = self.folder.as_ref();
         let file = folder.and_then(|folder| open_regular_in(folder, OsStr::new(&name), false).ok());
         let read = |file: File| {
             let mut text = Vec::new();
             if session.ending == COLD {
-                text = thawed(&packed(file)?, &|| false).0?;
+                text = thawed(&packed(file)?, most, is_over).0?;
             } else {
                 file.take(most + 1).read_to_end(&mut text).ok()?;
             }
@@ -215,10 +215,10 @@ fn packed(file: File) -> Option<Vec<u8>> {
 
 /// The text of a compressed transcript, and about how many bytes were unpacked for it. `None` when it
 /// cannot be read or is longer than one of ours. As in Python, one that is cut off has the text up to
-/// there.
-fn thawed(packed: &[u8], is_over: &dyn Fn() -> bool) -> (Option<Vec<u8>>, u64) {
+/// there. Once there is more than `enough`, the rest stays packed.
+fn thawed(packed: &[u8], enough: u64, is_over: &dyn Fn() -> bool) -> (Option<Vec<u8>>, u64) {
     let mut decoder = FrameDecoder::new();
-    let whole = unpacked(&mut decoder, packed, is_over);
+    let whole = unpacked(&mut decoder, packed, enough, is_over);
     // What the decoder still held back when it failed is known only by its blocks.
     (whole, decoder.blocks_decoded() as u64 * LARGEST_BLOCK)
 }
@@ -226,6 +226,7 @@ fn thawed(packed: &[u8], is_over: &dyn Fn() -> bool) -> (Option<Vec<u8>>, u64) {
 fn unpacked(
     decoder: &mut FrameDecoder,
     packed: &[u8],
+    enough: u64,
     is_over: &dyn Fn() -> bool,
 ) -> Option<Vec<u8>> {
     let mut rest = packed;
@@ -247,6 +248,9 @@ fn unpacked(
         decoder.collect_to_writer(&mut whole).ok()?;
         if whole.len() as u64 > LIMITS.thawed_bytes {
             return None;
+        }
+        if whole.len() as u64 > enough {
+            return Some(whole);
         }
     }
     let said = decoder.get_checksum_from_data();
@@ -325,7 +329,25 @@ mod tests {
     fn nothing_more_is_unpacked_once_it_is_over() {
         // A frame of one block, which holds "a" three times.
         let packed = b"\x28\xb5\x2f\xfd\x00\x38\x1b\x00\x00a";
-        assert_eq!(thawed(packed, &|| false).0.unwrap(), b"aaa");
-        assert_eq!(thawed(packed, &|| true), (None, 0));
+        let thawed = |is_over| thawed(packed, u64::MAX, &|| is_over);
+        assert_eq!(thawed(false).0.unwrap(), b"aaa");
+        assert_eq!(thawed(true), (None, 0));
+    }
+
+    #[test]
+    fn the_rest_stays_packed_once_there_is_enough() {
+        // A frame of blocks that each hold one letter as often as a block may.
+        let size = usize::try_from(LARGEST_BLOCK).unwrap();
+        let block = |last: usize| {
+            let head = (size << 3 | 1 << 1 | last).to_le_bytes();
+            [head[0], head[1], head[2], b'a']
+        };
+        let mut packed = b"\x28\xb5\x2f\xfd\x00\x38".to_vec();
+        packed.extend([block(0); 63].concat());
+        packed.extend(block(1));
+        let start = |enough| thawed(&packed, enough, &|| false).0.unwrap().len();
+        assert_eq!(start(u64::MAX), 64 * size);
+        // The decoder holds back what later blocks may repeat.
+        assert!((2 * size..5 * size).contains(&start(LARGEST_BLOCK)));
     }
 }

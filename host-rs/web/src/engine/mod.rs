@@ -6,7 +6,6 @@
 pub mod chat;
 mod childlog;
 mod described;
-mod earlier;
 pub mod filter;
 mod lines;
 mod network;

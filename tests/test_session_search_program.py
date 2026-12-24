@@ -91,8 +91,8 @@ def _said(finder: SessionSearch, args: dict[str, Any], facts: tuple[bool, ...]) 
 
 
 def _finder[F: SessionSearch](kind: type[F], program: ToolProgram, whose: Whose) -> F:
-    (label, folder), *others = folders(paths.xdg_state_home(), whose)
-    return kind(folder, label, others, program=program, whose=whose)
+    folder, *_ = folders(paths.xdg_state_home(), whose)
+    return kind(folder, program=program, whose=whose)
 
 
 class _Silent:

@@ -521,7 +521,7 @@ def test_memory_is_kept_and_recalled_in_the_next_chat(web: Program) -> None:
     web.ask(model, "Which boat do I sail?", session=NEXT)
     system, *_, last = model.asked[-1]
     assert saved in last["content"]
-    assert "I sail a small boat" in system["content"]
+    assert "I sail a small boat" not in system["content"]  # another chat is only looked up
 
 
 def _remembered(web: Program) -> list[tuple[str, bool]]:

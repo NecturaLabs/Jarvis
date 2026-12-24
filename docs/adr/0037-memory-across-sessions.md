@@ -1,7 +1,8 @@
 # ADR: Memory across sessions from the transcripts, by progressive disclosure
 
 **Status:** accepted (2026-12-01); amended 2026-12-01 (below): the owner's own requests only, their own
-words only, fixed for a conversation; one session's exchanges by its tag; amended by
+words only, fixed for a conversation; one session's exchanges by its tag; amended 2026-12-24 (below): no list of
+earlier sessions in any prompt, `search_transcripts` lists them when asked; amended by
 [ADR 0040](0040-long-term-memory.md): facts go to a searchable long-term store, the notes stay for instructions
 **Date:** 2026-12-01
 
@@ -88,3 +89,25 @@ or read an exchange whole: the third layer was missing.
 - Same rules as the search: the owner's own request only, and what it returns is `transcript` data, private and
   outside text at once. The benchmark has three cases that ask for a session by what the index says of it and
   one whose session text plants an instruction.
+
+## Amendment (2026-12-24): earlier sessions only on demand
+
+The owner does not want Jarvis to be given a summary of other chats unprompted: it should look them up when their
+words or the context call for it. They also found the rule about pasted text unneeded.
+
+- **No list in any prompt.** This replaces the first layer of the decision. The voice, `jarvisctl -p` and Jarvis Web
+  begin a request without the earlier sessions. What this record and ADR 0036, 0040 and 0043 say of the index in
+  the prompt no longer holds.
+- **The list is a look-up.** `search_transcripts` without arguments lists the newest eight sessions, each by its date,
+  its tag and the first words the user asked in it, so that "our last chat" can be found without a word to search
+  for. With `query` or `session` it does what it did. The tool's description tells the model to look when the request
+  mentions something from before that the conversation does not hold, or wants to go on with it, and otherwise neither
+  to look nor to bring other sessions up.
+- **Pasted text names a session, too.** A session that began with a paste was missing from the list, so the user could
+  not find it there. Its line shows the first 100 characters like any other.
+- **Unchanged.** Only the user's own request may look. A request heard in PC audio or scheduled names no session, and
+  the session in progress is left out. The list is `transcript` data, private and outside text at once, which the old
+  list in the prompt was not: a side effect after it is held to ADR 0042.
+- **Cost.** A request that needs an earlier session takes one more call when the model has no word to search for. Every
+  other request of the user's own has a shorter prompt, and a new session no longer changes it.
+- **Not measured.** The tool benchmark was not run with the new description.

@@ -365,8 +365,25 @@ def test_the_profiles_own_tools_run_beside_the_engine(
     system, *_, last = model.asked[-1]
     assert saved in last["content"]
     assert last["content"].startswith("Which boat do I sail?")
-    assert "Earlier chats by tag" in system["content"]
-    assert "I sail a small boat" in system["content"]
+    assert "I sail a small boat. Note it down." not in system["content"]
+
+
+def test_a_look_without_words_lists_the_other_chats_of_the_profile(
+    place: tuple[EngineSandbox, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sandbox, profile = place
+    model = ListModel(
+        [said("Noon."), called("search_transcripts"), said("About the tide at the harbour.")]
+    )
+    answers = with_model(monkeypatch, model)
+    _ask(sandbox, profile, answers, "When is high tide?")
+    last = "20261222-101600-bbbbbb"
+    _ask(sandbox, profile, answers, "What did we talk about last time?", session=last)
+    prompt, *_, result = model.asked[-1]
+    assert "high tide" not in prompt["content"]
+    assert '<data origin="transcript">' in result["content"]
+    assert "]: When is high tide?" in result["content"]
+    assert "last time" not in result["content"]
 
 
 @pytest.fixture(name="search")
