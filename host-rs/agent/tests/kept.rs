@@ -539,8 +539,11 @@ fn a_session_has_all_of_a_request_as_it_happens() {
     let folder = home.place.clone();
     let second: Answers = Box::new(move |stop, within| {
         let folder = Path::new(&folder.state).join("transcripts");
-        let file = fs::read_dir(folder).unwrap().next().unwrap().unwrap();
-        let kept = fs::read_to_string(file.path()).unwrap();
+        let mut files = fs::read_dir(folder)
+            .unwrap()
+            .map(|file| file.unwrap().path());
+        let file = files.find(|file| file.extension().is_some_and(|it| it == "jsonl"));
+        let kept = fs::read_to_string(file.unwrap()).unwrap();
         let kept = kept.lines().map(|line| serde_json::from_str(line).unwrap());
         *notes.lock().unwrap() = kept.collect();
         replies("Use citric acid.")(stop, within)
