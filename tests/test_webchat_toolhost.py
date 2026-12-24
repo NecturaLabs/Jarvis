@@ -35,7 +35,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.redact import typed
 from jarvis.transcript import Transcript
-from jarvis_host import toolprogram
 from jarvis_host.media import watch
 from jarvis_host.web import browserops
 from jarvis_host.web.browser import Browser, BrowserError
@@ -290,7 +289,7 @@ def test_a_tool_the_profile_shuts_is_named_for_the_engine_too(
     assert "write_file" not in names
 
 
-@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
+@pytest.mark.usefixtures("with_tools")
 def test_a_document_is_written_and_told_of_at_the_end(serve: Callable[..., Host]) -> None:
     host = serve()
     assert host.next("ready") == {}
@@ -692,7 +691,7 @@ def test_added_words_and_a_stop_reach_the_tools(serve: Callable[..., Host]) -> N
     host.send(stop=True)
 
 
-@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
+@pytest.mark.usefixtures("with_tools")
 def test_an_artifact_is_changed_and_deleted_once_it_was_shown(serve: Callable[..., Host]) -> None:
     host = serve()
     host.next("ready")
@@ -903,7 +902,7 @@ def test_videos_are_offered_only_where_the_server_watches_them(
     assert ("watch_video" in names) is watched
 
 
-@pytest.mark.skipif(not toolprogram.BUILT.is_file(), reason="needs the built jarvis-tools")
+@pytest.mark.usefixtures("with_tools")
 def test_a_download_of_the_server_counts_as_one_of_a_tool_here(serve: Callable[..., Host]) -> None:
     def notes(*fetched: tuple[str, str]) -> list[str]:
         for path, how in fetched:
