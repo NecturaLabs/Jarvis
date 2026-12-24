@@ -57,8 +57,8 @@ class _Changeover:
         worker = Working(Workspaces(self.folder / "files"))
         self.opened.callback(worker.closing.set)
         sandbox = cast("EngineSandbox", worker)
+        # The program goes first: a worker that ended before it would be a reply that was stopped.
         side = self.opened.enter_context(serving(root, before=before, sandbox=sandbox))
-        self.opened.callback(worker.closing.set)
         return Served(side, worker)
 
     def first(self) -> Served:

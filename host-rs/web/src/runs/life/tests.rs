@@ -538,6 +538,40 @@ async fn a_cut_request_goes_on_before_a_new_message() {
     assert_eq!(second.work().await.asked["do"], "recover");
 }
 
+#[test]
+fn an_account_is_free_at_once_when_its_lease_ends() {
+    let folder = tempfile::tempdir().unwrap();
+    let held = lease(folder.path()).unwrap();
+    // A program that is just being started has every open file too, until it runs.
+    let shared = held.0.try_clone().unwrap();
+    assert_eq!(
+        lease(folder.path()).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    drop(held);
+    assert!(lease(folder.path()).is_ok());
+    drop(shared);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cut_request_waits_for_another_program_however_long_that_has_the_account() {
+    let state = State::new();
+    let mut first = state.serve();
+    first.start(message("one", "1", CHAT)).await;
+    let worker = first.work().await;
+    first.python.abort();
+    drop(worker);
+    first.is_free("one").await;
+    let second = state.serve();
+    let cut = second.life.reserve().await.remove(0);
+    let _other = lease(&run::folder(second.life.root(), "one")).unwrap();
+    let went = second
+        .life
+        .resume_one(cut.place.unwrap(), "one", &cut.files[0]);
+    // Only what fails is given up after a number of tries.
+    assert!(matches!(went.await, Err(NotYet::Refused(Refused::Busy))));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_that_comes_back_at_once_waits_for_the_cut_request() {
     let state = State::new();

@@ -14,7 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from front_sides import Side, Step, alike, post
+import pytest
+from front_sides import Side, Step, alike, get, post
 from frozen import held
 from waiting import wait_until
 
@@ -76,22 +77,25 @@ def files_of(side: Side, who: str = "tester") -> Path:
 def changing(side: Side) -> Generator[None]:
     """Keep a change of the tester's files under way: its upload cannot be counted yet."""
     create = post("/api/files/create", {"path": "meanwhile", "content": "x"}, "tester")
-
-    def changes() -> str:
-        while " 409 " in (said := words(side, create).partition("\r\n")[0]):
-            time.sleep(0.01)  # the look below was first
-        return said
-
+    other = post("/api/files/delete", {"path": "none"}, "tester")
+    assert " 200 " in words(side, get("/api/usage", "tester"))  # its week has begun: no more writes
     usage = closing(sqlite3.connect(side.site.root / "usage.sqlite3", isolation_level=None))
     with ThreadPoolExecutor(1) as pool, usage as db:
-        db.execute("BEGIN IMMEDIATE")
-        made = pool.submit(changes)
-        try:
-            other = post("/api/files/delete", {"path": "none"}, "tester")
-            assert wait_until(lambda: " 409 " in words(side, other))
-            yield
-        finally:
-            db.execute("ROLLBACK")
+        for _ in range(20):
+            db.execute("BEGIN IMMEDIATE")
+            made = pool.submit(words, side, create)
+            try:
+                if wait_until(lambda: " 409 " in words(side, other), 1):
+                    yield
+                    break
+            finally:
+                db.execute("ROLLBACK")
+            # A look came first: the change is refused, but only once its upload is counted. Or the
+            # change did not even arrive in that time, and is made now.
+            made.result(8)
+            (files_of(side) / "meanwhile").unlink(missing_ok=True)
+        else:
+            pytest.fail("the change never came before a look")
         assert " 200 " in made.result(8)
     (files_of(side) / "meanwhile").unlink()
 
@@ -241,6 +245,7 @@ def words(side: Side, step: Step) -> str:
         said = re.sub(r'"revision": "[0-9a-f]{64}"', "REVISION", body.decode())
     else:
         said = body.decode("latin-1")
+    said = re.sub(r'("kind": "dir", "size": )\d+', r"\1OF THE DISK", said)  # each has its own
     head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
     return alike(f"{head}\r\n\r\n{said}")
 
