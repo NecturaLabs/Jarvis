@@ -1567,6 +1567,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A class under `[boundaries.classes]` for a tool that another setting leaves out, such as `pc_shell = "deny"` while
+  `[shell]` is off, no longer keeps Jarvis from answering. A name that is no tool's still does.
 - Jarvis takes "Found the typo and fixed it." for a report of its own work, as it does "I found the typo and fixed it.",
   and checks that it was done.
 - Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had

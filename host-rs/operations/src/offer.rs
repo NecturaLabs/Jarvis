@@ -263,23 +263,14 @@ pub const VIEWS: [(Channel, bool); 3] = [
     (Channel::Chat, true),
 ];
 
-/// The names in `[boundaries.classes]` that are no tool's, sorted. An error is that of `offered`.
-pub fn unknown_classes(
-    settings: &Map<String, Value>,
-    there: &There,
-) -> Result<Vec<String>, String> {
+/// The names in `[boundaries.classes]` that are no tool's, sorted. What the settings leave out may be
+/// named, as Python lets the voice service start with it (`voicesetup.py`, `unknown_overrides`).
+pub fn unknown_classes(settings: &Map<String, Value>) -> Vec<String> {
     let classes = settings["boundaries"]["classes"].as_object();
     let named = classes.into_iter().flat_map(Map::keys);
-    let mut named: BTreeSet<_> = named.filter(|name| !may_be_named(name)).cloned().collect();
-    for (channel, coding) in VIEWS {
-        if named.is_empty() {
-            break;
-        }
-        for tool in offered(&Ask::of_channel(channel, coding, settings, there))? {
-            named.remove(&tool.name);
-        }
-    }
-    Ok(named.into_iter().collect())
+    let mut named: Vec<_> = named.filter(|name| !may_be_named(name)).cloned().collect();
+    named.sort_unstable();
+    named
 }
 
 /// One tool of Spotify under `setting` (`[spotify]`), for whoever offers nothing else, or nothing when
