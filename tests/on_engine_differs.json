@@ -317,6 +317,7 @@
     "why": "The message with the pictures of a result has the engine's words, and the names stand with the result.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::pictures_of_a_result_come_in_order_with_names_that_break_no_note",
+      "host-rs/agent/tests/run.rs::a_quote_in_the_name_of_a_picture_ends_no_name",
       "host-rs/agent/tests/run.rs::a_picture_that_the_model_sees_is_read_from_outside"
     ],
     "tests": [
