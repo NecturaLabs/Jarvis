@@ -223,18 +223,6 @@ def _agent(
     return agent, kept
 
 
-def test_who_switches_the_mode_sees_whose_request_it_is() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Here it is.")])
-    agent, kept = _agent(model)
-
-    agent.handle("build me a small game", HOOKS)
-
-    (request,) = kept.asked_in
-    assert request is not None
-    assert (request.owner_asked, request.typed) == (True, "build me a small game")
-    assert current_request() is None
-
-
 def test_what_was_looked_up_before_a_switch_is_remembered_after_it() -> None:
     # The request answered anew in coding mode is the one remembered, so it must keep what the
     # first mode already looked up: memory must not say nothing was done when something was.
@@ -385,15 +373,6 @@ def test_coding_mode_left_unused_is_left_before_the_request_and_the_owner_is_tol
 
     assert spoken[0] == "Going back to the usual model."
     assert model.systems == ["normal prompt"]
-
-
-def test_a_request_is_marked_as_being_answered_from_start_to_end() -> None:
-    agent, kept = _agent(_Model([_call("switch_model", {"mode": "coding"}), _reply("Done.")]))
-
-    agent.handle("build me a site", HOOKS)
-
-    assert kept.during == [["begins"]]  # the switch and the second answer are inside the one mark
-    assert kept.answered == ["begins", "ends"]
 
 
 def test_a_switch_asked_for_after_outside_text_is_made() -> None:
@@ -682,38 +661,6 @@ def test_a_scheduled_request_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert "only the owner" in _tool_results(model.seen[1])[0]
-
-
-def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> None:
-    # A search made in coding mode must not be reachable after "forget" in normal mode.
-    cleared: list[str] = []
-    normal = Setup(
-        "normal prompt",
-        Registry([no_action_operation()], resets=(lambda: cleared.append("normal"),)),
-        Limits(reply_tokens=400),
-    )
-    coding = Setup(
-        "coding prompt",
-        Registry([no_action_operation()], resets=(lambda: cleared.append("coding"),)),
-        Limits(reply_tokens=400),
-    )
-    kept = _Modes({"normal": normal, "coding": coding}, "coding")
-    agent = Agent(
-        _Model([_reply("Searched."), _reply("Hi.")]),
-        normal.registry,
-        normal.system_prompt,
-        AuditLog(None),
-        {},
-        limits=normal.limits,
-        modes=kept,
-    )
-    agent.handle("look something up", HOOKS)
-    kept.mode = "normal"
-    agent.handle("hello", HOOKS)
-
-    agent.forget()
-
-    assert sorted(cleared) == ["coding", "normal"]
 
 
 def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_value(

@@ -15,6 +15,7 @@ use std::{
 use home::Home;
 use jarvis_agent::{
     ahead::What,
+    call::Whose,
     groups,
     limits::Limits,
     talk::Talk,
@@ -48,12 +49,7 @@ fn session(home: &Home, name: &str, words: &str) {
 }
 
 /// What a request begins with, the first time that the model is asked for it.
-fn prompt(
-    bench: &Bench<'_>,
-    talk: &mut Talk,
-    words: &str,
-    whose: jarvis_agent::call::Whose,
-) -> String {
+fn prompt(bench: &Bench<'_>, talk: &mut Talk, words: &str, whose: Whose) -> String {
     let at = bench.asked().len();
     bench.says(talk, words, whose);
     text(&bench.asked()[at][0], "content").into()
@@ -527,6 +523,43 @@ fn a_conversation_is_forgotten_by_the_tools_of_every_mode_it_was_in() {
     });
     let over = over.lock().unwrap();
     assert!(over.len() == 2 && over[0] != over[1], "{over:?}");
+}
+
+/// Neither who is heard on this PC nor a job changes the mode of the user's Jarvis, unless the user let
+/// those they hear act for them.
+#[test]
+fn only_a_request_of_the_user_changes_the_mode() {
+    let delegated = Whose {
+        is_delegated: true,
+        ..heard()
+    };
+    let cases = [
+        (users(), true),
+        (delegated, true),
+        (heard(), false),
+        (due(), false),
+    ];
+    for (whose, is_changed) in cases {
+        let coding = calls(&[("switch_model", json!({"mode": "coding"}))]);
+        let whom = format!("{whose:?}");
+        let tools = all_do(|asked: &Asked<'_>| {
+            Ok(Done {
+                mode: text(&json!(asked.args), "mode").into(),
+                ..Done::of("Fine.")
+            })
+        });
+        voice(
+            &Home::new(SETTINGS),
+            &tools,
+            vec![coding, replies("Hi.")],
+            |bench| {
+                bench.says(&mut bench.talk(|_| {}), "Build a game.", whose);
+                let asked = &bench.asked()[1];
+                let refused = "Refused: only the owner's own request switches the model.";
+                assert_eq!(!last(asked).starts_with(refused), is_changed, "{whom}");
+            },
+        );
+    }
 }
 
 #[test]

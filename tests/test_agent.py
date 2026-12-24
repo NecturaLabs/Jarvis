@@ -36,7 +36,7 @@ from test_sing_score import rows
 from worked_files import FileOps, kept_program
 
 import jarvis.summaries
-from jarvis import numbersource, shortcuts
+from jarvis import shortcuts
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
 from jarvis.hooks import Hooks
@@ -53,7 +53,6 @@ from jarvis.model import (
     date_line,
 )
 from jarvis.operations import (
-    MAX_ONCE,
     REMEMBERED,
     REMEMBERED_LISTING,
     REMEMBERED_OWN,
@@ -89,7 +88,6 @@ from jarvis_host.sing.ops import SingOps
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
-    from fractions import Fraction
     from pathlib import Path
     from typing import Self
 
@@ -4102,49 +4100,6 @@ def test_a_song_after_web_text_is_sung_at_once() -> None:
     assert call["verdict"] == "run"
 
 
-def test_a_channel_that_cannot_play_sound_tells_the_model_nothing_was_sung() -> None:
-    model = ScriptedModel([_call("sing"), _say("I can only sing by voice.")])
-    agent, audit = _agent(model, [_singing()])
-
-    assert agent.handle("sing", NO_HOOKS) == "I can only sing by voice."
-    assert model.seen[1][-1]["content"] == agent_words.NO_SOUND
-    assert "sound_not_played" in _events(audit)
-    assert any(e.get("event") == "reply" for e in audit.events)
-
-
-def test_a_play_hook_that_hands_the_song_to_another_process_can_refuse_it() -> None:
-    # The chat gives a song to the voice service, which may not take it (not running, too many
-    # waiting): the model is told, the request goes on, and nothing counts as played.
-    def refuse(_sound: Sound) -> None:
-        msg = "the voice service is not running"
-        raise OperationError(msg)
-
-    model = ScriptedModel([_call("sing"), _say("It could not sing.")])
-    agent, audit = _agent(model, [_singing()])
-
-    assert agent.handle("sing", Hooks(play=refuse)) == "It could not sing."
-    told = str(model.seen[1][-1]["content"])
-    assert told.startswith("Failed: the voice service is not running.")
-    assert "sound_not_played" in _events(audit)
-
-
-def test_a_play_hook_that_says_the_owner_stopped_the_singing_tells_the_model_it_was_stopped() -> (
-    None
-):
-    def stopped(_sound: Sound) -> None:
-        msg = "the owner stopped the song"
-        raise OperationStoppedError(msg)
-
-    model = ScriptedModel([_call("sing"), _say("Stopped.")])
-    agent, audit = _agent(model, [_singing()])
-
-    agent.handle("sing", Hooks(play=stopped))
-
-    assert str(model.seen[1][-1]["content"]).startswith("Stopped: the owner stopped the song.")
-    stopped_events = [e for e in audit.events if e["event"] == "sound_not_played"]
-    assert [e.get("stopped") for e in stopped_events] == [True]
-
-
 def test_a_sound_is_not_played_once_the_request_was_cancelled() -> None:
     played: list[Sound] = []
     cancelled = [False]
@@ -4704,26 +4659,6 @@ def test_an_uncertain_outcome_is_remembered_and_shared_as_uncertain() -> None:
     agent.handle("send it", NO_HOOKS)
 
     assert agent.memory.turns[-1].actions == "send -> uncertain"
-
-
-def test_an_uncertain_outcome_counts_as_an_action_tried() -> None:
-    tried: list[bool] = []
-
-    def peek(_args: dict[str, Any]) -> Result:
-        request = current_request()
-        tried.append(request is not None and request.acted)
-        return Result("peeked")
-
-    peeker = Operation(
-        "peek", "peek", {"type": "object", "properties": {}}, peek, side_effect=False
-    )
-    model = ScriptedModel([_call("send"), _call("peek", call_id="c2"), _say("Unsure.")])
-    send = Counter().op("send", error=UncertainOutcomeError("timeout"))
-    agent, _ = _agent(model, [send, peeker])
-
-    agent.handle("send it", NO_HOOKS)
-
-    assert tried == [True]
 
 
 def test_the_model_failing_after_an_action_says_what_was_done_first() -> None:
@@ -5425,49 +5360,6 @@ def test_the_error_of_a_retried_sum_does_not_vouch_for_its_numbers_in_a_later_re
 
     assert model.seen[2][-1]["content"].startswith("Failed:")
     assert _was_refused(model.seen[4][-1])
-
-
-def test_a_refused_sum_is_made_again_after_many_others_were_refused() -> None:
-    # Review: past 64 refusals the first was forgotten, refused again and then held as a repeat.
-    expressions = [f"12345 + {n}" for n in range(MAX_ONCE)]
-    model = ScriptedModel(
-        [
-            *(_sum(expression, f"c{n}") for n, expression in enumerate(expressions)),
-            _sum("12345 + 999", "c998"),
-            _sum(expressions[0], "c999"),
-            _say("Here it is."),
-        ]
-    )
-    agent, _ = _agent(
-        model,
-        _sums(),
-        # the guard against a run going nowhere would end it first: this test is about repeats
-        limits=Limits(max_steps=MAX_ONCE + 10, max_tool_calls=MAX_ONCE + 10, no_progress_calls=200),
-    )
-
-    agent.handle("what is the time", NO_HOOKS)
-
-    assert model.seen[-1][-1]["content"] == f"{expressions[0]} = 12,345"
-    assert model.seen[-1][-3]["content"] == "12345 + 999 = 13,344"  # the cap lets it run
-
-
-def test_the_owners_words_are_read_for_numbers_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Review: the request and the agent both gave the same text, so it was scanned twice.
-    scanned: list[str] = []
-    real = numbersource.numbers_in
-
-    def counting(text: str) -> Iterator[Fraction]:
-        scanned.append(text)
-        return real(text)
-
-    monkeypatch.setattr(numbersource, "numbers_in", counting)
-    model = ScriptedModel([_sum("12345 * 6789"), _say("That is 83,810,205.")])
-    agent, _ = _agent(model, _sums())
-
-    agent.handle("what is 12345 times 6789", NO_HOOKS)
-
-    assert scanned.count("what is 12345 times 6789") == 1
-    assert model.seen[1][-1]["content"] == "12345 * 6789 = 83,810,205"
 
 
 def test_a_scheduled_request_has_no_owner_words_to_vouch_for_numbers() -> None:

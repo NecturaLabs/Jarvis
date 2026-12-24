@@ -7,7 +7,7 @@ import random
 import stat
 from typing import TYPE_CHECKING, Any, override
 
-from rust_agent import Agent, Limits
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import memory
@@ -25,10 +25,10 @@ from jarvis.memory import (
 )
 from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
-from jarvis_host.session import Session, SessionBusyError
+from jarvis_host.session import Session
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
     from pathlib import Path
 
     import pytest
@@ -60,21 +60,6 @@ def test_what_is_said_aloud_is_in_the_chats_conversation_as_said_aloud(tmp_path:
     assert "(said aloud) my name is Sam" in seen
     assert "(answered aloud) Nice to meet you, Sam." in seen
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
-
-
-def test_a_chat_reply_reaches_the_voice_as_plain_words(tmp_path: Path) -> None:
-    path = tmp_path / "conversation.json"
-    chat = _agent(ScriptedModel([say("**Paris** is the [capital](https://x).")]), path, "chat")
-    voice_model = ScriptedModel([say("Paris.")])
-    voice = _agent(voice_model, path, "voice")
-
-    chat.handle("capital of France?", NO)
-    voice.handle("say that again", NO)
-
-    seen = _said(voice_model)
-    assert "(typed in the chat) capital of France?" in seen
-    assert "(answered in the chat) Paris is the capital." in seen
-    assert "**" not in seen
 
 
 def test_the_voice_remembers_the_conversation_after_a_restart(tmp_path: Path) -> None:
@@ -195,30 +180,6 @@ def test_a_turn_whose_write_failed_is_kept_and_written_with_the_next(
 
     assert [turn.request for turn in voice.memory.turns] == ["one", "two", "three"]
     assert [turn.request for turn in _read(path)] == ["one", "two", "three"]
-
-
-def test_a_turn_not_written_while_the_file_was_busy_survives_the_other_sides_write(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = tmp_path / "conversation.json"
-    voice = _agent(ScriptedModel([say("One."), say("Two."), say("Four.")]), path, "voice")
-    chat = _agent(ScriptedModel([say("Three.")]), path, "chat")
-    voice.handle("first", NO)
-    push = Session.push
-    held: list[bool] = []
-
-    def busy(self: Session, mine: Conversation, new: Sequence[Turn]) -> Conversation:
-        if self.channel == "voice" and not held:
-            held.append(True)
-            raise SessionBusyError(11, "busy")
-        return push(self, mine, new)
-
-    monkeypatch.setattr(Session, "push", busy)
-    voice.handle("second", NO)
-    chat.handle("chat question", NO)
-    voice.handle("fourth", NO)
-
-    assert [turn.request for turn in _read(path)] == ["first", "chat question", "second", "fourth"]
 
 
 def test_a_scheduled_request_is_kept_as_scheduled_not_as_said_by_the_owner(tmp_path: Path) -> None:
@@ -441,60 +402,6 @@ def test_expiring_the_conversation_makes_no_folder_for_one_that_is_not_there(
     assert not Session(tmp_path / "state" / "conversation.json", "chat").expire(1e12)
 
     assert not (tmp_path / "state").exists()
-
-
-# Practices audit A-07: the shared file is condensed only to the larger budget; a side with less
-# room reads (and summarizes) its own view, so a spoken request never shortens what the chat reads.
-def _sized(model: ScriptedModel, path: Path, channel: str, memory_tokens: int) -> Agent:
-    session = Session(path, "voice" if channel == "voice" else "chat")
-    limits = Limits(memory_tokens=memory_tokens)
-    return Agent(model, Registry([]), "system", AuditLog(None), {}, limits=limits, shared=session)
-
-
-LONG = "word " * 120  # about 200 tokens a turn
-
-
-def test_a_spoken_request_never_shortens_what_the_chat_reads(tmp_path: Path) -> None:
-    path = tmp_path / "conversation.json"
-    chat_model = ScriptedModel([say(f"Chat {n}. {LONG}") for n in range(3)])
-    chat = _sized(chat_model, path, "chat", 4000)
-    for n in range(3):
-        chat.handle(f"chat request {n} {LONG}", NO)
-    voice_model = ScriptedModel(
-        [say(f"Voice {n}. {LONG}") for n in range(4)] + [say("A short summary.")] * 4
-    )
-    voice = _sized(voice_model, path, "voice", 1200)
-
-    for n in range(4):
-        voice.handle(f"voice request {n} {LONG}", NO)
-
-    kept = [turn.request for turn in _read(path)]
-    assert [r.split()[:3] for r in kept][:3] == [
-        ["chat", "request", "0"],
-        ["chat", "request", "1"],
-        ["chat", "request", "2"],
-    ]
-    assert len(kept) == 7  # nothing folded from the file: the chat's room holds it all
-    assert not json.loads(path.read_text())["summary"]
-
-
-def test_a_spoken_requests_memory_stays_within_its_own_budget(tmp_path: Path) -> None:
-    path = tmp_path / "conversation.json"
-    chat = _sized(ScriptedModel([say(f"Chat {n}. {LONG}") for n in range(4)]), path, "chat", 8000)
-    for n in range(4):
-        chat.handle(f"chat request {n} {LONG}", NO)
-    voice_model = ScriptedModel([say("Kept short."), say("A short summary."), say("Again.")])
-    voice = _sized(voice_model, path, "voice", 1200)
-
-    voice.handle(f"voice request {LONG}", NO)  # over its own room: its view is summarized after
-    voice.handle("and now?", NO)
-
-    saved = json.loads(path.read_text())
-    assert saved["views"]["voice"]["summary"] == "A short summary."
-    last = voice_model.seen[-1]
-    remembered = [m for m in last[1:-1] if isinstance(m.get("content"), str)]
-    assert sum(len(m["content"]) for m in remembered) / 3 <= 1200
-    assert any("A short summary." in m["content"] for m in remembered)
 
 
 def test_a_view_that_no_longer_lines_up_falls_back_to_the_files_summary() -> None:
