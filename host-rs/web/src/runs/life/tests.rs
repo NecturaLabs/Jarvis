@@ -256,6 +256,74 @@ async fn a_request_is_kept_while_it_runs_and_the_next_one_follows() {
     now.asks_for_nothing();
 }
 
+/// What the Python server has for every request. The engine is a program that only fails.
+fn server_of(root: &Path) -> Value {
+    json!({
+        "is_usable": true,
+        "engine": {"command": [["/bin/false"], true]},
+        "tools": {"command": ["/bin/false"]},
+        "modules": root,
+        "model": {
+            "address": "http://127.0.0.1:9/v1", "key": "", "patience_s": 1.0, "connect_s": 1.0,
+            "is_remote": false, "certificates": "/nonexistent",
+        },
+        "served": {
+            "name": "model", "temperature": null, "thinking_temperature": null, "logit_bias": {},
+            "efforts": {}, "patience_s": 1.0,
+        },
+        "shown": {"private": [], "receipt_label": "Done", "receipt": "^$"},
+        "chat": {}, "coding": {}, "shell_s": 60, "setup": {}, "log_level": "INFO",
+        "folders": [root, root, root, root],
+        "filters": root.join("filters"),
+    })
+}
+
+/// The part of a request that is done here, when the model reads no picture (any more).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_that_cannot_be_read_is_answered_in_words_and_the_chat_goes_on() {
+    let state = State::new();
+    let root = &state.0.0;
+    let mut now = state.serve();
+    let run = now.start(message("one", "1", CHAT)).await;
+    let queues = &now.life.queues;
+    queues
+        .add("one", CHAT, waiting("Next"), Place::Last)
+        .unwrap();
+    let mut worker = now.work().await;
+    let asked = json!({
+        "profile": root.join("profiles/one"), "workspace": root.join("workspaces/one"),
+        "request": "1", "logged": "", "account": "", "session": "20261222-101500-aaaaaa",
+        "words": worker.words(), "history": [], "summary": null,
+        "pictures": [{"name": "image", "mime": "image/png", "data": "eA=="}],
+        "effort": "", "sees": false, "window": null, "resume": null, "goes_on": false,
+        "web_state": "", "sites": [], "is_owner": false, "watches": false, "todos": [],
+    });
+    worker
+        .say(json!({"say": "engine", "asked": asked, "server": server_of(root)}))
+        .await;
+    // The first that the chat hears is a whole reply, which it keeps like any other. Nothing was read,
+    // so there is no work to remember.
+    let said = worker.hear().await;
+    let words = TEXTS.at("request").at("unread_pictures").words();
+    assert_eq!(
+        (&said["say"], &said["end"]),
+        (&json!("ended"), &json!("reply"))
+    );
+    assert_eq!(said["text"], words);
+    assert_eq!(
+        (&said["memory"], &said["summary"]),
+        (&Value::Null, &Value::Null)
+    );
+    worker.ends("done").await;
+    assert_eq!(run.ended().0, Some("done"));
+    let next = now.work().await;
+    assert_eq!(next.words(), "Next");
+    next.ends("done").await;
+    now.is_free("one").await;
+    assert_eq!(state.kept("one"), [""; 0]);
+    now.asks_for_nothing();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_whose_worker_dies_waits_first_and_is_held() {
     let state = State::new();

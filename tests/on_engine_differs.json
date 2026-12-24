@@ -28,7 +28,7 @@
     "why": "The test's model says the owner's words from a streamed piece, and it shows them by `preview`, which only Jarvis Web does. So they never come here.",
     "covered_by": [
       "cli-rs/process/tests/process.rs::words_that_come_while_a_call_is_prepared_come_before_it",
-      "tests/test_engineagent_wire.py::test_a_call_waits_for_words_that_came_first"
+      "host-rs/agent/tests/run.rs::a_call_that_words_came_before_does_not_run"
     ],
     "tests": [
       "test_agent_steer.py::test_a_typed_steer_still_holds_back_a_real_call_not_yet_run"
@@ -37,10 +37,14 @@
   {
     "why": "The test moves a clock of its own, and the engine counts real time.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_model_that_never_answers_ends_with_the_time_of_the_request",
-      "tests/test_engineagent.py::test_a_tool_that_takes_all_the_time_of_a_request_ends_it",
-      "tests/test_engineagent.py::test_an_action_that_ends_late_still_gets_its_answer",
-      "tests/test_engineagent_wire.py::test_a_call_after_the_time_of_the_request_is_refused_here",
+      "host-rs/agent/tests/clock.rs::a_request_that_has_no_time_left_says_so",
+      "host-rs/agent/tests/clock.rs::a_request_out_of_time_says_what_may_have_gone_through",
+      "host-rs/agent/tests/clock.rs::a_part_of_a_song_takes_no_call_and_no_time",
+      "host-rs/agent/tests/clock.rs::a_tool_knows_how_much_time_its_request_has_left",
+      "host-rs/agent/tests/run.rs::a_model_that_loads_first_gets_the_time_and_the_user_a_word",
+      "host-rs/agent/tests/run.rs::a_look_up_that_takes_all_the_time_ends_the_request",
+      "host-rs/agent/tests/run.rs::an_action_that_ends_late_still_gets_its_answer",
+      "host-rs/agent/tests/run.rs::a_call_does_not_begin_once_the_time_is_over",
       "cli-rs/process/tests/process.rs::a_request_out_of_time_says_so_by_its_code",
       "cli-rs/process/tests/process.rs::the_time_the_model_loads_is_not_the_requests"
     ],
@@ -59,7 +63,7 @@
   {
     "why": "The engine takes in words typed before the model answers at once, so the request begins again with them known.",
     "covered_by": [
-      "tests/test_engineagent.py::test_words_said_over_an_answer_are_answered_too"
+      "host-rs/agent/tests/request.rs::words_added_before_a_change_of_mode_are_in_the_request_that_begins_again"
     ],
     "tests": [
       "test_coding_mode.py::test_words_typed_before_a_switch_are_in_the_request_answered_again"
@@ -82,7 +86,7 @@
   {
     "why": "The test asks for the same object, and the engine sends an equal one.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_an_effort_has_the_tokens_the_settings_give_it"
+      "host-rs/agent/tests/request.rs::every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not"
     ],
     "tests": [
       "test_agent.py::test_every_request_call_thinks_as_the_limits_say_and_a_summary_does_not"
@@ -91,8 +95,8 @@
   {
     "why": "The test's tools have digits in their names, which the engine does not take. No tool of Jarvis has one.",
     "covered_by": [
-      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "cli-rs/process/tests/process.rs::more_look_ups_than_may_run_at_once_wait_for_the_first_ones",
+      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
     ],
     "tests": [
       "test_agent_parallel.py::test_no_more_look_ups_run_at_once_than_the_cap"
@@ -101,7 +105,8 @@
   {
     "why": "The audit has each result when it is there. The model reads them in the order of its calls.",
     "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/run.rs::results_are_read_in_the_order_of_the_calls_whichever_ends_first",
+      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
     ],
     "tests": [
       "test_agent_parallel.py::test_results_keep_the_order_of_the_calls_whichever_finishes_first"
@@ -110,7 +115,8 @@
   {
     "why": "The engine refuses such a call first, in its own words. The audit has one event for it.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_a_call_the_engine_refused_is_audited_as_ever",
+      "host-rs/agent/tests/run.rs::a_call_that_the_engine_refuses_is_in_the_log_as_what_it_is",
+      "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
       "cli-rs/process/tests/process.rs::a_tool_that_was_not_offered_does_not_run",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
@@ -122,7 +128,8 @@
   {
     "why": "After a refused step the engine asks once more before it lets a deed stand, unless the request has a language.",
     "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/request.rs::a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own",
+      "host-rs/agent/tests/run.rs::a_mode_that_cannot_be_switched_to_is_told_and_the_request_goes_on"
     ],
     "tests": [
       "test_coding_mode.py::test_a_switch_that_cannot_be_made_lets_the_request_go_on_in_its_mode"
@@ -131,9 +138,9 @@
   {
     "why": "The engine answers a call that the length limit cut with a note, not a result, and runs none of that message's calls.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::an_answer_that_was_cut_runs_none_of_its_calls",
       "cli-rs/process/tests/process.rs::a_cut_call_is_told_in_the_words_of_its_tool_once",
-      "cli-rs/process/tests/process.rs::the_start_of_a_cut_call_runs_where_it_can_stand_alone",
-      "tests/test_engineagent_wire.py::test_pictures_are_named_and_a_cut_call_runs_on_what_arrived"
+      "cli-rs/process/tests/process.rs::the_start_of_a_cut_call_runs_where_it_can_stand_alone"
     ],
     "tests": [
       "test_agent.py::test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any[None]",
@@ -294,7 +301,7 @@
   {
     "why": "A front end hears once more how full the window is, after the last answer.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_what_the_engine_tells_reaches_the_front_end"
+      "cli-rs/process/tests/process.rs::how_full_the_window_is_comes_with_every_answer_of_the_model"
     ],
     "tests": [
       "test_agent_long_runs.py::test_the_context_is_told_after_every_model_call_and_every_tool_result"
@@ -303,8 +310,8 @@
   {
     "why": "The message with the pictures of a result has the engine's words, and the names stand with the result.",
     "covered_by": [
-      "tests/test_engineagent.py::test_the_pictures_of_a_result_are_named_in_the_order_they_are_shown",
-      "tests/test_engineagent_wire.py::test_pictures_are_named_and_a_cut_call_runs_on_what_arrived"
+      "host-rs/agent/tests/run.rs::pictures_of_a_result_come_in_order_with_names_that_break_no_note",
+      "host-rs/agent/tests/run.rs::a_picture_that_the_model_sees_is_read_from_outside"
     ],
     "tests": [
       "test_agent.py::test_a_picture_name_cannot_break_out_of_the_note_that_names_it",
@@ -316,7 +323,6 @@
   {
     "why": "The engine sends no body without a message, so reading ahead ends in one. Nothing remembers it.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_the_start_of_a_request_is_read_ahead",
       "cli-rs/process/tests/process.rs::reading_ahead_asks_for_what_the_next_request_begins_with"
     ],
     "tests": [
@@ -326,7 +332,8 @@
   {
     "why": "What was said in the call follows the owner's words instead of coming before them.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_a_request_is_told_whole_and_its_answer_is_said"
+      "host-rs/agent/tests/request.rs::what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone",
+      "host-rs/agent/tests/request.rs::a_call_and_the_user_have_conversations_of_their_own"
     ],
     "tests": [
       "test_agent.py::test_the_owners_request_right_after_a_call_sees_its_last_exchange_as_heard_text"
@@ -356,6 +363,8 @@
   {
     "why": "The reminder after a call written as text is the engine's. Neither says the text.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::a_call_that_is_written_as_text_is_not_shown_and_the_model_is_asked_again",
+      "host-rs/agent/tests/run.rs::marks_of_the_history_that_the_model_copied_are_not_shown",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
     "tests": [
@@ -366,8 +375,8 @@
   {
     "why": "A window gets whole sentences, each once it was checked. The voice still begins with the first clause.",
     "covered_by": [
-      "cli-rs/engine/src/agent/speech_tests.rs::what_is_said_makes_the_answer_in_parts_of_any_size",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/run.rs::a_front_gets_the_first_clause_while_the_sentence_is_written",
+      "cli-rs/engine/src/agent/speech_tests.rs::what_is_said_makes_the_answer_in_parts_of_any_size"
     ],
     "tests": [
       "test_agent_stream.py::test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written"
@@ -376,7 +385,7 @@
   {
     "why": "The engine takes a reply call of up to its own length, whatever the channel's is.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_long_written_answer_is_taken_whole"
+      "host-rs/agent/tests/run.rs::a_reply_that_is_longer_than_its_call_takes_is_no_mistake"
     ],
     "tests": [
       "test_agent_stream.py::test_the_stream_stops_at_the_reply_cap_of_the_registered_no_action"
@@ -385,9 +394,9 @@
   {
     "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_denied_use_tools_brings_no_tools",
-      "tests/test_engineagent_wire.py::test_a_group_that_nobody_may_load_is_not_offered_or_run",
-      "tests/test_engineagent_wire.py::test_use_tools_is_not_left_to_the_engine_when_the_owner_denied_it",
+      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for",
+      "host-rs/agent/tests/start.rs::classes_that_cannot_be_are_refused_by_name",
+      "cli-rs/process/tests/process.rs::a_tool_whose_group_was_not_loaded_is_told_with_how_to_get_it",
       "cli-rs/process/tests/process.rs::the_next_request_begins_with_the_tools_the_last_one_loaded"
     ],
     "tests": [

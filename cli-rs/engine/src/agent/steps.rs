@@ -1151,7 +1151,8 @@ impl<H: Host> Runtime<H> {
                 } else {
                     "denied"
                 });
-                if let Some(why) = invalid_reason(schemas, name, &args) {
+                let load = self.how_to_load(schemas, name);
+                if let Some(why) = load.or_else(|| invalid_reason(schemas, name, &args)) {
                     refusal["text"] = json!(why);
                 }
                 if name == "no_action"

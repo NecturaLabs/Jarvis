@@ -1540,6 +1540,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- With `tools = "routed"`, Jarvis no longer gives up on a tool whose group is not loaded yet: the model is told how to
+  load it, instead of that there is no such tool.
 - A request goes on after a video that took longer than the request may. Jarvis watched it to the end and then said that
   the request had taken too long.
 - Jarvis still gets a moment to say that a call failed when that was the last thing the request had time for.

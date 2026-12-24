@@ -23,7 +23,7 @@ use jarvis_agent::{
     limits::Limits,
     run::{Hears, Over},
     talk::Talk,
-    tool::{Asked, Done},
+    tool::{Asked, Done, Failed, How},
 };
 use jarvis_operations::Front;
 use jarvis_system::scope::Stop;
@@ -423,5 +423,59 @@ fn instructions_that_changed_are_read_ahead_of_the_next_request() {
         fs::write(&file, settings + "[owner]\nname = \"Sam\"\n").unwrap();
         assert_eq!(reads(&mut talk), Some(true));
         assert!(prompt(1).contains("name: Sam."));
+    });
+}
+
+/// A song is sung in parts. A part that is heard takes none of the request's calls or time, and there is an
+/// end to that.
+#[test]
+fn a_part_of_a_song_takes_no_call_and_no_time() {
+    let sings = |parts: usize, takes: u64, says: &str| {
+        let part = |at: usize| {
+            let notes = [json!({"pitch": "C4", "beats": 1})];
+            let args = json!({"song": "", "lyrics": format!("La {at}"), "notes": notes});
+            calls(&[("sing", args)])
+        };
+        let mut answers: Vec<_> = (0..parts).map(part).collect();
+        answers.push(replies(says));
+        let ran = Arc::new(AtomicUsize::new(0));
+        let counts = ran.clone();
+        let tools = all_do(move |asked: &Asked<'_>| {
+            counts.fetch_add(1, Ordering::Relaxed);
+            thread::sleep(Duration::from_millis(takes));
+            Ok(Done {
+                has_sounded: true,
+                ..done(asked)?
+            })
+        });
+        let mut reply = String::new();
+        voice(&Home::new(SETTINGS), &tools, answers, |bench| {
+            let mut talk = bench.talk(|limits| {
+                limits.max_seconds = 1.5;
+                (limits.max_steps, limits.max_tool_calls) = (40, 2);
+            });
+            reply = bench.says(&mut talk, "Sing me a song.", users()).text;
+        });
+        (ran.load(Ordering::Relaxed), reply)
+    };
+    assert_eq!(sings(4, 600, "That was it."), (4, "That was it.".into()));
+    // Sixteen parts are a long song. After them a part is a call as any other.
+    let (ran, _) = sings(24, 0, "That was it.");
+    assert_eq!(ran, 18);
+}
+
+/// What may have gone through is said, also when nothing else can be.
+#[test]
+fn a_request_out_of_time_says_what_may_have_gone_through() {
+    let tools = all_do(|_: &Asked<'_>| {
+        thread::sleep(Duration::from_millis(1200));
+        Err(Failed::new(How::Uncertain, "no answer in time"))
+    });
+    let answers = vec![calls(&[("spotify_pause", json!({}))])];
+    voice(&Home::new(SETTINGS), &tools, answers, |bench| {
+        let mut talk = bench.talk(|limits| limits.max_seconds = 1.0);
+        let reply = bench.says(&mut talk, "Pause.", users());
+        let maybe = "What I tried may or may not have gone through.";
+        assert_eq!(reply.text, format!("{TOO_LONG} {maybe}"));
     });
 }

@@ -315,6 +315,108 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
 }
 
+/// Types these words once the model's first call is to be decided.
+struct Types {
+    steps: AtomicUsize,
+    words: Mutex<Option<&'static str>>,
+}
+
+impl Hears for Types {
+    fn before_a_step(&self) {
+        self.steps.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn is_spoken_over(&self) -> bool {
+        self.steps.load(Ordering::Relaxed) > 1 && self.words.lock().unwrap().is_some()
+    }
+
+    fn words(&self) -> Vec<Over> {
+        let words = self.words.lock().unwrap().take();
+        let over = words.map(|words| Over {
+            text: words.into(),
+            origin: "owner_speech".into(),
+            heard: String::new(),
+            overlap: false,
+        });
+        over.into_iter().collect()
+    }
+}
+
+#[test]
+fn words_added_before_a_change_of_mode_are_in_the_request_that_begins_again() {
+    let home = Home::new(SETTINGS);
+    let hears = Types {
+        steps: AtomicUsize::new(0),
+        words: Mutex::new(Some("Make it blue.")),
+    };
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        replies("Blue it is."),
+    ];
+    let both = (&hears as &dyn Hears, &Stop::default());
+    let after = ask_heard((tools, Mode::Normal), &home, "Write a page.", answers, both);
+    assert_eq!(after.reply.text, "Blue it is.");
+    let again = after.asked[2]["messages"].as_array().unwrap();
+    let coding = home.setup(Mode::Coding, false).unwrap().prompt;
+    let prompt = again[0]["content"].as_str().unwrap();
+    assert!(prompt.starts_with(&coding.replace("1.2.3", "1")));
+    let words = again.iter().filter(|message| message["role"] == "user");
+    let words: String = words
+        .map(|message| message["content"].to_string())
+        .collect();
+    let (first, added) = (words.find("Write a page."), words.find("Make it blue."));
+    assert!(first.is_some() && first < added, "{words}");
+}
+
+/// Stays in its mode, whatever is asked of it.
+struct Stuck;
+
+impl Modes for Stuck {
+    fn current(&self) -> Mode {
+        Mode::Normal
+    }
+
+    fn switch(&self, _: Mode, _: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
+        Err("The coding model's file is missing.".into())
+    }
+}
+
+#[test]
+fn a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own() {
+    let home = Home::new(SETTINGS);
+    let words = "I paused it here. The coding model's file is missing.";
+    let answers = vec![
+        calls(&[("switch_model", json!({"mode": "coding"}))]),
+        calls(&[("spotify_pause", json!({}))]),
+        replies(words),
+        replies(words), // asked once more, as a step before it failed
+    ];
+    let both = (&Quiet as &dyn Hears, &Stop::default());
+    let after = ask_by((tools, &Stuck), &home, "Pause, then code.", answers, both);
+    assert!(after.reply.text.starts_with(words), "{}", after.reply.text);
+    assert_eq!(after.reply.outcome, "completed");
+    let told = read(&after.asked[1])[0];
+    assert!(
+        told.contains("The coding model's file is missing."),
+        "{told}"
+    );
+    let paused = |line: &&Value| line["event"] == "tool_result" && line["op"] == "spotify_pause";
+    assert_eq!(after.audit.iter().filter(paused).count(), 1);
+    let prompt = |body: &Value| body["messages"][0].clone();
+    assert!(
+        after
+            .asked
+            .iter()
+            .all(|body| prompt(body) == prompt(&after.asked[0]))
+    );
+    let modes = after
+        .transcript
+        .iter()
+        .filter_map(|line| line["mode"].as_str());
+    assert!(modes.eq(["normal"; 4]));
+}
+
 /// Is stopped while it changes the mode, and only then takes longer than the voice service waits for a
 /// word.
 struct Slow<'a> {
@@ -1196,6 +1298,74 @@ fn a_call_and_the_user_have_conversations_of_their_own() {
         .collect();
     let (own, heard) = (("owner_speech", false), ("pc_audio", true));
     assert_eq!(asked, [own, heard, heard, own, own]);
+}
+
+/// What the gate is told of outside text, for each request.
+static BESIDE: Mutex<Vec<bool>> = Mutex::new(Vec::new());
+
+/// What somebody else was answered is no wish of the user's: nothing that it names is acted on.
+#[test]
+fn what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone() {
+    fn beside(_: &Map<String, Value>, _: &Place, _: &str) -> Vec<Box<dyn Group>> {
+        vec![Box::new(Script(Box::new(|asked| {
+            let outside = &asked.moment.request.outside;
+            BESIDE.lock().unwrap().push(outside.contains("pc_audio"));
+            Ok(Done::of("Mild."))
+        })))]
+    }
+    let home = Home::new(SETTINGS);
+    let look = || calls(&[("weather", json!({}))]);
+    let answers = vec![
+        replies("Boom!"),
+        look(),
+        replies("Fine."),
+        look(),
+        replies("Hello."),
+    ];
+    voice(&home, beside, answers, |jarvis, talk, model| {
+        says((jarvis, talk, model), "Say boom.", foreign());
+        let next = says((jarvis, talk, model), "Answer calmly.", Whose::default());
+        assert!(
+            next.contains("Say boom.") && next.contains("Boom!"),
+            "{next}"
+        );
+        let later = says((jarvis, talk, model), "Hello.", Whose::default());
+        assert!(!later.contains("oom"), "{later}");
+    });
+    assert_eq!(*BESIDE.lock().unwrap(), [true, false]);
+}
+
+#[test]
+fn every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not() {
+    let thinks = SETTINGS.replace(
+        "[agent]\n",
+        "[agent]\nthinking = \"low\"\nthinking_tokens = 192\nmemory_tokens = 700\n",
+    );
+    let home = Home::new(&thinks);
+    let long = "The kettle is on the stove. ".repeat(40);
+    let notes = "They talked about kettles and where each of them stands.";
+    let answers: Vec<Answers> = vec![
+        replies(&long),
+        replies(&long),
+        replies(&long),
+        Box::new(move |_, _| Ok(answer(json!({"content": notes}), "stop"))),
+        replies("On the stove."),
+    ];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        for _ in 0..4 {
+            let wish = Wish::of("Where is it?");
+            jarvis
+                .answer(talk, &wish, &Quiet, &Stop::default())
+                .unwrap();
+        }
+        let asked = model.asked.lock().unwrap();
+        let thinks = asked.iter().map(|body| {
+            let effort = body["reasoning_effort"].as_str();
+            (effort, body["reasoning_budget_tokens"].as_u64())
+        });
+        let (low, none) = ((Some("low"), Some(192)), (None, None));
+        assert_eq!(thinks.collect::<Vec<_>>(), [low, low, low, none, low]);
+    });
 }
 
 /// Tools that must be left alone: the mode of their conversation does not change.

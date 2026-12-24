@@ -231,3 +231,23 @@ impl Fits<'_> {
         (!words.is_empty() && says).then(|| words.into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_count_of_the_server_moves_the_estimate_only_so_far() {
+        for (counted, estimate, ratio) in [
+            (3_999, 1_000, 3.999),
+            (4_000, 1_000, 4.0),
+            (9_000, 1_000, 4.0), // a server that counts what is not there
+            (u64::MAX, 1, 4.0),
+            (1, 1_000, 0.65),
+        ] {
+            let learned = learn(1.0, counted, estimate);
+            assert!((learned - ratio).abs() < 1e-9, "{counted}: {learned}");
+        }
+        assert!((learn(4.0, 1_000, 1_000) - 1.0).abs() < 1e-9); // and it finds its way back
+    }
+}
