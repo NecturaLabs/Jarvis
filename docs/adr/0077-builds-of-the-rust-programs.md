@@ -75,8 +75,8 @@ and `jarvisctl update --apply` in the checkout instead. With Cargo the check pas
 services started. If the services do not start after that download, the old Jarvis goes back but does not know to
 switch the programs, and Python does their work until the next update.
 
-`install.sh` gets the programs for a new install, and asks for `gh` where there is no Cargo. A computer that only serves
-the model gets them too, because `jarvisctl` is to become one of them.
+`install.sh` gets the programs for a new install, before it runs `jarvisctl setup`, and asks for `gh` where there is no
+Cargo. A computer that only serves the model gets them too, because `jarvisctl` is one of them.
 
 ## Consequences
 
