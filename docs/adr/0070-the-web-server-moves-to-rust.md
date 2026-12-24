@@ -546,6 +546,18 @@ answers questions (`link::Question`) and does the work of a request. It gets a w
 - `tests/test_webchat_front.py` names each malformed request whose answer differs, and
   `tests/test_webchat_serve.py` compares a site without accounts over the three ways to start it.
 
+## Amendment (2026-12-24): the Python server holds no address any more
+
+`jarvis-web` is the only one that serves. The settings `server` and `start` are gone, and with them the start in which Python
+was first, held the address after five crashes, and answered while the program was missing.
+
+- **An old configuration still loads.** Both settings are ignored, and the log and `jarvisctl doctor` say so.
+- **Without a usable program** `jarvisctl webchat serve` names the cause and the repair and ends with 127, also when Python
+  does the work of `jarvisctl`. A site that nobody serves is noticed at once, and one that answers no message was not.
+- **A crash ends both programs,** and systemd starts them again. Running requests go on from what is on disk.
+- **What Python's start answered** is kept in `tests/fixtures/web/serve.json`, and `tests/test_webchat_serve.py` holds the
+  program to it.
+
 ## Related
 
 - [ADR 0061](0061-testers-run-jarvis-on-their-own-computer.md): the client carries no host code

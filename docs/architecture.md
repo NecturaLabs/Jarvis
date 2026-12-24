@@ -142,7 +142,7 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 | `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
 | `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
 | `toolswitch.py` | Each tool's on/off setting for `jarvisctl tools` and the chat. | Switch off how Jarvis answers. |
-| `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
+| `cli/`: `start.py`, `entry.py`, `common.py`, `units.py`, `webchat_cmd.py`, `webchat_accounts.py`, `parser.py`, `setup.py`, `speechproc.py`, `doctor.py`, `lifecycle.py`, `settings.py`, `status.py`, `performance.py`, `frontends.py`, `run.py`, `speech.py`, `say.py`, `data.py`, `uninstall.py` | `jarvisctl` and the wiring. | Logic tests need elsewhere. |
 | `cliout.py` | How commands print: checks, notes, colour, the agent format. | Decide what a command checks. |
 | `logsetup.py`, `logview.py`, `logfiles.py`, `logline.py`, `logread.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
 | `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
@@ -223,7 +223,7 @@ See [PC operations](reference/pc-tools.md).
 | `paths.py` | XDG paths. | |
 | `webchat/`: `__main__.py`, `http_base.py`, `server.py`, `pagefiles.py`, `transport.py`, `front.py`, `front_reply.py`, `front_reader.py`, `writes.py`, `auth.py`, `chat.py`, `chaterrors.py`, `weblog.py`, `compact.py`, `preview.py`, `run_meta.py`, `queue.py`, `run_control.py`, `program_line.py`, `tickets.py`, `turn_worker.py`, `turn_front.py`, `titles.py`, `store.py`, `web_state.py`, `memories.py` | Chat, sign-in | [Web chat](web-chat.md) |
 | `webchat/`: `sandbox.py`, `attachments.py`, `childio.py`, `verification.py`, `steering.py`, `steps.py`, `workspaces.py`, `shell.py`, `seccomp.py`, `profile.py`, `profilefiles.py`, `webprefs.py`, `videos.py`, `runs.py`, `turns.py`, `turn_memory.py`, `stopped_turns.py`, `wire.py` | A request | |
-| `webchat/`: `engine.py`, `webfilter.py`, `behind.py` | ADR 0073 | |
+| `webchat/`: `engine.py`, `webfilter.py`, `behind.py`, `program.py` | ADR 0073 | |
 | `webchat/`: `speech.py`, `page_voice.py`, `listen.py`, `wake_listen.py`, `images.py`, `reply_images.py`, `terms.py`, `hardware.py`, `services.py`, `coldstore.py` | Speech, health | |
 | `webchat/`: `devices.py`, `device_api.py`, `browsers.py`, `admin.py`, `gateway.py`, `gateway_workspace.py`, `usage.py`, `accounts.py`, `maintenance.py`, `workspace_api.py`, `artifact_store.py`, `artifact_view.py`, `artifact_document.py`, `artifact_api.py`, `site_store.py`, `site_api.py`, `site_build.py`, `gateway_socket.py`, `waldb.py` | Gateway, sites | [Testers](testers.md) |
 | `profiles.py`, `profileops.py`, `cli/profile.py` | Live or sandbox, `switch_profile`. | Switch for PC audio. |

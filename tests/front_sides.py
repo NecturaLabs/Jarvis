@@ -21,10 +21,9 @@ import pytest
 import rust_reports
 from front_program import program
 
-from jarvis.config import ModelConfig, WebchatConfig
+from jarvis.config import ModelConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import artifact_api, front
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
@@ -234,8 +233,8 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
         research=research or ResearchGateway(),
         services=ServiceMonitor(search),
     )
-    backend = entry.listener(0, site, None, WebchatConfig(server="python"))
-    assert isinstance(backend, Server)
+    site.artifact_store().prepare()  # as the program has it done when it starts
+    backend = Server(0, site)
     port = backend.server_address[1]
     backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
     side = Side(port, backend.site, [])

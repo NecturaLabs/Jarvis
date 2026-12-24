@@ -160,7 +160,7 @@ async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool
     let stop = Stop::begin()?;
     let hello: Hello = serde_json::from_value(site.hello).context("unreadable settings")?;
     let mut command = Command::new(python);
-    command.args(["-P", "-m", "jarvis_host.webchat", "--behind"]);
+    command.args(["-P", "-m", "jarvis_host.webchat"]);
     command.args(words);
     // A key at the terminal stops this program, which then ends the other.
     std::os::unix::process::CommandExt::process_group(&mut command, 0);

@@ -1,4 +1,4 @@
-"""`jarvis-web serve` starts by itself what Python started it for (ADR 0070).
+"""`jarvis-web serve` starts and answers as `fixtures/web/serve.json` has it (ADR 0070).
 
 Runs with the program built: `JARVIS_WEB_PROGRAM=<host-rs target>/release/jarvis-web`, and
 `JARVIS_HELLO_PROGRAM=<host-rs target>/release/examples/hello`. All accounts are made up.
@@ -17,7 +17,6 @@ import socket
 import sqlite3
 import ssl
 import subprocess
-import sys
 from collections import Counter
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
@@ -27,16 +26,13 @@ from urllib.parse import urlsplit
 
 import pytest
 from front_sides import OWNER, PAGE, SITE, TESTER, alike, get, identity, post
+from frozen import Frozen, nameless, plain
 from waiting import wait_until
 
-from jarvis_host.webchat import front
-from jarvis_host.webchat.artifact_store import ArtifactStore
+from jarvis_host.webchat import verification
 from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.devices import DeviceStore
-from jarvis_host.webchat.site_store import SiteStore
 from jarvis_host.webchat.terms import TERMS_VERSION, Consent
 from jarvis_host.webchat.transport import ensure_self_signed_cert
-from jarvis_host.webchat.usage import UsageStore
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -51,19 +47,6 @@ TOOLS = os.environ.get("JARVIS_TOOLS_PROGRAM", "")
 HELLO = os.environ.get("JARVIS_HELLO_PROGRAM", "")
 KEY = "a-made-up-key-of-the-model-server-0123456789"
 CLIENT = "0123-abc.apps.googleusercontent.com"
-# In place of `jarvis-web`: keeps what Python tells it, and lets that one serve.
-STAND_IN = f"""#!{sys.executable}
-import json, os, socket, sys
-if sys.argv[1:] == ["--version"]:
-    print("jarvis-web 0 protocol {front.PROTOCOL} sources none")
-    raise SystemExit
-link = socket.socket(fileno=0)
-told, sockets, _, _ = socket.recv_fds(link, 1 << 20, 4)
-with open(KEPT, "wb") as kept:
-    kept.write(told)
-link.sendall(b"ready")
-link.recv(1)
-"""
 SETTINGS = {
     "nothing set": "",
     "much set": """
@@ -197,15 +180,27 @@ def _by_itself(*options: str) -> list[str]:
     return [WEB, "serve", str(PYTHON), *options]
 
 
-def _told_by_python(tmp_path: Path, text: str, options: list[str]) -> dict[str, Any]:
-    kept, stand_in = tmp_path / "told", tmp_path / "jarvis-web"
-    stand_in.write_text(STAND_IN.replace("KEPT", repr(str(kept))), encoding="utf-8")
-    stand_in.chmod(0o700)
-    _set(f"{text}\n[webchat]\nprogram = {json.dumps(str(stand_in))}\n")
-    with _running(_by_python(*options), "listening") as server:
-        told = json.loads(kept.read_bytes())
-        server.kill()  # the stand-in knows no other end
-        return told
+SAID = Frozen("serve")
+# What the contracts say is not written down again: other tests hold the program to them.
+OF_CONTRACTS = ("assets", "content_security_policy", "permissions_policy", "protocol")
+OF_ACCOUNTS = ("patterns", "settings", "terms", "discord_pictures", "google_pictures")
+# `test_the_receipt_of_every_sentence_is_known` holds it.
+OF_SHOWN = ("receipt",)
+
+
+def _kept(told: dict[str, Any], site: Path, port: str) -> object:
+    """What is written down of all that the program knows of a site."""
+    told = {name: said for name, said in told.items() if name not in OF_CONTRACTS}
+    accounts = {name: said for name, said in told["accounts"].items() if name not in OF_ACCOUNTS}
+    reader = accounts["research"]["reader"]
+    environment = dict.fromkeys(sorted(reader["environment"]), "KEPT")
+    reader = {**reader, "environment": environment}
+    accounts["research"] = {**accounts["research"], "reader": reader}
+    # In no order that is promised, and with every folder of this computer that has a name.
+    shown = {name: said for name, said in accounts["shown"].items() if name not in OF_SHOWN}
+    accounts["shown"] = {**shown, "private": sorted(shown["private"])}
+    names = ((str(site), "SITE"), (str(site.parent), "TMP"), (port, "PORT"))
+    return nameless(told | {"accounts": accounts}, *names)
 
 
 def _told_by_itself(options: list[str]) -> dict[str, Any]:
@@ -215,13 +210,11 @@ def _told_by_itself(options: list[str]) -> dict[str, Any]:
 
 
 def _alike(told: dict[str, Any]) -> dict[str, Any]:
-    """Leave out what differs on purpose: whose authorities, and how a pattern is spelt."""
+    """Leave out what Python said otherwise on purpose: whose authorities."""
     accounts = told["accounts"]
-    accounts["certificates"] = "authorities"
-    accounts["model"]["certificates"] = "authorities"
-    shown = accounts["shown"]
-    shown["receipt"] = re.sub(r"\\(?=[ ,'-])", "", shown["receipt"])
-    shown["private"].sort(key=lambda value: (-len(value), value))
+    for of in (accounts, accounts["model"]):
+        assert of["certificates"] == "/etc/ssl/cert.pem"
+        of["certificates"] = "authorities"
     return told
 
 
@@ -236,41 +229,52 @@ def _alike(told: dict[str, Any]) -> dict[str, Any]:
     ],
     ids=["plain", "public", "with a certificate"],
 )
-def test_it_knows_what_python_told(site: Path, tmp_path: Path, text: str, more: list[str]) -> None:
+def test_it_knows_what_a_site_is_served_with(
+    site: Path, tmp_path: Path, text: str, more: list[str], request: pytest.FixtureRequest
+) -> None:
     if "--spotify" in more and "[spotify]" not in text:
         more = [option for option in more if option != "--spotify"]
     more = [option.replace("DISCORD", str(tmp_path / "discord.json")) for option in more]
-    options = _options(site, *more, port=_free())
-    python = _told_by_python(tmp_path, text, options)
-    ours = _told_by_itself(options)
-    assert ours["accounts"]["certificates"] == "/etc/ssl/cert.pem"
-    assert _alike(ours) == _alike(python)
+    port = _free()
+    _set(text)
+    ours = _alike(_told_by_itself(_options(site, *more, port=port)))
+    SAID.holds(f"told {request.node.callspec.id}", _kept(ours, site, str(port)))
 
 
 @pytest.mark.skipif(not HELLO, reason="needs the built example")
 @pytest.mark.parametrize("level", ["notset", " debug ", "loud", ""])
 def test_a_level_that_says_nothing_leaves_that_of_the_settings(
-    site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, level: str
+    site: Path, monkeypatch: pytest.MonkeyPatch, level: str
 ) -> None:
     monkeypatch.setenv("JARVIS_LOG_LEVEL", level)
-    options = [f"--state-dir={site}", f"--port={_free()}", "--local"]
-    python = _told_by_python(tmp_path, "[logging]\nlevel = 'warning'\n", options)
-    assert python["log_level"] == ("DEBUG" if "debug" in level else "WARNING")
-    assert _told_by_itself(options)["log_level"] == python["log_level"]
+    _set("[logging]\nlevel = 'warning'\n")
+    told = _told_by_itself([f"--state-dir={site}", f"--port={_free()}", "--local"])
+    assert told["log_level"] == ("DEBUG" if "debug" in level else "WARNING")
 
 
 @pytest.mark.skipif(not HELLO, reason="needs the built example")
-def test_a_site_without_accounts_is_told_so(site: Path, tmp_path: Path) -> None:
-    options = [f"--state-dir={site}", f"--port={_free()}", "--local"]
-    python = _told_by_python(tmp_path, "", options)
-    accounts = python["accounts"]
-    assert isinstance(accounts, dict)
+def test_a_site_without_accounts_is_told_so(site: Path) -> None:
+    port = _free()
+    _set("")
+    told = _alike(_told_by_itself([f"--state-dir={site}", f"--port={port}", "--local"]))
+    accounts = told["accounts"]
     assert accounts["local"] is True
     assert (accounts["google"], accounts["discord"], accounts["spotify"]) == (None, None, None)
-    port = options[1].partition("=")[2]
     here = [f"127.0.0.1:{port}", f"http://127.0.0.1:{port}"]
-    assert all(host == here for host in python["hosts"])
-    assert _alike(_told_by_itself(options)) == _alike(python)
+    assert all(host == here for host in told["hosts"])
+    SAID.holds("told without accounts", _kept(told, site, str(port)))
+
+
+@pytest.mark.skipif(not HELLO, reason="needs the built example")
+def test_the_receipt_of_every_sentence_is_known(site: Path) -> None:
+    _set("")
+    told = _told_by_itself([f"--state-dir={site}", f"--port={_free()}", "--local"])
+    known = re.compile(told["accounts"]["shown"]["receipt"])
+    sentences = verification.TEXTS["known"].values()
+    assert sentences
+    for sentence in sentences:
+        assert known.fullmatch(sentence)
+        assert not known.match(f"{sentence}x")
 
 
 needs_web = pytest.mark.skipif(not WEB, reason="needs the built program")
@@ -282,7 +286,6 @@ url = "https://127.0.0.1:1/"
 [research]
 searxng_url = "http://127.0.0.1:1"
 [webchat]
-server = "rust"
 """
 WRONG = "jarvisctl webchat: error: "
 SCRIPT_KEY = "dGhlIHNhbXBsZSBub25jZQ=="
@@ -429,55 +432,34 @@ def _rights(folder: Path) -> dict[str, str]:
 
 @needs_web
 @pytest.mark.parametrize("secure", [False, True], ids=["behind a tunnel", "with a certificate"])
-@pytest.mark.parametrize("first", ["python", "rust"], ids=["Python alone", "Python first"])
-def test_both_ways_to_start_serve_the_same_site(
-    site: Path, tmp_path: Path, secure: bool, first: str
-) -> None:
+def test_a_site_answers_and_logs_as_it_did(site: Path, secure: bool) -> None:
     kept = _seeded(site)
-    second = tmp_path / "another"
-    shutil.copytree(site, second)
-    _starts_with("python", WEB, first)
+    _set(APART, "https://127.0.0.1:1/v1")
     more = [f"--origin={SITE}", f"--page={PAGE}", *(["--https"] if secure else [])]
-    answers, logged = [], [Counter[tuple[object, ...]]()]
-    for folder, start in ((second, _by_itself), (site, _by_python)):
-        port = _free()
-        with _running(start(*_options(folder, *more, port=port)), "listening") as server:
-            assert _bound(port) == {("tcp", HERE), *([("udp", HERE)] if secure else [])}
-            on = Asked(port, dict(kept), secure)
-            answers.append({name: _asked(step, on) for name, step in STEPS.items()})
-            for host in ("evil.example", f"127.0.0.1:{port}", f"localhost:{port}", ""):
-                said = _asked(STEPS["me"], on, host or "chat.example.test, evil.example")
-                answers[-1][f"host {host.partition(':')[0]}"] = said
-            logged.append(_logged(logged[-1].total()))
-            if start is _by_itself:
-                server.send_signal(signal.SIGTERM)
-                assert server.wait(40) == 0
-    if first == "python":  # which then also writes the lines of what the program answers
-        for lines in logged:
-            for process, *line in list(lines.elements()):
-                lines[process, *line] -= 1
-                lines["either", *line] += 1
-    assert +logged[1] == +logged[2]
-    assert logged[1].total() > 5
-    answers.reverse()
-    for name, said in answers[0].items():
-        assert answers[1][name] == said, name
-    assert "HTTP/1.1 200" in answers[1]["me, the owner"]
-    assert answers[1]["me, turned away"] == answers[1]["me, a stranger"]
-    leads = re.search(r"\r\nLocation: (\S+)", answers[1]["sign in with Google"])
+    port = _free()
+    with _running(_by_itself(*_options(site, *more, port=port)), "listening") as server:
+        assert _bound(port) == {("tcp", HERE), *([("udp", HERE)] if secure else [])}
+        on = Asked(port, dict(kept), secure)
+        answers = {name: _asked(step, on) for name, step in STEPS.items()}
+        for host in ("evil.example", f"127.0.0.1:{port}", f"localhost:{port}", ""):
+            said = _asked(STEPS["me"], on, host or "chat.example.test, evil.example")
+            answers[f"host {host.partition(':')[0]}{', encrypted' * secure}"] = said
+        logged = _logged(len(answers))
+        server.send_signal(signal.SIGTERM)
+        assert server.wait(40) == 0
+    offers = 'Alt-Svc: h3=":PORT"; ma=86400\r\n'
+    for name, said in answers.items():
+        assert (offers in said) == (secure and bool(said)), name
+        SAID.holds(f"asked: {name}", plain(said.replace(offers, "")))
+    # Which of the two programs answered is not compared: Python did, some of them.
+    lines = [["either", *line] for _, *line in logged.elements()]
+    SAID.holds("logged", sorted(lines, key=repr))
+    assert "HTTP/1.1 200" in answers["me, the owner"]
+    assert answers["me, turned away"] == answers["me, a stranger"]
+    leads = re.search(r"\r\nLocation: (\S+)", answers["sign in with Google"])
     assert leads is not None
     assert urlsplit(leads[1]).hostname == "accounts.google.com"
-    python, ours = _rights(site), _rights(second)
-    assert {name: ours.get(name) for name in python} == python
-    # What is only made when it is needed there exists here from the start.
-    assert {name for name in ours if name not in python} <= {
-        "consent.sqlite3",
-        "devices.sqlite3",
-        "artifacts.sqlite3",
-        "sites.sqlite3",
-        "usage.sqlite3",
-    }
-    assert all(mode in {"600", "700"} for mode in ours.values()), ours
+    assert set(_rights(site).values()) <= {"600", "700"}
 
 
 def _tables(folder: Path) -> dict[str, list[tuple[object, ...]]]:
@@ -493,21 +475,13 @@ def _tables(folder: Path) -> dict[str, list[tuple[object, ...]]]:
 
 
 @needs_web
-def test_a_new_site_has_every_table_before_its_first_request(site: Path, tmp_path: Path) -> None:
+def test_a_new_site_has_every_table_before_its_first_request(site: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
-    python = tmp_path / "by python"
-    python.mkdir(mode=0o700)
-    store = AuthStore(python / "access.sqlite3")
-    Consent(python / "consent.sqlite3").accepted("nobody")
-    DeviceStore(python / "devices.sqlite3").computers()
-    UsageStore(python / "usage.sqlite3", owner=store.is_owner).usage("nobody")
-    ArtifactStore(python / "artifacts.sqlite3").prepare()
-    SiteStore(python / "sites.sqlite3").prepare()
     command = [WEB, "serve", "/usr/bin/false", *_options(site, port=_free())]
     done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=60)
     assert (done.returncode, done.stdout) == (1, "")
     assert "behind-it-did-not-start" in done.stderr
-    assert _tables(site) == _tables(python)
+    SAID.holds("tables", _tables(site))
     assert set(_rights(site).values()) == {"600", "700"}
 
 
@@ -577,31 +551,22 @@ def _of_this_pc(on: Asked) -> dict[str, str]:
 
 @needs_web
 @pytest.mark.skipif(not TOOLS, reason="needs what reads the memories (JARVIS_TOOLS_PROGRAM)")
-def test_a_site_without_accounts_answers_this_pc_alone(site: Path, tmp_path: Path) -> None:
-    answers, folders = [], [site, tmp_path / "with the program", tmp_path / "the program first"]
-    for folder in folders[1:]:
-        folder.mkdir(mode=0o700)
-    own = f"program = {json.dumps(WEB)}\n"
-    starts = (("", _by_python), (own, _by_python), ("", _by_itself))
-    for folder, (more, start) in zip(folders, starts, strict=True):
-        tools = f"[tools]\nprogram = {json.dumps(TOOLS)}\n"
-        _set(tools + APART + more, "https://127.0.0.1:1/v1")
-        port = _free()
-        with _running(start(f"--state-dir={folder}", f"--port={port}", "--local"), "listening"):
-            answers.append(_of_this_pc(Asked(port, {})))
-    for name, python in answers[0].items():
-        assert (name, answers[1][name]) == (name, python)
-        assert (name, answers[2][name]) == (name, python)
-    assert '"local": true' in answers[2]["/api/me before the terms"]
-    assert '"owner": false' in answers[2]["/api/me after"]
-    assert '"theme": "dark"' in answers[2]["/api/preferences after"]
-    assert "HTTP/1.1 403" in answers[2]["/api/chats before the terms"]
-    assert "HTTP/1.1 200" in answers[2]["/api/chats after"]
-    assert "HTTP/1.1 400" in answers[2]["/auth/logout after"]
-    rights = [_rights(folder) for folder in folders]
-    assert rights[2] == rights[1]
-    assert rights[0].items() <= rights[1].items()  # the program makes them all at its start
-    assert "access.sqlite3" not in rights[1], "nobody signs in"
+def test_a_site_without_accounts_answers_this_pc_alone(site: Path) -> None:
+    _set(f"[tools]\nprogram = {json.dumps(TOOLS)}\n{APART}", "https://127.0.0.1:1/v1")
+    port = _free()
+    with _running(_by_itself(f"--state-dir={site}", f"--port={port}", "--local"), "listening"):
+        answers = _of_this_pc(Asked(port, {}))
+    for name, said in answers.items():
+        SAID.holds(f"without accounts: {name}", plain(said))
+    assert '"local": true' in answers["/api/me before the terms"]
+    assert '"owner": false' in answers["/api/me after"]
+    assert '"theme": "dark"' in answers["/api/preferences after"]
+    assert "HTTP/1.1 403" in answers["/api/chats before the terms"]
+    assert "HTTP/1.1 200" in answers["/api/chats after"]
+    assert "HTTP/1.1 400" in answers["/auth/logout after"]
+    rights = _rights(site)
+    assert set(rights.values()) <= {"600", "700"}
+    assert "access.sqlite3" not in rights, "nobody signs in"
 
 
 @needs_web
@@ -644,18 +609,16 @@ def _tidies(pid: int) -> list[str]:
     """What the threads that tidy up after a while are called."""
     tasks = Path(f"/proc/{pid}/task").glob("*/comm")
     names = (task.read_text("utf-8").strip() for task in tasks)
-    return [name for name in names if name in {"jarvis-sweep", "jarvis-webchat-"}]
+    return [name for name in names if name == "jarvis-sweep"]
 
 
 @needs_web
-@pytest.mark.parametrize("first", ["python", "rust"], ids=["Python alone", "the program first"])
-def test_one_of_the_two_tidies_up(site: Path, first: str) -> None:
+def test_one_of_the_two_tidies_up(site: Path) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     port = _free()
-    command = _by_python if first == "python" else _by_itself
-    with _running(command(*_options(site, port=port)), f":{port}") as server:
+    with _running(_by_itself(*_options(site, port=port)), f":{port}") as server:
         started = [server.pid, *_children(server.pid)]
-        assert len(started) > 1 or first == "python"
+        assert len(started) > 1
         assert [pid for pid in started if _tidies(pid)] == [server.pid]
 
 
@@ -671,14 +634,6 @@ def _refused(*options: str) -> tuple[int, str]:
     assert not done.stdout
     assert done.stderr.count("\n") == 1, done.stderr
     return done.returncode, done.stderr.strip()
-
-
-def _refused_by_python(*options: str) -> tuple[int, str]:
-    done = subprocess.run(
-        _by_python(*options), capture_output=True, text=True, check=False, timeout=60
-    )
-    assert not done.stdout
-    return done.returncode, done.stderr.strip().splitlines()[-1]
 
 
 REFUSED = {
@@ -702,7 +657,7 @@ REFUSED = {
 
 @needs_web
 @pytest.mark.parametrize("name", REFUSED)
-def test_what_cannot_be_served_is_refused_with_the_words_of_python(site: Path, name: str) -> None:
+def test_what_cannot_be_served_is_refused(site: Path, name: str) -> None:
     _set(APART, "https://127.0.0.1:1/v1")
     options = _options(site, port=_free())
     for word in REFUSED[name]:
@@ -711,7 +666,11 @@ def test_what_cannot_be_served_is_refused_with_the_words_of_python(site: Path, n
         options += [word] if value or not given else []
     if name == "accounts without disks of their own":
         options = [option for option in options if not option.startswith("--fuse2fs")]
-    assert _refused(*options) == _refused_by_python(*options)
+    ours = _refused(*options)
+    SAID.holds(
+        f"refused: {name}",
+        nameless(ours, (str(site), "SITE"), (options[1].partition("=")[2], "PORT")),
+    )
     assert not list(site.glob("tls*"))
 
 
@@ -734,7 +693,7 @@ def test_credentials_that_are_open_or_wrong_are_not_used(site: Path, tmp_path: P
     ):
         spoil()
         ours = _refused(*options)
-        assert ours == _refused_by_python(*options)
+        SAID.holds("refused: credentials", nameless(ours, (str(site), "SITE")))
         assert ours[0] == 2
 
 
@@ -749,9 +708,9 @@ def test_a_key_that_others_can_read_is_not_used_and_said_to_be_open(site: Path) 
     ):
         spoil()
         ours = _refused(*options)
-        assert ours == _refused_by_python(*options)
         assert ours[0] == 2
         assert str(key) in ours[1]
+        SAID.holds(f"refused: an open key {key.is_symlink()}", nameless(ours, (str(site), "SITE")))
 
 
 @needs_web
@@ -776,7 +735,8 @@ def test_files_that_make_no_certificate_are_refused_by_name(site: Path, tmp_path
 def test_nothing_is_served_without_the_key_of_the_model_server(site: Path) -> None:
     _set(APART)  # whose key is for another address
     options = _options(site, port=_free())
-    assert _refused(*options) == _refused_by_python(*options)
+    ours = _refused(*options)
+    SAID.holds("refused: no key", nameless(ours, (str(site), "SITE")))
     assert _rights(site) == {".": "700"}
 
 
@@ -852,49 +812,55 @@ def _by_jarvisctl(*options: str) -> list[str]:
     return [CTL, "command", str(ROOT / ".venv"), "webchat", "serve", *options]
 
 
-def _starts_with(first: str, program: str, server: str = "rust") -> None:
-    more = f"start = {json.dumps(first)}\nprogram = {json.dumps(program)}\n"
-    _set(APART.replace('server = "rust"', f'server = "{server}"') + more, "https://127.0.0.1:1/v1")
+def _chooses(program: str, more: str = "") -> None:
+    _set(f"{APART}program = {json.dumps(program)}\n{more}", "https://127.0.0.1:1/v1")
+
+
+# Whether the program behind `jarvisctl` or Python, where that one is not built, is asked to serve.
+STARTS = {"the program": _by_jarvisctl, "Python": _by_python}
+RETIRED = 'server = "python"\nstart = "python"\n'
 
 
 @needs_ctl
-@pytest.mark.parametrize(
-    ("server", "first", "programs"),
-    [
-        ("rust", "python", ["python", "jarvis-web"]),
-        ("rust", "rust", ["jarvis-web", "python"]),
-        ("python", "rust", ["python"]),
-    ],
-)
-def test_the_settings_say_which_program_is_first(
-    site: Path, server: str, first: str, programs: list[str]
-) -> None:
-    _starts_with(first, WEB, server)
-    with _running(_by_jarvisctl(*_options(site, port=_free())), "listening") as started:
-        # The process that was started is the server, so a unit's signals reach it.
+@pytest.mark.parametrize("asked", STARTS)
+@pytest.mark.parametrize("more", ["", RETIRED], ids=["now", "settings of before"])
+def test_the_command_starts_jarvis_web(site: Path, asked: str, more: str) -> None:
+    _chooses(WEB, more)
+    with _running(STARTS[asked](*_options(site, port=_free())), "listening") as started:
+        pids = [started.pid, *_children(started.pid)]
+        if asked == "Python":  # which passes a stop on
+            pids += _children(pids[1])
         found = []
-        for pid in (started.pid, *_children(started.pid)):
+        for pid in pids:
             words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
             if words[0] in {b"", b"/usr/bin/systemd-run"}:  # it found no systemd, and ends
                 continue
             found.append(Path(words[0].decode()).name)
-            # What either makes is for the user alone.
-            assert "Umask:\t0077" in Path(f"/proc/{pid}/status").read_text("utf-8")
-        assert found == programs
+            if pid in pids[-2:]:  # what either makes is for the user alone
+                assert "Umask:\t0077" in Path(f"/proc/{pid}/status").read_text("utf-8")
+        # Behind the program of `jarvisctl` the process that was started is the server.
+        assert found == [*(["python"] if asked == "Python" else []), "jarvis-web", "python"]
+        web = pids[-2]
+        environment = Path(f"/proc/{web}/environ").read_bytes().split(b"\0")
+        assert b"MALLOC_MMAP_THRESHOLD_=1048576" in environment
+        started.terminate()
+        assert started.wait(40) == 0
+        assert not Path(f"/proc/{web}/cmdline").exists()
 
 
 @needs_ctl
+@pytest.mark.parametrize("asked", STARTS)
 def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
-    site: Path, tmp_path: Path
+    site: Path, tmp_path: Path, asked: str
 ) -> None:
     other = tmp_path / "jarvis-web"
     other.write_text("#!/bin/sh\necho jarvis-web 0 protocol 1 sources none\n", encoding="utf-8")
     for mode in (None, 0o700):
         program = tmp_path / "nothing" if mode is None else other
         other.chmod(mode or 0o600)
-        _starts_with("rust", str(program))
+        _chooses(str(program), RETIRED)
         done = subprocess.run(
-            _by_jarvisctl(*_options(site, port=_free())),
+            STARTS[asked](*_options(site, port=_free())),
             capture_output=True,
             text=True,
             check=False,
@@ -903,13 +869,15 @@ def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
         assert (done.returncode, done.stdout) == (127, "")
         assert str(program) in done.stderr
         assert "jarvisctl update --apply" in done.stderr
-        assert done.stderr.count("\n") == 1
+        lines = done.stderr.splitlines()
+        assert [line for line in lines if "is no longer read" not in line] == lines[-1:]
+        assert "webchat.start is no longer read" in done.stderr
     assert _rights(site) == {".": "700"}
 
 
 @needs_ctl
 def test_python_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
-    _starts_with("rust", WEB)
+    _chooses(WEB)
     short = _by_jarvisctl("--port=8765")
     done = subprocess.run(short, capture_output=True, text=True, check=False, timeout=60)
     assert done.returncode == 2

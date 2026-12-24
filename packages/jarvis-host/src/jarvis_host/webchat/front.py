@@ -21,7 +21,6 @@ import sqlite3
 import threading
 import time
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 from urllib.parse import urlsplit
 
@@ -60,6 +59,7 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.http_base import PERMISSIONS, Handed
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES
 from jarvis_host.webchat.pagefiles import ASSET_DIR, ASSETS, CSP
+from jarvis_host.webchat.program import MEMORY, NAME, PROTOCOL, problem
 from jarvis_host.webchat.program_line import ProgramLine
 from jarvis_host.webchat.server import MAX_CONNECTIONS, Server, assistant_name
 from jarvis_host.webchat.services import public_status
@@ -70,20 +70,15 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
     from types import TracebackType
 
-    from jarvis.config_webchat import WebchatConfig
     from jarvis.model import StrataModel
     from jarvis_host.webchat.auth import OAuthProvider
     from jarvis_host.webchat.profile import SpotifyLink
     from jarvis_host.webchat.server import Site
 
 LOG = logging.getLogger(__name__)
-NAME: Final = "jarvis-web"
-# Both ends must speak the same one: raise it in contracts/doctor.json with `PROTOCOL` in
-# host-rs/web/src/link.rs.
-PROTOCOL: Final[int] = contract.doctor()["programs"][NAME]
-BUILT = hostprogram.BUILT / NAME
 REQUEST: Final = b"request"  # what comes with the socket of one
 LARGEST_QUESTION: Final = 64 * 1024
 # Connections that may wait while the program is started again.
@@ -91,26 +86,12 @@ BACKLOG: Final[int] = contract.LIMITS["web_server"]["waiting"]
 CRASHES: int = 5  # within `CRASH_WINDOW_S`, and the Python server takes over
 CRASH_WINDOW_S = 60.0
 HEAD_S = 10.0  # as `Server` gives a connection it accepted
-# Blocks of this many bytes and more go back to the system once they are freed. Without it glibc
-# raises the limit to the size of the largest call so far, up to 32 MiB (mallopt(3)). Each thread
-# may then hold smaller blocks for good.
-MEMORY: Final = {"MALLOC_MMAP_THRESHOLD_": str(1024 * 1024)}
 
 
 class FrontError(Exception):
     """The program could not be started, and why."""
 
     wordless = True
-
-
-def program(settings: WebchatConfig) -> Path:
-    """Return the program to start: the one named in the settings, or the checkout's own build."""
-    return Path(settings.program).expanduser() if settings.program else BUILT
-
-
-def problem(path: Path) -> str:
-    """Return why the program at `path` cannot be used, or "" when it can."""
-    return hostprogram.problem(path, NAME, PROTOCOL)
 
 
 def serve_http(path: Path, port: int, site: Site) -> FrontServer:

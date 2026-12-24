@@ -5,13 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from jarvis_host.webchat import front
+from jarvis_host.webchat import program as web
 
 
 def _find() -> Path | None:
     if named := os.environ.get("JARVIS_WEB_PROGRAM"):  # the CI job that builds it, never skipped
         return Path(named)
-    return None if front.problem(front.BUILT) else front.BUILT
+    return None if web.problem(web.BUILT) else web.BUILT
 
 
 PROGRAM = _find()

@@ -37,7 +37,6 @@ from jarvis.model import StrataModel
 from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
 from jarvis_host.notes import NotesStore
 from jarvis_host.spotify.auth import TokenStore
-from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import memories
 from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
@@ -314,23 +313,6 @@ def test_another_log_in_place_of_an_older_audit_log_is_not_copied(place: Place) 
     kept = [item for item in place.mine.rglob("audit*") if not item.is_symlink()]
     assert kept
     assert not any(b"theirs alone" in item.read_bytes() for item in kept)
-    place.untouched()
-
-
-@pytest.mark.parametrize("part", [*STATE, "state/jarvis/logs"])
-def test_old_logs_behind_a_link_are_not_deleted(place: Place, part: str) -> None:
-    for profile in (place.mine, place.theirs):
-        old = state_folder(profile) / "logs" / "2020-01-01"
-        old.mkdir(parents=True)
-        (old / "web.jsonl").write_text("{}\n")
-    place.link(part)
-    elsewhere = place.profiles.parent / "theirs"
-    place.theirs.rename(elsewhere)  # not a profile itself, whose own old logs do go
-    place.theirs = elsewhere
-    (place.mine / part).unlink()
-    (place.mine / part).symlink_to(elsewhere / part)
-    place.before = _seen(place.theirs)
-    entry.forget_worker_logs(place.profiles, 7)
     place.untouched()
 
 

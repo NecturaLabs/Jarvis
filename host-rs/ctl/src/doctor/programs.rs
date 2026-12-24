@@ -47,17 +47,8 @@ pub(super) fn all(known: &Known) -> Part {
         let set = text(&values["agent"]["engine_program"]);
         look(&mut part, "program_engine", ENGINE, set, "program_needed");
     }
-    if values["webchat"]["server"] == "rust" {
-        let needed = match starts_the_web(values) {
-            true => "program_starts",
-            false => "program_web_needed",
-        };
-        let set = text(&values["webchat"]["program"]);
-        look(&mut part, "program_web", WEB, set, needed);
-    } else {
-        let what = say("program_web_python", &[]);
-        part.add(Check::new(false, what, say("program_web_python_fix", &[])).into());
-    }
+    let set = text(&values["webchat"]["program"]);
+    look(&mut part, "program_web", WEB, set, "program_starts");
     let set = text(&values["webchat"]["engine_program"]);
     look(
         &mut part,
@@ -107,12 +98,6 @@ fn filters(known: &Known, why: Option<&str>, part: &mut Part) {
     if let Some(why) = why {
         part.note("filter_none", &[("why", why)]);
     }
-}
-
-/// Whether `jarvis-web` is the first program of Jarvis Web, and not Python.
-pub fn starts_the_web(values: &Map<String, Value>) -> bool {
-    let of = &values["webchat"];
-    of["server"] == "rust" && of["start"] == "rust"
 }
 
 /// The `jarvis-web` that the settings choose, or why it cannot be used and what mends that.

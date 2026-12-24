@@ -15,7 +15,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,8 +30,8 @@ from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import front, maintenance, server
+from jarvis_host.webchat import program as web
 from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.front import FrontError, FrontServer
@@ -542,100 +541,33 @@ def _script(path: Path, body: str) -> Path:
     return path
 
 
-@pytest.mark.parametrize(
-    ("body", "why"),
-    [
-        (None, "there is no program at"),
-        ("exit 1", "does not run"),
-        ("echo jarvis-web 0.1.0 protocol 0", "built from another version"),
-        ("echo something else", "built from another version"),
-    ],
-)
-def test_without_a_usable_program_the_python_server_serves(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, body: str | None, why: str
-) -> None:
-    path = tmp_path / "jarvis-web"
-    if body is not None:
-        _script(path, body)
-    assert why in front.problem(path)
-    with pytest.raises(FrontError, match=why):
-        front.serve_http(path, 0, _site(tmp_path))
-    settings = WebchatConfig(program=str(path))
-    with entry.listener(0, _site(tmp_path), None, settings) as running:
-        assert isinstance(running, Server)
-    said = caplog.text
-    assert "The Python server holds the address" in said
-    assert why in said
-    assert str(tmp_path) not in said
-
-
-def test_the_logs_a_worker_once_wrote_itself_are_kept_as_long_as_others(tmp_path: Path) -> None:
-    (tmp_path / "disk").mkdir()
-    (tmp_path / "profiles").symlink_to(tmp_path / "disk")
-    logs = tmp_path / "disk" / "someone" / "state" / "jarvis" / "logs"
-    today = datetime.now().astimezone().date()
-    yesterday, old = ((today - timedelta(days)).isoformat() for days in (1, 8))
-    for day in (old, yesterday):
-        (logs / day).mkdir(parents=True)
-        (logs / day / "00-00-00-web.jsonl").write_text("{}\n", encoding="utf-8")
-    elsewhere = tmp_path / "elsewhere"
-    (elsewhere / "2026-01-01").mkdir(parents=True)
-    linked = tmp_path / "disk" / "other" / "state" / "jarvis"
-    linked.mkdir(parents=True)
-    (linked / "logs").symlink_to(elsewhere)
-
-    entry.forget_worker_logs(tmp_path / "profiles", 7)
-
-    assert [day.name for day in logs.iterdir()] == [yesterday]
-    assert (elsewhere / "2026-01-01").exists()
-
-
 def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SOMETHING_OF_THE_SERVER", "1")
-    says = f'[ -z "$SOMETHING_OF_THE_SERVER" ] && echo jarvis-web 0.1.0 protocol {front.PROTOCOL}'
+    says = f'[ -z "$SOMETHING_OF_THE_SERVER" ] && echo jarvis-web 0.1.0 protocol {web.PROTOCOL}'
     path = _script(tmp_path / "jarvis-web", says)
-    assert not front.problem(path)
+    assert not web.problem(path)
     monkeypatch.chdir(tmp_path)
     for name in ("jarvis-web", "./jarvis-web", "~nobody-by-this-name/jarvis-web"):
         with pytest.raises(ValueError, match="whole path"):
             WebchatConfig(program=name)
-    assert (
-        front.program(WebchatConfig(program="~/bin/jarvis-web")) == Path.home() / "bin/jarvis-web"
-    )
-
-
-def test_the_python_server_serves_alone_when_it_is_chosen(tmp_path: Path) -> None:
-    site = _site(tmp_path)
-    with entry.listener(0, site, None, WebchatConfig(server="python")) as running:
-        assert isinstance(running, Server)
-        # From its start on, not from when somebody first asks for an artifact.
-        with closing(sqlite3.connect(site.root / "artifacts.sqlite3")) as db:
-            assert db.execute("SELECT count(*) FROM built_since").fetchone() == (1,)
+    assert web.program(WebchatConfig(program="~/bin/jarvis-web")) == Path.home() / "bin/jarvis-web"
 
 
 def test_without_a_setting_the_program_is_the_one_of_the_checkout() -> None:
-    assert front.program(WebchatConfig()) == front.BUILT
-    assert front.BUILT.parents[2] == Path(__file__).parents[1] / "host-rs"
+    assert web.program(WebchatConfig()) == web.BUILT
+    assert web.BUILT.parents[2] == Path(__file__).parents[1] / "host-rs"
 
 
-@needs_program
-def test_the_program_holds_the_address_unless_python_is_chosen(tmp_path: Path) -> None:
-    assert not front.problem(program())
-    settings = WebchatConfig(program=str(program()))
-    with entry.listener(0, _site(tmp_path), None, settings) as running:
-        assert isinstance(running, FrontServer)
-
-
-def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) -> None:
-    path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {front.PROTOCOL}")
-    cfg = Config(webchat=WebchatConfig(server="rust", start="python", program=str(path)))
+def test_doctor_says_whether_the_program_can_serve(tmp_path: Path) -> None:
+    path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {web.PROTOCOL}")
+    cfg = Config(webchat=WebchatConfig(program=str(path)))
     assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
     _script(path, "echo jarvis-web 0.1.0 protocol 0")
     ((ok, what, fix),), notes = doctor.web_program_check(cfg)
     assert not ok
-    assert "another version of Jarvis, so Jarvis Web answers no message" in what
+    assert "another version of Jarvis, so Jarvis Web does not start" in what
     assert "run cargo build --release" in fix
     assert str(path) in fix  # where the new one goes, as it lies in no checkout
     assert not notes
@@ -643,13 +575,7 @@ def test_doctor_says_whether_the_program_can_hold_the_address(tmp_path: Path) ->
     ((ok, what, _),), notes = doctor.web_program_check(cfg)
     assert not ok
     assert what.startswith("Jarvis Web's Rust program: there is no program at")
-    assert what.endswith("so Jarvis Web answers no message")
-    assert not notes
-    alone = Config(webchat=WebchatConfig(server="python"))
-    ((ok, what, fix),), notes = doctor.web_program_check(alone)
-    assert not ok
-    assert what == '`[webchat] server` is "python", so Jarvis Web answers no message'
-    assert 'server = "rust"' in fix
+    assert what.endswith("so Jarvis Web does not start")
     assert not notes
 
 

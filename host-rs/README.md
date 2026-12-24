@@ -13,9 +13,9 @@ publishes the programs for installs without Cargo ([ADR 0077](../docs/adr/0077-b
 
 ## `web`: `jarvis-web`
 
-Holds Jarvis Web's address in front of the Python server
-([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md)). `jarvisctl webchat serve` starts it when
-`[webchat] server` is `rust` ([web chat](../docs/web-chat.md#the-rust-front)).
+Serves Jarvis Web, with Python behind it
+([ADR 0070](../docs/adr/0070-the-web-server-moves-to-rust.md)). `jarvisctl webchat serve` starts it
+([web chat](../docs/web-chat.md#the-rust-front)).
 
 | File | Holds |
 |---|---|
@@ -54,10 +54,10 @@ Holds Jarvis Web's address in front of the Python server
 | `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
-| `web/src/start.rs` | `jarvis-web serve`: this program first, with the Python server behind it for what only that one does |
+| `web/src/start.rs` | `jarvis-web serve`: reads what a site is served with, and starts Python behind it for what only Python does |
 | `web/src/toolhost/` | `jarvis-web tools`: runs a request's tools in a sandbox for this server, and says what the model is told and which tools it has. `host.rs` takes the calls, `record.rs` holds what the request did and checked, `edits.rs` the files it changes, `sites.rs` its sites, `settings.rs` the profile's settings within the server's limits. Pages are read by `jarvis_host.reader`, in Python |
 | `web/src/sweep.rs` | What `jarvis-web serve` tidies up every six hours: recordings that nobody sent, old logs, and chats that were quiet for a week, which it compresses |
-| `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page, which Python tells the program when Python is first |
+| `serving/src/options.rs`, `told.rs` | What a site is served with: the options, the settings, the credentials and the rules of the page |
 | `serving/src/certificate.rs` | The certificate the server makes for itself, kept while it is good for the site's name |
 | `accounts/src/lib.rs`, `site.rs` | How those files are opened, made and changed, and what the owner switches with a file: maintenance and the web filters |
 | `store/` | The other files of accounts: computers, consent, settings, chats, artifacts and sites |

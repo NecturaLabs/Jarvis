@@ -19,7 +19,7 @@ from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
 from jarvis_host.enginelink import BUILT, problem
-from jarvis_host.webchat import front
+from jarvis_host.webchat import program as web
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.shell import BWRAP
 from jarvis_host.webchat.videos import VideoHost
@@ -68,7 +68,7 @@ def require_engine() -> None:
 
 def require_tools() -> None:
     """Skip where the program of the tools is not built, unless this run is to test it."""
-    if why := front.problem(WEB):
+    if why := web.problem(WEB):
         if os.environ.get("JARVIS_NEEDS_SANDBOX"):
             pytest.fail(why)
         pytest.skip(f"build jarvis-web first: {why}")

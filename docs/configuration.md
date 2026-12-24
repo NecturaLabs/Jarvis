@@ -1460,16 +1460,16 @@ Jarvis Web runs the tools of a request with its own program, `jarvis-web`, so `g
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `server` | `"rust"` | `"python"`, `"rust"` | With `"rust"` the program `jarvis-web` holds the address and answers every request, with the Python server behind it for the work of a request. Without a usable program while `start = "python"`, and with `server = "python"`, the Python server holds the address alone and tells people that Jarvis is under maintenance; `jarvisctl doctor` names the cause and the repair. |
-| `start` | `"rust"` | `"python"`, `"rust"` | Which of the two is started first. With `"python"` the Python server reads the settings, makes the tables of accounts and starts `jarvis-web` in front of it. With `"rust"` `jarvis-web` does that itself and starts the Python server for what only that one does. This needs `server = "rust"` and a usable program. Without one Jarvis Web does not start and says what to do. |
-| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. |
+| `program` | `""` | a whole path, or one from `~` | The `jarvis-web` that serves Jarvis Web. Empty: the one built in the checkout, `host-rs/target/release/jarvis-web`. Without a usable program Jarvis Web does not start, and says what to do. |
 | `engine_program` | `""` | a whole path, or one from `~` | The `jarvis-engine` that answers the requests. Empty: the one built in the checkout, `host-rs/target/release/jarvis-engine`. Without a usable program the server runs and tells people that it is under maintenance; the log says why. |
+
+`server` and `start`, `engine` and `engine_accounts` of earlier versions are no longer read.
 
 ## `[testers]`: tester accounts and their limits
 
 Only the web chat's backend reads this section ([ADR 0061](adr/0061-testers-run-jarvis-on-their-own-computer.md)).
 Every account has a tier: T0 has no limit, T1 is the default, and your own `--owner` account is T0. You give
-an account another tier with `python -m jarvis.webchat --state-dir … --tier T2 <account>` or on the Accounts
+an account another tier with `jarvisctl webchat tier T2 <account> --state-dir …` or on the Accounts
 page. A tier's five-hour window starts at the account's first call and ends five hours later; its week
 resets at a fixed time set by the account's first use. The web chat and the CLI count against the same
 limits. Tokens are the ones Strata reports for a call, prompt and reply together. [Testers](testers.md)

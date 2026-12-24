@@ -1,5 +1,5 @@
 //! `jarvisctl webchat`: who may enter Jarvis Web, what each account may use and has used, and what
-//! the owner switches. `serve` starts `jarvis-web` or is Python's.
+//! the owner switches. `serve` starts `jarvis-web`.
 //!
 //! Every rule about an account is `jarvis_accounts`', which the web server has too. The two share
 //! the files, so a server that runs goes by a change from its next request on. All this acts, so once
@@ -39,7 +39,7 @@ const ACCESS_WAIT: Duration = Duration::from_secs(5);
 const USAGE_WAIT: Duration = Duration::from_secs(10);
 /// How the script ends without its program, too: systemd does not start the server again then.
 const NO_PROGRAM: u8 = 127;
-/// `MEMORY` in `webchat/front.py` says why.
+/// `MEMORY` in `webchat/program.py` says why.
 const LARGE: (&str, &str) = ("MALLOC_MMAP_THRESHOLD_", "1048576");
 /// How far back `usage` looks at what the model server had in its cache.
 const DAY: f64 = 86_400.0;
@@ -92,10 +92,9 @@ pub fn does(asked: &Asked) -> bool {
     asked.action.is_some_and(|action| action != "serve") && asked.is_whole()
 }
 
-/// Becomes `jarvis-web`, when the settings say that it is the first program of Jarvis Web. `None` for
-/// Python, which starts that program otherwise and says what is wrong with a line or the settings.
+/// Becomes `jarvis-web`. `None` for Python, which says what is wrong with a line or the settings.
 ///
-/// Nothing serves in its place when it cannot be used: the owner chose it, and is told what to do.
+/// Nothing serves in its place when it cannot be used: the owner is told what to do.
 pub fn serve(asked: &Asked, options: &[&str], environment: &Path) -> Option<Answer> {
     if !asked.is_whole() {
         return None;
@@ -103,9 +102,6 @@ pub fn serve(asked: &Asked, options: &[&str], environment: &Path) -> Option<Answ
     let python = environment.join("bin/python");
     let place = Place::chosen(&python)?;
     let Settings { values, notes } = status::settings(&place)?;
-    if !programs::starts_the_web(&values) {
-        return None;
-    }
     let home = Folders::of_user()?.home;
     let program = programs::of_the_web(&values, environment.parent()?, &home);
     let mut command = Command::new(program.as_deref().unwrap_or(Path::new("")));

@@ -16,7 +16,7 @@ from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
-from jarvis_host.webchat.__main__ import print_usage
+from jarvis_host.cli.webchat_accounts import print_usage
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.browsers import browser_of
 from jarvis_host.webchat.chat import ChatService

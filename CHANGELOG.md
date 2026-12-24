@@ -10,10 +10,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
-  compresses quiet chats. `start = "python"` under `[webchat]` goes back.
-- When Python starts first and has no usable `jarvis-web`, Jarvis Web says that it is under maintenance. A request that was
-  cut goes on once the program runs again, unless it is stopped before that. `jarvisctl doctor` then fails and names the
-  cause and the repair, also for `server = "python"` under `[webchat]`.
+  compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
+  `jarvisctl doctor` name the cause and the repair.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -118,8 +116,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   over a restart, too. Queued messages and words you add to a
   request outlast a crash of the program, and a request that a restart cut goes on before a new message does. When one of the two servers
   hangs, a request that needs it ends after half a minute and your next message can go out. The
-  Python server still makes the replies. It answers the rest, and everything without the program or with
-  `server = "python"` under `[webchat]`.
+  Python server still makes the replies.
 - `jarvisctl update --apply` brings these Rust programs, so an install needs no compiler. It downloads the build for
   x64 Linux and uses it only if its SHA-256 and GitHub's attestation are right, which needs `gh`
   (`sudo pacman -S github-cli`). Without a usable build it uses Cargo, and without Cargo it refuses the update and
@@ -1509,6 +1506,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Removed
 
+- The settings `server` and `start` under `[webchat]`: the program `jarvis-web` alone serves Jarvis Web. A configuration that
+  still sets them loads, and `jarvisctl doctor` names them.
 - The settings `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`, `media`, `pc`, `commands`, `processes`, `desktop`, `web`, `web_answers` and `switching` under `[tools]`, with the
   Python code they chose. The program `jarvis-tools` switches the mode and the profile, tells the time and the weather, searches the web, reads pages and Reddit threads, works out every sum, makes every document of Jarvis Web, downloads and watches videos, works with your files, runs shell commands, lists and changes windows, takes screenshots, opens programs and web pages, changes the volume, the media players and the power, lists and stops programs, says how your PC is doing, looks at what you have it watch, says what Jarvis
   is, reads the guides, saves the artifacts, keeps the reminders and what
