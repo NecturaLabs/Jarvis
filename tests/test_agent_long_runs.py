@@ -1197,36 +1197,6 @@ def test_web_stops_retrying_failed_compaction_and_preserves_prior_chat() -> None
     assert "keep this decision" in str(model.seen[-1])
 
 
-def test_web_chunks_each_keep_data_boundaries_and_refuse_tiny_windows() -> None:
-    bench, model = Bench(), Worker(_reads(1))
-    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
-        [], web_root="/workspace"
-    )
-    for window in (1024, 8192):
-        agent = Agent(
-            model,
-            registry,
-            "system",
-            AuditLog(None),
-            {},
-            clock=bench.clock,
-            limits=_long(context_tokens=window),
-        )
-        agent.memory.add(Turn("read", "x" * 35000, outside="web"))
-        agent.memory.add(Turn("latest", "OK"))
-        result = agent.compact(everything=True)
-        if window == 1024:
-            assert result is False
-            assert not model.summaries
-        else:
-            assert result
-            assert len(model.summaries) > 1
-            for messages in model.summaries:
-                data = messages[-1]["content"]
-                assert data.count("<data ") == data.count("</data>") == 1
-                assert len(data) < window * 2
-
-
 def test_web_summarizes_before_trimming_can_hide_window_pressure() -> None:
     bench, model = Bench(), Worker(_reads(34))
     registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(

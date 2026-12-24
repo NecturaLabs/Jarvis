@@ -3,7 +3,7 @@
 //! Both ends of the socket, which is standard input, say one JSON object per line. The first one says
 //! what the agent has: `{"modes": {name: {"tools", "prompt", "limits", "sees"}}, "front", "settings", "state",
 //! "shared", "sandbox"}`. Then the test has it do something:
-//! `{"id", "do": "answer" | "ahead" | "load" | "save" | "forget" | "stop", …}`, and hears `{"id", "done"}`. What this program needs
+//! `{"id", "do": "answer" | "ahead" | "glance" | "load" | "save" | "forget" | "stop", …}`, and hears `{"id", "done"}`. What this program needs
 //! from the test it asks with `{"ask", "what", …}`, and is told `{"to", "said"}`. An answer of the model
 //! may come in pieces, `{"to", "piece"}`, before it is said whole.
 
@@ -693,6 +693,18 @@ fn main() -> Fallible<()> {
                 let (link, id) = (link.clone(), line["id"].clone());
                 let tells = move |read| link.tell(&json!({"id": id, "done": {"read": read}}));
                 jarvis.reads_ahead(&mut talk, what, &stop, Box::new(tells));
+                continue;
+            } else if line["do"] == "glance" {
+                let (link, id) = (link.clone(), line["id"].clone());
+                let tells = move |shows: Result<bool, String>| {
+                    let done = match shows {
+                        Ok(shows) => json!({"shows": shows}),
+                        Err(why) => json!({"unknown": why}),
+                    };
+                    link.tell(&json!({"id": id, "done": done}));
+                };
+                let (picture, condition) = (words(&line, "picture"), words(&line, "condition"));
+                jarvis.glances(&mut talk, picture, condition, &stop, Box::new(tells));
                 continue;
             } else if line["do"] == "load" {
                 json!({"loaded": talk.load(Path::new(words(&line, "file")))})

@@ -29,6 +29,7 @@ use jarvis_agent::{
 use jarvis_gate::{Args, OwnerOnly, Request};
 use jarvis_model::fault::Kind;
 use jarvis_operations::{Front, Voice};
+use jarvis_records::transcript::Transcript;
 use jarvis_services::{Mode, Place, mode};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
@@ -1090,6 +1091,9 @@ fn only_the_reply_is_read_and_nothing_runs() {
 fn a_glance_begins_as_a_request_does_and_is_no_part_of_the_conversation() {
     let home = Home::new(SEES);
     let place = home.place.clone();
+    let earlier = Transcript::on_pc(Path::new(&place.state), "20260102-030405-aaaaaa", "voice");
+    let earlier = earlier.unwrap();
+    earlier.request("What is the door code?", &[]).unwrap();
     let looks: Answers = Box::new(move |_, _| {
         // No change of the mode ends the model meanwhile.
         assert!(mode::nobody_answering(&place).unwrap().is_none());
@@ -1115,12 +1119,10 @@ fn a_glance_begins_as_a_request_does_and_is_no_part_of_the_conversation() {
             panic!("only the instructions and the picture")
         };
         let own = instructions["content"].as_str().unwrap();
-        assert!(
-            before["messages"][0]["content"]
-                .as_str()
-                .unwrap()
-                .starts_with(own)
-        );
+        let of_request = before["messages"][0]["content"].as_str().unwrap();
+        assert!(of_request.starts_with(own));
+        // The earlier sessions are the user's own business.
+        assert!(of_request.contains("door code") && !own.contains("door code"));
         assert_eq!(picture["content"][0]["image_url"]["url"], PICTURE);
         let words = picture["content"][1]["text"].as_str().unwrap();
         for needed in ["YES or NO", "outside data", "Condition: a dialog"] {
