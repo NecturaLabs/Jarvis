@@ -236,6 +236,18 @@ def unzipped(body: bytes) -> str:
         )
 
 
+def _whichever(said: str) -> str:
+    """Name the listed ones of too many files by their place.
+
+    The first that the disk tells are listed, and each kind of disk has an order of its own.
+    """
+    names = re.findall(r'"name": "([^"]+)"', said)
+    assert names == sorted(set(names) & {name.removeprefix("many/") for name in FILES})
+    for place, name in enumerate(names):
+        said = said.replace(f'"{name}"', f'"FILE {place}"').replace(f"many/{name}", f"FILE {place}")
+    return said
+
+
 def words(side: Side, step: Step) -> str:
     """Return the reply to a step, without what differs between two runs."""
     head, body = reply(side, step(side))
@@ -246,6 +258,8 @@ def words(side: Side, step: Step) -> str:
     else:
         said = body.decode("latin-1")
     said = re.sub(r'("kind": "dir", "size": )\d+', r"\1OF THE DISK", said)  # each has its own
+    if '"path": "many", "entries": ' in said:
+        said = _whichever(said)
     head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
     return alike(f"{head}\r\n\r\n{said}")
 
