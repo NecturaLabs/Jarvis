@@ -137,6 +137,7 @@ class TurnState:
     started: float
     cues: Cues
     limit_s: float = MAX_SECONDS
+    lent_s: float = 0.0  # how much of `limit_s` was lent to say how a call went
     first: int = 0  # where this request's own messages begin, after the remembered ones
     foreign: bool = False
     request: Request | None = None

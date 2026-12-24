@@ -1540,6 +1540,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request that makes many quick calls ends at its time. Each call gave it a second more, or fifteen after an action, so
+  only the number of calls ended it.
 - A video right after another one is no longer refused as if the first were still being watched, which happened when
   another program was being started at that moment.
 - When the model calls a tool that is not there, it reads Jarvis's answer as Jarvis's own, no longer as text from a web page.
