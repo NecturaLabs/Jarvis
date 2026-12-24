@@ -24,8 +24,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from jarvis import config
-from jarvis_host import cli, models
+from jarvis import config, contract
+from jarvis_host import models
+from jarvis_host.choices import WAKE_SUFFIX
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -343,9 +344,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             print(f"FAIL {done.path}: {done.detail}")
     fetched = {model.file for model, _path in wanted}
-    for path in cli.wake_files(cfg):
-        if f"{cli.WAKE_DIR}/{path.name}" not in fetched and not path.is_file():
-            print(f"note wake word {path.stem} has no release to fetch: train it (docs/models.md)")
+    folder = contract.jarvisctl()["shown"]["wake_folder"]
+    for word in cfg.audio.wake_words:
+        file = f"{folder}/{word}{WAKE_SUFFIX}"
+        if file not in fetched and not (cfg.data_dir / file).is_file():
+            print(f"note wake word {word} has no release to fetch: train it (docs/models.md)")
     if not cfg.audio.voice.startswith("kokoro:"):
         print("note a Piper voice is not fetched: put it in place as docs/models.md says")
     return 0 if all(done.state in SAID for done in outcomes) else 1

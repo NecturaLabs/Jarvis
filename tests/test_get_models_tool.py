@@ -9,7 +9,6 @@ import httpx
 import pytest
 
 from jarvis import config
-from jarvis_host import cli
 from jarvis_host.models import KnownModel
 
 if TYPE_CHECKING:
@@ -250,13 +249,15 @@ def test_the_files_needed_follow_the_wake_words_and_the_voice(tmp_path: Path) ->
 
 
 def test_the_files_go_where_the_doctor_and_the_voice_look_for_them(tmp_path: Path) -> None:
-    from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
+    import voice_clone  # ruff: ignore[import-outside-top-level] - loads ONNX Runtime
+
+    from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - as above
 
     cfg = config.Config(data_dir=tmp_path)
     places = {p for _m, p in download.needed(cfg)}
     assert {
-        *cli.wake_files(cfg)[:1],
-        tmp_path / cli.VAD_MODEL,
+        tmp_path / "wake" / "hey_jarvis.onnx",
+        tmp_path / voice_clone.VAD_MODEL,
         *voice_files(tmp_path, cfg.audio.voice),
     } == places
 
@@ -281,6 +282,23 @@ def test_the_command_reports_each_file_and_fails_when_one_failed(
     out = capsys.readouterr().out
     assert f"ok   {tmp_path / good.file}: Example VAD 1 (MIT), sha256 verified (downloaded)" in out
     assert f"FAIL {tmp_path / bad.file}" in out
+
+
+def test_a_wake_word_of_ones_own_is_named_while_its_file_is_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    words = ["hey_jarvis", "yo_jarvis", "jarvis"]
+    config.save(config.Config(data_dir=tmp_path, audio=config.AudioConfig(wake_words=words)))
+    (tmp_path / "wake").mkdir()
+    (tmp_path / "wake" / "jarvis.onnx").touch()
+    released = _model(file="wake/hey_jarvis.onnx")
+    monkeypatch.setattr(download, "needed", lambda cfg: [(released, cfg.data_dir / released.file)])
+    monkeypatch.setattr(download, "client", lambda: _client(Server()))
+
+    assert download.main([]) == 0
+
+    notes = [line for line in capsys.readouterr().out.splitlines() if line.startswith("note")]
+    assert notes == ["note wake word yo_jarvis has no release to fetch: train it (docs/models.md)"]
 
 
 def test_a_model_placed_at_the_destination_during_download_is_preserved(tmp_path: Path) -> None:
