@@ -60,9 +60,9 @@ numbers above show that a call to `jarvis-tools` is cheap enough, and it needs n
 - **Whose memories.** A call says whether they are the owner's or an account's. For an account the program refuses the
   owner's file, by whatever path, link or second name it comes. For that it is told at its start where the owner's state is.
 - **When nobody waits any more** the program stops: a recall ends and notes no use, and a change is made whole or not at all.
-- **`[tools] memory`** chooses, `"rust"` since 2026-12-23. While both exist, Python answers by itself when the program cannot be asked.
+- **`[tools] memory`** chose between the two until 2026-12-23, when the setting and the Python store went.
   A change that was sent and got no answer is not repeated: Jarvis says that it does not know whether it was kept.
-- **Once the Python store is deleted,** a missing program means that a request goes on without memories, and that a tool says
+- **Without the Python store** a missing program means that a request goes on without memories, and that a tool says
   the memory cannot be used.
 - **The rules** are data in `contracts/`, with cases for both languages, before the owner changes: the grammar words of the
   five languages that have a list, the limits, the shapes of a long key and a card number. The ranking is Python's.
@@ -119,12 +119,12 @@ private words for the same requests, so it needs no setting of its own.
 
 ## Amendment (2026-12-23): notes, style and details follow the same setting
 
-`remember` changes the notes, a small JSON file and not the memories' database. With `[tools] memory = "rust"`
-`jarvis-tools` makes these changes too, so that one setting covers what Jarvis keeps for the user.
+`remember` changes the notes, a small JSON file and not the memories' database. `jarvis-tools` makes these changes too, so that one
+program covers what Jarvis keeps for the user. The setting is gone since the same day, with the Python that made them.
 
-- The file, its lock (`notes.json.lock`, `flock`) and its format stay as they are, and Python may change it at the same time.
+- The file, its lock (`notes.json.lock`, `flock`) and its format stay as they are, and several programs may change it at the same time.
   It is written through `host-rs/system/src/state.rs`, as the reminders are.
-- No copy is made before the first change: the format is the same, and either side can go back to the other.
+- No copy is made before the first change: the format is the same.
 - Python still makes the list for the prompt and forgets notes for the Memories page.
 
 `set_persona` (`persona.json`) and `set_owner_details` (`[owner]` in `config.toml`) are the rest of what Jarvis keeps about

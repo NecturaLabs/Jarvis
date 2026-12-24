@@ -1,6 +1,5 @@
-//! What is listed of a PC's processes and which may be stopped, from the cases Python is held to as well
-//! (`contracts/cases/processes.json`, `stops.json` and `stops_opened.json`, `tests/test_process_cases.py` and
-//! `tests/test_pc_processes.py`). Stopping is tried on processes that these tests started, and on no others.
+//! What is listed of a PC's processes and which may be stopped, from the cases that Python was held to
+//! (`contracts/cases/processes.json`, `stops.json` and `stops_opened.json`). Stopping is tried on processes that these tests started, and on no others.
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
@@ -31,7 +30,6 @@ fn call(name: &str, args: Value, setting: Value) -> Option<Value> {
     jarvis_tools_processes::call(name, args, setting, &pc, &Stop::default())
 }
 
-/// `tests/process_trees.py` reads the same form.
 #[derive(Deserialize)]
 struct Pc<A> {
     about: String,

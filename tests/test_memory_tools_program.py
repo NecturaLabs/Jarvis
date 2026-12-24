@@ -1,4 +1,4 @@
-"""The memory tools in Python and in the Rust program: one answer for every kind of request.
+"""The memory tools of the Rust program: what is whose, and what ends with its request.
 
 Runs with the test build of the program: `JARVIS_TOOLS_RELAYED=<host-rs target>/release/examples/
 relayed`. See ADR 0084.
