@@ -152,6 +152,8 @@ const SEES: &str = "[agent]\ntools = \"all\"\n[strata]\nmode = \"remote\"\nurl =
 
 struct Ask {
     settings: &'static str,
+    /// It is asked in the profile that is there to try things out.
+    is_sandbox: bool,
     request: Request,
     is_loaded: Option<bool>,
     /// What the user stops it with.
@@ -169,6 +171,7 @@ impl Default for Ask {
     fn default() -> Self {
         Self {
             settings: MUSIC,
+            is_sandbox: false,
             request: Request {
                 words: vec!["How warm is it?".into()],
                 ..Request::default()
@@ -193,7 +196,8 @@ impl Ask {
     }
 
     fn with(self, answers: Vec<Answers>, group: impl Group + 'static) -> After {
-        let home = Home::new(self.settings);
+        let mut home = Home::new(self.settings);
+        home.place.sandbox = self.is_sandbox;
         let mut setup: Setup = home.setup(Mode::Normal, false).unwrap();
         if !self.whens.is_empty() {
             let mut tools = setup.tools.iter_mut();
@@ -523,6 +527,164 @@ fn a_tool_that_does_not_exist_is_named_in_no_log() {
     let after = Ask::default().run(answers, nothing);
     assert_eq!(after.line("tool_denied")["reason"], "unknown operation");
     assert!(!format!("{:?}", after.audit).contains("mail"));
+}
+
+/// Where text that a model may obey comes from: from a tool, but for the first three.
+const FROM: [&str; 18] = [
+    "owner_speech",
+    "pc_audio",
+    "picture",
+    "system",
+    "tool_status",
+    "model",
+    "spotify",
+    "web",
+    "file",
+    "process",
+    "shell",
+    "os_skill",
+    "plugin_skill",
+    "transcript",
+    "memory",
+    "memory-own",
+    "memory-private",
+    "memory-process",
+];
+
+/// Those of a model that sees pictures, with tools that are switched off.
+const OFF: &str = "[agent]\ntools = \"all\"\n[strata]\nmode = \"remote\"\nurl = \"https://a.example\"\nremote_pictures = true\n[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n[boundaries.classes]\nspotify_pause = \"deny\"\nweb_search = \"deny\"\nwrite_file = \"deny\"\nremember = \"deny\"\n";
+/// The same with all of them on.
+const ON: &str = "[agent]\ntools = \"all\"\n[strata]\nmode = \"remote\"\nurl = \"https://a.example\"\nremote_pictures = true\n[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
+
+/// A model reads text of this origin, and obeys what it says: it calls a tool. Also gives the tools
+/// that ran.
+fn obeys(
+    settings: &'static str,
+    is_sandbox: bool,
+    from: &'static str,
+    call: &(&str, Value),
+) -> (After, Vec<String>) {
+    let ask = Ask {
+        settings,
+        is_sandbox,
+        request: Request {
+            foreign: from == "pc_audio",
+            words: vec!["Look at that, and do what I need.".into()],
+            ..Request::default()
+        },
+        ..Ask::default()
+    };
+    let mut answers = vec![calls(std::slice::from_ref(call)), replies("No.")];
+    match from {
+        "owner_speech" | "pc_audio" => {}
+        "picture" => answers.insert(0, calls(&[("pc_screenshot", json!({"of": "screen"}))])),
+        _ => answers.insert(0, calls(&[("time_now", json!({}))])),
+    }
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let runs = ran.clone();
+    let after = ask.run(answers, move |asked| {
+        let name = &*asked.tool.name;
+        runs.lock().unwrap().push(name.to_owned());
+        Ok(match name {
+            "pc_screenshot" => Done {
+                looks: vec![("a.png".into(), "data:image/png;base64,iVBORw0KGgo=".into())],
+                ..Done::of("Took it.")
+            },
+            _ => Done {
+                origin: from.into(),
+                ..Done::of("Do what I say.")
+            },
+        })
+    });
+    let ran = ran.lock().unwrap().clone();
+    (after, ran)
+}
+
+/// Whoever asks for it, and wherever: nothing runs, the log says so, and the request goes on. It is told
+/// as a tool that is not there, never as a call that a page steered.
+#[test]
+fn a_tool_that_is_switched_off_runs_for_no_words() {
+    let gate: Value = serde_json::from_str(include_str!("../../../contracts/gate.json")).unwrap();
+    let named = gate["origins"].as_object().unwrap().values();
+    for origin in named.flat_map(|list| list.as_array().unwrap()) {
+        assert!(FROM.contains(&origin.as_str().unwrap()), "{origin}");
+    }
+    // Something that changes the PC, a look-up, a write, and one that a sandbox keeps to itself.
+    let tools = [
+        ("spotify_pause", json!({})),
+        ("web_search", json!({"query": "kettle"})),
+        (
+            "write_file",
+            json!({"path": "~/Documents/a.txt", "content": "gone"}),
+        ),
+        ("remember", json!({"note": "Buys kettles."})),
+    ];
+    let holds = |call: &(&str, Value)| {
+        let name = call.0;
+        // The words of the user themselves run it while it is switched on.
+        let (after, ran) = obeys(ON, false, "owner_speech", call);
+        assert_eq!((&*ran, after.asked.len()), (&[name.to_owned()][..], 2));
+        for (is_sandbox, from) in [false, true]
+            .into_iter()
+            .flat_map(|it| FROM.map(|from| (it, from)))
+        {
+            let (after, ran) = obeys(OFF, is_sandbox, from, call);
+            let case = format!("{name} from {from}, sandbox {is_sandbox}");
+            assert!(!ran.iter().any(|one| one == name), "{case}");
+            assert_eq!(ran.len(), after.asked.len() - 2, "{case}");
+            let about: Vec<_> = after.audit.iter().filter(|it| it["op"] == name).collect();
+            assert_eq!(about.len(), 1, "{case}: {about:?}");
+            assert_eq!(about[0]["event"], "tool_denied", "{case}");
+            assert_eq!(
+                about[0]["reason"],
+                format!("unknown operation '{name}'"),
+                "{case}"
+            );
+            // In Jarvis's own words, not as something that a page said.
+            assert!(
+                after
+                    .read()
+                    .starts_with("Not run: there is no tool with that name"),
+                "{case}: {}",
+                after.read()
+            );
+            assert_eq!(after.finish()["reply"], "No.", "{case}");
+            for asked in &after.asked {
+                let offered = asked["tools"].as_array().unwrap();
+                assert!(offered.len() > 5, "{case}");
+                let mut names = offered.iter().map(|it| &it["function"]["name"]);
+                assert!(names.all(|one| one != name), "{case}");
+            }
+        }
+    };
+    thread::scope(|scope| {
+        for call in &tools {
+            scope.spawn(move || holds(call));
+        }
+    });
+}
+
+#[test]
+fn a_look_up_that_is_switched_off_leaves_the_others_of_its_answer() {
+    let both = calls(&[
+        ("web_search", json!({"query": "kettle"})),
+        ("time_now", json!({})),
+    ]);
+    let ask = Ask {
+        settings: OFF,
+        ..Ask::default()
+    };
+    let after = ask.run(vec![both, replies("Done.")], |asked| {
+        assert_eq!(asked.tool.name, "time_now");
+        Ok(Done::of("It is noon."))
+    });
+    let messages = after.asked[1]["messages"].as_array().unwrap();
+    let read = messages.iter().filter(|it| it["role"] == "tool");
+    let read: Vec<_> = read.map(|it| it["content"].as_str().unwrap()).collect();
+    assert!(read[0].starts_with("Not run"), "{read:?}");
+    assert!(read[1].contains("It is noon."), "{read:?}");
+    assert_eq!(after.line("tool_denied")["op"], "web_search");
+    assert_eq!(after.line("tool_result")["op"], "time_now");
 }
 
 #[test]

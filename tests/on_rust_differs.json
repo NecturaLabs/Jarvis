@@ -3,8 +3,10 @@
     "why": "The settings switch the tool off. The program does not offer it, so the audit says that there is none of that name. Python offered it and refused the call.",
     "covered_by": [
       "host-rs/agent/src/shortcuts.rs::a_tool_that_is_switched_off_is_not_meant",
-      "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
-      "host-rs/agent/tests/start.rs::classes_that_cannot_be_are_refused_by_name"
+      "host-rs/agent/tests/run.rs::a_look_up_that_is_switched_off_leaves_the_others_of_its_answer",
+      "host-rs/agent/tests/run.rs::a_tool_that_is_switched_off_runs_for_no_words",
+      "host-rs/agent/tests/start.rs::classes_that_cannot_be_are_refused_by_name",
+      "host-rs/operations/tests/offered.rs::every_tool_can_be_switched_off_for_every_front"
     ],
     "tests": [
       "test_agent.py::test_the_last_step_offers_no_tools_when_the_reply_call_is_refused",
