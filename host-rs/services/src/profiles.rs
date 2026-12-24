@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use jarvis_settings::words::strip;
+use jarvis_settings::{folders as settings, words::strip};
 use serde_json::{Map, Value, json};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Value as Written};
 
@@ -52,6 +52,49 @@ pub fn chosen(place: &Place) -> &'static str {
     match text.is_ok_and(|text| strip(&text) == SANDBOX) {
         true => SANDBOX,
         false => LIVE,
+    }
+}
+
+/// The place of the profile the user chose, for a command that begins. A sandbox whose folders hold a
+/// link is left, which is what is returned then: live is chosen again, and the logs of both note it.
+///
+/// `audit` writes to the log in a state folder.
+///
+/// # Errors
+///
+/// There is no home folder, or the path of one is no text.
+pub fn enter(
+    python: &Path,
+    audit: &mut dyn FnMut(&Path, &Value),
+) -> Result<(Place, Option<String>), String> {
+    let folders = settings::Folders::of_user().ok_or_else(|| said("no_home", &[]))?;
+    let place = |sandbox| {
+        let place = Place::new(&folders, sandbox, python);
+        place.ok_or_else(|| said("path_no_text", &[]))
+    };
+    let live = place(false)?;
+    if chosen(&live) != SANDBOX {
+        return Ok((live, None));
+    }
+    let sandbox = place(true)?;
+    let Some(link) = link(&sandbox) else {
+        return Ok((sandbox, None));
+    };
+    let link = link.to_string_lossy().into_owned();
+    // One that cannot be written is said again by the next command.
+    let written = files::write(&file(&live), format!("{LIVE}\n").as_bytes(), PRIVATE);
+    if written.is_ok() {
+        note(&live, SANDBOX, LIVE, "link", audit);
+    }
+    Ok((live, Some(said("profile_link", &[("link", link)]))))
+}
+
+/// Notes in the logs of both profiles that another one was chosen.
+fn note(place: &Place, was: &str, to: &str, source: &str, audit: &mut dyn FnMut(&Path, &Value)) {
+    let event = json!({"event": "profile_switched", "was": was, "to": to, "source": source});
+    let Folders { live, sandbox } = Folders::of(place);
+    for state in [&live[1], &sandbox[1]] {
+        audit(Path::new(state), &event);
     }
 }
 
@@ -106,11 +149,7 @@ pub fn choose(
     let path = file(place);
     let written = files::write(&path, format!("{to}\n").as_bytes(), PRIVATE);
     written.map_err(|why| trouble(&why, &path))?;
-    let event = json!({"event": "profile_switched", "was": was, "to": to, "source": source});
-    let Folders { live, sandbox } = Folders::of(place);
-    for state in [&live[1], &sandbox[1]] {
-        audit(Path::new(state), &event);
-    }
+    note(place, was, to, source, audit);
     Ok(was)
 }
 

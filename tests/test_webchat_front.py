@@ -17,10 +17,9 @@ from front_server import Server, needs_program
 from frozen import held
 from web_site import MAX_BODY, TERMS_VERSION, Site
 
-from jarvis.config import Config, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
-from jarvis_host.cli import doctor
 from jarvis_host.webchat import behind, maintenance
 from jarvis_host.webchat import program as web
 from jarvis_host.webchat.chat import ChatService
@@ -282,22 +281,3 @@ def test_the_program_is_named_by_its_whole_path_and_told_nothing_of_the_server(
 def test_without_a_setting_the_program_is_the_one_of_the_checkout() -> None:
     assert web.program(WebchatConfig()) == web.BUILT
     assert web.BUILT.parents[2] == Path(__file__).parents[1] / "host-rs"
-
-
-def test_doctor_says_whether_the_program_can_serve(tmp_path: Path) -> None:
-    path = _script(tmp_path / "jarvis-web", f"echo jarvis-web 0.1.0 protocol {web.PROTOCOL}")
-    cfg = Config(webchat=WebchatConfig(program=str(path)))
-    assert doctor.web_program_check(cfg) == ([(True, "Jarvis Web's Rust program", "")], [])
-    _script(path, "echo jarvis-web 0.1.0 protocol 0")
-    ((ok, what, fix),), notes = doctor.web_program_check(cfg)
-    assert not ok
-    assert "another version of Jarvis, so Jarvis Web does not start" in what
-    assert "run cargo build --release" in fix
-    assert str(path) in fix  # where the new one goes, as it lies in no checkout
-    assert not notes
-    path.unlink()
-    ((ok, what, _),), notes = doctor.web_program_check(cfg)
-    assert not ok
-    assert what.startswith("Jarvis Web's Rust program: there is no program at")
-    assert what.endswith("so Jarvis Web does not start")
-    assert not notes

@@ -1,5 +1,5 @@
 //! `contracts/services.json` and `contracts/updates.json`: the units, the numbers and the words
-//! Python has too.
+//! of both.
 
 use std::{collections::HashMap, sync::LazyLock};
 
@@ -76,8 +76,8 @@ pub struct Own {
     pub git_context: Vec<String>,
     /// What every program of an update gets.
     pub environment: HashMap<String, String>,
-    /// How the Jarvis that is in the checkout by then does its part of the update, for its Python.
-    pub updated: String,
+    /// Loads the code of the services that are still Python, for Python.
+    pub loads: String,
 }
 
 /// How Strata's own update commands are used.

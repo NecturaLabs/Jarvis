@@ -1,6 +1,5 @@
 """The voice catalogue: the English Kokoro voices Jarvis can speak with, and `jarvisctl voice`."""
 
-import json
 from pathlib import Path
 
 import pytest
@@ -14,9 +13,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis_host import voices
-from jarvis_host.cli import main
 from jarvis_host.cli import run as run_cmd
-from jarvis_host.cli import settings as cli_settings
 
 
 def test_the_catalogue_lists_each_english_voice_once_with_a_description() -> None:
@@ -75,58 +72,6 @@ def test_the_voice_change_only_accepts_catalogue_ids() -> None:
         validate_args(op, {"voice": "unknown"})
 
 
-def test_voice_lists_the_voices_and_marks_the_current_one(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    config.save(config.Config())
-
-    assert main(["voice"]) == 0
-
-    out = capsys.readouterr().out.splitlines()
-    assert out[0] == "voice: af_heart"
-    marked = [line for line in out if line.startswith("*")]
-    assert len(marked) == 1
-    assert "af_heart" in marked[0]
-    assert any("af_heart" in line and "American" in line for line in out)
-
-
-def test_voice_switches_without_restarting_the_voice_service(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config.save(config.Config())
-    restarts: list[bool] = []
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: restarts.append(True) or True)
-
-    assert main(["voice", "af_heart"]) == 0
-
-    assert config.load().audio.voice == "kokoro:af_heart"
-    assert capsys.readouterr().out.startswith("voice: af_heart (American female, ")
-    assert restarts == []
-
-
-def test_voice_refuses_a_name_it_does_not_list(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config.save(config.Config())
-    monkeypatch.setattr(cli_settings, "restart_if_running", pytest.fail)
-
-    assert main(["voice", "nobody"]) == 2
-
-    assert "`jarvisctl voice` lists them" in capsys.readouterr().err
-    assert config.load().audio.voice == "kokoro:af_heart"
-
-
-def test_voice_answers_an_agent_with_the_catalogue(capsys: pytest.CaptureFixture[str]) -> None:
-    config.save(config.Config())
-
-    assert main(["voice", "--agent"]) == 0
-
-    answer = json.loads(capsys.readouterr().out)
-    assert answer["voice"] == "kokoro:af_heart"
-    assert len(answer["voices"]) == len(voices.catalogue())
-    assert [v["id"] for v in answer["voices"] if v["current"]] == ["af_heart"]
-
-
 def test_each_voice_has_a_level_correction_within_a_few_decibels() -> None:
     gains = [v.gain_db for v in voices.VOICES]
 
@@ -139,22 +84,6 @@ def test_asking_for_a_female_or_male_voice_picks_the_default_of_each() -> None:
     assert voices.find("female") == voices.find(voices.DEFAULT_FEMALE)
     assert voices.find("male") == voices.find(voices.DEFAULT_MALE)
     assert (voices.DEFAULT_FEMALE, voices.DEFAULT_MALE) == ("af_heart", "am_michael")
-
-
-def test_voice_switches_to_the_male_default_and_marks_the_defaults(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config.save(config.Config())
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
-
-    assert main(["voice"]) == 0
-    listing = capsys.readouterr().out
-    assert main(["voice", "male"]) == 0
-
-    assert config.load().audio.voice == "kokoro:am_michael"
-    rows = listing.splitlines()[1:]  # the first line names the current voice, now the default
-    heart = next(line for line in rows if "af_heart" in line)
-    assert "female default" in heart
 
 
 def test_every_voice_has_a_plain_name_and_the_description_grades_none() -> None:
@@ -381,18 +310,6 @@ def test_a_blend_without_weights_mixes_its_voices_evenly() -> None:
 )
 def test_a_blend_names_two_to_four_listed_voices_with_positive_weights(spec: str) -> None:
     assert voices.blend_parts(spec) is None
-
-
-def test_voice_switches_to_a_blend(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    config.save(config.Config())
-    monkeypatch.setattr(cli_settings, "restart_if_running", lambda: True)
-
-    assert main(["voice", "bf_emma*3+af_nicole*1"]) == 0
-
-    assert config.load().audio.voice == "kokoro:bf_emma*0.75+af_nicole*0.25"
-    assert "a blend of 75% Emma, 25% Nicole" in capsys.readouterr().out
 
 
 def test_a_voice_setting_tells_its_gender() -> None:

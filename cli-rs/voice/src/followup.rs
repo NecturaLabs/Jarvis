@@ -6,28 +6,52 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    sync::{Mutex, PoisonError, atomic::AtomicBool},
+    sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
 /// Until when a request needs no wake word. Never, to begin with.
 #[derive(Default)]
-pub struct FollowUp(Mutex<Option<Instant>>);
+pub struct FollowUp(Mutex<Time>);
+
+#[derive(Default)]
+struct Time {
+    end: Option<Instant>,
+    /// How much of it was left as the last request without the wake word began.
+    left: Duration,
+}
 
 impl FollowUp {
-    fn until(&self, end: Option<Instant>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = end;
+    fn time(&self) -> MutexGuard<'_, Time> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
     /// From now on for this long.
     pub fn allow(&self, length: Duration) {
-        self.until(Instant::now().checked_add(length));
+        *self.time() = Time {
+            end: Instant::now().checked_add(length),
+            left: Duration::ZERO,
+        };
     }
     pub fn end(&self) {
-        self.until(None);
+        *self.time() = Time::default();
     }
     pub fn allowed(&self) -> bool {
-        let end = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        end.is_some_and(|end| Instant::now() < end)
+        self.time().end.is_some_and(|end| Instant::now() < end)
+    }
+    /// A request took the time. Its words began then.
+    pub(crate) fn took(&self, began: Instant) {
+        let mut time = self.time();
+        if let Some(end) = time.end.take() {
+            time.left = end.saturating_duration_since(began);
+        }
+    }
+    /// That was no request: what it left of the time goes on.
+    pub fn give_back(&self) {
+        let mut time = self.time();
+        let left = std::mem::take(&mut time.left);
+        if time.end.is_none() && !left.is_zero() {
+            time.end = Instant::now().checked_add(left);
+        }
     }
 }
 
@@ -40,7 +64,7 @@ pub(crate) struct Direct<'a, S> {
 /// A follow-up that is being said.
 pub(crate) struct Said<S> {
     socket: S,
-    began: Instant,
+    pub began: Instant,
     /// The server stops listening by itself when the speaker does.
     open: bool,
 }
@@ -248,6 +272,29 @@ mod tests {
             assert_eq!(heard.connected, 0);
             assert_eq!(heard.wake, [1, 100, 101, 2]);
         }
+    }
+
+    #[test]
+    fn what_was_no_request_gives_back_only_what_it_left_of_the_time() {
+        let when = open();
+        let said = vec![json!({"type":"final","text":"the train leaves at nine"})];
+        hear(&when, &[1, 100, 101, 2], vec![], says(said));
+        assert!(!when.allowed(), "one answer, one request");
+        when.give_back();
+        assert!(when.allowed());
+        when.took(Instant::now() + Duration::from_secs(59));
+        when.give_back();
+        let left = when.time().end.unwrap() - Instant::now();
+        assert!(left <= Duration::from_secs(1), "{left:?}");
+        // A request that began as the time was over leaves nothing, and what ended stays so.
+        when.took(Instant::now() + Duration::from_secs(60));
+        when.give_back();
+        assert!(!when.allowed());
+        when.allow(Duration::from_secs(60));
+        when.took(Instant::now());
+        when.end();
+        when.give_back();
+        assert!(!when.allowed());
     }
 
     #[test]

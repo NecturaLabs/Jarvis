@@ -1,7 +1,7 @@
 #!/bin/sh
-# Starts `jarvisctl`: the Rust program of this checkout, which leaves to Python what it does not do.
-# Without one that runs, Python does all of it. One that is damaged is not started, and nothing in
-# its place: what to run is said, and the exit code is 127.
+# Starts `jarvisctl`: the Rust program of this checkout, which starts Python for the voice.
+# When that is not there, does not run, is damaged or could be somebody else's, nothing is started
+# in its place: what to do is said, and the exit code is 127.
 #
 # Everything else ends in `exec`, so the process that was started is the command itself: its ID, its
 # signals, its exit code and what it tells systemd are the command's.
@@ -20,21 +20,38 @@ bin=${here%/*}
 environment=${bin%/*}
 checkout=${environment%/*}
 
+# The text $1 as one word for a shell, whatever is in it.
+quoted() {
+  rest=$1 word=
+  while [ "${rest#*\'}" != "${rest}" ]; do
+    word="${word}${rest%%\'*}'\\''"
+    rest=${rest#*\'}
+  done
+  printf "'%s'" "${word}${rest}"
+}
+
 # Whether the checkout, the program and each folder between them are the user's, and no one else may
 # write there. An environment in a shared folder has only a stranger's program beside it. Notes what
-# the program and its sums are now, for `is_whole`.
+# the program and its sums are now, for `is_whole`, and else why not.
 is_own() {
-  [ "${environment##*/}" = .venv ] || return 1
+  if [ "${environment##*/}" != .venv ]; then
+    why="$(quoted "${environment}") is not the .venv of a checkout. Install Jarvis with install.sh, which makes one"
+    return 1
+  fi
+  [ -e "${program}" ] || return 1
   path=${program}
   set -- "${path}"
   while [ "${path}" != "${checkout}" ]; do
     case ${path} in
       "${checkout}"/*) path=${path%/*} ;;
-      *) return 1 ;;
+      *)
+        why="its program lies outside of the checkout, at $(quoted "${program}"). Remove the link that leads there, then run: ${repair}"
+        return 1
+        ;;
     esac
     set -- "$@" "${path}"
   done
-  user=
+  user='' open='' foreign=''
   # In every language with a point in the times: `is_whole` counts with them.
   for found in $(LC_ALL=C command -p stat -c %u:%a:%d:%i:%s:%.9Y:%.9Z -- /proc/self/ "$@" 2>/dev/null); do
     if [ -z "${user}" ]; then # of the process itself, which comes first and is as old as this look
@@ -46,12 +63,18 @@ is_own() {
     is_now=${is_now:-${found}} # of the program, which comes next
     mode=${found#*:}
     case ${mode%%:*} in
-      *[2367]? | *[2367]) return 1 ;;
+      *[2367]? | *[2367]) open="${open} $(quoted "$1")" ;;
       *) ;;
     esac
-    [ "${found%%:*}" = "${user}" ] || return 1
+    [ "${found%%:*}" = "${user}" ] || foreign="${foreign} $(quoted "$1")"
+    shift
   done
-  [ -n "${user}" ]
+  if [ -n "${foreign}" ]; then
+    why="these belong to another user, so its program is not started. Make them yours with chown:${foreign}"
+  elif [ -n "${open}" ]; then
+    why="others may write to its program, so it is not started. Forbid that with: chmod go-w${open}"
+  fi
+  [ -n "${user}" ] && [ $# = 0 ] && [ -z "${foreign}${open}" ]
 }
 
 # Whether the program is the one that was put there, by the sums beside it. It is read again when it
@@ -66,7 +89,7 @@ is_whole() {
   done <"${sums}"
   is_now="${boot} ${sum} ${is_now}"
   { read -r was <"${program%/*}/.whole"; } 2>/dev/null && [ "${was}" = "${is_now}" ] && return
-  found=$(command -p sha256sum <"${program}")
+  { found=$(command -p sha256sum <"${program}"); } 2>/dev/null
   [ $? -lt 126 ] || return 2 # it did not run, or was killed: that says nothing of the program
   [ "${found%% *}" = "${sum}" ] || return 1
   # One that changed this very second could change again and look the same.
@@ -77,68 +100,54 @@ is_whole() {
   return 0
 }
 
-# 0: the program is started. 1: Python is. 2: neither, for the program is damaged.
+# Whether the program can be started. Notes else why not, and what mends that.
 runs() {
-  mends=
-  for word in "$@"; do
-    case ${word} in
-      # What mends a broken install must not need the program that may be broken.
-      restart | update) mends=1 ;;
-      *) ;;
-    esac
-  done
   # The build itself and not the link to it, which an update may turn to another at any moment.
   program=$(command -p readlink -f -- "${checkout}/host-rs/target/release/jarvis-ctl")
   sums=${program%/*}/SHA256SUMS
+  why=${damaged}
+  [ -f "${sums}" ] || why=${missing}
   is_own || return 1
   if [ -f "${sums}" ]; then
     is_whole
     case $? in
       0) return 0 ;;
-      1) return $((mends ? 1 : 2)) ;;
-      *) ;;
+      1) return 1 ;;
+      *) why=${missing} ;;
     esac
   fi
   # One that cannot be compared, of a build from before the sums or from Cargo, says what it is.
   # One for another processor, or cut short, fails here and not in the middle of a command. One
-  # that hangs is ended. An empty one ends well, so what it says counts. One line of it is enough: a
-  # process it left behind could keep the rest open. The braces keep what the shell says of a crash
-  # off the terminal, too.
+  # that hangs is ended. An empty one ends well, so what it says counts, and how it ended with it:
+  # the second line. No more is read, for a process it left behind could keep the rest open. The
+  # braces keep what the shell says of a crash off the terminal, too. `timeout` has `sh` run one cut
+  # short, and where that is dash its bytes can name a file to write: in `/` it cannot.
   {
-    said=$(command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null \
-      | PATH=/usr/bin:/bin command -p timeout --foreground -s KILL 2 head -n 1)
+    said=$({
+      command cd / && command -p timeout --foreground -s KILL 2 "${program}" --version </dev/null
+      echo "ended $?"
+    } | PATH=/usr/bin:/bin command -p timeout --foreground -s KILL 2 head -n 2)
   } 2>/dev/null
   case ${said} in
-    "jarvis-ctl "*" protocol 1 sources "*) ;;
+    "jarvis-ctl "*" protocol 1 sources "*"
+ended 0") ;;
     *) return 1 ;;
   esac
 }
 
-# The text $1 as one word for a shell, whatever is in it.
-quoted() {
-  rest=$1 word=
-  while [ "${rest#*\'}" != "${rest}" ]; do
-    word="${word}${rest%%\'*}'\\''"
-    rest=${rest#*\'}
-  done
-  printf "'%s'" "${word}${rest}"
-}
-
+repair="bash $(quoted "${checkout}/install.sh") --programs"
+missing="its program is not there, or it does not run. Repair it with: ${repair}"
+damaged="its program is damaged. Repair it with: ${repair}"
 program=
-runs "$@"
+runs
 how=$?
 # Or an update or a repair has just put another one there, even after this one was found whole.
-if [ "${how}" = 2 ] || ! [ -x "${program}" ]; then
-  runs "$@"
+if ! [ -x "${program}" ] || { [ "${how}" != 0 ] && [ -f "${sums}" ]; }; then
+  runs
   how=$?
 fi
-case ${how} in
-  0) exec "${program}" command "${environment}" "$@" ;;
-  2)
-    printf 'jarvisctl: its program is damaged. Repair it with: bash %s --programs\n' "$(quoted "${checkout}/install.sh")" >&2
-    exit 127
-    ;;
-  *) ;;
-esac
-# `-P`: the folder a command is run in holds none of Jarvis's code.
-exec "${bin}/python" -P -m jarvis_host.cli "$@"
+if [ "${how}" != 0 ]; then
+  printf 'jarvisctl: %s\n' "${why}" >&2
+  exit 127
+fi
+exec "${program}" command "${environment}" "$@"

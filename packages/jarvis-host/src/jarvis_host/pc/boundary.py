@@ -191,14 +191,6 @@ class Boundary:
             workspace_path(config, home) if workspace else None,
         )
 
-    def in_workspace(self, path: Path) -> bool:
-        """Return whether a resolved path is inside the workspace (the folder itself is not)."""
-        return (
-            self.workspace is not None
-            and path.is_relative_to(self.workspace)
-            and path != self.workspace
-        )
-
     def show(self, path: Path) -> str:
         """Return a path as the owner says it: under home as `~/…`."""
         if path == self.home:

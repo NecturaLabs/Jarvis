@@ -7,29 +7,21 @@ Every test fakes `/proc/meminfo` and the model file's size: nothing here reads t
 
 import json
 import subprocess
-import sys
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import httpx
 import pytest
 from strata_fixture import engine_run_config, install_engine
 
-from jarvis import agent, config, paths
+from jarvis import agent, config, contract, paths
 from jarvis.config import Config, StrataConfig
 from jarvis.model import ModelError, ModelMemoryError, StrataModel
-from jarvis_host import audio as audio_module
-from jarvis_host import cli, ramguard, services, update
-from jarvis_host.cli import doctor as cli_doctor
-from jarvis_host.cli import lifecycle as cli_lifecycle
-from jarvis_host.cli import units as cli_units
+from jarvis_host import ramguard, services
 from jarvis_host.services import STRATA_UNIT
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
-
 GIB = 1024**3
+ONLY_IF_SHORT = contract.SERVICES["memory_check"]["only_if_short"]  # the wrapper the unit runs
 MODEL = 39_225_954_304  # a 39 GB model's main file, Strata says "about 39 GB" (whole KiB)
 
 
@@ -43,21 +35,6 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(ramguard, "CGROUP_ROOT", tmp_path / "cgroup")
     meminfo(tmp_path, monkeypatch, available=64 * GIB)
     return tmp_path
-
-
-def _no_answer() -> str:
-    return ""
-
-
-def _no_models(_engine: str) -> frozenset[str] | None:
-    return None
-
-
-@pytest.fixture
-def doctor_without_programs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`jarvisctl doctor` asks systemd and Voxtype; here neither has an answer."""
-    monkeypatch.setattr(cli_doctor, "_user_memlock_limit", _no_answer)
-    monkeypatch.setattr(audio_module, "installed_models", _no_models)
 
 
 def meminfo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, available: float) -> None:
@@ -99,6 +76,18 @@ def local(tmp_path: Path, **strata: object) -> Config:
     return cfg
 
 
+def _file(cfg: Config) -> Path:
+    """Return the model file that the run config of `cfg` names."""
+    return services.read_run_config(cfg).model
+
+
+def _profile(cfg: Config) -> None:
+    """Write what the model server starts with: the run config, with what is Jarvis's own."""
+    profile = json.loads(cfg.strata.run_config.read_text(encoding="utf-8"))
+    profile["args"] += ["--resident-experts"] if cfg.strata.resident_experts else []
+    services.strata_profile_file().write_text(json.dumps(profile), encoding="utf-8")
+
+
 def test_the_default_margin_is_four_gib_and_the_override_is_off() -> None:
     strata = StrataConfig()
 
@@ -129,7 +118,7 @@ def test_a_load_that_leaves_less_than_the_margin_is_refused(
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=17 * GIB)
 
-    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata)
+    verdict = ramguard.check(_file(cfg), cfg.strata)
 
     assert verdict.short
     assert "36.5 GiB" in verdict.text
@@ -144,7 +133,7 @@ def test_a_load_that_fits_with_the_margin_to_spare_is_allowed(
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=MODEL + 4 * GIB)
 
-    assert not ramguard.check(ramguard.served_model(cfg), cfg.strata).short
+    assert not ramguard.check(_file(cfg), cfg.strata).short
 
 
 @pytest.mark.parametrize(
@@ -158,14 +147,14 @@ def test_a_load_must_leave_the_owners_margin_free(
     cfg = local(tmp_path, min_free_ram_mib=margin_mib)
     meminfo(tmp_path, monkeypatch, available=available)
 
-    assert ramguard.check(ramguard.served_model(cfg), cfg.strata).short is short
+    assert ramguard.check(_file(cfg), cfg.strata).short is short
 
 
 def test_the_override_loads_anyway(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = local(tmp_path, allow_low_ram=True)
     meminfo(tmp_path, monkeypatch, available=2 * GIB)
 
-    assert not ramguard.reason(ramguard.served_model(cfg), cfg.strata)
+    assert not ramguard.check(_file(cfg), cfg.strata).short
 
 
 def test_a_model_or_memory_that_is_not_known_blocks_nothing(
@@ -174,10 +163,10 @@ def test_a_model_or_memory_that_is_not_known_blocks_nothing(
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=1 * GIB)
 
-    assert not ramguard.reason(None, cfg.strata)
-    assert not ramguard.reason(tmp_path / "gone.gguf", cfg.strata)
+    assert not ramguard.check(None, cfg.strata).short
+    assert not ramguard.check(tmp_path / "gone.gguf", cfg.strata).short
     monkeypatch.setattr(ramguard, "MEMINFO", tmp_path / "nothing-here")
-    assert not ramguard.reason(ramguard.served_model(cfg), cfg.strata)
+    assert not ramguard.check(_file(cfg), cfg.strata).short
 
 
 def _server_memory(tmp_path: Path, anon: int) -> None:
@@ -200,7 +189,7 @@ def test_the_memory_a_running_server_gives_back_counts_as_free(
     _server_memory(tmp_path, anon=MODEL)
 
     held = ramguard.held_by_unit(STRATA_UNIT)
-    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata, credit=held)
+    verdict = ramguard.check(_file(cfg), cfg.strata, credit=held)
 
     assert held == MODEL
     assert not verdict.short
@@ -208,21 +197,6 @@ def test_the_memory_a_running_server_gives_back_counts_as_free(
 
 def test_no_server_cgroup_gives_back_nothing() -> None:
     assert ramguard.held_by_unit(STRATA_UNIT) == 0
-
-
-def test_the_unit_skips_the_start_when_the_model_would_not_fit(tmp_path: Path) -> None:
-    cfg = local(tmp_path)
-
-    text = services.strata_unit(cfg, paths.strata_key_file())
-
-    lines = text.splitlines()
-    pre = next(line for line in lines if line.startswith("ExecCondition="))
-    assert "-m jarvis_host.ramguard" in pre
-    assert f"--config {paths.config_file()}" in pre
-    assert f"--profile {services.strata_profile_file()}" in pre
-    assert lines.index(pre) < next(
-        i for i, line in enumerate(lines) if line.startswith("ExecStart=")
-    )
 
 
 def _run_guard(capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
@@ -236,7 +210,7 @@ def test_the_units_check_refuses_with_a_reason_and_a_code_of_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = local(tmp_path)
-    services.write_strata_profile(cfg)
+    _profile(cfg)
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
 
     code, said = _run_guard(capsys)
@@ -249,7 +223,7 @@ def test_the_units_check_refuses_with_a_reason_and_a_code_of_its_own(
 def test_the_units_check_lets_a_load_that_fits_start(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    services.write_strata_profile(local(tmp_path))
+    _profile(local(tmp_path))
 
     assert _run_guard(capsys) == (0, "")
 
@@ -258,7 +232,7 @@ def test_the_units_check_reads_the_override_from_the_config_when_it_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cfg = local(tmp_path)
-    services.write_strata_profile(cfg)
+    _profile(cfg)
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
     assert _run_guard(capsys)[0] == ramguard.EXIT_SHORT
 
@@ -274,7 +248,7 @@ def test_the_units_check_serves_the_model_in_the_profile_not_the_one_of_the_conf
 ) -> None:
     # The profile is rewritten before a mode's server starts: it is what will load.
     cfg = local(tmp_path)
-    services.write_strata_profile(cfg)
+    _profile(cfg)
     profile = json.loads(services.strata_profile_file().read_text(encoding="utf-8"))
     small = tmp_path / "models" / "small.gguf"
     small.write_bytes(b"x")
@@ -290,7 +264,7 @@ def test_the_units_check_fails_open_whatever_goes_wrong(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str
 ) -> None:
     # An exit of 1 to 254 would skip the start: only a refusal for memory may exit with a code.
-    services.write_strata_profile(local(tmp_path))
+    _profile(local(tmp_path))
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
     config_file, profile = paths.config_file(), services.strata_profile_file()
     argv = ["--config", str(config_file), "--profile", str(profile)]
@@ -314,258 +288,6 @@ def test_the_units_check_blocks_nothing_when_it_cannot_tell(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert _run_guard(capsys)[0] == 0  # no profile written yet
-
-
-def _systemctl(monkeypatch: pytest.MonkeyPatch, states: dict[str, str]) -> list[tuple[str, ...]]:
-    calls: list[tuple[str, ...]] = []
-    began: set[str] = set()
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        if args[0] in {"start", "restart"}:
-            began.update(args[1:])  # a start systemd reports as made leaves the unit running
-        return 0
-
-    def state(unit: str) -> str:
-        return "active" if unit in began else states.get(unit, "inactive")
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", state)
-    monkeypatch.setattr(cli_units, "unit_state", state)
-    return calls
-
-
-def test_start_refuses_to_load_into_too_little_memory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {})
-
-    assert cli.main(["start"]) == 1
-
-    assert not any(call[0] == "start" for call in calls)
-    err = capsys.readouterr().err
-    assert "not enough free memory" in err
-    assert "strata.allow_low_ram" in err
-
-
-def test_start_goes_ahead_when_the_model_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    calls = _systemctl(monkeypatch, {})
-
-    assert cli.main(["start"]) == 0
-
-    assert ("start", STRATA_UNIT, "jarvis.service") in calls
-
-
-def test_start_goes_ahead_with_the_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path, allow_low_ram=True)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {})
-
-    assert cli.main(["start"]) == 0
-
-    assert ("start", STRATA_UNIT, "jarvis.service") in calls
-
-
-def test_start_leaves_a_server_that_already_runs_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Its model is loaded, so the memory it holds is not available: nothing is being loaded.
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=2 * GIB)
-    calls = _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-
-    assert cli.main(["start"]) == 0
-
-    assert ("start", STRATA_UNIT, "jarvis.service") in calls
-
-
-def _started(at: float | None) -> Callable[[str], float | None]:
-    """Answer when the model server last started (None: it does not run)."""
-
-    def started(_unit: str) -> float | None:
-        return at
-
-    return started
-
-
-def _install(cfg: Config) -> None:
-    """Write the profile and the unit as `jarvisctl setup` leaves them."""
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
-
-
-def test_restart_that_would_load_into_too_little_memory_changes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {})
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(None))
-
-    assert cli.main(["restart"]) == 1
-
-    assert not [call for call in calls if call[0] in {"start", "restart"}]
-    assert "not enough free memory" in capsys.readouterr().err
-
-
-def test_restart_counts_the_memory_the_running_server_gives_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _install(local(tmp_path))
-    meminfo(tmp_path, monkeypatch, available=8 * GIB)
-    _server_memory(tmp_path, anon=MODEL)
-    calls = _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(1.0))  # older than its files
-
-    assert cli.main(["restart"]) == 0
-
-    assert ("restart", STRATA_UNIT) in calls
-
-
-def test_restart_of_a_server_that_runs_unchanged_is_not_a_load(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _install(local(tmp_path))
-    meminfo(tmp_path, monkeypatch, available=2 * GIB)
-    calls = _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(4_000_000_000.0))
-
-    assert cli.main(["restart"]) == 0
-
-    assert ("restart", "jarvis.service") in calls
-
-
-def test_the_backend_unit_start_is_guarded_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cfg = local(tmp_path)
-    config.save(
-        cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"mode": "backend"})})
-    )
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {})
-
-    assert cli.main(["start"]) == 1
-
-    assert not any(call[0] == "start" for call in calls)
-    assert "not enough free memory" in capsys.readouterr().err
-
-
-def _doctor_lines(capsys: pytest.CaptureFixture[str]) -> list[str]:
-    return [
-        line
-        for line in capsys.readouterr().out.splitlines()
-        if "memory for the model" in line and line.split()[0] in {"ok", "FAIL", "note"}
-    ]
-
-
-@pytest.mark.usefixtures("doctor_without_programs")
-def test_doctor_fails_the_memory_check_when_the_model_would_not_fit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {})
-
-    cli.main(["doctor", "--no-service"])
-
-    (line,) = _doctor_lines(capsys)
-    assert line.startswith("FAIL")
-    assert "strata.allow_low_ram" in line
-
-
-@pytest.mark.usefixtures("doctor_without_programs")
-def test_doctor_passes_the_memory_check_when_it_fits(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    _systemctl(monkeypatch, {})
-
-    cli.main(["doctor", "--no-service"])
-
-    (line,) = _doctor_lines(capsys)
-    assert line.startswith("ok")
-
-
-@pytest.mark.usefixtures("doctor_without_programs")
-def test_the_updates_health_check_does_not_fail_on_memory_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # An update must not be rolled back because a game is running.
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {})
-
-    cli.main(["doctor", "--no-service", "--essential"])
-
-    (line,) = _doctor_lines(capsys)
-    assert line.startswith("note")
-
-
-@dataclass
-class _Units:
-    running: bool = True
-    restarts: int = 0
-
-    def active(self) -> bool:
-        return self.running
-
-    @staticmethod
-    def turned_off() -> bool:
-        return False
-
-    @staticmethod
-    def stopping() -> bool:
-        return False
-
-    @staticmethod
-    def silent() -> bool:
-        return False
-
-    def restart(self) -> bool:
-        self.restarts += 1
-        return True
-
-
-@dataclass
-class _Server:
-    state: str | None = "loaded"
-    loads: int = 0
-
-    def status(self) -> str | None:
-        return self.state
-
-    def load(self) -> bool:
-        self.loads += 1
-        return True
-
-
-class _Audit:
-    def record(self, event: str, **fields: object) -> None:
-        pass
-
-
-def _coding_config(tmp_path: Path) -> Config:
-    cfg = local(tmp_path)
-    coder = json.loads(cfg.strata.run_config.read_text(encoding="utf-8"))
-    big = tmp_path / "models" / "coder.gguf"
-    with big.open("wb") as file:
-        file.truncate(MODEL)
-    coder["args"] = [str(big) if a.endswith("q4.gguf") else a for a in coder["args"]]
-    coder["model_name"] = "flash-coder"
-    path = tmp_path / "install" / "strata-coder.json"
-    path.write_text(json.dumps(coder), encoding="utf-8")
-    return cfg.model_copy(
-        update={"strata": cfg.strata.model_copy(update={"coding_run_config": path})}
-    )
 
 
 def _short() -> ramguard.Verdict:
@@ -803,61 +525,10 @@ def _audited() -> list[dict[str, object]]:
     return [row for row in rows if row["event"] == "ram_refused"]
 
 
-def test_a_refused_start_is_audited_with_the_figures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {})
-
-    cli.main(["start"])
-
-    (row,) = _audited()
-    assert row["where"] == "start"
-    assert row["need"] == MODEL
-    assert row["available"] == 17 * GIB
-    assert row["margin"] == 4 * GIB
-    assert row["credit"] == 0
-    assert str(row["path"]).endswith("q4.gguf")
-
-
-def test_a_refusal_records_the_memory_the_server_gave_back_in_what_was_available(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=2 * GIB)
-    _server_memory(tmp_path, anon=3 * GIB)
-    _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(1.0))
-    cfg = config.load()
-    _install(cfg)
-
-    cli.main(["restart"])
-
-    (row,) = _audited()
-    assert row["credit"] == 3 * GIB
-    assert row["available"] == 5 * GIB
-
-
-def test_a_refused_restart_and_a_start_that_fits_are_audited_as_they_were(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {})
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(None))
-
-    cli.main(["restart"])
-    meminfo(tmp_path, monkeypatch, available=64 * GIB)
-    cli.main(["start"])
-
-    assert [row["where"] for row in _audited()] == ["restart"]
-
-
 def test_the_units_refusal_is_audited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    services.write_strata_profile(local(tmp_path))
+    _profile(local(tmp_path))
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
 
     assert _run_guard(capsys)[0] == ramguard.EXIT_SHORT
@@ -880,31 +551,15 @@ def test_a_load_that_is_not_refused_is_not_audited() -> None:
     assert _audited() == []
 
 
-def test_the_unit_check_runs_isolated_and_a_refused_start_is_skipped_not_failed(
-    tmp_path: Path,
-) -> None:
+def test_the_unit_check_runs_isolated_and_a_refused_start_is_skipped_not_failed() -> None:
     # An ExecCondition= that exits 1 to 254 skips the start without failing the unit, so systemd
     # does not retry it into the start limit (probed with transient units: no restarts).
-    text = services.strata_unit(local(tmp_path), paths.strata_key_file())
+    unit = [line for line in contract.SERVICES["units"][services.STRATA_UNIT] if "ramguard" in line]
 
-    (line,) = (x for x in text.splitlines() if x.startswith("ExecCondition="))
-    assert line.startswith("ExecCondition=/bin/sh -c ")
-    assert f" sh {sys.executable} -I -m jarvis_host.ramguard --config " in line
-    # Before a start the unit only removes a stale ready file, and that step cannot fail the unit
-    # (`-`); the memory check is never an ExecStartPre=, where a refusal would fail it.
-    pre = [x for x in text.splitlines() if x.startswith("ExecStartPre=")]
-    assert all(x.startswith("ExecStartPre=-/bin/rm ") for x in pre)
-    assert not any("ramguard" in x for x in pre)
-    assert "RestartPreventExitStatus=75" not in text
+    (line,) = unit  # an ExecStartPre= would fail the unit with its refusal
+    assert line.startswith("ExecCondition=/bin/sh -c {only_if_short} sh {python} -I -m ")
+    assert f" -m {ramguard.__name__} --config {{config}} --profile {{profile}}" in line
     assert 1 <= ramguard.EXIT_SHORT <= 254
-
-
-def _systemctl_ok(*_args: str) -> int:
-    return 0
-
-
-def _inactive(_unit: str) -> str:
-    return "inactive"
 
 
 @pytest.mark.parametrize(
@@ -922,7 +577,7 @@ def test_the_wrapper_lets_only_the_checks_own_refusal_skip_the_start(
         [
             "/bin/sh",
             "-c",
-            services._FAIL_OPEN,
+            ONLY_IF_SHORT,
             "sh",
             str(check),
             "-I",
@@ -941,7 +596,7 @@ def test_the_wrapper_lets_the_server_start_when_the_check_is_not_there(tmp_path:
         [
             "/bin/sh",
             "-c",
-            services._FAIL_OPEN,
+            ONLY_IF_SHORT,
             "sh",
             str(tmp_path / "gone"),
         ],  # the wrapper the unit runs
@@ -961,180 +616,12 @@ def test_the_wrapper_passes_a_path_with_spaces_whole(tmp_path: Path) -> None:
     check.chmod(0o755)
 
     done = subprocess.run(
-        ["/bin/sh", "-c", services._FAIL_OPEN, "sh", str(check)],  # the wrapper the unit runs
+        ["/bin/sh", "-c", ONLY_IF_SHORT, "sh", str(check)],  # the wrapper the unit runs
         check=False,
         timeout=10,
     )
 
     assert done.returncode == ramguard.EXIT_SHORT
-
-
-def _skipped_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, on: str
-) -> list[tuple[str, ...]]:
-    """Fit at the up-front check, then too little by the time systemd runs the unit's check.
-
-    `systemctl` answers 0 and leaves the unit inactive, as it does for a start the unit skipped.
-    """
-    calls: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        if args[0] == on:
-            meminfo(tmp_path, monkeypatch, available=17 * GIB)
-        return 0
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", _inactive)
-    monkeypatch.setattr(cli_units, "unit_state", _inactive)
-    return calls
-
-
-def test_start_does_not_report_success_when_the_unit_skipped_its_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    calls = _skipped_start(tmp_path, monkeypatch, on="start")
-
-    assert cli.main(["start"]) == 1
-
-    assert "not enough free memory" in capsys.readouterr().err
-    assert ("start", STRATA_UNIT, "jarvis.service") in calls
-
-
-def test_start_does_not_report_success_when_the_server_did_not_start_for_any_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    # Memory fits both times: the unit was skipped (or failed) for another reason.
-    local(tmp_path)
-    monkeypatch.setattr(cli_lifecycle, "systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli_units, "systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", _inactive)
-    monkeypatch.setattr(cli_units, "unit_state", _inactive)
-
-    assert cli.main(["start"]) == 1
-
-    err = capsys.readouterr().err
-    assert "the model server did not start" in err
-    assert "journalctl" in err
-
-
-def test_restart_does_not_report_success_when_the_server_did_not_start_for_any_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    calls: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        return 0
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-    monkeypatch.setattr(cli_units, "systemctl", systemctl)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", _inactive)
-    monkeypatch.setattr(cli_units, "unit_state", _inactive)
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(None))
-
-    assert cli.main(["restart"]) == 1
-
-    assert "the model server did not start" in capsys.readouterr().err
-    assert ("restart", "jarvis.service") not in calls
-
-
-def _backend(tmp_path: Path) -> Config:
-    cfg = local(tmp_path)
-    cfg = cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"mode": "backend"})})
-    config.save(cfg)
-    return cfg
-
-
-def test_a_backends_restart_is_refused_up_front_with_too_little_memory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _backend(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-
-    assert cli.main(["restart"]) == 1
-
-    assert not any(call[0] in {"start", "restart"} for call in calls)
-    assert "not enough free memory" in capsys.readouterr().err
-
-
-def test_a_backends_restart_does_not_report_success_when_the_unit_skipped_its_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _backend(tmp_path)
-    _skipped_start(tmp_path, monkeypatch, on="restart")
-
-    assert cli.main(["restart"]) == 1
-
-    assert "not enough free memory" in capsys.readouterr().err
-
-
-def test_a_backends_start_for_another_reason_is_not_success_either(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _backend(tmp_path)
-    monkeypatch.setattr(cli_lifecycle, "systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli_units, "systemctl", _systemctl_ok)
-    monkeypatch.setattr(cli_lifecycle, "unit_state", _inactive)
-    monkeypatch.setattr(cli_units, "unit_state", _inactive)
-
-    assert cli.main(["start"]) == 1
-
-    assert "the model server did not start" in capsys.readouterr().err
-
-
-def test_restart_does_not_report_success_when_the_unit_skipped_its_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    calls = _skipped_start(tmp_path, monkeypatch, on="start")
-    monkeypatch.setattr(cli_lifecycle, "_started_at", _started(None))
-
-    assert cli.main(["restart"]) == 1
-
-    assert "not enough free memory" in capsys.readouterr().err
-    assert ("restart", "jarvis.service") not in calls
-
-
-def test_a_backends_start_does_not_report_success_when_the_unit_skipped_its_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cfg = local(tmp_path)
-    config.save(
-        cfg.model_copy(update={"strata": cfg.strata.model_copy(update={"mode": "backend"})})
-    )
-    _skipped_start(tmp_path, monkeypatch, on="start")
-
-    assert cli.main(["start"]) == 1
-
-    assert "not enough free memory" in capsys.readouterr().err
-
-
-def test_an_update_does_not_restart_the_server_into_too_little_memory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-
-    assert update.no_room_for_the_model() is True
-
-    err = capsys.readouterr().err
-    assert "not restarted" in err
-    assert "jarvisctl restart" in err
-    assert [row["where"] for row in _audited()] == ["update"]
-
-
-def test_an_update_restarts_the_server_when_it_fits(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    local(tmp_path)
-    meminfo(tmp_path, monkeypatch, available=64 * GIB)
-
-    assert update.no_room_for_the_model() is False
 
 
 def test_in_resident_mode_strata_fits_the_experts_to_the_free_memory_itself(
@@ -1144,7 +631,7 @@ def test_in_resident_mode_strata_fits_the_experts_to_the_free_memory_itself(
     cfg = local(tmp_path, resident_experts=True)
     meminfo(tmp_path, monkeypatch, available=17 * GIB)
 
-    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata)
+    verdict = ramguard.check(_file(cfg), cfg.strata)
 
     assert not verdict.short
     assert "only what fits" in verdict.summary
@@ -1157,7 +644,7 @@ def test_in_resident_mode_too_little_for_the_margin_is_still_refused(
     cfg = local(tmp_path, resident_experts=True)
     meminfo(tmp_path, monkeypatch, available=3 * GIB)
 
-    verdict = ramguard.check(ramguard.served_model(cfg), cfg.strata)
+    verdict = ramguard.check(_file(cfg), cfg.strata)
 
     assert verdict.short
     assert "strata.min_free_ram_mib" in verdict.text
@@ -1166,7 +653,7 @@ def test_in_resident_mode_too_little_for_the_margin_is_still_refused(
 def test_the_units_check_lets_a_resident_profile_start_beside_a_game(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    services.write_strata_profile(local(tmp_path, resident_experts=True))
+    _profile(local(tmp_path, resident_experts=True))
     meminfo(tmp_path, monkeypatch, available=15 * GIB)
 
     assert _run_guard(capsys) == (0, "")

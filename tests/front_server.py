@@ -38,7 +38,6 @@ from jarvis.files import write_atomic
 from jarvis_host import hostprogram
 from jarvis_host.speechproc import wire
 from jarvis_host.webchat import behind, turn_front
-from jarvis_host.webchat.program import MEMORY
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -333,16 +332,13 @@ class Server:
             test["accounts"]["model"]["address"] = f"{self._model.address}/v1"
         test = merged(test, self.knows)
         command = [APART, sys.executable, *_options(site, self.port, self._tls, folder)]
-        env = (
-            os.environ
-            | MEMORY
-            | {
-                "JARVIS_APART": json.dumps(test),
-                "JARVIS_BEHIND": str(stand_in),
-                "JARVIS_BEHIND_AT": name,
-                "JARVIS_LOG_LEVEL": "DEBUG",
-            }
-        )
+        env = os.environ | {
+            "MALLOC_MMAP_THRESHOLD_": "1048576",  # as `jarvis-ctl` starts it
+            "JARVIS_APART": json.dumps(test),
+            "JARVIS_BEHIND": str(stand_in),
+            "JARVIS_BEHIND_AT": name,
+            "JARVIS_LOG_LEVEL": "DEBUG",
+        }
         with socket.socket(socket.AF_UNIX) as listener, (folder / "said").open("wb") as said:
             listener.bind(f"\0{name}")
             listener.listen(1)

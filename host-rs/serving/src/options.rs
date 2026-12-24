@@ -98,9 +98,7 @@ impl Options {
             .into_iter()
             .chain(words.iter().map(String::as_str))
             .collect();
-        let asked = Asked::read(&line)
-            .filter(Asked::is_whole)
-            .ok_or_else(|| wrong("serve_how", &[]))?;
+        let asked = Asked::read(&line).ok_or_else(|| wrong("serve_how", &[]))?;
         Self::of(&asked)
     }
 

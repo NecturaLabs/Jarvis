@@ -1,31 +1,27 @@
 """Structured diagnostic logs: JSON lines in dated folders, kept a few days (#126)."""
 
-import contextlib
-import dataclasses
 import json
 import logging
 import os
 import stat
-import string
 import subprocess
 import sys
 import threading
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from test_agent import NO_HOOKS, Clock, ScriptedModel
 
-from jarvis import config, logfiles, logread, paths
+from jarvis import config, logfiles, paths
 from jarvis.agent import Agent
 from jarvis.audit import AuditLog
 from jarvis.config import Config
 from jarvis.operations import Operation, Registry, Result
-from jarvis_host import cli, privacy
 from jarvis_host.app import no_action_operation
-from jarvis_host.cli import main
+from jarvis_host.logsetup import setup_logging
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -472,32 +468,6 @@ def test_a_failing_write_never_raises_and_the_next_record_tries_again(
     assert capsys.readouterr().err.count("could not write") == 1
 
 
-def test_forget_closes_the_open_file_so_the_next_record_opens_a_new_one(root: Path) -> None:
-    handler = handler_for(root)
-    handler.handle(record("one", created=at(1, 10, 0, 0)))
-    for path in written(root):
-        path.unlink()
-
-    handler.reopen()
-    handler.handle(record("two", created=at(1, 10, 0, 5)))
-    handler.close()
-
-    assert [e["msg"] for p in written(root) for e in lines(p)] == ["two"]
-
-
-def test_forget_everything_deletes_the_logs() -> None:
-    folder = paths.logs_dir() / "2026-07-01"
-    folder.mkdir(parents=True)
-    (folder / "10-00-00-run.jsonl").write_text('{"msg": "x"}\n', encoding="utf-8")
-
-    assert "the diagnostic logs" in [item.what for item in privacy.present()]
-    deleted, failed = privacy.forget_everything()
-
-    assert "the diagnostic logs" in deleted
-    assert not failed
-    assert not paths.logs_dir().exists()
-
-
 def test_the_logs_live_in_a_folder_of_the_state_folder() -> None:
     assert paths.logs_dir() == paths.state_dir() / "logs"
 
@@ -538,7 +508,7 @@ def test_setup_logging_writes_info_records_to_a_file_in_the_state_folder(
 ) -> None:
     monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
 
-    cli.setup_logging("run")
+    setup_logging("run")
     logging.getLogger("jarvis.test").info("a lifecycle line")
     logging.getLogger("jarvis.test").debug("a measurement")
 
@@ -551,8 +521,8 @@ def test_setup_logging_writes_info_records_to_a_file_in_the_state_folder(
 def test_setup_logging_twice_adds_no_second_file_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
 
-    cli.setup_logging("run")
-    cli.setup_logging("run")
+    setup_logging("run")
+    setup_logging("run")
     logging.getLogger("jarvis.test").info("once")
 
     entries = [e for p in written(paths.logs_dir()) for e in lines(p)]
@@ -573,7 +543,7 @@ def test_the_config_sets_the_file_level_and_the_environment_overrides_it(
     paths.config_file().write_text('[logging]\nlevel = "warning"\n', encoding="utf-8")
     monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
 
-    cli.setup_logging("run")
+    setup_logging("run")
     logging.getLogger("jarvis.test").info("quiet")
     logging.getLogger("jarvis.test").warning("loud")
     assert config.load().logging.level == "warning"
@@ -581,7 +551,7 @@ def test_the_config_sets_the_file_level_and_the_environment_overrides_it(
     assert first == ["loud"]
 
     monkeypatch.setenv("JARVIS_LOG_LEVEL", "debug")
-    cli.setup_logging("run")
+    setup_logging("run")
     logging.getLogger("jarvis.test").debug("measured")
     again = said_here()
     assert "measured" in again
@@ -593,7 +563,7 @@ def test_a_broken_config_still_logs_with_the_defaults(monkeypatch: pytest.Monkey
     paths.config_file().write_text("this is [not toml", encoding="utf-8")
     monkeypatch.delenv("JARVIS_LOG_LEVEL", raising=False)
 
-    cli.setup_logging("run")
+    setup_logging("run")
     logging.getLogger("jarvis.test").info("still written")
 
     assert said_here() == ["still written"]
@@ -656,179 +626,6 @@ def test_the_voice_service_s_requests_are_labelled_voice_and_mic(root: Path) -> 
 
     (inside,) = [e for p in written(root) for e in lines(p)]
     assert (inside["channel"], inside["source"]) == ("voice", "mic")
-
-
-def _sample(root: Path) -> str:
-    """Write four records, two of them in one request, and a file of garbage; return its id."""
-    handler = handler_for(root, "run")
-    handler.handle(record("old news", created=at(1, 8, 0, 0, month=7), name="jarvis_host.voice"))
-    with logfiles.request_labels(channel="voice", source="mic") as labels:
-        handler.handle(record("heard it", created=at(1, 9, 0, 0), name="jarvis_host.voice"))
-        handler.handle(record("slow", logging.WARNING, created=at(1, 9, 0, 5), name="jarvis.agent"))
-        wanted = labels["request"]
-    handler.handle(record("broke", logging.ERROR, created=at(1, 9, 0, 9), name="jarvis.agent"))
-    handler.close()
-    (root / "2026-07-01" / "garbage.jsonl").write_text("not json\n\n{}\n", encoding="utf-8")
-    return wanted
-
-
-def test_reading_the_files_returns_every_record_oldest_first_and_skips_garbage(root: Path) -> None:
-    _sample(root)
-
-    found = logread.read(root)
-
-    assert [e["msg"] for e in found] == ["old news", "heard it", "slow", "broke"]
-
-
-def test_reading_by_level_keeps_that_level_and_above(root: Path) -> None:
-    _sample(root)
-
-    assert [e["msg"] for e in logread.read(root, logread.LogQuery(level=logging.WARNING))] == [
-        "slow",
-        "broke",
-    ]
-    assert [e["msg"] for e in logread.read(root, logread.LogQuery(level=logging.ERROR))] == [
-        "broke"
-    ]
-
-
-def test_reading_by_request_keeps_only_that_request(root: Path) -> None:
-    wanted = _sample(root)
-
-    found = logread.read(root, logread.LogQuery(request=wanted))
-
-    assert [e["msg"] for e in found] == ["heard it", "slow"]
-
-
-def test_reading_since_keeps_only_newer_records(root: Path) -> None:
-    _sample(root)
-    now = datetime.fromtimestamp(at(1, 9, 0, 12)).astimezone()
-
-    found = logread.read(root, logread.LogQuery(since=logread.parse_since("10s")), now=now)
-
-    assert [e["msg"] for e in found] == ["slow", "broke"]
-
-
-def test_reading_keeps_the_newest_limit_records(root: Path) -> None:
-    _sample(root)
-
-    assert [e["msg"] for e in logread.read(root, logread.LogQuery(limit=2))] == ["slow", "broke"]
-
-
-def test_reading_a_folder_that_is_not_there_gives_nothing(tmp_path: Path) -> None:
-    assert logread.read(tmp_path / "none") == []
-
-
-@pytest.mark.parametrize(
-    ("text", "seconds"), [("30s", 30), ("2h", 7200), ("15m", 900), ("1d", 86400), (" 2H ", 7200)]
-)
-def test_since_takes_a_number_and_a_unit(text: str, seconds: int) -> None:
-    assert logread.parse_since(text).total_seconds() == seconds
-
-
-@pytest.mark.parametrize("text", ["", "2", "h", "-1h", "2 weeks", "1.5h", "0h"])
-def test_since_refuses_what_is_not_a_span(text: str) -> None:
-    with pytest.raises(ValueError, match="since"):
-        logread.parse_since(text)
-
-
-def test_a_line_shows_when_who_and_what_happened(root: Path) -> None:
-    _sample(root)
-
-    shown = [logread.render(e) for e in logread.read(root, logread.LogQuery(level=logging.WARNING))]
-
-    assert shown[0].startswith("2026-07-01 09:00:05 WARNING jarvis.agent")
-    assert "slow" in shown[0]
-    assert "voice/mic" in shown[0]
-    assert "broke" in shown[1]
-
-
-def _logs_main(*words: str, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
-    code = main(["logs", *words])
-    return code, capsys.readouterr().out
-
-
-def test_jarvis_logs_files_prints_the_records(capsys: pytest.CaptureFixture[str]) -> None:
-    _sample(paths.logs_dir())
-
-    code, out = _logs_main("--files", "--level", "warning", capsys=capsys)
-
-    assert code == 0
-    assert out.count("\n") == 2
-    assert "slow" in out
-    assert "heard it" not in out
-
-
-def test_jarvis_logs_files_by_request(capsys: pytest.CaptureFixture[str]) -> None:
-    wanted = _sample(paths.logs_dir())
-
-    code, out = _logs_main("--files", "--request", wanted, capsys=capsys)
-
-    assert code == 0
-    assert "heard it" in out
-    assert "broke" not in out
-
-
-def test_jarvis_logs_files_since_a_span_with_nothing_in_it_says_so(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _sample(paths.logs_dir())
-
-    code, out = _logs_main("--limit", "1", capsys=capsys)  # a filter reads the files by itself
-    assert (code, len(out.splitlines())) == (0, 1)
-
-    code, out = _logs_main("--files", "--since", "1m", capsys=capsys)
-
-    assert code == 0
-    assert out.strip() == "no log records match"
-
-
-def test_jarvis_logs_files_agent_gives_one_line_of_json(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    _sample(paths.logs_dir())
-
-    code, out = _logs_main("--files", "--level", "error", "--agent", capsys=capsys)
-
-    answer = json.loads(out)
-    assert code == 0
-    assert answer["command"] == "logs"
-    assert answer["ok"] is True
-    assert answer["count"] == 1
-    (found,) = cast("list[dict[str, Any]]", answer["records"])
-    assert found["msg"] == "broke"
-    assert found["logger"] == "jarvis.agent"
-
-
-def test_jarvis_logs_without_files_stays_interactive_for_an_agent(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    code, out = _logs_main("--agent", capsys=capsys)
-
-    assert code == 2
-    assert "interactive" in json.loads(out)["errors"][0]
-
-
-def test_jarvis_logs_refuses_a_bad_since(capsys: pytest.CaptureFixture[str]) -> None:
-    with pytest.raises(SystemExit) as exit_info:
-        main(["logs", "--files", "--since", "soon"])
-
-    assert exit_info.value.code == 2
-    assert "--since takes a number and a unit" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    "option", [["--level", "error"], ["--since", "9999d"], ["--program", "run"], ["--limit", "0"]]
-)
-def test_a_filter_alone_reads_the_files(
-    option: list[str], capsys: pytest.CaptureFixture[str]
-) -> None:
-    _sample(paths.logs_dir())
-
-    code, out = _logs_main(*option, capsys=capsys)
-
-    assert code == 0
-    assert "broke" in out
 
 
 def _fill(root: Path, day: str, *names: str, size: int = 1000) -> None:
@@ -913,96 +710,6 @@ def test_a_line_of_yesterday_gives_an_account_no_new_share(root: Path) -> None:
     size = sum(path.stat().st_size for path in root.glob("*/*-web.jsonl"))
     assert size < 2 * 60_000 // logfiles.SHARE
     assert (root / "2026-06-28").exists()
-
-
-def test_following_shows_what_is_there_and_then_each_new_record(root: Path) -> None:
-    handler = handler_for(root, "web")
-    handler.handle(record("before"))
-    steps = iter(["one", "two"])
-    seen: list[str] = []
-
-    def wait(_seconds: float) -> None:
-        if (text := next(steps, None)) is None:
-            raise KeyboardInterrupt
-        handler.handle(record(text))
-        handler.handle(record("noise", logging.DEBUG))
-
-    follow = logread.follow(root, logread.LogQuery(level=logging.INFO), wait=wait)
-    with contextlib.suppress(KeyboardInterrupt):
-        seen.extend(entry["msg"] for entry in follow)
-    handler.close()
-
-    assert seen == ["before", "one", "two"]
-
-
-def test_a_record_written_while_the_first_are_read_is_shown_once(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    handler = handler_for(root, "web")
-    handler.handle(record("before"))
-    read = logread.read
-
-    def slowly(
-        root: Path, query: logread.LogQuery, *, until: dict[Path, int]
-    ) -> list[dict[str, Any]]:
-        handler.handle(record("meanwhile"))
-        handler_for(root, "run").handle(record("in a new file"))
-        return read(root, query, until=until)
-
-    def stop(_seconds: float) -> None:
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(logread, "read", slowly)
-    seen: list[str] = []
-    with contextlib.suppress(KeyboardInterrupt):
-        seen.extend(entry["msg"] for entry in logread.follow(root, wait=stop))
-    handler.close()
-
-    assert sorted(seen) == ["before", "in a new file", "meanwhile"]
-
-
-def test_a_record_half_written_when_following_begins_is_shown_once_whole(root: Path) -> None:
-    handler = handler_for(root, "web")
-    handler.handle(record("before"))
-    handler.close()
-    (path,) = written(root)
-    line = path.read_bytes().replace(b"before", b"half written")
-    with path.open("ab") as file:
-        file.write(line[:40])
-
-    def rest(_seconds: float) -> None:
-        if path.read_bytes().endswith(line):
-            raise KeyboardInterrupt
-        with path.open("ab") as file:
-            file.write(line[40:])
-
-    seen: list[str] = []
-    with contextlib.suppress(KeyboardInterrupt):
-        seen.extend(entry["msg"] for entry in logread.follow(root, wait=rest))
-
-    assert seen == ["before", "half written"]
-
-
-def test_a_request_is_found_by_the_start_of_its_id_and_by_account_and_program(root: Path) -> None:
-    handler = handler_for(root, "web")
-    made = "0123456789abcdef0123456789abcdef"
-    with logfiles.request_labels(channel="web", source="typed", request=made, account="local"):
-        handler.handle(record("theirs"))
-    handler.handle(record("nobody's"))
-    handler.close()
-
-    def found(**filters: str) -> list[str]:
-        query = dataclasses.replace(logread.LogQuery(), **filters)  # type: ignore[arg-type]
-        return [e["msg"] for e in logread.read(root, query)]
-
-    assert (
-        found(request=string.octdigits)
-        == found(request=made)
-        == found(account="local")
-        == ["theirs"]
-    )
-    assert found(request="89abcdef") == found(account="other") == found(process="run") == []
-    assert found(process="web") == ["theirs", "nobody's"]
 
 
 def test_a_request_inside_another_keeps_its_id_in_other_threads_too() -> None:

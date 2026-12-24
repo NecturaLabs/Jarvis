@@ -600,6 +600,23 @@ pub fn in_use(root: &Path) -> Option<String> {
     build.is_in(&release(root)).then_some(build.digest)
 }
 
+/// Whether the programs that `root` runs are whole and of the sources it has now. A version from
+/// before there was a list of them needs none.
+///
+/// # Errors
+///
+/// The sources cannot be read.
+pub fn is_current(root: &Path) -> io::Result<bool> {
+    if !root.join(HOST.name()).is_file() {
+        return Ok(true);
+    }
+    let build = Build {
+        names: build::programs(root, &HOST)?,
+        digest: build::digest(root, &HOST)?,
+    };
+    Ok(build.is_in(&release(root)))
+}
+
 /// Keeps the build that `root` runs, for the way back, and returns its digest. Called while the
 /// checkout still is the one that build belongs to.
 ///
@@ -848,5 +865,42 @@ mod tests {
         assert!(is_whole(folder.path(), &names));
         fs::write(&program, "wholf").unwrap();
         assert!(!is_whole(folder.path(), &names));
+    }
+    #[test]
+    fn sums_that_do_not_name_each_program_vouch_for_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let (name, sums) = ("jarvis-ctl", folder.path().join(&UPDATES.programs.sums));
+        fs::write(folder.path().join(name), "whole").unwrap();
+        let other = format!("{}  {name}\n", "0".repeat(64));
+        for said in [&b""[..], b"x", b"\xff", other.as_bytes()] {
+            fs::write(&sums, said).unwrap();
+            assert!(!is_whole(folder.path(), &[name.to_owned()]), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn an_archive_cannot_put_a_link_in_the_place_of_a_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut packed = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(EntryType::Symlink);
+        link.set_size(0);
+        packed
+            .append_link(&mut link, "jarvis-ctl", "/bin/sh")
+            .unwrap();
+        let level = ruzstd::encoding::CompressionLevel::Fastest;
+        let packed = ruzstd::encoding::compress_to_vec(&*packed.into_inner().unwrap(), level);
+        let (archive, to) = (folder.path().join("a"), folder.path().join("to"));
+        fs::write(&archive, packed).unwrap();
+        let build = Build {
+            names: vec!["jarvis-ctl".to_owned()],
+            digest: String::new(),
+        };
+        let why = unpack(&archive, &to, &build).unwrap_err().to_string();
+        assert_eq!(
+            why,
+            failed("no_program", &[("program", "jarvis-ctl")]).to_string()
+        );
+        assert_eq!(fs::read_dir(to).unwrap().count(), 0);
     }
 }

@@ -142,6 +142,20 @@ fn told(sent: &[Value]) -> String {
     texts.collect::<Vec<_>>().join("\n")
 }
 
+/// The audit log without its times and the names of its calls, whose digits are as chance has them.
+fn logged(chat: &Chat) -> String {
+    let log = fs::read_to_string(chat.rt.host.p.state.join("audit.jsonl")).unwrap();
+    let mut lines: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for line in &mut lines {
+        let line = line.as_object_mut().unwrap();
+        assert!(line.remove("ts").is_some() && line.remove("attempt").is_some());
+    }
+    json!(lines).to_string()
+}
+
 #[test]
 fn an_address_with_a_secret_in_it_never_leaves() {
     for channel in CHANNELS {
@@ -153,8 +167,7 @@ fn an_address_with_a_secret_in_it_never_leaves() {
                 ["blocked"],
                 "{channel} {url}"
             );
-            let state = chat.rt.host.p.state.clone();
-            let log = fs::read_to_string(state.join("audit.jsonl")).unwrap();
+            let log = logged(&chat);
             assert!(log.contains("web_read"), "{log}");
             let (opened, sent) = chat.end();
             assert_eq!(opened, [""; 0], "{channel}");
@@ -232,8 +245,7 @@ fn a_look_up_with_a_secret_in_it_never_leaves() {
         ] {
             let mut chat = Chat::new(channel, vec![calls(tool, &args), done()]);
             assert_eq!(chat.ask("Look it up"), ["blocked"], "{channel} {args}");
-            let state = chat.rt.host.p.state.clone();
-            let log = fs::read_to_string(state.join("audit.jsonl")).unwrap();
+            let log = logged(&chat);
             let (_, sent) = chat.end();
             assert!(
                 sent.iter().all(|body| body["query"].is_null()),

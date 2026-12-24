@@ -224,8 +224,7 @@ impl Group for Given {
     fn delivered(&self, asked: &Asked<'_>, read: &str) -> bool {
         let mut about = Self::about(asked);
         about["read"] = read.into();
-        self.0.ask("delivered", about);
-        false
+        self.0.ask("delivered", about) == true
     }
 
     fn kept(&self, text: &str) -> String {

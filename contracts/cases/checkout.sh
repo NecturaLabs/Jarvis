@@ -27,6 +27,7 @@ git clone --quiet "$1/remote" cloned
 mkdir -p jarvis
 mv cloned/.git cloned/marker cloned/pyproject.toml cloned/.gitignore jarvis/
 rm -r cloned
+echo host-rs/target/ >>jarvis/.git/info/exclude
 echo new >remote/marker
 printf '[project]\nversion = "0.2.0"\n' >remote/pyproject.toml
 commit remote 'the next'

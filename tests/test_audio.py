@@ -45,9 +45,7 @@ from jarvis_host.audio import (
     foreign_language,
     foreign_script,
     gguf_architecture,
-    installed_models,
     is_phantom,
-    match_app_streams,
     next_retry_wait,
     others_playing,
     parse_transcript,
@@ -56,7 +54,6 @@ from jarvis_host.audio import (
     pw_record_command,
     read_into_memory,
     screen_locked,
-    source_found,
     to_16k,
     transcribe,
     voxtype_command,
@@ -262,9 +259,9 @@ def test_only_the_named_apps_streams_are_followed() -> None:
         _stream(3, "Discord", "Discord mic", media_class="Stream/Input/Audio"),
         {"id": 4, "info": None},
     ]
-    assert match_app_streams(objects, ["discord"]) == ["2"]
-    assert match_app_streams(objects, ["DISCORD", "spotify"]) == ["1", "2"]
-    assert match_app_streams(objects, []) == []
+    assert playing_app_streams(objects, ["discord"]) == ["2"]
+    assert playing_app_streams(objects, ["DISCORD", "spotify"]) == ["1", "2"]
+    assert playing_app_streams(objects, []) == []
 
 
 def test_audio_playing_elsewhere_is_any_running_output_stream_but_jarvis_own() -> None:
@@ -363,14 +360,6 @@ def test_pw_record_command_for_pc_output() -> None:
     assert "--target" not in cmd
 
 
-def test_a_playing_stream_is_preferred_over_an_idle_one() -> None:
-    objects: list[dict[str, object]] = [
-        _stream(1, "Discord", "Chromium", state="idle"),
-        _stream(2, "Discord", "WEBRTC VoiceEngine"),
-    ]
-    assert match_app_streams(objects, ["discord"]) == ["2", "1"]
-
-
 def test_an_app_stream_recorder_is_pinned_to_its_stream() -> None:
     """Regression: an unpinned recorder was moved to the microphone when its stream went away,
 
@@ -426,53 +415,6 @@ def test_capture_sources_names_what_feeds_one_process() -> None:
     graph = _graph(recorder_pid=1234, source_serial=42)
     assert capture_sources(graph, 1234) == ["42"]
     assert capture_sources(graph, 999) == []
-
-
-def _microphones() -> list[dict[str, object]]:
-    """What `pw-dump` lists for two microphones, a monitor of an output and a playback stream."""
-
-    def node(item_id: int, media_class: str, name: str) -> dict[str, object]:
-        props = {"media.class": media_class, "node.name": name, "object.serial": 100 + item_id}
-        return {"id": item_id, "type": "PipeWire:Interface:Node", "info": {"props": props}}
-
-    return [
-        node(10, "Audio/Source", "alsa_input.usb-Example_Mic-00.analog-stereo"),
-        node(11, "Audio/Source/Virtual", "effect_input.denoise"),
-        node(12, "Audio/Sink", "alsa_output.pci-0000_00_1f.3.analog-stereo"),
-        node(13, "Stream/Output/Audio", "Discord"),
-        {"id": 14, "type": "PipeWire:Interface:Link", "info": None},
-    ]
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "alsa_input.usb-Example_Mic-00.analog-stereo",  # a node name
-        "110",  # an object serial
-        "effect_input.denoise",  # a virtual microphone
-    ],
-)
-def test_a_source_that_is_a_microphone_node_is_found(source: str) -> None:
-    assert source_found(_microphones(), source) is True
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "alsa_input.usb-Typo_Mic-00.analog-stereo",  # no such node
-        "alsa_output.pci-0000_00_1f.3.analog-stereo",  # a speaker, not a microphone
-        "Discord",  # a playback stream
-        "112",  # the serial of a speaker
-        "alsa_input.usb-Example",  # only part of a name
-    ],
-)
-def test_a_source_that_matches_no_microphone_node_is_not_found(source: str) -> None:
-    assert source_found(_microphones(), source) is False
-
-
-def test_nothing_is_found_in_a_graph_that_could_not_be_read() -> None:
-    assert source_found([], "alsa_input.usb-Example_Mic-00.analog-stereo") is False
-    assert source_found({"unexpected": "shape"}, "110") is False
 
 
 def _tone(byte: int) -> list[str]:
@@ -2273,58 +2215,6 @@ def test_resetting_the_wake_word_resets_the_model(monkeypatch: pytest.MonkeyPatc
     wake.reset()
 
     assert model.resets == 1
-
-
-def _models(
-    stdout: bytes, returncode: int = 0
-) -> Callable[..., subprocess.CompletedProcess[bytes]]:
-    """A `voxtype info models` that prints `stdout`, checking the command it was given."""
-
-    def run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        assert cmd == ["voxtype", "info", "models", "--json", "--engine", "whisper"]
-        return subprocess.CompletedProcess(cmd, returncode, stdout, b"")
-
-    return run
-
-
-WHISPER_MODELS = json.dumps(
-    {
-        "engines": {
-            "whisper": {
-                "default": "base.en",
-                "models": [
-                    {"name": "base.en", "installed": True, "downloadable": True},
-                    {"name": "small.en", "installed": False, "downloadable": True},
-                    {"name": "tiny", "downloadable": True},
-                ],
-            }
-        }
-    }
-).encode()
-
-
-def test_voxtype_says_which_models_are_installed() -> None:
-    assert installed_models("whisper", run=_models(WHISPER_MODELS)) == {"base.en"}
-
-
-@pytest.mark.parametrize(
-    ("stdout", "returncode"),
-    [
-        (WHISPER_MODELS, 2),  # an older Voxtype without `info models`
-        (b"not json", 0),
-        (b"{}", 0),
-        (b'{"engines": {"whisper": {"models": 3}}}', 0),
-    ],
-)
-def test_a_model_list_that_cannot_be_read_says_nothing(stdout: bytes, returncode: int) -> None:
-    assert installed_models("whisper", run=_models(stdout, returncode)) is None
-
-
-def test_a_voxtype_that_cannot_run_says_nothing() -> None:
-    def missing(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        raise FileNotFoundError(cmd[0])
-
-    assert installed_models("whisper", run=missing) is None
 
 
 def test_the_wake_word_logs_which_phrase_was_heard(

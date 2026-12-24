@@ -48,6 +48,13 @@ impl<'a> Protection<'a> {
         self.by_kind(process)
             .or_else(|| self.by_place(process))
             .or_else(|| self.by_name(process))
+            .or_else(|| self.by_silence(process))
+    }
+
+    /// For a command line that hangs: it could be a login's shell, or have a protected name.
+    fn by_silence(&self, process: &Process) -> Option<&'static str> {
+        let hangs = self.table.arguments(process.pid).is_none();
+        hangs.then_some(&FACTS.protected.rules.unread)
     }
 
     /// For what it is and who started it.
@@ -73,7 +80,7 @@ impl<'a> Protection<'a> {
         if let Some(why) = self.placed.get(&process.pid) {
             return Some(why);
         }
-        let arguments = self.table.arguments(process.pid);
+        let arguments = self.table.arguments(process.pid).unwrap_or_default();
         if arguments
             .first()
             .is_some_and(|first| first.starts_with('-'))

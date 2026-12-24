@@ -1,8 +1,6 @@
 """Which singer sings: made from the config on the first song (`singer_for`), and who has it."""
 
 import logging
-import os
-import shlex
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
@@ -13,7 +11,6 @@ from jarvis_host.voices import with_voice
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from jarvis.config import Config
     from jarvis_host.sing.ops import Singer
@@ -24,7 +21,6 @@ log = logging.getLogger(__name__)
 
 KOKORO_PREFIX = "kokoro:"
 _KNOWS: Final[dict[str, Any]] = contract.doctor()
-_SAID: Final[dict[str, str]] = _KNOWS["said"]
 DEFAULT_KOKORO_VOICE: Final[str] = _KNOWS["singing_voice"]
 
 
@@ -102,67 +98,3 @@ def sing_ops(
     if channel == "voice":
         return SingOps(singer_for(cfg, voice=voice), voice=voice)
     return SingOps(singer_for(cfg), offered=handover.cached(voice_running), plays=PLAYS_FROM_CHAT)
-
-
-def doctor_checks(cfg: Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
-    """Return `jarvisctl doctor`'s checks of the singer that is set up, and its notes.
-
-    Nothing is checked while `sing` is switched off (`deny`).
-    """
-    from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-
-    if cfg.boundaries.classes.get("sing") == "deny":
-        return [], [_SAID["sing_off"]]
-    from jarvis_host.sing import soulx  # ruff: ignore[import-outside-top-level] - as above
-
-    model, voices = voice_files(cfg.data_dir, KOKORO_PREFIX + kokoro_voice(cfg))
-    fix = _SAID["sing_fix"]
-    voice = _SAID["sing_voice"].format(voice=kokoro_voice(cfg))
-    checks = [
-        (model.is_file() and voices.is_file(), voice, fix),
-    ]
-    found = soulx.files(cfg.data_dir)
-    notes: list[str] = []
-    if cfg.sing.engine == "soulx":
-        checks += [
-            (f.is_file(), _SAID["file"].format(path=f), fix) for f in (found.binary, found.model)
-        ]
-    if cfg.sing.engine != "speech" and found.binary.is_file():
-        problem = soulx.runner_problem(found.binary.parent)
-        checks += [
-            (
-                os.access(found.binary, os.X_OK),
-                _SAID["sing_executable"].format(path=found.binary),
-                _SAID["sing_executable_fix"].format(path=shlex.quote(str(found.binary))),
-            ),
-            (
-                problem is None,
-                _SAID["sing_runner"].format(
-                    folder=found.binary.parent, why="" if problem is None else f" ({problem})"
-                ),
-                _SAID["sing_runner_fix"],
-            ),
-        ]
-    elif cfg.sing.engine == "auto" and not found.installed:
-        notes.append(_SAID["sing_speaks"].format(folder=found.model.parent))
-    return checks, notes
-
-
-def singer_files(cfg: Config) -> list[tuple[str, Path]]:
-    """Return the (role, file) pairs of the singer `jarvisctl doctor` hashes against its releases.
-
-    The Kokoro files are listed only when the speaking voice is not Kokoro's (it lists them then).
-    """
-    from jarvis_host.audio import voice_files  # ruff: ignore[import-outside-top-level] - loads numpy and ONNX Runtime, which most commands never need
-    from jarvis_host.sing import soulx  # ruff: ignore[import-outside-top-level] - as above
-
-    if cfg.boundaries.classes.get("sing") == "deny":
-        return []
-    out: list[tuple[str, Path]] = []
-    if not cfg.audio.synth_voice.startswith(KOKORO_PREFIX):
-        model, voices = voice_files(cfg.data_dir, KOKORO_PREFIX + kokoro_voice(cfg))
-        out += [("kokoro-model", model), ("kokoro-voices", voices)]
-    if cfg.sing.engine != "speech":
-        found = soulx.files(cfg.data_dir)
-        out += [("soulx-binary", found.binary), ("soulx-model", found.model)]
-    return out

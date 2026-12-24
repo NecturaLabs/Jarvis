@@ -23,8 +23,6 @@ from jarvis.operations import (
 )
 from jarvis.policy import Origin
 from jarvis_host.app import files_boundary, no_action_operation, system_prompt
-from jarvis_host.cli import doctor as cli_doctor
-from jarvis_host.cli import setup as cli_setup
 from jarvis_host.pc.files import Boundary, FileRefusalError
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
 
@@ -368,34 +366,6 @@ def test_the_prompt_stays_silent_about_a_workspace_that_cannot_be_used(home: Pat
     folder.chmod(0o777)
 
     assert "in your workspace" not in system_prompt(Config())
-
-
-def test_doctor_checks_the_workspace(home: Path) -> None:
-    cfg = Config()
-    ok, what, _ = cli_doctor._workspace_check(cfg)  # the doctor's own check
-    assert ok
-    assert "made when Jarvis starts" in what
-
-    folder = home / "Documents" / "Jarvis"
-    folder.mkdir()
-    folder.chmod(0o700)
-    ok, what, _ = cli_doctor._workspace_check(cfg)  # same
-    assert (ok, what) == (True, f"workspace {folder}")
-
-    folder.chmod(0o777)
-    ok, what, fix = cli_doctor._workspace_check(cfg)  # same
-    assert not ok
-    assert "written by other users" in what
-    assert "files.workspace" in fix
-
-
-def test_setup_makes_the_workspace_and_says_where(
-    home: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    cli_setup._setup_workspace(Config())  # the setup step itself
-
-    assert (home / "Documents" / "Jarvis").is_dir()
-    assert f"workspace: {home / 'Documents' / 'Jarvis'}" in capsys.readouterr().out
 
 
 def test_a_shell_command_starts_in_the_workspace_with_home_unchanged(home: Path) -> None:

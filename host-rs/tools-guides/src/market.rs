@@ -214,3 +214,35 @@ pub fn digest(text: &str, characters: usize) -> String {
     let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     digest[..characters].to_owned()
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
+
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn a_plugin_is_read_from_the_copy_that_lists_it() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let copy = |name: &str, word: &str| {
+            let folder = root.join(MARKETPLACES).join(name);
+            fs::create_dir_all(folder.join(FILE[0])).unwrap();
+            let listed = r#"{"name": "m", "plugins": [{"name": "p", "source": "./"}]}"#;
+            fs::write(folder.join(FILE[0]).join(FILE[1]), listed).unwrap();
+            fs::write(folder.join("word"), word).unwrap();
+            folder
+        };
+        let (used, newer) = (copy("used", "old"), copy("newer", "new"));
+        let market = read_at(root, &[MARKETPLACES, "used"]).unwrap();
+
+        // An update puts the newer copy in its place meanwhile.
+        fs::rename(&used, root.join("away")).unwrap();
+        fs::rename(newer, used).unwrap();
+
+        let plugin = market.open(root, &market.entries[0].source).unwrap();
+        assert_eq!(opened::read(&plugin, "word", 10, "").unwrap(), "old");
+    }
+}

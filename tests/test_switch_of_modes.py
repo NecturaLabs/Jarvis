@@ -18,7 +18,6 @@ from jarvis import config, contract, paths
 from jarvis.audit import AuditLog
 from jarvis.operations import handling
 from jarvis_host import modes, services
-from jarvis_host.cli import main
 from jarvis_host.switching import Switcher
 
 if TYPE_CHECKING:
@@ -350,17 +349,6 @@ def test_two_switches_at_once_end_in_one_mode(home: Home) -> None:
     assert in_step(home.machine)
 
 
-def test_the_command_switches_and_says_so(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
-    home.make(Setup(state="inactive"))
-    assert main(["model", "coding"]) == 0
-    assert "Now in coding mode: flash-coder." in capsys.readouterr().out
-    (event,) = _events()
-    assert (event["to"], event["by"], event["via"]) == ("coding", "owner", "cli")
-    assert main(["model", "coding"]) == 0
-    assert "Already in coding mode" in capsys.readouterr().out
-    assert _restarts(home) == 0
-
-
 def test_a_server_on_another_computer_is_left_alone(home: Home) -> None:
     home.make(Setup(where="remote", profile="none", unit="none"))
     done = _switch(home)
@@ -408,7 +396,7 @@ def test_a_server_is_not_restarted_into_too_little_memory(
     assert "strata.allow_low_ram" in done.error
     assert (modes.read_state(), home.machine.changes()) == (before, [])
     # A newer file would have the next look reload the model for nothing.
-    assert not services.strata_changed_since(old + 500)
+    assert not [path for path in files if path.stat().st_mtime > old + 500]
     (event,) = _events()
     assert (event["event"], event["where"]) == ("ram_refused", "mode switch")
     if setup.own_model:

@@ -58,7 +58,6 @@ OWN_NUMBERS = {
     "pc/screenshot.py:MAX_PICTURE_BYTES": "what a screenshot program may write",
     "rvc_worker.py:WARM_UP_RATE": "runs in the voice converter's own Python, without this package",
     "speechproc/server.py:MAX_WAITING": "connections that said nothing yet",
-    "update.py:WAIT_S": "the wait for a service",
     "voice/constants.py:BARGE_SPEECH_S": "speech that counts as an interruption",
     "webchat-ui/src/components/ChartCard.tsx:MAX_TITLE": "a chart's title",
     "host-rs/web/src/api/owner.rs:CHANGES_SHOWN": "changes to accounts on one page",

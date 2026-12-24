@@ -222,8 +222,8 @@ curl -fsSL https://raw.githubusercontent.com/NecturaLabs/Jarvis/dev/install.sh |
   bash -s -- --branch dev --non-interactive --run-config /path/to/strata-model.json --enable
 ```
 
-When `jarvisctl` says that its program is damaged, run the line it shows: `install.sh --programs` in the checkout gets
-the right Rust programs again and changes nothing else.
+When `jarvisctl` says that its program is damaged or not there, run the line it shows: `install.sh --programs` in the
+checkout gets the right Rust programs again and changes nothing else.
 
 Use `--dry-run` to print the commands or `--help` for the full list of options and environment
 variables. If Strata's model is set to use all available VRAM (`--expert-cache auto`), pass
@@ -324,7 +324,7 @@ These are the subcommands `jarvisctl --help` lists. `jarvisctl` on its own shows
 | `jarvisctl uninstall` | Stop and remove Jarvis's units, environment and command after a typed yes (`--yes` skips it); your config, data and models stay ([uninstall](docs/configuration.md#uninstall)). |
 | `jarvisctl update` | Preview an update (its commits, changes and the old and new version), install it with `--apply` (a local Strata too, removing its old versions), or manage the daily timer with `--auto on\|off`. |
 | `jarvisctl spotify-login` | Connect Jarvis to your Spotify account with PKCE (`--no-browser` prints the link to open yourself instead of opening a browser, then waits for the login). |
-| `jarvisctl start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. |
+| `jarvisctl start` / `stop` / `restart` | Start Jarvis and its model server, stop both (which frees the model), or restart Jarvis after a config change: the voice service restarts, a stopped model server starts, and a running one restarts only when its settings changed. With settings that are refused, `stop` still works and `restart` changes nothing. |
 | `jarvisctl status` | Show what Jarvis is doing (idle, listening, thinking, speaking, paused, model loading or unavailable) and the model's state; `--json` prints one JSON object for a status bar. With local Strata, `--performance` adds first-token time, prompt reuse, decode speed, draft acceptance, context and memory use. |
 | `jarvisctl pause` / `resume` | Let go of the microphone and free the model, until `resume` opens the microphone and loads the model again (or the voice service restarts). |
 | `jarvisctl hush` | Stop Jarvis speaking now. |

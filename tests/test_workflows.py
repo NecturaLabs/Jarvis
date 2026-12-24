@@ -706,20 +706,23 @@ def test_required_ci_check_rejects_a_failed_or_skipped_job() -> None:
     }
 
 
-@pytest.mark.parametrize(("name", "others"), [("native-client.yml", 6), ("web-client.yml", 5)])
-def test_only_x64_linux_is_built_unless_every_system_is_asked_for(name: str, others: int) -> None:
+@pytest.mark.parametrize("name", ["native-client.yml", "web-client.yml"])
+def test_the_client_is_built_for_every_system_each_time(name: str) -> None:
     builds = jobs(parse((WORKFLOW_DIR / name).read_text(encoding="utf-8")))
-    asked = 0
+    runners: set[str] = set()
     for job in builds.values():
-        runner, condition = job.items["runs-on"], job.items.get("if")
+        runner = job.items["runs-on"]
         assert isinstance(runner, Scalar)
-        if runner.text == "ubuntu-24.04":
-            assert condition is None
-            continue
-        assert isinstance(condition, Scalar)
-        assert condition.text == "inputs.every_system"
-        asked += 1
-    assert (asked, len(builds)) == (others, others + 1)
+        assert "if" not in job.items
+        runners.add(runner.text)
+    assert runners == {
+        "ubuntu-24.04",
+        "ubuntu-24.04-arm",
+        "macos-latest",
+        "macos-15-intel",
+        "windows-latest",
+        "windows-11-arm",
+    }
 
 
 def test_web_client_builds_fetch_complete_history() -> None:

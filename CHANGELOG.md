@@ -19,7 +19,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
 - `install.sh --programs` repairs the Rust programs of an installed Jarvis, also when neither they nor Python work. It
-  uses the build that is on the PC, else the published one once it is checked, else Cargo.
+  uses the build that is on the PC, else the published one once it is checked, else Cargo. A new install gets its
+  programs the same way, before `setup`, so that `setup` no longer needs Python.
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
@@ -329,7 +330,27 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
+  programs of its own goes back and says what to run: `git pull` in the checkout and then its `install.sh`.
+- `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
+  programs to the checkout before it asks them for anything. Where others can write to the folders of the programs, it
+  names each folder and the command that forbids it.
+- `jarvisctl stop` stops Jarvis and its model server also when the settings are refused, and says that they are.
+  `jarvisctl restart` then stops nothing, because the voice service would not start again.
+- `jarvisctl update --apply` says that Jarvis is up to date only when its Python packages are, too. After a `git pull` by
+  hand they may not be: it then brings them up to date, restarts what ran and says so. The daily update uses your `uv`
+  when the one it was set up with is gone, and fails when there is none.
+- `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
+  been written by another user. It says which of these it is and what to run, and ends with 127. After a
+  `git pull` by hand it does the same, but `jarvisctl update` and `jarvisctl doctor` still work then.
+- `python -m jarvis_host.cli` is no longer a second way to run `jarvisctl`: it does only what the Rust program hands it.
+  `jarvisctl say` and `speech-test` now ask for a repair, as the other commands do, when the Rust program is of another
+  version than the checkout.
 - SearXNG runs the image of 23 December 2026 (2026.12.23-83df62b08).
+- The Rust program of `jarvisctl` answers every command itself. It starts Python only for the voice (`run`, `speech`,
+  `say`, `speech-test`) and for `-p`. A mistake on the
+  line, refused settings, a model server on another machine and one that does not answer are told as before; where
+  Python stopped with a traceback, `jarvisctl` now says what is wrong.
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
@@ -339,8 +360,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
 - The Rust program behind `jarvisctl` also sets Jarvis up, starts, stops, restarts, updates and uninstalls it, and
-  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
-  when the settings or the values for `setup` are wrong. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
+  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
   short is copied again the next time. The new folders are private.
 - `jarvisctl update --apply` finishes an update that a power cut or a kill ended in the middle, or goes back to the version
   before it, and starts again what that update had stopped. `jarvisctl doctor` says when there is one. When Git cannot
@@ -428,8 +448,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
   Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
-  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
-  else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
+  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
   Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
   in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
@@ -1525,6 +1544,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
   that starts `jarvisctl acp` has to start `jarvis acp` instead
   ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.
+- The commands of `jarvisctl` that were written in Python. Its Rust program answers every command, as before; Python is
+  started only for the voice, `-p` and Jarvis Web's server
+  ([ADR 0082](docs/adr/0082-install-and-update-from-rust.md)).
 - Announcements no longer go into T3 Code, and Jarvis never runs its `t3` command or reads its folder. The `[acp]`
   settings are gone, and the host no longer reads `chat.archive_keep`, which only `jarvisctl acp` used. A configuration
   that still has them works and says that they can be removed.
@@ -1563,6 +1585,25 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web shows each look-up with its own time. One beside a slower look-up was shown with the time of the slower.
 - The audit log of a Jarvis Web account keeps the words you add while Jarvis works, and says when a request came with
   a picture.
+- Several terminal clients that act at once no longer wait for each other's disk when they write the audit log.
+- `install.sh --programs` no longer says that nothing changed when a kept build has put other programs in place.
+- `jarvisctl` no longer starts a Rust program that prints its version and then hangs or crashes.
+- `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
+  and no longer once the server runs again.
+- `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
+  run still knows what is left.
+- Jarvis Web no longer loses an account's look and settings when they are read at the moment they are written
+  again.
+- With as many notes as Jarvis keeps, asking it to remember one that it has no longer names another note as
+  forgotten.
+- Finding or listing the running programs no longer waits without end for one that hangs. That one is named and not
+  stopped, as nobody can tell what it is.
+- With `jarvis --pc-audio`, an echo of Jarvis's own answer no longer opens a new ten seconds for requests without the
+  wake word; only the time it left goes on. The mode refuses a session folder that others may write to, and a call in
+  which nobody asked anything leaves no file behind.
+- A screenshot ends at once when you stop it, also while the clipboard program hangs.
+- While the model loads, the working line of Jarvis Web says so instead of "Thinking…". Colour-blind people can tell the
+  colours of its charts apart.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
 - Jarvis Web no longer says now and then that a request is still running when it has just ended. A request that a restart
   cut waits for as long as the program before takes to stop, instead of being given up after a minute.

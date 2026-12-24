@@ -12,9 +12,9 @@ def test_a_window_is_the_calls_only_with_its_whole_identity() -> None:
     spawns = CallerSpawns(started=lambda _pid: None)
     spawns.add(WindowId("0xa1", "1f", "kitty", 0), since=0)
 
-    assert spawns.opened_window(WindowId("0xa1", "1f", "kitty", 0))
-    assert not spawns.opened_window(WindowId("0xa1", "20", "kitty", 0))  # the address reused
-    assert not spawns.opened_window(WindowId("0xa1", "1f", "kitty", 9))
+    assert WindowId("0xa1", "1f", "kitty", 0) in spawns.opened()
+    assert WindowId("0xa1", "20", "kitty", 0) not in spawns.opened()  # the address reused
+    assert WindowId("0xa1", "1f", "kitty", 9) not in spawns.opened()
 
 
 def test_a_pid_is_the_calls_only_with_its_start_time_and_is_forgotten_after() -> None:
@@ -31,7 +31,7 @@ def test_a_program_that_started_before_it_was_asked_for_is_not_recorded() -> Non
     spawns.add(WindowId("0xa1", "1f", "kitty", 4242), since=400)
 
     assert not spawns.opened_process(4242, 300)
-    assert spawns.opened_window(WindowId("0xa1", "1f", "kitty", 4242))
+    assert WindowId("0xa1", "1f", "kitty", 4242) in spawns.opened()
 
 
 def test_keep_only_forgets_windows_no_longer_open() -> None:
@@ -42,8 +42,8 @@ def test_keep_only_forgets_windows_no_longer_open() -> None:
 
     spawns.keep_only([kept])
 
-    assert spawns.opened_window(kept)
-    assert not spawns.opened_window(gone)
+    assert kept in spawns.opened()
+    assert gone not in spawns.opened()
 
 
 def test_process_start_reads_the_22nd_field_and_none_once_gone(tmp_path: Path) -> None:

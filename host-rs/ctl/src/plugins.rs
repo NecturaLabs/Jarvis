@@ -1,5 +1,5 @@
-//! `jarvisctl plugins`: lists, installs, uninstalls, updates and reviews the plugins
-//! (`jarvis_host/pluginsync.py`). The work itself is in `jarvis_services::plugins`.
+//! `jarvisctl plugins`: lists, installs, uninstalls, updates and reviews the plugins.
+//! The work itself is in `jarvis_services::plugins`.
 
 use std::cell::RefCell;
 
@@ -14,37 +14,37 @@ use jarvis_services::{
 use serde_json::{Map, Value};
 
 use crate::{
-    change::{Call, Values},
-    door::Answer,
+    change::{Call, Values, planned},
+    door::Done,
     line::Asked,
 };
 
-/// Does it, or leaves it to Python before anything is said.
-pub fn answer(call: Call, asked: &Asked, values: &Values) -> Option<Answer> {
+/// Does it, or says why it cannot be.
+pub fn answer(call: Call, asked: &Asked, values: &Values) -> Done {
     let (action, target) = (asked.value("action"), asked.value("target"));
     let accept = asked.value("--accept");
     let values = values.clone();
     if accept.is_some() && action != Some("review") {
-        return Some(call.refused(say("accept_where", &[])));
+        return Ok(call.refused(say("accept_where", &[])));
     }
     let is_used = Downloads::is_used(&values);
     match action {
         Some("review") => {
             let (only, accept) = (target.map(str::to_owned), accept.unwrap_or_default());
             if !is_used {
-                return Some(call.goes(|call| {
+                return Ok(call.goes(|call| {
                     call.line(&say("nothing_to_review", &[]));
                     call.field("reviews", Value::Array(Vec::new()));
                     0
                 }));
             }
             if let Some(why) = plugins::is_wrong(only.as_deref(), accept) {
-                return Some(call.refused(why));
+                return Ok(call.refused(why));
             }
             let accept = accept.to_owned();
-            Some(call.goes(move |call| review(call, &values, only.as_deref(), &accept)))
+            Ok(call.goes(move |call| review(call, &values, only.as_deref(), &accept)))
         }
-        Some("update") => Some(call.goes(move |call| {
+        Some("update") => Ok(call.goes(move |call| {
             let code = match is_used {
                 true => update(call, &values),
                 false => {
@@ -56,20 +56,20 @@ pub fn answer(call: Call, asked: &Asked, values: &Values) -> Option<Answer> {
         })),
         Some(action @ ("install" | "uninstall")) => {
             let Some(plugin) = target.filter(|target| plugins::is_plugin(target)) else {
-                return Some(call.refused(say("which_plugin", &[("action", action)])));
+                return Ok(call.refused(say("which_plugin", &[("action", action)])));
             };
             let plugin = plugin.to_owned();
             if action == "install" {
-                // Python says what is wrong with one too many.
-                call.place.planned(&[with(&values, &plugin)]).ok()?;
-                return Some(call.goes(move |call| install(call, &values, &plugin)));
+                // There may be one too many.
+                planned(&call.place, &[with(&values, &plugin)])?;
+                return Ok(call.goes(move |call| install(call, &values, &plugin)));
             }
             if !enabled(&values).contains(&plugin) {
-                return Some(call.refused(say("uninstall_what", &[("plugin", &plugin)])));
+                return Ok(call.refused(say("uninstall_what", &[("plugin", &plugin)])));
             }
-            Some(call.goes(move |call| uninstall(call, &values, &plugin)))
+            Ok(call.goes(move |call| uninstall(call, &values, &plugin)))
         }
-        _ => Some(call.goes(move |call| list(call, &values))),
+        _ => Ok(call.goes(move |call| list(call, &values))),
     }
 }
 

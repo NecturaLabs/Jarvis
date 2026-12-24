@@ -68,7 +68,7 @@ fn a_language_is_held_against_what_the_speech_model_hears() {
         let mut set = voices["audio"].as_object().unwrap().clone();
         set.extend(case["set"].as_object().unwrap().clone());
         let audio = audio(&set);
-        let engine = Engine::of(&audio).unwrap();
+        let engine = Engine::of(&audio);
         let heard: Vec<String> =
             serde_json::from_value(audio["transcribe_languages"].clone()).unwrap();
         let count = engine.codes.as_ref().map(Vec::len);
@@ -87,7 +87,7 @@ fn a_language_is_held_against_what_the_speech_model_hears() {
 }
 
 #[test]
-fn a_model_that_only_its_file_tells_of_is_not_guessed_at() {
-    let set = json!({"transcribe_engine": "gguf", "transcribe_model": "/m/own.gguf"});
-    assert!(Engine::of(&audio(set.as_object().unwrap())).is_none());
+fn a_model_whose_file_is_not_there_is_not_guessed_at() {
+    let set = json!({"transcribe_engine": "gguf", "transcribe_model": "/nonexistent/own.gguf"});
+    assert_eq!(Engine::of(&audio(set.as_object().unwrap())).codes, None);
 }

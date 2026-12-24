@@ -1,13 +1,11 @@
 //! The user's own private files.
 
-use std::{
-    fs::{self, Metadata},
-    io,
-    os::unix::fs::MetadataExt as _,
-    path::Path,
-};
+use std::{fs::Metadata, io::ErrorKind, os::unix::fs::MetadataExt as _, path::Path};
 
+use jarvis_services::trouble;
 use jarvis_system::file;
+
+use crate::line::{LINE, filled};
 
 /// More than what Jarvis saves of a login or a grant.
 pub const SHORT: u64 = 1 << 20;
@@ -19,17 +17,29 @@ pub fn is_own(found: &Metadata) -> bool {
         && found.mode() & 0o077 == 0
 }
 
-/// The text of a private file, or none without the file. `None` for Python to say what is wrong
-/// with it: a link, one that others can read, one that is no text, or longer than `longest`.
+/// What is wrong with a file that is none.
+pub fn not_own(path: &Path) -> String {
+    filled(
+        &LINE.archive.said["not_own"],
+        &[("path", &path.to_string_lossy())],
+    )
+}
+
+/// The text of a private file, or none without the file. `None` for one that Jarvis does not use: a
+/// link, one that others can read, one that is no text, or longer than `longest`.
 pub fn text(path: &Path, longest: u64) -> Option<Option<String>> {
-    match fs::symlink_metadata(path) {
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => return Some(None),
-        found => found.ok()?,
-    };
-    let opened = file::written(path)?;
-    let found = opened.metadata().ok()?;
-    if !is_own(&found) || found.len() > longest {
-        return None;
-    }
-    io::read_to_string(opened).ok().map(Some)
+    read(path, longest).ok()
+}
+
+/// The same, with what is wrong with the file.
+pub fn read(path: &Path, longest: u64) -> Result<Option<String>, String> {
+    file::read_private_within(path, longest).map_err(|why| {
+        let is_refused = why.raw_os_error().is_none()
+            && [ErrorKind::PermissionDenied, ErrorKind::FileTooLarge].contains(&why.kind());
+        if is_refused {
+            not_own(path)
+        } else {
+            trouble(&why, &path.to_string_lossy())
+        }
+    })
 }

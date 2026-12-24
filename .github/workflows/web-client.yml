@@ -2,11 +2,6 @@ name: Web client binaries
 
 on:
   workflow_dispatch:
-    inputs:
-      every_system:
-        description: Also build for ARM64, macOS and Windows, not for x64 Linux alone
-        type: boolean
-        default: false
   push:
     branches: ["bugfix/**", "feature/**", "build/**"]
     paths:
@@ -45,7 +40,6 @@ jobs:
           retention-days: 7
 
   aarch64_unknown_linux_musl:
-    if: inputs.every_system
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -65,7 +59,6 @@ jobs:
           retention-days: 7
 
   x86_64_apple_darwin:
-    if: inputs.every_system
     runs-on: macos-15-intel
     permissions:
       contents: read
@@ -85,7 +78,6 @@ jobs:
           retention-days: 7
 
   aarch64_apple_darwin:
-    if: inputs.every_system
     runs-on: macos-latest
     permissions:
       contents: read
@@ -105,7 +97,6 @@ jobs:
           retention-days: 7
 
   x86_64_pc_windows_msvc:
-    if: inputs.every_system
     runs-on: windows-latest
     permissions:
       contents: read
@@ -125,7 +116,6 @@ jobs:
           retention-days: 7
 
   aarch64_pc_windows_msvc:
-    if: inputs.every_system
     runs-on: windows-11-arm
     permissions:
       contents: read

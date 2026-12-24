@@ -1,22 +1,23 @@
 """Made-up builds of the Rust programs, and the site, `gh` and Cargo an update gets them through."""
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pack_host_programs
 
-from jarvis_host import hostprogram, programbuilds
+from jarvis_host import hostprogram
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 NAMES = ("jarvis-engine", "jarvis-tools", "jarvis-web")
 FROM_DEV = {
-    "--repo": programbuilds.REPOSITORY,
-    "--cert-identity": f"https://github.com/{programbuilds.WORKFLOW}@{programbuilds.BRANCH}",
-    "--source-ref": programbuilds.BRANCH,
+    "--repo": pack_host_programs.REPOSITORY,
+    "--cert-identity": f"https://github.com/{pack_host_programs.WORKFLOW}@{pack_host_programs.BRANCH}",
+    "--source-ref": pack_host_programs.BRANCH,
 }
 
 
@@ -28,7 +29,7 @@ def write_sources(root: Path, change: str = "") -> None:
         "left_out": ["cases", "README.md"],
     }
     files = {
-        hostprogram.LIST: json.dumps(listed),
+        pack_host_programs.LIST: json.dumps(listed),
         "host-rs/Cargo.toml": "[workspace]\n",
         "host-rs/web/main.rs": f"// {change}\n",
         "host-rs/.gitignore": "target/\n",
@@ -87,16 +88,17 @@ class Site:
 
     def publish(self, root: Path, **attested: str) -> Path:
         """Publish the build of the sources in `root`; return the folder of its files."""
-        digest = hostprogram.digest(root)
+        build = pack_host_programs.build_of(root)
+        digest, tag = build.digest, build.tag
         built, out = self.folder / f"built-{digest}", self.folder / f"out-{len(self.files)}"
         write_programs(built, digest)
         pack_host_programs.pack(root, built, out, "crates")
-        whole = (out / programbuilds.ARCHIVE).read_bytes()
-        (out / programbuilds.ATTESTATION).write_text(
+        whole = (out / pack_host_programs.ARCHIVE).read_bytes()
+        (out / pack_host_programs.ATTESTATION).write_text(
             json.dumps({**FROM_DEV, "size": len(whole), **attested}), encoding="utf-8"
         )
         for file in out.iterdir():
-            self.files[f"{programbuilds.tag(digest)}/{file.name}"] = file.read_bytes()
+            self.files[f"{tag}/{file.name}"] = file.read_bytes()
         return out
 
     def names(self) -> list[str]:
@@ -126,7 +128,7 @@ class Site:
         if self.offline:
             why = "curl: (6) Could not resolve host: github.com"
             return subprocess.CompletedProcess(args, 6, "000", why)
-        start = f"https://github.com/{programbuilds.REPOSITORY}/releases/download/"
+        start = f"https://github.com/{pack_host_programs.REPOSITORY}/releases/download/"
         _expect(args[-1].startswith(start), args)
         found = self.files.get(args[-1].removeprefix(start))
         if found is None:
@@ -152,5 +154,20 @@ class Site:
             return subprocess.CompletedProcess(args, self.cargo_code, "", why)
         sources = Path(args[args.index("--manifest-path") + 1]).parents[1]
         target = Path(args[args.index("--target-dir") + 1])
-        write_programs(target / "release", hostprogram.digest(sources))
+        write_programs(target / "release", pack_host_programs.build_of(sources).digest)
         return subprocess.CompletedProcess(args, 0, "", "")
+
+
+def outdated(checkout: Path) -> list[str]:
+    """Return which programs of `checkout` are not there or damaged, or are of other sources."""
+    built = checkout / "host-rs" / "target" / "release"
+    now = hostprogram.digest(checkout)
+
+    def is_right(path: Path) -> bool:
+        if not hostprogram.is_whole(path) or not os.access(path, os.X_OK):
+            return False
+        done = subprocess.run([path, "--version"], capture_output=True, check=False, timeout=10)
+        said = done.stdout.decode().split()
+        return said[:1] == [path.name] and said[4:6] == ["sources", now]
+
+    return [name for name in hostprogram.programs(checkout).names if not is_right(built / name)]

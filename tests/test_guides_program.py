@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 import router_bench
+from plugins_program import address, dir_name
 from rust_relay import RELAYED, Nowhere, Relay
 
 from jarvis.config import Config, PluginsConfig
 from jarvis.operations import OperationError
-from jarvis_host import osskills, plugins, rustguides, skills
+from jarvis_host import osskills, rustguides
 from jarvis_host.rustguides import Guides, Places
 
 if TYPE_CHECKING:
@@ -96,7 +97,9 @@ def test_what_is_swapped_for_a_link_is_never_read(
     seen: set[str] = set()
 
     with _Swapped(*first), _Swapped(*second):
-        for _ in range(400):
+        for turn in range(20_000):
+            if turn >= 400 and {"The guide.\n", "To be read."} <= seen and len(seen) > 3:
+                break  # a busy PC meets each state of the swap later
             seen.add(str(_said(lambda: read("extra/SKILL.md", 1, None))))
             found = rustguides.everything(program, places)
             assert found is not None
@@ -119,7 +122,7 @@ def test_a_folder_of_another_user_is_not_read(program: ToolProgram, tmp_path: Pa
     )
 
     assert found is not None
-    assert found.left_out == skills.owner_skills(Path("/usr"))[1] != []
+    assert found.left_out == ["/usr is not yours alone; its skills are not read"]
     assert found.omarchy == ()
     assert found.plugins.skills == ()
 
@@ -133,7 +136,7 @@ def _held(program: ToolProgram, what: str) -> int:
 def test_a_folder_with_very_many_names_costs_no_memory(tmp_path: Path) -> None:
     """The program goes on for other tools, so what a plugin's author made must not fill it."""
     settings = PluginsConfig(marketplaces=["acme/market"], enabled=["tidy@one"])
-    market = (tmp_path / "plugins").joinpath(*plugins.marketplace_parts("acme/market"))
+    market = (tmp_path / "plugins").joinpath("marketplaces", dir_name(address("acme/market")))
     (market / ".claude-plugin").mkdir(parents=True)
     listed = '{"name": "one", "plugins": [{"name": "tidy", "source": "./"}]}'
     (market / ".claude-plugin/marketplace.json").write_text(listed, encoding="utf-8")
@@ -156,7 +159,9 @@ def test_a_folder_with_very_many_names_costs_no_memory(tmp_path: Path) -> None:
     relay.close()
 
     assert found is not None
-    assert found.plugins == plugins.load(settings, tmp_path)
+    assert found.plugins.skills == ()  # none of the first names can be one
+    assert len(found.plugins.notes) == 31
+    assert found.plugins.notes[0].startswith("tidy:00000b")
     assert found.plugins.notes[-1] == "tidy: only 30 skills are read"
     assert most - before < 8 * 1024
 

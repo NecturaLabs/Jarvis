@@ -1,4 +1,7 @@
-"""Which addresses a look-up may open: the shared cases, for Python's check.
+"""Which addresses a look-up may open: the shared cases, for what Python keeps and logs.
+
+The program decides (`cli-rs/outgoing` runs the same cases). Python tells it which addresses the
+conversation gave, and keeps out of the audit log each that is refused.
 
 `contracts/cases/addresses.json` holds them. `given` are addresses that a search or a page gave,
 `read` texts of pages, files and commands, `words` the user's own, and `earlier` theirs of the
@@ -7,20 +10,21 @@ request before; `cleared` forgets all but `words` before the call. Text from out
 
 import itertools
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from jarvis.operations import OperationRefusedError, request_scope
+from jarvis.operations import request_scope
+from jarvis_host.web import outgoing
 from jarvis_host.web.found import Found
 from jarvis_host.web.outgoing import Addresses
 
 CASES = json.loads(Path("contracts/cases/addresses.json").read_text(encoding="utf-8"))
-WHY = {
-    "secret": "it holds what looks like a key, a token, a password or a card number",
-    "long": "it is too long to be checked",
-}
+ON_THIS_PC = re.compile(
+    r"https?://(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*(?:localhost|127\.|\[::1\])", re.IGNORECASE
+)
 
 
 @pytest.mark.parametrize("outside", [False, True])
@@ -37,10 +41,8 @@ def test_an_address_leaves_as_the_shared_cases_say(case: dict[str, Any], *, outs
     with request_scope(foreign=False, words=case.get("words", "")) as request:
         if outside:
             request.saw("web", "Herons live near water.")
-        if not case["why"]:
-            addresses.check(asked)
-            return
-        with pytest.raises(OperationRefusedError, match=WHY[case["why"]]) as refused:
-            addresses.check(asked)
-    assert "\n" not in str(refused.value)
-    assert not any(len(part) > 9 and part in str(refused.value) for part in case["address"])
+        addresses.listen()
+    is_given, hidden = asked in found.given, outgoing.hides(asked, whole=True)
+    assert hidden or not case["why"]
+    # One that opens although the log must not show it was given, or leads to this PC.
+    assert is_given is False if case["why"] else is_given or not hidden or ON_THIS_PC.match(asked)

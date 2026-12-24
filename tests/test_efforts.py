@@ -12,7 +12,6 @@ from jarvis.config import EFFORTS, Config, ModelConfig, StrataConfig
 from jarvis.efforts import CLASSIC, Routing
 from jarvis.model import StrataModel, Thinking
 from jarvis_host import services as host_services
-from jarvis_host.cli import doctor
 
 # A template that checks the effort against its own words, as Qwen4's does.
 FOUR_WORDS = (
@@ -172,17 +171,6 @@ def test_a_client_that_follows_the_mode_asks_for_the_routing_each_call() -> None
     assert _sent_effort(client, Thinking("high", 64))[0] == "high"
     now[0] = QWEN4_LIKE
     assert _sent_effort(client, Thinking("high", 64))[0] == "xhigh"
-
-
-def test_doctor_says_how_jarviss_efforts_run_on_a_model_with_its_own(tmp_path: Path) -> None:
-    notes = doctor.effort_notes(_config(tmp_path, FOUR_WORDS))
-
-    normal = next(note for note in notes if "the normal mode" in note)
-    assert "low, medium and high run as its low, high and xhigh" in normal
-
-
-def test_doctor_says_nothing_when_the_model_takes_jarviss_words(tmp_path: Path) -> None:
-    assert doctor.effort_notes(_config(tmp_path, "{{ messages }}")) == []
 
 
 def test_the_owner_picks_from_jarviss_own_words_whatever_the_model() -> None:

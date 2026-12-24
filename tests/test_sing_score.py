@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from jarvis import operationdata
 from jarvis_host.sing.score import (
     DEFAULT_TEMPO,
     HIGHEST,
@@ -13,7 +14,6 @@ from jarvis_host.sing.score import (
     MAX_NOTES,
     MAX_SECONDS,
     MAX_WORD_CHARS,
-    PITCH_PATTERN,
     REST,
     Kind,
     Score,
@@ -268,7 +268,8 @@ def test_a_lyric_may_carry_the_commas_of_its_sentence() -> None:
 
 
 def test_every_pitch_the_schema_allows_can_be_sung() -> None:
-    pattern = re.compile(PITCH_PATTERN)
+    note = operationdata.limit("sing", "notes", "items")["properties"]
+    pattern = re.compile(note["pitch"]["pattern"])
     names = (f"{n}{a}{o}" for n in "ABCDEFG" for a in ("", "#", "b") for o in range(10))
     for name in filter(pattern.fullmatch, names):
         assert LOWEST <= parse([{**LA, "pitch": name}]).notes[0].midi <= HIGHEST, name

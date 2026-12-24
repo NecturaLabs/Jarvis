@@ -9,4 +9,3 @@ from jarvis import contract
 # How slow and how fast Jarvis may speak, as shares of the voice's own pace.
 MIN_SPEECH_SPEED: float = contract.LIMITS["speech"]["speed_min"]
 MAX_SPEECH_SPEED: float = contract.LIMITS["speech"]["speed_max"]
-DEFAULT_LOG_RECORDS = 500  # the most records `logfiles.read` returns unless asked: the newest

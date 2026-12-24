@@ -112,10 +112,6 @@ _NEWEST = (
     "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
     " ORDER BY changed DESC, id DESC LIMIT ? OFFSET ?"
 )
-_BEFORE = (
-    "SELECT id, text, topics, saved, changed, outside, recalled, revision FROM memories"
-    " WHERE changed < ?"
-)
 _TEXTS: Final = contract.TEXTS["memory"]
 _FILE: Final = contract.TEXTS["memory_file"]
 _WORD = re.compile(r"[^\W_]+")
@@ -1071,15 +1067,6 @@ class MemoryStore:
             self.drop_copy()
         return gone
 
-    def clear(self) -> int:
-        """Delete every memory and return how many there were."""
-        with self._open(write=True) as db:
-            assert db is not None  # ruff: ignore[assert] - a write always has the file
-            count = self._count(db)
-            db.execute("DELETE FROM memories")
-            self.drop_copy()
-        return count
-
     # --- finding ----------------------------------------------------------------------------
 
     def count(self) -> int:
@@ -1214,13 +1201,3 @@ class MemoryStore:
         if time.monotonic() >= until:
             msg = "the request went on without its memories"
             raise StoreError(msg)
-
-    def unused(self, days: int) -> list[Memory]:
-        """Return the memories neither saved, corrected nor recalled in `days`, oldest use first."""
-        before = self._clock() - days * _DAY_S
-        with self._open(write=False) as db:
-            if db is None:
-                return []
-            rows = db.execute(_BEFORE, (before,))
-            stale = [memory for memory in map(self._memory, rows) if memory.used < before]
-        return sorted(stale, key=lambda memory: (memory.used, memory.id))

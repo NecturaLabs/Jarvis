@@ -1,6 +1,6 @@
 //! The single steps of an update. Each is one program that does what it should, or ends the update.
 
-use std::{fmt, io, path::Path, time::Duration};
+use std::{fmt, fs, io, path::Path, time::Duration};
 
 use jarvis_program::pyjson::is_printable;
 use serde_json::{Map, Value};
@@ -202,11 +202,29 @@ impl Steps<'_> {
         })
     }
 
+    /// Whether [`Steps::sync`] would change nothing. It looks, and gets nothing.
+    pub fn is_synced(&mut self, root: &Path, uv: &str) -> Result<bool, Trouble> {
+        let args = [uv, "sync", "--locked", "--check"];
+        let ended = self.run(&args, root, UPDATES.own.sync_s)?;
+        match ended.code {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => {
+                self.talk.trouble(&harmless(ended.err.trim_end()));
+                Err(failed("sync_failed", &[]))
+            }
+        }
+    }
+
     /// Has the Jarvis that is in the checkout now do one part of the update itself: `health` or
     /// `ready`.
     pub fn updated(&mut self, root: &Path, args: &[&str]) -> Result<(), Trouble> {
-        let python = python(root);
-        let all = [&[&*python, "-c", &UPDATES.own.updated], args].concat();
+        let own = own_part(root);
+        let all: Vec<_> = own
+            .iter()
+            .map(String::as_str)
+            .chain(args.iter().copied())
+            .collect();
         let otherwise = || failed("check_failed", &[("phase", args[0])]);
         self.done(&all, root, UPDATES.own.health_s, otherwise)
     }
@@ -214,8 +232,7 @@ impl Steps<'_> {
     /// Has the updated Jarvis see that its Rust programs are there. It says itself what it does.
     /// Returns whether they are.
     pub fn programs(&mut self, root: &Path) -> Result<bool, Trouble> {
-        let python = python(root);
-        let mut args = vec![python, "-c".into(), UPDATES.own.updated.clone()];
+        let mut args = own_part(root).to_vec();
         args.push("programs".into());
         args.extend(self.quiet.then(|| "--quiet".into()));
         let call = Call::of(
@@ -291,8 +308,25 @@ pub enum State {
     Failed,
 }
 
-fn python(root: &Path) -> String {
-    root.join(".venv/bin/python").to_string_lossy().into_owned()
+/// How the Jarvis that is in `root` now is started for its part of an update.
+///
+/// An update that was cut short may go back to a version whose Python did this. The contract of that
+/// version has the line for it. This goes with Python's `finish_update`, one release after 1.0.
+fn own_part(root: &Path) -> [String; 3] {
+    let there = |path: &str| root.join(path).to_string_lossy().into_owned();
+    let facts = fs::read(root.join("contracts/updates.json")).ok();
+    let facts = facts.and_then(|facts| serde_json::from_slice::<Value>(&facts).ok());
+    match facts
+        .as_ref()
+        .and_then(|facts| facts["own"]["updated"].as_str())
+    {
+        Some(python) => [there(".venv/bin/python"), "-c".into(), python.into()],
+        None => [
+            there("host-rs/target/release/jarvis-ctl"),
+            "finish".into(),
+            there(".venv"),
+        ],
+    }
 }
 
 /// The `uv` that brings the environment up to date: the first in `PATH`, else the user's own.

@@ -1,4 +1,4 @@
-"""How many files this process has open, for tests that something leaves none open."""
+"""What this process has open, for tests that something leaves nothing open."""
 
 import contextlib
 import gc

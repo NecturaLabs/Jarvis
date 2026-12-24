@@ -5,7 +5,6 @@ Live and the sandbox hold different things here, so an answer from the wrong fol
 
 from __future__ import annotations
 
-import io
 import json
 import socket
 from datetime import datetime
@@ -25,17 +24,18 @@ from ctl_cases import (
     units,
     voice_service,
 )
+from recorded_answers import recorded
 
 from jarvis import contract, paths
 from jarvis.longterm.store import MemoryStore
-from jarvis_host.cli import data, start
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from ctl_cases import Units
+    from recorded_answers import Recorded
 
-__all__ = ["environment", "pytestmark", "state", "units"]
+__all__ = ["environment", "pytestmark", "recorded", "state", "units"]
 
 NOW = datetime.now().astimezone()
 LINE = {"level": "INFO", "logger": "jarvis.a", "ts": NOW.isoformat(timespec="milliseconds")}
@@ -43,7 +43,7 @@ DAY = str(NOW.date())
 
 
 @pytest.fixture
-def sandbox(state: Path) -> Path:
+def sandbox(state: Path, recorded: Recorded) -> Path:
     """Choose the sandbox, and return its state folder. Every value in it is another than live's."""
     with socket.create_server(("127.0.0.1", 0)) as once:
         port = once.getsockname()[1]  # no one listens there any more
@@ -58,6 +58,8 @@ def sandbox(state: Path) -> Path:
         keep_file(folder / "strata.env", "STRATA_API_KEY=a-key\n")
         keep_file(folder / "logs" / DAY / "run-1.jsonl", json.dumps(LINE | {"msg": name}) + "\n")
         keep_file(folder / "transcripts" / "one.jsonl", name)
+    recorded.hide_time(NOW, "now")
+    recorded.hide(NOW.timestamp(), "now")
     keep_file(state / "profile", "sandbox\n")
     keep_file(
         state / "spotify-token.json",
@@ -91,25 +93,25 @@ def sandbox(state: Path) -> Path:
 def test_a_command_answers_from_the_sandbox(
     environment: Path,
     units: Units,
-    capsys: pytest.CaptureFixture[str],
+    recorded: Recorded,
     words: list[str],
     told: str,
 ) -> None:
     units("inactive", "inactive")
 
-    assert told in same_answer(environment, capsys, *words).stdout
+    assert told in same_answer(environment, recorded, *words).stdout
 
 
 @pytest.mark.parametrize("agent", [[], ["--agent"]])
 def test_the_sandbox_has_memories_of_its_own(
-    environment: Path, sandbox: Path, capsys: pytest.CaptureFixture[str], agent: list[str]
+    environment: Path, sandbox: Path, recorded: Recorded, agent: list[str]
 ) -> None:
     live = MemoryStore(paths.live_state_dir() / "memory.sqlite")
     live.save("The live key is under the mat.")
     own = MemoryStore(sandbox / "memory.sqlite")
     own.save("The sandbox key is in the shed.")
 
-    listed = same_answer(environment, capsys, "memory", *agent)
+    listed = same_answer(environment, recorded, "memory", *agent)
     gone = ask_program(environment, "memory", "forget", "1", "--yes", *agent)
 
     assert "shed" in listed.stdout
@@ -123,10 +125,10 @@ def test_the_sandbox_has_memories_of_its_own(
 @pytest.mark.usefixtures("sandbox")
 @pytest.mark.parametrize("profile", ["live", "sandbox"])
 def test_a_service_in_the_other_profile_is_told_as_being_moved(
-    environment: Path, capsys: pytest.CaptureFixture[str], profile: str
+    environment: Path, recorded: Recorded, profile: str
 ) -> None:
     with voice_service(json.dumps(STATUS | {"profile": profile}).encode() + b"\n"):
-        told = json.loads(same_answer(environment, capsys, "status", "--json").stdout)
+        told = json.loads(same_answer(environment, recorded, "status", "--json").stdout)
 
     moves = {"switching_to": "sandbox"} if profile == "live" else {}
     assert {name: told[name] for name in told if name == "switching_to"} == moves
@@ -138,19 +140,17 @@ def test_a_service_in_the_other_profile_is_told_as_being_moved(
 def test_what_manages_the_model_server_is_refused_in_the_sandbox(
     environment: Path,
     sandbox: Path,
-    capsys: pytest.CaptureFixture[str],
+    recorded: Recorded,
     command: str,
     agent: list[str],
 ) -> None:
     before = tree_of(paths.live_state_dir())
 
     got = ask_program(environment, command, *agent)
-    code = start.main([command, *agent])
 
-    said = capsys.readouterr()
-    assert (got.stdout, got.stderr, got.returncode) == (said.out, said.err, code)
+    recorded.same((got.returncode, got.stdout, got.stderr))
     assert "run `jarvisctl profile live` first" in got.stdout + got.stderr
-    assert (code, tree_of(paths.live_state_dir())) == (2, before)
+    assert (got.returncode, tree_of(paths.live_state_dir())) == (2, before)
     keep_file(sandbox.parent / "profile", "live\n")
     if command != "unload":
         live = ask_program(environment, command, *agent)
@@ -162,10 +162,9 @@ def test_what_manages_the_model_server_is_refused_in_the_sandbox(
 
 @pytest.mark.parametrize("words", [[], ["status"], ["unload"], ["logs", "--files"]])
 @pytest.mark.parametrize("where", ["config", "state", "deep", "folder"])
-def test_a_sandbox_that_holds_a_link_is_left_by_python(
+def test_a_sandbox_that_holds_a_link_is_left(
     environment: Path, sandbox: Path, units: Units, words: list[str], where: str
 ) -> None:
-    """Python goes back to live then and says so, which this program must not do in silence."""
     units("inactive", "inactive")
     link = {
         "config": paths.sandbox_config_dir() / "link",
@@ -179,17 +178,21 @@ def test_a_sandbox_that_holds_a_link_is_left_by_python(
 
     done = ask_program(environment, *words)
 
-    assert (done.stderr, done.returncode) == ("", 7)
-    assert (paths.live_state_dir() / "profile").read_text(encoding="utf-8") == "sandbox\n"
+    assert "Jarvis left the sandbox, so this runs in the live profile: " in done.stderr
+    assert done.returncode in {0, 1}
+    assert (paths.live_state_dir() / "profile").read_text(encoding="utf-8") == "live\n"
+    noted = (paths.live_state_dir() / "audit.jsonl").read_text(encoding="utf-8")
+    event = json.loads(noted.splitlines()[-1])
+    assert (event["event"], event["to"], event["source"]) == ("profile_switched", "live", "link")
 
 
 @pytest.mark.parametrize("chosen", ["", "live", "other", "SANDBOX", "sandbox now"])
 def test_any_other_word_is_live(
-    environment: Path, sandbox: Path, capsys: pytest.CaptureFixture[str], chosen: str
+    environment: Path, sandbox: Path, recorded: Recorded, chosen: str
 ) -> None:
     keep_file(sandbox.parent / "profile", chosen)
 
-    assert "0.9" in same_answer(environment, capsys, "speed").stdout
+    assert "0.9" in same_answer(environment, recorded, "speed").stdout
 
 
 @pytest.mark.parametrize("typed", ["forget everything\n", "no\n"])
@@ -197,29 +200,26 @@ def test_the_sandbox_forgets_its_own(
     environment: Path,
     sandbox: Path,
     units: Units,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    recorded: Recorded,
     *,
     typed: str,
 ) -> None:
     units("inactive", "inactive")
-    monkeypatch.setattr(data, "unit_state", lambda _unit: "inactive")
     live = paths.live_state_dir()
     before = {path: path.read_bytes() for path in live.rglob("*") if path.is_file()}
 
     got = forget_typing(environment, typed, "--everything")
 
     left = tree_of(live)
+    kept = (sandbox / "transcripts").exists()
     for path, content in before.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
-    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
-    code = start.main(["forget", "--everything"])
-    assert (got.stdout, got.stderr, got.returncode) == (capsys.readouterr().out, "", code)
-    assert left == tree_of(live)
-    if code == 0:
+    recorded.same((got.returncode, got.stdout, got.stderr))
+    recorded.same(left)
+    if got.returncode == 0:
         assert "the sandbox's session transcripts" not in got.stdout
-        assert not (sandbox / "transcripts").exists()
+        assert not kept
         assert "spotify-token.json" not in left  # both profiles have the one login
     assert left["transcripts/one.jsonl"] == "live"
     assert DAY in " ".join(name for name in left if name.startswith("logs/"))

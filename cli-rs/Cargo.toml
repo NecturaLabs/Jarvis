@@ -2,6 +2,9 @@
 members = ["disks", "process"]
 resolver = "3"
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [package]
 name = "jarvis-rs"
 version = "0.1.2"
@@ -9,6 +12,9 @@ edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
 publish = false
+
+[lints]
+workspace = true
 
 [features]
 default = ["voice"]

@@ -1,4 +1,4 @@
-//! `jarvisctl logs` on the JSON log files, as `jarvis/logread.py` reads and shows them.
+//! `jarvisctl logs` on the JSON log files.
 
 use std::{
     collections::HashMap,
@@ -19,7 +19,7 @@ use regex::Captures;
 use serde_json::{Map, Value};
 use signal_hook::{consts::SIGINT, flag};
 
-use crate::line::Asked;
+use crate::line::{self, Asked};
 
 /// Without `--limit`, the newest this many.
 const NEWEST: i64 = 500;
@@ -53,7 +53,7 @@ pattern!(
     CONTROL,
     r"[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{2028}-\x{202e}\x{2066}-\x{2069}]"
 );
-// Python reads these otherwise: numbers with no limit, `NaN`, half a letter.
+// What Python writes and no other reads as JSON: numbers with no limit, `NaN`, half a letter.
 pattern!(
     PYTHONS,
     r"[0-9]{19}|NaN|Infinity|\\u[dD][89a-fA-F]|-0[,\]}\s]"
@@ -82,22 +82,16 @@ struct Query {
 }
 
 impl Query {
-    /// `None` for a value Python has to read or refuse.
-    fn of(asked: &Asked) -> Option<Self> {
+    fn of(asked: &Asked) -> Self {
         let text = |option| asked.value(option).map(String::from);
-        Some(Self {
-            since: asked
-                .value("--since")
-                .map_or(Some(None), |span| seconds(span).map(Some))?,
+        Self {
+            since: asked.value("--since").and_then(line::seconds),
             level: severity(&asked.value("--level").unwrap_or("debug").to_uppercase()),
             request: text("--request"),
             account: text("--account"),
             process: text("--program"),
-            limit: asked.value("--limit").map_or(Some(NEWEST), |most| {
-                let plain = most.len() < 10 && most.bytes().all(|byte| byte.is_ascii_digit());
-                most.parse().ok().filter(|_| plain)
-            })?,
-        })
+            limit: asked.number("--limit").unwrap_or(NEWEST),
+        }
     }
 
     fn takes(&self, record: &Record) -> bool {
@@ -117,49 +111,27 @@ impl Query {
     }
 }
 
-/// `30m`, `2h` or `1d` in seconds.
-fn seconds(span: &str) -> Option<i64> {
-    let span = span.trim_matches(' ');
-    let (number, unit) = span.split_at_checked(span.len().checked_sub(1)?)?;
-    let unit = match unit.to_ascii_lowercase().as_str() {
-        "s" => 1,
-        "m" => 60,
-        "h" => 3600,
-        "d" => 86400,
-        _ => return None,
-    };
-    let number = number.trim_end_matches(' ');
-    let plain = (1..8).contains(&number.len()) && number.bytes().all(|byte| byte.is_ascii_digit());
-    let seconds = number.parse::<i64>().ok().filter(|_| plain)? * unit;
-    (seconds > 0).then_some(seconds)
-}
-
-/// What a line of a log file says.
-enum Read {
-    Record(Record),
-    /// No record: a line cut by a full disk, or something else.
-    Nothing,
-    /// Python may read it otherwise.
-    Odd,
-}
-
-fn parse(line: &str) -> Read {
-    if PYTHONS.is_match(line) {
-        return Read::Odd;
+/// The object that a line of JSON is, also with what only Python writes.
+pub fn read_line(line: &str) -> Option<Record> {
+    match PYTHONS.is_match(line) {
+        true => serde_json::from_str(&mended(line)),
+        false => serde_json::from_str(line),
     }
-    match serde_json::from_str::<Record>(line) {
-        Ok(record) if record.contains_key("ts") && record.contains_key("msg") => {
-            Read::Record(record)
-        }
-        Err(_) if line.trim_end().ends_with('}') => Read::Odd,
-        _ => Read::Nothing,
-    }
+    .ok()
 }
 
-/// When a record was written, if its time is in the form Jarvis writes.
-fn when(record: &Record) -> Option<Timestamp> {
-    let time = record["ts"].as_str().filter(|time| TIME.is_match(time))?;
-    time.parse().ok()
+/// The record that a line of a log file holds. `None` for a line cut by a full disk, or something
+/// else.
+fn parse(line: &str) -> Option<Record> {
+    let record = read_line(line)?;
+    (record.contains_key("ts") && record.contains_key("msg")).then_some(record)
+}
+
+/// When a record was written. One whose time is not in the form Jarvis writes comes first.
+fn when(record: &Record) -> Timestamp {
+    let time = record["ts"].as_str().filter(|time| TIME.is_match(time));
+    let time = time.and_then(|time| time.parse().ok());
+    time.unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
 /// The whole lines of a file from byte `begin` on.
@@ -179,28 +151,20 @@ fn lines(path: &Path, begin: u64) -> Vec<Vec<u8>> {
 /// How far each file was read.
 type Seen = HashMap<PathBuf, u64>;
 
-/// The records in `root` that are asked for, oldest first. `None` when Python might read them
-/// otherwise. With `until`, each file is read as far as it says.
-fn records(root: &Path, query: &Query, until: Option<&Seen>) -> Option<Vec<Record>> {
+/// The records in `root` that are asked for, oldest first. With `until`, each file is read as far as
+/// it says.
+fn records(root: &Path, query: &Query, until: Option<&Seen>) -> Vec<Record> {
     let now = ZonedDateTime::now();
-    let from = match query.since {
-        None => None,
-        Some(seconds) => {
-            let from = now
-                .timestamp()
-                .checked_sub(SignedDuration::from_secs(seconds));
-            Some(from.ok()?)
-        }
-    };
+    let from = query.since.map(|seconds| {
+        let back = SignedDuration::from_secs(seconds);
+        now.timestamp()
+            .checked_sub(back)
+            .unwrap_or(Timestamp::UNIX_EPOCH)
+    });
     // Python counts back in the offset of today.
     let first = from.map(|from| from.to_zoned_datetime(TimeZone::fixed(now.offset())).date());
-    let days = fs::read_dir(root).into_iter().flatten().flatten();
-    if !days.into_iter().all(|day| day.file_name().is_ascii()) {
-        return None; // digits of another script are digits to Python
-    }
     let mut kept: Vec<(Timestamp, Record)> = Vec::new();
     for path in files(root, first) {
-        path.to_str()?;
         let end = until.map(|until| until.get(&path).copied().unwrap_or(0));
         let mut at = 0;
         for line in lines(&path, 0) {
@@ -208,41 +172,55 @@ fn records(root: &Path, query: &Query, until: Option<&Seen>) -> Option<Vec<Recor
             if end.is_some_and(|end| at > end) {
                 break;
             }
-            let record = match parse(&String::from_utf8_lossy(&line)) {
-                Read::Record(record) if query.takes(&record) => record,
-                Read::Odd => return None,
-                _ => continue,
+            let record = parse(&String::from_utf8_lossy(&line));
+            let Some(record) = record.filter(|record| query.takes(record)) else {
+                continue;
             };
-            let time = when(&record)?;
+            let time = when(&record);
             if from.is_none_or(|from| time >= from) {
                 kept.push((time, record));
             }
         }
     }
     kept.sort_by_key(|(time, _)| *time);
-    let most = usize::try_from(query.limit).ok()?;
+    let most = usize::try_from(query.limit).unwrap_or(0);
     let over = if most > 0 {
         kept.len().saturating_sub(most)
     } else {
         0
     };
-    Some(
-        kept.into_iter()
-            .skip(over)
-            .map(|(_, record)| record)
-            .collect(),
-    )
+    let kept = kept.into_iter().skip(over);
+    kept.map(|(_, record)| record).collect()
 }
 
-/// The records that are asked for. `None` when Python might read them otherwise.
-pub fn read(root: &Path, asked: &Asked) -> Option<Vec<Record>> {
-    records(root, &Query::of(asked)?, None)
+/// The records that are asked for.
+pub fn read(root: &Path, asked: &Asked) -> Vec<Record> {
+    records(root, &Query::of(asked), None)
+}
+
+/// A record as an agent gets it: what no JSON has is a text there.
+pub fn told(record: Record) -> Value {
+    fn plain(value: Value) -> Value {
+        match value {
+            Value::String(text) => match text.strip_prefix(NUMBER) {
+                Some(number) => number.into(),
+                None => text.into(),
+            },
+            Value::Array(items) => items.into_iter().map(plain).collect(),
+            Value::Object(items) => {
+                let items = items.into_iter();
+                items.map(|(name, item)| (name, plain(item))).collect()
+            }
+            other => other,
+        }
+    }
+    plain(record.into())
 }
 
 /// Shows the records `read` returns, then each new one as it is written, until Ctrl+C or a closed
-/// pipe. What is there already is read first, so that Python can still take over.
-pub fn follow(root: PathBuf, asked: &Asked) -> Option<Box<dyn FnOnce() -> ExitCode>> {
-    let query = Query::of(asked)?;
+/// pipe.
+pub fn follow(root: PathBuf, asked: &Asked) -> Box<dyn FnOnce() -> ExitCode> {
+    let query = Query::of(asked);
     let mut seen: Seen = files(&root, None)
         .into_iter()
         .map(|path| {
@@ -250,8 +228,8 @@ pub fn follow(root: PathBuf, asked: &Asked) -> Option<Box<dyn FnOnce() -> ExitCo
             (path, whole)
         })
         .collect();
-    let mut new = records(&root, &query, Some(&seen))?; // what comes meanwhile is new below
-    Some(Box::new(move || {
+    let mut new = records(&root, &query, Some(&seen)); // what comes meanwhile is new below
+    Box::new(move || {
         leave_on_interrupt();
         loop {
             if !new.iter().all(|record| tell(&shown(record))) {
@@ -260,7 +238,7 @@ pub fn follow(root: PathBuf, asked: &Asked) -> Option<Box<dyn FnOnce() -> ExitCo
             thread::sleep(FOLLOW);
             new = fresh(&root, &query, &mut seen);
         }
-    }))
+    })
 }
 
 /// Ctrl+C ends what goes on until then, and that is no failure.
@@ -279,19 +257,11 @@ fn fresh(root: &Path, query: &Query, seen: &mut Seen) -> Vec<Record> {
         let begin = seen.entry(path.clone()).or_insert(0);
         for line in lines(&path, *begin) {
             *begin += line.len() as u64;
-            let line = String::from_utf8_lossy(&line);
-            // Python cannot take over any more.
-            let record = match parse(&line) {
-                Read::Record(record) => Some(record),
-                Read::Nothing => None,
-                Read::Odd => serde_json::from_str(&mended(&line)).ok(),
-            };
-            new.extend(record.filter(|record: &Record| {
-                record.contains_key("ts") && record.contains_key("msg") && query.takes(record)
-            }));
+            let record = parse(&String::from_utf8_lossy(&line));
+            new.extend(record.filter(|record| query.takes(record)));
         }
     }
-    new.sort_by_key(|record| when(record).unwrap_or(Timestamp::UNIX_EPOCH));
+    new.sort_by_key(when);
     new
 }
 

@@ -15,12 +15,12 @@ use crate::{
     python::reason,
     ran::Ran,
     runner::Runner,
-    steps::{Steps, Trouble, failed, uv},
+    steps::{State, Steps, Trouble, failed, uv},
     strata::{Mode, Role, Strata},
-    strataupdate::Installed,
+    strataupdate::{self, Installed, Versions},
     timer,
     unfinished::{self, Moves, Unfinished},
-    units::UPDATE_TIMER,
+    units::{STRATA, UPDATE_TIMER},
     ways::{Call, Ended, Ways},
 };
 
@@ -94,6 +94,47 @@ pub fn repair(place: &Place, root: &Path) -> i32 {
     match why {
         Trouble::Busy(_) => BUSY,
         _ => 1,
+    }
+}
+
+/// Gets the Rust programs of `root` when one is damaged or not built from the sources it has, and
+/// returns whether they are there then.
+///
+/// An update has them ready before it moves the checkout. This is for one that was pulled by hand.
+pub fn has_programs(steps: &mut Steps<'_>, root: &Path) -> bool {
+    match brought(steps, root) {
+        Ok(false) => true,
+        Ok(true) => {
+            steps.say(&of_updates("programs_ready", &[]));
+            steps.note("host-programs", &[("result", "ready")]);
+            true
+        }
+        Err(why) => {
+            steps.no_programs(&why.to_string());
+            false
+        }
+    }
+}
+
+/// Brings the programs of the commit that `root` is at. Returns whether there was a need.
+fn brought(steps: &mut Steps<'_>, root: &Path) -> Result<bool, Trouble> {
+    if builds::is_current(root)? {
+        builds::note_sums(root)?;
+        return Ok(false);
+    }
+    let digest = Wanted::new(steps.place).obtain(root, "HEAD", steps);
+    // Told to stop, it also fails.
+    let digest = digest.map_err(|why| match steps.ways.stopped() {
+        true => Trouble::Stopped,
+        false => why.into(),
+    })?;
+    if let Some(digest) = digest {
+        let before = builds::save(root)?;
+        builds::put_in_use(root, &digest, before.as_deref())?;
+    }
+    match builds::is_current(root)? {
+        true => Ok(true),
+        false => Err(failed("programs_other", &[])),
     }
 }
 
@@ -250,8 +291,9 @@ fn branch(settings: &Map<String, Value>) -> &str {
     branch.unwrap_or_default()
 }
 
+/// The `uv` of the timer's job, or the user's when that one is gone.
 fn uv_of(steps: &Steps<'_>, asked: &Asked) -> Result<String, Trouble> {
-    match asked.job_uv() {
+    match asked.job_uv().filter(|uv| Path::new(uv).exists()) {
         Some(named) => Ok(named.to_owned()),
         None => uv(steps.place),
     }
@@ -307,11 +349,17 @@ fn jarvis(
     let target = checkout.fetch(steps)?;
     checkout.forward(steps, &before, &target)?;
     if before == target {
-        steps.say(&of_updates("up_to_date", &[("commit", start_of(&before))]));
-        steps.note("update", &[("result", "up to date"), ("before", &before)]);
-        return Ok(0);
-    }
-    if !steps.quiet {
+        // The checkout may have been brought here by hand, with an environment that stayed behind.
+        let uv = uv_of(steps, asked)?;
+        let about = [("commit", start_of(&before))];
+        if steps.is_synced(&checkout.root, &uv)? {
+            steps.say(&of_updates("up_to_date", &about));
+            steps.note("update", &[("result", "up to date"), ("before", &before)]);
+            return Ok(0);
+        }
+        let said = if asked.apply { "syncing" } else { "not_synced" };
+        steps.say(&of_updates(said, &about));
+    } else if !steps.quiet {
         checkout.describe(steps, &before, &target)?;
     }
     if !asked.apply {
@@ -351,6 +399,7 @@ fn apply(
         return Err(failed("checkout_changed", &[]));
     }
     let Way { before, target, .. } = way;
+    let only_syncs = before == target && way.left.is_none();
     let (programs, without) = match programs {
         Ok(programs) => (programs, None),
         Err(why) => (None, Some(why)),
@@ -364,10 +413,10 @@ fn apply(
     let Err(why) = made else {
         steps.no_note();
         let about = [("before", start_of(before)), ("target", start_of(target))];
-        let said = if before == target {
-            "finished"
-        } else {
-            "updated"
+        let said = match before == target {
+            true if only_syncs => "synced",
+            true => "finished",
+            false => "updated",
         };
         steps.talk.say(&of_updates(said, &about));
         steps.note("update", &of("applied"));
@@ -384,7 +433,11 @@ fn apply(
         Ok(()) => {
             steps.no_note();
             let about = [("commit", start_of(before))];
-            steps.talk.warn(&of_updates("restored", &about));
+            let said = match only_syncs {
+                true => "tried_again", // no commit to go back to
+                false => "restored",
+            };
+            steps.talk.warn(&of_updates(said, &about));
             steps.note("update", &of("rolled back"));
         }
         Err(why) => {
@@ -421,6 +474,18 @@ fn programs(steps: &mut Steps<'_>, root: &Path) -> i32 {
 pub struct Last {
     pub result: String,
     pub at: String,
+}
+
+/// The line of `jarvisctl doctor` about the updates of Strata. `None` without one of this computer.
+/// `last` is the result of its last update in the audit log.
+pub fn strata_note(steps: &mut Steps<'_>, strata: &Strata, last: &str) -> Option<String> {
+    let found = Installed::here(strata, steps.place, &mut *steps.ways)?.check();
+    let is_behind = found.as_ref().is_ok_and(Versions::behind);
+    let is_off = is_behind && {
+        let state = steps.settled(&steps.place.folders.home, STRATA);
+        matches!(state, Some(State::Inactive | State::Failed))
+    };
+    Some(strataupdate::note(found, last, is_off))
 }
 
 /// The lines of `jarvisctl doctor` about updates. Nothing is fetched for Jarvis: they go by the last
@@ -461,8 +526,7 @@ pub fn notes(
     ];
     let here = Strata::of(&settings, Mode::Normal);
     let last = strata.map(|last| &*last.result).unwrap_or_default();
-    let here = Installed::here(&here, steps.place, &mut *steps.ways);
-    lines.extend(here.map(|mut here| here.note(last)));
+    lines.extend(strata_note(steps, &here, last));
     if unfinished::is_left(steps.place) {
         let what = of_updates("cut_short", &[]);
         lines.push(of_updates("note_cut_short", &[("what", &what)]));

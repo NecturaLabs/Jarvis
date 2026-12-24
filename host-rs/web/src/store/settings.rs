@@ -5,7 +5,7 @@
 
 use std::{
     collections::HashMap,
-    fs::{DirBuilder, File},
+    fs::{self, DirBuilder, File},
     io,
     os::unix::fs::DirBuilderExt as _,
     path::{Path, PathBuf},
@@ -39,13 +39,31 @@ pub fn read(folder: &Path, choices: &Choices) -> Map<String, Value> {
         path: &path,
         version: VERSION,
     };
-    let kept = file.read().unwrap_or_else(|why| {
+    let kept = file.look().or_else(|| read_alone(folder, &file));
+    chosen_of(kept, choices)
+}
+
+/// Looks once more with the folder's lock, as somebody may have put a good file there, and only then
+/// sets aside one that cannot be used.
+fn read_alone(folder: &Path, file: &State<'_>) -> Option<Map<String, Value>> {
+    let missing = fs::symlink_metadata(file.path);
+    if missing.is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
+        return None;
+    }
+    let _alone = alone(folder).ok()?;
+    file.read().unwrap_or_else(|why| {
         if matches!(why, Unread::Newer) {
             let _ = file.set_aside(); // what cannot be moved is not written over either
         }
         None
-    });
-    chosen_of(kept, choices)
+    })
+}
+
+/// Holds the folder until the file it gives is closed.
+fn alone(folder: &Path) -> io::Result<File> {
+    let alone = File::open(folder)?;
+    flock(&alone, FlockOperation::LockExclusive)?;
+    Ok(alone)
 }
 
 fn chosen_of(kept: Option<Map<String, Value>>, choices: &Choices) -> Map<String, Value> {
@@ -71,8 +89,7 @@ pub fn change(
         .recursive(true)
         .mode(0o700)
         .create(folder)?;
-    let alone = File::open(folder)?;
-    flock(&alone, FlockOperation::LockExclusive)?;
+    let _alone = alone(folder)?;
     let path = at(folder);
     let file = State {
         path: &path,
@@ -149,6 +166,30 @@ mod tests {
         assert!(file.exists());
         let kept = change(&folder, &choices, &json!({"quiet": false})).unwrap();
         assert_eq!(kept, json!({"quiet": false}).as_object().cloned());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_waits_for_whoever_changes_it() {
+        let name = format!("jarvis-web-{}", super::super::token().unwrap());
+        let folder = std::env::temp_dir().join(name);
+        let choices: Choices = serde_json::from_value(json!({"quiet": [true, false]})).unwrap();
+        change(&folder, &choices, &json!({"quiet": true})).unwrap();
+        let file = folder.join(NAME);
+        let good = std::fs::read(&file).unwrap();
+        for odd in ["{", r#"{"version": 2}"#] {
+            std::fs::write(&file, odd).unwrap();
+            let alone = alone(&folder).unwrap();
+            let kept = std::thread::scope(|scope| {
+                let reads = scope.spawn(|| read(&folder, &choices));
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                assert_eq!(std::fs::read_to_string(&file).unwrap(), odd, "it was moved");
+                std::fs::write(&file, &good).unwrap();
+                drop(alone);
+                reads.join().unwrap()
+            });
+            assert_eq!(kept, json!({"quiet": true}).as_object().cloned().unwrap());
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

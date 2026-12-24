@@ -1,15 +1,17 @@
 """What the program is asked for the guides, and what is said without its answer."""
 
+import fcntl
 import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from scripted_program import scripts
 
+from jarvis import paths
 from jarvis.config import Config, PluginsConfig
 from jarvis.operations import OperationError, validate_args
 from jarvis.policy import Origin
-from jarvis_host import app, osskills, plugins, rustguides, skills
+from jarvis_host import app, osskills, rustguides
 from jarvis_host.rustguides import Guides, Prompt
 
 if TYPE_CHECKING:
@@ -58,6 +60,7 @@ def _places(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         path.chmod(0o755)
     guide.chmod(0o644)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(osskills, "ROOT", tmp_path / "omarchy")
     monkeypatch.setattr(osskills, "OWNER", os.getuid())
 
@@ -129,6 +132,48 @@ def test_no_guide_is_listed_without_an_answer(program: Make, tmp_path: Path, bod
     assert guides.os_skill(900, "chat", coding=False) == []
 
 
+def _after_a_cut_short_update(tmp_path: Path) -> tuple[Path, Config]:
+    """Return where a plugin belongs, with only its old copy beside, and settings that enable it."""
+    place = tmp_path / "data" / "plugins" / "marketplaces" / "example.org--a--b"
+    old = place.with_name(f".{place.name}.old")
+    old.mkdir(parents=True)
+    (old / "kept").touch()
+    enabled = PluginsConfig(enabled=["tidy@market"])
+    return place, Config(data_dir=tmp_path / "data", plugins=enabled)
+
+
+def test_a_plugin_an_update_lost_half_way_is_put_back_before_the_guides_are_read(
+    program: Make, tmp_path: Path
+) -> None:
+    place, config = _after_a_cut_short_update(tmp_path)
+    linked = place.parent.with_name("sources")
+    linked.symlink_to(tmp_path)  # what a link leads to is not Jarvis's to change
+    (tmp_path / ".x.old").mkdir()
+    newer = place.with_name("newer")
+    newer.mkdir()
+    place.with_name(".newer.old").mkdir()
+    script = program(f"answer(hear(), done={READ!r})\nhear()\n")
+
+    Guides(config, script.link).catalog()
+
+    assert (place / "kept").is_file()
+    assert (tmp_path / ".x.old").is_dir()
+    assert newer.with_name(".newer.old").is_dir()
+
+
+def test_a_plugin_in_the_middle_of_an_update_is_left_alone(program: Make, tmp_path: Path) -> None:
+    place, config = _after_a_cut_short_update(tmp_path)
+    lock = paths.state_dir() / "plugins.lock"
+    lock.parent.mkdir(parents=True)
+    script = program(f"answer(hear(), done={READ!r})\nhear()\n")
+
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        Guides(config, script.link).catalog()
+
+    assert not place.exists()
+
+
 def test_the_guides_are_asked_for_again_until_they_were_listed(
     program: Make, tmp_path: Path
 ) -> None:
@@ -186,4 +231,3 @@ def test_the_prompt_asks_for_the_guides(
 
     assert "- The guides of the program.\n" in app.system_prompt(Config(), "chat")
     assert asked == ["chat"]
-    assert skills.MAX_BODY_BYTES == plugins.MAX_SKILL_BYTES  # one bound for the parts of both

@@ -37,11 +37,6 @@ REMINDER_LABEL = "Reminder: "  # how the words of a reminder that is on time sta
 MAX_TEXT = 2000  # characters of one announcement
 
 
-def plain(text: str) -> str:
-    """Return `text` as one plain line: control characters and runs of spaces become one space."""
-    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
-
-
 @dataclass(frozen=True, slots=True)
 class Announcement:
     """One line: its number (from 1, in the order published), the time and where it came from."""
@@ -152,11 +147,6 @@ class Hub:
         """Return the remembered announcements numbered above `after`, oldest first."""
         with self._lock:
             return [item for item in self._ring if item.id > after]
-
-    def latest(self) -> int:
-        """Return the number of the last announcement (0 before the first)."""
-        with self._lock:
-            return self._last
 
     def subscribe(self, after: int | None = None) -> Subscription:
         """Return a subscription to every announcement from now on.

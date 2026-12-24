@@ -175,11 +175,6 @@ class Migration:
     found: int
     notes: list[str] = field(default_factory=list[str])
 
-    @property
-    def pending(self) -> bool:
-        """Whether the file on disk is older than this release's schema."""
-        return self.found < SCHEMA_VERSION
-
 
 def file_version(raw: Table) -> int:
     """Return the schema version a raw table says it has.

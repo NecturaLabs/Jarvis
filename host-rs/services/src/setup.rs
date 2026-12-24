@@ -197,11 +197,6 @@ impl Setup<'_> {
         }
     }
 
-    /// Whether every setting that is asked for would be right. It only looks.
-    pub fn is_right(&self, asked: &Asked) -> bool {
-        asked.has_run_config || !matches!(self.planned(asked), Err(Stop::Settings(_)))
-    }
-
     fn go(&mut self, asked: &Asked) -> Result<i32, Stop> {
         if asked.has_run_config {
             let old = Strata::of(&self.place.settings()?.values, Mode::Normal);
@@ -392,15 +387,15 @@ impl Setup<'_> {
         let (profile, mut written) = {
             // Not in the middle of a switch of modes, which writes them too.
             let _held = mode::lock(place)?;
-            let (served, profile) = self.write_profiles(plan)?;
-            let voice = units::jarvis_unit(place, false, pinned(plan, place))?;
+            let (served, profile) = write_profiles(place, self.talk, &plan.values)?;
+            let voice = units::jarvis_unit(place, false, pinned(&plan.values, place))?;
             let texts = [
                 (STRATA, units::strata_unit(&served, place)?),
                 (JARVIS, voice),
             ];
             (profile, units::write(place, &texts)?)
         };
-        let (speech, failed) = self.speech_unit(plan)?;
+        let (speech, failed) = speech_unit(place, self.talk, plan.strata(Mode::Normal).mode)?;
         let mut names = vec![STRATA, JARVIS];
         if let Some(path) = speech {
             names.push(SPEECH);
@@ -432,23 +427,6 @@ impl Setup<'_> {
         units::jarvis_unit(place, false, 0)?;
         units::speech_unit(place)?;
         units::require_ours(place, &[STRATA, JARVIS, SPEECH])
-    }
-
-    /// Writes the profile of the mode Jarvis is in. What the other mode's learned experts start
-    /// from is copied, too, so that the first switch finds it; if it cannot be, that is only said.
-    fn write_profiles(&mut self, plan: &Plan<'_>) -> Result<(Strata, String), Stop> {
-        let now = mode::current(self.place);
-        let served = plan.strata(now);
-        let profile = write_strata_profile(&served, self.place)?;
-        let (other, name) = match now {
-            Mode::Normal => (Mode::Coding, "coding"),
-            Mode::Coding => (Mode::Normal, "normal"),
-        };
-        if let Err(why) = seed_expert_profile(&plan.strata(other), self.place) {
-            let about = [("mode", name.to_owned()), ("why", why.0)];
-            self.talk.warn(&said("setup_other_mode", &about));
-        }
-        Ok((served, profile))
     }
 
     /// The model server is on another computer.
@@ -484,7 +462,7 @@ impl Setup<'_> {
             unit
         };
         self.make_workspace(plan);
-        let (speech, failed) = self.speech_unit(plan)?;
+        let (speech, failed) = speech_unit(place, self.talk, plan.strata(Mode::Normal).mode)?;
         let mut names = vec![JARVIS];
         names.extend(speech.map(|_| SPEECH));
         self.record(plan, &names)?;
@@ -535,7 +513,7 @@ impl Setup<'_> {
             place.save(&plan.changes)?;
             (profile, unit)
         };
-        let (_, failed) = self.speech_unit(plan)?;
+        let (_, failed) = speech_unit(place, self.talk, plan.strata(Mode::Normal).mode)?;
         self.record(plan, &[STRATA])?;
         self.talk.say_of("config", &place.settings_file());
         self.talk.say_of("strata profile", &profile);
@@ -564,44 +542,6 @@ impl Setup<'_> {
             }
             None => self.talk.say_of("workspace", &folder),
         }
-    }
-
-    /// Writes the unit of the process that speaks, and takes it away where only the model is served.
-    /// Returns its file if it is wanted, and 1 when systemd did not do its part. A unit
-    /// that could not be stopped keeps its file and its place in the record, and one that somebody
-    /// else wrote is left alone.
-    fn speech_unit(&mut self, plan: &Plan<'_>) -> Result<(Option<String>, i32), Stop> {
-        let place = self.place;
-        if plan.strata(Mode::Normal).mode != Role::Backend {
-            let text = units::speech_unit(place)?;
-            let path = units::write(place, &[(SPEECH, text)])?.concat();
-            // This starts nothing: the voice service and Jarvis Web bring it up.
-            return Ok((Some(path), self.told("enable", &["enable", SPEECH])));
-        }
-        let path = format!("{}/{SPEECH}", place.unit_folder());
-        if Path::new(&path).is_file() && units::is_ours(&path, SPEECH) {
-            if self.told("stop", &["disable", "--now", SPEECH]) != 0 {
-                return Ok((None, 1));
-            }
-            fs::remove_file(&path)?;
-            if let Err(error) = record::drop_unit(place, SPEECH) {
-                let why = trouble(&error, &record::file(place));
-                self.talk.warn(&said("record_not_updated", &[("why", why)]));
-            }
-            self.talk.line(&said("speech_gone", &[]));
-        }
-        Ok((None, 0))
-    }
-
-    /// Tells systemd something about the process that speaks. Returns 1 when that fails.
-    fn told(&mut self, what: &str, args: &[&str]) -> i32 {
-        let systemd = Systemd { place: self.place };
-        if systemd.run(args, self.talk) == 0 {
-            return 0;
-        }
-        let about = [("what", what.to_owned()), ("unit", SPEECH.to_owned())];
-        self.talk.warn(&said("setup_unit", &about));
-        1
     }
 
     /// Has systemd read the units and, if asked, start them.
@@ -724,13 +664,77 @@ fn as_read(mut changes: Vec<Change>, values: &Map<String, Value>) -> Vec<Change>
     changes
 }
 
-/// How large the speech model is that stays in memory (`audio.transcribe_pin`); 0 when none does.
-fn pinned(plan: &Plan<'_>, place: &Place) -> u64 {
-    if !plan.is_on("audio", "transcribe_pin") || !plan.text("audio", "speech_server").is_empty() {
+/// Writes the profile of the mode Jarvis is in, and returns what is served then and the file. What
+/// the other mode's learned experts start from is copied, too, so that the first switch finds it; if
+/// it cannot be, that is only said.
+pub(crate) fn write_profiles(
+    place: &Place,
+    talk: &mut dyn Talk,
+    values: &Map<String, Value>,
+) -> Result<(Strata, String), NotWritten> {
+    let now = mode::current(place);
+    let served = Strata::of(values, now);
+    let profile = write_strata_profile(&served, place)?;
+    let (other, name) = match now {
+        Mode::Normal => (Mode::Coding, "coding"),
+        Mode::Coding => (Mode::Normal, "normal"),
+    };
+    if let Err(why) = seed_expert_profile(&Strata::of(values, other), place) {
+        let about = [("mode", name.to_owned()), ("why", why.0)];
+        talk.warn(&said("setup_other_mode", &about));
+    }
+    Ok((served, profile))
+}
+
+/// Writes the unit of the process that speaks, and takes it away where only the model is served.
+/// Returns its file if it is wanted, and 1 when systemd did not do its part. A unit that could not be
+/// stopped keeps its file and its place in the record, and one that somebody else wrote is left
+/// alone.
+pub(crate) fn speech_unit(
+    place: &Place,
+    talk: &mut dyn Talk,
+    role: Role,
+) -> Result<(Option<String>, i32), NotWritten> {
+    if role != Role::Backend {
+        let text = units::speech_unit(place)?;
+        let path = units::write(place, &[(SPEECH, text)])?.concat();
+        // This starts nothing: the voice service and Jarvis Web bring it up.
+        return Ok((Some(path), told(place, talk, "enable", &["enable", SPEECH])));
+    }
+    let path = format!("{}/{SPEECH}", place.unit_folder());
+    if Path::new(&path).is_file() && units::is_ours(&path, SPEECH) {
+        if told(place, talk, "stop", &["disable", "--now", SPEECH]) != 0 {
+            return Ok((None, 1));
+        }
+        let removed = fs::remove_file(&path);
+        removed.map_err(|error| NotWritten::File(Refused(trouble(&error, &path))))?;
+        if let Err(error) = record::drop_unit(place, SPEECH) {
+            let why = trouble(&error, &record::file(place));
+            talk.warn(&said("record_not_updated", &[("why", why)]));
+        }
+        talk.line(&said("speech_gone", &[]));
+    }
+    Ok((None, 0))
+}
+
+/// Tells systemd something about the process that speaks. Returns 1 when that fails.
+fn told(place: &Place, talk: &mut dyn Talk, what: &str, args: &[&str]) -> i32 {
+    if (Systemd { place }).run(args, talk) == 0 {
         return 0;
     }
-    let model = plan.text("audio", "transcribe_model");
-    let engine = plan.text("audio", "transcribe_engine");
+    let about = [("what", what.to_owned()), ("unit", SPEECH.to_owned())];
+    talk.warn(&said("setup_unit", &about));
+    1
+}
+
+/// How large the speech model is that stays in memory (`audio.transcribe_pin`); 0 when none does.
+pub(crate) fn pinned(values: &Map<String, Value>, place: &Place) -> u64 {
+    let audio = &values["audio"];
+    let text = |key: &str| audio[key].as_str().unwrap_or_default();
+    if audio["transcribe_pin"] != true || !text("speech_server").is_empty() {
+        return 0;
+    }
+    let (model, engine) = (text("transcribe_model"), text("transcribe_engine"));
     let whisper = matches!(engine, "" | "whisper");
     let path = match model {
         "" => return 0,

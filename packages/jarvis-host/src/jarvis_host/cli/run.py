@@ -740,9 +740,6 @@ def cmd_run(_args: argparse.Namespace) -> int:
         os.close(lock)
 
 
-START_PHASES = ("imports", "config", "agent", "speaker", "audio", "wake", "loop", "listening")
-
-
 class _StartClock:
     """Times the voice service's start on a monotonic clock, phase by phase."""
 

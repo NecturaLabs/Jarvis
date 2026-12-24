@@ -26,7 +26,7 @@ from jarvis.operations import (
 from jarvis.policy import OpClass, Origin, effective_class
 from jarvis_host.app import no_action_operation, pc_operations
 from jarvis_host.pc import shell
-from jarvis_host.pc.shell import SYSTEMD_RUN, launcher_environment
+from jarvis_host.pc.shell import launcher_environment
 
 __all__ = ["command_programs"]  # it works beside every test here
 
@@ -155,7 +155,7 @@ def test_the_command_runs_scrubbed_limited_and_without_new_privileges(
 
     ((argv, unit, timeout_s, _keep),) = runner.calls
     assert argv[:6] == [
-        SYSTEMD_RUN,
+        "/usr/bin/systemd-run",
         "--user",
         "--scope",
         "--quiet",

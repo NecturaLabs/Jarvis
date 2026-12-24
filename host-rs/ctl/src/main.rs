@@ -1,4 +1,4 @@
-//! The program behind `jarvisctl`. It answers what it can and leaves the rest to Python (`door`).
+//! The program behind `jarvisctl`. It answers each line (`door`).
 //! For Python it also reads the settings (`jarvis_host/settingscheck.py`).
 
 mod agent;
@@ -8,6 +8,7 @@ mod change;
 mod control;
 mod doctor;
 mod door;
+mod finish;
 mod forget;
 mod help;
 mod journal;
@@ -20,7 +21,7 @@ mod pace;
 mod performance;
 mod plugins;
 mod private;
-mod profile;
+mod server;
 mod setup;
 mod shown;
 mod spotify;
@@ -59,6 +60,11 @@ fn main() -> ExitCode {
         && first == "command"
     {
         return door::open(Path::new(environment), words);
+    }
+    if let [first, environment, words @ ..] = &args[..]
+        && first == "finish"
+    {
+        return finish::answer(Path::new(environment), words);
     }
     if args == ["settings", "check"] {
         return check_settings();

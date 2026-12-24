@@ -125,7 +125,7 @@ What changes:
   a card number is refused. The same fact is not kept twice. A fact close to a kept one is shown and not added,
   so the model corrects the old one or keeps both on purpose. A forgotten or corrected memory's words are wiped
   from the file, in the table and the index. The owner lists, searches, corrects and forgets with
-  `jarvis memory` at the terminal (`packages/jarvis/src/jarvis/longterm/cli.py`), which also lists what was not used for a
+  `jarvis memory` at the terminal (`host-rs/ctl/src/memory.rs`), which also lists what was not used for a
   while; `jarvis forget --everything` deletes the file and what SQLite may have left beside it. Nothing is
   dropped for being old: a full memory refuses the next fact and names that listing.
 
@@ -277,4 +277,4 @@ owner asks" (option 1) and the first item of "What Jarvis will not do".
 - `packages/jarvis/src/jarvis/longterm/`, `packages/jarvis/src/jarvis/agent/` (`Agent._recall`), `packages/jarvis-host/src/jarvis_host/app.py`, `packages/jarvis-host/src/jarvis_host/privacy.py`,
   `packages/jarvis/src/jarvis/policy.py` (`decide`, `asks`), `packages/jarvis-host/src/jarvis_host/pc/serious.py`, `tests/test_longterm_store.py`,
   `tests/test_longterm_ops.py`, `tests/test_longterm_recall.py`, `tests/test_agent_recall.py`,
-  `tests/test_agent_memory.py`, `tests/test_longterm_cli.py`
+  `tests/test_agent_memory.py`, `tests/test_ctl_memory.py`

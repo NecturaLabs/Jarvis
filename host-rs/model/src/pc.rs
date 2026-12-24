@@ -110,18 +110,11 @@ impl Server {
         let number = |name: &str| asked[name].as_f64();
         let patience_s = number("request_timeout_s").ok_or("model.request_timeout_s is missing")?;
         let is_remote = strata.mode == Role::Remote;
-        let own = Some(&strata.tls_ca).filter(|own| is_remote && !matches!(own.as_str(), "" | "."));
-        let told = Told {
-            address: address(asked, &strata),
-            key,
-            patience_s: LONGEST_CALL,
-            connect_s: match is_remote {
-                true => patience_s.min(REACHED.as_secs_f64()),
-                false => patience_s,
-            },
-            is_remote,
-            certificates: own.map_or(PUBLIC, String::as_str).into(),
+        let connect_s = match is_remote {
+            true => patience_s.min(REACHED.as_secs_f64()),
+            false => patience_s,
         };
+        let told = told(address(asked, &strata), key, &strata, connect_s);
         let model = Model::try_from(told).map_err(|error| error.to_string())?;
         let model = Arc::new(model);
         // Without a run config that can be used no server starts here. `jarvisctl doctor` says why.
@@ -236,8 +229,22 @@ fn within<T>(stop: &Stop, work: impl Future<Output = T>) -> io::Result<Option<T>
     Ok(done)
 }
 
+/// How the server at `address` is reached, with the certificates that it is known by.
+pub fn told(address: String, key: String, strata: &Strata, connect_s: f64) -> Told {
+    let is_remote = strata.mode == Role::Remote;
+    let own = Some(&strata.tls_ca).filter(|own| is_remote && !matches!(own.as_str(), "" | "."));
+    Told {
+        address,
+        key,
+        patience_s: LONGEST_CALL,
+        connect_s,
+        is_remote,
+        certificates: own.map_or(PUBLIC, String::as_str).into(),
+    }
+}
+
 /// Where the server is asked. `Config.model_base_url`.
-fn address(asked: &Value, strata: &Strata) -> String {
+pub fn address(asked: &Value, strata: &Strata) -> String {
     match asked["base_url"].as_str() {
         Some(set) if !set.is_empty() => set.to_owned(),
         _ if strata.mode == Role::Remote => strata.far_address(),
@@ -253,7 +260,7 @@ fn address(asked: &Value, strata: &Strata) -> String {
 }
 
 /// The state of a listed model. A server that lists none has its engine down: none is in memory.
-fn state(listed: &Value) -> Option<String> {
+pub fn state(listed: &Value) -> Option<String> {
     let listed = listed["data"].as_array()?;
     if listed.is_empty() {
         return Some("unloaded".to_owned());
@@ -266,7 +273,8 @@ fn state(listed: &Value) -> Option<String> {
     }
 }
 
-fn seen(listed: &Value) -> Seen {
+/// What the list of its models says.
+pub fn seen(listed: &Value) -> Seen {
     let models = listed["data"].as_array().map(Vec::as_slice);
     let model = models.and_then(|models| models.iter().find(|model| model.is_object()));
     let known = model.unwrap_or(&Value::Null);

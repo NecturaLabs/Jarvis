@@ -27,7 +27,6 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis_host.pc.coding_shell import OUTSIDE_TEXT
 from jarvis_host.pc.files import Boundary
-from jarvis_host.pc.shell import SYSTEMD_RUN
 
 __all__ = ["command_programs"]  # it works beside every test here
 
@@ -100,7 +99,7 @@ def test_a_command_runs_in_the_project_folder_inside_the_sandbox(home: Path) -> 
     result = _run(_shell(home, runner), "bun test", str(project))
 
     argv = runner.calls[0]
-    assert argv[0] == SYSTEMD_RUN
+    assert argv[0] == "/usr/bin/systemd-run"
     assert argv[argv.index("--") + 1 : argv.index("--") + 3] == [SETPRIV, "--no-new-privs"]
     assert "--unshare-all" in argv
     assert "--share-net" in argv

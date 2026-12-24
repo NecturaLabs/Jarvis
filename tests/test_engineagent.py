@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import first_audio
 import pytest
+from strata_key import make_key
 from test_agent import stream_pieces
 from webchat_engine import PROGRAM, called, require_engine, said
 
@@ -31,10 +32,8 @@ from jarvis.model import Delta, ModelCancelledError, ModelError, StrataModel
 from jarvis.operations import Notice, Operation, Registry, Result, current_request
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
 from jarvis_host import app, modes
-from jarvis_host.app import no_action_operation, strata_key_file
-from jarvis_host.cli import doctor
+from jarvis_host.app import no_action_operation
 from jarvis_host.engineagent import EngineAgent
 from jarvis_host.router import use_tools_operation
 from jarvis_host.session import Session
@@ -720,7 +719,7 @@ def test_more_words_from_pc_audio_join_only_a_request_that_began_there() -> None
 
 
 def _config(**agent: Any) -> Config:  # ruff: ignore[any-type] - settings
-    ensure_api_key(strata_key_file())
+    make_key()
     return Config(agent=AgentConfig(**agent))
 
 
@@ -769,14 +768,6 @@ def test_nobody_answers_for_an_engine_that_cannot_be_used(
     missing = _config(engine_program=str(tmp_path / "none"))
 
     assert app.build(missing).agent.handle("hello", Hooks()) == NO_ENGINE
-
-    [(ready, what, fix)], notes = doctor.agent_program_check(missing)
-    assert not ready
-    assert not notes
-    assert what.startswith("the Rust engine for your requests: there is no program at ")
-    assert what.endswith("so Jarvis answers none of them")
-    assert "jarvisctl update --apply" in fix
-    assert doctor.agent_program_check(_config(engine="python")) == ([], [])
 
 
 @pytest.mark.parametrize("via", ["voice", "cli", "ask"])

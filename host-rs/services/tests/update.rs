@@ -1,9 +1,9 @@
-//! The cases in `contracts/cases/own-updates.json`, recorded from Python's `update.py`: what an
-//! update of Jarvis runs, says and writes down, and which services run and which files are there
+//! The cases in `contracts/cases/own-updates.json`, recorded from the Python it was
+//! first written in: what an update of Jarvis runs, says and writes down, and which services run and which files are there
 //! afterwards.
 //!
-//! `tests/own_update_cases.py` puts a case to Python. The programs run for real in both: Git with
-//! a checkout, and scripts in the place of systemd, `uv` and the updated Jarvis.
+//! `tests/own_update_cases.py` puts a case to the command. The programs run for real in both: Git
+//! with a checkout, and scripts in the place of systemd, `uv` and the updated Jarvis.
 
 mod compared;
 mod held;

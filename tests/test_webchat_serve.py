@@ -826,20 +826,15 @@ def _chooses(program: str, more: str = "") -> None:
     _set(f"{APART}program = {json.dumps(program)}\n{more}", "https://127.0.0.1:1/v1")
 
 
-# Whether the program behind `jarvisctl` or Python, where that one is not built, is asked to serve.
-STARTS = {"the program": _by_jarvisctl, "Python": _by_python}
 RETIRED = 'server = "python"\nstart = "python"\n'
 
 
 @needs_ctl
-@pytest.mark.parametrize("asked", STARTS)
 @pytest.mark.parametrize("more", ["", RETIRED], ids=["now", "settings of before"])
-def test_the_command_starts_jarvis_web(site: Path, asked: str, more: str) -> None:
+def test_the_command_starts_jarvis_web(site: Path, more: str) -> None:
     _chooses(WEB, more)
-    with _running(STARTS[asked](*_options(site, port=_free())), "listening") as started:
+    with _running(_by_jarvisctl(*_options(site, port=_free())), "listening") as started:
         pids = [started.pid, *_children(started.pid)]
-        if asked == "Python":  # which passes a stop on
-            pids += _children(pids[1])
         found = []
         for pid in pids:
             words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
@@ -849,7 +844,7 @@ def test_the_command_starts_jarvis_web(site: Path, asked: str, more: str) -> Non
             if pid in pids[-2:]:  # what either makes is for the user alone
                 assert "Umask:\t0077" in Path(f"/proc/{pid}/status").read_text("utf-8")
         # Behind the program of `jarvisctl` the process that was started is the server.
-        assert found == [*(["python"] if asked == "Python" else []), "jarvis-web", "python"]
+        assert found == ["jarvis-web", "python"]
         web = pids[-2]
         environment = Path(f"/proc/{web}/environ").read_bytes().split(b"\0")
         assert b"MALLOC_MMAP_THRESHOLD_=1048576" in environment
@@ -859,9 +854,8 @@ def test_the_command_starts_jarvis_web(site: Path, asked: str, more: str) -> Non
 
 
 @needs_ctl
-@pytest.mark.parametrize("asked", STARTS)
 def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
-    site: Path, tmp_path: Path, asked: str
+    site: Path, tmp_path: Path
 ) -> None:
     other = tmp_path / "jarvis-web"
     other.write_text("#!/bin/sh\necho jarvis-web 0 protocol 1 sources none\n", encoding="utf-8")
@@ -870,7 +864,7 @@ def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
         other.chmod(mode or 0o600)
         _chooses(str(program), RETIRED)
         done = subprocess.run(
-            STARTS[asked](*_options(site, port=_free())),
+            _by_jarvisctl(*_options(site, port=_free())),
             capture_output=True,
             text=True,
             check=False,
@@ -886,7 +880,7 @@ def test_without_a_usable_program_nothing_is_served_and_the_repair_is_said(
 
 
 @needs_ctl
-def test_python_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
+def test_jarvisctl_says_what_is_wrong_with_a_line_or_the_settings(site: Path) -> None:
     _chooses(WEB)
     short = _by_jarvisctl("--port=8765")
     done = subprocess.run(short, capture_output=True, text=True, check=False, timeout=60)

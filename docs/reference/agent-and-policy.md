@@ -215,7 +215,7 @@ With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call 
 
 **Must not.** Be the only guard: boundaries are enforced in code, not in this prompt.
 
-### `prompts/skills/*.md`, `skills.py`
+### `contracts/guides/*.md`, `skills.py`
 
 **Owns.** Jarvis's skills: instructions for a kind of task, the shipped ones (web research, game look-ups) and the owner's own in `~/.config/jarvis/skills/` (the folder and each file theirs alone, no link followed, size-capped, read once per process; never readable or writable through the file operations; [ADR 0024](../adr/0024-owner-skills.md)), listed by name and description in the prompt (indented under its heading, a skill's `requires:` tools decide whether a channel lists it) and read, in parts when long, through the safe `read_skill` operation by `jarvis-tools`, with the shipped ones' folders, limits and model facts filled in from the owner's settings.
 
@@ -227,30 +227,11 @@ With `gate = "rust"` no rule here is asked: `weighed` only finds out why a call 
 
 **Must not.** Read a plugin's hooks, commands, agents, MCP servers or scripts, read any other agent's plugins, or start anything.
 
-### `pluginsync.py`
+### `host-rs/services/src/plugins/`
 
-**Owns.** Git for plugins in Python, for `jarvisctl update --apply` and where the Rust program does not start. `jarvisctl plugins` and the doctor do the same in Rust, in `host-rs/services/src/plugins/`, with the words, limits and Git settings of `contracts/plugins.json` and the same folders, lock and record. Both hold to this: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvisctl plugins review`), hooks off, no links written, no submodules, none of the owner's Git configuration; started only through the CLI's launcher; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvisctl doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
+**Owns.** Git for plugins, for `jarvisctl plugins`, `update` and the doctor, with only the words, limits, settings and variables of `contracts/plugins.json`, and a limit of memory and of what Git may say: shallow https clones (50 MB cap, large files skipped where the host allows), updates cloned beside and swapped in, fast-forward only on the default branch (never pinned) to the newest commit that has waited `plugins.cooldown_days` since it was first seen (or was accepted by `jarvisctl plugins review`; both are in `<data_dir>/plugins/.seen.json`, the owner's alone, where a damaged record counts as empty), hooks off, no links written, no submodules, none of the owner's Git configuration; every change audited with the commits before and after and the files that changed; a held commit is audited and shown by `jarvisctl doctor`; `review` shows the skill text and marketplace file a waiting commit changes (as text, whatever the repository's attributes say), never run or given to the model, and `--accept COMMIT` is bound to the commit read; a commit pushed away is dropped, never used; nothing fetched while no plugin is enabled.
 
-**Must not.** Run anything from a downloaded repository, or fetch with no plugin enabled.
-
-### `plugingit.py`
-
-**Owns.** Running Git for plugins in Python, with only the settings and variables of `contracts/plugins.json`, a limit of
-memory and of what it may say; and `shown`, which marks each letter of a repository's text that would hide or end a line.
-
-**Must not.** Give Git anything of the user's, or run another program.
-
-### `pluginchange.py`
-
-**Owns.** The CLI line and audit fields for each result of `jarvisctl plugins update`.
-
-**Must not.** Download a plugin, decide which commit to use, or write to the audit log.
-
-### `pluginheads.py`
-
-**Owns.** The record of when each plugin repository's newest commit was first seen and which the owner accepted (`<data_dir>/plugins/.seen.json`, the owner's alone, written whole under the update lock; a damaged one counts as empty), and which commit an update may move to.
-
-**Must not.** Trust a commit's own date, or a record that is not the owner's alone.
+**Must not.** Run anything from a downloaded repository, fetch with no plugin enabled, give Git anything of the user's, or trust a commit's own date.
 
 ### `operationdata.py`, `offers.py`, `toolgroups.py`, `router.py`
 

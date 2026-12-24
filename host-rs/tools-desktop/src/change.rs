@@ -500,7 +500,7 @@ impl Looker<'_> {
             && let Some(game) = self.game_on(target, windows, window)
         {
             let place = at(target);
-            let with = [("place", &*capital(&place)), ("app", &*game.app())];
+            let with = [("place", &*place), ("app", &*game.app())];
             return Err(spared("window", "joins", &with));
         }
         if let Some(game) = self.covered(window, seen, action, target)? {
@@ -665,13 +665,6 @@ impl Looker<'_> {
 
 fn at_address<'a>(windows: &'a [Window], address: &str) -> Option<&'a Window> {
     windows.iter().find(|window| window.address == address)
-}
-
-/// With a capital first letter.
-fn capital(text: &str) -> String {
-    let mut chars = text.chars();
-    let first = chars.next().map(|c| c.to_ascii_uppercase());
-    first.into_iter().chain(chars).collect()
 }
 
 #[cfg(test)]

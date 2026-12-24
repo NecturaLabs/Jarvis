@@ -209,10 +209,11 @@ class Side:
 
     def start(self, *words: str, stdin: int = subprocess.DEVNULL) -> subprocess.Popen[bytes]:
         """Start `jarvisctl` with these words."""
-        python = [sys.executable, "-P", "-m", "jarvis_host.cli"]
-        command = python if self.language == "py" else [NAMED, "command", str(self.checkout)]
+        command = [NAMED, "command", str(self.checkout), *words]
+        if self.language == "py":  # as `jarvis-ctl` starts it for a request
+            command = [sys.executable, "-P", "-m", "jarvis_host.cli", "-p", *words[1:]]
         return subprocess.Popen(
-            [*command, *words],
+            command,
             env=self.env,
             cwd=self.root / "home",
             stdin=stdin,

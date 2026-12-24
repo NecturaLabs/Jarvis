@@ -26,7 +26,7 @@ import stat
 import threading
 import time
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, BinaryIO, cast
+from typing import TYPE_CHECKING, BinaryIO, cast
 
 from jarvis import contract, logfiles, steplog
 from jarvis.files import write_atomic_bytes
@@ -195,25 +195,6 @@ def _lock_until(fd: int, path: Path, deadline: float) -> None:
             time.sleep(_LOCK_POLL_S)
         else:
             return
-
-
-def last_event(path: Path, event: str, **match: object) -> dict[str, Any] | None:
-    """Return the newest event named `event` (with these field values) in the log at `path`.
-
-    The older generations of a full log are read too. Nothing is raised: a missing or damaged
-    log is no event.
-    """
-    for log in (path, *(path.with_name(f"{path.name}.{n}") for n in range(1, GENERATIONS + 2))):
-        try:
-            lines = log.read_bytes().splitlines()
-        except OSError:
-            continue
-        for line in reversed(lines):
-            with contextlib.suppress(ValueError):
-                row = obj(json.loads(line))
-                if row.get("event") == event and all(row.get(k) == v for k, v in match.items()):
-                    return row
-    return None
 
 
 class AuditLog:

@@ -1,6 +1,6 @@
 # ADR: Sing a song the model writes as notes, with a speaking-voice singer and an optional GPU one
 
-**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service; amended 2026-12-08 (below): SoulX-Singer is the singer
+**Status:** accepted 2026-12-03 as built: `sing` is a safe call and the owner switches it off in `[boundaries.classes]`; amended 2026-12-03 (below): the chat sings through the voice service; amended 2026-12-08 (below): SoulX-Singer is the singer; noted 2026-12-24 (below): no front end sends a song
 **Date:** 2026-11-26
 
 ## Context and problem statement
@@ -283,3 +283,10 @@ The owner chose SoulX-Singer as Jarvis's singer (#105). It is installed with `uv
 fallback when they are not. Not chosen: keeping the speaking-voice singer, whose stretched vowels sound
 synthetic on long notes, and a WORLD vocoder for long vowels, not shown to sound better. SoulX's VRAM use
 beside Strata on the current model is still to be measured (#105).
+
+## Note (2026-12-24): no front end sends a song today
+
+The chat window that rendered songs is gone: the terminal client and Jarvis Web are programs of their own
+([ADR 0062](0062-cli-split-inline-tui-and-server-side-wake.md)), and neither offers `sing`. The Python that wrote
+and sent the file went with this note. The voice service still answers `play_song` as the amendment of 2026-12-03
+says.

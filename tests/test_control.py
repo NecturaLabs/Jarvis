@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, override
 import httpx
 import numpy as np
 import pytest
+import song_files
 from announcement_feed import subscribe
 from waiting import wait_until
 
@@ -22,10 +23,9 @@ from jarvis import statusbell
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ModelConfig
 from jarvis.model import StrataModel
-from jarvis.operations import Lyric, OperationError, OperationStoppedError, Sound
-from jarvis_host import announce, cli, control, voice
+from jarvis.operations import Lyric, Sound
+from jarvis_host import announce, control, voice
 from jarvis_host.audio import FRAME, AudioError, MicPausedError, PausableMic
-from jarvis_host.cli import status as cli_status
 from jarvis_host.mutes import Mutes, PcMute, Saved
 from jarvis_host.sing import handover
 from jarvis_host.sing.handover import SongQueue
@@ -956,114 +956,6 @@ def test_the_mutes_are_commands_the_socket_takes_and_each_change_is_audited() ->
     ]
 
 
-def _serve_fake(reply: dict[str, object]) -> control.ControlServer:
-    server = control.ControlServer(lambda _c: reply)
-    server.start()
-    return server
-
-
-def _model_server(state: str | None) -> Callable[[object], Model]:
-    return lambda _cfg: Model(state)
-
-
-def test_status_json_when_jarvis_is_not_running(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server("loaded"))
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "state": "unavailable",
-        "paused": False,
-        "model": "loaded",
-        "running": False,
-        "profile": "live",
-    }
-
-
-def test_status_without_jarvis_names_a_missing_model_file(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def missing(_cfg: object) -> Model:
-        return Model(None, missing=True)
-
-    monkeypatch.setattr(cli_status, "strata_client", missing)
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["model"] == "missing"
-    assert cli.main(["status"]) == 1
-    assert capsys.readouterr().out == (
-        "jarvis: not running, model: file missing (is its drive mounted?), profile: live\n"
-    )
-
-
-def test_status_without_jarvis_or_model_server_fails(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server(None))
-
-    assert cli.main(["status"]) == 1
-    assert capsys.readouterr().out == (
-        "jarvis: not running, model: server unreachable, profile: live\n"
-    )
-
-
-def test_status_json_from_the_running_jarvis(capsys: pytest.CaptureFixture[str]) -> None:
-    server = _serve_fake({"state": "speaking", "paused": False, "model": "loaded"})
-    try:
-        assert cli.main(["status", "--json"]) == 0
-    finally:
-        server.close()
-
-    assert json.loads(capsys.readouterr().out) == {
-        "state": "speaking",
-        "paused": False,
-        "model": "loaded",
-        "running": True,
-        "profile": "live",
-    }
-
-
-def test_status_text_from_the_running_jarvis(capsys: pytest.CaptureFixture[str]) -> None:
-    server = _serve_fake({"state": "idle", "paused": False, "model": "loaded"})
-    try:
-        assert cli.main(["status"]) == 0
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == "jarvis: idle, model: loaded, profile: live\n"
-
-
-@pytest.mark.parametrize(
-    ("command", "reply", "said"),
-    [
-        ("pause", {"paused": True, "changed": True}, "jarvis: paused\n"),
-        ("pause", {"paused": True, "changed": False}, "jarvis: already paused\n"),
-        ("resume", {"paused": False, "changed": True}, "jarvis: listening again\n"),
-        ("resume", {"paused": False, "changed": False}, "jarvis: was not paused\n"),
-        ("hush", {}, "jarvis: hushed\n"),
-    ],
-)
-def test_control_commands_say_what_happened(
-    capsys: pytest.CaptureFixture[str], command: str, reply: dict[str, object], said: str
-) -> None:
-    server = _serve_fake(reply)
-    try:
-        assert cli.main([command]) == 0
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == said
-
-
-@pytest.mark.parametrize("command", ["pause", "resume", "hush"])
-def test_control_commands_without_a_running_jarvis_fail(
-    capsys: pytest.CaptureFixture[str], command: str
-) -> None:
-    assert cli.main([command]) == 1
-    assert "not running" in capsys.readouterr().out
-
-
 def test_commands_that_change_something_are_audited() -> None:
     audit = AuditLog(None)
     controls = control.Controls(Loop(), Mic(), Model(), audit, background=Later())
@@ -1119,15 +1011,6 @@ def test_a_jarvis_that_does_not_answer_in_time_is_not_reported_as_not_running() 
         server.close()
 
     assert reply == {"ok": False, "error": "Jarvis did not answer in time"}
-
-
-def test_status_json_exits_zero_even_with_nothing_reachable(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(cli_status, "strata_client", _model_server(None))
-
-    assert cli.main(["status", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["state"] == "unavailable"
 
 
 def test_an_unload_and_the_load_a_quick_resume_starts_take_turns() -> None:
@@ -1203,39 +1086,6 @@ def test_a_load_jarvis_asked_for_shows_as_model_loading() -> None:
     finally:
         release.set()
         warming.join(5)
-
-
-@pytest.mark.parametrize(
-    ("reply", "out"),
-    [
-        (
-            {"state": "model loading", "paused": False, "model": "loading"},
-            "jarvis: model loading, profile: live\n",
-        ),
-        (
-            {"state": "unavailable", "paused": False, "model": "unreachable"},
-            "jarvis: unavailable, model: server unreachable, profile: live\n",
-        ),
-        (
-            {"state": "unavailable", "paused": False, "model": "missing"},
-            "jarvis: unavailable, model: file missing (is its drive mounted?), profile: live\n",
-        ),
-        (
-            {"state": "paused", "paused": True, "model": "unloaded"},
-            "jarvis: paused, model: unloaded, profile: live\n",
-        ),
-    ],
-)
-def test_status_text_from_the_running_jarvis_in_each_state(
-    reply: dict[str, object], out: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    server = _serve_fake(reply)
-    try:
-        cli.main(["status"])
-    finally:
-        server.close()
-
-    assert capsys.readouterr().out == out
 
 
 def test_a_resume_s_load_is_no_longer_wanted_once_paused_again() -> None:
@@ -1803,7 +1653,7 @@ def test_only_so_many_connections_are_served_at_once(
     )
 
 
-# --- `play_song`: a song the chat rendered, played by the voice service (#109) ----------------
+# --- `play_song`: a song that a front end rendered, played by the voice service (#109) ------------
 
 SONG = Sound(b"\x01\x00" * 4800, 24000, (Lyric(0.0, 0.1, "la"), Lyric(0.1, 0.2, "la")), 2)
 
@@ -1830,14 +1680,24 @@ def singing(host_namespace: None) -> Iterator[tuple[control.Controls, SongQueue,
         server.close()
 
 
-def test_a_song_the_chat_hands_over_is_queued_for_the_voice_loop_and_its_file_is_gone(
+def _ask(request: dict[str, object], path: Path | None = None) -> dict[str, object]:
+    return _raw(path or control.socket_path(), json.dumps(request).encode() + b"\n")
+
+
+def _hand_over(stops: int | None = None) -> dict[str, object]:
+    """Send `SONG` as a front end does, with the count of `stops` it saw last."""
+    asked: dict[str, object] = {"command": "play_song", "path": str(song_files.write(SONG))}
+    return _ask(asked if stops is None else {**asked, "stops": stops})
+
+
+def test_a_song_that_is_handed_over_is_queued_for_the_voice_loop_and_its_file_is_gone(
     singing: tuple[control.Controls, SongQueue, Audit, Mic],
 ) -> None:
     _, songs, audit, _ = singing
 
-    stops = control.hand_over_song(SONG)
+    reply = _hand_over()
 
-    assert stops == 0
+    assert reply == {"ok": True, "stops": 0}
     assert songs.take() == SONG
     assert not list(handover.songs_dir().glob("*"))
     assert [event for event, _ in audit.events] == ["song_taken"]
@@ -1847,13 +1707,14 @@ def test_the_count_of_stops_comes_back_and_a_stopped_request_is_refused_its_next
     singing: tuple[control.Controls, SongQueue, Audit, Mic],
 ) -> None:
     _, songs, audit, _ = singing
-    seen = control.hand_over_song(SONG)
+    assert _hand_over()["stops"] == 0
 
     songs.stop()  # the owner hushed it
 
-    with pytest.raises(OperationStoppedError, match="stopped the song"):
-        control.hand_over_song(SONG, seen)
-    assert control.hand_over_song(SONG) == 1  # a new request starts afresh
+    refused = _hand_over(0)
+    assert (refused["ok"], refused["stopped"]) == (False, True)
+    assert "stopped the song" in str(refused["error"])
+    assert _hand_over()["stops"] == 1  # a new request starts afresh
     assert [event for event, _ in audit.events] == ["song_taken", "song_refused", "song_taken"]
     assert not list(handover.songs_dir().glob("*"))
 
@@ -1864,10 +1725,12 @@ def test_a_song_is_refused_while_jarvis_is_paused_and_says_so(
     _, songs, _, mic = singing
     mic.paused = True
 
-    with pytest.raises(OperationStoppedError, match="Jarvis is paused") as paused:
-        control.hand_over_song(SONG)
-    assert "owner stopped" not in str(paused.value)
-    assert "sings nothing until" in str(paused.value)
+    reply = _hand_over()
+
+    assert (reply["ok"], reply["stopped"]) == (False, True)
+    assert "Jarvis is paused" in str(reply["error"])
+    assert "owner stopped" not in str(reply["error"])
+    assert "sings nothing until" in str(reply["error"])
 
     assert not songs.waiting
     assert not list(handover.songs_dir().glob("*"))
@@ -1876,29 +1739,20 @@ def test_a_song_is_refused_while_jarvis_is_paused_and_says_so(
 @pytest.mark.usefixtures("singing")
 def test_a_song_is_refused_when_too_many_wait() -> None:
     for _ in range(handover.MAX_WAITING):
-        control.hand_over_song(SONG)
+        assert _hand_over()["ok"]
 
-    with pytest.raises(OperationError, match="waiting already"):
-        control.hand_over_song(SONG)
+    reply = _hand_over()
+
+    assert (reply["ok"], reply["stopped"]) == (False, False)
+    assert "waiting already" in str(reply["error"])
     assert not list(handover.songs_dir().glob("*"))
-
-
-def test_handing_over_a_song_with_no_voice_service_says_singing_needs_the_voice() -> None:
-    with pytest.raises(OperationError, match="singing needs the voice"):
-        control.hand_over_song(SONG)
-
-    assert not list(handover.songs_dir().glob("*"))  # nothing is left behind
-
-
-def _ask(request: dict[str, object], path: Path | None = None) -> dict[str, object]:
-    return _raw(path or control.socket_path(), json.dumps(request).encode() + b"\n")
 
 
 def test_a_song_from_another_user_is_not_read_or_removed(
     singing: tuple[control.Controls, SongQueue, Audit, Mic], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, songs, audit, _ = singing
-    file = handover.write(SONG)
+    file = song_files.write(SONG)
 
     def another_user(_conn: socket.socket) -> tuple[int, int]:
         return 1, os.getuid() + 1
@@ -1949,12 +1803,12 @@ def test_a_song_is_refused_by_a_service_that_was_given_no_place_to_keep_one() ->
     server = control.ControlServer(lambda _c: {})  # no `songs` handler
     server.start()
     try:
-        file = handover.write(SONG)
+        file = song_files.write(SONG)
 
         reply = _ask({"command": "play_song", "path": str(file)}, server.path)
 
         assert reply == {"ok": False, "error": "this Jarvis plays no songs from the chat"}
-        assert file.exists()  # not read, so not removed: the client removes it (`play_song`)
+        assert file.exists()  # not read, so not removed: who sent it removes it
     finally:
         server.close()
 
@@ -1980,7 +1834,7 @@ def test_the_audit_of_a_song_keeps_its_length_and_never_its_words(
 ) -> None:
     _, _, audit, _ = singing
 
-    control.hand_over_song(SONG)
+    _hand_over()
 
     ((event, fields),) = audit.events
     assert event == "song_taken"
@@ -2001,25 +1855,16 @@ _CLAIMS_MORE = b"RIFF" + struct.pack("<I", 20) + b"WAVE" + b"junk" + struct.pack
 _HUGE_WORD = b'{"times": 1, "lyrics": [[' + b"9" * 400 + b", " + b"9" * 400 + b', "la"]]}'
 
 
-def _hostile_wav(meta: bytes) -> bytes:
-    fmt = struct.pack("<HHIIHH", 1, 1, 24000, 48000, 2, 16)
-    chunks = [(b"fmt ", fmt), (b"data", b"\x01\x00" * 4800), (handover.LYRICS_CHUNK, meta)]
-    body = b"WAVE" + b"".join(
-        ident + struct.pack("<I", len(part)) + part + b"\0" * (len(part) % 2)
-        for ident, part in chunks
-    )
-    return b"RIFF" + struct.pack("<I", len(body)) + body
-
-
-@pytest.mark.parametrize("data", [_CLAIMS_MORE, _hostile_wav(_HUGE_WORD)], ids=["chunk", "word"])
+@pytest.mark.parametrize(
+    "data",
+    [_CLAIMS_MORE, song_files.wav(b"\x01\x00" * 4800, meta=_HUGE_WORD)],
+    ids=["chunk", "word"],
+)
 def test_a_hostile_wav_is_a_refusal_the_audit_records_and_never_a_crash(
     singing: tuple[control.Controls, SongQueue, Audit, Mic], data: bytes
 ) -> None:
     controls, songs, audit, _ = singing
-    file = handover.songs_dir() / "song-0123456789abcdef.wav"
-    handover.songs_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
-    file.write_bytes(data)
-    file.chmod(0o600)
+    file = song_files.put(data)
 
     reply = controls.play_song(str(file))
 
@@ -2048,15 +1893,14 @@ def test_the_status_of_a_service_that_plays_songs_gives_the_count_of_stops(
     singing: tuple[control.Controls, SongQueue, Audit, Mic],
 ) -> None:
     _, songs, _, _ = singing
-    assert control.song_stops() == 0
+    assert _ask({"command": "status"})["song_stops"] == 0
 
     songs.stop()
 
-    assert control.song_stops() == 1
+    assert _ask({"command": "status"})["song_stops"] == 1
 
 
-def test_the_count_of_stops_is_none_without_a_service_or_a_queue() -> None:
-    assert control.song_stops() is None
+def test_no_count_of_stops_is_given_without_a_queue() -> None:
     assert "song_stops" not in control.Controls(Loop(), Mic(), Model())("status")
 
 

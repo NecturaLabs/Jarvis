@@ -250,6 +250,37 @@ fn a_disk_and_a_process_that_hang_leave_the_rest() {
 }
 
 #[test]
+fn a_process_that_hangs_leaves_the_others_to_be_found_and_is_never_stopped() {
+    let _alone = alone();
+    let folder = Folder::new("find");
+    let setting = pc(&folder);
+    folder.process(1, "S", 0);
+    folder.process(4343, "S", 0);
+    let hanging = folder.hang("4242/cmdline");
+
+    let began = Instant::now();
+    let found = asked("find_processes", json!({"name": "orbit"}), &setting);
+    assert_eq!(found["shown"].as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found["shown"][0]["pid"], 4343);
+    let text = found["text"].as_str().unwrap();
+    assert!(text.contains("orbit (it hangs"), "{text}");
+
+    let listed = asked("find_processes", json!({}), &setting);
+    let text = listed["text"].as_str().unwrap();
+    assert!(text.contains("orbit: 3 processes"), "{text}");
+
+    let of = json!({
+        "pid": 4242, "program": "orbit", "started": 500, "foreign": false, "opened": [],
+    });
+    let pc: Arc<dyn Pc> = Arc::new(Test(|| Err(Unknown::NoAnswer)));
+    let checked = call("check_process", of, setting, &pc, &Stop::default()).unwrap();
+    let why = checked["failed"]["text"].as_str().unwrap();
+    assert!(why.contains("it hangs"), "{checked}");
+    assert!(began.elapsed() < SOON, "{:?}", began.elapsed());
+    hanging.come_back();
+}
+
+#[test]
 fn one_file_system_is_one_disk() {
     let _alone = alone();
     let folder = Folder::new("same");

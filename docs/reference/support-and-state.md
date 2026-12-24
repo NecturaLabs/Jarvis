@@ -56,10 +56,6 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Owns.** The diagnostic log files (#126): `LogFiles`, a `logging.Handler` that writes each record where it is logged, as one JSON line (masked by `redact.py`), to `<state>/logs/<local date>/<HH-MM-SS>-<process>.jsonl`, folders 0700, files 0600, created with `O_EXCL` (a second file begun in the same second is `<HH-MM-SS>.001-...`). A file rolls over at `logging.max_file_mb` and when the local date changes. When a process starts writing and at each rollover, `prune` deletes the date folders `logging.keep_days` or more days before today, and `shrink` the oldest files past `logging.max_total_mb` (never today's, never a link or a folder that is not a date). The requests of one account may fill `1/SHARE` of that limit a day in one process, and as much again with warnings and errors. `request_labels` and `label` hold a request's ID, account, channel (`voice`, `chat`, `web`, `acp`, `ask`), source (`mic`, `pc`, `typed`, `job`, `http`) and session in a context variable; one inside another keeps the ID, and `carrying` takes them to another thread. `logsetup.setup_logging(process)` installs it for `run`, `web`, `speech`, `chat`, `acp` and `ask`; `privacy.forget_logs` deletes the folder and lets go of the open file. **Must not** start a thread, a timer or a queue (nothing may run while idle), raise from a failed write (it says so once on standard error), or keep the audit log's job: the audit log stays the security record. `host-rs/logs` writes the same files from Rust; the numbers and sentences of both are in `contracts/`.
 
-### `logread.py`
-
-**Owns.** Reading them for `jarvisctl logs`: `read` takes a `LogQuery` (time range, least level, the start of a request ID, account, program and result limit), `follow` goes on with new records, and `render` makes a record safe and readable on a terminal.
-
 ### `steplog.py`
 
 **Owns.** What a request does, as events: `noted`, which `AuditLog.record` calls, logs a step's names and numbers, and `ModelCall` one line for each model call with its time to the first piece and its tokens.
@@ -126,9 +122,7 @@ and on one that is neither a daemon nor listed there (`JOINED_THREADS`) as alway
 
 The look-up threads are not daemon threads either: the agent's thread waits for them within the step, each bounded by its own deadline, and Python joins any left at exit.
 
-`jarvisctl spotify-login` in Python runs a loopback HTTP server on its
-own thread (`jarvis-spotify-login`) until the callback arrives; in Rust it has no thread of its own. A command that shows the model loading draws on two
-`jarvis-loadbar` threads and reads the journal on `jarvis-strata-lines`. The Azure helper reads its
+The Azure helper reads its
 audio on `azure-wake-input`.
 
 The per-connection threads of the three loopback servers (`web/proxy.py`, `web/preview.py` and the
@@ -137,9 +131,7 @@ own names.
 
 Child processes Jarvis starts: `pw-record` (microphone and PC audio), `pw-dump` (find app streams: one long-lived `pw-dump --monitor` while PC audio is listened to),
 `pw-play` (speech, songs and chime), `voxtype transcribe` (one per utterance), `audiocpp_cli` (one per
-song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` and
-`journalctl --user` (`cli/units.py` and `cli/lifecycle.py`), `xdg-open` (the login link, unless
-`--no-browser`), `wl-paste` (the chat's Ctrl+V, `cli-rs/terminal/src/platform.rs`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
+song when SoulX-Singer is installed), the RVC worker (one per active converted voice), `systemctl --user` (`cli/units.py`), `wl-paste` (the chat's Ctrl+V, `cli-rs/terminal/src/platform.rs`), `grim` and `wl-copy` (`pc_screenshot`, `pc/screenshot.py`; `grim` also for `pc_watch`) and, only when `[shell]` is on,
 `systemd-run --user --scope` and `systemctl --user stop` for `pc_shell` (`pc/shell.py`; with `[tools] commands = "rust"` `jarvis-tools` starts them). A program the owner asks
 to open (`open_app`, `pc/apps.py`) is started by Hyprland, not by Jarvis: Jarvis sends the command
 through Hyprland's socket.
@@ -193,7 +185,6 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `Answering._own` (`modes.py`) | This process's mark that a request is being answered: its file, depth and whether it is held. |
 | `_Loads._lock` (`model.py`) | The count of load requests waiting. |
 | `_Probes._lock` | The last probe of a remote model server. |
-| `LoadBar._lock` (`loadbar.py`) | The load step last read from the journal. |
 | `_Notices._lock` | The voice service's own lines waiting to be said. |
 | `Hub._lock` (`announce.py`) | The recent announcements, their numbers and the subscribers. |
 | `Subscription._ready` (`Condition`) | One subscriber's queue, its dropped count and whether it closed. |
@@ -295,8 +286,8 @@ those of the conversations.
 | `mutes.json` (the microphone and PC audio mutes) | `mutes.py` | 1 | set aside; nothing is muted |
 | `pc-audio-authority.json` (the PC audio grant) | `pc/hearing.py` | 1 | the grant is off; kept in place until the next grant or revocation |
 | `workspace-files.json` (the files Jarvis made) | `pc/workspace.py` | 1 | set aside |
-| `strata-unproven.json` | `strataupdate.py` | 1 | set aside |
-| `update-unfinished.json` | `unfinished.py`, `services/src/unfinished.rs` | 1 | brings all to the commit that is checked out |
+| `strata-unproven.json` | `services/src/strataupdate.rs` | 1 | set aside |
+| `update-unfinished.json` | `services/src/unfinished.rs` | 1 | brings all to the commit that is checked out |
 
 Not through it: `config.toml` (`config_migrate.py`), the audit log and the chat history (JSON lines),
 long-term memory (`memory.sqlite`, a SQLite file with its own `user_version`: `longterm/store.py` refuses one a
@@ -316,10 +307,10 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   in `agent/`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
   `callgate.py`, `pc/serious.py` and each operation's `serious`;
-- the audit log: `audit.py`, `redact.py` (secret masking) and the export `archivezip.py`;
+- the audit log: `audit.py`, `redact.py` (secret masking) and the export `host-rs/ctl/src/archive.rs`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`, `host-rs/tools-spotify/src/consent.rs` and
   `tokens.rs`, `host-rs/ctl/src/spotify.rs`;
-- the units and the config that become systemd lines: `services.py`, `config.py`;
+- the units and the config that become systemd lines: `host-rs/services/src/units.rs`, `config.py`;
 - the system prompt: `contracts/prompts/core.md`;
 - the web tools: `web/`, above all `web/guard.py`, `web/page.py`, `web/proxy.py`, `web/browser.py` and
   `web/browserops.py`, and downloads, `media/`;
@@ -328,7 +319,8 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
   and programs, and keep reminders: `host-rs/tools-web/`, `host-rs/tools-spotify/`, `host-rs/tools-media/`,
   `host-rs/tools-pc/`, `host-rs/tools-artifacts/`, `cli-rs/documents/`, `host-rs/tools-desktop/`,
   `host-rs/schedule/`, `host-rs/system/` and `host-rs/tools/` with `toolprogram.py`; which build of it may run,
-  `hostprogram.py` and `host-rs/program/`; and which download becomes one, `programbuilds.py`;
+  `hostprogram.py` and `host-rs/program/`; and which download becomes one,
+  `host-rs/services/src/builds.rs`;
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py` and `host-rs/pictures/`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;

@@ -118,7 +118,7 @@ fn run(
             errors: Vec::new(),
         });
     }
-    let done = end(&mut child, until)?;
+    let done = end(&mut child, until, &|| false)?;
     let left = until.saturating_duration_since(Instant::now());
     let errors = errors.and_then(|errors| errors.recv_timeout(left).ok()?.ok());
     Ok(Ran {
@@ -147,6 +147,7 @@ pub fn give(
     environment: &Environment,
     input: Vec<u8>,
     time: Duration,
+    is_stopped: &dyn Fn() -> bool,
 ) -> io::Result<bool> {
     let until = Instant::now() + time;
     let mut command = command(name, args, environment)?;
@@ -158,19 +159,24 @@ pub fn give(
     let taken = child.stdin.take();
     // It ends with the program that reads, at the latest.
     thread::spawn(move || taken.map(|mut taken| taken.write_all(&input)));
-    end(&mut child, until)
+    end(&mut child, until, is_stopped)
 }
 
-/// Waits for its end, and says whether all went well.
-fn end(child: &mut Child, until: Instant) -> io::Result<bool> {
+/// How often it is looked whether anybody still wants it.
+const LOOKS: Duration = Duration::from_millis(50);
+
+/// Waits for its end, but no longer than somebody wants it, and says whether all went well.
+fn end(child: &mut Child, until: Instant, is_stopped: &dyn Fn() -> bool) -> io::Result<bool> {
     let pid = Pid::from_child(child);
     let handle = pidfd_open(pid, PidfdFlags::empty())?;
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        let left = Timespec::try_from(left).map_err(io::Error::other)?;
+        let is_over = left.is_zero() || is_stopped();
+        let left = Timespec::try_from(left.min(LOOKS)).map_err(io::Error::other)?;
         let mut watched = [PollFd::from_borrowed_fd(handle.as_fd(), PollFlags::IN)];
         match poll(&mut watched, Some(&left)) {
-            Ok(0) => return Err(kill(child)),
+            Ok(0) if is_over => return Err(kill(child)),
+            Ok(0) => {}
             Ok(_) => return Ok(child.wait()?.success()),
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => {
@@ -234,7 +240,7 @@ mod tests {
             child
         };
         let mut child = thread::spawn(start).join().unwrap();
-        assert!(!end(&mut child, Instant::now() + SOON).unwrap());
+        assert!(!end(&mut child, Instant::now() + SOON, &|| false).unwrap());
     }
 
     #[test]
@@ -272,13 +278,24 @@ mod tests {
         let environment = Environment::from([("PATH".to_owned(), "/usr/bin".to_owned())]);
         let give = |script: &str, time| {
             let input = vec![0; 1 << 20]; // more than a pipe holds
-            give("sh", &["-c", script], &environment, input, time)
+            give("sh", &["-c", script], &environment, input, time, &|| false)
         };
         let start = Instant::now();
         assert!(give("cat >/dev/null; sleep 60 & exit 0", SOON * 2).unwrap());
         assert!(!give("exit 1", SOON * 2).unwrap()); // which took none of it
         let hangs = give("exec sleep 60", SHORT);
         assert_eq!(hangs.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < SOON);
+    }
+
+    #[test]
+    fn a_program_that_hangs_ends_once_nobody_wants_it() {
+        let environment = Environment::from([("PATH".to_owned(), "/usr/bin".to_owned())]);
+        let start = Instant::now();
+        let is_stopped = || start.elapsed() > SHORT;
+        let script = ["-c", "exec sleep 60"];
+        let hangs = give("sh", &script, &environment, vec![], SOON * 2, &is_stopped);
+        assert!(hangs.is_err());
         assert!(start.elapsed() < SOON);
     }
 }

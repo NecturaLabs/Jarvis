@@ -1,5 +1,4 @@
-//! What the model server measured of its last request (`cli/performance.py`). It holds nothing that
-//! was said.
+//! What the model server measured of its last request. It holds nothing that was said.
 
 use serde_json::{Map, Number, Value};
 
@@ -8,25 +7,14 @@ const MIB: f64 = 1_048_576.0;
 /// The largest number that is one.
 const MOST: f64 = 9_223_372_036_854_775_808.0;
 
-/// Whether every number in it is shown as Python shows it: not a whole one above the largest, which
-/// is no other number here, and no zero with a sign.
-pub fn is_plain(measured: &Value) -> bool {
-    match measured {
-        Value::Number(number) => {
-            number.as_u64().is_none_or(|whole| whole <= 1 << 63)
-                && number
-                    .as_f64()
-                    .is_some_and(|number| number != 0.0 || number.is_sign_positive())
-        }
-        Value::Array(all) => all.iter().all(is_plain),
-        Value::Object(all) => all.values().all(is_plain),
-        _ => true,
-    }
-}
-
 fn number(value: Option<&Value>) -> Option<f64> {
-    let number = value?.as_number()?.as_f64()?;
-    (0.0..=MOST).contains(&number).then_some(number)
+    let number = value?.as_number()?;
+    // Rounded, one just above the largest would be the largest.
+    if number.as_u64().is_some_and(|whole| whole > 1 << 63) {
+        return None;
+    }
+    let number = number.as_f64()?;
+    (0.0..=MOST).contains(&number).then_some(number.abs()) // no zero has a sign
 }
 
 fn rounded(number: f64) -> Option<f64> {

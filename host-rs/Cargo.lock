@@ -1033,6 +1033,7 @@ dependencies = [
  "jarvis-local",
  "jarvis-logs",
  "jarvis-memory",
+ "jarvis-model",
  "jarvis-operations",
  "jarvis-program",
  "jarvis-services",

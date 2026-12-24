@@ -1,5 +1,5 @@
-"""`packages/jarvis-host/scripts/jarvisctl`, the command itself: it starts the Rust program, or
-Python where that cannot run.
+"""`packages/jarvis-host/scripts/jarvisctl`, the command itself: it starts the Rust program, or says
+what to do where that cannot be. It starts nothing in its place.
 """
 
 import hashlib
@@ -27,7 +27,7 @@ PYTHON = """#!/bin/sh
 echo "python $$ $*"
 exit 6
 """
-AS_PYTHON = "-P -m jarvis_host.cli"
+MISSING = "jarvisctl: its program is not there, or it does not run. Repair it with: bash "
 # What the package put there before the script.
 CONSOLE_SCRIPT = f"#!{sys.executable}\nimport sys\nprint('the one before')\nsys.exit(0)\n"
 
@@ -56,7 +56,11 @@ def _rust(command: Path) -> Path:
 def _run(command: Path, *words: str, **env: str) -> tuple[int, int, str]:
     """Return the process that was started, its exit code and what was said."""
     with subprocess.Popen(
-        [command, *words], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+        [command, *words],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
     ) as started:
         said, wrong = started.communicate(timeout=20)
     assert not wrong
@@ -85,8 +89,7 @@ def test_it_finds_its_programs_through_a_link_and_without_a_path(
         pid, code, said = _run(link, "logs", **env)
         assert (code, said) == (5, f"rust {pid} command {command.parents[1]} logs\n")
     _rust(command).unlink()
-    pid, code, said = _run(first, "logs", **env)
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} logs\n")
+    assert _refusal(first, "logs", **env) == (127, "", _repaired(command, MISSING))
 
 
 @pytest.mark.parametrize("word", ["update", "doctor", "restart"])
@@ -103,12 +106,16 @@ def test_it_finds_its_programs_through_a_link_and_without_a_path(
         "#!/bin/sh\nexit 0\n",
         "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 2 sources 5a\n",
         "#!/bin/sh\necho another 0.1.0 protocol 1 sources 5a\n",
+        # It says what it is, and then hangs or falls.
+        "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 1 sources 5a\nexec sleep 30\n",
+        "#!/bin/sh\necho jarvis-ctl 0.1.0 protocol 1 sources 5a\nkill -SEGV $$\n",
         "no file",
     ],
 )
-def test_a_program_that_cannot_run_leaves_all_to_python(
+def test_a_program_that_cannot_run_leaves_nothing_to_python(
     command: Path, word: str, broken: str | None
 ) -> None:
+    """Not even what mends an install: `install.sh --programs` needs neither of the two."""
     if broken is None:
         _rust(command).chmod(0o600)
     elif broken == "no file":
@@ -117,11 +124,27 @@ def test_a_program_that_cannot_run_leaves_all_to_python(
         _program(_rust(command), broken)
 
     for words in ([word], ["--agent", word], ["status"]):
-        pid, code, said = _run(command, *words)
-        assert (code, said) == (6, f"python {pid} {' '.join([AS_PYTHON, *words])}\n")
+        assert _refusal(command, *words) == (127, "", _repaired(command, MISSING))
 
 
-@pytest.mark.parametrize(("says", "code"), [(TRIED.replace("&& exit 0", "|| exit 5"), 5), ("", 6)])
+def test_the_start_of_a_program_writes_nothing_where_the_command_is_run(
+    command: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`timeout` has `sh` run it, and the machine a program is for is a `>` in its first line.
+
+    Bash refuses such a file. Dash, the `sh` of Ubuntu and so of GitHub's runs, follows it.
+    """
+    (here := tmp_path / "here").mkdir()
+    monkeypatch.chdir(here)
+    _program(_rust(command), "\x7fELF\x02\x01\x01 \x02 >\x01\n")
+
+    assert _refusal(command, "logs") == (127, "", _repaired(command, MISSING))
+    assert not list(here.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("says", "code"), [(TRIED.replace("&& exit 0", "|| exit 5"), 5), ("", 127)]
+)
 def test_a_process_the_program_leaves_behind_holds_nothing_up(
     command: Path, says: str, code: int
 ) -> None:
@@ -129,33 +152,15 @@ def test_a_process_the_program_leaves_behind_holds_nothing_up(
     _program(_rust(command), f"#!/bin/sh\n{says}sleep 15 &\nexit 0\n")
     began = time.monotonic()
 
-    assert _run(command, "logs")[1] == code
+    assert _refusal(command, "logs")[0] == code
     assert time.monotonic() - began < 8
 
 
-@pytest.mark.parametrize("word", ["update", "restart"])
-def test_what_mends_an_install_needs_no_program_but_takes_one_that_is_whole(
-    command: Path, word: str
-) -> None:
-    _with_sums(command)
-    pid, code, said = _run(command, word)
-    assert (code, said) == (5, f"rust {pid} command {command.parents[1]} {word}\n")
-
-    _change(_with_sums(command), "one byte")
-    pid, code, said = _run(command, "--agent", word)
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} --agent {word}\n")
-
-
-@pytest.mark.parametrize("program", ["rust", "python"])
-def test_a_signal_reaches_the_command(command: Path, program: str) -> None:
+def test_a_signal_reaches_the_command(command: Path) -> None:
     # It ends by itself after half a minute, should no one be left to end it.
     loop = "n=0\nwhile [ $n -lt 1500 ]; do n=$((n + 1)); sleep 0.02; done\n"
     waits = f"trap 'echo told; exit 9' TERM\necho ready\n{loop}"
-    if program == "rust":
-        _program(_rust(command), f"#!/bin/sh\n{TRIED}{waits}")
-    else:
-        _rust(command).unlink()
-        _program(command.parent / "python", f"#!/bin/sh\n{waits}")
+    _program(_rust(command), f"#!/bin/sh\n{TRIED}{waits}")
 
     with subprocess.Popen([command, "run"], stdout=subprocess.PIPE, text=True) as started:
         try:
@@ -214,8 +219,7 @@ def test_an_update_may_be_replacing_the_programs(command: Path, half: str) -> No
     current.unlink()
     for words in (["logs"], ["update"]):  # no link at all, then one to the half
         for _ in range(2):
-            pid, code, said = _run(command, *words)
-            assert (code, said) == (6, f"python {pid} {AS_PYTHON} {words[0]}\n")
+            assert _refusal(command, *words) == (127, "", _repaired(command, MISSING))
             if not current.is_symlink():
                 current.symlink_to("new")
 
@@ -237,7 +241,7 @@ def test_the_program_that_was_tried_is_the_one_that_starts(command: Path) -> Non
 
     assert _run(command, "logs")[1] == 5
     assert current.readlink() == Path("broken")
-    assert _run(command, "logs")[1] == 6
+    assert _refusal(command, "logs")[0] == 127
 
 
 SAID = "jarvisctl: its program is damaged. Repair it with: bash "
@@ -258,11 +262,21 @@ def _with_sums(command: Path, digest: str = "one", text: str = RUST) -> Path:
     return program
 
 
-def _refusal(command: Path, *words: str) -> tuple[int, str, str]:
+def _refusal(command: Path, *words: str, **env: str) -> tuple[int, str, str]:
     done = subprocess.run(
-        [command, *words], capture_output=True, text=True, check=False, timeout=20, env={}
+        [command, *words],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+        env=env,
     )
     return done.returncode, done.stdout, done.stderr
+
+
+def _repaired(command: Path, said: str) -> str:
+    """The line that names the repair."""
+    return f"{said}'{command.parents[2]}/install.sh' --programs\n"
 
 
 def _change(program: Path, how: str) -> None:
@@ -302,13 +316,8 @@ def test_a_damaged_program_is_not_started_and_nothing_is_in_its_place(
 ) -> None:
     _change(_with_sums(command), how)
 
-    for words in (["run"], ["--agent", "status"], ["doctor"], []):
-        code, said, wrong = _refusal(command, *words)
-        assert (code, said) == (127, "")
-        assert wrong == f"{SAID}'{command.parents[2]}/install.sh' --programs\n"
-    # What mends it is Python's, as long as that is there.
-    for word in ("update", "restart"):
-        assert _refusal(command, word)[0] == 6
+    for words in (["run"], ["--agent", "status"], ["doctor"], ["update"], ["restart"], []):
+        assert _refusal(command, *words) == (127, "", _repaired(command, SAID))
 
     _with_sums(command)
     assert _run(command, "logs")[1] == 5
@@ -390,12 +399,12 @@ def test_a_whole_program_starts_when_nothing_can_compare_it(
         done = subprocess.run(
             [*bare, str(command), "logs"], capture_output=True, text=True, check=False, timeout=20
         )
-        return done.returncode, done.stdout.split()[0] if done.stdout else ""
+        return done.returncode, done.stdout.split()[0] if done.stdout else done.stderr
 
     assert started() == (5, "rust")
     assert not (program.parent / ".whole").exists()
     _change(program, "empty")
-    assert started() == (6, "python")
+    assert started() == (127, _repaired(command, MISSING))
 
 
 def _noted(program: Path) -> bool:
@@ -498,10 +507,29 @@ def test_a_program_that_others_could_have_put_there_is_never_run(
     else:
         path.chmod(0o757 if change == "open to all" else 0o770)
 
-    pid, code, said = _run(command, "logs")
+    code, said, wrong = _refusal(command, "logs")
 
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} logs\n")
+    assert (code, said) == (127, "")
     assert not ran.exists()
+    # What is said to do does mend it.
+    if change == "led outside":
+        assert f"at '{_rust(command).resolve()}'. Remove the link" in wrong
+        path.unlink()
+        (tmp_path / "elsewhere").rename(path)
+    else:
+        mends = wrong.partition("Forbid that with: ")[2]
+        assert mends == f"chmod go-w '{path}'\n"
+        subprocess.run(["/bin/sh", "-c", f"PATH=/usr/bin:/bin {mends}"], check=True)
+    assert _run(command, "logs")[1] == 5
+
+
+def test_all_that_others_can_write_to_is_named_at_once(command: Path) -> None:
+    release = _rust(command).parent
+    for path in (command.parents[2], release, _rust(command)):
+        path.chmod(0o775)  # as a build under `umask 002` leaves them
+    wrong = _refusal(command, "logs")[2]
+    named = [f"'{path}'" for path in (_rust(command), release, command.parents[2])]
+    assert wrong.endswith(f"with: chmod go-w {' '.join(named)}\n")
 
 
 @pytest.mark.local
@@ -521,18 +549,19 @@ def test_a_program_in_a_folder_of_another_user_is_never_run(command: Path, tmp_p
             timeout=20,
             env={"PATH": "/usr/bin:/bin"},
         )
-        said.append(done.stdout.partition(" ")[0])
+        said.append(done.stdout.partition(" ")[0] or done.stderr)
         if "mount" in done.stderr or "unshare" in done.stderr:
             pytest.skip(f"this PC lets no user lay a folder over another: {done.stderr.strip()}")
 
-    assert said == ["python", "rust"]
+    assert "belong to another user" in said[0]
+    assert said[1] == "rust"
 
 
 @pytest.mark.parametrize("mode", [0o757, 0o775, 0o1777])
 def test_a_checkout_that_others_can_write_to_has_no_rust_program(command: Path, mode: int) -> None:
     command.parents[2].chmod(mode)
 
-    assert _run(command, "logs")[1] == 6
+    assert _refusal(command, "logs")[0] == 127
 
 
 def test_only_an_environment_of_a_checkout_has_a_rust_program(
@@ -543,9 +572,10 @@ def test_only_an_environment_of_a_checkout_has_a_rust_program(
     assert _run(command.parents[2] / "venv" / "bin" / "jarvisctl", "logs")[1] == 5
     environment = command.parents[1].rename(command.parents[2] / "venv2")
 
-    pid, code, said = _run(environment / "bin" / "jarvisctl", "logs")
+    code, said, wrong = _refusal(environment / "bin" / "jarvisctl", "logs")
 
-    assert (code, said) == (6, f"python {pid} {AS_PYTHON} logs\n")
+    assert (code, said) == (127, "")
+    assert wrong.startswith(f"jarvisctl: '{environment}' is not the .venv of a checkout. ")
 
 
 @pytest.fixture
@@ -588,29 +618,20 @@ def test_a_word_for_a_shell_is_no_place_to_look_from(
 @pytest.mark.parametrize("path", ["/usr/bin:/bin", ".:/usr/bin:/bin"])
 def test_the_folder_it_is_run_in_has_no_say(command: Path, hostile: Path, path: str) -> None:
     function = {"BASH_FUNC_command%%": "() {  echo mine; }", "PATH": path}
-    for code in (5, 6):
+    for code in (5, 127):
         done = subprocess.run(
             [command, "logs"], cwd=hostile, env=function, capture_output=True, check=False
         )
-        assert (done.returncode, done.stderr) == (code, b"")
-        assert b"mine" not in done.stdout
-        _rust(command).unlink(missing_ok=True)  # Python is next
-    installed = Path(sys.prefix) / "bin" / "jarvisctl"
-    done = subprocess.run(
-        [installed, "doctor", "--help"], cwd=hostile, capture_output=True, text=True, check=False
-    )
-    assert (done.returncode, done.stdout[:23]) == (0, "usage: jarvisctl doctor")
+        assert done.returncode == code
+        assert b"mine" not in done.stdout + done.stderr
+        _rust(command).unlink(missing_ok=True)  # the refusal is next
     assert not (hostile / "ran").exists()
 
 
-@pytest.mark.parametrize("program", ["rust", "python"])
-def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path, program: str) -> None:
+def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path) -> None:
     tells = 'printf "%s|" "$@"\nwhile read -r line; do printf "<%s>" "$line"; done\n'
     # The try has no business with what is piped in.
     _program(_rust(command), f"#!/bin/sh\n[ $1 = --version ] && read -r _\n{TRIED}{tells}")
-    _program(command.parent / "python", f"#!/bin/sh\n{tells}")
-    if program == "python":
-        _rust(command).unlink()
     words = ["say", "two\nlines\n", "a 'b' \"c\"", "$HOME `id` \\ *", "", "-é"]
 
     done = subprocess.run(
@@ -622,7 +643,7 @@ def test_words_and_what_is_piped_in_arrive_as_they_were(command: Path, program: 
         timeout=20,
     )
 
-    first = AS_PYTHON.split() if program == "python" else ["command", str(command.parents[1])]
+    first = ["command", str(command.parents[1])]
     assert done.stdout == "".join(f"{one}|" for one in [*first, *words]) + "<one><two>"
 
 
@@ -661,16 +682,3 @@ def test_the_package_puts_the_script_beside_python() -> None:
 
     assert installed.read_text(encoding="utf-8") == SCRIPT.read_text(encoding="utf-8")
     assert os.access(installed, os.X_OK)
-
-
-def test_python_goes_by_the_commands_name() -> None:
-    """A list of programs shows `jarvisctl`, as it did when this was a script of Python's."""
-    code = (
-        "import runpy, sys, jarvis_host.cli.start as start\n"
-        "start.main = lambda: print(open('/proc/self/comm').read(), end='')\n"
-        "runpy.run_module('jarvis_host.cli', run_name='__main__')\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60
-    )
-    assert (done.stdout, done.returncode) == ("jarvisctl\n", 0), done.stderr

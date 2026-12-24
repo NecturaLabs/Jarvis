@@ -201,8 +201,8 @@ fn a_file_that_cannot_be_put_back_does_not_keep_the_voice_off() {
     // The new version puts a folder where the file was, as a full disk would keep it from its place.
     let unit = home.at("config/systemd/user/jarvis.service");
     let breaks = format!("rm '{0}'; mkdir -p '{0}/x'; exit 1", unit.display());
-    home.case["at"] = json!({"python health.1": breaks});
-    home.write("at/python_health.1", &breaks);
+    home.case["at"] = json!({"jarvis-ctl health.1": breaks});
+    home.write("at/jarvis-ctl_health.1", &breaks);
     let got = home.update();
     let err = got["err"].as_str().unwrap();
     assert!(err.contains("rollback failed"), "{err}");

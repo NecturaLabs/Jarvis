@@ -3,6 +3,7 @@
 use std::{
     cmp::Reverse,
     collections::HashMap,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -67,8 +68,9 @@ pub struct Use {
     pub percent: f64,
 }
 
+/// To be waited for from outside: it takes as long as the slowest process.
 pub fn uses(place: &Place, pc: &dyn Pc) -> Vec<Use> {
-    let (programs, measured) = running(place, pc);
+    let (programs, measured) = running(place, pc, Table::read);
     let share = share(measured, place);
     let uses = programs.into_iter().map(|one| Use {
         name: one.name,
@@ -85,7 +87,7 @@ fn share(measured: f64, place: &Place) -> f64 {
 
 pub fn list(asked: &Asked, place: &Place, pc: &dyn Pc) -> Listed {
     let limits = &FACTS.limits;
-    let (mut programs, measured) = running(place, pc);
+    let (mut programs, measured) = running(place, pc, Table::read_in_time);
     let share = share(measured, place);
     let (by, order): (_, fn(&Program) -> u64) = match asked.sort {
         Sort::Memory => ("memory", |one| one.memory),
@@ -156,12 +158,12 @@ fn row(one: &Program, window: Option<String>, share: f64, place: &Place) -> Stri
 
 /// The user's programs and the seconds that their use of the processor was measured over: those that
 /// passed between two readings, and never less than the wait between them.
-fn running(place: &Place, pc: &dyn Pc) -> (Vec<Program>, f64) {
+fn running(place: &Place, pc: &dyn Pc, read: fn(&Path) -> Table) -> (Vec<Program>, f64) {
     let wait = FACTS.limits.sample_s;
     let before = Table::read(&place.processes);
     let began = Instant::now();
     pc.pause(Duration::from_secs_f64(wait));
-    let table = Table::read(&place.processes);
+    let table = read(&place.processes);
     let measured = began.elapsed().as_secs_f64().max(wait);
     let protection = Protection::new(&table, place.user, &place.own());
     let mut programs: Vec<Program> = Vec::new();

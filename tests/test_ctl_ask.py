@@ -26,8 +26,6 @@ from ask_sides import (
 )
 from ctl_cases import environment
 
-from jarvis_host.cli import start
-
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -291,13 +289,12 @@ def test_the_log_has_no_words_of_the_request(environment: Path, tmp_path: Path) 
     assert "medlar" not in text
 
 
-def test_an_agent_is_told_that_it_is_interactive(
-    environment: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_an_agent_is_told_that_it_is_interactive(environment: Path, tmp_path: Path) -> None:
     done = _rust(tmp_path, environment, Asks(("-p", "Hello.", "--agent"), []))
-    code = start.main(["-p", "Hello.", "--agent"])
 
-    assert (done.out, done.code) == (capsys.readouterr().out, code)
+    why = "-p is interactive: run it without --agent"
+    answer = {"command": "print", "ok": False, "exit": 2, "errors": [why]}
+    assert (json.loads(done.out), done.code) == (answer, 2)
 
 
 def test_python_answers_where_it_is_chosen(environment: Path, tmp_path: Path) -> None:

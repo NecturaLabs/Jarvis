@@ -44,8 +44,15 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::{door::Answer, line::Asked, shown, status::Settings};
+use crate::{
+    door::{Answer, Done, Undone},
+    line::Asked,
+    shown,
+    status::Settings,
+};
 
+/// Whom it trusts to say who Spotify is when no package of Python says it.
+const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
 const CALLBACK: &str = "/callback";
 /// The largest head of a request. Python takes a line as long.
 const LARGEST_HEAD: usize = 64 * 1024;
@@ -61,30 +68,35 @@ const READS: Duration = Duration::from_secs(1);
 /// Before the next connection is taken when there was no room for one.
 const AGAIN: Duration = Duration::from_millis(50);
 
-/// Does it, or leaves it to Python before anything is said.
-pub fn answer(asked: &Asked, settings: &Settings, place: &Place, python: &Path) -> Option<Answer> {
+/// Does it, or says why it cannot be.
+pub fn answer(asked: &Asked, settings: &Settings, place: &Place) -> Done {
     let spotify = &settings.values["spotify"];
-    let client_id = spotify["client_id"].as_str()?;
+    let client_id = spotify["client_id"].as_str().unwrap_or_default();
     if client_id.is_empty() {
-        return Some(Answer::Goes(Box::new(|| {
+        return Ok(Answer::Goes(Box::new(|| {
             ended(Err(words("no_client_id", &[])), 2)
         })));
     }
-    let port = u16::try_from(spotify["redirect_port"].as_u64()?).ok()?;
-    let changes = spotify["playlist_changes"].as_bool()?;
+    let port = spotify["redirect_port"].as_u64();
+    let port = port.and_then(|port| u16::try_from(port).ok());
+    let port = port.ok_or_else(Undone::fault)?;
+    let changes = spotify["playlist_changes"] == true;
     let login = Login {
         client_id: client_id.to_owned(),
         file: format!("{}/spotify-token.json", place.live_state()).into(),
     };
-    let roots = authorities(&trusted(python)?).ok()?;
-    let client = Client::new(Arc::new(System::new(roots).ok()?), "/nonexistent");
+    let failed = |why: String| Undone::failed(&words("failed", &[("why", &why)]));
+    let roots =
+        authorities(&trusted(Path::new(&place.python))).map_err(|why| failed(why.into()))?;
+    let wire = System::new(roots).map_err(|why| failed(why.to_string()))?;
+    let client = Client::new(Arc::new(wire), "/nonexistent");
     let runtime = runtime::Builder::new_current_thread().enable_all().build();
-    let runtime = runtime.ok()?;
+    let runtime = runtime.map_err(|why| failed(reason(&why)))?;
     let browser = match asked.has("--no-browser") {
         true => None,
         false => find("xdg-open", place),
     };
-    Some(Answer::Goes(Box::new(move || {
+    Ok(Answer::Goes(Box::new(move || {
         let show = |callback: &str, page: &str| show(callback, page, browser.as_deref());
         let done = runtime
             .block_on(async { sign_in(open(port).await?, login, client, changes, show).await });
@@ -94,14 +106,16 @@ pub fn answer(asked: &Asked, settings: &Settings, place: &Place, python: &Path) 
     })))
 }
 
-/// The certificate authorities that Python trusts, in its environment.
-fn trusted(python: &Path) -> Option<PathBuf> {
-    let environment = python.ancestors().nth(2)?;
-    let pythons = fs::read_dir(environment.join("lib")).ok()?.flatten();
+/// The certificate authorities that Python trusts in its environment, else those of this PC.
+fn trusted(python: &Path) -> PathBuf {
+    let environment = python.ancestors().nth(2).unwrap_or(python);
+    let pythons = fs::read_dir(environment.join("lib"));
+    let pythons = pythons.into_iter().flatten().flatten();
     let files = pythons.map(|python| python.path().join("site-packages/certifi/cacert.pem"));
     let mut files = files.filter(|file| file.is_file());
     // With two Pythons there, only the one that runs knows which file is its own.
-    files.next().filter(|_| files.next().is_none())
+    let own = files.next().filter(|_| files.next().is_none());
+    own.unwrap_or_else(|| PUBLIC.into())
 }
 
 fn words(name: &str, with: &[(&str, &str)]) -> String {

@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from jarvis import contract
 from jarvis.jsonutil import objs
 from jarvis.operations import Operation, OperationError, Result, one_line
 
@@ -18,7 +17,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 NAME = "todo_write"
-MAX_ITEMS: int = contract.LIMITS["todo"]["items"]
 
 
 class Status(StrEnum):
@@ -103,8 +101,8 @@ def _status(value: object) -> Status:
 def operation(todos: TodoList) -> Operation:
     """Return `todo_write`: the model's way to keep the conversation's todo list.
 
-    The call replaces the list; at most `MAX_ITEMS` tasks and at most one in progress. Its text is
-    the model's own, shown as data in the window.
+    The call replaces the list, with at most one task in progress. Its text is the model's own,
+    shown as data in the window.
     """
 
     def run(args: dict[str, object]) -> Result:

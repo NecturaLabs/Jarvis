@@ -1,9 +1,11 @@
-//! What `jarvisctl doctor` looks for and says, which Python's reads too.
+//! What `jarvisctl doctor` looks for and says. `doctorfacts.py` reads it, too.
 
 use std::{collections::HashMap, sync::LazyLock};
 
 use jarvis_settings::words::filled;
 use serde::Deserialize;
+
+use crate::forget::marked;
 
 /// `contracts/doctor.json`.
 #[derive(Deserialize)]
@@ -85,6 +87,16 @@ impl Check {
     /// The sentences `what` and `fix` about these things.
     pub fn of(ok: bool, what: &str, fix: &str, about: &[(&str, &str)]) -> Self {
         Self::new(ok, say(what, about), say(fix, about))
+    }
+
+    /// The line for people.
+    pub fn line(&self, coloured: bool) -> String {
+        let Self { ok, what, fix } = self;
+        match ok {
+            true => format!("{} {what}", marked("ok", "32", coloured)),
+            false if fix.is_empty() => format!("{} {what}", marked("FAIL", "1;31", coloured)),
+            false => format!("{} {what}  -> {fix}", marked("FAIL", "1;31", coloured)),
+        }
     }
 }
 

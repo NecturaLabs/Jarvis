@@ -13,9 +13,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import log_lines
 import pytest
 
-from jarvis import contract, logfiles, logline, logread
+from jarvis import contract, logfiles, logline
 from jarvis.logline import event
 from jarvis_host import childlog
 from jarvis_host.childlog import ChildLog
@@ -86,7 +87,7 @@ def test_an_event_holds_numbers_and_codes_and_no_words(root: Path) -> None:
         nothing=None,
     )
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert entry["event"] == "web.request.ended"
     assert (entry["outcome"], entry["route"], entry["took"]) == ("ok", "/api/send", 1.235)
     assert entry["title"] == logline.NOT_A_CODE
@@ -100,7 +101,7 @@ def test_an_exception_in_a_message_is_told_by_its_kind(root: Path) -> None:
     log.warning("it failed: %s", FileNotFoundError(2, "No such file", WORDS))
     log.warning("it failed: %s", subprocess.CalledProcessError(3, ["say", WORDS]))
 
-    assert [e["msg"] for e in logread.read(root)] == [
+    assert [e["msg"] for e in log_lines.read(root)] == [
         "it failed: ValueError",
         "it failed: FileNotFoundError ENOENT",
         "it failed: CalledProcessError 3",
@@ -113,14 +114,14 @@ def test_an_exception_that_holds_no_words_keeps_its_message(root: Path) -> None:
 
     logging.getLogger("jarvis.test").warning("%s", BuildError("built from other sources"))
 
-    assert logread.read(root)[0]["msg"] == "BuildError: built from other sources"
+    assert log_lines.read(root)[0]["msg"] == "BuildError: built from other sources"
 
 
 def test_a_login_at_the_cut_is_masked_first(root: Path) -> None:
     text = "x" * (childlog.TEXT_CHARS - 30) + " postgres://admin:hunter2secret@db.example.com/app"
     run(f"import sys; print({text!r}, file=sys.stderr)", ChildLog("jarvis-tools", trusted=True))
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert "hunter2" not in entry["msg"]
     assert "admin" not in entry["msg"]
     assert len(entry["msg"]) <= childlog.TEXT_CHARS
@@ -146,7 +147,7 @@ def test_a_trusted_programs_line_is_logged_as_its_own(root: Path) -> None:
     log = ChildLog("jarvis-tools", trusted=True)
     process = run(say(LINE), log)
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert (entry["process"], entry["pid"]) == ("jarvis-tools", process.pid)
     assert {key: entry[key] for key in LINE if key != "ts"} == {
         k: LINE[k] for k in LINE if k != "ts"
@@ -161,7 +162,7 @@ def test_a_sandboxed_program_cannot_say_whose_request_it_is(root: Path) -> None:
         ChildLog("web-tools", trusted=False, labels=labels),
     )
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert entry["process"] == "web-tools"
     assert {key: entry[key] for key in labels} == labels
 
@@ -181,7 +182,7 @@ def test_a_sandboxed_program_cannot_hide_words_in_names_numbers_or_codes(root: P
     }
     run(say(LINE | hidden), ChildLog("web-tools", trusted=False))
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert (
         not {"logger", "thread", "chars", "file", "tool", "program", "reason", "error", "what"}
         & entry.keys()
@@ -197,7 +198,7 @@ def test_an_account_logs_only_so_fast_from_its_sandboxes(
         log = ChildLog("web-tools", trusted=False, labels={"account": account})
         run(say(INSIDE, INSIDE), log)
 
-    accounts = [e["account"] for e in logread.read(root) if e.get("event") == INSIDE["event"]]
+    accounts = [e["account"] for e in log_lines.read(root) if e.get("event") == INSIDE["event"]]
     assert accounts == ["loud", "loud", "loud", "quiet", "quiet"]
 
 
@@ -206,7 +207,7 @@ def test_what_a_sandboxed_program_prints_is_kept_only_before_its_first_line(root
     code = say(WORDS, why, INSIDE, "bwrap: later", "[1, 2]")
     run(code, ChildLog("web-tools", trusted=False))
 
-    first, second, last = logread.read(root)
+    first, second, last = log_lines.read(root)
     assert (first["event"], first["msg"]) == ("program.output", "The sandbox was not started")
     assert (first["program"], first["error"]) == ("bwrap", "ENOENT")
     assert WORDS not in json.dumps(first)
@@ -228,11 +229,10 @@ def test_no_program_can_write_a_line_of_another(root: Path, *, trusted: bool) ->
     finally:
         logging.getLogger().removeHandler(shown)
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert "\n" not in entry["msg"]
-    for text in (journal.getvalue(), logread.render(entry)):
-        _first, *below = text.rstrip().split("\n")
-        assert all(line.startswith("  ") for line in below), text
+    _first, *below = journal.getvalue().rstrip().split("\n")
+    assert all(line.startswith("  ") for line in below), journal.getvalue()
 
 
 def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> None:
@@ -246,7 +246,7 @@ def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> 
         ChildLog("web-tools", trusted=False),
     )
 
-    allowed, other = logread.read(root)
+    allowed, other = log_lines.read(root)
     assert (allowed["level"], allowed["msg"]) == ("ERROR", "A tool call ended")
     assert (allowed["tool"], allowed["chars"]) == ("read_file", 3)
     assert "path" not in allowed
@@ -266,7 +266,7 @@ def test_fields_that_are_no_codes_are_not_repeated(root: Path) -> None:
     }
     run(say(LINE | strange), ChildLog("jarvis-web", trusted=True))
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     assert WORDS not in json.dumps(entry)
     assert "Bad Name" not in entry
     assert "outcome" not in entry
@@ -278,7 +278,7 @@ def test_a_sandboxed_program_may_say_so_much_and_no_more(
     monkeypatch.setattr(childlog, "MOST_LINES", 3)
     run(say(*[LINE] * 10), ChildLog("web-tools", trusted=False))
 
-    *kept, last = logread.read(root)
+    *kept, last = log_lines.read(root)
     assert len(kept) == 3
     assert last["lines"] == 7
 
@@ -289,7 +289,7 @@ def test_a_sandboxed_program_may_fill_so_much_and_no_more(
     monkeypatch.setattr(childlog, "MOST_BYTES", 3 * len(json.dumps(LINE)) + 10)
     run(say(*[LINE] * 10), ChildLog("web-tools", trusted=False))
 
-    *kept, last = logread.read(root)
+    *kept, last = log_lines.read(root)
     assert len(kept) + last["lines"] == 10
     assert len(kept) < 4
 
@@ -299,7 +299,7 @@ def test_a_line_from_tomorrow_is_one_of_now(root: Path) -> None:
     ahead = (datetime.now(UTC) + timedelta(minutes=50)).isoformat()
     run(say({**LINE, "ts": ahead}), ChildLog("web-tools", trusted=False))
 
-    (kept,) = logread.read(root)
+    (kept,) = log_lines.read(root)
     assert datetime.fromisoformat(kept["ts"]) <= datetime.now(UTC)
 
 
@@ -318,7 +318,7 @@ def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> N
     """
     run(code, ChildLog("web-tools", trusted=False))
 
-    step, crash = logread.read(root)
+    step, crash = log_lines.read(root)
     assert "a step" not in step["msg"]
     assert (step["logger"], step["at_line"]) == ("jarvis.agent", 10)
     assert (crash["event"], crash["error"]) == ("program.crashed", "ValueError")
@@ -337,10 +337,10 @@ def test_a_program_never_waits_for_its_log(root: Path) -> None:
 
     log.started(os.getpid())
     deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and not any("dropped" in e for e in logread.read(root)):
+    while time.monotonic() < deadline and not any("dropped" in e for e in log_lines.read(root)):
         handler.emit(record)
         time.sleep(0.01)
-    assert any(e.get("dropped", 0) > 0 for e in logread.read(root))
+    assert any(e.get("dropped", 0) > 0 for e in log_lines.read(root))
 
 
 def test_a_long_line_is_cut_to_what_a_pipe_takes_whole() -> None:
@@ -355,7 +355,7 @@ def test_the_contract_names_every_field_that_is_not_an_events_own(root: Path) ->
     with logfiles.request_labels(channel="web", source="typed", session="s", account="local"):
         event(logging.getLogger("jarvis.test"), "web.request.ended", "A web request ended")
 
-    (entry,) = logread.read(root)
+    (entry,) = log_lines.read(root)
     known = contract.LOGS["line"]
     assert known["required"].keys() <= entry.keys() <= known["required"].keys() | known["optional"]
 

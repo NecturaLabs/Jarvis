@@ -31,15 +31,13 @@ MAX_NOTES = operationdata.limit("sing", "notes", "maxItems")
 MAX_SECONDS = float(contract.LIMITS["sing"]["seconds"])
 MIN_BEATS = _NOTE["beats"]["minimum"]
 MAX_BEATS = _NOTE["beats"]["maximum"]
+# A song is sung from LOWEST to HIGHEST. One outside is moved in by whole octaves (`_placed`).
 LOWEST = 36  # C2
 HIGHEST = 84  # C6
 MAX_SYLLABLE_CHARS = _NOTE["syllable"]["maxLength"] - 2
 MAX_WORD_CHARS = 64  # a word handed to the voice service (`sing.handover`) is at most this long
 MIN_JUDGED = 12  # sung notes a melody needs before how much it moves is judged
 REST = "rest"  # the pitch of a rest
-# What the `pitch` argument must match: a rest, or a note name in any octave of the piano. A song
-# is sung from LOWEST to HIGHEST; one written outside that is moved in by whole octaves (`_placed`).
-PITCH_PATTERN = _NOTE["pitch"]["pattern"]
 
 _PITCH = re.compile(r"([A-Ga-g])([#♯b♭]?)([0-8])")
 _OCTAVE = 12

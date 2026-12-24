@@ -24,11 +24,6 @@ APPS = (USER_APP, HOST_APP)
 _app = [USER_APP]
 
 
-def app_name() -> str:
-    """Return the active storage namespace (`jarvis` or `jarvis-host`)."""
-    return _app[0]
-
-
 def select_app(name: str) -> None:
     """Select the active storage namespace for this process (`jarvis` or `jarvis-host`).
 
@@ -79,17 +74,6 @@ def xdg_state_home() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Application Support"
     return Path.home() / ".local" / "state"
-
-
-def xdg_cache_home() -> Path:
-    """Return the cache base folder (`$XDG_CACHE_HOME` when set, else OS-native cache root)."""
-    if explicit := _env_abs("XDG_CACHE_HOME"):
-        return explicit
-    if os.name == "nt":
-        return _env_abs("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches"
-    return Path.home() / ".cache"
 
 
 LIVE = "live"

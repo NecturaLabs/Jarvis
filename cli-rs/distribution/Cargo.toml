@@ -7,6 +7,9 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Per-user native Jarvis launcher and signed release tools"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "=1.0.105"
 ctrlc = "=3.5.4"

@@ -105,7 +105,8 @@
       "session": "it started the desktop session",
       "login_shell": "the login shell of a session",
       "session_scope": "it belongs to the login session itself: stopping it can end the desktop",
-      "foreign_parent": "another user started it (or its parent cannot be seen): a session's leader"
+      "foreign_parent": "another user started it (or its parent cannot be seen): a session's leader",
+      "unread": "it hangs, so what it is cannot be read"
     }
   },
   "said": {

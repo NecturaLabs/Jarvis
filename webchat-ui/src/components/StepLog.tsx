@@ -236,6 +236,8 @@ export interface LiveRun {
   queuedPlace: number | null;
   /** When it began to wait for the model between its own calls (ms). */
   modelBusySince: number | null;
+  /** The model is still loading. */
+  starting?: boolean;
   /** What it is compacting while it does, else null. */
   compacting?: string | null;
 }
@@ -252,9 +254,10 @@ export function RunStatus({ live, stepRunning, lang = "en", calls = 0, phase, re
   const now = useNow(1000);
   const worked = Math.max(0, Math.floor((now - live.startedAt) / 1000));
   const busy = live.modelBusySince !== null && now - live.modelBusySince >= MODEL_BUSY_AFTER_MS;
-  const thinking = !busy && !stepRunning && !phase && worked < LONG_RUN_S;
+  const thinking = !busy && !live.starting && !stepRunning && !phase && worked < LONG_RUN_S;
   const label = live.queuedPlace !== null ? waitingLine(live.queuedPlace)
     : live.compacting ? `${live.compacting}…`
+    : live.starting ? "Waiting for the model to start…"
     : busy ? `Working ${MODEL_BUSY_NOTE}`
     : phase || (thinking ? replyLabels(lang).thinking : stepRunning && worked < LONG_RUN_S ? "Running a tool…" : "Working");
   const localized = thinking && !live.compacting && live.queuedPlace === null;

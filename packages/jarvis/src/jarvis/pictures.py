@@ -197,7 +197,3 @@ class PictureCache:
         for _, old in sorted(kept, reverse=True)[self._keep :]:
             with contextlib.suppress(OSError):
                 old.unlink()
-
-    def holds(self, path: Path) -> bool:
-        """Return whether `path` is a picture file this cache wrote."""
-        return path.parent == self.folder and path.suffix in _EXTENSIONS.values() and path.is_file()

@@ -3,7 +3,6 @@
 //! It starts nothing, loads no model and changes nothing but its own record of digests and what an
 //! ended update of the plugins left behind. Every part is looked at beside the others, each with a
 //! limit of its own, so that a service, a driver or a drive that hangs costs its limit and no more.
-//! What was found is told in Python's order (`cli/doctor.py`).
 
 mod around;
 mod children;
@@ -25,8 +24,7 @@ use std::{
 
 use jarvis_program::pyjson::is_printable;
 use jarvis_services::{Mode, Place, Role, Strata, builds, plugins::Downloads, systemd::Systemd};
-use jarvis_settings::{Migration, folders::pure};
-use jarvis_system::ran::Ran;
+use jarvis_settings::{Migration, Settings, folders::pure};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -36,11 +34,12 @@ use crate::{
         digests::Progress,
         words::{Check, KNOWS, Part, say},
     },
-    door::{Answer, noted},
+    door::{Answer, Done, Undone, noted},
     forget::marked,
     journal::is_coloured,
     line::Asked,
 };
+pub use children::Mine;
 
 /// How long most parts may take. Each program that one asks has a shorter limit.
 const MOST: Duration = Duration::from_secs(30);
@@ -104,13 +103,6 @@ struct Looks<T> {
     began: Instant,
 }
 
-/// Why there is nothing of a part.
-enum Gone {
-    Slow(Check),
-    /// A fault of this program: Python does the command then.
-    Broken,
-}
-
 /// Looks at a part on a thread of its own. Nobody waits for one that hangs in the kernel.
 fn look<T: Send + 'static>(
     known: &Arc<Known>,
@@ -130,24 +122,26 @@ fn look<T: Send + 'static>(
 }
 
 impl<T> Looks<T> {
-    fn told(self) -> Result<T, Gone> {
+    /// What was found, or a failed check that says why nothing was.
+    fn told(self) -> Result<T, Check> {
         let left = self.most.saturating_sub(self.began.elapsed());
         self.comes.recv_timeout(left).map_err(|why| match why {
-            mpsc::RecvTimeoutError::Timeout => Gone::Slow(slow(self.name, self.most)),
-            mpsc::RecvTimeoutError::Disconnected => Gone::Broken,
+            mpsc::RecvTimeoutError::Timeout => slow(self.name, self.most),
+            mpsc::RecvTimeoutError::Disconnected => broken(self.name),
         })
     }
 }
 
 impl Looks<Part> {
-    /// What was found, or a check that says it took too long. `None` for Python.
-    fn part(self) -> Option<Part> {
-        match self.told() {
-            Ok(part) => Some(part),
-            Err(Gone::Slow(check)) => Some(check.into()),
-            Err(Gone::Broken) => None,
-        }
+    fn part(self) -> Part {
+        self.told().unwrap_or_else(Part::from)
     }
+}
+
+/// Says that this program has a fault where it looks at a part.
+fn broken(name: &str) -> Check {
+    let about = [("what", &*KNOWS.parts[name])];
+    Check::of(false, "broken", "broken_fix", &about)
 }
 
 fn slow(name: &str, most: Duration) -> Check {
@@ -164,59 +158,63 @@ struct Report {
     verified: Vec<String>,
 }
 
-/// The answer. `None` for Python.
-pub fn answer(asked: &Asked, agent: bool, place: Place) -> Option<Answer> {
+impl Known {
+    fn of(place: Place, settings: Settings) -> Option<Self> {
+        let environment = Path::new(&place.python).ancestors().nth(2)?.to_owned();
+        Some(Self {
+            strata: Strata::of(&settings.values, Mode::Normal),
+            values: settings.values,
+            migration: settings.migration,
+            home: place.home().to_owned(),
+            checkout: environment.parent().unwrap_or(&environment).to_owned(),
+            environment,
+            place,
+        })
+    }
+}
+
+/// The lines about what is wrong with this computer for the services of a new version, before they
+/// start: a file, a program or a device. Nothing is asked that runs, or that is elsewhere. What it
+/// starts is for the [`Mine`] of the caller to end.
+pub fn before_a_start(place: Place, settings: Settings) -> Vec<String> {
+    let Some(known) = Known::of(place, settings).map(Arc::new) else {
+        return vec![Undone::fault().why];
+    };
+    let wants = Wants {
+        essential: true,
+        quick: true,
+        wait: false,
+        no_service: true,
+    };
+    let mut report = Report::before_a_start(&known, wants).printable();
+    report.found.checks.retain(|check| !check.ok);
+    let checks = report.found.checks.iter();
+    checks.map(|check| check.line(is_coloured())).collect()
+}
+
+/// The answer.
+pub fn answer(asked: &Asked, agent: bool, place: Place) -> Done {
     let wants = Wants {
         essential: asked.has("--essential"),
         quick: asked.has("--quick"),
         wait: asked.has("--wait"),
         no_service: asked.has("--no-service"),
     };
-    let read = match place.settings() {
-        Ok(read) => read,
-        Err(why) => return Some(refused(&why.0, agent)),
-    };
+    // Every part goes by them.
+    let read = place.settings().map_err(|why| Undone::wrong(&why.0))?;
     let retired = read.migration.retired.iter();
     let errors: Vec<_> = retired.map(|note| format!("config: {note}")).collect();
-    let environment = Path::new(&place.python).parent()?.parent()?.to_owned();
-    let known = Known {
-        strata: Strata::of(&read.values, Mode::Normal),
-        values: read.values,
-        migration: read.migration,
-        home: jarvis_settings::folders::Folders::of_user()?.home,
-        checkout: environment.parent()?.to_owned(),
-        environment,
-        place,
-    };
-    let children = children::Mine::from_now_on();
-    let report = Report::of(&Arc::new(known), wants)?.printable();
+    let known = Known::of(place, read).ok_or_else(Undone::fault)?;
+    let children = Mine::from_now_on();
+    let report = Report::of(&Arc::new(known), wants).printable();
     drop(children);
     let code = u8::from(report.found.checks.iter().any(|check| !check.ok));
     if agent {
         let said = agent::told("doctor", report.fields(), &errors, code);
-        return Some(Answer::Said(said, code));
+        return Ok(Answer::Said(said, code));
     }
     let said = Answer::Said(report.lines(is_coloured()), code);
-    Some(noted(errors, said, agent))
-}
-
-/// Whether Python's doctor can answer, which is better than one of an older program. It is asked only
-/// when this program is not of the checkout's sources.
-pub fn has_python(python: &Path) -> bool {
-    let mut command = Command::new(python);
-    command.args(["-P", "-c", "import jarvis_host.cli.doctor"]);
-    Ran::of(&mut command, MOST).is_ok_and(|ran| ran.succeeded())
-}
-
-/// Says that the settings cannot be used, and nothing else: every part goes by them.
-fn refused(why: &str, agent: bool) -> Answer {
-    const REFUSED: u8 = 2;
-    let why = format!("jarvis: {why}");
-    if agent {
-        let said = agent::told("doctor", Map::new(), &[why], REFUSED);
-        return Answer::Said(said, REFUSED);
-    }
-    noted(vec![why], Answer::Said(String::new(), REFUSED), agent)
+    Ok(noted(errors, said, agent))
 }
 
 /// `text` as it can be written on a terminal, with a mark in the place of what cannot be shown.
@@ -229,12 +227,15 @@ pub fn printable(text: &str) -> String {
 }
 
 impl Report {
-    /// Looks at every part at the same time, and puts what they found in order. `None` for Python.
-    fn of(known: &Arc<Known>, wants: Wants) -> Option<Self> {
+    /// Looks at every part at the same time, and puts what they found in order.
+    fn of(known: &Arc<Known>, wants: Wants) -> Self {
         let role = known.strata.mode;
         let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
-        let python = look(known, "wake", python::most(wants) + MOST, move |known| {
-            python::ask(known, wants)
+        let python = look(known, "wake", python::MOST + MOST, python::ask);
+        let far = (role != Role::Local && !wants.no_service).then(|| {
+            look(known, "server", server::STARTS + MOST, move |known| {
+                server::of_others(known, wants)
+            })
         });
         let settings = part("settings", server::settings);
         let model = (role != Role::Remote).then(|| part("model", server::model));
@@ -258,65 +259,81 @@ impl Report {
 
         let mut report = Self::default();
         let found = &mut report.found;
-        let python = match python.told() {
-            Ok(told) => told,
-            Err(Gone::Slow(check)) => python::Told {
-                wake: check.into(),
-                ..python::Told::default()
-            },
-            Err(Gone::Broken) => return None,
-        };
-        let model = model.map(Looks::part);
-        found.add(settings.part()?);
-        found.add(python.wake);
+        let wake = python.told().map_or_else(Part::from, |told| told.wake);
+        let maybe = |part: Option<Looks<Part>>| part.map(Looks::part).unwrap_or_default();
+        found.add(settings.part());
+        found.add(wake);
         let mut later = None;
         if let Some(client) = client {
-            let (first, rest) = client.told()?;
+            let (first, rest) = client.told();
             found.add(first.voices);
             found.add(first.speech_model);
-            if let Some(model) = model {
-                found.add(model?);
-            }
+            found.add(maybe(model));
             found.add(first.rest);
             later = Some(rest);
-        } else if let Some(model) = model {
-            found.add(model?);
+        } else {
+            found.add(maybe(model));
         }
-        found.add(private.part()?);
-        found.add(programs.part()?);
+        found.add(private.part());
+        found.add(programs.part());
         if let Some(rest) = &mut later {
             found.add(std::mem::take(&mut rest.speech));
         }
         found.add(around::migration(known));
         let Some(rest) = later else {
             found.notes.clear(); // nothing of a computer that Jarvis itself does not run on
-            found.add(python.server);
+            found.add(maybe(far));
             if known.strata.serves_others() {
                 found.notes.push(jarvis_services::said("backend_in_clear"));
             }
-            found.add(notes.map_or_else(|| Some(Part::default()), Looks::part)?);
-            found.add(updates.map_or_else(|| Some(Part::default()), Looks::part)?);
-            return Some(report);
+            found.add(maybe(notes));
+            found.add(maybe(updates));
+            return report;
         };
         found.add(rest.spotify);
         found.add(rest.server);
-        found.add(python.server);
+        found.add(maybe(far));
         found.add(rest.read.unread);
         match notes {
-            Some(notes) => found.add(notes.part()?),
+            Some(notes) => found.add(notes.part()),
             None => found.add(server::far(known, wants)),
         }
         found.add(rest.around);
-        if let Some(updates) = updates {
-            found.add(updates.part()?);
-        }
-        if let Some(plugins) = plugins {
-            found.add(plugins.part()?);
-        }
+        found.add(maybe(updates));
+        found.add(maybe(plugins));
         found.add(around::persona(known));
         found.notes.extend(rest.read.unknown);
         report.verified = rest.read.verified;
-        Some(report)
+        report
+    }
+
+    /// Looks at what the services need of this computer.
+    fn before_a_start(known: &Arc<Known>, wants: Wants) -> Self {
+        let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
+        let settings = part("settings", server::settings);
+        let model = (known.strata.mode != Role::Remote).then(|| part("model", server::model));
+        let here = (known.strata.mode != Role::Backend).then(|| {
+            let wake = look(known, "wake", python::MOST + MOST, python::ask);
+            (
+                wake,
+                part("programs", programs::engines),
+                Needs::look(known, wants),
+            )
+        });
+        let mut report = Self::default();
+        let found = &mut report.found;
+        found.add(programs::starts(known));
+        found.add(settings.part());
+        found.add(model.map(Looks::part).unwrap_or_default());
+        if let Some((wake, engines, needs)) = here {
+            found.add(wake.told().map_or_else(Part::from, |told| told.wake));
+            found.add(engines.part());
+            let (first, _) = needs.told();
+            found.add(first.voices);
+            found.add(first.speech_model);
+            found.add(first.rest);
+        }
+        report
     }
 
     /// The same without what a terminal would act on. A server, a program or the name of a file may
@@ -335,14 +352,8 @@ impl Report {
     /// The lines for people: the checks with their fixes, the notes, and how many failed.
     fn lines(&self, coloured: bool) -> String {
         let status = |word, colour| marked(word, colour, coloured);
-        let mut lines = Vec::new();
-        for Check { ok, what, fix } in &self.found.checks {
-            lines.push(match ok {
-                true => format!("{} {what}", status("ok", "32")),
-                false if fix.is_empty() => format!("{} {what}", status("FAIL", "1;31")),
-                false => format!("{} {what}  -> {fix}", status("FAIL", "1;31")),
-            });
-        }
+        let checks = self.found.checks.iter();
+        let mut lines: Vec<_> = checks.map(|check| check.line(coloured)).collect();
         let verified = self.verified.iter();
         lines.extend(verified.map(|file| format!("{} {file}", status("ok", "32"))));
         let notes = self.notes();
@@ -404,16 +415,21 @@ impl Report {
 
 /// The parts of a computer that Jarvis itself runs on.
 struct Client {
+    needs: Needs,
+    speech: [Looks<Part>; 2],
+    spotify: Looks<Part>,
+    server: Option<Looks<Part>>,
+    around: Looks<Part>,
+}
+
+/// The files, programs and devices of such a computer.
+struct Needs {
     voices: Looks<Part>,
     speech_model: Looks<Part>,
     /// The workspace, the programs.
     before_sing: [Looks<Part>; 2],
     /// The microphone, the Azure wake word, the lock screen.
     after_sing: [Looks<Part>; 3],
-    speech: [Looks<Part>; 2],
-    spotify: Looks<Part>,
-    server: Option<Looks<Part>>,
-    around: Looks<Part>,
     read: mpsc::Receiver<models::Read>,
     progress: Progress,
 }
@@ -436,24 +452,9 @@ struct Rest {
 impl Client {
     fn look(known: &Arc<Known>, wants: Wants) -> Self {
         let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
-        let progress = Progress::new();
-        let reading = progress.clone();
-        let read = look(known, "voices", MOST, move |known| {
-            models::read(known, wants.quick, reading)
-        });
         let asks_server = known.strata.mode == Role::Local && !wants.no_service;
         Self {
-            voices: part("voices", sound::voices),
-            speech_model: part("speech_model", sound::speech_model),
-            before_sing: [
-                part("workspace", around::workspace),
-                part("tools", sound::tools),
-            ],
-            after_sing: [
-                part("source", sound::source),
-                look(known, "azure", MOST * 2, sound::azure),
-                part("lock", sound::lock),
-            ],
+            needs: Needs::look(known, wants),
             speech: [
                 look(known, "speech_server", MOST, move |known| {
                     sound::speech_server(known, wants.essential)
@@ -466,57 +467,86 @@ impl Client {
                 around::spotify(known, wants.essential)
             }),
             server: asks_server.then(|| {
-                look(known, "server", python::most(wants) + MOST, move |known| {
+                look(known, "server", server::STARTS + MOST, move |known| {
                     server::here(known, wants)
                 })
             }),
             around: part("around", around::around),
+        }
+    }
+
+    fn told(self) -> (First, Rest) {
+        let (first, read) = self.needs.told();
+        let rest = Rest {
+            speech: all(self.speech),
+            spotify: self.spotify.part(),
+            server: all(self.server),
+            around: self.around.part(),
+            read,
+        };
+        (first, rest)
+    }
+}
+
+/// What these parts found, one after the other.
+fn all(parts: impl IntoIterator<Item = Looks<Part>>) -> Part {
+    let mut whole = Part::default();
+    parts.into_iter().for_each(|part| whole.add(part.part()));
+    whole
+}
+
+impl Needs {
+    fn look(known: &Arc<Known>, wants: Wants) -> Self {
+        let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
+        let progress = Progress::new();
+        let reading = progress.clone();
+        let read = look(known, "voices", MOST, move |known| {
+            models::read(known, wants.quick, reading)
+        });
+        Self {
+            voices: part("voices", sound::voices),
+            speech_model: part("speech_model", sound::speech_model),
+            before_sing: [
+                part("workspace", around::workspace),
+                part("tools", sound::tools),
+            ],
+            after_sing: [
+                part("source", sound::source),
+                look(known, "azure", MOST * 2, sound::azure),
+                part("lock", sound::lock),
+            ],
             read: read.comes,
             progress,
         }
     }
 
-    fn told(self) -> Option<(First, Rest)> {
-        let all = |parts: Vec<Looks<Part>>| {
-            let mut whole = Part::default();
-            for part in parts {
-                whole.add(part.part()?);
-            }
-            Some(whole)
-        };
-        let mut read = self.files()?;
-        let mut rest = all(self.before_sing.into())?;
+    fn told(self) -> (First, models::Read) {
+        let mut read = self.files();
+        let mut rest = all(self.before_sing);
         rest.add(std::mem::take(&mut read.sing));
-        rest.add(all(self.after_sing.into())?);
+        rest.add(all(self.after_sing));
         let first = First {
-            voices: self.voices.part()?,
-            speech_model: self.speech_model.part()?,
+            voices: self.voices.part(),
+            speech_model: self.speech_model.part(),
             rest,
         };
-        let rest = Rest {
-            speech: all(self.speech.into())?,
-            spotify: self.spotify.part()?,
-            server: all(self.server.into_iter().collect())?,
-            around: self.around.part()?,
-            read,
-        };
-        Some((first, rest))
+        (first, read)
     }
 
     /// Waits for the model files as long as something comes of their drive.
-    fn files(&self) -> Option<models::Read> {
+    fn files(&self) -> models::Read {
+        let without = |check: Check| models::Read {
+            unread: check.into(),
+            ..models::Read::default()
+        };
         loop {
             match self.read.recv_timeout(Duration::from_millis(200)) {
-                Ok(read) => return Some(read),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                Ok(read) => return read,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return without(broken("voices")),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if u128::from(self.progress.silent()) > SILENT.as_millis() {
-                let unread = slow("voices", SILENT).into();
-                return Some(models::Read {
-                    unread,
-                    ..models::Read::default()
-                });
+                return without(slow("voices", SILENT));
             }
         }
     }

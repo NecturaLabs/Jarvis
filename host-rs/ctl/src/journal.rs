@@ -1,11 +1,10 @@
-//! `jarvisctl logs`: what the services write to the journal, as it comes
-//! (`jarvis_host/logview.py`).
+//! `jarvisctl logs`: what the services write to the journal, as it comes.
 
 use std::{
     env,
-    io::{BufRead as _, BufReader, IsTerminal, stdout},
+    io::{BufRead as _, BufReader, ErrorKind, IsTerminal, Write as _, stderr, stdout},
     os::unix::process::ExitStatusExt as _,
-    process::{Command, ExitCode, Stdio, exit},
+    process::{Child, ChildStdout, Command, ExitCode, Stdio, exit},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,16 +13,17 @@ use std::{
 };
 
 use jarvis_contracts::LOGS;
+use jarvis_services::{
+    reason,
+    units::{JARVIS, SPEECH, STRATA},
+};
 use jiff::{Timestamp, tz::TimeZone};
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::{Map, Value};
 use signal_hook::{consts::SIGINT, flag, iterator::Signals};
 
-use crate::logs;
+use crate::{logs, shown::said};
 
-pub const JARVIS: &str = "jarvis.service";
-pub const STRATA: &str = "jarvis-strata.service";
-const SPEECH: &str = "jarvis-speech.service";
 const FIELDS: &str = "MESSAGE,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,COREDUMP_USER_UNIT";
 /// How the lines of an error in Python begin.
 const TRACEBACK: &str = LOGS.at("traceback").words();
@@ -41,25 +41,36 @@ logs::pattern!(
     r#"\AHTTP Request: GET https?://[^\s?"\#]+/v1/models "HTTP/[\d.]+ 200 OK"\z"#
 );
 
-/// Shows the services' journals until Ctrl+C. `None` for Python: it knows what to say about the
-/// settings, or without a journal.
-pub fn follow(settings: &Map<String, Value>) -> Option<Box<dyn FnOnce() -> ExitCode>> {
-    let units = match settings["strata"]["mode"].as_str()? {
-        "local" => vec![JARVIS, STRATA, SPEECH],
-        "remote" => vec![JARVIS, SPEECH],
-        "backend" => vec![STRATA],
-        _ => return None,
+/// Shows the services' journals until Ctrl+C.
+pub fn follow(settings: &Map<String, Value>) -> Box<dyn FnOnce() -> ExitCode> {
+    let units = match settings["strata"]["mode"].as_str() {
+        Some("remote") => vec![JARVIS, SPEECH],
+        Some("backend") => vec![STRATA],
+        _ => vec![JARVIS, STRATA, SPEECH],
     };
-    let mut journal = Command::new("journalctl")
+    let mut journal = Command::new("journalctl");
+    journal
         .arg("--user")
         .args(units.iter().flat_map(|unit| ["-u", unit]))
         .args(["-f", "-n", "30", "-o", "json"])
         .arg(format!("--output-fields={FIELDS}"))
         .args(["--all", "--no-pager", "--quiet"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let entries = journal.stdout.take()?;
+        .stdout(Stdio::piped());
+    Box::new(move || {
+        let read = journal.spawn().and_then(|mut journal| {
+            let entries = journal.stdout.take().ok_or(ErrorKind::BrokenPipe)?;
+            Ok(show(journal, entries))
+        });
+        read.unwrap_or_else(|why| {
+            let why = said("no_journal", &[("why", &reason(&why))]);
+            let _ = writeln!(stderr(), "{}", said("error", &[("why", &why)]));
+            ExitCode::FAILURE
+        })
+    })
+}
+
+/// Shows what comes of the journal.
+fn show(mut journal: Child, entries: ChildStdout) -> ExitCode {
     let interrupted = Arc::new(AtomicBool::new(false));
     let _ = flag::register(SIGINT, interrupted.clone());
     let id = Pid::from_child(&journal);
@@ -71,36 +82,34 @@ pub fn follow(settings: &Map<String, Value>) -> Option<Box<dyn FnOnce() -> ExitC
             }
         });
     }
-    Some(Box::new(move || {
-        let mut view = View::new(is_coloured());
-        let mut entries = BufReader::new(entries);
-        let mut line = Vec::new();
-        while entries
-            .read_until(b'\n', &mut line)
-            .is_ok_and(|read| read > 0)
-        {
-            let shown = view.shown(&String::from_utf8_lossy(&line));
-            if shown.is_some_and(|shown| !logs::tell(&shown)) {
-                let _ = journal.kill();
-                let _ = journal.wait();
-                return ExitCode::SUCCESS;
-            }
-            line.clear();
-        }
-        let ended = journal.wait();
-        // Ctrl+C ends the journal's reader too, maybe before this program hears of it.
-        if interrupted.load(Ordering::SeqCst) {
+    let mut view = View::new(is_coloured());
+    let mut entries = BufReader::new(entries);
+    let mut line = Vec::new();
+    while entries
+        .read_until(b'\n', &mut line)
+        .is_ok_and(|read| read > 0)
+    {
+        let shown = view.shown(&String::from_utf8_lossy(&line));
+        if shown.is_some_and(|shown| !logs::tell(&shown)) {
+            let _ = journal.kill();
+            let _ = journal.wait();
             return ExitCode::SUCCESS;
         }
-        let code = ended.ok().and_then(|ended| {
-            let signal = ended.signal().map(|signal| 256 - signal);
-            u8::try_from(ended.code().or(signal)?).ok()
-        });
-        code.map_or(ExitCode::FAILURE, ExitCode::from)
-    }))
+        line.clear();
+    }
+    let ended = journal.wait();
+    // Ctrl+C ends the journal's reader too, maybe before this program hears of it.
+    if interrupted.load(Ordering::SeqCst) {
+        return ExitCode::SUCCESS;
+    }
+    let code = ended.ok().and_then(|ended| {
+        let signal = ended.signal().map(|signal| 256 - signal);
+        u8::try_from(ended.code().or(signal)?).ok()
+    });
+    code.map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
-/// Whether what is said on a terminal has colours, as `cliout.py` says it.
+/// Whether what is said on a terminal has colours.
 pub fn is_coloured() -> bool {
     takes_colour(&stdout())
 }

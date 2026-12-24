@@ -187,8 +187,8 @@ impl Taker {
 
     /// Why the sandbox did not start, which only the first line can say.
     fn launcher(&self, line: &[u8]) -> Option<Event> {
-        let line = std::str::from_utf8(line).ok()?;
-        let found = LAUNCHER.captures(line).filter(|_| !self.is_there)?;
+        let line = String::from_utf8_lossy(line);
+        let found = LAUNCHER.captures(&line).filter(|_| !self.is_there)?;
         let of = found.get(1).map_or("systemd-run", |of| of.as_str());
         let words = "The sandbox was not started";
         let event = self.event(Level::Warning, "program.output", words);
@@ -451,6 +451,11 @@ mod tests {
         );
         assert_eq!(logged(&mut taker, "bwrap: again")?, Value::Null);
         assert_eq!(taker.left_out, 2);
+        // A path may hold any byte.
+        let mut taker = self::taker(None);
+        let line = b"bwrap: Can't find source path /home/me/\xff: No such file or directory";
+        let said = taker.take(line).map(|event| event.to_string());
+        assert!(said.is_some_and(|said| said.contains("errno-2")));
         Ok(())
     }
 

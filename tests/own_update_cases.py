@@ -1,29 +1,27 @@
-"""How a case of `own-updates.json` or `stopped-updates.json` is put to `update.py`.
+"""How a case of `own-updates.json` or `stopped-updates.json` is put to the command.
 
 A case is laid out as in `services_cases.py`, in a home with a real checkout of a made-up project
 (`contracts/cases/checkout.sh`), which is one commit behind. `begin` is what happens there before
 the update, as text for `sh`, and `at` what happens while the update runs a program: by its name,
 what it is given and the how manyeth time. `systemctl.sh` stands in for systemd, `updated.sh` for
-`uv` and the updated Jarvis, and `strata.sh` for Strata. `asked` may also turn the timer on or off,
-or ask for the lines of `jarvisctl doctor`. `host-rs/services/tests/update.rs` puts the same cases
-to Rust.
+`uv` and the updated Jarvis, and `strata.sh` for Strata. `asked` may also turn the timer on or off.
+`host-rs/services/tests/update.rs` puts the same cases to the library behind it.
 """
 
 import json
 import os
 import shutil
 import subprocess
-import sys
-from argparse import Namespace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import services_cases
 
-from jarvis import config
-from jarvis_host import cli, ramguard, services, update
+from jarvis_host import services
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     import pytest
     from services_cases import Case
 
@@ -51,7 +49,8 @@ def lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
     services_cases.write(home, "meminfo", f"MemTotal: 1 kB\nMemAvailable: {free} kB\n")
     _program(home, "bin/systemctl", "systemctl.sh")
     _program(home, "bin/uv", "updated.sh")
-    _program(home, "jarvis/.venv/bin/python", "updated.sh")
+    services_cases.write(home, "jarvis/.venv/bin/", "")
+    _program(home, "jarvis/host-rs/target/release/jarvis-ctl", "updated.sh")
     _program(home, "strata-home/terminal/current/bin/strata", "strata.sh")
     (home / "bin/git").symlink_to(GIT)
     for call, does in case.get("at", {}).items():
@@ -60,18 +59,6 @@ def lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
     subprocess.run(["/bin/sh", str(SCRIPTS / "checkout.sh"), str(home)], check=True)
     if case.get("without"):
         (home / case["without"]).unlink()
-
-
-def _launch(home: Path) -> update.Launch:
-    """Return the real launcher, which starts the script where `systemctl` is asked for."""
-    stand_in = shutil.copy(home / "bin/systemctl", home / "bin/stand_in.sh")
-
-    def launch(args: tuple[str, ...], **how: Any) -> update.Finished:  # ruff: ignore[any-type] - as `update.Launch`
-        if args[0] == "systemctl":
-            args = (str(stand_in), *args[1:])
-        return cli.launch_for_update(args, **how)
-
-    return launch
 
 
 def _audited(home: Path) -> list[Case]:
@@ -124,33 +111,26 @@ def found(home: Path) -> Case:
 def answer(
     home: Path,
     patch: pytest.MonkeyPatch,
-    output: pytest.CaptureFixture[str],
     case: Case,
     runs: dict[str, Case],
+    command: Callable[[list[str]], subprocess.CompletedProcess[str]],
 ) -> Case:
-    """Return what the update of `case` does, says and leaves behind."""
+    """Return what the update of `case` does, says and leaves behind, as `command` does it."""
     lay_out(home, case, runs)
     services_cases.stand_in(home, patch, case)
     patch.setenv("HOME", str(home))
-    patch.setattr(sys, "prefix", str(home / "jarvis/.venv"))
-    patch.setattr(ramguard, "MEMINFO", home / "meminfo")
-    patch.setattr(ramguard, "CGROUP_ROOT", home / "cgroup")
     asked = case.get("asked", [])
     if "timer" in asked:
-        patch.setenv(update.TIMER_ENV, "1")
-        patch.setenv(update.UV_ENV, str(home / "bin/uv"))
-    given = Namespace(apply="apply" in asked, quiet="quiet" in asked, auto=None)
-    given.auto = next((word for word in asked if word in {"on", "off"}), None)
-    output.readouterr()
-    with services_cases.others_hold(home, patch, case):
-        if "doctor" in asked:
-            print(*update.doctor_notes(config.load(), _launch(home)), sep="\n")
-            code = 0
-        else:
-            code = update.command(given, _launch(home))
-    said = output.readouterr()
-    answer = {"code": code, "out": said.out, "err": said.err} | found(home)
-    if given.auto is not None:
+        patch.setenv("JARVIS_UPDATE_TIMER", "1")
+        patch.setenv("JARVIS_UPDATE_UV", str(home / "bin/uv"))
+    auto = next((word for word in asked if word in {"on", "off"}), None)
+    words = ["update", *(["--apply"] if "apply" in asked else [])]
+    words += [f"--auto={auto}"] if auto else []
+    words += ["--quiet"] if "quiet" in asked else []
+    with services_cases.others_hold(home, case):
+        done = command(words)
+    answer = {"code": done.returncode, "out": done.stdout, "err": done.stderr} | found(home)
+    if auto is not None:
         settings = home / "config/jarvis-host/config.toml"
         answer["settings"] = settings.read_text(encoding="utf-8")
         answer["record"] = _record(home)

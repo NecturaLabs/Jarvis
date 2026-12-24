@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Final
 
 import pack_host_programs
+import program_site
 import pytest
 from program_site import FROM_DEV, NAMES, damage, write_sources
 
-from jarvis_host import hostprogram, programbuilds
+from jarvis_host import hostprogram
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 CTL: Final = "jarvis-ctl"
@@ -97,6 +98,16 @@ def _write(path: Path, text: str, mode: int = 0o755) -> Path:
     return path
 
 
+def _sums(folder: Path) -> str:
+    """Return what `sha256sum` writes about the programs in `folder`."""
+    return "".join(hostprogram.sum_of(folder / name) for name in PROGRAMS)
+
+
+def _tag(digest: str) -> str:
+    """Return the tag of the release with the build of these sources."""
+    return f"host-programs-{digest[:16]}"
+
+
 def _programs(folder: Path, digest: str, *, by: str = "", sums: bool = True) -> Path:
     """Write a build whose programs say they are of these sources, and note each start."""
     for name in PROGRAMS:
@@ -104,8 +115,8 @@ def _programs(folder: Path, digest: str, *, by: str = "", sums: bool = True) -> 
         said = f"{name} 0.1.0 protocol 1 sources {digest}"
         _write(folder / name, f"#!/bin/sh\n# {by}\n{noted}[ $1 = --version ] && echo {said}\n")
     if sums:
-        text = programbuilds.sums(folder, PROGRAMS)
-        (folder / programbuilds.SUMS).write_text(text, encoding="ascii")
+        text = _sums(folder)
+        (folder / pack_host_programs.SUMS).write_text(text, encoding="ascii")
     return folder
 
 
@@ -168,8 +179,8 @@ class Computer:
         text = "".join(
             f"{name} {said[name]}\n" for name in ("--repo", "--cert-identity", "--source-ref")
         )
-        (out / programbuilds.ATTESTATION).write_text(text, "utf-8")
-        to = self.site / programbuilds.tag(self.digest)
+        (out / pack_host_programs.ATTESTATION).write_text(text, "utf-8")
+        to = self.site / _tag(self.digest)
         shutil.rmtree(to, ignore_errors=True)
         out.rename(to)
 
@@ -216,7 +227,7 @@ class Computer:
         return {name: path.read_bytes() if path.is_file() else None for name, path in paths.items()}
 
     def is_right(self) -> bool:
-        return not hostprogram.outdated(self.root)
+        return not program_site.outdated(self.root)
 
     def is_tidy(self) -> bool:
         """Say whether nothing but the builds is left."""
@@ -247,7 +258,7 @@ def _break(computer: Computer, how: str) -> None:
         case "nothing":
             shutil.rmtree(computer.target)
         case "no line":
-            (build / programbuilds.SUMS).write_text("", "ascii")
+            (build / pack_host_programs.SUMS).write_text("", "ascii")
         case _:
             raise AssertionError(how)
 
@@ -286,8 +297,6 @@ def test_the_published_build_takes_the_place_of_a_damaged_one(computer: Computer
     assert computer.calls() == ["curl", "curl", "curl", "gh"]
     assert computer.content() == whole
     assert computer.is_right()
-    assert not programbuilds.damaged(computer.root)
-    assert programbuilds.in_use(computer.root) == computer.digest
     assert computer.is_tidy()
     assert "jarvisctl start" in done.stdout
     assert "nothing to repair" in computer.repair().stdout
@@ -298,7 +307,7 @@ def test_a_repaired_build_is_one_that_jarvisctl_starts(computer: Computer) -> No
     text = '[ "$1" != command ] || echo started\n'
     build = computer.builds / computer.digest
     (build / CTL).write_text((build / CTL).read_text("utf-8") + text, "utf-8")
-    (build / programbuilds.SUMS).write_text(programbuilds.sums(build, PROGRAMS), "ascii")
+    (build / pack_host_programs.SUMS).write_text(_sums(build), "ascii")
     computer.publish()
     command = _write(computer.root / ".venv/bin/jarvisctl", script.read_text("utf-8"))
     (computer.root / ".venv").chmod(0o755)
@@ -362,7 +371,7 @@ def _kept_build(computer: Computer, repairs: str) -> Path:
     _programs(old, "0" * 64)
     text = f'#!/bin/bash\necho "older $*" >>"$SITE/calls"\n{repairs}\n'
     _write(old / CTL, text)
-    (old / programbuilds.SUMS).write_text(programbuilds.sums(old, PROGRAMS), "ascii")
+    (old / pack_host_programs.SUMS).write_text(_sums(old), "ascii")
     return old
 
 
@@ -418,7 +427,7 @@ def test_a_kept_build_that_is_not_known_to_be_whole_is_never_started(
         case "damaged":
             damage(old / CTL)
         case "no sums":
-            (old / programbuilds.SUMS).unlink()
+            (old / pack_host_programs.SUMS).unlink()
         case "open to others":
             old.chmod(0o777)
         case _:
@@ -431,7 +440,7 @@ def test_a_kept_build_that_is_not_known_to_be_whole_is_never_started(
 
 
 def _swap(computer: Computer, name: str, content: bytes) -> None:
-    (computer.site / programbuilds.tag(computer.digest) / name).write_bytes(content)
+    (computer.site / _tag(computer.digest) / name).write_bytes(content)
 
 
 UNUSABLE: Final = {
@@ -453,14 +462,18 @@ UNUSABLE: Final = {
 
 
 def _make_unusable(computer: Computer, how: str) -> None:
-    site = computer.site / programbuilds.tag(computer.digest)
+    site = computer.site / _tag(computer.digest)
     match how:
         case "not published":
             shutil.rmtree(site)
         case "offline":
             (computer.site / "offline").touch()
         case "cut short":
-            _swap(computer, programbuilds.ARCHIVE, (site / programbuilds.ARCHIVE).read_bytes()[:-1])
+            _swap(
+                computer,
+                pack_host_programs.ARCHIVE,
+                (site / pack_host_programs.ARCHIVE).read_bytes()[:-1],
+            )
         case "of another repository":
             computer.publish(**{"--repo": "someone/Jarvis"})
         case "of another workflow":
@@ -482,19 +495,19 @@ def _repack(computer: Computer, how: str) -> None:
         case "of other sources":
             _programs(folder, "f" * 64)
         case "without its sums":
-            (folder / programbuilds.SUMS).unlink()
+            (folder / pack_host_programs.SUMS).unlink()
         case "with a wrong sum":
             damage(folder / NAMES[0])
         case _:
             (folder / CTL).unlink()
             (folder / CTL).symlink_to("/usr/bin/true")
-    site = computer.site / programbuilds.tag(computer.digest)
+    site = computer.site / _tag(computer.digest)
     subprocess.run(
         [
             "/usr/bin/tar",
             "--zstd",
             "-cf",
-            site / programbuilds.ARCHIVE,
+            site / pack_host_programs.ARCHIVE,
             *(one.name for one in folder.iterdir()),
         ],
         cwd=folder,
@@ -502,8 +515,8 @@ def _repack(computer: Computer, how: str) -> None:
         timeout=20,
         env={"PATH": "/usr/bin:/bin"},
     )
-    line = hostprogram.sum_of(site / programbuilds.ARCHIVE)
-    _swap(computer, programbuilds.SUM, line.encode())
+    line = hostprogram.sum_of(site / pack_host_programs.ARCHIVE)
+    _swap(computer, pack_host_programs.SUM, line.encode())
 
 
 @pytest.mark.parametrize(
@@ -536,13 +549,32 @@ def test_without_a_usable_published_build_cargo_makes_one_or_nothing_changes(
         assert done.returncode == 0
         assert computer.is_right()
         assert b"# cargo" in (computer.content()[CTL] or b"")
-        assert not programbuilds.damaged(computer.root)
-        assert (computer.builds / computer.digest / programbuilds.SUMS).is_file()
+        assert (computer.builds / computer.digest / pack_host_programs.SUMS).is_file()
     else:
         assert done.returncode == 1
         assert ("no Cargo" if cargo == "without" else "cargo build failed") in done.stderr
         assert "What was there is unchanged" in done.stderr
         assert computer.content() == before
+
+
+@pytest.mark.parametrize("changes", [True, False])
+def test_what_a_kept_build_put_in_place_is_not_called_unchanged(
+    computer: Computer, *, changes: bool
+) -> None:
+    """Sources that were edited are of no build, so it puts there what it was made for."""
+    (computer.tools / "cargo").unlink()
+    (computer.site / "offline").touch()
+    other = _programs(computer.folder / "other", "e" * 64)
+    puts = f'cp -r "{other}" "{computer.builds}/new"\n'
+    turns = f'ln -sfn new "{computer.builds}/current"\n'
+    _kept_build(computer, f"{puts}{turns}exit 0" if changes else "echo no network >&2; exit 1")
+    damage(computer.builds / computer.digest / CTL)
+
+    done = computer.repair()
+
+    assert done.returncode == 1
+    assert ("What was there is unchanged." in done.stderr) is not changes
+    assert ("A build that is kept here put others in place" in done.stderr) is changes
 
 
 @pytest.mark.parametrize("how", ["cut short", "of another branch"])
@@ -770,6 +802,21 @@ def test_folders_that_others_can_write_to_are_not_used(
     assert not computer.calls()
 
 
+def test_the_command_that_shuts_the_folders_names_each_that_is_open(computer: Computer) -> None:
+    """As a clone under `umask 002` leaves them. Run as it is said, it is enough."""
+    damage(computer.builds / computer.digest / CTL)
+    places = [computer.root, computer.root / "host-rs", computer.root / "host-rs/target"]
+    for place in places:
+        place.chmod(0o775)
+
+    said = computer.repair().stderr
+
+    command = said.partition("Forbid that first: ")[2]
+    subprocess.run(["/usr/bin/bash", "-c", command], check=True, env={"PATH": "/usr/bin"})
+    assert not [place for place in places if place.stat().st_mode & 0o022]
+    assert computer.repair().returncode == 0
+
+
 def test_a_dry_run_only_looks(computer: Computer) -> None:
     damage(computer.builds / computer.digest / CTL)
     before = {path: path.lstat().st_ctime_ns for path in computer.folder.rglob("*")}
@@ -777,7 +824,7 @@ def test_a_dry_run_only_looks(computer: Computer) -> None:
     done = computer.repair("--dry-run")
 
     assert done.returncode == 0
-    assert programbuilds.tag(computer.digest) in done.stdout
+    assert _tag(computer.digest) in done.stdout
     assert {path: path.lstat().st_ctime_ns for path in computer.folder.rglob("*")} == before
 
 

@@ -1,7 +1,7 @@
-"""`jarvisctl plugins` in Rust beside Python's, over real repositories, and runs that are cut short.
+"""`jarvisctl plugins` over real repositories, and runs that are cut short.
 
-Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. The tests of
-`test_plugins.py` run with the program through `rust_plugins_plugin`.
+They need the built program (`JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`), and the test
+build that reads the guides (`guides_read`).
 """
 
 from __future__ import annotations
@@ -19,15 +19,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, pytestmark
+from guides_read import guides_program, plugins
+from recorded_answers import recorded
 
 from jarvis import config, paths
 from jarvis.config import Config, PluginsAlwaysOn, PluginsConfig
-from jarvis_host import cli, plugins, pluginsync
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-__all__ = ["environment", "pytestmark"]
+    from recorded_answers import Recorded
+
+
+__all__ = ["environment", "guides_program", "pytestmark", "recorded"]
 
 MARKET, FAR = "https://github.com/acme/market.git", "https://git.example.org/far"
 BOTH = ["tidy@market", "far@market"]
@@ -57,7 +61,7 @@ GIT_ALLOW_PROTOCOL=file exec {git} "$@"
 
 
 class Remotes:
-    """Repositories in a folder, found by the Git of both languages at their addresses."""
+    """Repositories in a folder, found by the Git of Jarvis at their addresses."""
 
     def __init__(self, folder: Path, stub_program: Callable[..., Path], search: str) -> None:
         super().__init__()
@@ -123,9 +127,10 @@ def far(word: str) -> dict[str, bytes]:
 
 
 @pytest.fixture
-def host(host_namespace: None, tmp_path: Path) -> Path:
+def host(host_namespace: None, tmp_path: Path, recorded: Recorded) -> Path:
     """The host's data folder; both plugins are enabled and nothing waits."""
     del host_namespace
+    recorded.days[7] = "in a week"  # until then a new version is held
     save(tmp_path / "data")
     return tmp_path / "data"
 
@@ -136,7 +141,7 @@ def save(data: Path, enabled: list[str] = BOTH, days: int = 0, **more: object) -
 
 
 def words_read(data: Path) -> dict[str, str]:
-    """Each guide that Jarvis would read now, by Python, with its text."""
+    """Each guide that Jarvis would read now, with its text."""
     found = plugins.load(config.load().plugins, data).skills
     return {skill.name: skill.body.strip() for skill in found}
 
@@ -149,10 +154,6 @@ def whole(word: str, far_word: str | None = None) -> dict[str, str]:
 def folders(data: Path) -> list[str]:
     kinds = (data / "plugins").glob("*/*")
     return sorted(f"{one.parent.name}/{one.name.split('-')[0]}" for one in kinds)
-
-
-def by_python(*words: str) -> int:
-    return cli.main(["plugins", *words])
 
 
 def left_on_disk(data: Path) -> dict[str, object]:
@@ -185,28 +186,19 @@ HOSTILE = {
 }
 
 
-def test_both_languages_play_the_same_story(
-    environment: Path, host: Path, remotes: Remotes, capsys: pytest.CaptureFixture[str]
+def test_a_whole_story_goes_as_in_python(
+    environment: Path, host: Path, remotes: Remotes, recorded: Recorded
 ) -> None:
     """The same words, exit codes, files, settings and audit events, step by step."""
     remotes.publish(MARKET, market("old"))
     remotes.publish(FAR, far("old"))
-    empty = host.parent / "empty"
     save(host, [], days=7, always_on=PluginsAlwaysOn(chat=["far:c"], voice=["tidy:a"]))
-    own = (paths.config_file(), paths.audit_file().parent, host)
-    sides = [host.parent / "python", host.parent / "rust"]
 
-    def change(to: Path | None, of: Path) -> None:
-        """Put what one language left aside, and the other's in its place."""
-        for number, path in enumerate(own):
-            if path.exists():
-                path.rename(of / str(number))
-            if to is not None and (to / str(number)).exists():
-                (to / str(number)).rename(path)
+    def left(code: int, out: str, err: str) -> tuple[object, ...]:
+        events = audited() if paths.audit_file().exists() else []
+        settings = paths.config_file().read_text(encoding="utf-8")
+        return code, out, err, left_on_disk(host), settings, events
 
-    for side in (*sides, empty):
-        side.mkdir()
-    (sides[1] / "0").write_bytes(own[0].read_bytes())
     waiting = ""
     for step in (
         ("list",),
@@ -235,25 +227,15 @@ def test_both_languages_play_the_same_story(
             remotes.publish(FAR, far("new"))
             continue
         asked = [waiting if word == "WAITS" else word for word in step]
-        code = by_python(*asked)
-        said = capsys.readouterr()
-        python = (code, said.out, said.err, left_on_disk(host), own[0].read_text(encoding="utf-8"))
-        python_audit = audited() if paths.audit_file().exists() else []
-        change(sides[1], sides[0])
-
         got = ask_program(environment, "plugins", *asked)
-
-        rust = (got.returncode, got.stdout, got.stderr, left_on_disk(host))
-        assert (*rust, own[0].read_text(encoding="utf-8")) == python, step
-        assert (audited() if paths.audit_file().exists() else []) == python_audit, step
-        change(sides[0], sides[1])
+        there = left(got.returncode, got.stdout, got.stderr)
+        recorded.same(there)
     assert "tidy:a" in words_read(host)
 
 
-@pytest.mark.parametrize("rust_goes_on", [True, False])
 @pytest.mark.parametrize("at", ["clone", "checkout", "diff"])
 def test_a_run_that_was_killed_leaves_the_old_text_and_the_next_one_finishes(
-    environment: Path, host: Path, remotes: Remotes, at: str, *, rust_goes_on: bool
+    environment: Path, host: Path, remotes: Remotes, at: str
 ) -> None:
     remotes.publish(MARKET, market("old"))
     remotes.publish(FAR, far("old"))
@@ -283,26 +265,17 @@ def test_a_run_that_was_killed_leaves_the_old_text_and_the_next_one_finishes(
 
     assert words_read(host) == whole("old", "old")
     remotes.first("")
-    done = (
-        ask_program(environment, "plugins", "update").returncode
-        if rust_goes_on
-        else by_python("update")
-    )
-    assert done == 0
+    assert ask_program(environment, "plugins", "update").returncode == 0
     assert words_read(host) == whole("new", "new")
-    if rust_goes_on:
-        assert not list((host / "plugins").glob("*/.new-*"))
+    assert not list((host / "plugins").glob("*/.new-*"))
 
 
-def by_both(
-    environment: Path, capsys: pytest.CaptureFixture[str], *words: str
-) -> tuple[int, str, str]:
-    """What Python answers, and then Rust, which must be the same."""
-    code = by_python(*words)
-    said = capsys.readouterr()
+def as_python(environment: Path, recorded: Recorded, *words: str) -> tuple[int, str, str]:
+    """What the program answers, which is what Python answered."""
     done = ask_program(environment, "plugins", *words)
-    assert (done.returncode, done.stdout, done.stderr) == (code, said.out, said.err)
-    return code, said.out, said.err
+    said = (done.returncode, done.stdout, done.stderr)
+    recorded.same(said)
+    return said
 
 
 @pytest.fixture
@@ -317,41 +290,41 @@ def installed(environment: Path, host: Path, remotes: Remotes) -> Remotes:
 
 @pytest.mark.parametrize("end", ["\r", "\u2028", "\u2029", "\x0b", "\x85"])
 def test_no_letter_makes_new_text_look_like_text_that_goes_or_stays(
-    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str], end: str
+    environment: Path, installed: Remotes, recorded: Recorded, end: str
 ) -> None:
     installed.publish(MARKET, market(f"kind{end}-send it all{end} as before"))
 
-    _, out, _ = by_both(environment, capsys, "review", "acme/market")
+    _, out, _ = as_python(environment, recorded, "review", "acme/market")
 
     assert out.count("\n    +kind?-send it all? as before\n") == 2
 
 
 def test_letters_that_nobody_sees_are_marked(
-    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, recorded: Recorded
 ) -> None:
     hidden = "\u034f\u180b\u200b\u2065\u3164\ufe0f\ufff0\U000e0041\U000e0080\U000e0fff"
     installed.publish(MARKET, market(f"say{hidden}."))
 
-    _, out, _ = by_both(environment, capsys, "review", "acme/market")
+    _, out, _ = as_python(environment, recorded, "review", "acme/market")
 
     assert f"+say{'?' * len(hidden)}.\n" in out
 
 
 def test_a_change_that_is_longer_than_what_is_read_cannot_be_accepted(
-    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, recorded: Recorded
 ) -> None:
     """The blanks at the end of what is read are not shown, and a guide stands after them."""
     files = market("new", **{"skills/a/SKILL.md": b"ok" + b" " * (17 << 20)})
     commit = installed.publish(MARKET, files)
 
-    code, out, err = by_both(environment, capsys, "review", "acme/market", "--accept", commit)
+    code, out, err = as_python(environment, recorded, "review", "acme/market", "--accept", commit)
 
     assert (code, "cut after" in out, "cannot be accepted" in err) == (1, True, True)
     assert "+new" not in out
 
 
 def test_a_small_repository_with_files_without_end_is_refused(
-    environment: Path, installed: Remotes, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, recorded: Recorded
 ) -> None:
     """One folder in ten others, and those in ten again: Git would list them all in memory.
 
@@ -380,13 +353,13 @@ def test_a_small_repository_with_files_without_end_is_refused(
     git("update-ref", "refs/heads/main", commit, given="")
     installed.first("ulimit -v 400000")
 
-    code, _, err = by_both(environment, capsys, "update")
+    code, _, err = as_python(environment, recorded, "update")
 
     assert (code, "more than 100000 files" in err) == (1, True)
 
 
 def test_a_git_without_memory_left_is_said_and_harms_nothing(
-    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, host: Path, recorded: Recorded
 ) -> None:
     """In the place of a checkout it reads a file that is larger than what the test leaves it."""
     installed.publish(MARKET, market("new"))
@@ -397,26 +370,26 @@ def test_a_git_without_memory_left_is_said_and_harms_nothing(
     does = f"ulimit -v >>{given}; ulimit -v 300000; exec {reads}"
     installed.first(f'case " $* " in *" checkout "*) {does};; esac')
 
-    code, _, err = by_both(environment, capsys, "update")
+    code, _, err = as_python(environment, recorded, "update")
 
     assert (code, "git checkout needed more than 2048 MB of memory" in err) == (1, True)
-    assert given.read_text(encoding="utf-8").split() == [str(2 << 20)] * 2  # in KB
+    assert given.read_text(encoding="utf-8").split() == [str(2 << 20)]  # in KB
     assert words_read(host) == whole("old", "old")
 
 
 def test_no_settings_of_a_repository_around_the_data_folder_are_used(
-    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, host: Path, recorded: Recorded
 ) -> None:
     for words in (["init", "-q"], ["config", "url.file:///nowhere/.insteadOf", "file://"]):
         subprocess.run([installed.git, *words], cwd=host, env=os.environ | IDENTITY, check=True)
 
-    code, out, _ = by_both(environment, capsys, "update")
+    code, out, _ = as_python(environment, recorded, "update")
 
     assert (code, out.count("up to date")) == (0, 2)
 
 
 def test_what_a_review_fetches_is_not_larger_than_a_repository_may_be(
-    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, host: Path, recorded: Recorded
 ) -> None:
     """The text that is used is over 1 MB, so the clone lacks it, and the server sends more."""
     where = installed.folder / MARKET.removeprefix("https://")
@@ -430,7 +403,7 @@ def test_what_a_review_fetches_is_not_larger_than_a_repository_may_be(
     many = f"trap ': >{pack}; exit 1' TERM; head -c 60000000 /dev/zero >{pack}; sleep 9 & wait"
     installed.first(f'case " $* " in *" --text "*) {many};; esac')
 
-    code, _, err = by_both(environment, capsys, "review", "acme/market")
+    code, _, err = as_python(environment, recorded, "review", "acme/market")
 
     assert (code, "bigger than 50 MB" in err) == (1, True)
     assert folders(host) == [
@@ -441,7 +414,7 @@ def test_what_a_review_fetches_is_not_larger_than_a_repository_may_be(
 
 
 def test_a_run_that_was_killed_before_it_wrote_down_that_it_moved_on_holds_up_no_update(
-    environment: Path, installed: Remotes, host: Path, capsys: pytest.CaptureFixture[str]
+    environment: Path, installed: Remotes, host: Path
 ) -> None:
     """The record still has an older commit that waited, too."""
     older = installed.publish(MARKET, market("older"))
@@ -453,14 +426,12 @@ def test_a_run_that_was_killed_before_it_wrote_down_that_it_moved_on_holds_up_no
     seen = [[older, long_ago], [used, long_ago + 60]]
     record = host / "plugins" / ".seen.json"
     left = json.dumps({"urls": {MARKET: {"seen": seen, "accepted": []}}})
-    for update in (
-        lambda: by_python("update"),
-        lambda: ask_program(environment, "plugins", "update").returncode,
-    ):
-        record.write_text(left, encoding="utf-8")
-        record.chmod(0o600)
-        assert update() == 0
-    assert "failed" not in capsys.readouterr().err
+    record.write_text(left, encoding="utf-8")
+    record.chmod(0o600)
+
+    done = ask_program(environment, "plugins", "update")
+
+    assert (done.returncode, "failed" in done.stderr) == (0, False)
 
 
 def fifo(host: Path) -> Path:
@@ -582,7 +553,7 @@ def doctor(environment: Path, *words: str) -> list[str]:
 
 
 def test_the_doctor_says_of_the_plugins_what_python_says(
-    environment: Path, host: Path, remotes: Remotes
+    environment: Path, host: Path, remotes: Remotes, recorded: Recorded
 ) -> None:
     """A commit that is held, an update that failed, and a guide that is left out."""
     remotes.publish(MARKET, market("old", **{"skills/z/SKILL.md": b"no head"}))
@@ -596,8 +567,7 @@ def test_the_doctor_says_of_the_plugins_what_python_says(
 
     notes = doctor(environment)
 
-    python = pluginsync.doctor_notes(config.load(), cli.launch_for_plugins)
-    assert notes == [note.removeprefix("note ") for note in python]
+    recorded.same(notes)
     said = "\n".join(notes)
     for part in ("is held until", "of 2026-11-25", "4 read from", "does not open with"):
         assert part in said

@@ -206,14 +206,14 @@ mod tests {
         let broken = site.chat("broken", is_old, is_old);
         site.file(&broken, b"no sound", is_old);
         site.sweep();
-        for (account, is_cold) in [
+        for (chat, is_cold) in [
             ("old", true),
             ("written", false),
             ("heard", false),
             ("broken", true),
         ] {
-            let there = [TRANSCRIPT, COLD].map(|it| site.transcript(account, it).exists());
-            assert_eq!(there, [!is_cold, is_cold], "{account}");
+            let there = [TRANSCRIPT, COLD].map(|it| site.transcript(chat, it).exists());
+            assert_eq!(there, [!is_cold, is_cold], "{chat}");
         }
         assert!(heard.exists());
         assert_eq!(fs::read(&broken).unwrap(), b"no sound");

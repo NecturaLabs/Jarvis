@@ -179,15 +179,6 @@ class WakeClips:
         self._closing = threading.Event()
         self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jarvis-wake-clips")
 
-    def tap(
-        self,
-        mic: _Mic,
-        forget: Callable[[], None] = lambda: None,
-        dictating: Callable[[], bool | None] = lambda: False,
-    ) -> TappedMic:
-        """Return `mic` with its frames shown to these clips too (`TappedMic`)."""
-        return TappedMic(mic, self, forget, dictating)
-
     def peak(self, model: str, score: float) -> None:
         """Count a try at the wake word that fell short while idle: numbers only, rate-limited.
 

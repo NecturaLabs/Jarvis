@@ -71,8 +71,8 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     ]
 }
 
-/// Those of one request in Jarvis Web, and the links that they share. `session` is the chat it is of. The
-/// tools that change files or sites there, and the engine's own, are none of these.
+/// Those of one request in Jarvis Web, and the links that they share. The tools that change files or
+/// sites there, and the engine's own, are none of these.
 pub fn of_web(
     values: &Map<String, Value>,
     place: &Place,

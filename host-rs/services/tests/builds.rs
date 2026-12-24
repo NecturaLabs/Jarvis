@@ -1,8 +1,7 @@
-//! The cases in `contracts/cases/builds.json`, recorded from Python's `programbuilds.py`: which
-//! programs an update gets and how, what it calls and says, and what is left in the checkout.
+//! The cases in `contracts/cases/builds.json`, recorded from the Python it was first
+//! written in: which programs an update gets and how, what it calls and says, and what is left in the checkout.
 //!
-//! `tests/build_cases.py` puts a case to Python. The site here is the one of
-//! `tests/program_site.py`: it stands for GitHub, `curl`, `gh` and Cargo.
+//! The site here stands for GitHub, `curl`, `gh` and Cargo.
 
 use std::{
     collections::BTreeMap,

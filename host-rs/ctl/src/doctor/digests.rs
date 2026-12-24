@@ -96,6 +96,17 @@ pub struct Digests {
 }
 
 impl Digests {
+    /// With none kept from before, and no file to keep them in.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            path: None,
+            before: Map::new(),
+            now: Map::new(),
+            progress: Progress::new(),
+        }
+    }
+
     /// The ones that were kept. A record that is damaged, or that others can read, keeps none.
     pub fn of(place: &Place, progress: Progress) -> Self {
         let path = format!("{}/{FILE}", place.state);
@@ -188,12 +199,7 @@ mod tests {
 
     #[test]
     fn a_digest_is_kept_only_where_a_change_cannot_be_hidden() {
-        let mut digests = Digests {
-            path: None,
-            before: Map::new(),
-            now: Map::new(),
-            progress: Progress::new(),
-        };
+        let mut digests = Digests::none();
         // A file that stays as it is, on a file system that is not known to tell of a change.
         let elsewhere = Path::new("/proc/version");
         assert_eq!(digests.sha256(elsewhere, true).unwrap().len(), 64);

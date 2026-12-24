@@ -24,7 +24,7 @@ fn a_closed_terminal() -> Value {
         "about": "a closed terminal",
         "asked": ["apply"],
         "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"},
-        "at": {"python health.1": "kill -HUP $PPID; exec sleep 20"},
+        "at": {"jarvis-ctl health.1": "kill -HUP $PPID; exec sleep 20"},
     })
 }
 
@@ -35,7 +35,7 @@ fn stopped_again(signal: &str) -> Value {
         "asked": ["apply"],
         "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"},
         "at": {
-            "python health.1": format!("kill -{signal} $PPID; exec sleep 20"),
+            "jarvis-ctl health.1": format!("kill -{signal} $PPID; exec sleep 20"),
             "uv sync --locked.2": format!("kill -{signal} $PPID"),
         },
     })
@@ -47,7 +47,7 @@ fn ended_with_it() -> Value {
         "about": "a program that ends before the signal is heard",
         "asked": ["apply"],
         "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"},
-        "at": {"python health.1": "{ sleep 0.05; kill -TERM $PPID; } >/dev/null 2>&1 & exit 1"},
+        "at": {"jarvis-ctl health.1": "{ sleep 0.05; kill -TERM $PPID; } >/dev/null 2>&1 & exit 1"},
     })
 }
 
@@ -58,7 +58,7 @@ fn out_of_reach() -> Value {
         "asked": ["apply"],
         "units": {"jarvis.service": "active", "jarvis-strata.service": "inactive"},
         "at": {
-            "python health.1": "kill -INT $PPID; exec sleep 20",
+            "jarvis-ctl health.1": "kill -INT $PPID; exec sleep 20",
             "uv sync --locked.2": "\
                 read -r _ _ _ _ own _ </proc/$$/stat; read -r _ _ _ _ group _ </proc/$PPID/stat; \
                 [ \"$own\" != \"$group\" ] || exit 1",

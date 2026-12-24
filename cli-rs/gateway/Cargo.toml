@@ -6,6 +6,9 @@ license = "GPL-3.0-or-later"
 description = "Device sign-in, chat and remote operations for the Jarvis client"
 publish = false
 
+[lints]
+workspace = true
+
 [features]
 voice = []
 

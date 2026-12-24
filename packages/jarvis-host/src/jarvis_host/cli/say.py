@@ -138,7 +138,7 @@ def cmd_say(args: argparse.Namespace) -> int:
     if args.timings:
         timings = spoken.timings(chosen.setting, speed)
         write_atomic(outputs[1], json.dumps(timings, ensure_ascii=False, indent=1) + "\n")
-    args.say_answer = {
+    args.answer = {
         "wav": str(outputs[0]),
         "timings": str(outputs[1]) if args.timings else None,
         "voice": chosen.setting,

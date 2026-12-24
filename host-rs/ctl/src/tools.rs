@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     agent,
     change::{self, Call},
-    door::{Answer, noted},
+    door::{Answer, Done, Undone, noted},
     line::{Asked, LINE},
     shown::said,
     status::Settings,
@@ -65,14 +65,24 @@ impl Tool {
 
 /// Every tool by its name, but for how Jarvis answers, which nobody can switch off, and
 /// what is wrong with Jarvis's own folder, whose tools are missing then.
-fn all(values: &Map<String, Value>, place: &Place) -> Option<(Vec<Tool>, Option<String>)> {
-    let boundary = pc::boundary(values, place, false)?;
-    let mut there = There::of_pc(values, place, &boundary)?;
+fn all(values: &Map<String, Value>, place: &Place) -> Done<(Vec<Tool>, Option<String>)> {
+    let boundary = pc::boundary(values, place, false);
+    let boundary = boundary.ok_or_else(|| {
+        let folder = values["files"]["workspace"].as_str().unwrap_or_default();
+        let shut = pc::protected(values, place).unwrap_or_default();
+        match jarvis_settings::workspace(folder, place.home(), &shut) {
+            Err(why) => Undone::wrong(&why),
+            Ok(()) => Undone::fault(),
+        }
+    })?;
+    let there = There::of_pc(values, place, &boundary);
+    let mut there = there.ok_or_else(Undone::fault)?;
     // The voice can be changed whether the service runs or not.
     there.voice.speaks = true;
     let mut all = BTreeMap::new();
     for (channel, coding) in VIEWS {
-        for tool in offered(&Ask::of_channel(channel, coding, values, &there)).ok()? {
+        let offered = offered(&Ask::of_channel(channel, coding, values, &there));
+        for tool in offered.map_err(|_| Undone::fault())? {
             if !always_offered(&tool.name) {
                 all.entry(tool.name).or_insert(tool.description);
             }
@@ -85,26 +95,27 @@ fn all(values: &Map<String, Value>, place: &Place) -> Option<(Vec<Tool>, Option<
     };
     let note = boundary.workspace.is_none();
     let note = note.then(|| said("workspace_unused", &[]));
-    Some((all.into_iter().map(tool).collect(), note))
+    Ok((all.into_iter().map(tool).collect(), note))
 }
 
-/// What `jarvisctl tools` answers, or `None` for Python.
-pub fn answer(asked: &Asked, agent: bool, mut settings: Settings, place: &Place) -> Option<Answer> {
+/// What `jarvisctl tools` answers.
+pub fn answer(asked: &Asked, agent: bool, mut settings: Settings, place: &Place) -> Done {
     let (name, setting) = (asked.value("name"), asked.value("setting"));
+    let mut own = Vec::new();
     let call = |settings: &Settings| Call::new(asked, agent, &settings.notes, place);
     let answer = if name.is_some() && setting.is_none() {
-        change::tool_how(call(&settings)?)
+        change::tool_how(call(&settings))
     } else {
         let (all, note) = all(&settings.values, place)?;
-        settings.notes.extend(note);
+        own.extend(note);
+        settings.notes.extend_from_slice(&own);
         match (name, setting) {
-            (Some(name), Some(setting)) => {
-                change::tool(call(&settings)?, name, setting, all, &settings.values)?
-            }
+            (Some(name), Some(setting)) => change::tool(call(&settings), name, setting, all)?,
             _ => Answer::Said(listed(&all, agent, &settings.notes), 0),
         }
     };
-    Some(noted(settings.notes, answer, agent))
+    // `door` says what there is to say of the settings, and not what was found here.
+    Ok(noted(own, answer, agent))
 }
 
 /// The whole list, for people or for an agent.

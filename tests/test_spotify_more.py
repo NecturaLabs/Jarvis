@@ -18,7 +18,7 @@ from jarvis.operations import (
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis_host.cli.run import started_fields
-from jarvis_host.spotify.auth import SCOPES, scopes
+from jarvis_host.spotify.auth import PLAYLIST_CHANGE_SCOPES, SCOPES
 from jarvis_host.spotify.errors import NoDeviceError
 
 if TYPE_CHECKING:
@@ -233,7 +233,7 @@ def test_now_playing_alone_asks_for_nothing_more(tmp_path: Path) -> None:
 # --- changing the library for the song playing -----------------------------------------------
 
 
-ALL_SCOPES = " ".join(scopes(playlist_changes=True))
+ALL_SCOPES = " ".join(SCOPES + PLAYLIST_CHANGE_SCOPES)
 CHANGES_ON = SpotifyConfig(device_name="pc", playlist_changes=True)
 
 
@@ -321,11 +321,10 @@ def test_a_login_from_before_playlists_could_be_changed_says_to_log_in_again(
     assert not [r for r in fake.requests if r.method == "POST"]
 
 
-def test_the_login_asks_for_changing_playlists_only_when_they_are_on() -> None:
-    changing = {"playlist-modify-private", "playlist-modify-public"}
-    assert changing <= set(scopes(playlist_changes=True))
-    assert not changing & set(scopes(playlist_changes=False))
-    assert "playlist-read-private" in scopes(playlist_changes=False)
+def test_changing_playlists_is_asked_for_apart_from_all_else() -> None:
+    assert set(PLAYLIST_CHANGE_SCOPES) == {"playlist-modify-private", "playlist-modify-public"}
+    assert not set(PLAYLIST_CHANGE_SCOPES) & set(SCOPES)
+    assert "playlist-read-private" in SCOPES
 
 
 def test_playlist_changes_are_off_by_default() -> None:

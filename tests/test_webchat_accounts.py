@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from ctl_cases import NAMED, ask_program, environment
 from front_server import Server
 from web_accounts import Accounts, Identity, Use
 from web_site import SESSION_COOKIE, TERMS_VERSION, DiscordAuth, Site
@@ -18,13 +19,14 @@ from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.config_testers import TierLimits
 from jarvis.model import ModelStatus, StrataModel
-from jarvis_host.cli.webchat_accounts import print_usage
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+__all__ = ["environment"]
 
 OWNER = Identity("1000", "Owner", email="owner@example.com")
 TESTER = Identity("1300", "Tester", email="tester@example.com")
@@ -168,14 +170,16 @@ def test_a_change_names_an_account_the_owner_has(running: Running) -> None:
     assert unknown.status_code == 400
 
 
+@pytest.mark.skipif(not NAMED, reason="needs the built program")
+@pytest.mark.usefixtures("host_namespace")
 def test_the_server_command_prints_each_accounts_use_and_the_cache_hits(
-    running: Running, capsys: pytest.CaptureFixture[str]
+    running: Running, environment: Path, tmp_path: Path
 ) -> None:
     running.usage().record(running.tester, Spent(1000, 10, cached=600))
-    store = running.site.auth_store
-    assert store is not None
-    print_usage(store, running.usage())
-    printed = capsys.readouterr().out
+    config.save(config.Config(testers=LIMITS))
+    done = ask_program(environment, "webchat", "usage", f"--state-dir={tmp_path}")
+    assert done.returncode == 0, done.stderr
+    printed = done.stdout
     assert "Tester (T1): 5 h 470/1,000, week 470/5,000" in printed
     assert "(T0): 5 h 0, week 0" in printed
     assert "Strata cache hits in the last 24 h: 60% of prompt tokens." in printed

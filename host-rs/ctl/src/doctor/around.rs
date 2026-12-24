@@ -8,7 +8,6 @@ use std::{
     path::Path,
     path::PathBuf,
     sync::LazyLock,
-    time::SystemTime,
 };
 
 use jarvis_contracts::AUDIT;
@@ -18,7 +17,6 @@ use jarvis_services::{
     runner::Runner,
     setup::quoted,
     steps::Steps,
-    strataupdate::Installed,
     text_of,
     update::{self, Last},
     workspace,
@@ -32,9 +30,7 @@ use crate::{
         sound::text,
         words::{Check, KNOWS, Part, say},
     },
-    line::LINE,
-    overview::{self, DAY, LOGIN_DAYS},
-    private,
+    overview::Login,
 };
 
 const OTHERS: u32 = 0o077;
@@ -94,41 +90,18 @@ pub fn spotify(known: &Known, essential: bool) -> Part {
         part.note("spotify_off", &[]);
         return part;
     }
-    let file = format!("{}/spotify-token.json", known.place.live_state());
-    // `None` for a file that is there and is no login: its use says to log in again.
-    let saved = private::text(Path::new(&file), private::SHORT);
-    let is_there = !matches!(saved, Some(None));
-    let saved = saved.flatten().and_then(|text| login(&text));
-    let fix = overview::said("login_fix", &[]);
-    let since = saved
-        .as_ref()
-        .and_then(|saved| saved["authorized_at"].as_f64());
-    let days = since.and_then(days_left);
-    let (ok, what) = match days {
-        _ if !is_there => (false, overview::said("login_missing", &[])),
-        None => (true, overview::said("login_undated", &[])),
-        Some(days) if days <= 0 => (false, overview::said("login_expired", &[])),
-        Some(days) => {
-            let soon = match days <= LINE.overview.renew_days {
-                true => overview::said("login_soon", &[("fix", &fix)]),
-                false => String::new(),
-            };
-            let days = days.to_string();
-            (
-                true,
-                overview::said("login", &[("days", &days), ("soon", &soon)]),
-            )
-        }
-    };
+    let Login {
+        is_well: ok,
+        what,
+        fix,
+        scopes: granted,
+    } = Login::of(&known.place);
     if !ok && essential {
         part.note("spotify_note", &[("what", &what), ("fix", &fix)]);
     } else {
         part.check(Check::new(ok, what, fix));
     }
-    let granted = saved
-        .as_ref()
-        .map(|saved| text(&saved["scope"]).split_whitespace());
-    let granted: BTreeSet<_> = granted.into_iter().flatten().collect();
+    let granted: BTreeSet<_> = granted.iter().map(String::as_str).collect();
     if !granted.is_empty() {
         let wanted = wanted(settings["playlist_changes"] == true);
         let missing: Vec<_> = wanted.difference(&granted).copied().collect();
@@ -137,30 +110,6 @@ pub fn spotify(known: &Known, essential: bool) -> Part {
         }
     }
     part
-}
-
-fn login(text: &str) -> Option<Map<String, Value>> {
-    let saved: Map<String, Value> = serde_json::from_str(text).ok()?;
-    let has = |token: &str| saved.get(token)?.as_str().filter(|token| !token.is_empty());
-    has("access_token").and(has("refresh_token"))?;
-    saved.get("expires_at")?.as_f64()?;
-    let mut saved = saved;
-    for name in ["authorized_at", "scope"] {
-        saved.entry(name).or_insert(Value::Null);
-    }
-    Some(saved)
-}
-
-fn days_left(since: f64) -> Option<i64> {
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .ok()?;
-    let days = ((since + (*LOGIN_DAYS)? * DAY - now.as_secs_f64()) / DAY).floor();
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a date of Jarvis's own is nowhere near the end of the numbers"
-    )]
-    Some(days as i64)
 }
 
 /// The permissions that Jarvis asks for.
@@ -237,18 +186,18 @@ pub fn updates(known: &Known, only_strata: bool) -> Part {
     let last = |event| last(known, event);
     let strata = last("strata-update");
     let mut ways = Runner::of_a_look(&known.place);
+    let mut steps = Steps {
+        place: &known.place,
+        ways: &mut ways,
+        talk: &mut Nobody,
+        audit: &|_, _| {},
+        quiet: true,
+    };
     let notes = if only_strata {
-        let here = Installed::here(&known.strata, &known.place, &mut ways);
         let last = strata.map(|last| last.result).unwrap_or_default();
-        here.map(|mut here| here.note(&last)).into_iter().collect()
+        let note = update::strata_note(&mut steps, &known.strata, &last);
+        note.into_iter().collect()
     } else {
-        let mut steps = Steps {
-            place: &known.place,
-            ways: &mut ways,
-            talk: &mut Nobody,
-            audit: &|_, _| {},
-            quiet: true,
-        };
         let jarvis = last("update");
         let notes = update::notes(&mut steps, jarvis.as_ref(), strata.as_ref());
         notes.unwrap_or_default() // the settings, which were read before

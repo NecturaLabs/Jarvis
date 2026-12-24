@@ -255,8 +255,6 @@ class Conversation:
     idle_s: float = 0.0
     turns: list[Turn] = field(default_factory=list[Turn])
     summary: str = ""
-    # Only a successful fold advances this worker-local boundary. Trimming does not.
-    folded_through: Turn | None = field(default=None, init=False, compare=False)
     summary_outside: bool = False  # the summary was written from turns that held outside text
     summary_private: bool = False  # ... and from turns that read the owner's files
     last: float = 0.0  # on the agent's clock; not kept across sessions
@@ -282,7 +280,6 @@ class Conversation:
         """Forget the whole conversation."""
         self.turns.clear()
         self.summary = ""
-        self.folded_through = None
         self.summary_outside = False
         self.summary_private = False
         self.views.clear()
@@ -292,19 +289,6 @@ class Conversation:
         """Remember one finished turn."""
         self.turns.append(turn)
         self.last = turn.at
-
-    def insert(self, turn: Turn) -> None:
-        """Remember a turn of the other channel where it falls in time among the kept turns.
-
-        It goes after every turn that ended at or before it, so one that finished while this
-        channel's request ran comes before that request's turn. A loaded turn counts as older
-        than any (its time is from an earlier boot, so it is set to 0 on load).
-        """
-        index = len(self.turns)
-        while index and self.turns[index - 1].at > turn.at:
-            index -= 1
-        self.turns.insert(index, turn)
-        self.last = max(self.last, turn.at)
 
     @property
     def holds_outside_text(self) -> bool:
@@ -377,8 +361,6 @@ class Conversation:
         self.summary_outside = self.summary_outside or any(turn.outside for turn in folded)
         self.summary_private = self.summary_private or any(turn.private for turn in folded)
         self.summary = summary.strip()
-        if folded:
-            self.folded_through = folded[-1]
         del self.turns[: len(folded)]
 
     def fitted_messages(self) -> list[dict[str, Any]]:

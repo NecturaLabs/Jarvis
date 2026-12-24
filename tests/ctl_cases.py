@@ -1,9 +1,10 @@
-"""What the tests of the Rust program behind `jarvisctl` share: how it is asked beside Python.
+"""What the tests of the Rust program behind `jarvisctl` share: how it is asked.
 
 They run with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`.
 """
 
 import contextlib
+import json
 import os
 import re
 import socket
@@ -17,22 +18,25 @@ import pytest
 
 from jarvis import __version__, contract, paths
 from jarvis_host import services
-from jarvis_host.cli import parser, start, status
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+    from recorded_answers import Recorded
 
     type Units = Callable[[str, str], None]
 
 NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
 pytestmark = pytest.mark.skipif(not NAMED, reason="needs the built program")
 ROOT = Path(__file__).resolve().parent.parent
+GROUPS = contract.jarvisctl()["groups"]
+COMMAND_NAMES = sorted(name for group in GROUPS for name in group["commands"])
 PAGES: list[list[str]] = [
     [],
-    *([name] for name in sorted(parser.COMMAND_NAMES)),
+    *([name] for name in COMMAND_NAMES),
     *(
         [name, action]
-        for group in contract.jarvisctl()["groups"]
+        for group in GROUPS
         for name, command in group["commands"].items()
         for action in command.get("actions", {}).get("of", {})
     ),
@@ -40,7 +44,7 @@ PAGES: list[list[str]] = [
 # A library that only Python loads says this of some virtual computers.
 OF_A_LIBRARY = r"\S* ?\S+ \[W:onnxruntime:"
 # In place of Python: says how it was started, then ends as a command that failed.
-PYTHON = '#!/bin/sh\necho "$$ $(pwd) $*"\nexit 7\n'
+PYTHON = '#!/bin/sh\nprintf "%s\\n" "$$ $(pwd) $*"\nexit 7\n'
 
 
 @pytest.fixture
@@ -86,20 +90,42 @@ def ask_program(
         check=False,
         timeout=20,
     )
-    assert "panicked" not in done.stderr  # Python takes over then too, and hides it
+    assert "panicked" not in done.stderr
     return done
 
 
 def same_answer(
-    environment: Path, capsys: pytest.CaptureFixture[str], *words: str, **env: str
+    environment: Path, recorded: Recorded, *words: str, **env: str
 ) -> subprocess.CompletedProcess[str]:
-    """Ask both, and return the answer they agree on. The stand-in for Python would end with 7."""
+    """Ask the program, and return its answer, which is the one that is kept.
+
+    The stand-in for Python would end with 7.
+    """
     got = ask_program(environment, *words, **env)
-    with pytest.MonkeyPatch.context() as patch:
-        for name, value in env.items():
-            patch.setenv(name, value)
-        code = start.main(words)
-    assert (got.stdout, got.returncode) == (capsys.readouterr().out, code), words
+    recorded.same((got.returncode, got.stdout))
+    return got
+
+
+def _refusal(code: int, out: str, err: str) -> dict[str, object]:
+    """Why a line is refused, without the usage above that."""
+    told: dict[str, object] = {"code": code, "out": out}
+    if out.startswith("{"):  # for an agent
+        told["out"] = answer = json.loads(out)
+        errors: list[str] = answer.pop("errors")
+    else:
+        errors = err.splitlines()
+    why = errors[-1].rpartition(": error: ")[2]
+    return told | {"why": why}
+
+
+def same_refusal(
+    environment: Path, recorded: Recorded, *words: str
+) -> subprocess.CompletedProcess[str]:
+    """Ask the program for what it does not take, and return its answer. The reason is kept."""
+    got = ask_program(environment, *words)
+    told = _refusal(got.returncode, got.stdout, got.stderr)
+    recorded.same(told)
+    assert got.returncode, words
     return got
 
 
@@ -146,12 +172,11 @@ def voice_service(reply: bytes, pause: float = 0) -> Generator[None]:
 
 
 @pytest.fixture
-def units(monkeypatch: pytest.MonkeyPatch, stub_program: Callable[..., Path]) -> Units:
-    """Say to both programs how the voice service and the model server are."""
+def units(stub_program: Callable[..., Path]) -> Units:
+    """Say how the voice service and the model server are."""
 
     def told(voice: str, server: str) -> None:
         states = {services.JARVIS_UNIT: voice, services.STRATA_UNIT: server}
-        monkeypatch.setattr(status, "unit_state", states.__getitem__)
         cases = "".join(f'"--user is-active {unit}") echo {of};;\n' for unit, of in states.items())
         stub_program("systemctl", script=f'case "$*" in\n{cases}*) exit 9;;\nesac\n')
 
