@@ -331,6 +331,19 @@ fn an_answer_is_shown_noted_and_given_back() {
 }
 
 #[test]
+fn a_front_gets_the_first_clause_while_the_sentence_is_written() {
+    let words = "Here is what I found about the owls in the garden, and they sleep by day.";
+    let after = Ask::default().run(vec![replies(words)], nothing);
+    let drafts = after.said.iter();
+    let drafts: Vec<_> = drafts
+        .filter_map(|line| line.strip_prefix("draft "))
+        .collect();
+    let clause = "Here is what I found about the owls in the garden,";
+    assert_eq!(drafts, [clause, words]);
+    assert_eq!(after.finish()["reply"], words);
+}
+
+#[test]
 fn a_call_runs_and_the_model_reads_what_it_brought() {
     let after = Ask::default().run(
         vec![

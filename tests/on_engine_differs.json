@@ -369,8 +369,8 @@
   {
     "why": "A window gets whole sentences, each once it was checked. The voice still begins with the first clause.",
     "covered_by": [
-      "cli-rs/engine/src/agent/speech_tests.rs::what_is_said_makes_the_answer_in_parts_of_any_size",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
+      "host-rs/agent/tests/run.rs::a_front_gets_the_first_clause_while_the_sentence_is_written",
+      "cli-rs/engine/src/agent/speech_tests.rs::what_is_said_makes_the_answer_in_parts_of_any_size"
     ],
     "tests": [
       "test_agent_stream.py::test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written"
