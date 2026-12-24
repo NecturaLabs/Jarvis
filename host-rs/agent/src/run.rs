@@ -1100,7 +1100,11 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             return;
         };
         self.cues.settle();
-        self.is_cold = false;
+        if std::mem::take(&mut self.is_cold) {
+            // Of the time to load only what the engine was told is not the request's own.
+            let waited = self.told.saturating_duration_since(question.began);
+            self.turn.limit -= LOADS.saturating_sub(waited);
+        }
         let rate = self.raw.lock().unwrap_or_else(PoisonError::into_inner).rate;
         if rate > 0.0 {
             self.turn.rate = rate;

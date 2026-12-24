@@ -265,10 +265,8 @@ fn what_a_caller_left_behind_cannot_change_the_profile_in_a_later_request() {
     let refused = audit(&home, "tool_failed");
     let refused = refused.last().expect("it was refused");
     assert_eq!(refused["op"], "switch_profile");
-    assert!(
-        json!(refused).to_string().contains("profile"),
-        "{refused:?}"
-    );
+    let error = text(&json!(refused), "error").to_owned();
+    assert!(error.contains("do not name the live profile"), "{error}");
 }
 
 /// What came of a call that nobody saw the end of may be there, so the request did something.
