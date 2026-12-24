@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from jarvis import config
+from jarvis.voiceconfig import BlueTtsVoiceConfig
 from jarvis_host import bluetts, voicefallback, voices
 from jarvis_host.audio import BLUETTS_PREFIX, voice_files
 from jarvis_host.webchat.profile import change, preferences
@@ -199,7 +200,7 @@ def test_custom_bluetts_voice_config_and_catalogue(
     )
     bluetts_cfg = config.BlueTtsConfig(
         voices={
-            "butler": config.BlueTtsVoiceConfig(
+            "butler": BlueTtsVoiceConfig(
                 file=style_file,
                 about="measured British assistant",
                 gender="male",
@@ -235,7 +236,7 @@ def test_custom_bluetts_voice_config_and_catalogue(
 
     # Stock BlueTTS names cannot be shadowed by custom entries.
     with pytest.raises(ValueError, match="conflicts with built-in voice"):
-        config.BlueTtsConfig(voices={"noa": config.BlueTtsVoiceConfig(file=style_file)})
+        config.BlueTtsConfig(voices={"noa": BlueTtsVoiceConfig(file=style_file)})
 
 
 def test_bluetts_rejects_malformed_json_and_handles_null_optional_fields(
@@ -286,7 +287,7 @@ def test_webchat_profile_and_preview_voice_with_custom_bluetts(tmp_path: Path) -
     style_file.write_text("{}", encoding="utf-8")
     bluetts_cfg = config.BlueTtsConfig(
         voices={
-            "butler": config.BlueTtsVoiceConfig(
+            "butler": BlueTtsVoiceConfig(
                 file=style_file,
                 about="measured British assistant",
                 gender="male",

@@ -70,8 +70,3 @@ _GROUP_OF = {name: group.name for group in (CORE, *GROUPS) for name in group.too
 def group_name(op_name: str) -> str | None:
     """Return the name of the group an operation belongs to, or None when no group names it."""
     return _GROUP_OF.get(op_name)
-
-
-def declared(name: str) -> ToolGroup | None:
-    """Return the declared group of that name, the core one included."""
-    return next((g for g in (CORE, *GROUPS) if g.name == name), None)

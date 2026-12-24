@@ -56,8 +56,6 @@ pub struct Request {
     pub printed: HashSet<String>,
     /// The calls that ran before any outside text came in, by tool.
     pub before: HashMap<String, Vec<Args>>,
-    /// The files whose names and text it looked at, by their whole path.
-    pub inspected: HashSet<String>,
 }
 
 /// A text from outside, as the model read it.

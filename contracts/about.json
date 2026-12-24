@@ -32,7 +32,6 @@
     "conversation": "This conversation: the {channel}; replies are {replies}.",
     "spoken": "spoken",
     "written": "written",
-    "model_reported": "Model: {model}, served by Strata.",
     "model_remote": "Model: {model}, served by Strata on the owner's network, {pictures}.",
     "pictures_remote": "with picture support",
     "no_pictures_remote": "without picture support",

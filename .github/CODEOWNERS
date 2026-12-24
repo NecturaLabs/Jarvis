@@ -101,7 +101,6 @@
 /packages/jarvis-host/src/jarvis_host/stratalog.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/toolprogram.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/rustartifacts.py       @Nectura
-/packages/jarvis-host/src/jarvis_host/rustdocuments.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/besidegate.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/rustgate.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/memoryprogram.py       @Nectura

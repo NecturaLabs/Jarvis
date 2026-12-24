@@ -26,7 +26,6 @@ from webchat_engine import (
 )
 
 from jarvis import contract
-from jarvis.client import documents
 from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -151,6 +150,31 @@ def test_a_file_that_only_an_error_names_may_be_mended(
     assert (workspace / "total.py").read_text() == "def total(a, b):\n    return a + b\n"
     ended = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
     assert ended == ["failed", "done", "done"]
+
+
+def test_a_file_that_only_an_import_names_may_be_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the user's own files name does not bar an edit in the workspace."""
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles" / "p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    (workspace / "main.ts").write_text("import { high } from './tide.ts';\n")
+    (workspace / "tide.ts").write_text("export const high = 1;\n")
+    model = ListModel(
+        [
+            called("list_files", path="."),
+            called("read_file", path="main.ts"),
+            called("read_file", path="tide.ts"),
+            called("write_file", path="tide.ts", mode="edit", find="= 1", content="= 2"),
+            said("High water is two now."),
+        ]
+    )
+    words = "Make high water two."
+    _, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), words)
+    ended = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert ended == ["done"] * 4
+    assert (workspace / "tide.ts").read_text() == "export const high = 2;\n"
 
 
 def test_a_reply_cut_in_its_words_is_written_again_whole(
@@ -657,7 +681,7 @@ def test_documents_are_made_and_cleaned_inside_the_sandbox(
     fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
     calls = [
         called(name, f"{name}-{ext}", **args)
-        for ext in ("docx", "xlsx", *(["pdf"] if documents.can_read_pdf() else []))
+        for ext in ("docx", "xlsx", *(["pdf"] if shutil.which("pdftotext") else []))
         for name, args in (
             ("create_document", {"output": f"in/a.{ext}", "title": "Visit", "fields": fields}),
             (f"redact_{ext}", {"path": f"in/a.{ext}", "output": f"b.{ext}", "fields": ["email"]}),

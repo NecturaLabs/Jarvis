@@ -73,4 +73,3 @@ def test_the_shell_of_the_web_has_a_place_of_its_own() -> None:
     chat = offers.offer(None, "chat")
     assert web.places["run_command"] < web.places["time_now"]
     assert chat.places["run_command"] > chat.places["time_now"]
-    assert "run_command" not in offers.shut_out("web")

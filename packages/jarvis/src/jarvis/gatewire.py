@@ -173,7 +173,6 @@ def request_fields(request: Request, tool: str, *, private: bool = False) -> dic
         "keeps": request.keeps,
         "printed": sorted(request.printed),
         "before": {} if before is None else {tool: before},
-        "inspected": sorted(map(_path, request.inspections)),
     }
 
 

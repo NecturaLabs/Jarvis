@@ -32,11 +32,10 @@ log = logging.getLogger(__name__)
 PROGRAM_S: Final = 10.0  # for the program, which asks nobody
 CHECK_S: Final = 20.0  # for the model, once it is this request's turn
 MOST_SITES: Final = 20  # new sites judged for one request: nobody's command holds the model
-# What the model is asked about addresses on these sites and commands that contact them, each look
-# counted: a refusal among eight pictures takes more than one.
+# What the model is asked about addresses on these sites, each look counted: a refusal among eight
+# pictures takes more than one.
 MOST_QUESTIONS: Final = 60
 TEXTS: Final = contract.TEXTS["filter"]
-NO_WEB: Final[str] = TEXTS["no_web"]
 
 
 class Asks(Protocol):
@@ -89,9 +88,6 @@ ROADS: Final[Mapping[str, Road]] = {
     for name, road in _LEAVES["roads"].items()
 }
 LISTED: Final = frozenset(_LEAVES["listed"])  # the arguments that may name what was listed
-# Tools that reach no site somebody could name: they work in the profile, or ask a fixed service
-# for the time, the weather or music. A preview reaches only the site it shows.
-STAY: Final = frozenset(_LEAVES["stay"])
 
 
 def known(web_state: str | None) -> frozenset[str]:
@@ -109,8 +105,6 @@ def leaving(name: str, args: Mapping[str, object], listed: frozenset[str]) -> Le
 
     A tool nobody told of here is judged with all it was given.
     """
-    if name in STAY:
-        return None
     road = ROADS.get(name)
     if road is None:
         return Leaving(f"use the tool {name}", json.dumps(dict(args), ensure_ascii=False))
@@ -130,7 +124,7 @@ class Judge:
     user: Callable[[], str]  # the user's own newest words
     off: Callable[[], Sequence[str]] = lambda: ()  # the filters switched off
     cancelled: Callable[[], bool] = lambda: False
-    _sites: set[str] = field(default_factory=set[str])  # judged so far, by links and commands
+    _sites: set[str] = field(default_factory=set[str])  # judged so far
     looks: int = 0  # the model was asked for about them
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -140,13 +134,6 @@ class Judge:
             return [TOO_MANY.text] * len(addresses)
         about = [Leaving("open a web page", address, met=True) for address in addresses]
         return [why.text if why is not None else "" for why in self.several(about)]
-
-    def contact(self, host: str, command: str) -> Refusal | None:
-        """Return why `command` may not reach `host`. What it sends there is not known."""
-        if not self._reaches([host.removeprefix("www.")]):
-            return TOO_MANY
-        about = Leaving(f"run a command that contacts {host}", command, met=True)
-        return self.several([about])[0]
 
     def _reaches(self, sites: Sequence[str]) -> bool:
         """Whether the request may still reach these sites. They then count."""

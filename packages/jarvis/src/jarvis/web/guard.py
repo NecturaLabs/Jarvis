@@ -34,9 +34,6 @@ if TYPE_CHECKING:
 _LIMITS = contract.WEB["limits"]
 ALLOWED_PORTS = frozenset({80, 443})
 DNS_TIMEOUT_S: float = _LIMITS["name_s"]
-MAX_ANSWER_BYTES: int = _LIMITS["answer_bytes"]
-# The whole of one answer from a fixed service, however slowly it arrives (`TIMEOUT` is per read).
-ANSWER_LIMIT_S: float = _LIMITS["answer_s"]
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _TRANSLATED = ipaddress.ip_network("::ffff:0:0:0/96")  # IPv4-translated (SIIT), RFC 2765
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
@@ -617,56 +614,6 @@ def inflater(encoding: str) -> _Gunzip | _Deflated | None:
         return _Deflated()
     msg = f"{name!r} is not a compression that is read here"
     raise UnknownCompressionError(msg)
-
-
-def read_capped(
-    response: httpx.Response,
-    limit: int = MAX_ANSWER_BYTES,
-    *,
-    whole: bool = False,
-    clock: Callable[[], float] = time.monotonic,
-) -> bytes:
-    """Return an answer's body, reading no more than `limit` decoded bytes, in `ANSWER_LIMIT_S`.
-
-    The network's bytes are inflated here, never to more than the cap allows: a small compressed
-    body can hold gigabytes. With `whole` one that ends before its compression does is broken.
-
-    Raises:
-        ValueError: the body is larger than `limit`.
-        httpx.ReadTimeout: the whole body did not arrive in time.
-        httpx.DecodingError: the body is broken, or compressed in a way not read here.
-    """
-    deadline = clock() + ANSWER_LIMIT_S
-    try:
-        inflate = (
-            None
-            if response.is_stream_consumed
-            else inflater(response.headers.get("content-encoding", ""))
-        )
-    except UnknownCompressionError as exc:
-        raise httpx.DecodingError(str(exc)) from exc
-    chunks: list[bytes] = []
-    size = 0
-    # A stream already read whole (a canned answer) is in memory, decoded; one on the wire is
-    # taken raw and inflated here.
-    for raw in response.iter_bytes() if response.is_stream_consumed else response.iter_raw():
-        try:
-            chunk = inflate(raw, limit - size + 1) if inflate else raw
-        except zlib.error as exc:
-            msg = "the answer's compressed text is broken"
-            raise httpx.DecodingError(msg) from exc
-        size += len(chunk)
-        if size > limit:
-            msg = "the answer is too large"
-            raise ValueError(msg)
-        chunks.append(chunk)
-        if clock() > deadline:
-            msg = "the answer took too long to arrive"
-            raise httpx.ReadTimeout(msg)
-    if whole and inflate and inflate.cut:
-        msg = "the answer's compressed text has no end"
-        raise httpx.DecodingError(msg)
-    return b"".join(chunks)
 
 
 def public_client(backend: httpcore.NetworkBackend | None = None) -> httpx.Client:

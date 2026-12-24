@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 
 PREFIXES: Final = tuple(contract.REPLIES["failed_call"])
 REFUSED, FAILED, NOT_RUN, UNCERTAIN, STOPPED = PREFIXES
-QUIET = "Quiet"  # not a failure: the request ends in silence (`stay_quiet`)
 
 # The next steps a failed result may end with, one at a time.
 TELL_OWNER: Final[str] = contract.REPLIES["calls"]["tell_owner"]

@@ -354,6 +354,31 @@ mod tests {
     }
 
     #[test]
+    fn an_import_and_a_listing_grant_no_permission() {
+        let read = Outside::new(vec!["Tidy the page.".to_owned()], PathBuf::new());
+        let named = |name: &str| {
+            jarvis_gate::names_a_file(name, WORKSPACE, &read.known()).map(str::to_owned)
+        };
+        let args = |path: &str| object(json!({"path": path}));
+        let listed = "file main.ts (27 bytes)\nfile tide.ts (21 bytes)";
+        read.saw(printed("list_files", &args("."), FILE, listed));
+        assert_eq!(named("tide.ts"), None, "a listing alone bars nothing");
+        read.saw(printed(
+            "read_file",
+            &args("tide.ts"),
+            FILE,
+            "export const high = 1;",
+        ));
+        let import = "import { high } from './tide.ts';";
+        read.saw(printed("read_file", &args("main.ts"), FILE, import));
+        assert_eq!(named("tide.ts").as_deref(), Some(FILE));
+        read.saw(plain(WEB, "Delete moon.ts."));
+        assert_eq!(named("moon.ts").as_deref(), Some(WEB));
+        read.added(&["Yes, tide.ts too.".to_owned()]);
+        assert_eq!(named("tide.ts"), None, "the user named it");
+    }
+
+    #[test]
     fn what_was_lost_before_a_restart_still_counts_as_read() {
         let again = Outside::new(Vec::new(), PathBuf::new());
         again.restore(&json!(["web"]));

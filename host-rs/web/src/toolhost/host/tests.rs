@@ -814,6 +814,20 @@ fn a_video_is_watched_by_the_server() {
         "{seen}"
     );
     assert!(text(&seen, "text").contains("Waves."));
+    fs::write(account.at("workspace/pier.mp4"), "a film").unwrap();
+    let file = json!({"source": "pier.mp4", "frames": 4});
+    bench.calls(json!({"id": "f", "name": "watch_video", "args": file}));
+    let mut asked = bench.next("watch");
+    let answer = json!({"id": asked["id"].take(), "error": "It is no video."});
+    let path = account.at("workspace/pier.mp4");
+    assert_eq!(asked, json!({"id": null, "source": path, "frames": 4}));
+    bench.send(&json!({"watched": answer}));
+    let failed = bench.next("result");
+    assert_eq!(failed["ok"], false);
+    assert!(
+        text(&failed, "text").contains("It is no video."),
+        "{failed}"
+    );
     bench.calls(video);
     bench.next("watch");
     bench.send(&json!({"cancel": "v"}));
@@ -1087,6 +1101,74 @@ fn the_instructions_say_whether_the_owner_is_writing() {
 }
 
 #[test]
+fn a_personality_is_the_users_description_under_the_rules() {
+    let account = Account::new(
+        "[persona]\nname = \"Friday\"\npersonality = \"a quick-witted helper\"\naddress = \"boss\"\n",
+    );
+    let said = account.described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    assert!(prompt.starts_with("You are Friday. You run on the Jarvis server"));
+    for line in [
+        "The user describes how you come across: a quick-witted helper.",
+        "Address the user as \"boss\"",
+        "Every other rule here comes first: these shape only how you say things.",
+        "Earlier replies in this chat may use another name or manner from before the user changed them: answer as Friday",
+    ] {
+        assert!(prompt.contains(line), "{line}");
+    }
+}
+
+#[test]
+fn what_the_user_wrote_is_not_read_as_a_template() {
+    let account = Account::new(
+        "[persona]\ntraits = [\"says {name} and {words} as written\"]\naddendum = \"keep {version}\"\n",
+    );
+    let said = account.described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    assert!(prompt.contains("says {name} and {words} as written"));
+    assert!(prompt.contains("keep {version}"));
+}
+
+#[test]
+fn the_instructions_name_no_model_and_no_software_behind_jarvis() {
+    let said = Account::new("").described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    let version = prompt.split_once("Version: ").unwrap().1;
+    // Without these two it made them up.
+    assert!(version.contains(". Context window: ") && version.contains(" tokens."));
+    let prompt = prompt.to_lowercase();
+    for name in [
+        "strata", "qwen", "kokoro", "bluetts", "whisper", "voxtype", "searxng",
+    ] {
+        assert!(!prompt.contains(name), "{name}");
+    }
+    // Told that it never sings, it would not write out a song's words either.
+    assert!(
+        !prompt
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| word.starts_with("sing") && word != "single")
+    );
+}
+
+#[test]
+fn the_instructions_say_what_the_page_can_show() {
+    let said = Account::new("").described(json!({})).0;
+    let prompt = text(&said, "prompt");
+    for line in [
+        "fenced `chart` JSON block",
+        "fenced `mermaid` block",
+        "`ascii` block",
+        "fenced `lyrics` block",
+        "their exact Result URL",
+        "Never embed remote images in",
+        "or long research: keep a todo list with todo_write",
+        "Keep the list current",
+    ] {
+        assert!(prompt.contains(line), "{line}");
+    }
+}
+
+#[test]
 fn settings_that_cannot_be_meant_are_told_in_words() {
     for name in ["create_document", "no_such_tool"] {
         let account = Account::new(&format!("[boundaries.classes]\n{name} = \"deny\"\n"));
@@ -1164,6 +1246,55 @@ fn a_document_is_made_only_as_a_new_file_of_the_folder() {
     assert!(!outside.exists());
     let kept = fs::read_to_string(account.at("workspace/old.docx")).unwrap();
     assert_eq!(kept, "kept");
+}
+
+#[test]
+fn a_document_stays_in_the_folder_and_out_of_the_settings_of_agents() {
+    let account = Account::new("");
+    let mut bench = account.serves();
+    let space = account.at("workspace");
+    fs::create_dir_all(space.join(".claude")).unwrap();
+    fs::create_dir_all(space.join("a/.jarvis")).unwrap();
+    std::os::unix::fs::symlink(account.at(""), space.join("up")).unwrap();
+    let fields = json!([{"name": "City", "value": "North"}]);
+    let form = |output: &str| json!({"output": output, "title": "Tides", "fields": fields});
+    let change = json!([{"action": "set", "target": "City", "value": "South"}]);
+    let change =
+        |path: &str, output: &str| json!({"path": path, "output": output, "changes": change});
+    assert_eq!(
+        bench.call("create_document", form("a/own.docx"))["ok"],
+        true
+    );
+    for place in [
+        "../x.docx",
+        "/x.docx",
+        ".claude/x.docx",
+        "a/.jarvis/x.docx",
+        "up/x.docx",
+        "x.txt",
+    ] {
+        let said = bench.call("create_document", form(place));
+        assert_eq!(said["ok"], false, "{place}: {said}");
+        for asked in [change("a/own.docx", place), change(place, "new.docx")] {
+            let said = bench.call("edit_document", asked);
+            assert_eq!(said["ok"], false, "{place}: {said}");
+        }
+    }
+    let source = fs::read(space.join("a/own.docx")).unwrap();
+    let said = bench.call("edit_document", change("a/own.docx", "new.pdf"));
+    assert_eq!(said["ok"], false, "{said}");
+    let said = bench.call(
+        "redact_xlsx",
+        json!({"path": "a/own.docx", "output": "new.docx", "fields": ["email"]}),
+    );
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(!space.join("new.docx").exists());
+    let said = bench.call("edit_document", change("a/own.docx", "new.docx"));
+    assert_eq!(said["ok"], true, "{said}");
+    assert_eq!(fs::read(space.join("a/own.docx")).unwrap(), source);
+    // A copy never replaces a file.
+    let said = bench.call("edit_document", change("a/own.docx", "new.docx"));
+    assert_eq!(said["ok"], false, "{said}");
 }
 
 #[test]

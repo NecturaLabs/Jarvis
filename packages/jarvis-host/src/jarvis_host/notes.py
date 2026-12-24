@@ -74,7 +74,7 @@ HEARD_MARK: Final[str] = contract.PROMPT["notes"]["heard_mark"]
 HEARD_CAUTION: Final[str] = contract.PROMPT["notes"]["heard_caution"]
 
 
-def notes_note(notes: list[str], heard: Sequence[bool] = (), *, person: str = "owner") -> str:
+def notes_note(notes: list[str], heard: Sequence[bool] = ()) -> str:
     """Return the system prompt's note listing `notes`, numbered as `remember` removes them.
 
     `heard` flags, by position, the notes a request heard in PC audio left in the sandbox
@@ -86,21 +86,18 @@ def notes_note(notes: list[str], heard: Sequence[bool] = (), *, person: str = "o
     listed = "\n".join(
         f"{n}. {mark}{note}" for n, (mark, note) in enumerate(zip(marks, notes, strict=True), 1)
     )
-    note = contract.PROMPT["notes"]["remembered"].format(person=person, listed=listed)
+    note = contract.PROMPT["notes"]["remembered"].format(person="owner", listed=listed)
     return f"{note}\n{HEARD_CAUTION}" if any(marks) else note
 
 
 class NotesStore:
     """The owner's notes, in a private file (`notes` reads them, `save` writes them)."""
 
-    def __init__(
-        self, path: Path, program: ToolProgram | None = None, *, person: str = "owner"
-    ) -> None:
+    def __init__(self, path: Path, program: ToolProgram | None = None) -> None:
         """Keep the notes in `path` (mode 0600). `program` changes them for the tool."""
         super().__init__()
         self._program = program
         self._path = path
-        self._person = person
         self._file = StateFile(path, FILE_VERSION, "the saved notes")
 
     def _entries(self) -> _Entries:
@@ -124,9 +121,7 @@ class NotesStore:
     def note(self) -> str:
         """Return the system prompt's note for the notes kept now (`notes_note`)."""
         entries = self._entries()
-        return notes_note(
-            [text for text, _ in entries], [heard for _, heard in entries], person=self._person
-        )
+        return notes_note([text for text, _ in entries], [heard for _, heard in entries])
 
     def save(self, notes: list[str], heard: Sequence[bool] = ()) -> None:
         """Keep `notes`, the `heard` ones marked (none removes the file)."""
@@ -149,7 +144,6 @@ class NotesStore:
             NAME,
             args,
             self._path,
-            person=self._person,
             stopped=ENDED["notes"],
             fields=() if step == "prepare" else ("text", "ok"),
             step=step,
@@ -230,6 +224,6 @@ class NotesStore:
         )
 
 
-def notes_store(tools: ToolsConfig, path: Path, *, person: str = "owner") -> NotesStore:
+def notes_store(tools: ToolsConfig, path: Path) -> NotesStore:
     """Return the notes in `path`, with the program that changes them."""
-    return NotesStore(path, program_of(tools), person=person)
+    return NotesStore(path, program_of(tools))

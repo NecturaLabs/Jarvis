@@ -80,8 +80,6 @@ fn happens(request: &mut Request, one: &Value) {
         request.ran(tool, one["args"].as_object().unwrap().clone());
     } else if let Some(words) = one["said"].as_str() {
         request.added(words.into());
-    } else if let Some(files) = one["inspected"].as_array() {
-        request.inspected.extend(files.iter().map(text));
     } else if let Some(words) = one["taken_over"].as_str() {
         request.take_over(words.into(), one["overlap"] == true);
     } else {
@@ -267,7 +265,6 @@ fn asked() -> Value {
             "foreign": false, "delegated": false, "scheduled": false, "overlap": false, "noted": "",
             "private": false, "words": ["write notes.txt"], "outside": ["web"],
             "first_outside": "web", "lost": [], "keeps": 1000, "printed": [], "before": {},
-            "inspected": [],
             "heard": [{"origin": "web", "text": "hello", "listing": true, "prose": "",
                 "entries": [{"path": "/w/a", "source": "list_dir", "namespace": "/w", "spelling": "a"}]}],
         },

@@ -32,9 +32,6 @@ NO = Refusal(REFUSED, "blocked", judged="tides")
         ("reddit_read", {"post_id": "abc123"}, None),
         ("reddit_read", {"post_id": "zzz999"}, "zzz999"),
         ("web_search", {"query": PAGE}, PAGE),  # only an address is free, not a search for it
-        ("see_pictures", {"image_ids": ["i1"]}, None),
-        ("workspace_download", {"url": "https://b.example/a.zip", "path": "a.zip"}, None),
-        ("memory_save", {"text": "I like herons."}, None),
         ("new_tool", {"to": "somewhere"}, Leaving("use the tool new_tool", '{"to": "somewhere"}')),
     ],
 )
@@ -64,7 +61,6 @@ def test_one_request_has_only_so_many_questions(monkeypatch: pytest.MonkeyPatch)
         site = "www.tides.example" if number % 2 else "tides.example"
         assert judge.links([f"https://{site}/{number}"]) == [""]
     assert judge.links([PAGE]) == [webfilter.TOO_MANY.text]
-    assert judge.contact("tides.example", "curl tides.example") == webfilter.TOO_MANY
     assert len(model.judged) == webfilter.MOST_QUESTIONS
 
 
@@ -204,20 +200,18 @@ def test_whatever_goes_wrong_is_no_yes(monkeypatch: pytest.MonkeyPatch) -> None:
     judge = _judge(monkeypatch, ListModel([], refuses=breaks))
     assert judge.several([HERONS, HERONS]) == [webfilter.UNCHECKED] * 2
     assert judge.links([PAGE]) == [webfilter.UNCHECKED.text]
-    assert judge.contact("tides.example", "curl tides.example") == webfilter.UNCHECKED
 
 
 def test_one_request_has_only_so_many_new_sites_judged(monkeypatch: pytest.MonkeyPatch) -> None:
     model = ListModel([])
     judge = _judge(monkeypatch, model)
     for number in range(webfilter.MOST_SITES - 1):
-        assert judge.contact(f"s{number}.example", "./many.sh") is None
+        assert judge.links([f"https://s{number}.example/"]) == [""]
     assert judge.links([PAGE]) == [""]
     assert len(model.judged) == webfilter.MOST_SITES
-    assert judge.contact("more.example", "./many.sh") == webfilter.TOO_MANY
     assert judge.links([PAGE, "https://more.example/"]) == [webfilter.TOO_MANY.text] * 2
     assert len(model.judged) == webfilter.MOST_SITES  # nobody was asked about these
-    assert judge.contact("s0.example", "./again.sh") is None  # an old one goes on
+    assert judge.links(["https://s0.example/again"]) == [""]  # an old one goes on
     assert judge.links([f"{PAGE}?more"]) == [""]
 
 

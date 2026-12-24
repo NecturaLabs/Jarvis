@@ -35,7 +35,6 @@ from jarvis_host import app, modes
 from jarvis_host.app import no_action_operation, strata_key_file
 from jarvis_host.cli import doctor
 from jarvis_host.engineagent import EngineAgent
-from jarvis_host.personaprompt import WEB_VIA
 from jarvis_host.router import use_tools_operation
 from jarvis_host.session import Session
 
@@ -715,7 +714,6 @@ def test_the_engine_answers_only_where_it_is_chosen() -> None:
 
     chosen = _config(engine_program=str(PROGRAM))
     assert isinstance(app.build(chosen).agent, EngineAgent)
-    assert not isinstance(app.build(chosen, via=WEB_VIA).agent, EngineAgent)
 
 
 def test_nobody_answers_for_an_engine_that_cannot_be_used(

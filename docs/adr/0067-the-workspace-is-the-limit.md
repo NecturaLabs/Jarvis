@@ -125,5 +125,5 @@ about no site, the answer has 39 tokens (median), as before this change.
 - `host-rs/web/src/engine/outside.rs`,
   `host-rs/web/src/toolhost/record.rs`,
   `host-rs/gate/src/web/check.rs`,
-  `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
+  `host-rs/web/src/engine/network.rs`,
   `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`

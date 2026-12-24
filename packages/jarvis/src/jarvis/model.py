@@ -33,19 +33,6 @@ if TYPE_CHECKING:
     from jarvis.config import ModelConfig
 
 
-def short_model_name(name: object) -> str:
-    """Return just a family and version, never a path or a build suffix."""
-    if not isinstance(name, str) or not name.isprintable() or "/" in name or "\\" in name:
-        return ""
-    match = re.match(
-        r"([A-Za-z]{2,24})[ _-]*[vV]?(\d{1,3}(?:\.\d{1,3}){0,2})(?=$|[ _-])", name.strip()
-    )
-    if not match:
-        return ""
-    family, version = match.groups()
-    return f"{family[:1].upper()}{family[1:]} {version}"
-
-
 class RamVerdict(Protocol):
     """Minimal memory-guard verdict interface used before loading a local model."""
 

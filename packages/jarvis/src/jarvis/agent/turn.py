@@ -182,7 +182,6 @@ class TurnState:
     calls: int = 0
     earned: int = 0  # steps and calls earned by the sounds played (`MAX_SOUND_PARTS`)
     step_began: float = 0.0  # when the step in flight asked the model
-    stale: dict[str, tuple[str, tuple[str, int, int] | None]] = field(default_factory=dict)
     discoveries: dict[str, str] = field(default_factory=dict, repr=False)
     web_actions: dict[int, str] = field(default_factory=dict)
     # A look-up's hash by its call's id(), then by the id() of the message that holds its result.

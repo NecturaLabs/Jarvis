@@ -1,17 +1,9 @@
 //! Whose words name a file in a web chat's workspace.
 
-use std::sync::LazyLock;
-
-use jarvis_grounding::{Side, Unsaid, casefold, is_letter, is_space, plain};
+use jarvis_grounding::{Side, Unsaid, is_letter, is_space, plain};
 use jarvis_settings::words::is_printable;
-use regex::Regex;
 
-use crate::{
-    Heard, Request,
-    facts::FACTS,
-    listing::{SPACE, lines},
-    path::Pure,
-};
+use crate::{Heard, Request, facts::FACTS, path::Pure};
 
 /// Where the text came from that names a target the user did not; nothing when none does.
 pub fn source<'a>(value: &str, root: &str, request: &'a Request) -> Option<&'a str> {
@@ -29,11 +21,8 @@ pub fn source<'a>(value: &str, root: &str, request: &'a Request) -> Option<&'a s
     if names.iter().any(|name| is_named(&owner, name)) {
         return None;
     }
-    let names_it = |heard: &&Heard| {
-        mentions(heard, root, &whole, &relative)
-            && !is_imported(heard, &target, &whole, request, &owner)
-    };
-    let found = request.heard.iter().find(names_it);
+    let mut heard = request.heard.iter();
+    let found = heard.find(|heard| mentions(heard, root, &whole, &relative));
     found.map(|heard| heard.origin.as_str())
 }
 
@@ -131,46 +120,4 @@ fn is_named(words: &str, path: &str) -> bool {
                 .iter()
                 .any(|end| token.strip_suffix(end).is_some_and(is))
     })
-}
-
-fn pattern(text: &str) -> Result<Regex, regex::Error> {
-    let text = text.replace("{space}", SPACE);
-    Regex::new(&text.replace("{word}", r"[\p{L}\p{N}_]"))
-}
-
-/// A path with a folder and an ending in the user's words.
-static A_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"(?:^|{space})[^\s\x1c-\x1f]+/[^/\s\x1c-\x1f]+\.{word}+").expect("a pattern")
-});
-
-/// Whether a file that the request read only imports the target, which it listed and read on its own.
-fn is_imported(heard: &Heard, target: &Pure, whole: &str, request: &Request, owner: &str) -> bool {
-    let [source] = &heard.entries[..] else {
-        return false;
-    };
-    let read = |path: &str| request.inspected.contains(path);
-    if !read(whole) || source.source != "read_file" || !read(&source.path) || heard.prose.is_empty()
-    {
-        return false;
-    }
-    let mut entries = request.heard.iter().flat_map(|heard| &heard.entries);
-    if !entries.any(|entry| entry.path == whole && entry.source == "list_dir")
-        || A_PATH.is_match(owner)
-    {
-        return false;
-    }
-    let Some(dependency) = target.below(&Pure::new(&source.path).parent()) else {
-        return false;
-    };
-    let import = format!(
-        r#"^{{space}}*import{{space}}+(?:[\p{{L}}\p{{N}}_{{}}, *]+{{space}}+from{{space}}+)?['"]\./{}['"];?{{space}}*$"#,
-        regex::escape(&dependency)
-    );
-    let Ok(import) = pattern(&import) else {
-        return false;
-    };
-    let name = casefold(target.name());
-    let mentions = lines(&heard.prose).filter(|line| casefold(line).contains(&name));
-    let mut mentions = mentions.peekable();
-    mentions.peek().is_some() && mentions.all(|line| import.is_match(line))
 }

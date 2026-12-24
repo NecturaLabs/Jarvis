@@ -114,7 +114,7 @@ class EngineCalls(EngineGiven):
             (asked_for, serious),
             turn,
             bound=lambda args, digest: self._show_bound(turn, call, op, args, digest),
-            unbound=lambda failed: self._unbind(turn, op, args, asked_for, failed),
+            unbound=lambda failed: turn.unbind(asked_for, nudge=failed.nudge),
         )
 
     @staticmethod

@@ -9,7 +9,6 @@ import fcntl
 import itertools
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -20,10 +19,8 @@ from typing import TYPE_CHECKING, Any, Final, override
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis import contract, paths
 from jarvis.operations import (
     OperationError,
-    OperationRefusedError,
     OperationStoppedError,
     request_scope,
 )
@@ -118,12 +115,11 @@ def test_a_change_without_an_answer_is_not_made_again(
     assert not store.notes()
 
 
-@pytest.mark.parametrize(("person", "whose"), [("owner", "owner"), ("user", "account")])
-def test_the_program_is_told_whose_notes_they_are(tmp_path: Path, person: str, whose: str) -> None:
+def test_the_program_is_told_whose_notes_they_are(tmp_path: Path) -> None:
     done = {"done": {"text": "Kept.", "ok": True}}
     program = Scripted(done, done)
-    _run(NotesStore(tmp_path / "notes.json", program, person=person), {"note": "Hum."})
-    assert [asked["whose"] for asked in program.asked] == [whose, whose]
+    _run(NotesStore(tmp_path / "notes.json", program), {"note": "Hum."})
+    assert [asked["whose"] for asked in program.asked] == ["owner", "owner"]
 
 
 # The program at work.
@@ -147,24 +143,6 @@ def test_the_program_refuses_for_itself(tmp_path: Path, program: ToolProgram) ->
             "failed": {"kind": "refused", "text": owner_only("change what you remember")}
         }
     assert path.read_bytes() == before
-
-
-@needs_program
-def test_an_account_never_gets_the_owners_notes(program: ToolProgram) -> None:
-    """Also when a fault in Python names the owner's file for an account."""
-    path = paths.xdg_state_home() / paths.HOST_APP / "notes.json"
-    NotesStore(path).save(["Never sing."])
-    before = path.read_bytes()
-    op = NotesStore(path, program, person="user").operation()
-    assert op.prepare is not None
-    refused = contract.MEMORY_TOOLS["refused"]["not_theirs"]
-    with request_scope(foreign=False):
-        with pytest.raises(OperationRefusedError, match=re.escape(refused)):
-            op.prepare({"remove": 1})
-        with pytest.raises(OperationRefusedError, match=re.escape(refused)):
-            op.run({"note": "Hum."})
-    assert path.read_bytes() == before
-    assert _run(NotesStore(path, program), {"note": "Hum."}).ok
 
 
 @needs_program

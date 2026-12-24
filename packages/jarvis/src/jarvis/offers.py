@@ -105,11 +105,6 @@ def offer(front: str | None, channel: str, off: frozenset[str] = frozenset()) ->
     return Offer({name.partition("@")[0]: _ORDER[name] for name in held})
 
 
-def shut_out(front: str) -> frozenset[str]:
-    """Return the tools that `front` never has, whatever the settings say."""
-    return frozenset(name for name, rule in RULES.items() if front in rule.not_to)
-
-
 def needing(flags: Iterable[str]) -> frozenset[str]:
     """Return the tools that are there only while one of `flags` holds."""
     wanted = frozenset(flags)

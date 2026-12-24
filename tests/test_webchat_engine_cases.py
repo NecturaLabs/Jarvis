@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from jarvis.config import ModelConfig
+from jarvis.contract import WEB
 from jarvis.efforts import LEVELS, Routing
 from jarvis.jsonutil import obj, unbroken_json
 from jarvis.model import ModelError, StrataModel
@@ -140,8 +141,10 @@ def _leaves(case: dict[str, Any]) -> dict[str, str] | None:
     return {"about_to": found.about_to, "sends": found.sends} if found is not None else None
 
 
-def test_a_tool_sends_what_the_shared_cases_say() -> None:
+def test_a_look_up_sends_what_the_shared_cases_say() -> None:
     for case in CASES["leaving"]:
+        if case["name"] in WEB["leaves"]["stay"]:
+            continue  # the gateway serves look-ups alone; the engine in Rust has the others
         assert _leaves(case) == case["leaves"], case
 
 

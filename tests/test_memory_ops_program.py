@@ -85,8 +85,8 @@ class Stub:
         return self._answer
 
 
-def _ops(path: Path, program: object, *, web: bool = False, person: str = "") -> MemoryOps:
-    return MemoryOps(cast("ToolProgram", program), path, web=web, person=person)
+def _ops(path: Path, program: object, *, person: str = "owner") -> MemoryOps:
+    return MemoryOps(cast("ToolProgram", program), path, person=person)
 
 
 def _run(ops: MemoryOps, name: str, args: dict[str, Any]) -> Result:
@@ -348,13 +348,13 @@ def test_a_change_whose_request_ends_while_it_waits_for_a_place_is_not_made(
 
 
 @real
-def test_whatever_the_web_asks_is_an_accounts(program: ToolProgram) -> None:
-    """Also when a fault in Python calls the person the owner."""
+def test_an_account_gets_no_memory_of_the_owner(program: ToolProgram) -> None:
+    """Also when a fault in Python names the owner's file for it."""
     path = paths.xdg_state_home() / paths.HOST_APP / "memory.sqlite"
     MemoryStore(path).save(BIKE)
 
     with pytest.raises(OperationRefusedError, match=contract.MEMORY_TOOLS["refused"]["not_theirs"]):
-        _run(_ops(path, program, web=True, person="owner"), "memory_search", {})
+        _run(_ops(path, program, person="user"), "memory_search", {})
 
 
 @real
@@ -364,7 +364,7 @@ def test_an_account_gets_no_file_when_the_program_cannot_tell_which_is_the_owner
     folder = tmp_path / "without"
     folder.mkdir()
     relay = Relay(Nowhere(), folder)
-    ops = _ops(path, relay.program, web=True, person="user")
+    ops = _ops(path, relay.program, person="user")
     try:
         assert BIKE in _run(ops, "memory_search", {}).text
         relay.program.close()

@@ -45,13 +45,13 @@ SERIOUS: Final[str] = contract.MEMORY_TOOLS["serious"]
 log = logging.getLogger(__name__)
 
 
-def owner_note(owner: OwnerConfig, *, person: str = "owner") -> str:
+def owner_note(owner: OwnerConfig) -> str:
     """Return the system prompt's note giving the details that are set, or "" for none."""
     given = [(field, getattr(owner, field)) for field in FIELDS]
     listed = "; ".join(f"{field}: {value}" for field, value in given if value)
     if not listed:
         return ""
-    return contract.PROMPT["notes"]["details"].format(person=person, listed=listed)
+    return contract.PROMPT["notes"]["details"].format(person="owner", listed=listed)
 
 
 def _serious(_args: dict[str, Any]) -> str:
@@ -73,14 +73,7 @@ def _summary(args: dict[str, Any]) -> str:
 class OwnerDetails:
     """The owner's details in the config file (`details` reads them, `operation` changes them)."""
 
-    def __init__(
-        self,
-        path: Path | None = None,
-        *,
-        program: ToolProgram | None = None,
-        person: str = "owner",
-        web: bool = False,
-    ) -> None:
+    def __init__(self, path: Path | None = None, *, program: ToolProgram | None = None) -> None:
         """Read the `[owner]` section of the config file at `path` (the owner's).
 
         `program` changes it for the tool.
@@ -88,8 +81,6 @@ class OwnerDetails:
         super().__init__()
         self._program = program
         self._path = path or paths.config_file()
-        self._person = person
-        self._web = web
         # What the file said when last read, by its change time and size, so a request reads
         # the file again only after it changed (the chat and the voice each keep one of these).
         self._seen: tuple[int, int] | None = None
@@ -116,7 +107,7 @@ class OwnerDetails:
 
     def note(self) -> str:
         """Return the system prompt's note for the details set now (`owner_note`)."""
-        return owner_note(self.details(), person=self._person)
+        return owner_note(self.details())
 
     def _run(self, args: dict[str, Any]) -> Result:
         """Have the program make the change, which it does for the user's own request alone.
@@ -124,21 +115,18 @@ class OwnerDetails:
         Raises:
             OperationError: it did not take the call, so nothing was changed.
         """
-        whose = "user" if self._web else self._person
         try:
             done = (
                 None
                 if self._program is None
-                else ask(
-                    self._program, NAME, args, self._path, person=whose, stopped=ENDED["details"]
-                )
+                else ask(self._program, NAME, args, self._path, stopped=ENDED["details"])
             )
         finally:
             self._seen = None  # read the file at the next request, whatever became of this
         if done is None:
-            raise OperationError(_SAID["not_saved"].format(person=self._person))
+            raise OperationError(_SAID["not_saved"].format(person="owner"))
         if not done:
-            return uncertain("details", person=self._person)
+            return uncertain("details", person="owner")
         return Result(done["text"], ok=done["ok"])
 
     def operation(self) -> Operation:
@@ -146,7 +134,7 @@ class OwnerDetails:
         return Operation.of(
             "set_owner_details",
             self._run,
-            {"person": self._person},
+            {"person": "owner"},
             # They stay in the system prompt: outside text in the request or the remembered
             # conversation makes a call serious (refused for a request PC audio played over).
             serious=_serious,
@@ -154,6 +142,6 @@ class OwnerDetails:
         )
 
 
-def owner_details(tools: ToolsConfig, *, person: str = "owner", web: bool = False) -> OwnerDetails:
+def owner_details(tools: ToolsConfig) -> OwnerDetails:
     """Return the details in the user's settings file, with the program that changes them."""
-    return OwnerDetails(program=program_of(tools), person=person, web=web)
+    return OwnerDetails(program=program_of(tools))

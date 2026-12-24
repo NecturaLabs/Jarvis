@@ -114,9 +114,6 @@ class Sandbox:
     limits: Limits = field(default_factory=lambda: Limits.from_config(config.Config()))
 
 
-type Process = subprocess.Popen[bytes]
-
-
 def session_environment() -> dict[str, str]:
     """Return what `systemd-run --user` needs of this server's environment, and no more.
 
@@ -124,15 +121,6 @@ def session_environment() -> dict[str, str]:
     """
     keep = ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
     return {key: os.environ[key] for key in keep if key in os.environ}
-
-
-def ended(process: Process, seconds: float) -> None:
-    """Wait for a sandbox to end; one that takes longer than `seconds` is ended."""
-    try:
-        process.wait(timeout=seconds)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
 
 
 @contextmanager

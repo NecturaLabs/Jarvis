@@ -92,12 +92,8 @@ def _summary(args: Mapping[str, Any]) -> str:
     return f"read back {where}"
 
 
-def transcript_search(tools: ToolsConfig, *, web: bool = False) -> SessionSearch:
-    """Return the search for the profile in use; `web` is an account's."""
+def transcript_search(tools: ToolsConfig) -> SessionSearch:
+    """Return the search for the profile in use."""
     (label, folder), *others = paths.transcript_folders()
-    whose: Whose = "owner"
-    if web:
-        whose = "account"
-    elif paths.profile() == paths.SANDBOX:
-        whose = "sandbox"
+    whose: Whose = "sandbox" if paths.profile() == paths.SANDBOX else "owner"
     return SessionSearch(folder, label, others, program=program_of(tools), whose=whose)

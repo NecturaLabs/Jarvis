@@ -1,5 +1,4 @@
-//! The system prompt of Jarvis Web, whose user is somebody at a browser (`jarvis_host/app.py`,
-//! `system_prompt`).
+//! The system prompt of Jarvis Web, whose user is somebody at a browser.
 
 use std::{collections::BTreeSet, sync::LazyLock};
 

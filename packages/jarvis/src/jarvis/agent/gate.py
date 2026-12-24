@@ -4,7 +4,6 @@ import json
 import logging
 import time
 from dataclasses import replace
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from jarvis import wording
@@ -113,11 +112,6 @@ class AgentGate(AgentWords):
         again = op.side_effect and turn.acted > turn.acted_by.get(asked_for, turn.acted)
         if asked_for in turn.seen and op.refresh:
             again = op.refresh(args)
-        if asked_for in turn.stale and turn.request:
-            path, seen = turn.stale[asked_for]
-            again = turn.request.inspections.get(path) != seen
-            if again and self._registry.web_root:
-                del turn.stale[asked_for]
         if asked_for in turn.seen and op.name != NO_ACTION and not again:
             self._audit.record("tool_repeated", op=op.name, args=audit_args(op, args))
             return REPEATED
@@ -211,15 +205,6 @@ class AgentGate(AgentWords):
         seconds = time.monotonic() - began
         if turn.request is not None:
             turn.limit_s += turn.request.take_waited()  # time spent waiting for the owner is theirs
-        if (
-            self._registry.web_root
-            and turn.request
-            and isinstance(outcome, Failed)
-            and outcome.result.category == "stale"
-            and item.op.name == "write_file"
-        ):
-            path = str(item.args["path"])
-            turn.stale[turn.asked[id(call)]] = (path, turn.request.inspections.get(path))
         return self._finished(item, outcome, hooks, seconds=seconds)
 
     @staticmethod
@@ -385,21 +370,6 @@ class AgentGate(AgentWords):
             args = args if BOUND in args else untyped(op.name, args)
             turn.hooks.call_shown(CallShown(op.name, args, digest))
 
-    def _unbind(
-        self, turn: TurnState, op: Operation, args: dict[str, Any], asked_for: str, failure: Failed
-    ) -> None:
-        if (
-            self._registry.web_root
-            and failure.result.category == "stale"
-            and op.name == "write_file"
-            and turn.request
-        ):
-            path = str(Path(self._registry.web_root) / args["path"])
-            turn.stale[asked_for] = (path, turn.request.inspections.get(path))
-        else:
-            # A failed preparation gets one retry. A nudge decides its own limit.
-            turn.unbind(asked_for, nudge=failure.nudge)
-
     def _decided(
         self, call: dict[str, Any], hooks: Hooks, turn: TurnState
     ) -> Result | ApprovedCall:
@@ -418,7 +388,8 @@ class AgentGate(AgentWords):
             (asked_for, serious),
             turn,
             bound=lambda args, digest: self._show_bound(turn, call, op, args, digest),
-            unbound=lambda failed: self._unbind(turn, op, args, asked_for, failed),
+            # A failed preparation gets one retry. A nudge decides its own limit.
+            unbound=lambda failed: turn.unbind(asked_for, nudge=failed.nudge),
         )
 
     def _screened(
