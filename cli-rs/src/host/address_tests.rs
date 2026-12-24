@@ -607,13 +607,12 @@ fn a_file_of_the_remote_workspace_gives_the_addresses_it_shows() {
 #[cfg(unix)]
 #[test]
 fn a_preview_gives_the_address_it_shows() {
-    use std::os::unix::fs::PermissionsExt;
     const AGAIN: &str = "JARVIS_TEST_PREVIEW_ADDRESS";
     if std::env::var_os(AGAIN).is_none() {
         let tmp = tempfile::tempdir().unwrap();
         let bun = tmp.path().join("bun");
-        fs::write(&bun, "#!/bin/sh\nprintf 4321 > ready\nread -r hold\n").unwrap();
-        fs::set_permissions(&bun, fs::Permissions::from_mode(0o700)).unwrap();
+        let script = b"#!/bin/sh\nprintf 4321 > ready\nread -r hold\n";
+        crate::program::write(&bun, script, "700");
         let name = std::thread::current().name().unwrap().to_owned();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([name.as_str(), "--exact"])
