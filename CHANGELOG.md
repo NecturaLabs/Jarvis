@@ -1542,6 +1542,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had
+  refused every request of theirs, because it could not note that they were there.
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
