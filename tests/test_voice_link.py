@@ -15,7 +15,7 @@ import pytest
 from scripted_program import scripts
 
 from jarvis.agent import Hooks, Steer
-from jarvis.agent.constants import LOST
+from jarvis.agent.constants import LOST, NO_ENGINE
 from jarvis.model import ModelError
 from jarvis.operations import (
     Operation,
@@ -383,7 +383,9 @@ def test_without_a_program_each_request_says_so(tmp_path: Path) -> None:
     audit = Audit()
     agent = _agent(tmp_path / "none", audit=audit)
 
-    assert agent.handle("Hi", Hooks()) == LOST
+    said: list[str] = []
+    assert agent.handle("Hi", Hooks(speak=said.append)) == NO_ENGINE
+    assert said == [NO_ENGINE]
     assert audit.events[0] == {"event": "engine_lost", "started": False}
     assert agent.prime() is False
 
