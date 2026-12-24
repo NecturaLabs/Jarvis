@@ -31,6 +31,7 @@ _PICTURES = " ".join(_SIGN_IN[name]["pictures"] for name in ("discord", "google"
 CSP: Final[str] = _PAGE["policy"].replace("{pictures}", _PICTURES)
 # What the contracts or the page say, which an answer has word for word, with its name.
 _NAMED = {CSP: "OF THE PAGE", _PAGE["permissions"]: "OF THE PAGE"}
+_BUILD = re.compile(r'("ui_build": ")[0-9a-f]{8}(?=")')  # of the page's files
 _FILES = {
     file.read_bytes().decode("latin-1"): file.name for file in PAGE.iterdir() if file.is_file()
 }
@@ -43,6 +44,7 @@ def plain(reply: str) -> str:
     """
     for words, name in _NAMED.items():
         reply = reply.replace(words, name)
+    reply = _BUILD.sub(r"\1BUILD", reply)
     head, ends, body = reply.partition("\r\n\r\n")
     if body and (file := _FILES.get(body)):
         return re.sub(r"(Content-Length: )\d+", r"\1LONG", head) + ends + f"FILE {file}"
