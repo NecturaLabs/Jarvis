@@ -88,14 +88,14 @@ class Steer:
     them anywhere else, and they stay outside data. `heard` is what was heard of the request's
     answer before they were said over it ("" when nothing was), so the model knows what the
     owner or the caller has already heard. The owner's words over a request PC audio began make
-    it the owner's (`Request.take_over`), and words heard in PC audio no longer steer it.
+    it the owner's, and words heard in PC audio no longer steer it.
     """
 
     text: str
     origin: Origin = Origin.OWNER_SPEECH
     heard: str = ""
     # The owner's words came just after PC audio played: a request PC audio began that they take
-    # over carries the mark (`Request.take_over`).
+    # over carries the mark.
     pc_overlap: bool = False
 
 

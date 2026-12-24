@@ -80,11 +80,6 @@ class Limits:
     auto_compact_percent: int = 80
 
     @property
-    def compact_at(self) -> int:
-        """Configured occupancy of the complete window, in model tokens."""
-        return self.context_tokens * self.auto_compact_percent // 100
-
-    @property
     def deeper(self) -> int:
         """The steps and tool calls a thorough request gets on top of the others.
 

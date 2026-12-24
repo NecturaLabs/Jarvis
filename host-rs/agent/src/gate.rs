@@ -264,7 +264,7 @@ impl Rules {
         }
     }
 
-    /// Where the path of a call leads (`place_of` in `jarvis/operations.py`).
+    /// Where the path of a call leads.
     fn place(&self, asked: &Asked<'_>) -> Option<Place> {
         let path = asked.args.get("path")?.as_str()?.trim();
         let entries = asked

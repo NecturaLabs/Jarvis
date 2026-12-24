@@ -514,19 +514,6 @@ def view_of(conversation: Conversation, channel: str, budget: int) -> Conversati
     return seen
 
 
-def fold_view(
-    conversation: Conversation, channel: str, seen: Conversation, fold: tuple[list[Turn], str]
-) -> None:
-    """Keep `channel`'s new summary of its view `seen`, up to the last of the turns it folded."""
-    folded, summary = fold
-    conversation.views[channel] = View(
-        summary.strip(),
-        fingerprint(folded[-1]),
-        outside=seen.summary_outside or any(turn.outside for turn in folded),
-        private=seen.summary_private or any(turn.private for turn in folded),
-    )
-
-
 def expire_outside(conversation: Conversation, idle: float, idle_s: float) -> int:
     """Drop what outside or private text marks once `idle` passed `idle_s`; return how much went.
 

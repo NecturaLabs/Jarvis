@@ -272,12 +272,6 @@ def typed(words: object, *, password: bool) -> None:
             del _typed[next(iter(_typed))]
 
 
-def typed_how(tool: str, args: Mapping[str, Any]) -> dict[str, object]:
-    """Return, for another process, whether a call typed a password; empty when nobody knows."""
-    password = _typed.get(_known(args.get(TYPING[tool]))) if tool in TYPING else None
-    return {} if password is None else {"typed": "password" if password else "words"}
-
-
 def _known(words: object) -> int:
     return hash(str(words).strip())
 

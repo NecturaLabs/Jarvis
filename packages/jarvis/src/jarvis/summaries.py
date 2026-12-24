@@ -69,15 +69,6 @@ def short_result(text: str, limit: int) -> str:
     return f"{wrapped['head']}{kept}{close}{note}"
 
 
-def short_reply(text: str, limit: int) -> str:
-    """Cut a remembered message, with the data in it still inside its wrapper."""
-    head, tag, data = text.partition("<data origin=")
-    if not tag or len(text) <= limit:
-        return excerpt(text, limit)
-    head = excerpt(head, limit // 3)
-    return head + short_result(tag + data, limit - len(head))
-
-
 def fair_share(sizes: list[int], room: int) -> int:
     """Return the longest each text may be for all to fit `room`: short ones leave theirs."""
     ordered = sorted(sizes)

@@ -22,7 +22,7 @@ Check, with file:line evidence for every finding:
    Words said over a running request steer it (`Steer`, `Hooks.steer`, ADR 0008 amended 2026-12-03): PC
    audio's steer only a request PC audio began and never pause or reach the owner's (the voice and the agent
    both refuse them, audited as `steer_refused`); the owner's steer any request, and over one PC audio began
-   take it over (`Request.take_over`, `taken_over`): it acts as the owner's, PC audio's words in it stay
+   take it over (`take_over` in `host-rs/gate/src/request.rs`, `taken_over`): it acts as the owner's, PC audio's words in it stay
    outside text so ADR 0042 refuses what only they asked for, the owner's marks carry over, and PC audio
    steers it no more. Words that bring a `pc_overlap` mark an owner's request lacks are
    a request of their own. A path that lets a steer change a request's origin, marks or `Request.words`

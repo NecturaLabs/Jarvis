@@ -2,18 +2,16 @@
 
 import json
 import math
-import os
 import re
 from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from itertools import starmap
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Self, cast
 
 from jarvis import operationdata
 from jarvis.contract import LIMITS, REPLIES, TEXTS
-from jarvis.grounding import MAX_KEPT, plain, taken_from
+from jarvis.grounding import MAX_KEPT
 from jarvis.jsonutil import unbroken
 from jarvis.numbersource import Sources, unsourced
 from jarvis.policy import Origin
@@ -166,27 +164,6 @@ class FileReference(NamedTuple):
     spelling: str = ""
 
 
-def place_of(path: str, root: str) -> str:
-    """Return where a write to `path` lands, "" when that cannot be told.
-
-    As the file tools find it (`Boundary`): a path without a folder is in Jarvis's own, `root`, and
-    links are followed.
-    """
-    try:
-        named = Path(path.strip()).expanduser()
-        return os.path.realpath(Path(root, named)) if root or named.is_absolute() else ""
-    except OSError, RuntimeError, ValueError:  # another user's home, or no path at all
-        return ""
-
-
-def _project(place: str, root: str) -> tuple[str, ...]:
-    """Return the folder just inside `root` that holds `place`, or `root` itself; () outside it."""
-    path = Path(place)
-    if not root or not place or ".." in path.parts or not path.is_relative_to(root):
-        return ()
-    return (root, *path.relative_to(root).parts[:-1][:1])
-
-
 class Heard(NamedTuple):
     """Outside text a request read, kept to tell a target the owner named from one a page wrote.
 
@@ -199,42 +176,6 @@ class Heard(NamedTuple):
     listing: bool = False
     entries: tuple[FileReference, ...] = ()
     prose: str = ""
-
-    def besides(self, path: str) -> str:
-        """Return the text a `path` that a listing printed is compared with.
-
-        Never the names in the listing, nothing of a file about itself, and nothing of the files of
-        a project in Jarvis's own folder about another of it: a command may change those as well.
-        """
-        if not self.listing:
-            return self.text
-        root = self.entries[0].namespace if self.entries else ""
-        place = place_of(path, root)
-        itself = bool(self.entries) and all(
-            (place and place == ref.path) or (ref.source == "read_file" and path == ref.spelling)
-            for ref in self.entries
-        )
-        project = _project(place, root)
-        shared = project and all(_project(ref.path, root) == project for ref in self.entries)
-        return "" if itself or shared else self.prose
-
-    def mentions_path(self, root: str, target: str, relative: str) -> bool:
-        """Keep both representations of outside data, excluding only the target's own label."""
-        text = self.text
-        if self.listing and self.origin == Origin.FILE.value:
-            names = [
-                ref.spelling for ref in self.entries if ref.namespace != root or ref.path != target
-            ]
-            text = "\n".join([self.prose, *names])
-        displayed = inert(text)
-        if displayed != text:
-            text = f"{text}\n{displayed}"
-        folded = plain(text)
-        for spelling in {relative, inert(relative)}:
-            leaf = plain(spelling.rsplit("/", 1)[-1])
-            if (leaf.strip() and leaf in folded) or taken_from(spelling, "", [(self.origin, text)]):
-                return True
-        return False
 
 
 def heard_row(heard: Heard) -> dict[str, object]:
@@ -500,26 +441,6 @@ class Request:
         self.steered.append(words)
         self.sources.give(words)
         self.tell(words)
-
-    def take_over(self, heard: str, *, pc_overlap: bool) -> None:
-        """Make a request PC audio began the owner's: the owner spoke over it (ADR 0008).
-
-        From now on it acts with the owner's authority. What PC audio said in it (`heard`) stays
-        outside text with its origin, so a side effect it steered is refused as for any owner's
-        request that read outside text (ADR 0042); the owner's words carry their own mark
-        (`pc_overlap`). A frozen record changes only here, once.
-        """
-        if not self.foreign:
-            return
-        changed = {
-            "foreign": False,
-            "delegated": False,
-            "pc_overlap": pc_overlap,
-        }
-        for name, value in changed.items():
-            # The record is frozen so nothing else changes whose it is; this is its one change.
-            object.__setattr__(self, name, value)  # ruff: ignore[unnecessary-dunder-call] - frozen
-        self.saw(Origin.PC_AUDIO.value, heard)
 
 
 @dataclass(frozen=True, slots=True)
