@@ -223,6 +223,59 @@ fn a_call_runs_or_not_as_the_shared_case_says() {
     );
 }
 
+/// Else a rule could go with no test to miss it.
+#[test]
+fn every_reason_of_the_gate_has_a_case() {
+    let cases = cases();
+    let mut reasons = HashSet::new();
+    let mut steered = HashSet::new();
+    for case in cases["calls"].as_array().unwrap() {
+        let answer = &case["answer"];
+        if answer["runs"] == true {
+            continue;
+        }
+        for line in answer["audit"].as_array().into_iter().flatten() {
+            let reason = line["reason"].as_str().or(line["event"].as_str()).unwrap();
+            reasons.insert(reason);
+            if reason == "not grounded in the owner's words" {
+                steered.extend(line["origin"].as_str());
+            }
+        }
+    }
+    for reason in [
+        "volume, heard in PC audio",
+        "serious, heard in PC audio",
+        "serious, PC audio just played",
+        "serious, scheduled",
+        "heard without the owner's grant",
+        "not available in the sandbox",
+        "not available to PC audio in the sandbox",
+        "private text, heard in PC audio",
+        "class deny",
+        "not grounded in the owner's words",
+        "after outside text",
+        "action_limit",
+        "tool_failed",
+    ] {
+        assert!(reasons.contains(reason), "{reason}");
+    }
+    for origin in [
+        "file",
+        "model",
+        "os_skill",
+        "pc_audio",
+        "picture",
+        "plugin_skill",
+        "process",
+        "shell",
+        "spotify",
+        "transcript",
+        "web",
+    ] {
+        assert!(steered.contains(origin), "{origin}");
+    }
+}
+
 /// As long as a request keeps, and in letters of one to four bytes.
 #[test]
 fn a_request_that_read_a_million_characters_is_decided_right() {

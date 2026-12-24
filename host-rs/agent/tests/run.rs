@@ -24,7 +24,7 @@ use jarvis_agent::{
     tool::{self, Desk, Done, Facts, Failed, Group, How},
     turn::{Remembered, Turn},
 };
-use jarvis_gate::Request;
+use jarvis_gate::{Args, Request};
 use jarvis_model::fault::Kind;
 use jarvis_services::Mode;
 use jarvis_system::scope::Stop;
@@ -1280,6 +1280,40 @@ impl<F: Fn(&tool::Asked<'_>) + Send + Sync> Group for Told<F> {
     fn run(&self, asked: &tool::Asked<'_>) -> Result<Done, Failed> {
         self.1.run(asked)
     }
+}
+
+/// Refuses each call as it is made ready.
+struct Refuses;
+
+impl Group for Refuses {
+    fn has(&self, _: &str) -> bool {
+        true
+    }
+
+    fn prepare(&self, _: &tool::Asked<'_>) -> Result<Args, Failed> {
+        Err(Failed::new(How::Refused, "only the user's own request may"))
+    }
+
+    fn run(&self, asked: &tool::Asked<'_>) -> Result<Done, Failed> {
+        nothing(asked)
+    }
+}
+
+#[test]
+fn what_a_tool_refuses_itself_stays_refused_though_the_gate_lets_it_through() {
+    let louder = calls(&[("pc_volume", json!({"percent": 20}))]);
+    let after = Ask::default().with(vec![louder, replies("No.")], Refuses);
+    let read = after.read();
+    assert!(
+        read.starts_with("Refused: only the user's own request may"),
+        "{read}"
+    );
+    let call = after.line("tool_call");
+    assert_eq!(
+        (&call["verdict"], &call["not_run"]),
+        (&json!("run"), &json!(true))
+    );
+    assert_eq!(after.line("tool_failed")["op"], "pc_volume");
 }
 
 #[test]
