@@ -53,6 +53,7 @@
     "cue": { "name": "waking" },
     "read": { "read": true },
     "seen": { "shows": true, "error": "" },
+    "download": { "ended": "The video is downloaded: Tides, in Downloads." },
     "row": { "event": { "event": "request" } },
     "done": { "reply": "It is noon.", "outcome": "completed" }
   },

@@ -9,6 +9,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{Receiver, channel},
     },
     thread,
@@ -137,6 +138,17 @@ fn ask_heard(
     home: &Home,
     words: &str,
     answers: Vec<Answers>,
+    heard: (&dyn Hears, &Stop),
+) -> After {
+    let modes = Changes(&home.place, Mutex::new(now));
+    ask_by((groups, &modes), home, words, answers, heard)
+}
+
+fn ask_by(
+    (groups, modes): (Groups, &dyn Modes),
+    home: &Home,
+    words: &str,
+    answers: Vec<Answers>,
     (hears, stop): (&dyn Hears, &Stop),
 ) -> After {
     let model = Arc::new(Scripted {
@@ -156,7 +168,7 @@ fn ask_heard(
         toolbox: Arc::new(Toolbox::new(here, Arc::new(Nowhere::default())).unwrap()),
         groups: &groups,
         models: &move |_, _| Ok(Box::new(lent.clone())),
-        modes: &Changes(&home.place, Mutex::new(now)),
+        modes,
         voice: Voice::default(),
         logs: None,
     };
@@ -301,6 +313,69 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     );
     let offered = |body: &Value| body["tools"].to_string().contains("\"coding\"");
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
+}
+
+/// Is stopped while it changes the mode, and only then takes longer than the voice service waits for a
+/// word.
+struct Slow<'a> {
+    changes: Changes<'a>,
+    stop: Stop,
+    rests: bool,
+}
+
+impl Slow<'_> {
+    fn ends(&self) {
+        self.stop.set();
+        thread::sleep(Duration::from_millis(5500));
+    }
+}
+
+impl Modes for Slow<'_> {
+    fn current(&self) -> Mode {
+        self.changes.current()
+    }
+
+    fn rest(&self, _: &dyn Fn(&str), _: &Mark<'_>) {
+        if self.rests {
+            self.ends();
+        }
+    }
+
+    fn switch(&self, to: Mode, tell: &dyn Fn(&str), mark: &Mark<'_>) -> Result<(), String> {
+        self.changes.switch(to, tell, mark)?;
+        self.ends();
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct StillEnds(AtomicUsize);
+
+impl Hears for StillEnds {
+    fn still_ends(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_change_of_mode_that_goes_on_after_a_stop_says_so() {
+    thread::scope(|scope| {
+        for rests in [true, false] {
+            scope.spawn(move || {
+                let home = Home::new(SETTINGS);
+                let (stop, hears) = (Stop::default(), StillEnds::default());
+                let slow = Slow {
+                    changes: Changes(&home.place, Mutex::new(Mode::Normal)),
+                    stop: stop.clone(),
+                    rests,
+                };
+                let mode = calls(&[("switch_model", json!({"mode": "coding"}))]);
+                let heard = (&hears as &dyn Hears, &stop);
+                ask_by((tools, &slow), &home, "Code it.", vec![mode], heard);
+                assert_eq!(hears.0.load(Ordering::Relaxed), 1, "{rests}");
+            });
+        }
+    });
 }
 
 #[test]

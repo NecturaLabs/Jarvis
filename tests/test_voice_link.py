@@ -4,7 +4,9 @@ A small script stands in for the program. What the program itself does is compar
 `test_voice_agent.py`.
 """
 
+import gc
 import json
+import queue
 import threading
 import time
 from dataclasses import replace
@@ -47,7 +49,9 @@ LINES: dict[str, Any] = json.loads(
     (Path(__file__).parents[1] / "contracts/voice_agent.json").read_text(encoding="utf-8")
 )
 ABOUT_A_REQUEST = {
-    kind: line for kind, line in LINES["from_agent"].items() if kind not in {"read", "seen"}
+    kind: line
+    for kind, line in LINES["from_agent"].items()
+    if kind not in {"read", "seen", "download"}
 }
 ABOUT = LINES["questions"]["tool"]["asks"]["about"]
 # How a script answers every request, after what it does with one.
@@ -102,11 +106,14 @@ def _agent(
     *ops: Operation,
     audit: Audit | None = None,
     authorized: Callable[[float | None], bool] = lambda _at: False,
+    downloaded: Callable[[str], None] = lambda _line: None,
 ) -> VoiceAgent:
     path = script if isinstance(script, Path) else script.path
     kept, tools = cast("AuditLog", audit or Audit()), Registry(ops)
     live = LINES["to_agent"]["ask"]["optional"]["live"]
-    service = Service(LINES["hello"], lambda: tools, authorized, lambda: live)
+    service = Service(
+        LINES["hello"], lambda: tools, authorized, lambda: live, downloaded=downloaded
+    )
     return VoiceAgent(path, kept, service)
 
 
@@ -411,6 +418,25 @@ def test_a_fault_of_a_hook_ends_the_request_and_not_the_program(program: Make) -
     assert script.starts == 1
 
 
+def test_after_a_fault_a_program_that_does_not_stop_answers_nothing_more(
+    program: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(voiceagent, "SILENT_S", 0.3)
+    script = program("tell('say', text='One.')\nif ask['words'] == 'Hi': time.sleep(20)\ndone()\n")
+    agent = _agent(script)
+
+    def speak(_text: str) -> None:
+        msg = "no speaker"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="no speaker"):
+        agent.handle("Hi", Hooks(speak=speak))
+    began = time.monotonic()
+    assert agent.handle("What time is it?", Hooks()) == "Noon."
+    assert time.monotonic() - began < 10
+    assert script.starts == 2
+
+
 READS = {"prime": "prompt", "prime_if_changed": "if_changed", "prime_conversation": "conversation"}
 
 
@@ -585,6 +611,28 @@ def test_a_tool_of_the_service_runs_beside_the_request(program: Make) -> None:
     assert agent.handle("Hi", Hooks(quiet=goes_on.set)) == "Nothing."
 
 
+def test_a_tool_waits_for_the_line_about_a_model_that_loads(program: Make) -> None:
+    asked = json.dumps(LINES["questions"]["tool"]["asks"]).replace('"facts"', '"run"')
+    script = program(
+        "tell('cue', name='waking')\n"
+        f"tell('question', question=7, what='tool', **json.loads({asked!r}))\n"
+        "while hear()['type'] != 'answer': pass\n"
+        "done()\n"
+    )
+    heard: list[str] = []
+
+    def waking() -> None:
+        time.sleep(0.3)
+        heard.append("One moment.")
+
+    def run(_args: dict[str, Any]) -> Result:
+        heard.append("a song")
+        return Result("Sang.")
+
+    assert _agent(script, _op(run)).handle("Sing", Hooks(waking=waking)) == "Noon."
+    assert heard == ["One moment.", "a song"]
+
+
 def test_a_tool_that_is_switched_off_during_a_request_does_nothing() -> None:
     ran: list[object] = []
 
@@ -711,3 +759,45 @@ def test_the_facts_of_a_call_are_those_of_the_tool() -> None:
     assert _step(tools, "facts") == {
         "said": {"serious": "it is loud", "unsteered": True, "withheld": ["a", "b"]}
     }
+
+
+# --- a download that goes on after its request ----------------------------------------------------
+
+BEGINS = "tell('download', ended=None)\n"
+
+
+def test_how_a_download_ended_is_told_after_its_request(program: Make) -> None:
+    ended = LINES["from_agent"]["download"]["ended"]
+    script = program(
+        f"{BEGINS}import threading\n"
+        f"over = {{'type': 'download', 'request': ask['request'], 'ended': {ended!r}}}\n"
+        "threading.Timer(0.5, say, [], over).start()\ndone()\n"
+    )
+    told: queue.SimpleQueue[str] = queue.SimpleQueue()
+    agent = _agent(script, downloaded=told.put)
+
+    assert agent.handle("Download it.", Hooks()) == "Noon."
+    assert told.empty()
+    assert told.get(timeout=5) == ended
+
+
+def test_a_download_that_ends_with_its_program_has_failed(program: Make) -> None:
+    told: queue.SimpleQueue[str] = queue.SimpleQueue()
+    script = program(f"{BEGINS}done()\nif ask['words'] == 'End.': break\n")
+    agent = _agent(script, downloaded=told.put)
+
+    assert agent.handle("End.", Hooks()) == "Noon."
+    assert told.get(timeout=5) == "The download failed."
+
+
+def test_a_download_ends_without_a_word_when_the_voice_service_does(program: Make) -> None:
+    told: list[str] = []
+    agent = _agent(program(f"{BEGINS}done()\n"), downloaded=told.append)
+    assert agent.handle("Download it.", Hooks()) == "Noon."
+
+    lines = [thread for thread in threading.enumerate() if thread.name == "jarvis-voice-agent"]
+    del agent
+    gc.collect()
+    for line in lines:
+        line.join(5)
+    assert told == []

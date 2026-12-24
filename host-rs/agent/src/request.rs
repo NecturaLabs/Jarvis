@@ -35,7 +35,7 @@ use crate::{
     model::Model,
     notes,
     room::fixed,
-    run::{Ended, Hears, Keeps, Works},
+    run::{Ended, Hears, Keeps, Works, ends_slowly},
     setup::{Setup, section},
     shared::Shared,
     shortcuts::{self, Reach},
@@ -457,7 +457,8 @@ impl Jarvis<'_> {
             held: Mutex::default(),
         };
         mark.hold();
-        self.modes.rest(&|line| hears.says(line), &mark);
+        let rests = || self.modes.rest(&|line| hears.says(line), &mark);
+        ends_slowly(hears, stop, rests);
         let when = today();
         let mut before: Option<(Turn, Session)> = None;
         loop {
@@ -703,7 +704,8 @@ impl Round<'_> {
             };
             self.mark.let_go();
             let tell = |line: &str| self.hears.says(line);
-            let done = jarvis.modes.switch(to, &tell, self.mark);
+            let switches = || jarvis.modes.switch(to, &tell, self.mark);
+            let done = ends_slowly(self.hears, self.stop, switches);
             self.mark.hold();
             done
         };

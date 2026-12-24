@@ -19,6 +19,7 @@ REPLY = "It is noon. The sun is high. Have a good day."
 
 ASKS = {"words": "What time is it?"}
 HEARD = {"words": "And <i>here</i>?", "whose": {"origin": "pc_audio"}}
+PLAIN = {**ASKS, "commands": "any"}
 # Of this computer, so the tool refuses it before it reaches anyone.
 PAGE: dict[str, object] = {"url": "http://127.0.0.1:9/"}
 CODES = calls(("switch_model", {"mode": "coding"}))
@@ -130,7 +131,46 @@ def _sandbox(side: Side) -> None:
     (side.state / "profile").write_text("sandbox\n", encoding="utf-8")
 
 
+def _download(url: str = "http://127.0.0.1:9/tides", kind: str = "video") -> Answer:
+    return calls(("media_download", {"url": url, "kind": kind}))
+
+
+def _no_folder(side: Side) -> None:
+    """Have a file where the folder for downloads would be."""
+    (side.root / "home" / "Downloads").write_text("", encoding="utf-8")
+
+
+GIVES = {"words": "Download the video at http://127.0.0.1:9/tides, please."}
+# Every way in which a request is not surely the user's own, or names no address.
+NOT_TO_DOWNLOAD = {
+    "that was not given": ({"words": "Download the video on that page."}, "I only download"),
+    "of another": ({"words": "Download http://127.0.0.1:9/waves."}, "I only download"),
+    "heard in PC audio": ({**HEARD, **GIVES}, "only the owner can ask for this"),
+    "heard in PC audio with a grant": (
+        {**GIVES, "granted": True, "whose": {"origin": "pc_audio"}},
+        "download that",
+    ),
+    "over PC audio": ({**GIVES, "overlap": True}, "download that"),
+    "that fell due": ({**GIVES, "whose": {"scheduled": True}}, "download that"),
+    "after a page": ({**GIVES, "whose": {"steered_by": ["web"]}}, "download that"),
+}
+
 TALKS = {
+    # No service manager of the user's is reached, so a download that began ends at once.
+    "a download": Talk([{**GIVES, "downloads": True}, ASKS], [_download(), said("It runs."), YES]),
+    "a download of the sound": Talk(
+        [{**GIVES, "downloads": True}], [_download(kind="audio"), said("It runs.")]
+    ),
+    "a download in the sandbox": Talk(
+        [{**GIVES, "downloads": True}], [_download(), said("It runs.")], before=_sandbox
+    ),
+    "a download without a folder": Talk(
+        [GIVES], [_download(), said("It cannot.")], before=_no_folder
+    ),
+    **{
+        f"a download {name}": Talk([ASKS, asked], [YES, _download(), said("No.")])
+        for name, (asked, _) in NOT_TO_DOWNLOAD.items()
+    },
     "in words": Talk([ASKS], [says(REPLY)]),
     "as a call": Talk([ASKS], [said(REPLY)]),
     "with a tool": Talk(
@@ -196,6 +236,17 @@ TALKS = {
         settings="[shell]\nenabled = true\n",
     ),
     "with PC audio silent": Talk([{**ASKS, "overlap": False}], [said("Noon.")]),
+    "a plain command": Talk([PLAIN, ASKS], [said("Two.")]),
+    "a plain command that fails": Talk(
+        [{**PLAIN, "words": "Pause."}, ASKS], [said("It does not."), said("Two.")]
+    ),
+    "a plain command of one word, where only more may be one": Talk(
+        [{**PLAIN, "words": "time", "commands": "multi_word"}, {**PLAIN, "words": "time"}],
+        [said("One.")],
+    ),
+    "a plain command with a name and more words": Talk(
+        [{**PLAIN, "words": "Jarvis, what day is it today please?"}, ASKS], [said("Two.")]
+    ),
     "heard in part": Talk(
         [{**ASKS, "heard": "It is noon."}, {"words": "And then?"}], [says(REPLY), says("Dusk.")]
     ),
@@ -580,6 +631,14 @@ def test_both_programs_answer_alike(name: str, tmp_path: Path) -> None:
     mine, theirs = TALKS[name].both(tmp_path, CHECKOUT)
     differs = "\n".join(unlike(mine.all(), theirs.all()))
     assert not differs, differs
+
+
+@pytest.mark.parametrize("name", NOT_TO_DOWNLOAD)
+def test_a_download_is_refused_unless_the_user_gave_the_address(name: str, tmp_path: Path) -> None:
+    spoke = TALKS[f"a download {name}"].with_program("rust", tmp_path, CHECKOUT)
+
+    assert NOT_TO_DOWNLOAD[name][1] in spoke.asked[2]["messages"][-1]["content"]
+    assert not (spoke.side.root / "home" / "Downloads").exists()
 
 
 def test_what_is_read_ahead_is_how_the_next_request_begins(tmp_path: Path) -> None:

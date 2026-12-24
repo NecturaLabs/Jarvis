@@ -1,12 +1,15 @@
-//! Videos that the model watches (`media/watch.py`). The toolbox downloads one and
-//! takes it apart in sandboxes. Its speech becomes text in the speech service, and its frames become
-//! pictures here.
+//! Videos that the model watches (`media/watch.py`), and those it downloads (`media/download.py`). The
+//! toolbox downloads one and, to watch it, takes it apart in sandboxes. Its speech becomes text in the
+//! speech service, and its frames become pictures here.
 
 use std::{
     any::Any,
     os::unix::fs::FileExt as _,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, LazyLock, Mutex, PoisonError,
+        mpsc::{Sender, channel},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,17 +25,22 @@ use jarvis_system::{
     scope::Stop,
 };
 use jarvis_tools_media::{FACTS, Piece, facts::say};
-use jarvis_tools_pc::{boundary::Boundary, failed::Kind};
+use jarvis_tools_pc::{
+    boundary::{Boundary, Opened},
+    failed::Kind,
+};
 use jarvis_tools_web::{
     address::{host, is_one_word},
     wire::Later,
 };
+use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::links::{Links, data_url, kept, runtime, text, withheld};
-use crate::tool::{Answers, Asked, Done, Facts, Failed, Group, How, ended};
+use crate::tool::{Answer, Answers, Asked, Done, Facts, Failed, Group, How, ended};
 
 const WATCHES: &str = "watch_video";
+const DOWNLOADS: &str = "media_download";
 /// The toolbox keeps nothing between two of these calls.
 const SESSION: &str = "media";
 /// For a call that hangs: each step of one has a limit of its own.
@@ -50,13 +58,16 @@ pub struct Videos {
 }
 
 impl Videos {
-    pub fn new(values: &Map<String, Value>, place: &Place, links: Arc<Links>) -> Self {
-        let models = values["data_dir"].as_str().unwrap_or_default();
-        let socket = runtime(place).join("speech.sock");
+    pub fn new(
+        values: &Map<String, Value>,
+        place: &Place,
+        links: Arc<Links>,
+        speech: Arc<Client>,
+    ) -> Self {
         Self {
             links,
             boundary: pc::boundary(values, place, true),
-            speech: Client::new(socket, "tool", Path::new(models), &values["audio"]),
+            speech,
         }
     }
 
@@ -247,6 +258,149 @@ impl Group for Videos {
         if let Some(links) = Links::before(memory) {
             self.links = links;
         }
+    }
+}
+
+/// Hears that a request of this name set a download going, and later in one line how that ended.
+pub type Tells = Arc<dyn Fn(&str, Option<&str>) + Send + Sync>;
+
+/// Downloads that the request does not wait for. How one ended is told to whoever still runs then.
+pub struct Downloads {
+    pub tells: Tells,
+    /// Where the socket of a download's own proxy goes.
+    pub sockets: PathBuf,
+}
+
+/// The first word of a download goes to the call that waits for it.
+struct Begun {
+    request: String,
+    tells: Tells,
+    first: Mutex<Sender<Value>>,
+}
+
+impl Answers for Begun {
+    fn started(&self, text: &str, note: &str) {
+        (self.tells)(&self.request, None);
+        let first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = first.send(json!({"text": text, "note": note}));
+    }
+}
+
+/// Whether these words name the address, as it stands there or without what a sentence put after it.
+fn names(words: &str, url: &str) -> bool {
+    static ADDRESS: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s\x1c-\x1f<>"'`]+"#).ok());
+    let found = ADDRESS
+        .as_ref()
+        .into_iter()
+        .flat_map(|of| of.find_iter(words));
+    found.map(|found| found.as_str()).any(|found| {
+        found == url || found.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}']) == url
+    })
+}
+
+/// The address, when the user gave it in their own words of this request.
+fn given<'a>(asked: &Asked<'a>) -> Result<&'a str, Failed> {
+    asked.moment.allows(&OwnerOnly {
+        action: say("download", "action", &[]),
+        allow_delegated: false,
+        allow_scheduled: false,
+        allow_overlap: false,
+        allowed_outside: Some(Vec::new()),
+    })?;
+    let url = text(asked.args, "url").trim_matches(is_space);
+    let scheme = split(url).and_then(|parts| parts.scheme);
+    let is_link = matches!(scheme.as_deref(), Some("http" | "https"));
+    if is_link && is_one_word(url) && names(&asked.moment.request.owner(), url) {
+        return Ok(url);
+    }
+    Err(Failed::new(How::Refused, say("download", "not_given", &[])))
+}
+
+/// Where downloads go: into the user's own folder for them, or into that of the profile for trying things
+/// out.
+fn folder(place: &Place) -> PathBuf {
+    let home = Path::new(place.home());
+    let own = place
+        .sandbox
+        .then(|| Opened::default().in_sandbox().workspace(home));
+    own.unwrap_or_else(|| home.into()).join("Downloads")
+}
+
+impl Group for Downloads {
+    fn has(&self, tool: &str) -> bool {
+        tool == DOWNLOADS
+    }
+
+    fn facts(&self, asked: &Asked<'_>) -> Result<Facts, Failed> {
+        Ok(Facts {
+            withheld: withheld(DOWNLOADS, asked.args),
+            ..Facts::default()
+        })
+    }
+
+    fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
+        let (url, desk) = (given(asked)?, asked.desk);
+        let args = json!({
+            "url": url,
+            "audio": text(asked.args, "kind") == "audio",
+            "folder": folder(&desk.place),
+            "home": desk.place.home(),
+            "sockets": self.sockets,
+        });
+        let (first, begun) = channel();
+        let begins = Begun {
+            request: desk.request.clone(),
+            tells: self.tells.clone(),
+            first: Mutex::new(first),
+        };
+        let (tells, request) = (self.tells.clone(), desk.request.clone());
+        let failed = || say("download", "failed", &[]);
+        let over = move |answer: Answer| {
+            let said = answer.read("").unwrap_or_default();
+            tells(&request, Some(said["line"].as_str().unwrap_or(&failed())));
+        };
+        // The toolbox ends it by its own limit. This is for one that hangs.
+        let within = Duration::from_secs_f64(FACTS.limits.download_s + 600.0);
+        let answer = desk.set_going(
+            DOWNLOADS,
+            args,
+            Value::Null,
+            within,
+            SESSION,
+            begins,
+            &begun,
+            over,
+        )?;
+        let said = answer.read(&failed())?;
+        let Some(text) = said["text"].as_str() else {
+            let why = said["failed"]["text"].as_str();
+            return Err(Failed::new(How::Failed, why.unwrap_or(&failed())));
+        };
+        Ok(Done {
+            note: said["note"].as_str().unwrap_or_default().into(),
+            has_acted: true,
+            ..Done::of(text)
+        })
+    }
+
+    fn summary(&self, asked: &Asked<'_>) -> String {
+        let site = host(text(asked.args, "url"));
+        let that = || say("download", "that", &[]);
+        let site = if site.is_empty() { that() } else { site };
+        let kind = match text(asked.args, "kind") {
+            "" => "video",
+            kind => kind,
+        };
+        say("download", "does", &[("kind", kind), ("site", &site)])
+    }
+
+    fn kept(&self, text: &str) -> String {
+        kept(text)
+    }
+
+    fn withheld(&self, tool: &str, args: &Args) -> Vec<String> {
+        withheld(tool, args)
     }
 }
 

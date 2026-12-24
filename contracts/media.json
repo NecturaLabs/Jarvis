@@ -32,6 +32,10 @@
   "bot_check": "not a bot",
   "said": {
     "download": {
+      "action": "download that",
+      "does": "download the {kind} from {site}",
+      "that": "that address",
+      "not_given": "I only download from an address you said or typed yourself in this request. Say or paste the address, and ask again.",
       "busy": "a download is already running; one runs at a time. Say so when it ends.",
       "not_started": "the download could not start: {why}",
       "started": "Started downloading the {kind} from {site}. I'll say when it is in {folder}.",

@@ -199,9 +199,9 @@ class Downloads(download.Downloads):
         return super()._start(args)
 
     @override
-    def _ended(self, line: str) -> None:
+    def tell(self, line: str) -> None:
         self._computer.over()
-        super()._ended(line)
+        super().tell(line)
 
 
 class Watcher(watch.Watcher):

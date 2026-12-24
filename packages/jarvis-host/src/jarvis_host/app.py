@@ -1247,7 +1247,8 @@ def _voice_agent(
     def sees() -> bool:
         return reads_pictures(mode_state.effective(config, mode_state.current()))
 
-    return voiceagent.VoiceAgent(program, audit, voiceagent.Service(about, *now, sees))
+    downloaded = download.downloads(config.tools).tell
+    return voiceagent.VoiceAgent(program, audit, voiceagent.Service(about, *now, sees, downloaded))
 
 
 def build(  # ruff: ignore[too-many-parameters, too-many-locals, too-many-statements] - what each front end sets, and the setup of both modes

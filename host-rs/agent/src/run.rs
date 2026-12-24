@@ -67,6 +67,25 @@ pub(crate) const REPLIES: &str = "no_action";
 pub(crate) const OWNER: &str = "owner_speech";
 /// How often the front hears of a tool that a request which is over still waits for.
 const STILL_ENDS: Duration = Duration::from_secs(5);
+
+/// Does what may go on for long once `stop` is set, and says meanwhile that it still ends.
+pub fn ends_slowly<T>(hears: &dyn Hears, stop: &Stop, does: impl FnOnce() -> T) -> T {
+    let (goes_on, over) = channel::<()>();
+    thread::scope(|scope| {
+        let says = thread::Builder::new().name("jarvis-ends".into());
+        // Without a thread to be had nobody says it.
+        let _ = says.spawn_scoped(scope, move || {
+            while over.recv_timeout(STILL_ENDS) == Err(RecvTimeoutError::Timeout) {
+                if stop.is_set() {
+                    hears.still_ends();
+                }
+            }
+        });
+        let done = does();
+        drop(goes_on);
+        done
+    })
+}
 /// Calls that are ways to go on, and no actions.
 const GO_ON: [&str; 4] = ["think_harder", "switch_model", "use_tools", REPLIES];
 
@@ -425,7 +444,7 @@ impl Works<'_> {
             return Default::default(); // no such words change the mode
         };
         self.keeps(&wanted, &told);
-        let arguments = Value::Object(wanted.args.clone()).to_string();
+        let arguments = dumps(&wanted.args.clone().into());
         let function = json!({"name": wanted.name, "arguments": arguments});
         turn.work = vec![
             json!({

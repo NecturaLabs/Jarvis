@@ -33,15 +33,13 @@ use serde_json::{Map, Value, json};
 use crate::{
     ahead::What,
     call::{PC_AUDIO, Whose},
-    endings,
-    groups::{self, service},
+    endings, groups,
     modes::Shared,
     request::{Beside, Jarvis, Reply, Wish},
     run::{Hears, OWNER, Over},
     server::Servers,
     shortcuts::Reach,
     talk::Live,
-    tool::Group,
 };
 
 /// The longest line the service may send.
@@ -203,7 +201,11 @@ impl Link {
         let _ = self.tell(&json!({"type": "read", "request": request, "read": read}));
     }
 
-    /// Ends what waits for the service, as it is gone.
+    /// Tells that a request set a download going, or in one line how that `ended`.
+    fn downloads(&self, request: &str, ended: Option<&str>) {
+        let _ = self.tell(&json!({"type": "download", "request": request, "ended": ended}));
+    }
+
     /// Says whether the picture shows it, or why nobody knows.
     fn was_seen(&self, request: &str, shows: Result<bool, String>) {
         let (shows, error) = match shows {
@@ -214,6 +216,7 @@ impl Link {
         let _ = self.tell(&about);
     }
 
+    /// Ends what waits for the service, as it is gone.
     fn is_over(&self) {
         *lock(&self.open) = None;
         if let Some((_, now)) = &*lock(&self.running) {
@@ -567,15 +570,13 @@ fn answers(
     let mut settings = place.settings().map_err(|refused| refused.0)?.values;
     let servers = Servers::of(&mut settings, &place)?;
     let own = |values: &Map<String, Value>, place: &Place, session: &str| {
-        let link = link.clone();
+        let (link, hears) = (link.clone(), link.clone());
         let asks = move |request: &str, mut about: Value| {
             about["request"] = request.into();
             link.ask(about)
         };
-        // Before the others, of which one says that no voice service runs.
-        let mut all: Vec<Box<dyn Group>> = vec![Box::new(service::Service(Box::new(asks)))];
-        all.extend(groups::all(values, place, session));
-        all
+        let tells = move |request: &str, ended: Option<&str>| hears.downloads(request, ended);
+        groups::of_the_service(Box::new(asks), Arc::new(tells), values, place, session)
     };
     let jarvis = Jarvis {
         front: Front::Voice,
@@ -595,6 +596,8 @@ fn answers(
         logs: Some(&|labels| labelled(&labels)),
     };
     let mut talk = jarvis.talk()?;
+    let speech = groups::speech(&settings, &place);
+    let _warm = groups::Warm::of(&settings, &place, speech, toolbox);
     while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
         talk.live.clone_from(&job.live);
         let wish = match &job.asks {
@@ -754,11 +757,14 @@ mod tests {
             service.recorded(&json!({"event": "request"}));
             service.link.was_read("r", Some(true));
             service.link.was_seen("r", Ok(true));
+            service
+                .link
+                .downloads("r", Some("The video is downloaded."));
             let (text, outcome) = ("It is noon.".into(), "completed");
             done(&service, &Reply { text, outcome });
         }
         let mut told = Vec::new();
-        for _ in 0..13 {
+        for _ in 0..14 {
             let said = line(&mut ends);
             let kind = said["type"].as_str().unwrap().to_owned();
             let mut wanted = names(&CONTRACT["from_agent"][&kind]);

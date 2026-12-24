@@ -25,8 +25,8 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   against it. A line that makes no sense ends the program, and the service says that the request got lost. It is never
   made again, as its tools may have done something.
 - **Whose words they are is said by the service alone**, by how they were heard, and never read from the words.
-- `program` under `[agent]` chooses: `"python"` is the loop as it was, `"rust"` this program. Python then keeps an agent
-  only to look at pictures for watches.
+- `program` under `[agent]` chooses: `"python"` is the loop as it was, `"rust"` this program. Python's own agent then
+  answers nothing.
 
 ### Whose request it is
 
@@ -86,8 +86,21 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
 - A call that was decided before the words came is not made. The model reads them first.
 - Words over the sentence that says why there is no answer begin the request again, but only when it did nothing yet:
   a second run would do the same again. Python's loop began it again in either case.
-- A program that is told to stop has 30 seconds to end, or to say that a tool still runs. Then the service starts
-  another, and the request counts as stopped.
+- A program that is told to stop has 30 seconds to end, or to say that a tool or a change of mode still runs. Then the
+  service starts another, and the request counts as stopped.
+
+### Downloads
+
+- A download (`media_download`) goes on in the program after its request, also when the user stops that one. The
+  program says when it begins and, in one line, how it ended, and the service says that line like a notice.
+- When the program ends with a download under way, the service says that the download failed.
+
+### Spotify
+
+- The program loads the user's library at its start and once in each `library_refresh_s`, so that no request waits for
+  it. Python still loads its own, for the names that help the speech model.
+- A name that was heard wrongly is found by how it sounds. The program asks the speech service for that (ADR 0069), and
+  goes by the spelling alone while that service is gone.
 
 ## Consequences
 

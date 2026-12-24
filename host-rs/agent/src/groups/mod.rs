@@ -24,17 +24,28 @@ mod spotify;
 mod stats;
 mod web;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use jarvis_services::Place;
+use jarvis_speech::Client;
+pub use media::{Downloads, Tells};
 use serde_json::{Map, Value};
+pub use spotify::Warm;
 
 use crate::tool::Group;
+
+/// The way to the speech service, with these settings.
+pub(crate) fn speech(values: &Map<String, Value>, place: &Place) -> Arc<Client> {
+    let models = values["data_dir"].as_str().unwrap_or_default();
+    let socket = links::runtime(place).join("speech.sock");
+    Client::new(socket, "tool", Path::new(models), &values["audio"])
+}
 
 /// Every group there is, for one conversation.
 pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
     let links = Arc::new(links::Links::new(values, place));
     let listed = Arc::<listed::Listed>::default();
+    let speech = speech(values, place);
     vec![
         Box::new(own::Own),
         Box::new(profile::Profile),
@@ -49,9 +60,9 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(screen::Screen::default()),
         Box::new(sound::Sound),
         Box::new(documents::Documents::new(values, place)),
-        Box::new(spotify::Music::new(values, place)),
+        Box::new(spotify::Music::new(values, place, speech.clone())),
         Box::new(web::Web(links.clone())),
-        Box::new(media::Videos::new(values, place, links.clone())),
+        Box::new(media::Videos::new(values, place, links.clone(), speech)),
         Box::new(browser::Browsing::new(values, place, links)),
     ]
 }
@@ -63,4 +74,25 @@ pub fn go_on(groups: &mut [Box<dyn Group>], before: &[Box<dyn Group>]) {
             group.go_on(memory);
         }
     }
+}
+
+/// The same for the voice service, with the tools that only it can do. `tells` hears of a download that
+/// goes on after its request.
+pub fn of_the_service(
+    asks: service::Asks,
+    tells: Tells,
+    values: &Map<String, Value>,
+    place: &Place,
+    session: &str,
+) -> Vec<Box<dyn Group>> {
+    // Before the others, of which one says that no voice service runs.
+    let mut all: Vec<Box<dyn Group>> = vec![
+        Box::new(service::Service(asks)),
+        Box::new(Downloads {
+            tells,
+            sockets: links::runtime(place),
+        }),
+    ];
+    all.extend(self::all(values, place, session));
+    all
 }

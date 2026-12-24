@@ -6,6 +6,7 @@ given holds the requests as JSON.
 
 import gc
 import json
+import queue
 import sys
 import threading
 import time
@@ -19,8 +20,10 @@ from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
+from jarvis.shortcuts import Reach
 from jarvis_host import modes
 from jarvis_host.app import Jarvis, build
+from jarvis_host.media import download
 from jarvis_host.pc import hearing
 from jarvis_host.pc.hearing import Listening, PcHearing
 from jarvis_host.voices import VoiceControl
@@ -113,6 +116,7 @@ class Voice:
             pc_echo=self.asked.get("echo", ""),
             pc_overlap=self.asked.get("overlap"),
             pc_wake_gap_s=self.asked.get("wake_gap_s"),
+            commands=Reach(self.asked.get("commands", "none")),
             session=lambda name: self.note("session", bool(name)),
         )
 
@@ -141,14 +145,14 @@ def _looks(jarvis: Jarvis, condition: str) -> object:
         return "nobody knows"
 
 
-def _chooses(what: str, to: str) -> None:
-    """Have somebody else choose the mode, one used so many seconds ago, or the profile."""
-    if what == "profile":
-        paths.profile_file().write_text(f"{to}\n", encoding="utf-8")
-        return
-    mode, _, ago = to.partition(" ")
-    used = time.time() - float(ago or 0)
-    write_private_json(modes.state_file(), {"version": 1, "mode": mode, "used": used})
+def _chooses(asked: dict[str, Any]) -> None:
+    """Have somebody else choose the mode, one used so many seconds ago, and the profile."""
+    if "profile" in asked:
+        paths.profile_file().write_text(f"{asked['profile']}\n", encoding="utf-8")
+    if "mode" in asked:
+        mode, _, ago = asked["mode"].partition(" ")
+        used = time.time() - float(ago or 0)
+        write_private_json(modes.state_file(), {"version": 1, "mode": mode, "used": used})
 
 
 def main() -> None:
@@ -176,12 +180,12 @@ def main() -> None:
 
     live = {"hears_pc": config.load().audio.listen_to_pc}
 
+    ends: queue.SimpleQueue[str] = queue.SimpleQueue()
+    download.downloads(config.load().tools).speak_with(ends.put)
     jarvis = begun()
     came: list[dict[str, object]] = []
     for asked in asks:
-        for what in ("mode", "profile"):
-            if what in asked:
-                _chooses(what, asked[what])
+        _chooses(asked)
         if "voice" in asked:
             control.reload(lambda _before, voice=asked["voice"]: voice)
         live["hears_pc"] = asked.get("hears_pc", live["hears_pc"])
@@ -204,6 +208,8 @@ def main() -> None:
         reply = jarvis.answers.handle(asked["words"], voice.hooks(), **whose)
         took = time.monotonic() - began
         came.append({"reply": reply, "told": voice.told, "took": took})
+        if asked.get("downloads"):
+            came.append({"downloaded": ends.get(timeout=30)})
     print(json.dumps(came))
 
 
