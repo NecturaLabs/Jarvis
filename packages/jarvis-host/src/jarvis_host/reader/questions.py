@@ -13,6 +13,7 @@ import logging
 import re
 import select
 import time
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -41,6 +42,12 @@ LARGEST: Final = 32 * 1024 * 1024  # bytes of one whole message
 HEARD_S: Final = 30.0  # for the bytes of a page, which the program has already
 _HALF: Final = re.compile(r"[\ud800-\udfff]")  # half a character, which no message can hold
 _NO_BROWSER: Final = "there is no browser here"
+
+
+def raised(error: Exception) -> str:
+    """Return what kind of error it is and which line raised it: its words may repeat a request."""
+    last = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{type(error).__name__} at {Path(last.filename).name}:{last.lineno}"
 
 
 def say_whole(line: wire.Wire, words: dict[str, Any], data: bytes = b"") -> None:
@@ -103,8 +110,7 @@ def answers(
             except wire.WireError, OperationStoppedError:
                 pass  # the program is gone, or no longer wants it
             except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - its words may repeat what was asked
-                kind = type(exc).__name__
-                LOG.error("A question for the reader broke off: %s", kind)  # ruff: ignore[logging-error-instead-of-exception] - as above
+                LOG.error("A question for the reader broke off: %s", raised(exc))  # ruff: ignore[logging-error-instead-of-exception] - as above
             finally:
                 talk.line.close()
 

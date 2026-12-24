@@ -248,7 +248,7 @@ def test_a_fault_is_logged_without_its_words(
     monkeypatch.setattr(questions, "hear_whole", breaks)
     asker = _Asker(ups, {"what": "page", "url": URL, "kind": "", "content_type": ""})
     asker.answering.join(10)
-    assert "RuntimeError" in caplog.text
+    assert "RuntimeError at test_reader_questions.py:" in caplog.text
     assert "words of a page" not in caplog.text
 
 
