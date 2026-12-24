@@ -126,7 +126,7 @@ impl Pc for Test {
 
     fn space(&self, folder: &Path) -> Option<Space> {
         if folder == Path::new("/hangs") {
-            thread::sleep(SOON * 2);
+            thread::sleep(SOON);
         }
         Some(Space {
             total: 100 * GIB,
