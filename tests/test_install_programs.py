@@ -770,6 +770,21 @@ def test_folders_that_others_can_write_to_are_not_used(
     assert not computer.calls()
 
 
+def test_the_command_that_shuts_the_folders_names_each_that_is_open(computer: Computer) -> None:
+    """As a clone under `umask 002` leaves them. Run as it is said, it is enough."""
+    damage(computer.builds / computer.digest / CTL)
+    places = [computer.root, computer.root / "host-rs", computer.root / "host-rs/target"]
+    for place in places:
+        place.chmod(0o775)
+
+    said = computer.repair().stderr
+
+    command = said.partition("Forbid that first: ")[2]
+    subprocess.run(["/usr/bin/bash", "-c", command], check=True, env={"PATH": "/usr/bin"})
+    assert not [place for place in places if place.stat().st_mode & 0o022]
+    assert computer.repair().returncode == 0
+
+
 def test_a_dry_run_only_looks(computer: Computer) -> None:
     damage(computer.builds / computer.digest / CTL)
     before = {path: path.lstat().st_ctime_ns for path in computer.folder.rglob("*")}

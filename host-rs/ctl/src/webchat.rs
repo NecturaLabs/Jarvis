@@ -89,7 +89,7 @@ impl Failed {
 /// they have Python start it.
 ///
 /// Nothing serves in its place when it cannot be used: the owner chose it, and is told what to do.
-pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done<Option<Answer>> {
+pub fn serve(asked: &Asked, environment: &Path, place: &Place) -> Done<Option<Answer>> {
     let python = environment.join(PYTHON);
     // In the words of the program itself, for whoever reads the unit's journal.
     let refused = |why: String| Undone::new(&said("wrong", &[("why", &why)]), REFUSED);
@@ -103,7 +103,7 @@ pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done<Option
     command
         .arg("serve")
         .arg(python)
-        .args(options)
+        .args(asked.in_full())
         .env(LARGE.0, LARGE.1);
     let goes = Answer::Goes(Box::new(move || {
         let (why, fix) = match program {

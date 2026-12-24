@@ -81,8 +81,8 @@ see that the Rust programs are there. Until now it started the new Python for th
 - **`jarvis-ctl finish <Python environment> <phase>` does it.** The programs are in place before the new version is asked for
   anything, so the program is there. Python only shows that the services which are still Python load.
 - **The old way in stays for one release after 1.0.** An installed Jarvis has the line that it runs in the new Python in
-  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, and does nothing else. An
-  update that goes back to such a version reads that version's contract and asks its Python.
+  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, ends it when it is
+  told to end, and does nothing else. An update that goes back to such a version reads that version's contract and asks its Python.
 - **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
 - **The script `jarvisctl` starts nothing in place of its program.** Without one that runs it started Python, and for a damaged
   one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`

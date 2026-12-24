@@ -42,9 +42,12 @@ case $name:$1 in
   uv:sync)
     mkdir -p .venv/bin
     ln -sf "$INSTALL_BIN/jarvisctl" .venv/bin/jarvisctl
+    rm -f "$INSTALL_CALLS.pulled"
     ln -sf "$INSTALL_BIN/python" .venv/bin/python
     ;;
   jarvisctl:setup)
+    # The command of before a pull has no answer to one of now: 1 for a module that is gone, say.
+    [[ ! -f "$INSTALL_CALLS.pulled" ]] || exit 1
     program=host-rs/target/release/jarvis-ctl
     [[ -x $program || -x $XDG_STATE_HOME/jarvis-host/checkout/$program ]] || exit 127
     if [[ ${2:-} == --has-run-config ]]; then
@@ -250,6 +253,42 @@ def test_an_install_whose_programs_are_gone_gets_them_and_keeps_its_config(
     calls = (tmp_path / "calls").read_text(encoding="utf-8")
     assert calls.index("cargo build") < calls.index("jarvisctl update --apply")
     assert "--run-config" not in calls.replace("--has-run-config", "")
+
+
+def test_after_a_pull_by_hand_the_environment_and_the_programs_come_first(
+    tmp_path: Path, install: Install
+) -> None:
+    """Neither the command nor the program of before may know what the new code asks them."""
+    assert install("--run-config", str(_strata_config())).returncode == 0
+    (tmp_path / "calls.pulled").touch()
+    program = _checkout() / "host-rs/target/release/jarvis-ctl"
+    program.unlink()
+    (tmp_path / "calls").unlink()
+
+    done = install("--non-interactive")
+
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    steps = ("uv sync --locked", "jarvisctl setup --has-run-config", "jarvisctl update --apply")
+    assert [calls.index(step) for step in steps] == sorted(calls.index(step) for step in steps)
+    assert not hostprogram.outdated(_checkout())
+    assert "--run-config" not in calls.replace("--has-run-config", "")
+
+
+@pytest.mark.parametrize("code", [2, 127])
+def test_a_command_that_never_answers_ends_the_install_with_why(
+    tmp_path: Path, install: Install, code: int
+) -> None:
+    assert install("--run-config", str(_strata_config())).returncode == 0
+    refuses = tmp_path / "bin" / "jarvisctl"
+    refuses.unlink()
+    refuses.write_text(f"#!/bin/bash\necho why not >&2\nexit {code}\n", encoding="utf-8")
+    refuses.chmod(0o755)
+
+    done = install("--non-interactive")
+
+    assert done.returncode == 1
+    assert done.stderr == ("why not\njarvis install: could not read the existing Jarvis config.\n")
 
 
 def test_a_missing_browser_stops_the_install_with_how_to_get_it(
