@@ -166,6 +166,8 @@ pub struct Failed {
     pub note: String,
     /// As that of [`Done`].
     pub waited: Duration,
+    /// What kind of failure it is, where that is not told by `how`.
+    pub category: &'static str,
 }
 
 impl Failed {
@@ -176,6 +178,7 @@ impl Failed {
             origin: OWN.into(),
             note: String::new(),
             waited: Duration::ZERO,
+            category: "",
         }
     }
 

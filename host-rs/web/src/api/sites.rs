@@ -22,7 +22,7 @@ use crate::{
     words::strip,
 };
 
-pub(super) const VISIBILITY: [&str; 2] = jarvis_contracts::CHOICES.at("site_visibility").names();
+pub const VISIBILITY: [&str; 2] = jarvis_contracts::CHOICES.at("site_visibility").names();
 /// Where hosted pages are.
 pub const PREFIX: &str = "/sites/";
 const SITE: jarvis_contracts::Json = jarvis_contracts::LIMITS.at("site");

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from jarvis.web.page import Page
     from jarvis_host.reader.lookups import LookUps
-    from jarvis_host.web.browser import View
+    from jarvis_host.web.browser import Browser, View
 
 LOG = logging.getLogger(__name__)
 LARGEST: Final = 32 * 1024 * 1024  # bytes of one whole message
@@ -196,15 +196,12 @@ class _Session:
             ups.browsing.program,
             Path(asked["root"]),
             idle_close_s=question["idle"],
+            allow_workspace_root=asked["whole"],
             make=make,
         )
 
     def do(self, said: dict[str, Any]) -> tuple[dict[str, Any], bytes]:
-        """Do one thing, within the seconds that its request still has.
-
-        Raises:
-            GarbledError: it is nothing that can be done.
-        """
+        """Do one thing, within the seconds that its request still has."""
         self._until = time.monotonic() + said["left"]
         browser, data = self.browser, b""
         told: dict[str, Any]
@@ -236,8 +233,24 @@ class _Session:
                 shot = browser.screenshot(said["part"])
                 told, data = {"title": shot.title, "urls": shot.urls}, shot.data
             case _:
-                raise wire.GarbledError
+                told = _tried(browser, said)
         return told, data
+
+
+def _tried(browser: Browser, said: dict[str, Any]) -> dict[str, Any]:
+    """Try or measure what the user builds, as the program put it together.
+
+    Raises:
+        GarbledError: it is nothing that can be done.
+    """
+    match said["do"]:
+        case "act":
+            return {"view": _view(browser.preview_action(said["commands"], said["page"]))}
+        case "observe":
+            state, build = browser.observe(), browser.preview_build
+            return {"state": state, "build": "" if build is None else build()}
+        case _:
+            raise wire.GarbledError
 
 
 def _view(view: View) -> dict[str, Any]:

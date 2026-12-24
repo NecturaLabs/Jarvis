@@ -7,7 +7,7 @@
 
 use std::{
     any::Any,
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{
         Arc, LazyLock, Mutex, MutexGuard, PoisonError,
@@ -27,17 +27,24 @@ use jarvis_program::words::fill;
 use jarvis_reader::{Lease, Question, Talk};
 use jarvis_secrets::typed::{TYPED, typed};
 use jarvis_services::Place;
-use jarvis_tools_web::{address::host, text::cut_inert};
+use jarvis_tools_web::{
+    address::{host, one_site},
+    reading::is_verification,
+    text::cut_inert,
+};
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::{
-    links::{Links, WEB, data_url, kept, page_chars, reason, runtime, text, withheld},
+    links::{self, Links, WEB, data_url, kept, page_chars, reason, runtime, text, withheld},
     shown,
 };
-use crate::tool::{Asked, Done, Facts, Failed, GATE, Group, How, ended, stopped};
+use crate::{
+    observed::{self, Observed},
+    tool::{Asked, Done, Facts, Failed, GATE, Group, How, ended, stopped},
+};
 
 const OPENS: &str = "browser_open";
 const PREVIEWS: &str = "browser_preview";
@@ -57,6 +64,17 @@ const LINES: usize = 200;
 const LEAST: usize = 200;
 /// The argument that a bound call has where words stand for others.
 const HIDES: &str = "hidden";
+/// Those of Jarvis Web: which view of a preview was meant, what the browser is told, and whether a picture
+/// is of a preview.
+const VIEWED: &str = "generation";
+const TOLD: &str = "commands";
+const PRIVATE: &str = "private_preview";
+/// The most of what a preview says of itself.
+const MEASURED: usize = 1200;
+/// How much of a build's name is said.
+const BUILD: usize = 12;
+/// In place of the address of a preview's server.
+const SERVER: &str = "[preview]";
 
 /// Words of `contracts/web.json`.
 fn say(what: &str, with: &[(&str, &str)]) -> String {
@@ -140,6 +158,21 @@ struct State {
     /// Numbers what was bound, and each use of the web's browser.
     serial: u64,
     uses: u64,
+    of_web: OfWeb,
+}
+
+/// What Jarvis Web keeps besides: a preview there may change with each step of the work.
+#[derive(Default)]
+struct OfWeb {
+    /// The path of the preview, to open it again.
+    path: String,
+    /// Which view of it was the last.
+    generation: u64,
+    /// The references as they are shown, new ones for each view, with those of the browser.
+    references: HashMap<String, String>,
+    shown: u64,
+    /// The sites that a call named or that were asked about.
+    allowed: HashSet<String>,
 }
 
 /// What the modes of a conversation share.
@@ -157,6 +190,8 @@ impl Shared {
 
     fn end_preview(&self, state: &mut State) {
         state.preview = None;
+        state.of_web.path.clear();
+        state.of_web.references.clear();
         self.in_preview.store(false, Ordering::Relaxed);
     }
 }
@@ -173,6 +208,7 @@ pub struct Browsing {
 impl Browsing {
     pub fn new(values: &Map<String, Value>, place: &Place, links: Arc<Links>) -> Self {
         let has_workspace = || Some(pc::boundary(values, place, true)?.workspace.is_some());
+        let is_of_web = links.is_of_web();
         let files = || {
             Some(json!({
                 "files": values["files"],
@@ -180,6 +216,8 @@ impl Browsing {
                 "home": place.home(),
                 "protected": pc::protected(values, place)?,
                 "workspace": has_workspace()?,
+                // The folder of a web chat's files is all there is, so it may be a page itself.
+                "whole": is_of_web,
                 "root": runtime(place).join("preview"),
             }))
         };
@@ -329,7 +367,14 @@ impl Browsing {
     // --- reading --------------------------------------------------------------------------------
 
     /// Words what a page shows: its address, a part of its text and the elements it offers.
-    fn page(&self, asked: &Asked<'_>, state: &State, view: View, part: usize) -> Done {
+    fn page(
+        &self,
+        asked: &Asked<'_>,
+        state: &mut State,
+        view: View,
+        part: usize,
+    ) -> Result<Done, Failed> {
+        self.may_show(state, &view)?;
         let names = view.elements.iter().map(|Element(_, _, name)| &**name);
         let texts: Vec<_> = std::iter::once(&*view.text).chain(names).collect();
         let is_preview = state.preview.is_some();
@@ -340,9 +385,13 @@ impl Browsing {
             .elements
             .into_iter()
             .map(|Element(at, role, name)| Element(at, role, hide(&name)));
-        let elements: Vec<_> = elements.collect();
+        let mut elements: Vec<_> = elements.collect();
         let site = host(&view.url);
-        let head = if title.is_empty() {
+        let head = if is_preview && self.is_of_web() {
+            state.of_web.view(&mut elements);
+            let path = split(&address).map(|parts| parts.path).unwrap_or_default();
+            format!("Private static preview {path}: {title}")
+        } else if title.is_empty() {
             say("page", &[("address", &address)])
         } else {
             let with = [("title", &*title), ("host", &site), ("address", &address)];
@@ -383,11 +432,192 @@ impl Browsing {
             });
             lines.push(listed);
         }
-        Done {
+        let text = self.without_server(state, lines.join("\n"));
+        Ok(Done {
             origin: "web".into(),
             note: notes.join(" "),
-            ..Done::of(cut_inert(&lines.join("\n"), room))
+            ..Done::of(cut_inert(&text, room))
+        })
+    }
+
+    // --- in Jarvis Web --------------------------------------------------------------------------
+
+    fn is_of_web(&self) -> bool {
+        self.shared.links.is_of_web()
+    }
+
+    /// A text without the address of the preview's server, which says nothing and changes each time.
+    fn without_server(&self, state: &State, text: String) -> String {
+        match &state.preview {
+            Some((_, server)) if self.is_of_web() && !server.is_empty() => {
+                text.replace(server, SERVER)
+            }
+            _ => text,
         }
+    }
+
+    /// Refuses a page of the web that is a verification screen, or on a site that the server does not let
+    /// this user reach. A page can move on by itself, so each one that is shown comes by here.
+    fn may_show(&self, state: &mut State, view: &View) -> Result<(), Failed> {
+        if !self.is_of_web() || state.preview.is_some() {
+            return Ok(());
+        }
+        if is_verification(&view.title, &view.text) {
+            self.shared.links.challenged(&[&view.url]);
+            let words = links::say("answers", "challenge", &[]);
+            return Err(failed(words).said_by("web", ""));
+        }
+        self.may_reach(state, &view.url)
+    }
+
+    /// Asks before a page is reached or shown whose site no call named. When it may not be, the browser is
+    /// closed, so that nothing of it is read.
+    fn may_reach(&self, state: &mut State, address: &str) -> Result<(), Failed> {
+        let site = one_site(address);
+        if !self.is_of_web() || (!site.is_empty() && state.of_web.allowed.contains(&site)) {
+            return Ok(());
+        }
+        let whys = self.shared.links.leaves(&[address.to_owned()]);
+        match whys.into_iter().next() {
+            Some(why) if why.is_empty() => {
+                state.of_web.allowed.insert(site);
+                Ok(())
+            }
+            why => {
+                self.shared.end_preview(state);
+                state.web = None;
+                Err(Failed {
+                    category: "blocked",
+                    ..Failed::new(How::Refused, why.unwrap_or_default())
+                })
+            }
+        }
+    }
+
+    /// The browser's own reference for one that the model wrote.
+    fn native(&self, state: &State, written: &str) -> Result<String, Failed> {
+        let at = reference(written)?;
+        if !self.is_of_web() || state.preview.is_none() {
+            return Ok(at);
+        }
+        let native = state.of_web.references.get(&at).cloned();
+        native.ok_or_else(|| failed("This reference expired. Use the latest preview.".into()))
+    }
+
+    /// Opens a preview again that the browser closed because nobody used it. Nothing is done twice in it.
+    fn reopened(&self, asked: &Asked<'_>, state: &mut State) -> Result<(), Failed> {
+        let is_idle = self.is_of_web()
+            && state.preview.is_some()
+            && !state.of_web.path.is_empty()
+            && self.view(asked, state).is_none();
+        if is_idle {
+            let path = state.of_web.path.clone();
+            if !self.previewed(asked, state, &path, 1)?.is_ok {
+                return Err(failed("The current preview could not be reopened.".into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// What the open preview says of itself, and what tells this build of it from others.
+    fn measured(
+        &self,
+        asked: &Asked<'_>,
+        state: &mut State,
+    ) -> Result<(Map<String, Value>, String), Trouble> {
+        let mut said = self.told(asked, state, json!({"do": "observe"}), false)?.0;
+        let build = said["build"].as_str().unwrap_or_default().to_owned();
+        let Value::Object(measured) = said["state"].take() else {
+            return Err(Trouble::Failed(say("slow", &[])));
+        };
+        Ok((measured, build))
+    }
+
+    /// Adds to what a preview shows what was measured of it, and whether that is what `check` asks for.
+    /// `before` is what was measured before something was done.
+    fn observed(
+        &self,
+        asked: &Asked<'_>,
+        state: &mut State,
+        page: Done,
+        before: Option<&Map<String, Value>>,
+        check: &str,
+    ) -> Result<Done, Trouble> {
+        let (after, build) = self.measured(asked, state)?;
+        let has = |list: &str| {
+            let list = after.get(list).and_then(Value::as_array);
+            list.is_some_and(|list| !list.is_empty())
+        };
+        let is_whole = !build.is_empty() && observed::is_loaded(&after) && !has("failed");
+        let shows = |before| check.is_empty() || observed::compare(before, &after, check);
+        let is_ok = is_whole && before.is_none_or(shows);
+        let measured = Value::from(after.clone()).to_string();
+        let measured = state.passwords.left_out(&measured);
+        let measured: String = measured.chars().take(MEASURED).collect();
+        let measured = self.without_server(state, measured);
+        let named: String = build.chars().take(BUILD).collect();
+        let named = if named.is_empty() {
+            "incomplete"
+        } else {
+            &named
+        };
+        let headroom = WEB["answers"]["headroom"].as_u64().unwrap_or_default();
+        let room = page_chars(asked.desk, usize::try_from(headroom).unwrap_or_default());
+        let text = format!("Output manifest {named}. {measured}\n{}", page.text);
+        let note = if !is_whole {
+            "A preview asset or response was missing. Check the build and reopen it.".into()
+        } else if check.is_empty() {
+            page.note.clone()
+        } else {
+            let outcome = if is_ok { "passed" } else { "failed" };
+            format!("Measured {check}: {outcome}. {}", page.note)
+        };
+        let size = |name: &str| after.get(name).and_then(Value::as_u64).unwrap_or_default();
+        Ok(Done {
+            text: cut_inert(&text, room).to_owned(),
+            note,
+            is_ok,
+            has_acted: before.is_some(),
+            observed: Some(Box::new(Observed {
+                build,
+                check: check.into(),
+                has_errors: !after.contains_key("errors") || has("errors"),
+                initial: before.map(observed::initial_state).unwrap_or_default(),
+                viewport: (size("width"), size("height")),
+            })),
+            ..page
+        })
+    }
+
+    /// Only what the user builds is clicked in a web chat.
+    fn may_act(&self, state: &State) -> Result<(), Failed> {
+        if self.is_of_web() && state.preview.is_none() {
+            let why =
+                "browser_act is only allowed on a local browser_preview page, not public websites";
+            return Err(Failed::new(How::Refused, why));
+        }
+        Ok(())
+    }
+
+    /// Binds an action in a preview to the view that it was meant for. None: it is a click or typing.
+    fn bind_action(&self, asked: &Asked<'_>, state: &mut State) -> Result<Option<Args>, Failed> {
+        let action = asked.args.get("action").and_then(Value::as_str);
+        if action == Some("observe") {
+            self.reopened(asked, state)?;
+        }
+        let commands = observed::commands(asked.args).ok_or_else(|| {
+            failed("Give one preview action and only its required arguments.".into())
+        })?;
+        let view = self.view(asked, state);
+        let view = view.ok_or_else(|| failed("Open a fresh preview.".into()))?;
+        if action.unwrap_or("element") == "element" {
+            return Ok(None);
+        }
+        let mut bound = asked.args.clone();
+        bound.insert(VIEWED.into(), state.of_web.generation.into());
+        bound.insert(TOLD.into(), json!(commands));
+        bound.insert("page".into(), view.url.into());
+        Ok(Some(bound))
     }
 
     fn open(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
@@ -401,7 +631,7 @@ impl Browsing {
         if url.is_empty() && link.is_empty() {
             let view = self.view(asked, &mut state);
             let view = view.ok_or_else(|| failed(say("nothing_on", &[])))?;
-            return Ok(self.page(asked, &state, view, part));
+            return self.page(asked, &mut state, view, part);
         }
         let address = if link.is_empty() {
             // The preview's own server is in nobody's search, and its browser reaches nothing else.
@@ -411,48 +641,83 @@ impl Browsing {
             } else {
                 let address = self.shared.links.address(asked, json!({"admit": url}))?;
                 self.shared.end_preview(&mut state);
+                state.of_web.allowed.insert(one_site(&address)); // the call named it
                 address
             }
         } else {
-            let what = json!({"do": "link", "ref": reference(link)?});
+            let what = json!({"do": "link", "ref": self.native(&state, link)?});
             let said = self.told(asked, &mut state, what, false);
             let said = said.map_err(|trouble| trouble.of("unopened"))?.0;
             let address = said["address"].as_str().unwrap_or_default().to_owned();
             let is_preview = state.preview.is_some();
             self.shared.links.found(&address, &[], is_preview);
-            address
+            if self.is_of_web() && !is_preview {
+                let address = self
+                    .shared
+                    .links
+                    .address(asked, json!({"admit": address}))?;
+                self.may_reach(&mut state, &address)?;
+                address
+            } else {
+                address
+            }
         };
         let view = self.seen(asked, &mut state, opens(&address), false);
         let view = view.map_err(|trouble| trouble.of("unopened"))?;
-        Ok(self.page(asked, &state, view, part))
+        self.page(asked, &mut state, view, part)
     }
 
     fn preview(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let mut state = self.shared.state();
-        self.shared.end_preview(&mut state);
+        self.previewed(
+            asked,
+            &mut state,
+            text(asked.args, "path"),
+            part(asked.args),
+        )
+    }
+
+    fn previewed(
+        &self,
+        asked: &Asked<'_>,
+        state: &mut State,
+        path: &str,
+        part: usize,
+    ) -> Result<Done, Failed> {
+        self.shared.end_preview(state);
         let mut files = self.files.clone();
         let files = files.as_mut().ok_or_else(|| failed(say("away", &[])))?;
-        files["path"] = text(asked.args, "path").into();
+        files["path"] = path.into();
         let begun = self.begun(asked, Some(files));
         let (open, address) = begun.map_err(|trouble| trouble.of("unpreviewed"))?;
         let origin = origin(&address).unwrap_or_default();
         state.preview = Some((open, origin));
         self.shared.in_preview.store(true, Ordering::Relaxed);
+        state.of_web.path = path.into();
         let opens = json!({"do": "open", "url": address});
-        match self.seen(asked, &mut state, opens, false) {
-            Ok(view) => Ok(self.page(asked, &state, view, part(asked.args))),
-            Err(trouble) => {
-                self.shared.end_preview(&mut state);
-                Err(trouble.of("unpreviewed"))
+        let page = match self.seen(asked, state, opens, false) {
+            Ok(view) => {
+                let page = self.page(asked, state, view, part)?;
+                if self.is_of_web() {
+                    self.observed(asked, state, page, None, "")
+                } else {
+                    Ok(page)
+                }
             }
+            Err(trouble) => Err(trouble),
+        };
+        if !page.as_ref().is_ok_and(|page| page.is_ok) {
+            self.shared.end_preview(state);
         }
+        page.map_err(|trouble| trouble.of("unpreviewed"))
     }
 
     fn show(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let mut state = self.shared.state();
-        if self.view(asked, &mut state).is_none() {
-            return Err(failed(say("nothing_open", &[])));
-        }
+        self.reopened(asked, &mut state)?;
+        let view = self.view(asked, &mut state);
+        let view = view.ok_or_else(|| failed(say("nothing_open", &[])))?;
+        self.may_show(&mut state, &view)?;
         let part = part(asked.args);
         let shoots = json!({"do": "screenshot", "part": part});
         let shot = self.told(asked, &mut state, shoots, false);
@@ -460,6 +725,12 @@ impl Browsing {
         let title = said["title"].as_str().unwrap_or_default();
         let title = state.passwords.left_out(title);
         let urls = said["urls"].as_array();
+        let is_private = self.is_of_web() && state.preview.is_some();
+        for url in urls.into_iter().flatten().filter_map(Value::as_str) {
+            if !is_private {
+                self.may_reach(&mut state, url)?;
+            }
+        }
         let last = urls.and_then(|urls| urls.last()?.as_str());
         let site = host(last.unwrap_or_default());
         let title = if title.is_empty() { &site } else { &title };
@@ -473,16 +744,27 @@ impl Browsing {
                 failed(say("unshown", &[("why", &why)]))
             })
         };
+        let look = || {
+            let look = made(&name, const { PICTURE.at("side").whole() as u32 })?;
+            Ok((name.clone(), data_url(look.mime, &look.bytes)))
+        };
+        if is_private {
+            // Nothing of the work is kept among the pictures of the chat.
+            return Ok(Done {
+                origin: "web".into(),
+                looks: vec![look()?],
+                ..Done::of(format!("Private preview capture {part}."))
+            });
+        }
         let picture = made(title, SHOWN_SIDE)?;
         let path = shown::keep(&self.pictures, &picture)
             .map_err(|error| failed(say("unkept", &[("why", &reason(&error))])))?;
-        let look = made(&name, const { PICTURE.at("side").whole() as u32 })?;
         let caption = say("caption", &[("title", title), ("host", &site)]);
         Ok(Done {
             origin: "web".into(),
             note: say("shown", &[]),
             picture: Some((path.display().to_string(), caption)),
-            looks: vec![(name, data_url(look.mime, &look.bytes))],
+            looks: vec![look()?],
             ..Done::of(say("screen", &[("number", &number), ("host", &site)]))
         })
     }
@@ -493,7 +775,13 @@ impl Browsing {
     /// there then.
     fn bind(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
         let mut state = self.shared.state();
-        let at = reference(text(asked.args, "element"))?;
+        self.may_act(&state)?;
+        if self.is_of_web()
+            && let Some(bound) = self.bind_action(asked, &mut state)?
+        {
+            return Ok(bound);
+        }
+        let at = self.native(&state, text(asked.args, "element"))?;
         let view = self.view(asked, &mut state);
         let gone = || failed(say("no_element", &[]));
         let view = view.ok_or_else(gone)?;
@@ -518,6 +806,9 @@ impl Browsing {
             typed(ACTS, asked.args, is_password || holds_one);
         }
         let mut bound = asked.args.clone();
+        if self.is_of_web() {
+            bound.insert(VIEWED.into(), state.of_web.generation.into());
+        }
         for (name, value) in [("element", &at), ("role", &role), ("name", &name)] {
             bound.insert(name.into(), value.as_str().into());
         }
@@ -564,6 +855,11 @@ impl Browsing {
 
     fn act(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let mut state = self.shared.state();
+        self.may_act(&state)?;
+        let meant = asked.args.get(VIEWED).and_then(Value::as_u64);
+        if self.is_of_web() && meant != Some(state.of_web.generation) {
+            return Err(failed("The preview changed. Use the latest view.".into()));
+        }
         let mut args = asked.args.clone();
         let mut is_password = false;
         if let Some(number) = args.get(HIDES).and_then(Value::as_u64) {
@@ -577,7 +873,11 @@ impl Browsing {
         let page = of(GATE["tools"]["asked"].as_str().unwrap_or_default());
         let expect = [of("element"), of("role"), of("name")];
         let words = of("text").trim_matches(is_space);
-        let what = if words.is_empty() {
+        let commands = args.get(TOLD).filter(|_| self.is_of_web());
+        let acts = commands.is_none_or(|commands| *commands != json!([]));
+        let what = if let Some(commands) = commands {
+            json!({"do": "act", "commands": commands, "page": page})
+        } else if words.is_empty() {
             json!({
                 "do": "click",
                 "expect": expect,
@@ -594,9 +894,39 @@ impl Browsing {
                 "password": is_password,
             })
         };
-        let view = self.seen(asked, &mut state, what, true);
+        let before = if self.is_of_web() {
+            let before = self.measured(asked, &mut state);
+            Some(before.map_err(|trouble| trouble.of("undone"))?.0)
+        } else {
+            None
+        };
+        let view = self.seen(asked, &mut state, what, acts);
         let view = view.map_err(|trouble| trouble.of("undone"))?;
-        Ok(self.page(asked, &state, view, 1))
+        let page = self.page(asked, &mut state, view, 1)?;
+        let Some(before) = before else {
+            return Ok(page);
+        };
+        let check = text(asked.args, "expect");
+        let observed = self.observed(asked, &mut state, page, Some(&before), check);
+        observed.map_err(|_| {
+            self.shared.end_preview(&mut state);
+            let why = "The input was sent but the result could not be checked.";
+            Failed::new(How::Uncertain, why)
+        })
+    }
+}
+
+impl OfWeb {
+    /// Begins another view, whose elements get references that none had before.
+    fn view(&mut self, elements: &mut [Element]) {
+        self.generation += 1;
+        self.references.clear();
+        for Element(at, _, _) in elements {
+            self.shown += 1;
+            let shown = format!("e{}", self.shown);
+            self.references
+                .insert(shown.clone(), std::mem::replace(at, shown));
+        }
     }
 }
 
@@ -916,10 +1246,14 @@ impl Group for Browsing {
 
     fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
         if asked.tool.name == ACTS {
-            self.bind(asked)
-        } else {
-            Ok(asked.args.clone())
+            return self.bind(asked);
         }
+        let mut args = asked.args.clone();
+        if asked.tool.name == SHOWS && self.is_of_web() {
+            let is_preview = self.shared.in_preview.load(Ordering::Relaxed);
+            args.insert(PRIVATE.into(), is_preview.into());
+        }
+        Ok(args)
     }
 
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {

@@ -118,16 +118,20 @@ pub enum Source {
     Elsewhere(String),
 }
 
-/// Whether the page is a verification screen: by its title and what it asks for, both.
 fn is_challenge(page: &Page) -> bool {
+    is_verification(&page.title, &page.text)
+}
+
+/// Whether a page is a verification screen: by its title and what it asks for, both.
+pub fn is_verification(title: &str, text: &str) -> bool {
     let line = |text: &str| one_line(&folded(text));
-    let title = line(&page.title);
+    let title = line(title);
     let title = title.trim_end_matches(['.', '…']);
     let mut screens = FACTS.verification_screens.iter();
     screens
         .find(|screen| screen.titles.iter().any(|one| one == title))
         .is_some_and(|screen| {
-            let text = line(&page.text);
+            let text = line(text);
             let said = |either: &Vec<String>| either.iter().any(|words| text.contains(&**words));
             screen.says.iter().all(said)
         })

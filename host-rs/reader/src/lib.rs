@@ -62,6 +62,17 @@ impl Told {
             first,
         }
     }
+
+    /// The same, started by another command and with one more variable.
+    #[must_use]
+    pub fn started_as(&self, command: Vec<String>, more: (String, String)) -> Self {
+        let mut told = Self {
+            command,
+            ..self.clone()
+        };
+        told.environment.extend([more]);
+        told
+    }
 }
 
 /// What it is asked. All but a look-up are answered by [`Talk::whole`], and `left` is how many seconds

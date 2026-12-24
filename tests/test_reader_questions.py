@@ -20,6 +20,7 @@ from jarvis_host.reader.lookups import LookUps
 from jarvis_host.reader.pages import Pages
 from jarvis_host.reader.questions import hear_whole, say_whole
 from jarvis_host.speechproc.wire import MAX_BYTES, GarbledError, Wire
+from jarvis_host.web import inspection
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -225,6 +226,7 @@ def test_a_preview_serves_only_what_may_be_written(
             "home": str(tmp_path),
             "protected": [],
             "workspace": False,
+            "whole": False,
             "root": str(tmp_path / "preview"),
         },
     )
@@ -237,6 +239,59 @@ def test_a_preview_serves_only_what_may_be_written(
         assert agent.calls[-1][0][-1] == "close"
     else:
         assert said["kind"] == "refused"
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_whole_workspace_is_a_page_only_where_there_is_nothing_else(
+    ups: LookUps,
+    agent: FakeAgentBrowser,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    whole: bool,
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "index.html").write_bytes(HTML)
+    asker = _browser(
+        ups,
+        {
+            "path": str(work),
+            "files": FilesConfig(workspace=str(work)).model_dump(mode="json"),
+            "sandbox": False,
+            "home": str(tmp_path),
+            "protected": [],
+            "workspace": True,
+            "whole": whole,
+            "root": str(tmp_path / "preview"),
+        },
+    )
+    said, _ = asker.heard()
+    if not whole:
+        assert "failed" in said
+        return
+    page = said["address"]
+    assert "view" in asker.told(do="open", url=page)[0]
+    answer = agent._result
+
+    def measured(command: list[str]) -> dict[str, Any]:
+        told = {
+            inspection.OBSERVE: {"result": {"status": 200, "y": 40}},
+            "console": {"messages": [{"type": "warning", "text": "slow"}]},
+            "errors": {"errors": []},
+        }
+        return told.get(command[-1]) or answer(command)
+
+    monkeypatch.setattr(agent, "_result", measured)
+    seen = asker.told(do="observe")[0]
+    assert (seen["state"]["y"], seen["state"]["errors"]) == (40, ["slow"])
+    assert isinstance(seen["build"], str)
+    wheel = [["mouse", "wheel", "40", "0"]]
+    assert "view" in asker.told(do="act", commands=wheel, page=page)[0]
+    assert wheel[0] in agent.commands()
+    moved = asker.told(do="act", commands=wheel, page=page + "other")[0]
+    assert moved["failed"] == "Open the preview again before acting."
+    asker.leaves()
 
 
 def test_a_fault_is_logged_without_its_words(

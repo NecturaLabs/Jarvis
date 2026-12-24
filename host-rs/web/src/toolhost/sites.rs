@@ -15,7 +15,7 @@ use super::{
     record::{Ask, Record, site_folder},
     refused::{No, Why},
 };
-use crate::release;
+use crate::{api::sites::VISIBILITY, release};
 
 const SAID: Json = TEXTS.at("site_check");
 const CHECK: Json = Json::new(include_str!("../../../../contracts/gate.json"))
@@ -169,8 +169,7 @@ impl Sites {
         let intent = record.work.task.get("site").to_owned();
         // What is hosted lies outside the workspace: only a build needs the right to change files.
         let is_allowed = CHANGES.contains(&&*scope) || (scope == "COMMAND" && action != "build");
-        let is_wanted =
-            intent == action || (action == "build" && matches!(&*intent, "public" | "private"));
+        let is_wanted = intent == action || (action == "build" && VISIBILITY.contains(&&*intent));
         if !is_allowed || !is_wanted {
             return Err(no(SAID.at("not_asked").words()));
         }

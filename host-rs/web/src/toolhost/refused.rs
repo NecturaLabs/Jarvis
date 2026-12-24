@@ -39,7 +39,7 @@ pub struct No {
 
 impl From<Failed> for No {
     fn from(failed: Failed) -> Self {
-        let (why, category) = match failed.how {
+        let (why, usual) = match failed.how {
             How::Failed => (Why::Failed, ""),
             How::Refused => (Why::Refused, ""),
             // The model has to see something first.
@@ -47,6 +47,10 @@ impl From<Failed> for No {
             How::Stopped => (Why::Stopped, ""),
             How::Uncertain => (Why::Uncertain, ""),
             How::Broken => (Why::Broken, ""),
+        };
+        let category = match failed.category {
+            "" => usual,
+            category => category,
         };
         Self {
             origin: failed.origin,

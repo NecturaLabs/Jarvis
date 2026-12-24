@@ -2,25 +2,33 @@
 """Stands in for `jarvis-reader`: a browser whose every page has the same few elements.
 
 A page repeats what was typed into it, and one at `/deaf` ends the talk when something is clicked.
-One at `/still` never opens, and one at `/numb` never answers a click.
+One at `/still` never opens, and one at `/numb` never answers a click. One at `/check` is a
+verification screen. A preview is scrolled by the wheel alone. One of `idle` has closed by itself
+when it is first looked at, and one of `half` misses a part of its page.
 """
 
 import json
 import os
 import socket
 import threading
+from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote
 
 # What is never answered, and where.
 UNANSWERED = {("open", "still"), ("click", "numb")}
+SIZES = {"x": 0, "inner": -1, "width": 390, "height": 844, "pageWidth": 390, "pageHeight": 2000}
+PICTURE = Path(__file__).parent.parent / "dot.png"
+# The previews that closed by themselves.
+closed: list[str] = []
 
 
-def say_whole(lines: IO[bytes], words: dict[str, Any]) -> None:
-    """Send words that may be longer than a line."""
+def say_whole(lines: IO[bytes], words: dict[str, Any], picture: bytes = b"") -> None:
+    """Send words that may be longer than a line, and a picture."""
     data = json.dumps(words).encode()
-    lines.write(json.dumps({"sizes": [len(data), 0]}).encode() + b"\n")
-    lines.write(json.dumps({"bytes": len(data)}).encode() + b"\n" + data)
+    lines.write(json.dumps({"sizes": [len(data), len(picture)]}).encode() + b"\n")
+    for part in filter(None, (data, picture)):
+        lines.write(json.dumps({"bytes": len(part)}).encode() + b"\n" + part)
     lines.flush()
 
 
@@ -36,6 +44,15 @@ def view(url: str, typed: str) -> dict[str, Any]:
     """Return what the page shows after `typed` was typed into it."""
     fields = ["textbox", "Name"], ["textbox", "Secret"], ["textbox", "File"]
     elements = [["link", "Next"], *fields, ["button", f"Send {typed}"]]
+    if url.endswith("/check"):
+        text = "Verifying you are human."
+        return {
+            "url": url,
+            "title": "Just a moment...",
+            "text": text,
+            "elements": [],
+            "withheld": False,
+        }
     return {
         "url": url,
         "title": "Tides",
@@ -45,36 +62,62 @@ def view(url: str, typed: str) -> dict[str, Any]:
     }
 
 
+def aside(said: dict[str, Any], url: str | None, path: str, scrolled: int) -> tuple[Any, ...]:
+    """Return what is told of one thing that shows no page, with its picture."""
+    match said["do"]:
+        case "observe":
+            state = {**SIZES, "y": scrolled, "status": 200, "controls": "a", "errors": []}
+            state |= {"failed": ["style.css"]} if "half" in path else {}
+            return ({"state": state, "build": "ab" * 32},)
+        case "screenshot":
+            return {"title": "Tides", "urls": [url]}, PICTURE.read_bytes()
+        case "link" | "href":
+            return ({"address": "https://next.example/r?token=" + "a1b2c3d4" * 6},)
+        case "input_type":
+            kinds = {"e3": "password", "e4": "file"}
+            return ({"type": kinds.get(said["ref"], "text")},)
+    return ()
+
+
+def is_lost(said: dict[str, Any], url: str | None) -> bool:
+    """Return whether the program is wrong about the page or its field."""
+    is_moved = said["do"] in {"act", "fill"} and said["page"] != url
+    return is_moved or (said["do"] == "fill" and said["password"] != (said["expect"][0] == "e3"))
+
+
+def wheeled(commands: list[list[str]]) -> int:
+    """Return how far these scroll."""
+    return sum(int(command[2]) for command in commands if command[1] == "wheel")
+
+
 def talk(asked: dict[str, Any], ours: socket.socket) -> None:
     """Do in one browser what is said, until the talk ends."""
     lines = ours.makefile("rwb")
-    path = (asked["preview"] or {}).get("path", "")
+    path = asked["preview"]["path"] if asked["preview"] else ""
     if "shut" in path:
         why = {"failed": "it is shut", "kind": "refused", "origin": "file", "note": "Go on."}
         say_whole(lines, why)
         return
-    url, typed = None, ""
+    url, typed, scrolled = None, "", 0
     say_whole(lines, {"address": "http://127.0.0.1:9/index.html" if path else ""})
     while True:
         said = hear_whole(lines)
         place = said.get("url") or url or ""
         if (said["do"], place.rpartition("/")[2]) in UNANSWERED:
             continue
+        if told := aside(said, url, path, scrolled):
+            say_whole(lines, *told)
+            continue
+        if is_lost(said, url):
+            return
         match said["do"]:
-            case "open":
-                url, typed = place, ""
-            case "link" | "href":
-                say_whole(lines, {"address": "https://next.example/r?token=" + "a1b2c3d4" * 6})
-                continue
-            case "input_type":
-                kinds = {"e3": "password", "e4": "file"}
-                say_whole(lines, {"type": kinds.get(said["ref"], "text")})
-                continue
-            case "fill":
-                is_bound = said["page"] == url
-                if not is_bound or said["password"] != (said["expect"][0] == "e3"):
-                    return
-                typed = said["text"]
+            case "view" if "idle" in path and path not in closed:
+                closed.append(path)
+                url = None
+            case "act":
+                scrolled += wheeled(said["commands"])
+            case "open" | "fill":
+                url, typed = place, said.get("text", "")
             case "click" if place.endswith("/deaf"):
                 ours.shutdown(socket.SHUT_RDWR)
                 return

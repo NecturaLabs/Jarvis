@@ -27,11 +27,13 @@ use std::sync::Arc;
 use jarvis_services::Place;
 use serde_json::{Map, Value};
 
+pub use links::{Leaves, Links, OfWeb};
+
 use crate::tool::Group;
 
 /// Every group there is, for one conversation.
 pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box<dyn Group>> {
-    let links = Arc::new(links::Links::new(values, place));
+    let links = Arc::new(Links::new(values, place));
     let listed = Arc::<listed::Listed>::default();
     vec![
         Box::new(own::Own),
@@ -51,6 +53,21 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
         Box::new(media::Videos::new(values, place, links.clone())),
         Box::new(browser::Browsing::new(values, place, links)),
     ]
+}
+
+/// Those of one request in Jarvis Web, and the links that they share.
+pub fn of_web(
+    values: &Map<String, Value>,
+    place: &Place,
+    web: OfWeb,
+) -> (Vec<Box<dyn Group>>, Arc<Links>) {
+    let links = Arc::new(Links::of_web(values, place, web));
+    let groups: Vec<Box<dyn Group>> = vec![
+        Box::new(calc::Calculator),
+        Box::new(web::Web(links.clone())),
+        Box::new(browser::Browsing::new(values, place, links.clone())),
+    ];
+    (groups, links)
 }
 
 /// Lets the groups of a mode go on with what those of the mode before remember.

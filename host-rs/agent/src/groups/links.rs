@@ -29,6 +29,7 @@ use jarvis_system::scope::Stop;
 use jarvis_toolbox::{Call, Toolbox};
 use jarvis_tools_web::{address::site_of, wire::Later};
 use rustix::time::{ClockId, clock_gettime};
+use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
@@ -110,6 +111,20 @@ pub fn runtime(place: &Place) -> PathBuf {
     }
 }
 
+/// Says of each address why it may not be reached, or nothing when it may.
+pub type Leaves = Arc<dyn Fn(&[String]) -> Vec<String> + Send + Sync>;
+
+/// What the links of one request in Jarvis Web go by.
+pub struct OfWeb {
+    /// The record of the chat's links, as the requests before left it.
+    pub record: Value,
+    /// Asks the server, which judges what leaves for a tester.
+    pub leaves: Leaves,
+    /// How the reader is started, and where its packages lie.
+    pub reader: Vec<String>,
+    pub packages: String,
+}
+
 #[derive(Default)]
 struct Known {
     /// Addresses that the toolbox was not told of yet.
@@ -121,6 +136,8 @@ struct Known {
     /// The record as the toolbox last told it, and which change of it that was.
     record: Value,
     seen: u64,
+    /// The pages that a verification screen stood in the place of in the browser.
+    challenges: Vec<String>,
 }
 
 pub struct Links {
@@ -133,6 +150,8 @@ pub struct Links {
     /// The program that drives a browser.
     pub browser: Option<PathBuf>,
     shown: PathBuf,
+    /// Judges what is reached, in Jarvis Web alone.
+    leaves: Option<Leaves>,
 }
 
 impl Links {
@@ -161,6 +180,57 @@ impl Links {
             reader: OnceLock::new(),
             browser: program,
             shown: shown::folder(place),
+            leaves: None,
+        }
+    }
+
+    /// Those of a request in Jarvis Web.
+    pub fn of_web(values: &Map<String, Value>, place: &Place, web: OfWeb) -> Self {
+        let links = Self::new(values, place);
+        let known = Known {
+            has_web: web.record["web"] == true,
+            record: web.record,
+            ..Known::default()
+        };
+        Self {
+            known: Mutex::new(known),
+            told: links
+                .told
+                .started_as(web.reader, ("PYTHONPATH".into(), web.packages)),
+            leaves: Some(web.leaves),
+            ..links
+        }
+    }
+
+    pub fn is_of_web(&self) -> bool {
+        self.leaves.is_some()
+    }
+
+    /// The record of the links as it is now.
+    pub fn record(&self) -> Value {
+        lock(&self.known).record.clone()
+    }
+
+    /// The addresses that somebody gave since the toolbox was last asked, as digests.
+    pub fn unsaid_given(&self) -> (Vec<String>, bool) {
+        let known = lock(&self.known);
+        let given = known.given.newest().into_iter().map(str::to_owned);
+        (given.collect(), known.has_web)
+    }
+
+    /// Why each address may not be reached. Without anybody who judges, each may.
+    pub fn leaves(&self, addresses: &[String]) -> Vec<String> {
+        let judged = self.leaves.as_ref().map(|leaves| leaves(addresses));
+        judged.unwrap_or_else(|| vec![String::new(); addresses.len()])
+    }
+
+    /// Notes that a verification screen stood in the place of these pages.
+    pub fn challenged(&self, addresses: &[&str]) {
+        let mut known = lock(&self.known);
+        for address in addresses {
+            if !known.challenges.iter().any(|one| one == address) {
+                known.challenges.push((*address).into());
+            }
         }
     }
 
@@ -246,7 +316,7 @@ impl Links {
             "seen": known.seen,
             "given": given.newest(),
             "web": known.has_web,
-            "challenges": [],
+            "challenges": known.challenges,
         })
     }
 
@@ -289,11 +359,11 @@ impl Links {
             "read_ahead": research["read_ahead"],
             "read_first": research["read_first"],
             "comments": research["reddit_comments"],
-            "checks_sources": false,
+            "checks_sources": self.is_of_web(),
             "knows_given": true,
             "offers_browser": desk.offered.iter().any(|name| name == "browser_open"),
             "browses": self.browses(desk),
-            "asks": false,
+            "asks": self.is_of_web(),
             "outside": is_after_outside(asked),
             "words": request.owner(),
             "hears": !own_words(asked).is_empty(),
@@ -393,11 +463,15 @@ impl Links {
         let (mut talk, lease) = reader.ask(question).await?;
         let blocked = |said: Value| {
             let addresses = said["reaches"].as_array().into_iter().flatten();
-            let why = addresses.map(|address| {
-                let is_blocked = address.as_str().is_none_or(|it| self.is_blocked(it));
-                if is_blocked { "refused" } else { "" }
-            });
-            json!({"why": why.collect::<Vec<_>>()})
+            let addresses = addresses.map(|address| address.as_str().unwrap_or_default());
+            let addresses: Vec<_> = addresses.map(str::to_owned).collect();
+            let mut whys = self.leaves(&addresses);
+            for (address, why) in addresses.iter().zip(&mut whys) {
+                if address.is_empty() || self.is_blocked(address) {
+                    *why = "refused".into();
+                }
+            }
+            json!({"why": whys})
         };
         let answer = async {
             if let Some(data) = data {
@@ -714,7 +788,15 @@ impl Answers for LooksUp {
     fn look_up<'a>(&'a self, about: &'a str, asked: Value) -> Later<'a, Value> {
         Box::pin(async move {
             match about {
+                "links" if self.links.is_of_web() => json!({"record": self.links.record()}),
                 "links" => json!({"record": {}}),
+                "reaches" => {
+                    let addresses = Vec::deserialize(&asked["addresses"]).unwrap_or_default();
+                    let links = self.links.clone();
+                    // The answer comes from another program.
+                    let whys = tokio::task::spawn_blocking(move || links.leaves(&addresses));
+                    json!({"why": whys.await.unwrap_or_default()})
+                }
                 "page" => self.page(&asked).await,
                 "browse" => self.browse(&asked).await,
                 "memories" => {
