@@ -402,7 +402,8 @@ where
 }
 
 /// Passes `size` bytes on as fast as they are taken, so that little of them is held here. The talk,
-/// and with it the account's one place, ends when the last of them was sent or nobody takes more.
+/// and with it the account's one place, ends before the last of them is sent, or when nobody takes
+/// more: who has all of a reply may ask for the next one.
 fn passed_on(
     mut talk: Talk,
     size: u64,
@@ -413,28 +414,36 @@ fn passed_on(
     tokio::spawn(async move {
         let passes = async {
             let mut left = size;
-            while left > 0 {
+            loop {
+                // Room for a piece is there once the one before it was taken.
+                let room = pieces.reserve().await.ok()?;
+                if left == 0 {
+                    return Some((room, Bytes::new()));
+                }
                 let (_, piece) = talk.answer().await.ok()?;
                 left = left.checked_sub(piece.len() as u64)?;
-                if piece.is_empty() {
-                    return None;
+                match left {
+                    _ if piece.is_empty() => return None,
+                    0 => return Some((room, piece)),
+                    _ => room.send(piece),
                 }
-                pieces.send(piece).await.ok()?;
             }
-            pieces.send(Bytes::new()).await.ok()
         };
-        tokio::select! {
-            passed = passes => {
-                if passed.is_some() {
-                    let _ = timeout_at(until, pieces.closed()).await;
-                }
-            }
-            () = pieces.closed() => {}
-            () = sleep_until(until) => {}
-        }
-        drop(pieces); // without its last word the reply ends as a broken one
+        let last = tokio::select! {
+            last = passes => last,
+            () = pieces.closed() => None,
+            () = sleep_until(until) => None,
+        };
         talk.over().await;
         drop(keeps);
+        let Some((room, last)) = last else {
+            return; // without its last word the reply ends as a broken one
+        };
+        let is_empty = last.is_empty();
+        room.send(last);
+        if !is_empty {
+            let _ = timeout_at(until, pieces.send(Bytes::new())).await;
+        }
     });
     taken
 }
@@ -989,6 +998,26 @@ mod tests {
         frame.extend_from_slice(&[0; 4]);
         frame.extend_from_slice(said);
         frame
+    }
+
+    #[tokio::test]
+    async fn who_has_all_of_a_reply_may_ask_for_the_next_one() {
+        let (ours, theirs) = tokio::net::UnixStream::pair().unwrap();
+        let mut speech = Talk::from(theirs);
+        tokio::spawn(async move {
+            for piece in [&[1; 3][..], &[2; 2]] {
+                speech.say(json!({}), piece).await.unwrap();
+            }
+            let _ = speech.answer().await; // the end of the talk
+        });
+        let place = Arc::new(());
+        let until = Instant::now() + SENDING;
+        let mut taken = passed_on(Talk::from(ours), 5, until, Arc::clone(&place));
+        assert_eq!(taken.recv().await.unwrap()[..], [1; 3]);
+        assert_eq!(Arc::strong_count(&place), 2);
+        assert_eq!(taken.recv().await.unwrap()[..], [2; 2]);
+        assert_eq!(Arc::strong_count(&place), 1);
+        assert!(taken.recv().await.unwrap().is_empty());
     }
 
     /// Answers every piece of sound as the Python server does that hears nothing in it, and tells
