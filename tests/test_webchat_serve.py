@@ -196,10 +196,12 @@ def _kept(told: dict[str, Any], site: Path, port: str) -> object:
     environment = dict.fromkeys(sorted(reader["environment"]), "KEPT")
     reader = {**reader, "environment": environment}
     accounts["research"] = {**accounts["research"], "reader": reader}
-    # In no order that is promised, and with every folder of this computer that has a name.
+    # With every folder of this computer that has a name.
     shown = {name: said for name, said in accounts["shown"].items() if name not in OF_SHOWN}
-    accounts["shown"] = {**shown, "private": sorted(shown["private"])}
     names = ((str(site), "SITE"), (str(site.parent), "TMP"), (port, "PORT"))
+    # In no order that is promised, nor in one that hangs on where this checkout is.
+    private = cast("list[str]", nameless(shown["private"], *names))
+    accounts["shown"] = {**shown, "private": sorted(private)}
     return nameless(told | {"accounts": accounts}, *names)
 
 
@@ -372,6 +374,12 @@ STEPS = {
 }
 
 
+NO_CARD = '"gpu": null'
+A_CARD = (
+    '"gpu": {"name": SOME, "percent": SOME, "vram_used": SOME, "vram_total": SOME, "temp_c": SOME}'
+)
+
+
 def _asked(step: Step, on: Asked, host: str = "") -> str:
     request = step(cast("Side", on))  # which only looks at what is kept
     if host:
@@ -383,6 +391,11 @@ def _asked(step: Step, on: Asked, host: str = "") -> str:
         said = re.sub(r"(Content-Length: )\d+", r"\1LONG", said)
         measured = r'("(?:percent|temp_c|used|vram_used)": )(?:[\d.]+|null)(?=[,}])'
         said = re.sub(measured, r"\1SOME", said)
+    if about := re.search(r'"hardware": .*?(?=, "terms")', said):
+        # What this computer is made of. It may be without a graphics card.
+        parts = r'("(?:name|threads|cores|total|vram_total)": )(?:"[^"]*"|\d+)(?=[,}])'
+        some = re.sub(parts, r"\1SOME", about[0]).replace(NO_CARD, A_CARD)
+        said = said.replace(about[0], some)
     return said
 
 
