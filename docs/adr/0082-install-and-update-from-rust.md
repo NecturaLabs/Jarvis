@@ -84,3 +84,7 @@ see that the Rust programs are there. Until now it started the new Python for th
   its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, and does nothing else. An
   update that goes back to such a version reads that version's contract and asks its Python.
 - **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
+- **The script `jarvisctl` starts nothing in place of its program.** Without one that runs it started Python, and for a damaged
+  one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`
+  is the way back for all of them but one: a program that others could have written is never started, and the script
+  names the `chmod` that ends that. `health` fails for such a checkout, so an update goes back while the old way still works.

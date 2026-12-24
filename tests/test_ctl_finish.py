@@ -8,6 +8,7 @@ are written for what runs here, and how the Rust programs are had, are the libra
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -107,6 +108,26 @@ def test_what_the_services_lack_ends_the_update_and_is_named(called: Path, loads
     assert not called.exists()
     # Nothing that runs, or is elsewhere, is asked of a version that has not started yet.
     assert not [line for line in lines if "9000" in line or "active" in line]
+
+
+def test_an_update_goes_back_when_the_script_would_not_start_the_program(
+    called: Path, loads: Path
+) -> None:
+    """As a build under `umask 002` leaves it: `jarvisctl` and every service would end with 127."""
+    checkout = loads.parent
+    for name in ("host-rs", "cli-rs"):
+        (checkout / name).unlink()
+    program = keep_file(checkout / "host-rs/target/release/jarvis-ctl", b"")
+    program.parent.chmod(0o775)
+    keep_file(paths.config_file(), REMOTE)
+
+    done = finish(loads, "health")
+
+    assert done.returncode == 1
+    first = done.stdout.splitlines()[0]
+    assert first.startswith("FAIL the Rust program for jarvisctl: other users may write to ")
+    assert f"  -> chmod go-w {shlex.quote(str(program.parent))}. " in first
+    assert not called.exists()
 
 
 @pytest.mark.parametrize("section", ["agent", "webchat"])

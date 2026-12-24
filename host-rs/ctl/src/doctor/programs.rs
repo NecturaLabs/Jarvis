@@ -162,8 +162,22 @@ fn own(known: &Known, digests: &mut Digests) -> Part {
         let what = say("program_wrong", &[("what", &what), ("why", &why)]);
         return Check::new(false, what, fix).into();
     }
-    let why = problem(&path, CTL, digests);
-    said(known, &what, &path, why, "")
+    let why = programs::problem(&path, CTL, KNOWS.programs[CTL].into(), digests);
+    let behind = match why {
+        Some(Unusable::Old(_)) => "program_behind",
+        _ => "",
+    };
+    let why = why.map(|why| in_words(&path, why));
+    said(known, &what, &path, why, behind)
+}
+
+/// Whether the script starts the program that is there. An update says so while it can go back.
+pub(super) fn starts(known: &Known) -> Part {
+    let about = |(why, fix): (String, String)| {
+        let about = [("what", &*say("program_ctl", &[])), ("why", &why)];
+        Check::new(false, say("program_wrong", &about), fix).into()
+    };
+    never_started(&known.environment).map_or_else(Part::default, about)
 }
 
 /// Why the script never starts the program, and what mends that (`is_own` in `scripts/jarvisctl`).
@@ -186,7 +200,9 @@ fn never_started(environment: &Path) -> Option<(String, String)> {
         way.retain(|one| one.starts_with(checkout) && *one != checkout);
         let link = way.into_iter().rev().find(leads_out).unwrap_or(&path);
         let about = [("path", &*shown(&path)), ("real", &shown(&real))];
-        let fix = say("program_outside_fix", &[("link", &shown(link))]);
+        let installer = quoted(&shown(&checkout.join("install.sh")));
+        let about_fix = [("link", &*shown(link)), ("installer", &installer)];
+        let fix = say("program_outside_fix", &about_fix);
         return Some((say("program_outside", &about), fix));
     }
     let mut places: Vec<_> = real.ancestors().collect();
@@ -226,7 +242,6 @@ fn said(known: &Known, what: &str, path: &Path, why: Option<String>, needed: &st
         return part;
     }
     let what = match needed {
-        "" if is_damaged(path) && path.ends_with(CTL) => "program_stopped",
         "" => "program_wrong",
         needed => needed,
     };
@@ -264,9 +279,13 @@ fn mended(path: &Path, checkout: &Path) -> String {
 /// Why the program at `path` cannot be used as `name`, in words.
 fn problem(path: &Path, name: &str, digests: &mut Digests) -> Option<String> {
     let why = programs::problem(path, name, KNOWS.programs[name].into(), digests)?;
+    Some(in_words(path, why))
+}
+
+fn in_words(path: &Path, why: Unusable) -> String {
     let path = path.display().to_string();
     let about = [("path", &*path)];
-    Some(match why {
+    match why {
         Unusable::Missing => say("program_missing", &about),
         Unusable::Damaged => say("program_damaged", &about),
         Unusable::Fails => say("program_fails", &about),
@@ -275,5 +294,5 @@ fn problem(path: &Path, name: &str, digests: &mut Digests) -> Option<String> {
             let checkout = checkout.display().to_string();
             say("program_old", &[("path", &path), ("checkout", &checkout)])
         }
-    })
+    }
 }

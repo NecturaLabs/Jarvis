@@ -171,7 +171,7 @@ def said_of(done: subprocess.CompletedProcess[str], what: str) -> list[str]:
 def test_it_says_when_the_script_never_starts_the_program_and_why(
     state: Path, checkout: Path, tmp_path: Path, wrong: str
 ) -> None:
-    """Such a program changes nothing: Python does all the work, and nobody hears of it."""
+    """The script says so itself then. The doctor is there when the program starts another way."""
     del state
     environment = checkout / ".venv"
     if wrong == "outside":
@@ -191,7 +191,7 @@ def test_it_says_when_the_script_never_starts_the_program_and_why(
     assert bool(why) is bool(wrong)
     if wrong:
         assert (done.returncode, line[:4]) == (1, "FAIL")
-        assert line.endswith(f": {why}, so Python does this  -> {fix}")
+        assert line.endswith(f": {why}, so jarvisctl starts nothing  -> {fix}")
     else:
         assert line == "ok   the Rust program for jarvisctl"
 
