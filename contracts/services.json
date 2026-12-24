@@ -281,6 +281,7 @@
     "name_no_text": "the name of {path} is no text (UTF-8)",
     "path_no_text": "the path of one of its folders is no text (UTF-8)",
     "profile_not_named": "the owner's words in this request do not name the {to} profile, and a switch needs them to. Ask the owner which profile they want.",
+    "profile_serious": "it moves Jarvis between the owner's own profile and the sandbox",
     "profile_same": "Jarvis is in the {to} profile already.",
     "profile_failed": "the profile could not be switched. Tell the owner in a few words.",
     "profile_switched": "Switched to the {to} profile. Jarvis restarts once this reply ends and the next request runs in {to}. Say so in a few words.",

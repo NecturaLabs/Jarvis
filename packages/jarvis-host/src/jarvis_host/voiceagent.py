@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 from jarvis import logfiles
 from jarvis.agent import Steer
-from jarvis.agent.constants import LOST
+from jarvis.agent.constants import LOST, NO_ENGINE
 from jarvis.jsonutil import obj
 from jarvis.model import ModelError
 from jarvis.policy import Origin
@@ -347,16 +347,17 @@ class VoiceAgent:
             return reply
 
     def _lost(self, hooks: Hooks, *, started: bool) -> str:
-        """Say that nobody knows what became of a request."""
+        """Say that nobody knows what became of a request, or that none was `started`."""
+        said = LOST if started else NO_ENGINE
         self._audit.record("engine_lost", started=started)
         if hooks.cancelled():
             hooks.finished("stopped")
             return ""
         if hooks.speak is not None:
-            hooks.speak(LOST)
+            hooks.speak(said)
         hooks.finished("failed")
-        self._audit.record("reply", text=LOST, seconds=0.0)
-        return LOST
+        self._audit.record("reply", text=said, seconds=0.0)
+        return said
 
     def prime(self) -> bool:
         """Have the model read the instructions and the tools, and return whether it did."""

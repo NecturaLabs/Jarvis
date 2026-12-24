@@ -347,8 +347,10 @@ impl Jarvis<'_> {
             values: setup.values.clone(),
             limits: setup.limits.clone(),
             channel: self.front.channel(),
+            is_service: self.front == Front::Voice,
             offered: setup.tools.iter().map(|tool| tool.name.clone()).collect(),
             version: self.version.into(),
+            session: String::new(),
             request,
             stop,
         }
@@ -581,14 +583,15 @@ impl Jarvis<'_> {
     }
 
     /// The prompt with all that follows it, as the user's own request begins.
-    pub(crate) fn instructions(&self, talk: &Talk, setup: &Setup) -> String {
-        let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
-        self.instructions_of_any(setup) + earlier
+    pub(crate) fn instructions(&self, talk: &mut Talk, setup: &Setup) -> String {
+        let said = self.instructions_of_any(talk, setup);
+        said + talk.earlier.as_ref().map_or("", |(_, earlier)| earlier)
     }
 
     /// The same without the list of earlier sessions, which is for nobody else.
-    pub(crate) fn instructions_of_any(&self, setup: &Setup) -> String {
-        setup.instructions(self.place, jiff::ZonedDateTime::now().date())
+    pub(crate) fn instructions_of_any(&self, talk: &mut Talk, setup: &Setup) -> String {
+        let owner = talk.owner.now(self.place, &setup.values["owner"]);
+        setup.instructions(self.place, jiff::ZonedDateTime::now().date(), owner)
     }
 }
 
@@ -670,7 +673,10 @@ impl Round<'_> {
         before: Option<Turn>,
     ) -> Result<Came, String> {
         let (jarvis, setup) = (self.jarvis, self.setup);
-        let desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
+        let mut desk = jarvis.desk(setup, self.audit.request.clone(), self.stop.within());
+        if jarvis.keeps_transcripts() {
+            desk.session.clone_from(&talk.conversation.session);
+        }
         let own = asked.whose.own(asked.words);
         if !own.is_empty() {
             self.tools.iter().for_each(|group| group.heard(own));
@@ -687,7 +693,7 @@ impl Round<'_> {
         let has_switched = before.is_some();
         let (mut turn, just_before) = self.begun(talk, asked, before, &seen, &rules);
         if turn.request.foreign || turn.request.scheduled {
-            instructions = jarvis.instructions_of_any(setup);
+            instructions = jarvis.instructions_of_any(talk, setup);
         }
         let switch = |to: &str| {
             let to = if to == "coding" {
@@ -920,7 +926,8 @@ impl Round<'_> {
             pictures: Vec::new(),
             instructions: begins.instructions.clone(),
             language: &begins.language,
-            is_heard: self.setup.front == Front::Voice,
+            // The words of a job were written.
+            is_heard: self.setup.front == Front::Voice && !asked.whose.is_scheduled,
             seconds: turn.left(),
             thinking: turn.thinking.as_ref(),
         };

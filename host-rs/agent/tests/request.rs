@@ -788,7 +788,8 @@ fn a_request_that_is_stopped_waits_for_no_reading() {
             drop(goes_on);
             assert_eq!(first.recv(), Ok(Some(false)));
             // What was not read is read with the next one.
-            while reads(jarvis, talk, What::Conversation).recv() != Ok(Some(true)) {}
+            let again = reads(jarvis, talk, What::Conversation).recv();
+            assert_eq!(again, Ok(Some(true)));
             assert_eq!(model.asked.lock().unwrap().len(), 2);
         },
     );
@@ -917,6 +918,25 @@ fn a_model_that_sees_nothing_is_not_asked() {
     voice(&Home::new(""), tools, Vec::new(), |jarvis, talk, model| {
         assert!(glance(jarvis, talk).is_err());
         assert!(model.asked.lock().unwrap().is_empty());
+    });
+}
+
+/// Whoever hears that it read may have it read more at once.
+#[test]
+fn a_reading_that_was_told_of_is_over() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![replies("It"), replies("It")];
+    voice(&home, tools, answers, |jarvis, talk, _| {
+        let (tells, told) = channel();
+        let (goes_on, may) = channel::<()>();
+        let tells = Box::new(move |read| {
+            tells.send(read).unwrap();
+            let _ = may.recv();
+        });
+        jarvis.reads_ahead(talk, What::Prompt, &Stop::default(), tells);
+        assert_eq!(told.recv(), Ok(Some(true)));
+        assert_eq!(reads(jarvis, talk, What::Prompt).recv(), Ok(Some(true)));
+        drop(goes_on);
     });
 }
 
@@ -1158,6 +1178,27 @@ impl Group for Hearing {
         WHOSE.lock().unwrap().push((request, has_given));
         Ok(Done::of("Noon."))
     }
+}
+
+/// The model may have asked what was meant before it tried anything. The words of a job were written, so
+/// its question stands.
+#[test]
+fn only_spoken_words_may_have_been_misheard() {
+    const ASKS: &str = "Did you mean the music player?";
+    let home = Home::new(SETTINGS);
+    let answers = [ASKS, "It is open.", ASKS].map(replies);
+    voice(&home, groups::all, answers.into(), |jarvis, talk, model| {
+        let mut asks = |whose| {
+            says((jarvis, talk, model), "Open the prayer.", whose);
+            talk.conversation.turns.last().unwrap().reply.clone()
+        };
+        assert_eq!(asks(Whose::default()), "It is open.");
+        let job = Whose {
+            is_scheduled: true,
+            ..Whose::default()
+        };
+        assert_eq!(asks(job), ASKS);
+    });
 }
 
 #[test]

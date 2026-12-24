@@ -481,6 +481,10 @@ redirects, bodies and Reddit's limits; `cargo test` and `tests/test_web_cases.py
 meant to do something else, with the reason and the tests that cover what it does. Those have to fail here, so take a
 test off the list once it passes.
 
+With `--agent` the same tests run on the whole agent of the voice (`tests/on_rust.py`): build it with
+`cargo build --release -p jarvis-agent --example stand`. What the engine does otherwise holds there too, and
+`tests/on_rust_differs.json` names what is more.
+
 The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs both, the first on every test file that starts a server. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.

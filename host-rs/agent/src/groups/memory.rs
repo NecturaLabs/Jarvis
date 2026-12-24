@@ -106,19 +106,18 @@ pub struct Memories {
     /// Whose memories and whose sessions they are, as the toolbox is told.
     whose: &'static str,
     sessions: &'static str,
-    session: String,
 }
 
 /// An account of Jarvis Web.
 const ACCOUNT: &str = "account";
 
 impl Memories {
-    /// Those of an account of Jarvis Web. A search of its chats leaves out this one.
-    pub fn of_web(place: &Place, session: &str) -> Self {
+    /// Those of an account of Jarvis Web.
+    pub fn of_web(place: &Place) -> Self {
         Self {
             whose: ACCOUNT,
             sessions: ACCOUNT,
-            ..Self::new(place, session)
+            ..Self::new(place)
         }
     }
 
@@ -130,13 +129,12 @@ impl Memories {
         }
     }
 
-    pub fn new(place: &Place, session: &str) -> Self {
+    pub fn new(place: &Place) -> Self {
         Self {
             state: PathBuf::from(&place.state),
             settings: place.settings_file(),
             whose: "owner",
             sessions: if place.sandbox { "sandbox" } else { "owner" },
-            session: session.into(),
         }
     }
 
@@ -242,7 +240,7 @@ impl Memories {
     /// Looks through the earlier sessions of the profile in use.
     fn search(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
         let request = &asked.moment.request;
-        let session = Some(&*self.session).filter(|session| !session.is_empty());
+        let session = Some(&*asked.desk.session).filter(|session| !session.is_empty());
         let args = json!({
             "args": asked.args,
             "request": {
@@ -342,7 +340,6 @@ mod tests {
             settings: String::new(),
             whose: "owner",
             sessions: "owner",
-            session: String::new(),
         };
         let told = |tool: &str, args: Value| {
             let done = memories.unknown(tool, args.as_object().unwrap());

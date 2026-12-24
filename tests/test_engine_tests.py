@@ -1,4 +1,4 @@
-"""The list of tests where the Rust engine is meant to do something else than the Python agent."""
+"""The lists of tests where Rust is meant to do something else than the Python agent."""
 
 import json
 import re
@@ -8,7 +8,11 @@ import engine_tests
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-GROUPS = json.loads((ROOT / "tests" / "on_engine_differs.json").read_text(encoding="utf-8"))
+GROUPS = [
+    group
+    for file in ("on_engine_differs.json", "on_rust_differs.json")
+    for group in json.loads((ROOT / "tests" / file).read_text(encoding="utf-8"))
+]
 
 
 def _has(place: str, name: str) -> bool:
@@ -26,7 +30,7 @@ def test_every_file_that_makes_an_agent_runs_on_the_engine() -> None:
 
 
 @pytest.mark.parametrize("group", GROUPS, ids=lambda group: group["why"][:40])
-def test_a_difference_has_a_reason_and_a_test_of_what_the_engine_does(
+def test_a_difference_has_a_reason_and_a_test_of_what_rust_does(
     group: dict[str, list[str]],
 ) -> None:
     assert group["why"]

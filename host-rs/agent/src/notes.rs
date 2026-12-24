@@ -1,9 +1,13 @@
 //! What follows the system prompt and may change with each request: the day, how Jarvis talks, who
 //! the user is and what they asked it to remember.
 
-use std::path::Path;
+use std::{fs, path::Path, time::SystemTime};
 
-use jarvis_program::words::fill;
+use jarvis_program::{
+    log::{Event, Level},
+    words::fill,
+};
+use jarvis_services::Place;
 use jarvis_settings::voices;
 use jarvis_tools_memory::{language_name, notes};
 use jiff::civil::Date;
@@ -79,6 +83,32 @@ pub fn details(owner: &Value, person: &str) -> String {
     }
     let with = [("person", person), ("listed", &*listed.join("; "))];
     fill(&SAID.notes["details"], &with)
+}
+
+/// What the settings say of the user. They change it while the program runs, by a tool or by hand.
+#[derive(Default)]
+pub(crate) struct Owner {
+    /// When the file was changed that it is from, and its size.
+    seen: Option<(SystemTime, u64)>,
+    said: Option<Value>,
+}
+
+impl Owner {
+    /// What they say now, or `known` until they can be read. What was right last stays when they are not.
+    pub fn now<'a>(&'a mut self, place: &Place, known: &'a Value) -> &'a Value {
+        let file = fs::metadata(place.settings_file()).ok();
+        let seen = file.and_then(|file| Some((file.modified().ok()?, file.len())));
+        if self.said.is_none() || seen != self.seen {
+            match place.settings() {
+                Ok(read) => (self.seen, self.said) = (seen, Some(read.values["owner"].clone())),
+                Err(_) => {
+                    let line = "What the settings say of the user could not be read again";
+                    Event::new(Level::Warning, "agent.settings.unread", line).write();
+                }
+            }
+        }
+        self.said.as_ref().unwrap_or(known)
+    }
 }
 
 /// The notes of the `person` kept in `file`, each with the number it is removed by.

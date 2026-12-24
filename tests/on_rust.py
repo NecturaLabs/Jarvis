@@ -25,6 +25,7 @@ import termios
 import threading
 import time
 from contextvars import copy_context
+from html import escape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
@@ -33,10 +34,11 @@ from engine_messages import apart
 
 import jarvis.agent
 from jarvis import model as models
-from jarvis import operations, paths
+from jarvis import operations, paths, profiles
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
 from jarvis.agent.hooks import Steer
+from jarvis.config import PC_SPEAKERS
 from jarvis.memory import Conversation
 from jarvis.operations import (
     OperationError,
@@ -59,11 +61,12 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).parents[1]
 PROGRAM = Path(os.environ.get("JARVIS_AGENT_STAND", ROOT / "host-rs/target/debug/examples/stand"))
-DIFFERS = Path(__file__).with_name("on_rust_differs.json")
+# The engine that the agent has inside is meant to do some things differently, too.
+DIFFERS = [Path(__file__).with_name(f"on_{what}_differs.json") for what in ("engine", "rust")]
 OF_A_THREAD = re.compile(r"^(?:State|(?:non)?voluntary_ctxt_switches):\s+(\w+)", re.MULTILINE)
 GIVE_UP_S = 5.0  # it works on something of its own: go on, and let the test judge
 LOOKS = 2  # that find nothing under way
-WAIT_S = 10.0  # for all of a request: a test's model answers at once
+WAIT_S = 20.0  # for all of a request: a test's model answers at once, a window takes 15 s to come
 FAULTS = (
     (models.ModelCancelledError, "stopped"),
     (models.ModelContextError, "too_long"),
@@ -145,6 +148,8 @@ class _Program:
         self.home = Path(tempfile.mkdtemp(prefix="on-rust-"))
         self.has_own_state = state is None
         self.state = self.home / "state/jarvis-host" if state is None else state
+        if state is None and first["sandbox"]:
+            self.state /= paths.SANDBOX
         ours, theirs = socket.socketpair()
         home = {name: str(self.home / name) for name in ("config", "state", "data")}
         env = {
@@ -286,6 +291,9 @@ class OnRust(Agent):
 
     program: _Program | None = None
     now: Hooks | None = None
+    _is_heard = False  # the request was heard in PC audio
+    _joined = True  # words said meanwhile join the request: nobody refused them
+    _unread: Sequence[str] = ()  # those that the model was not given yet
     request: Request | None = None  # the one that its tools know
 
     def __init__(self, *made_of: Any, **more: Any) -> None:  # ruff: ignore[any-type] - what `Agent` takes
@@ -341,7 +349,8 @@ class OnRust(Agent):
                     "boundaries": {
                         "max_actions": self._actions.limit,
                         "actions_window_s": self._actions.window_s,
-                    }
+                    },
+                    "audio": {"pc_audio_apps": _apps(self._pc_audio_source)},
                 },
             }
             self.program = _Program(self, first, state)
@@ -368,6 +377,9 @@ class OnRust(Agent):
         if any((pictures, noted, typed, resume)):
             pytest.fail("on_rust: a request that no voice makes")
         program = self._started()
+        chosen = program.home / "state/jarvis-host/profile"
+        chosen.parent.mkdir(parents=True, exist_ok=True)
+        chosen.write_text(profiles.chosen())
         persona = program.state / "persona.json"
         persona.parent.mkdir(parents=True, exist_ok=True)
         if program.has_own_state or not persona.exists():
@@ -376,6 +388,7 @@ class OnRust(Agent):
         program.skips()
         self._counts_actions(program, before=True)
         self.now, self.context, self.request = hooks, copy_context(), None
+        self._is_heard, self._unread = origin is Origin.PC_AUDIO, ()
         self.messages.clear()
         if hooks.steering is not Hooks.steering and not hooks.steer_cuts_answer:
             pytest.fail("on_rust: words that a window's user typed meanwhile")
@@ -427,7 +440,7 @@ class OnRust(Agent):
         own = program.state / "actions.json"
         if shared is not None:
             source, to = (shared, own) if before else (own, shared)
-            if source.exists():
+            if source.exists() and source != to:
                 shutil.copy(source, to)
         elif before and (taken := getattr(self._actions, "_own")):  # ruff: ignore[getattr-with-constant] - as above
             own.write_text(json.dumps({"taken": taken}))
@@ -450,8 +463,8 @@ class OnRust(Agent):
 
     def _watch(self, hooks: Hooks, over: threading.Event) -> None:
         while not over.wait(0.005):
-            if hooks.cancelled():
-                self._started().tell({"do": "stop"})
+            if hooks.cancelled() and self.program is not None:
+                self.program.tell({"do": "stop"})
                 return
 
     @override
@@ -559,8 +572,8 @@ class OnRust(Agent):
         if hooks is None:
             return None
         if name == "before_a_step":
-            if hooks.cancelled():
-                self._started().tell({"do": "stop"})
+            if hooks.cancelled() and self.program is not None:
+                self.program.tell({"do": "stop"})
             return None
         if name == "recorded":
             return hooks.recorded(about[0]) if hooks.recorded else None
@@ -570,15 +583,28 @@ class OnRust(Agent):
             from jarvis.agent.hooks import Progress  # ruff: ignore[import-outside-top-level]
 
             about = [Progress(*about)]
-        if name == "steer":  # as `jarvis_host.voiceagent` tells them
-            return [_over(one) for one in hooks.steer()]
+        if name == "steer":
+            return self._takes_words(hooks)
         hook: Callable[..., object] | None = getattr(hooks, name)
         with contextlib.suppress(Exception):  # it never ends the request
             return None if hook is None else hook(*about)
         return None
 
+    def _takes_words(self, hooks: Hooks) -> list[dict[str, object]]:
+        """Return the words that were said meanwhile, as `jarvis_host.voiceagent` tells them."""
+        taken = [_over(one) for one in hooks.steer()]
+        joins = list[str]()
+        for one in taken:
+            if one["origin"] != "pc_audio":
+                self._is_heard = False  # its owner took the request over
+            elif not self._is_heard:
+                continue
+            joins.append(str(one["text"]).strip())
+        self._joined, self._unread = bool(joins), [*self._unread, *joins]
+        return taken
+
     def _model_answers(self, asked: dict[str, Any]) -> dict[str, Any]:
-        body, program = asked["body"], self._started()
+        body, program = asked["body"], RUNNING[-1] if self.program is None else self.program
         hooks = self.now
         choice = body.get("tool_choice")
         require: bool | str = choice == "required"
@@ -604,7 +630,7 @@ class OnRust(Agent):
             if hooks is not None and hooks.cancelled():
                 program.tell({"do": "stop"})
                 raise models.ModelCancelledError
-            _cut_by_words(hooks)
+            self._cut_by_words(hooks)
 
         chat: Any = self._model.chat
         names = getattr(getattr(chat, "__code__", None), "co_varnames", ())
@@ -613,13 +639,47 @@ class OnRust(Agent):
         tools = body.get("tools") or []
         messages = [part for message in body["messages"] for part in apart(message)]
         try:
-            _cut_by_words(hooks)  # said before the model began
+            self._cut_by_words(hooks)  # said before the model began
+            self._reads_words(body["messages"])
             answer = chat(messages, tools, on_delta=tell if asked["streams"] else None, **given)
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - as `Agent` has it
             kind = next((name for sort, name in FAULTS if isinstance(exc, sort)), "lost")
             tokens = getattr(exc, "prompt_tokens", None)
-            return {"fault": kind, "text": str(exc), "tokens": tokens}
+            is_remote = isinstance(exc, models.RemoteModelError)
+            return {"fault": kind, "text": str(exc), "tokens": tokens, "remote": is_remote}
         return answer
+
+    def _cut_by_words(self, hooks: Hooks | None) -> None:
+        """End the model's answer when words wait, once the program took them, which looks for them.
+
+        Words that the program refuses leave the answer as it is.
+
+        Raises:
+            ModelCancelledError: they waited.
+        """
+        if hooks is None or not hooks.steering():
+            return
+        self._joined = True
+        until = time.monotonic() + GIVE_UP_S
+        while hooks.steering() and time.monotonic() < until:
+            time.sleep(0.001)
+        if self._words_joined():
+            raise models.ModelCancelledError
+
+    def _words_joined(self) -> bool:
+        return self._joined  # the thread that took them says so
+
+    def _reads_words(self, messages: list[dict[str, Any]]) -> None:
+        """End an answer to a question from before the words that joined the request.
+
+        Raises:
+            ModelCancelledError: the program asks again, with them.
+        """
+        asked = "\n".join(str(message.get("content")) for message in messages)
+        unread, self._unread = self._unread, ()
+        # Words that others said come escaped.
+        if any(w not in asked and escape(w, quote=False) not in asked for w in unread):
+            raise models.ModelCancelledError
 
     def _tool_answers(self, what: str, asked: dict[str, Any]) -> object:
         op = self.ops[asked["tool"]]
@@ -630,6 +690,8 @@ class OnRust(Agent):
         args = asked["args"]
         if what == "stays":
             return op.kept is not None and op.kept(args)
+        if what == "withheld":
+            return [] if op.withheld is None else sorted(op.withheld(args))
         if what == "looks_for":
             return "" if op.looks_for is None else op.looks_for(args)
         hooks = self.now or Hooks()
@@ -697,18 +759,12 @@ def _all(registry: Registry) -> list[Operation]:
     return [op for op in found if op is not None]
 
 
-def _cut_by_words(hooks: Hooks | None) -> None:
-    """End the model's answer when words wait, once the program took them, which looks for them.
-
-    Raises:
-        ModelCancelledError: they waited.
-    """
-    if hooks is None or not hooks.steering():
-        return
-    until = time.monotonic() + GIVE_UP_S
-    while hooks.steering() and time.monotonic() < until:
-        time.sleep(0.001)
-    raise models.ModelCancelledError
+def _apps(source: str) -> list[str]:
+    """Return the programs that PC audio is heard from, by how the agent names them."""
+    if source == PC_SPEAKERS:
+        return []
+    several = re.search(r"\((.+)\)$", source)
+    return several[1].split(", ") if several else [source]
 
 
 def _over(steer: str | Steer) -> dict[str, object]:
@@ -767,10 +823,12 @@ def _ends_programs():  # ruff: ignore[missing-return-annotation-for-private-func
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Expect the known differences."""
-    if not DIFFERS.exists() or os.environ.get("JARVIS_ON_RUST_ALL"):
+    """Keep this part's tests (`JARVIS_ENGINE_PART`, "1/4"), and expect the known differences."""
+    part, _, parts = os.environ.get("JARVIS_ENGINE_PART", "0/1").partition("/")
+    items[:] = items[int(part) :: int(parts)]
+    if os.environ.get("JARVIS_ON_RUST_ALL"):
         return
-    groups = json.loads(DIFFERS.read_text(encoding="utf-8"))
+    groups = [group for file in DIFFERS for group in json.loads(file.read_text(encoding="utf-8"))]
     known = {test: group["why"] for group in groups for test in group["tests"]}
     for item in items:
         if why := known.get(item.nodeid.removeprefix("tests/")):

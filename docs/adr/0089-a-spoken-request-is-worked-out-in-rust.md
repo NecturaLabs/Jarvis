@@ -60,8 +60,9 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   it for the user's own request, as `jarvisctl model` does.
 - The service says at the start which profile it runs in. After the user chose the other one, each request is answered
   with that, without the model, until the service was started again.
-- The settings are read once, at the program's start. With each request, and with each reading ahead, the service says
-  what it changed since: the voice it speaks in, and whether it hears the PC's own sound.
+- The settings are read once, at the program's start, but for what they say of the user: a tool changes that, so it is
+  read again when the file changed. With each request, and with each reading ahead, the
+  service says what it changed since: the voice it speaks in, and whether it hears the PC's own sound.
 
 ### Reading ahead
 

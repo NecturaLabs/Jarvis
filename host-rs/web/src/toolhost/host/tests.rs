@@ -1028,7 +1028,7 @@ fn every_tool_is_done_by_a_group_or_by_the_host_itself() {
         packages: String::new(),
     };
     let relay = Arc::new(|_, _: &Stop| None);
-    let (groups, _) = groups::of_web(&profile.values, &profile.place, "", web, relay);
+    let (groups, _) = groups::of_web(&profile.values, &profile.place, web, relay);
     for tool in &profile.tools {
         let name = &*tool.name;
         let is_here = [&ENGINES[..], &WRITERS, &[SITES]].concat().contains(&name);

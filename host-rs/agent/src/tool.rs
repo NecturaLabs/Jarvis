@@ -421,10 +421,14 @@ pub struct Desk {
     /// Those of the channel, such as how much of a result the model reads.
     pub limits: Limits,
     pub channel: Channel,
+    /// The voice service itself asks, so it runs.
+    pub is_service: bool,
     /// The names of the tools that the model is offered.
     pub offered: Vec<String>,
     /// Jarvis's own.
     pub version: String,
+    /// The session of the user's that goes on, whose transcript is kept. Empty: there is none.
+    pub session: String,
     /// What the log calls the request.
     pub request: String,
     /// Set when the request is to end.

@@ -65,7 +65,7 @@ impl Web {
             packages: "/nonexistent".into(),
         };
         let relay: groups::Relay = Arc::new(|_, _| None);
-        let (groups, _) = groups::of_web(&desk.values, &home.place, "a", web, relay);
+        let (groups, _) = groups::of_web(&desk.values, &home.place, web, relay);
         Self {
             groups,
             desk,
