@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, override
 
 import pytest
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import CodingShellConfig, FilesConfig, ShellConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import Registry
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.boundary import Boundary

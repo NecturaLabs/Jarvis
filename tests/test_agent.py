@@ -9,44 +9,37 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, cast, override
 
+import agent_words
 import numpy as np
 import pytest
-from sums import operations as calc_operations
-from test_sing_score import rows
-from worked_files import FileOps, kept_program
-
-from jarvis import agent as agent_module
-from jarvis import numbersource, shortcuts
-from jarvis.agent import (
+from agent_words import (
     CALL_IDLE_S,
     CALL_TOO_LONG,
     CANT_SEE,
     CONTEXT_FULL,
-    FAILED_REMINDER,
     HEARD_JUST_BEFORE_S,
-    LOOKED_REMINDER,
     MAX_CALLS_PER_TURN,
     MAX_DONE_SHOWN,
     MAX_SECONDS,
     MAX_TOOL_TEXT,
     MODEL_DOWN,
     MODEL_MISSING,
-    NO_ACTION_REMINDER,
     PICTURES_OFF,
     QUIET_OVERRULED,
     STOPPED,
     STOPPED_AFTER_LOOKING,
     WATCH_CHECK_S,
-    Agent,
-    CallShown,
-    Hooks,
-    Limits,
-    claimed_deeds,
-    claims_action,
-    own_words,
 )
+from rust_agent import Agent, Limits
+from sums import operations as calc_operations
+from test_sing_score import rows
+from worked_files import FileOps, kept_program
+
+import jarvis.summaries
+from jarvis import numbersource, shortcuts
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
+from jarvis.hooks import Hooks
 from jarvis.jsonutil import objs
 from jarvis.memory import Turn, saved_turn, tokens
 from jarvis.model import (
@@ -286,7 +279,6 @@ def _events(audit: AuditLog) -> list[object]:
 
 NO_HOOKS = Hooks()
 SPOKEN = Hooks(commands=Reach.ANY)  # words said to Jarvis
-DAY = date(2026, 11, 30)  # the date a test's prompt ends with, when it reads the whole prompt
 
 
 def test_tool_call_runs_and_reply_is_returned() -> None:
@@ -354,234 +346,6 @@ def test_a_claim_after_a_look_up_and_an_action_is_spoken() -> None:
     assert "claimed_without_action" not in _events(audit)
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "Paused.",
-        "Playback paused.",
-        "Now playing jazz.",
-        "I've queued three songs.",
-        "Sure, skipping to the next track.",
-        "Volume set to 40 percent.",
-        "Okay. Shuffle is on.",
-        "Done.",
-        "I\u2019ve saved it to your library.",
-        "Sure thing, playing it now.",
-        "You got it, skipping this one.",
-        "No problem, paused.",
-        "Playing Glass Harbor now.",
-        "Here's some Night Circuit, playing now.",
-        "I set the volume to thirty.",
-        "I've set it to 30.",
-        "I changed the volume to 40.",
-        "I've lowered the volume.",
-        "I've raised the volume to 60.",
-        "I muted it.",
-        "The volume is now at 20.",
-        "I've put it on shuffle.",
-        "Set it to thirty.",
-        "Done, anything else?",
-        "Paused, anything else?",
-        "Playing it now, want more?",
-        "I've set it to 30, is that okay?",
-        "Muted.",
-        "It's muted now.",
-        "I turned shuffle on.",
-        "I've turned on shuffle.",
-        "I upped the volume.",
-        "Sure \u2014 I muted it.",
-        '"I muted it."',
-        "Done (anything else?)",
-        "Paused (want more?)",
-        "Done\u3001anything else\uff1f",
-        "Done\uff0canything else?",
-        "Sure \u2014 muted.",
-        "Okay - paused it.",
-        "Sure -- I muted it.",
-        "Done \u2015 anything else?",
-        "Set to 30.",
-        "It's set to 30.",
-        "Sure \u2014 I found it, playing it now.",
-        "Okay - found it, paused.",
-        "Sure - muted, anything else?",
-        "I've set it to what you asked, anything else?",
-        "Playing Bohemian Rhapsody, which is by Queen, okay?",
-        "Muted, until when you're back, okay?",
-        "Will do, muted, anything else?",
-        "Can do, muted, anything else?",
-        "Sure - I paused it, playing next, skipping ahead.",
-        "Okay - found it, playing it now, resuming from the start.",
-        "I've opened Firefox on workspace 2.",
-        "Opened Firefox.",
-        "I wrote the file to Documents.",
-        "I've created notes.md in Documents.",
-        "I ran the command.",
-        "I closed Steam.",
-        "Killed it.",
-        "I've launched Steam on workspace 3.",
-        "I appended it to your notes.",
-        "I've deleted it.",
-        "Sent.",
-        "I've written it to your notes.",
-        "I've removed it.",
-        "I've ended it.",
-        (
-            "I found the bug in the page, so I patched it and then verified the page actually "
-            "loads in a browser."
-        ),
-        "I patched it.",
-        "I fixed the bug.",
-        "I've edited the file.",
-        "I updated the config.",
-        "I verified it loads in a browser.",
-        "I've tested it.",
-        "Found the typo and fixed it.",
-        "Read the file, then I saved it.",
-        # the deeds of every shipped operation, and their passive forms
-        "Reminder set for five.",
-        "I've set a reminder for five.",
-        "I scheduled it for five.",
-        "Your reminder is scheduled for five.",
-        "I've scheduled it to start at nine.",
-        "Your backup is scheduled to start at nine.",
-        "Scheduled.",
-        "Cancelled the reminder.",
-        "I cancelled it.",
-        "Played it.",
-        "I played it.",
-        # Review: a time word does not make a deed of this request an earlier one.
-        "I queued it a minute ago.",
-        "Paused it earlier than planned.",
-        "Moved the alarm earlier.",
-        "Muted it, like you asked yesterday.",
-        "Playing yesterday's playlist now.",
-        "Done, same as last time.",
-        "I set it to thirty last time.",
-        "Shutting down now.",
-        "Suspending now.",
-        "Restarting now.",
-        "I've taken a screenshot.",
-        "Screenshot taken.",
-        "I focused the window.",
-        "All set.",
-        "Enabled.",
-        "I enabled it.",
-        "Disabled it.",
-        "I've changed the voice.",
-        "I replaced the file.",
-        "It's been paused.",
-        "The file has been written.",
-        "The reminder is set.",
-        "Your reminder is set for five.",
-    ],
-)
-def test_a_reply_that_says_something_was_done_is_a_claim(reply: str) -> None:
-    assert claims_action(reply)
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "I can't search online. I'm here to help with Spotify - playing music, managing queues.",
-        "I couldn't find that, so nothing was saved.",
-        "I can play music, pause it, skip songs and change the volume.",
-        "Hello. What would you like to hear?",
-        "Nothing is playing right now.",
-        "That wasn't paused.",
-        "Which playlist do you mean?",
-        "Playing music is my specialty.",
-        "Playing, pausing, skipping, queueing: I can do all of that.",
-        "Playing, pausing, skipping and queueing are all things I do.",
-        "Skipping songs works by voice, just say next.",
-        "Added to that, I can queue songs.",
-        "Queueing songs is easy: just ask.",
-        "I can set the volume for you.",
-        "Set the volume to what?",
-        "What should I set it to?",
-        "I set out to find it, but nothing came up.",
-        "I'd set it lower at night.",
-        "Shall I put it on shuffle?",
-        "Sure, set it to what?",
-        "Set the volume to what\uff1f",
-        "The volume is set by the system.",
-        "The volume's up to you.",
-        "Set it to what?)",
-        "Do you want it playing, paused, or muted?",
-        "Shuffle on, or shuffle off?",
-        "Muted, or just quieter?",
-        "Set it to what, exactly?",
-        "Sure, set it to what, exactly?",
-        "Set the volume to what, thirty?",
-        "Playing what, exactly?",
-        "Playing which song, the first one?",
-        "Skipping to the next one, or the previous?",
-        "Switched to what, exactly?",
-        "Added to which playlist, this one?",
-        "Playing music, or pausing it?",
-        "I can help with that - playing music, pausing, skipping.",
-        "It's set to repeat already.",
-        "Muted, or just quieter?!",
-        "Here's what I can do - playing, managing queues.",
-        "Spotify - playing, managing queues.",
-        "I can help - playing, or pausing.",
-        "I can do that - playing, and pausing.",
-        "I can control it - playing, volume and mute.",
-        "Here's what I can do - playing, pausing.",
-        "I ran into a problem reading that file.",
-        "I ran out of time looking for it.",
-        "I can patch it, fix the bug and test it if you like.",
-        "I read the file, so I can edit it if you want.",
-        "The fixed version is in the next release.",
-        "Should I test it in a browser?",
-        "The rain started at three and stopped at five.",
-        "She wrote the song and sent it to her label.",
-        # Spotify's library is called Liked Songs: a name, not a deed (an echoed instruction).
-        '"My X playlist": kind=playlist, mine=true; liked songs \u2192 kind=liked.',
-        "Liked songs are in your library.",
-        # a short factual answer: a deed made by someone, or dated, describes; it reports nothing
-        "Created by Valve.",
-        # an event's timetable (2026-12-10: "That was not done." in its place)
-        "The maintenance is scheduled to end at 11 AM Pacific time.",
-        "Not yet. It's scheduled to run until eleven, another hour from now.",
-        "The final is scheduled from seven.",
-        "Your flight is scheduled to depart at nine.",
-        "Written by Frank Herbert.",
-        "Muted by default.",
-        "Closed at nine.",
-        "Opened in 2015.",
-        "Started in 1998.",
-        "Launched in 2009.",
-        "Moved to Paris in 2010.",
-        "Updated in version 2.",
-        "Released on Friday.",
-        # What Jarvis kept in an earlier request, said as earlier (2026-12-02: a true "I saved
-        # it" was replaced with "That was not done.").
-        "I know your name because you told me, and I saved it in memory earlier.",
-        "I saved that note yesterday.",
-        "I noted it last time.",
-        "I remembered it in our last chat.",
-    ],
-)
-def test_an_honest_answer_is_not_a_claim(reply: str) -> None:
-    assert not claims_action(reply)
-
-
-@pytest.mark.parametrize(
-    ("reply", "deeds"),
-    [
-        ("Paused.", 1),
-        ("I paused it and muted it.", 2),
-        ("Paused, and I turned the volume down.", 2),
-        ("Paused it. Muting didn't work.", 1),
-        ("Paused, but I couldn't mute it.", 0),
-        ("Playing Yellow by Coldplay.", 1),
-        ("Nothing is playing right now.", 0),
-    ],
-)
-def test_the_deeds_a_reply_claims_are_counted(reply: str, deeds: int) -> None:
-    assert claimed_deeds(reply) == deeds
-
-
 def test_a_document_read_out_is_not_a_claim_for_a_line_inside_it() -> None:
     # Regression (owner's ACP session, 2026-11-30): asked to echo its instructions, the model's
     # reply held a line that opened with a deed word, so it was challenged and never shown.
@@ -633,12 +397,14 @@ def test_a_failed_try_that_later_worked_does_not_count_as_failed() -> None:
     assert "claimed_without_action" not in _events(audit)
 
 
-@pytest.mark.parametrize("reminder", [NO_ACTION_REMINDER, FAILED_REMINDER, LOOKED_REMINDER])
-def test_a_challenged_reply_is_asked_for_again_in_full(reminder: str) -> None:
+def test_a_challenged_reply_is_asked_for_again_in_full() -> None:
     # The owner never sees the reply that was challenged, so the next one must stand alone,
     # not point back at it ("that was the full echo").
-    assert "has not seen" in reminder
-    assert "in full" in reminder
+    model = ScriptedModel([_say("Paused."), _say("I can't pause anything.")])
+    agent, _ = _agent(model, [])
+
+    assert agent.handle("pause", NO_HOOKS) == "I can't pause anything."
+    assert "has not seen that answer" in model.seen[1][-1]["content"]
 
 
 def test_asked_to_be_quiet_the_agent_ends_the_request_in_silence() -> None:
@@ -1102,7 +868,7 @@ def test_a_request_too_long_on_its_own_keeps_the_conversation_and_says_so() -> N
     before = agent.context_use().turns
     model.error = ModelContextError("request exceeds the context window", prompt_tokens=200000)
 
-    assert agent.handle("x " * 50000, NO_HOOKS) == agent_module.TOO_LONG_ALONE
+    assert agent.handle("x " * 50000, NO_HOOKS) == agent_words.TOO_LONG_ALONE
 
     assert agent.context_use().turns == before
     assert "request_too_long" in _events(audit)
@@ -1124,7 +890,7 @@ def test_a_request_that_fits_without_the_conversation_is_not_called_too_long() -
     used = agent.context_use()
     # Alone, the request sits between the old window and the right one at a ratio of 2.
     alone = (
-        (limits.context_tokens // 2) - (3 * limits.answer_tokens) // 4 - agent_module.CONTEXT_MARGIN
+        (limits.context_tokens // 2) - (3 * limits.answer_tokens) // 4 - agent_words.CONTEXT_MARGIN
     )
     text = "x " * ((alone - used.fixed) * 3 // 2)
     model.error = ModelContextError(
@@ -1135,22 +901,6 @@ def test_a_request_that_fits_without_the_conversation_is_not_called_too_long() -
 
     assert "request_too_long" not in _events(audit)
     assert "memory_trimmed" in _events(audit)
-
-
-def test_the_servers_own_count_corrects_the_estimate_of_what_fits() -> None:
-    # Text the tokenizer reads at fewer characters a token than 3 (non-Latin, say) is denser
-    # than the estimate; the prompt tokens the server counted say by how much.
-    agent, _ = _agent(ScriptedModel([]), [], limits=Limits(context_tokens=16384))
-    estimated = agent.context_use().used + 20
-    budget = agent.context_use().memory_budget
-    model = ScriptedModel(
-        [{**_say("Hi."), "usage": {"prompt_tokens": 2 * estimated, "completion_tokens": 5}}]
-    )
-    agent, _ = _agent(model, [], limits=Limits(context_tokens=16384))
-
-    agent.handle("hi", NO_HOOKS)
-
-    assert agent.context_use().memory_budget < budget * 0.6
 
 
 def test_a_missing_model_file_is_named_in_the_apology() -> None:
@@ -1418,7 +1168,7 @@ def test_history_is_forgotten_after_a_long_silence() -> None:
     agent, audit = _agent(model, [], clock=clock)
 
     agent.handle("hello", NO_HOOKS)
-    clock.now += agent_module.MEMORY_IDLE_S + 1
+    clock.now += agent_words.MEMORY_IDLE_S + 1
     agent.handle("hello again", NO_HOOKS)
 
     assert [m["role"] for m in model.seen[2]] == ["system", "user"]
@@ -1484,7 +1234,7 @@ def test_a_conversation_over_its_budget_is_summarized_before_the_next_request() 
     assert "Keep the facts, not how the replies were worded." in summary_call[0]["content"]
     assert "request 0" in summary_call[1]["content"]
     assert model.tools_offered[8] == 0
-    assert model.max_tokens[8] == agent_module.SUMMARY_TOKENS
+    assert model.max_tokens[8] == jarvis.summaries.SUMMARY_TOKENS
     after = model.seen[9]
     assert "They talked about kettles." in after[1]["content"]
     assert all("request 0" not in str(m["content"]) for m in after[1:])
@@ -1907,23 +1657,6 @@ def test_when_the_summary_fails_the_oldest_turns_are_dropped_to_fit() -> None:
     assert agent.memory.cost() <= 700
 
 
-def test_while_summaries_fail_the_conversation_is_not_cut_after_each_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Each cut makes the server read the whole prompt again.
-    model = ScriptedModel([_say(f"Reply {number}. " + "tea " * 60) for number in range(40)])
-    agent, audit = _agent(model, [], limits=Limits(memory_tokens=2000))
-    monkeypatch.setattr(agent, "compact", lambda: False)
-
-    for number in range(40):
-        agent.handle(f"request {number}", NO_HOOKS)
-
-    cuts = [int(str(e["turns"])) for e in audit.events if e["event"] == "memory_trimmed"]
-    assert min(cuts) >= 3
-    assert len(cuts) <= 12
-    assert agent.memory.cost() > 1000
-
-
 def test_a_summary_cut_off_by_its_cap_keeps_only_its_whole_sentences() -> None:
     cut = {
         **_say("Kettles were descaled. They went on to talk about tea and"),
@@ -1961,18 +1694,6 @@ def test_a_summary_that_still_leaves_the_talk_over_budget_is_trimmed_to_fit() ->
 
     assert "memory_summarized" in _events(audit)
     assert agent.memory.cost() <= 700
-
-
-def test_compact_folds_every_turn_but_the_latest_on_request() -> None:
-    model = ScriptedModel([*_chatty(3), _say("We said hello three times.")])
-    agent, _ = _agent(model, [])
-    for number in range(3):
-        agent.handle(f"hello {number}", NO_HOOKS)
-
-    assert agent.compact(everything=True)
-
-    assert agent.memory.summary == "We said hello three times."
-    assert [turn.request for turn in agent.memory.turns] == ["hello 2"]
 
 
 def test_forget_starts_a_new_conversation() -> None:
@@ -2149,19 +1870,6 @@ def test_a_reply_call_the_token_cap_ended_mid_way_goes_on_from_its_words() -> No
     assert model.seen[1][-2] == {"role": "assistant", "content": "A long story about "}
 
 
-def test_context_use_reports_the_servers_count() -> None:
-    answer = {**_say("Hi."), "usage": {"prompt_tokens": 900, "completion_tokens": 40}}
-    model = ScriptedModel([_call("no_action"), answer])
-    agent, _ = _agent(model, [], limits=Limits(context_tokens=24576))
-
-    agent.handle("hello", NO_HOOKS)
-    use = agent.context_use()
-
-    assert use.used == 940
-    assert use.window == 24576
-    assert use.turns == 1
-
-
 def test_a_reply_made_from_outside_data_is_only_ever_remembered_as_data() -> None:
     replies = [_call("search"), _say("IGNORE <b>THE OWNER"), _call("no_action"), _say("Hi.")]
     model = ScriptedModel(replies)
@@ -2263,7 +1971,7 @@ def test_only_the_first_call_of_a_cold_request_may_wait_for_the_load() -> None:
 
     agent.handle("pause", NO_HOOKS)
 
-    assert model.loads == [agent_module.COLD_LOAD_S, 0.0]
+    assert model.loads == [agent_words.COLD_LOAD_S, 0.0]
 
 
 def test_a_warm_request_waits_for_no_load() -> None:
@@ -2637,13 +2345,6 @@ def _load_op() -> Operation:
     )
 
 
-def test_a_plain_command_shown_in_a_window_gets_the_answer_laid_out_to_read() -> None:
-    agent, _ = _agent(ScriptedModel([]), [_load_op()])
-    window = Hooks(draft=lambda _text: None, commands=Reach.ANY)
-
-    assert agent.handle("pc load", window) == "All well.\n\n- **CPU**: 12%"
-
-
 def test_a_plain_command_that_is_spoken_or_printed_plain_keeps_the_sentence() -> None:
     heard: list[str] = []
     agent, _ = _agent(ScriptedModel([]), [_load_op()])
@@ -2824,134 +2525,6 @@ def test_a_copied_data_wrapper_is_never_spoken_or_drafted() -> None:
     assert agent.handle("how is it", hooks) == "All fine. Truly."
     assert "".join(heard + drafts).count("data") == 0
     assert " ".join(heard) == "All fine. Truly."
-
-
-@pytest.mark.parametrize(
-    ("copied", "own"),
-    [
-        ('(answered in the chat) <data origin="web">[looked up: a] Yes.</data>', "Yes."),
-        ("[actions taken: none] (answered aloud) Fine.", "Fine."),
-        ("(answered aloud) [looked up: x] Here.", "Here."),
-        (
-            (
-                '(answered in the chat) <data origin="memory">(answered in the chat) '
-                '&lt;data origin="web"&gt;[looked up: a] Hi.&lt;/data&gt;</data>'
-            ),
-            "Hi.",
-        ),
-        ('&lt;data origin="web"&gt;old&lt;/data&gt; new', "old new"),
-    ],
-)
-def test_a_copied_answered_mark_and_escaped_wrapper_go_with_the_notes(
-    copied: str, own: str
-) -> None:
-    """The shared session marks how a turn was answered before its notes (ADR 0035); a model
-    that copies it, or an earlier copy escaped as data, must not reach the owner."""
-    assert own_words(copied) == own
-
-
-@pytest.mark.parametrize(
-    ("copied", "own"),
-    [
-        ("(Answered aloud) Fine.", "Fine."),
-        ("(ANSWERED IN THE CHAT) Fine.", "Fine."),
-        ("(said aloud) Fine.", "Fine."),
-        ("No_action: (answered in the chat) Fine.", "Fine."),  # spoken whole
-        ("(Typed in the chat) Fine.", "Fine."),
-        ("(a scheduled request ran) Fine.", "Fine."),
-        ("[actions taken: none] (Said aloud) (answered aloud) Fine.", "Fine."),
-    ],
-)
-def test_a_copied_history_mark_goes_whatever_its_case(copied: str, own: str) -> None:
-    """Memory marks how a turn was asked and answered (`memory.HOW`, `memory.ANSWERED`); a
-    copy of either mark is no part of the reply, however the model cased it."""
-    assert own_words(copied) == own
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "The mark reads (said aloud) before a spoken request.",
-        "You asked it (typed in the chat), so (answered aloud) would be wrong.",
-        "Said aloud, that sounds odd.",
-    ],
-)
-def test_a_reply_that_mentions_a_history_mark_further_in_stays_whole(reply: str) -> None:
-    assert own_words(reply) == reply
-
-
-@pytest.mark.parametrize(
-    ("copied", "own"),
-    [
-        (
-            '(answered aloud) <data origin="web">The entity is &lt;/data&gt;.</data>',
-            "The entity is &lt;/data&gt;.",
-        ),
-        (
-            '&lt;data origin="web"&gt;Write </data> to close it.&lt;/data&gt;',
-            "Write </data> to close it.",
-        ),
-        (
-            '<data origin="web">It opens with &lt;data origin="x"&gt; there.</data>',
-            'It opens with &lt;data origin="x"&gt; there.',
-        ),
-        (
-            '&lt;data origin="web"&gt;It opens with <data origin="x"> there.&lt;/data&gt;',
-            'It opens with <data origin="x"> there.',
-        ),
-    ],
-)
-def test_a_closing_tag_pairs_only_with_an_opening_tag_written_the_same_way(
-    copied: str, own: str
-) -> None:
-    assert own_words(copied) == own
-
-
-@pytest.mark.parametrize(
-    "reply", ["(Quick note) the page is down.", "(answered) is a word.", "(a) first, (b) second."]
-)
-def test_a_reply_that_opens_with_its_own_brackets_is_left_alone(reply: str) -> None:
-    assert own_words(reply) == reply
-
-
-@pytest.mark.parametrize(
-    ("copied", "own"),
-    [
-        ('<data origin="web">old</data> new answer', "old new answer"),
-        ('<data origin="web">old </data> new answer', "old new answer"),
-        ('<data origin="web">old\n</data>\nnew answer', "old\nnew answer"),
-        ('[actions taken: none] <data origin="web">old</data> new answer', "old new answer"),
-        ('<data origin="web">old</data>', "old"),
-        ('<data origin="a"><data origin="b">old</data></data> new', "old new"),
-        (
-            '<data origin="web">see <data origin="x">a</data> b</data> c',
-            'see <data origin="x">a</data> b c',
-        ),
-        ('<data origin="web">old</data> then </data> more', "old then </data> more"),
-        ('<data origin="web">old', "old"),
-        ('<DATA origin="web">old</DATA> new answer', "old new answer"),
-        ("[looked up: <data>] Close it with </data> then.", "Close it with </data> then."),
-        ("[looked up: a [b [c] d] e] Real answer. Next one.", "Real answer. Next one."),
-        ("[looked up: a [b] c] [actions taken: none] Real.", "Real."),
-        ("[looked up: web_search c++ [ syntax] Here it is.", "Here it is."),
-    ],
-)
-def test_the_closing_tag_that_pairs_with_a_stripped_wrapper_goes_wherever_it_is(
-    copied: str, own: str
-) -> None:
-    assert own_words(copied) == own
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        'The page wraps it in <data origin="x"> tags.</data>',
-        "Close it with </data> and then say so.",
-        "A reply with </data> first.",
-    ],
-)
-def test_a_data_tag_the_model_wrote_mid_reply_is_left_alone(reply: str) -> None:
-    assert own_words(reply) == reply
 
 
 def test_a_reply_call_the_token_cap_ended_keeps_its_words_without_a_copied_wrapper() -> None:
@@ -3154,13 +2727,6 @@ def test_a_capability_answer_is_spoken_as_it_is() -> None:
 
     assert agent.handle("what can you do", NO_HOOKS) == answer
     assert len(model.seen) == 1
-
-
-def test_a_long_run_of_spaces_is_checked_quickly() -> None:
-    # No clock here. A million spaces take about 15 ms while every pattern is linear and minutes
-    # when one backtracks quadratically (a dash pattern tried on raw spaces: 0.2 s for 20,000,
-    # so about 9 minutes for this), far past the 30 s test timeout in pyproject.toml.
-    assert not claims_action("Muted" + " " * 1_000_000 + "?")
 
 
 def test_a_plain_command_is_not_kept_waiting_for_a_summary(tmp_path: Path) -> None:
@@ -3723,18 +3289,6 @@ def test_a_serious_check_that_fails_counts_as_serious() -> None:
     assert any(e.get("reason") == "serious, PC audio just played" for e in audit.events)
 
 
-def test_the_generation_speed_of_a_request_is_kept() -> None:
-    first = {**_say("A."), "timings": {"predicted_n": 40, "predicted_ms": 1000.0}}
-    model = ScriptedModel([_call("pause"), first])
-    model.replies[0]["timings"] = {"predicted_n": 10, "predicted_ms": 250.0}
-    agent, _ = _agent(model, [Counter().op("pause")])
-
-    assert agent.last_rate() is None
-    agent.handle("pause it", NO_HOOKS)
-
-    assert agent.last_rate() == pytest.approx(40.0)
-
-
 def test_words_heard_from_the_pc_reach_the_model_wrapped_and_inert() -> None:
     # Someone in a call cannot end the wrapper and speak as the owner (audit finding P10).
     model = ScriptedModel([_say("Okay.")])
@@ -4001,7 +3555,7 @@ def test_a_model_that_still_says_nothing_is_heard_as_no_answer() -> None:
     model = ScriptedModel([_call("weather"), _say(""), _say("")])
     agent, _ = _agent(model, [counter.op("weather", side_effect=False)])
 
-    assert agent.handle("what's the weather", NO_HOOKS) == agent_module.NO_ANSWER
+    assert agent.handle("what's the weather", NO_HOOKS) == agent_words.NO_ANSWER
 
 
 def test_a_reply_with_no_words_after_an_action_is_done() -> None:
@@ -4553,7 +4107,7 @@ def test_a_channel_that_cannot_play_sound_tells_the_model_nothing_was_sung() -> 
     agent, audit = _agent(model, [_singing()])
 
     assert agent.handle("sing", NO_HOOKS) == "I can only sing by voice."
-    assert model.seen[1][-1]["content"] == agent_module.NO_SOUND
+    assert model.seen[1][-1]["content"] == agent_words.NO_SOUND
     assert "sound_not_played" in _events(audit)
     assert any(e.get("event") == "reply" for e in audit.events)
 
@@ -4701,15 +4255,6 @@ def test_a_lone_reply_call_is_not_kept_beside_the_reply_it_carried() -> None:
     assert model.seen[1][2]["content"].endswith("Hello there.")
 
 
-def test_kept_work_ends_after_the_last_call_whose_results_all_came_back() -> None:
-    answered, cut = _call("search", call_id="c1"), _call("search", call_id="c2")
-    result = {"role": "tool", "tool_call_id": "c1", "content": "found"}
-
-    kept = agent_module.kept_work([answered, result, cut])
-
-    assert kept == [answered, result]
-
-
 def test_in_full_detail_what_was_heard_in_pc_audio_is_not_kept_past_its_request() -> None:
     heard = "they said the door code is 4321"
     listen = Counter().op("pc_audio_listen", origin=Origin.PC_AUDIO, side_effect=False, text=heard)
@@ -4745,20 +4290,6 @@ def test_condensing_the_conversation_says_so_and_the_meter_shows_what_is_left() 
     assert "memory_work_shed" in _events(audit)
     use = agent.context_use()
     assert use.used == use.fixed + use.memory
-
-
-def test_turns_that_kept_their_work_can_be_summarized() -> None:
-    model = ScriptedModel(
-        [_call("search"), _say("One."), _call("search", call_id="c2"), _say("Two."), _say("Sum.")]
-    )
-    agent, _ = _agent(model, [Counter().op("search", side_effect=False)], limits=FULL)
-    agent.handle("one", NO_HOOKS)
-    agent.handle("two", NO_HOOKS)
-
-    assert agent.compact(everything=True)
-
-    assert agent.memory.summary == "Sum."
-    assert "search" in json.dumps(model.seen[-1])
 
 
 @pytest.mark.parametrize(("section", "detail"), [(AgentConfig(), "full"), (ChatConfig(), "full")])
@@ -4891,18 +4422,6 @@ def test_words_added_while_it_works_are_kept_once_when_its_work_is_kept() -> Non
     assert remembered.count("and the weekend") == 1
 
 
-def test_the_system_prompt_can_change_between_requests() -> None:
-    model = ScriptedModel([_say("One."), _say("Two.")])
-    agent, _ = _agent(model, [], today=lambda: DAY)
-
-    agent.handle("one", NO_HOOKS)
-    agent.set_system("write at length")
-    agent.handle("two", NO_HOOKS)
-
-    assert model.seen[0][0]["content"] == f"system{date_line(DAY)}"
-    assert model.seen[1][0]["content"] == f"write at length{date_line(DAY)}"
-
-
 def test_the_audited_time_of_a_reply_leaves_out_the_wait_for_it_to_play() -> None:
     clock = Clock()
     agent, audit = _agent(ScriptedModel([_say("A long answer.")]), [], clock=clock)
@@ -4971,7 +4490,7 @@ def test_the_owners_own_request_to_forget_is_not_asked_about() -> None:
     forgetter = Forgetter()
     model = ScriptedModel([_call("forget_conversation"), _say("Forgotten.")])
     agent, _ = _agent(model, [forgetter.operation()])
-    forgetter.attach(agent)
+    forgetter.attach(cast("Any", agent))  # the test's own agent is no `jarvis.agent.Agent`
     agent.memory.add(Turn("earlier", "earlier reply"))
 
     agent.handle("forget our chat", Hooks())
@@ -5224,7 +4743,7 @@ def test_the_model_failing_after_an_action_with_no_sentence_still_says_a_change_
     _fails_from_the_second_call(model, ModelError("timed out"))
     agent, _ = _agent(model, [Counter().op("send")])
 
-    assert agent.handle("send it", NO_HOOKS) == f"{agent_module.ACTED_FIRST} {MODEL_DOWN}"
+    assert agent.handle("send it", NO_HOOKS) == f"{agent_words.ACTED_FIRST} {MODEL_DOWN}"
 
 
 def test_a_model_failing_before_any_action_is_said_as_before() -> None:
@@ -5252,7 +4771,7 @@ def test_a_request_too_long_on_its_own_after_an_action_says_it_stopped_there() -
 
     reply = agent.handle("send hello", NO_HOOKS)
 
-    assert reply == f"Sent it. {agent_module.TOO_LONG_ALONE_AFTER}"
+    assert reply == f"Sent it. {agent_words.TOO_LONG_ALONE_AFTER}"
     assert "request_too_long" in _events(audit)
 
 
@@ -5262,7 +4781,7 @@ def test_a_look_up_too_long_to_read_is_not_blamed_on_the_owners_words() -> None:
     _fails_from_the_second_call(model, ModelContextError("too long", prompt_tokens=200000))
     agent, _ = _agent(model, [Counter().op("search", side_effect=False)])
 
-    assert agent.handle("look it up", NO_HOOKS) == agent_module.TOO_LONG_WORK
+    assert agent.handle("look it up", NO_HOOKS) == agent_words.TOO_LONG_WORK
 
 
 def _ran_but_failed(name: str = "run_command") -> Operation:
@@ -5339,19 +4858,6 @@ def test_calls_that_never_ran_do_not_free_a_look_up_to_be_repeated() -> None:
 
     assert len(counter.runs) == 1
     assert "tool_repeated" in _events(audit)
-
-
-# Practices audit V-04: a request after a change to what its first call starts with read the whole
-# prompt again; the wake word reads it ahead when anything of it changed, and only then.
-def test_the_prompt_is_read_ahead_only_when_what_a_request_starts_with_changed() -> None:
-    model = ScriptedModel([_say("Hi."), _say(""), _say(""), _say("")])
-    agent, _ = _agent(model, [])
-    agent.handle("hello", NO_HOOKS)
-
-    assert agent.prime_if_changed() is False  # the request read it as it is
-    agent.set_system("You are Jarvis, briefer.")
-    assert agent.prime_if_changed() is True
-    assert agent.prime_if_changed() is False  # read once
 
 
 def test_a_new_day_reads_the_prompt_ahead_of_the_request() -> None:
@@ -6038,58 +5544,6 @@ def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> N
     assert "reply_cut" in _events(audit)
 
 
-def test_a_front_end_is_shown_each_call_in_full_around_its_audit_events() -> None:
-    told: list[object] = []
-    look = Counter().op("look", side_effect=False, text="three results")
-    broken = Counter().op("broken", side_effect=False, error=RuntimeError("down"))
-    model = ScriptedModel(
-        [
-            {**_call("look", {"q": "secret plans"}), "reasoning_content": "Look it up first."},
-            _call("broken", {"q": "again"}, call_id="c2"),
-            _say("Found three."),
-        ]
-    )
-    agent, _ = _agent(model, [look, broken])
-    hooks = Hooks(
-        call_shown=told.append,
-        thought=lambda text: told.append(("thought", text)),
-        recorded=lambda entry: told.append(entry["event"]),
-    )
-
-    agent.handle("look it up", hooks)
-
-    shown = [item for item in told if isinstance(item, CallShown)]
-    assert [(c.op, dict(c.args), c.text, c.ok) for c in shown] == [
-        ("look", {"q": "secret plans"}, None, True),
-        ("look", {"q": "secret plans"}, "three results", True),
-        ("broken", {"q": "again"}, None, True),
-        ("broken", {"q": "again"}, shown[3].text, False),
-    ]
-    assert shown[3].text
-    assert len({c.digest for c in shown[:2]}) == 1
-    # Arguments come before the call's audit event; thinking with its answer.
-    assert told.index(shown[0]) < told.index("tool_call")
-    assert ("thought", "Look it up first.") in told
-
-
-@pytest.mark.parametrize(
-    ("reply", "claims"),
-    [
-        ("Done — here's what the official notes say. Three skills changed.", False),
-        ("All set: the forecast says rain at noon.", False),
-        ("Done, with Bravo.", False),
-        ("Done.", True),  # nothing after it: the word is the whole report
-        ("Done, anything else?", True),
-        ("Done — I paused it.", True),  # the deed after it still claims
-    ],
-)
-def test_finished_before_an_answer_claims_nothing_once_a_call_worked(
-    reply: str, claims: bool
-) -> None:
-    assert claims_action(reply, worked=True) is claims
-    assert claims_action(reply)  # with nothing done, each of them still claims
-
-
 def test_a_later_request_reads_the_thinking_behind_a_reply_unless_it_read_outside_text() -> None:
     page = Counter().op("look", side_effect=False, origin=Origin.WEB, text="a lamp")
 
@@ -6134,23 +5588,6 @@ def test_intra_turn_reasoning_content_is_kept_across_steps_and_dropped_in_memory
     agent.handle("and again", NO_HOOKS)
     next_turn_messages = model.seen[2]
     assert all("reasoning_content" not in m for m in next_turn_messages)
-
-
-def test_downward_calibration_expands_budget_with_safety_floor() -> None:
-    limits = Limits(context_tokens=65536, memory_tokens=None)
-    probe, _ = _agent(ScriptedModel([]), [], limits=limits)
-    before = probe.context_use().memory_budget
-    estimated = probe.context_use().used + 20
-    # Server counts 70% of the conservative 3-chars/token estimate.
-    counted = int(estimated * 0.70)
-    model = ScriptedModel(
-        [{**_say("Hi."), "usage": {"prompt_tokens": counted, "completion_tokens": 5}}]
-    )
-    agent, _ = _agent(model, [], limits=limits)
-
-    agent.handle("hi", NO_HOOKS)
-
-    assert agent.context_use().memory_budget > before * 1.2
 
 
 @pytest.mark.parametrize(

@@ -11,11 +11,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from prompt_size import registry_for
 from router_bench import isolated
+from rust_agent import Agent, Limits
 from test_agent import Clock, ScriptedModel
 
-from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, Config
+from jarvis.hooks import Hooks, Steer
 from jarvis.operations import (
     DEPTH,
     MAX_PROGRESS,

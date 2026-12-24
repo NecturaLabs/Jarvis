@@ -20,11 +20,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from profile_chosen import choose
 from router_bench import CASES_FILE, load_cases
+from rust_agent import Agent
 from test_agent import SHOT, Clock, Counter, ScriptedModel
 
 from jarvis import paths, profiles
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import OpClass, Origin
 from jarvis_host.app import no_action_operation

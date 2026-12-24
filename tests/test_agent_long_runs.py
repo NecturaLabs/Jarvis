@@ -14,12 +14,13 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from agent_words import CARRY_ON, TOO_LONG
+from rust_agent import Agent, Limits
 from test_agent import Clock
 from test_model import sent_body
 
-from jarvis.agent import TOO_LONG, Agent, Hooks, Limits
-from jarvis.agent.constants import CARRY_ON
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.memory import STEERED, Turn
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (

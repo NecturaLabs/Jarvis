@@ -184,6 +184,24 @@ fn an_answer_that_loops_is_said_and_kept_four_times_at_most() {
     }
 }
 
+#[test]
+fn a_reading_that_nobody_looked_up_names_the_tool_that_tells_it() {
+    let asked = json!([{"role":"user","content":"Remind me: lunch is at 1:30 PM"}]);
+    for (reply, tool) in [
+        ("It's 16:20 there.", Some("time_now")),
+        ("It's 4.20 p.m. there.", Some("time_now")),
+        ("Cloudy, 7°C.", Some("weather")),
+        ("-3.5 ° and snow.", Some("weather")),
+        ("The ratio is 16:9 and the score was 3-2.", None),
+        ("Version 4.20 is out.", None),
+        ("Lunch is at 1:30 PM.", None),
+    ] {
+        assert_eq!(super::replies::guessed(reply, &asked), tool, "{reply}");
+    }
+    let story = format!("At 4:20 PM the bell rang. {}", "Nobody came. ".repeat(60));
+    assert_eq!(super::replies::guessed(&story, &asked), None);
+}
+
 /// Keeps what is said aloud.
 struct Hears<'a>(&'a mut Vec<String>);
 

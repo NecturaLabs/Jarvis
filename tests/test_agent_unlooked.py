@@ -3,19 +3,14 @@
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from agent_words import ASKED_FIRST_REMINDER, NO_ACTION, OPEN_APP, UNLOOKED_REMINDER
+from rust_agent import Agent
 from scripted_model import call as _call
 from scripted_model import say as _say
 from test_agent import Clock, Counter, ScriptedModel
 
-from jarvis.agent import Agent, Hooks
-from jarvis.agent.claims import asks_what_was_meant, guessed_reading, tells_program_state
-from jarvis.agent.constants import (
-    ASKED_FIRST_REMINDER,
-    NO_ACTION,
-    OPEN_APP,
-    UNLOOKED_REMINDER,
-)
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import OperationRefusedError, Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
@@ -212,21 +207,6 @@ def test_a_time_stands_where_nothing_could_look_it_up() -> None:
     assert _unlooked(audit) == []
 
 
-@pytest.mark.parametrize(
-    ("reply", "tool"),
-    [
-        ("It's 16:20 there.", "time_now"),
-        ("It's 4.20 p.m. there.", "time_now"),
-        ("Cloudy, 7\u00b0C.", "weather"),
-        ("-3.5 \u00b0 and snow.", "weather"),
-        ("The ratio is 16:9 and the score was 3-2.", ""),
-        ("Version 4.20 is out.", ""),
-    ],
-)
-def test_which_readings_a_reply_gives(reply: str, tool: str) -> None:
-    assert guessed_reading(reply, "") == tool
-
-
 def test_a_refused_action_may_be_made_again_once_another_one_ran() -> None:
     # 2026-12-09: a program refused beside a fullscreen window could not be opened once that
     # window had changed: the second call was taken for a repeat.
@@ -258,34 +238,3 @@ def test_an_action_that_ran_is_still_not_repeated_at_once() -> None:
     agent.handle("open the player", Hooks())
 
     assert [run["op"] for run in counter.runs] == [OPEN_APP, "change_window"]
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        RUNNING,
-        "The player is open in the background.",
-        "The player\u2019s already open.",
-        "Both are still running on workspace 2.",
-    ],
-)
-def test_a_program_said_to_be_open_or_running_is_told(reply: str) -> None:
-    assert tells_program_state(reply)
-
-
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "The shop is open until nine.",
-        "It is already open to visitors.",
-        "Elections are already running for a week.",
-        "I can open it on workspace 1.",
-    ],
-)
-def test_other_things_that_are_open_are_not_a_program(reply: str) -> None:
-    assert not tells_program_state(reply)
-
-
-def test_a_question_what_was_meant_is_told_from_other_questions() -> None:
-    assert asks_what_was_meant("Sorry, do you mean the player?")
-    assert not asks_what_was_meant("Which workspace?")

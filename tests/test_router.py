@@ -6,11 +6,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent, Limits
 
 from jarvis import contract, offers
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach, Shortcut

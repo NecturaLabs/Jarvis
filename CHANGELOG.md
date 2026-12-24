@@ -1568,6 +1568,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis takes "Found the typo and fixed it." for a report of its own work, as it does "I found the typo and fixed it.",
+  and checks that it was done.
 - Jarvis Web still lets signed-in people read their chats and delete files when its disk is full. After a minute it had
   refused every request of theirs, because it could not note that they were there.
 - What the model did for a request counts against the account's limits also when the program that made the reply is lost.
