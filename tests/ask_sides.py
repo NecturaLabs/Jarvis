@@ -201,6 +201,7 @@ class Side:
             "PIPEWIRE_REMOTE": "/nonexistent",
             "PULSE_SERVER": "unix:/nonexistent",
             "LANG": "C.UTF-8",
+            "TZ": "UTC",  # which a tool tells
             "JARVIS_ASK_RUST": "1",  # until the program needs no telling
         }
         before(self)

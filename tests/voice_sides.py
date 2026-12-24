@@ -1,8 +1,8 @@
-"""Requests of the voice service answered by both programs, each in a home of its own.
+"""Requests of the voice service answered by its program, in a home of its own.
 
-Both are driven by the same hooks (`voice_talk.py`), and all that a request leaves is compared:
-what the hooks were told and in which order, what the model was sent, the audit log, the transcript
-and the files.
+They are driven by hooks (`voice_talk.py`). A test holds the program to all that they leave: what
+the hooks were told and in which order, what the model was sent, the audit log, the transcript and
+the files, as Python left them until its agent went (`frozen_agent.py`).
 """
 
 import json
@@ -70,7 +70,7 @@ class Spoke:
         return sorted(found, key=_first)
 
     def all(self) -> dict[str, object]:
-        """All of it, as the other program must leave it too."""
+        """All of it, without what differs from one run to the next."""
         clean = self.side.clean
         return {
             "replies": clean([one["reply"] for one in self.came if "reply" in one]),
@@ -125,12 +125,11 @@ class Talk:
             own = str(args.get("url", "")).startswith("http://127.0.0.1:")
             assert name not in GOES_OUT or own, f"{name} would leave this computer"
 
-    def with_program(self, program: str, root: Path, checkout: Path) -> Spoke:
-        """Have one program answer."""
-        side = Side(root / program, checkout)
-        chosen = settings_of(self.settings).replace("[agent]", f'[agent]\nprogram = "{program}"', 1)
+    def spoken(self, root: Path, checkout: Path) -> Spoke:
+        """Have them answered, in a home below `root`."""
+        side = Side(root / "own", checkout)
         with serving(self.answers, self.loaded) as model:
-            side.make(chosen, model.server_port, self.before)
+            side.make(settings_of(self.settings), model.server_port, self.before)
             asks = side.root / "asks.json"
             asks.write_text(json.dumps(self.asks), encoding="utf-8")
             done = subprocess.run(
@@ -144,8 +143,3 @@ class Talk:
         asks.unlink()
         assert done.returncode == 0, done.stderr.decode()[-3000:]
         return Spoke(side, json.loads(done.stdout), model.asked, done.stderr.decode())
-
-    def both(self, root: Path, checkout: Path) -> tuple[Spoke, Spoke]:
-        """Have both answer: Python first."""
-        mine = self.with_program("python", root, checkout)
-        return mine, self.with_program("rust", root, checkout)
