@@ -162,9 +162,9 @@ impl Talk {
     }
 
     /// Forgets the conversation when nobody went on with it for long. True when there was one.
-    pub(crate) fn expire(&mut self) -> bool {
-        self.call.expire();
-        let is_over = |last: Duration| (now() - last).as_secs_f64() > self.idle;
+    pub(crate) fn expire(&mut self, now: Duration) -> bool {
+        self.call.expire(now);
+        let is_over = |last: Duration| now.saturating_sub(last).as_secs_f64() > self.idle;
         if self.shared.is_some() || self.idle <= 0.0 || !self.last.is_some_and(is_over) {
             return false;
         }

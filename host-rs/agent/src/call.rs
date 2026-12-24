@@ -123,8 +123,8 @@ pub(crate) struct Call {
 }
 
 impl Call {
-    pub fn expire(&mut self) {
-        if !self.conversation.is_empty() && now().saturating_sub(self.last) > IDLE {
+    pub fn expire(&mut self, now: Duration) {
+        if !self.conversation.is_empty() && now.saturating_sub(self.last) > IDLE {
             self.conversation.clear();
         }
     }
@@ -168,14 +168,14 @@ impl Talk {
 
     /// What somebody in PC audio said and was answered just before a request of the user, when nothing of
     /// the user came after it. It stays words from outside, and joins this request alone.
-    pub(crate) fn just_before(&self, request: &mut Request) -> String {
+    pub(crate) fn just_before(&self, request: &mut Request, now: Duration) -> String {
         let call = &self.call;
         let Some(turn) = call.conversation.turns.last() else {
             return String::new();
         };
         let has_turns = !self.conversation.turns.is_empty();
         let is_older = self.last.is_some_and(|last| has_turns && call.last <= last);
-        if is_older || now().saturating_sub(call.last) > JUST_BEFORE {
+        if is_older || now.saturating_sub(call.last) > JUST_BEFORE {
             return String::new();
         }
         let both = format!("{}\n{}", turn.request, turn.reply);
@@ -183,5 +183,62 @@ impl Talk {
         let begins = WORDS.at("just_before").words();
         let reply = inert(&turn.reply);
         format!("{begins}\n{}\n<said>{reply}</said>", turn.request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(request: &str) -> Exchange {
+        Exchange {
+            request: request.into(),
+            reply: "Yes.".into(),
+            ..Exchange::default()
+        }
+    }
+
+    /// A conversation and a call whose last requests ended so long ago.
+    fn talk(own: Duration, heard: Duration) -> Talk {
+        let mut talk = Talk::new(900.0);
+        talk.conversation.turns.push(turn("Mine."));
+        talk.last = Some(NOW - own);
+        talk.call.conversation.turns.push(turn("Theirs."));
+        talk.call.last = NOW - heard;
+        talk
+    }
+
+    const NOW: Duration = Duration::from_hours(24);
+    const SLACK: Duration = Duration::from_secs(1);
+
+    #[test]
+    fn a_silence_ends_the_call_and_the_conversation_each_after_its_own_time() {
+        let idle = Duration::from_mins(15);
+        for (own, heard, is_kept, is_known) in [
+            (idle - SLACK, IDLE - SLACK, true, true),
+            (idle - SLACK, IDLE + SLACK, true, false),
+            (idle + SLACK, IDLE - SLACK, false, true),
+        ] {
+            let mut talk = talk(own, heard);
+            assert_eq!(talk.expire(NOW), !is_kept);
+            assert_eq!(talk.conversation.is_empty(), !is_kept);
+            assert_eq!(talk.call.conversation.is_empty(), !is_known);
+        }
+    }
+
+    #[test]
+    fn a_request_soon_after_a_call_knows_what_was_said_there_last() {
+        let hour = Duration::from_hours(1);
+        for (own, heard, is_told) in [
+            (hour, JUST_BEFORE - SLACK, true),
+            (hour, JUST_BEFORE + SLACK, false),
+            // The user went on with their own after it.
+            (Duration::ZERO, JUST_BEFORE - SLACK, false),
+        ] {
+            let mut request = Request::default();
+            let said = talk(own, heard).just_before(&mut request, NOW);
+            assert_eq!(said.contains("Theirs."), is_told, "{said}");
+            assert_eq!(request.outside.contains(PC_AUDIO), is_told);
+        }
     }
 }

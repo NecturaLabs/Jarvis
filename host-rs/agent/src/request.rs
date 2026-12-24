@@ -40,7 +40,7 @@ use crate::{
     shared::Shared,
     shortcuts::{self, Reach},
     start::Asked,
-    talk::{Live, Talk, Tools, as_said, given, kept, note, remembered, today},
+    talk::{Live, Talk, Tools, as_said, given, kept, note, now, remembered, today},
     tool::{Desk, GATE, Group, Nobody, audited},
     turn::Turn,
 };
@@ -510,7 +510,7 @@ impl Jarvis<'_> {
 
     /// Forgets what nobody went on with for long, with what the tools kept of it.
     fn expires(&self, talk: &mut Talk, audit: &Audit<'_>) {
-        if talk.expire() {
+        if talk.expire(now()) {
             self.reset(talk);
             audit.record("memory_expired", json!({}));
         }
@@ -852,7 +852,7 @@ impl Round<'_> {
         let just_before = if is_call || whose.is_scheduled {
             String::new()
         } else {
-            talk.just_before(&mut request)
+            talk.just_before(&mut request, now())
         };
         if !just_before.is_empty() {
             messages.push(json!({"role": "user", "content": just_before}));

@@ -762,7 +762,7 @@ fn a_video_of_the_users_is_seen_as_what_a_file_says() {
         of(|it| (it.foreign, it.delegated) = (true, true)),
         of(|it| it.scheduled = true),
     ] {
-        assert!(watch("~/Videos/once.mkv", request).is_ok());
+        watch("~/Videos/once.mkv", request).unwrap();
     }
 }
 
