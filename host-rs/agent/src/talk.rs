@@ -103,6 +103,15 @@ impl Talk {
         }
     }
 
+    /// A conversation that works with `setup`, whatever the settings say. For a test's own tools.
+    pub fn with(setup: Setup) -> Self {
+        let setup = Arc::new(setup);
+        let mut talk = Self::new(setup.limits.memory_idle_s);
+        talk.made.push(setup.clone());
+        talk.now = Some(setup);
+        talk
+    }
+
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
         self.conversation.save(file)
     }
