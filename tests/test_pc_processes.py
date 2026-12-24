@@ -26,12 +26,13 @@ from run_processes import (
     ProcessOps,
     Window,
 )
+from rust_agent import Agent, Limits
 from scripted_model import call
 from test_agent import ScriptedModel
 
 from jarvis import contract
-from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     ArgumentError,

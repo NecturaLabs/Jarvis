@@ -11,13 +11,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 import router_bench
+from agent_words import PRINTS_PATHS
 from router_bench import CASES_FILE, Variant, load_cases
 from test_agent import Clock, ScriptedModel
 
-from jarvis import config
-from jarvis.agent import Hooks
-from jarvis.agent.constants import PRINTS_PATHS
-from jarvis.callgate import BY_EFFECT, PATH_ARG
+from jarvis import config, contract
+from jarvis.hooks import Hooks
 from jarvis_host.pc.power import ACTIONS
 
 if TYPE_CHECKING:
@@ -328,14 +327,15 @@ def test_every_side_effect_the_registry_offers_declares_what_outside_text_may_no
             )
         seen |= {n: session.registry.get(n) for n in session.registry.names()}
 
+    by_effect = contract.GATE["tools"]["by_effect"]
     declared = {
-        name: (op.target_args, name in BY_EFFECT) for name, op in seen.items() if op.side_effect
+        name: (op.target_args, name in by_effect) for name, op in seen.items() if op.side_effect
     }
     assert declared == EXPECTED
     assert PRINTS_PATHS == PRINTS
     assert all(not seen[name].side_effect for name in PRINTS)
-    # `PATH_ARG` is how the gate knows a target is a path a listing may have printed.
-    paths = {n for n, op in seen.items() if op.side_effect and PATH_ARG in op.target_args}
+    # By this name the gate knows a target as a path that a listing may have printed.
+    paths = {n for n, op in seen.items() if op.side_effect and "path" in op.target_args}
     assert paths == {"write_file", "artifact_delete", "artifact_update"}
 
 

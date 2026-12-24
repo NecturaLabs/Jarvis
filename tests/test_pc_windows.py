@@ -7,9 +7,10 @@ from typing import Any, ClassVar, override
 
 import pytest
 from run_desktop import Monitor, WindowOps, pc_programs
+from rust_agent import Agent
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     REMEMBERED_ORIGINS,
     OperationError,
