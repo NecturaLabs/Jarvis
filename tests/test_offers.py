@@ -10,7 +10,7 @@ FRONTS = {"voice", "ask", "speech-test", "web"}
 
 def test_every_operation_has_a_place_in_the_order() -> None:
     order = operationdata.INDEX["order"]
-    assert sorted(order) == sorted(operationdata.NAMES)
+    assert sorted(order) == sorted(operationdata.DEFINED)
     assert order[-1] == "no_action"
 
 
@@ -22,7 +22,7 @@ def test_rules_name_only_fronts_channels_and_flags_there_are() -> None:
         assert {*rule.only_to, *rule.not_to} <= FRONTS, name
         assert rule.channel in {"", "voice", "chat"}, name
         used |= rule.when
-    assert used == offers.FLAGS
+    assert used == set(operationdata.INDEX["flags"])
 
 
 def test_a_rule_with_an_unknown_word_is_noticed() -> None:
@@ -55,7 +55,7 @@ def test_each_front_has_what_it_can_use(front: str | None, has: set[str], lacks:
 def test_a_flag_that_does_not_hold_takes_its_tools_away() -> None:
     usual = offers.offer(None, "chat")
     without = offers.offer(None, "chat", frozenset({"browser", "keeps"}))
-    gone = {name for name in operationdata.NAMES if name in usual and name not in without}
+    gone = {name for name in operationdata.DEFINED if name in usual and name not in without}
     assert gone == {
         "browser_open", "browser_preview", "browser_act", "browser_screenshot", "stop_command"
     }  # fmt: skip

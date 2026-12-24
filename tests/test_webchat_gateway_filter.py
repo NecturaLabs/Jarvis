@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, override
 
 import httpx
 import pytest
+from ctl_cases import keep_file
 from gateway_client import run_turn
 from looked_up import SERVICE, Made, html, needs_program, web_programs, wire
 from test_webchat_gateway import ACCOUNT, Served, Strata, allowed, judges, serving, signed_in
@@ -208,7 +209,7 @@ def test_the_owners_switch_holds_from_the_next_look_up(tmp_path: Path, web: Web)
     program = FilterProgram()
     with _served(tmp_path, web, program) as served:
         for on in (True, False, True):
-            filterswitch.switch("violence", on=on)
+            keep_file(filterswitch.file(), json.dumps({"violence": on}))
             _asks(served, SEARCH, query="herons")
     asked = [args["off"] for name, args in program.told if name == "filter_question"]
     assert asked == [[], ["violence"], []]

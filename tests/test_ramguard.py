@@ -154,7 +154,7 @@ def test_the_override_loads_anyway(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     cfg = local(tmp_path, allow_low_ram=True)
     meminfo(tmp_path, monkeypatch, available=2 * GIB)
 
-    assert not ramguard.reason(_file(cfg), cfg.strata)
+    assert not ramguard.check(_file(cfg), cfg.strata).short
 
 
 def test_a_model_or_memory_that_is_not_known_blocks_nothing(
@@ -163,10 +163,10 @@ def test_a_model_or_memory_that_is_not_known_blocks_nothing(
     cfg = local(tmp_path)
     meminfo(tmp_path, monkeypatch, available=1 * GIB)
 
-    assert not ramguard.reason(None, cfg.strata)
-    assert not ramguard.reason(tmp_path / "gone.gguf", cfg.strata)
+    assert not ramguard.check(None, cfg.strata).short
+    assert not ramguard.check(tmp_path / "gone.gguf", cfg.strata).short
     monkeypatch.setattr(ramguard, "MEMINFO", tmp_path / "nothing-here")
-    assert not ramguard.reason(_file(cfg), cfg.strata)
+    assert not ramguard.check(_file(cfg), cfg.strata).short
 
 
 def _server_memory(tmp_path: Path, anon: int) -> None:

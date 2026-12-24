@@ -23,7 +23,7 @@ from told_about import facts, needs_program, told_about
 
 from jarvis import config, paths
 from jarvis.agent import Limits
-from jarvis.model import REMOTE_PROBE_CACHE_S, ModelStatus, RemoteModelError, StrataModel
+from jarvis.model import REMOTE_PROBE_CACHE_S, RemoteModelError, StrataModel
 from jarvis_host import app
 from jarvis_host.cli import run as cli_run
 
@@ -365,7 +365,7 @@ def test_the_ca_file_is_the_clients_tls_trust_and_a_foreign_certificate_is_refus
     foreign = app.strata_model(_remote(url=url, tls_ca=str(other)), KEY)
     refused = foreign.probe()
     assert not refused.reachable
-    assert KEY not in refused.report("m")
+    assert KEY not in repr(refused)
     thread.join(timeout=15)
 
 
@@ -405,7 +405,7 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     status = model.probe()
     with pytest.raises(RemoteModelError) as error:
         model.chat([], [])
-    texts = [status.report("m"), str(error.value), repr(model), repr(status)]
+    texts = [str(error.value), repr(model), repr(status)]
     assert not any(SENTINEL in text for text in texts)
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
@@ -418,8 +418,3 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
     assert audit.exists()
     assert SENTINEL not in audit.read_text(encoding="utf-8")
     assert SENTINEL not in " ".join(r.getMessage() for r in caplog.records)
-
-
-def test_a_probe_status_cannot_carry_a_url_or_key() -> None:
-    status = ModelStatus(reachable=False, latency_ms=3, issue="unreachable")
-    assert "http" not in status.report("m")

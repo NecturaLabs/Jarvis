@@ -8,7 +8,6 @@ and voices. A process runs in one profile from its start to its end
 changing the paths of a process that already holds stores open.
 """
 
-import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -34,8 +33,6 @@ class BoundaryLike(Protocol):
         """Return whether `path` is refused as a secret or protected location."""
         ...
 
-
-log = logging.getLogger(__name__)
 
 STALE = (
     "Jarvis was switched to {chosen}, and this still runs in {running}. Ask again in a few "

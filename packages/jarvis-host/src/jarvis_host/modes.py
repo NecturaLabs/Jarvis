@@ -188,11 +188,6 @@ def _overlay(section: RequestConfig, over: CodingChatConfig) -> dict[str, object
     return limits
 
 
-def model_name(config: Config, mode: Mode) -> str:
-    """Return the name of the model `mode` serves, from its run config."""
-    return services.model_name(effective(config, mode))
-
-
 def mark_used(now: float | None = None) -> None:
     """Note that coding mode was used now, so the idle time before going back starts again.
 

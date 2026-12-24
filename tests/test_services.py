@@ -39,9 +39,10 @@ def _config(tmp_path: Path, *, engine: bool = True, **strata: object) -> Config:
 def test_the_model_name_and_reader_come_from_the_run_config(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
 
-    assert services.model_name(cfg) == "flash-q4"
+    assert services.read_run_config(cfg).name == "flash-q4"
     assert services.reads_pictures(cfg)
-    assert "run_config is not set" in services.model_name(_config(tmp_path, run_config=Path()))
+    with pytest.raises(services.StrataSetupError, match="run_config is not set"):
+        services.read_run_config(_config(tmp_path, run_config=Path()))
 
 
 @pytest.mark.parametrize(
@@ -76,7 +77,7 @@ def test_pictures_stay_on_while_the_models_drive_is_not_mounted(tmp_path: Path) 
     (tmp_path / "models" / "mmproj.gguf").unlink()
 
     assert services.reads_pictures(cfg)
-    assert services.model_name(cfg) == "flash-q4"
+    assert services.read_run_config(cfg).name == "flash-q4"
 
 
 @pytest.mark.parametrize(
@@ -117,7 +118,6 @@ def test_a_model_without_a_usable_run_config_has_no_title(
     cfg = _config(tmp_path, run_config=run)
 
     assert services.model_title(cfg) is None
-    assert services.model_name(cfg).startswith("no model (")
 
 
 def _named(tmp_path: Path, name: object) -> Config:
@@ -131,7 +131,7 @@ def _named(tmp_path: Path, name: object) -> Config:
 def test_a_models_name_is_one_line_with_no_control_characters(tmp_path: Path) -> None:
     cfg = _named(tmp_path, "flash\x1b]0;x\x07\r\nnext-iq2_xs")
 
-    assert services.model_name(cfg) == "flash ]0;x next-iq2_xs"
+    assert services.read_run_config(cfg).name == "flash ]0;x next-iq2_xs"
     assert services.model_title(cfg) == "Flash ]0;x Next"
 
 

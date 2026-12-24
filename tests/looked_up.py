@@ -14,12 +14,13 @@ import pytest
 from rust_relay import RELAYED, Handled, Relay
 
 from jarvis import contract
-from jarvis.operations import Result, request_scope, validate_args
+from jarvis.operations import OperationRefusedError, Result, request_scope, validate_args
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import online
 from jarvis_host.web.found import REMEMBERED
 from jarvis_host.web.links import SEARCHES
 from jarvis_host.web.ops import WebOps
+from jarvis_host.web.outgoing import hides
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -38,16 +39,23 @@ SERVICE = "http://127.0.0.1:8888"  # where the search service is by default
 class Asked(WebOps):
     """The web tools, where a call without the built program skips its test.
 
-    An address is then let in by the rule that Python has for the browser, so that the tests of what
-    comes after it run all the same.
+    An address is then let in when it was given or holds no secret, as the program has it, so that
+    the tests of what comes after it run all the same.
     """
+
+    @property
+    def found(self) -> Found:
+        """What the look-ups found."""
+        return self._found
 
     @override
     def admit(self, url: str) -> str:
         if RELAYED:
             return super().admit(url)
         self.addresses.listen()
-        url = self.addresses.check(url)
+        here = url.startswith(("http://localhost", "http://127."))
+        if not here and url not in self._found.given and hides(url, whole=True):
+            raise OperationRefusedError(contract.WEB["outgoing"]["said"]["secret"])
         if self.check_sources:
             self._found.admit(url)
         with self._found.lock:
@@ -116,7 +124,7 @@ def ops_on(
     *,
     world: World | None = None,
     **more: Any,  # ruff: ignore[any-type] - `WebOps`' own
-) -> WebOps:
+) -> Asked:
     """Return the web tools of `config` whose requests end at `client`."""
     return Asked(config, program_on(client, world), **more)
 

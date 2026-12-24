@@ -21,7 +21,7 @@ from pydantic import (
     model_validator,
 )
 
-from jarvis import config_migrate, contract, logfiles, paths, voiceconfig
+from jarvis import config_migrate, contract, logfiles, paths
 from jarvis.addresses import (
     CONTROL,
     DNS_HOST,
@@ -128,10 +128,6 @@ class ModelConfig(_Section):
     thinking_temperature: Annotated[float, Field(ge=0, le=2)] | Literal["model"] = "model"
 
 
-# The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).
-CHAT_MEMORY_FLOOR = 5000
-
-
 class RequestConfig(_Section):
     """How much one request may do, and how much of the talk Jarvis remembers.
 
@@ -200,7 +196,7 @@ class ChatConfig(RequestConfig):
     reply_tokens: int = Field(default=2048, ge=64, le=8192)
     tool_text_chars: int = Field(default=8000, ge=500, le=50000)
     auto_compact_percent: int = Field(default=80, ge=1, le=100, strict=True)
-    # Unset uses the remaining window. Defaults leave at least CHAT_MEMORY_FLOOR.
+    # Unset uses the remaining window. The defaults leave at least 5,000 tokens.
     memory_tokens: int | None = Field(default=None, ge=0, le=200000)
     memory_idle_s: float = Field(default=0.0, ge=0)
     memory_detail: MemoryDetail = "full"
@@ -370,8 +366,6 @@ WakeThreshold = Annotated[float, Field(gt=0, lt=1)]
 
 
 RVC_PREFIX = "rvc:"
-RVC_VOICE_PATTERN = voiceconfig.RVC_VOICE_PATTERN
-STOCK_BLUETTS_VOICES = voiceconfig.STOCK_BLUETTS_VOICES
 SpeechLanguage = Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}$")]
 
 

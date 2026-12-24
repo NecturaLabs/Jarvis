@@ -62,7 +62,6 @@ RESERVE_S = 15.0
 _SAID: Final[dict[str, str]] = contract.DESKTOP["said"]["hearing"]
 NOTHING_PLAYED = "Nothing played in PC audio then"
 NOTHING_SAID = "No speech was heard in PC audio then"
-PC_AUDIO_ONLY_FOR_OWNER = "only the owner's own request can listen to PC audio"
 
 
 def _boot_clock() -> float:

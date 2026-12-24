@@ -97,11 +97,6 @@ class Verdict:
     resident: bool = False  # Strata fits the experts to the free memory (`--resident-experts`)
 
     @property
-    def known(self) -> bool:
-        """Whether both figures are known."""
-        return self.need is not None and self.available is not None
-
-    @property
     def short(self) -> bool:
         """Whether the load is refused: it would leave less than the margin and is not allowed."""
         if self.need is None or self.available is None or self.allowed:
@@ -161,12 +156,6 @@ def check(
         credit=credit,
         resident=resident,
     )
-
-
-def reason(model: Path | None, strata: config.StrataConfig, *, credit: int = 0) -> str:
-    """Return why the model should not load now, or "" when it may."""
-    verdict = check(model, strata, credit=credit)
-    return verdict.text if verdict.short else ""
 
 
 def refusal(where: str, verdict: Verdict) -> str:

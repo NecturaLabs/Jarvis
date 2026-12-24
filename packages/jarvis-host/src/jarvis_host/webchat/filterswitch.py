@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis import contract
-from jarvis.files import read_text, write_atomic
+from jarvis.files import read_text
 from jarvis.jsonutil import obj
 from jarvis_host.paths import host_state_dir
 
@@ -60,20 +60,3 @@ def states() -> list[State]:
 def off() -> list[str]:
     """Return the names of the filters that are switched off now."""
     return [state.name for state in states() if not state.on]
-
-
-def switch(name: str, *, on: bool) -> None:
-    """Switch a filter on or off.
-
-    Raises:
-        ValueError: there is no such filter, or it has no switch.
-    """
-    said: dict[str, str] = contract.jarvisctl()["webchat"]
-    state = next((state for state in states() if state.name == name), None)
-    if state is None:
-        msg = said["filter_unknown"].format(name=repr(name))
-        raise ValueError(msg)
-    if not state.has_switch:
-        msg = said["filter_fixed"].format(name=repr(name))
-        raise ValueError(msg)
-    write_atomic(file(), json.dumps({**_chosen(), name: on}) + "\n", 0o600)

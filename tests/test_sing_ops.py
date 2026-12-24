@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+import song_files
 from test_agent import Clock, ScriptedModel
 from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
@@ -101,7 +102,6 @@ def test_a_song_is_rendered_and_handed_back_as_sound_with_its_words() -> None:
     assert result.sound is not None
     assert result.sound.rate == 16000
     assert len(result.sound.pcm) == 32000
-    assert result.sound.words == "Morning light"
     beat = 60 / 90
     assert result.sound.lyrics == ((0.0, 2 * beat, "Morning"), (2 * beat, 4 * beat, "light"))
     assert singer.scores[0].tempo == 90
@@ -482,7 +482,8 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
         stops: list[int | None] = [None]
 
         def play(sound: Sound) -> None:
-            stops[0] = control.hand_over_song(sound, stops[0])
+            reply = control.Controls.play_song(controls, str(song_files.write(sound)), stops[0])
+            stops[0] = reply["stops"]
 
         assert agent.handle("sing me a line", Hooks(play=play)) == "Sung."
     finally:
@@ -490,7 +491,8 @@ def test_a_song_the_model_sings_in_the_chat_is_played_by_the_voice_service() -> 
 
     sound = songs.take()
     assert sound is not None
-    assert (sound.rate, len(sound.pcm), sound.words) == (16000, 64000, "Morning light")
+    assert (sound.rate, len(sound.pcm)) == (16000, 64000)
+    assert [lyric.text for lyric in sound.lyrics] == ["Morning", "light"]
     assert stops == [0]
     assert not list(handover.songs_dir().glob("*"))  # the service removed the file it read
     assert PLAYS_FROM_CHAT in str(model.seen[1][-1]["content"])

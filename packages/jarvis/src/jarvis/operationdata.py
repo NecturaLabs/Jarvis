@@ -192,7 +192,6 @@ GROUPS: Final[dict[str, dict[str, Any]]] = {
 DEFINED: Final[dict[str, dict[str, Any]]] = {
     name: raw for group in GROUPS.values() for name, raw in group["operations"].items()
 }
-NAMES: Final = tuple(DEFINED)
 
 
 @functools.cache

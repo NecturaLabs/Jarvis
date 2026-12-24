@@ -47,7 +47,7 @@ from jarvis_host.audio import (
     WakeWord,
 )
 from jarvis_host.voice import FRAME_S, PcListener, State, VoiceLoop
-from jarvis_host.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, WakeClips
+from jarvis_host.wakeclips import AFTER_FRAMES, KEPT, MAX_PENDING, TappedMic, WakeClips
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -224,6 +224,12 @@ def _detection(frames: int = 1) -> Detection:
 # --- what is kept ---------------------------------------------------------------------------
 
 
+def _tapped(
+    mic: Mic, clips: WakeClips, dictating: Callable[[], bool | None] = lambda: False
+) -> TappedMic:
+    return TappedMic(mic, clips, lambda: None, dictating)
+
+
 def test_nothing_is_kept_unless_the_setting_is_on(detector: Callable[[], WakeWord]) -> None:
     assert not END.keep_wake_clips
     wake = detector()
@@ -297,7 +303,7 @@ def test_a_capture_that_fails_ends_the_audio_after_a_wake(clips: Clips) -> None:
     def paused() -> None:
         raise MicPausedError
 
-    mic = clips.tap(Mic(SPEECH, paused))
+    mic = _tapped(Mic(SPEECH, paused), clips)
     clips.heard(1.0, _detection())
     with pytest.raises(AudioError):
         list(mic.frames())
@@ -311,7 +317,7 @@ def test_a_capture_that_fails_ends_the_audio_after_a_wake(clips: Clips) -> None:
 
 def test_drained_frames_end_the_audio_after_a_wake(clips: Clips) -> None:
     mic = Mic()
-    tapped = clips.tap(mic)
+    tapped = _tapped(mic, clips)
     clips.heard(1.0, _detection())
     tapped.drain()
     clips.feed(SPEECH)
@@ -393,9 +399,7 @@ def test_dictation_over_held_speech_keeps_nothing_of_that_wake(
 
 def test_a_dictated_frame_is_not_added_to_a_clip(clips: Clips) -> None:
     dictating = threading.Event()
-    mic = clips.tap(
-        Mic(SPEECH, dictating.set, ECHO, dictating.clear, ECHO), dictating=dictating.is_set
-    )
+    mic = _tapped(Mic(SPEECH, dictating.set, ECHO, dictating.clear, ECHO), clips, dictating.is_set)
     clips.heard(1.0, _detection())
     list(mic.frames())
     clips.finish()
@@ -697,7 +701,7 @@ def test_audio_scored_before_the_microphone_was_drained_is_not_kept(
 ) -> None:
     wake = detector()
     wake.keep_audio()  # as the loop does when clips are on
-    mic = clips.tap(Mic(), wake.forget_audio, lambda: False)  # and taps the microphone
+    mic = TappedMic(Mic(), clips, wake.forget_audio, lambda: False)  # and taps the microphone
     wake.heard(ECHO)
 
     mic.drain()

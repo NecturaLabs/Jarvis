@@ -33,7 +33,6 @@ from jarvis_host.pc.hearing import (
     MIN_LISTEN_S,
     NOTHING_PLAYED,
     NOTHING_SAID,
-    PC_AUDIO_ONLY_FOR_OWNER,
     RESERVE_S,
     HearingOps,
     Listening,
@@ -370,6 +369,9 @@ class Transcriber:
     def __call__(self, frames: Sequence[NDArray[np.int16]]) -> str:
         self.heard.append(len(frames))
         return self.text
+
+
+PC_AUDIO_ONLY_FOR_OWNER = "only the owner's own request can listen to PC audio"
 
 
 def _op(

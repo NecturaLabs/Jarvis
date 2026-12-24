@@ -161,13 +161,6 @@ class EarlyTranscript:
             )
             self._last = None
 
-    def wait_out(self) -> None:
-        """Wait for a transcription still running, so another one does not start beside it."""
-        with self._lock:
-            run = self._run
-        if run is not None:
-            run.thread.join()
-
     def keep(self, samples: NDArray[np.int16], text: str | SpeechServerError) -> None:
         """Keep `text`, made already, as the transcript `take` gives for `samples`, once.
 

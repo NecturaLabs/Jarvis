@@ -465,8 +465,3 @@ def uninstall() -> None:
     if handler is not None:
         logging.getLogger().removeHandler(handler)
         handler.close()
-
-
-def installed() -> LogFiles | None:
-    """Return the handler that writes this process's log files, None when it keeps none."""
-    return _installed

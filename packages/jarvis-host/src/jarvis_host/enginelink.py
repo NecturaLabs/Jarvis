@@ -39,7 +39,6 @@ TEXTS: Final = contract.TEXTS["model"]
 NAME: Final = "jarvis-engine"
 PROTOCOL: Final[int] = contract.doctor()["programs"][NAME]  # with `VERSION` in cli-rs/process
 BUILT = hostprogram.BUILT / NAME
-LONGEST_LINE: Final = 34 * 1024 * 1024  # a checkpoint may be 32 MiB
 MAX_TOKENS: Final = 65_536 + 32_768  # the engine's own limits for a reply and for thinking
 
 

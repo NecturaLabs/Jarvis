@@ -354,17 +354,6 @@ def test_forgetting_what_is_gone_or_changed_since_is_refused(tmp_path: Path) -> 
     assert store.count() == 1
 
 
-def test_everything_is_cleared_at_once(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.save("The owner's bike is red.")
-    store.save("The owner keeps a zanzibarian marmoset.")
-
-    assert store.clear() == 2
-
-    assert store.count() == 0
-    assert b"marmoset" not in (tmp_path / "state" / "memory.sqlite").read_bytes().lower()
-
-
 # --- finding ----------------------------------------------------------------------------------
 
 
@@ -1176,7 +1165,7 @@ def _correct(store: MemoryStore) -> None:
     assert store.save("The owner's bike is blue.", replaces=1).status == "replaced"
 
 
-CHANGES = {"correct": _correct, "forget": lambda store: store.forget(1), "clear": MemoryStore.clear}
+CHANGES = {"correct": _correct, "forget": lambda store: store.forget(1)}
 
 
 def _dated(file: Path, days: int) -> None:

@@ -486,7 +486,7 @@ def test_a_program_a_call_opens_is_one_the_call_may_close() -> None:
         with request_scope(foreign=True, delegated=True):
             op.run(validate_args(op, {"app": "discord", "where": "3"}))
 
-        assert any(spawns.opened_window(w.identity) for w in fake.open)
+        assert any(w.identity in spawns.opened() for w in fake.open)
 
 
 JARVIS, OWNER = 100, 200

@@ -62,13 +62,21 @@ def _nodes(objects: object) -> Iterator[tuple[object, dict[str, object], dict[st
             yield item.get("id"), info, props
 
 
-def _app_streams(objects: object, apps: list[str]) -> tuple[list[str], list[str]]:
-    """Return the serials of the apps' playback streams that play and those that are idle."""
+def playing_app_streams(objects: object, apps: list[str]) -> list[str]:
+    """Return the serials of every stream of `apps` that plays now.
+
+    An app matches by a case-insensitive part of its process binary, application or node name,
+    so "discord" finds Discord's voice stream (its application name is "WEBRTC VoiceEngine").
+    All playing streams are recorded together, so an app that plays through several is heard
+    whole. An idle stream is not recorded: a recorder on it hears nothing and would be started
+    and stopped again and again; it is recorded once it plays.
+    """
     wanted = [a.strip().casefold() for a in apps if a.strip()]
     playing: list[str] = []
-    idle: list[str] = []
     for _id, info, props in _nodes(objects):
         if props.get("media.class") != "Stream/Output/Audio" or props.get("object.serial") is None:
+            continue
+        if info.get("state", "running") != "running":
             continue
         names = " ".join(
             str(props.get(key, ""))
@@ -76,33 +84,8 @@ def _app_streams(objects: object, apps: list[str]) -> tuple[list[str], list[str]
         ).casefold()
         if any(app in names for app in wanted):
             pid = str(props.get("application.process.id", ""))
-            if pid.isdigit() and _ours(int(pid)):
-                continue
-            group = playing if info.get("state", "running") == "running" else idle
-            group.append(str(props["object.serial"]))
-    return playing, idle
-
-
-def match_app_streams(objects: object, apps: list[str]) -> list[str]:
-    """Return the serials of playback streams (in `pw-dump` output) that belong to one of `apps`.
-
-    An app matches by a case-insensitive part of its process binary, application or node name,
-    so "discord" finds Discord's voice stream (its application name is "WEBRTC VoiceEngine").
-    Streams that are playing come first: an app may also hold idle ones.
-    """
-    playing, idle = _app_streams(objects, apps)
-    return playing + idle
-
-
-def playing_app_streams(objects: object, apps: list[str]) -> list[str]:
-    """Return the serials of every stream of `apps` that plays now.
-
-    The apps are matched as in `match_app_streams`. All playing streams are recorded together,
-    so an app that plays through several is heard whole. An idle stream is not recorded: a
-    recorder on it hears nothing and would be started and stopped again and again; it is
-    recorded once it plays.
-    """
-    playing, _idle = _app_streams(objects, apps)
+            if not (pid.isdigit() and _ours(int(pid))):
+                playing.append(str(props["object.serial"]))
     return playing
 
 
@@ -165,19 +148,6 @@ def capture_sources(objects: object, pid: int) -> list[str]:
             if source not in sources:
                 sources.append(source)
     return sources
-
-
-def source_found(objects: object, source: str) -> bool:
-    """Whether `source` (a node name or serial) names a microphone node in `pw-dump` output.
-
-    `pw-record --target` takes either; a microphone is any `Audio/Source` node, a virtual or an
-    internal one included. A graph that could not be read has none.
-    """
-    return any(
-        str(props.get("media.class", "")).startswith("Audio/Source")
-        and source in {str(props.get("node.name")), str(props.get("object.serial"))}
-        for _id, _info, props in _nodes(objects)
-    )
 
 
 def pw_dump() -> object:

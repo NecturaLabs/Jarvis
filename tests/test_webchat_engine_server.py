@@ -24,7 +24,7 @@ from jarvis.agent.constants import LOOKED_ENOUGH, MAINTENANCE
 from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.pictures import Picture
-from jarvis_host.enginelink import LONGEST_LINE, PROTOCOL
+from jarvis_host.enginelink import PROTOCOL
 from jarvis_host.webchat import webfilter
 from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
@@ -226,7 +226,7 @@ def _line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Line:
         {**_CALL, "following": -1},
         {**_CALL, "following": True},
         {"type": "model_call", "id": 7, "body": {}},
-        {"raw": "x" * (LONGEST_LINE + 1)},
+        {"raw": "x" * (34 * 1024 * 1024 + 1)},
         {"type": "finish", "outcome": "failed", "code": "invalid_start", "error": "bad"},
     ],
 )
