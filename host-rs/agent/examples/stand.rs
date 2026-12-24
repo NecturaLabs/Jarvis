@@ -1,7 +1,8 @@
 //! Works out requests for `tests/on_rust.py`, where a test has its own tools, model and hooks.
 //!
 //! Both ends of the socket, which is standard input, say one JSON object per line. The first one says
-//! what the agent has: `{"tools", "prompt", "limits", "sees", "front", "settings"}`. Then the test has it do something:
+//! what the agent has: `{"modes": {name: {"tools", "prompt", "limits", "sees"}}, "front", "settings", "state",
+//! "shared", "sandbox"}`. Then the test has it do something:
 //! `{"id", "do": "answer" | "ahead" | "load" | "save" | "forget" | "stop", …}`, and hears `{"id", "done"}`. What this program needs
 //! from the test it asks with `{"ask", "what", …}`, and is told `{"to", "said"}`. An answer of the model
 //! may come in pieces, `{"to", "piece"}`, before it is said whole.
@@ -202,7 +203,7 @@ impl Group for Given {
             effort: text("effort"),
             mode: text("mode"),
             category: text("category"),
-            entries: Vec::new(),
+            entries: serde_json::from_value(said["entries"].clone()).unwrap_or_default(),
             prose: text("prose"),
             waited: Duration::ZERO,
         })
@@ -225,7 +226,24 @@ impl Group for Given {
     }
 
     fn kept(&self, text: &str) -> String {
-        text.into()
+        let said = self.0.ask("kept", json!({"text": text}));
+        said.as_str().unwrap_or(text).into()
+    }
+
+    fn heard(&self, words: &str) {
+        self.0.ask("heard", json!({"text": words}));
+    }
+
+    fn gave(&self, text: &str) {
+        self.0.ask("gave", json!({"text": text}));
+    }
+
+    fn left(&self, _: &Desk) {
+        self.0.ask("left", json!({}));
+    }
+
+    fn over(&self, _: &Desk) {
+        self.0.ask("over", json!({}));
     }
 
     fn stays(&self, tool: &str, args: &Args) -> bool {
@@ -410,16 +428,50 @@ impl Hears for Told<'_> {
     }
 }
 
-/// Jarvis stays in the mode it is in.
-struct Stays;
+/// The modes of the test.
+struct Switches(Arc<Link>);
 
-impl Modes for Stays {
+impl Switches {
+    fn ask(&self, what: &str, to: &str, tell: &dyn Fn(&str)) -> Value {
+        let said = self.0.ask("mode", json!({"does": what, "to": to}));
+        for line in said["says"].as_array().into_iter().flatten() {
+            tell(line.as_str().unwrap_or_default());
+        }
+        said["said"].clone()
+    }
+}
+
+impl Modes for Switches {
     fn current(&self) -> Mode {
-        Mode::Normal
+        mode(&self.ask("current", "", &|_| {}))
     }
 
-    fn switch(&self, _: Mode, _: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
-        Err("There is only one mode here.".into())
+    fn rest(&self, tell: &dyn Fn(&str), _: &Mark<'_>) {
+        self.ask("rest", "", tell);
+    }
+
+    fn switch(&self, to: Mode, tell: &dyn Fn(&str), _: &Mark<'_>) -> Result<(), String> {
+        let to = if to == Mode::Coding {
+            "coding"
+        } else {
+            "normal"
+        };
+        match self.ask("switch", to, tell).as_str() {
+            None | Some("") => Ok(()),
+            Some(why) => Err(why.into()),
+        }
+    }
+
+    fn used(&self) {
+        self.ask("used", "", &|_| {});
+    }
+}
+
+fn mode(of: &Value) -> Mode {
+    if of == "coding" {
+        Mode::Coding
+    } else {
+        Mode::Normal
     }
 }
 
@@ -500,7 +552,15 @@ fn main() -> Fallible<()> {
     let first: Value = serde_json::from_str(&lines.next().ok_or("nothing was said")??)?;
 
     let folders = Folders::of_user().ok_or("no home")?;
-    let place = Place::new(&folders, false, Path::new("/usr/bin/python3")).ok_or("no place")?;
+    let mut place = Place::new(
+        &folders,
+        first["sandbox"] == true,
+        Path::new("/usr/bin/python3"),
+    )
+    .ok_or("no place")?;
+    if let Some(state) = first["state"].as_str() {
+        place.state = state.into();
+    }
     let mut settings = place.settings().map_err(|refused| refused.0)?.values;
     for (section, values) in first["settings"].as_object().into_iter().flatten() {
         for (name, value) in values.as_object().into_iter().flatten() {
@@ -511,17 +571,28 @@ fn main() -> Fallible<()> {
         "voice" => Front::Voice,
         _ => Front::Ask,
     };
-    let given = tools(&first["tools"])?;
-    let names: Vec<String> = given.iter().map(|tool| tool.name.clone()).collect();
     let voice = Voice::default();
-    let setup = Setup::of(front, Mode::Normal, true, &settings, &place, "1", &voice)?;
-    let setup = Setup {
-        tools: given,
-        prompt: words(&first, "prompt").into(),
-        limits: limits(&first["limits"]),
-        sees: first["sees"] == true,
-        ..setup
-    };
+    let (mut setups, mut names) = (Vec::new(), Vec::new());
+    for (name, said) in first["modes"].as_object().into_iter().flatten() {
+        let made = Setup::of(
+            front,
+            mode(&json!(name)),
+            true,
+            &settings,
+            &place,
+            "1",
+            &voice,
+        )?;
+        let given = tools(&said["tools"])?;
+        names.extend(given.iter().map(|tool| tool.name.clone()));
+        setups.push(Setup {
+            tools: given,
+            prompt: words(said, "prompt").into(),
+            limits: limits(&said["limits"]),
+            sees: said["sees"] == true,
+            ..made
+        });
+    }
     let here = jarvis_toolbox::Place::here("/proc/self/exe", None);
     let wire = System::new(authorities(Path::new(
         "/etc/ssl/certs/ca-certificates.crt",
@@ -542,11 +613,13 @@ fn main() -> Fallible<()> {
             all
         },
         models: &|_: &Setup, _: &str| Ok(Box::new(Scripted(link.clone()))),
-        modes: &Stays,
+        modes: &Switches(link.clone()),
         voice,
         logs: None,
     };
-    let mut talk = Talk::with(setup);
+    let shared = first["shared"].as_f64();
+    let shared = shared.map(|idle| (Path::new(&place.state), idle));
+    let mut talk = Talk::with(setups, shared);
 
     let (gives, jobs) = channel::<(Value, Stop)>();
     let running: Arc<Mutex<Option<Stop>>> = Arc::default();

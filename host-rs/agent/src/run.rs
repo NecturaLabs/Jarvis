@@ -1207,6 +1207,8 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
                 self.no_answer();
             }
             "result" => self.answered_itself(event),
+            // What is looked up for words that were changed since is not said either.
+            "working" if !self.unread.is_empty() || self.works.hears.is_spoken_over() => {}
             "working" => {
                 let request = &self.turn.request;
                 let is_own = !request.foreign && !matches!(&*request.noted, "timed_out" | "closed");

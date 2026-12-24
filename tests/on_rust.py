@@ -33,7 +33,7 @@ from engine_messages import apart
 
 import jarvis.agent
 from jarvis import model as models
-from jarvis import operations
+from jarvis import operations, paths
 from jarvis.agent import Agent, Hooks
 from jarvis.agent.constants import NO_SOUND
 from jarvis.agent.hooks import Steer
@@ -54,7 +54,7 @@ if TYPE_CHECKING:
     from jarvis.agent import Limits
     from jarvis.agent.hooks import ContextUse
     from jarvis.model import Delta
-    from jarvis.operations import Operation, Result
+    from jarvis.operations import Operation, Registry, Result
     from jarvis.pictures import Picture
 
 ROOT = Path(__file__).parents[1]
@@ -103,6 +103,15 @@ def _result(result: Result, hooks: Hooks) -> dict[str, Any]:
     names += ("mode", "note", "uncertain", "prose", "category", "truncated")
     said = {name: getattr(result, name) for name in names}
     said["origin"] = result.origin.value
+    said["entries"] = [
+        {
+            "path": one.path,
+            "source": one.source,
+            "namespace": one.namespace,
+            "spelling": one.spelling,
+        }
+        for one in result.entries
+    ]
     said["looks"] = [{"name": one.name, "url": one.data_url()} for one in looks]
     if result.sound is not None:  # as `jarvis_host.voicetools` plays it
         if hooks.play is None:
@@ -131,9 +140,11 @@ def _failed(exc: Exception) -> dict[str, Any]:
 class _Program:
     """The Rust agent of one `Agent`, in a home of its own."""
 
-    def __init__(self, agent: OnRust, first: dict[str, Any]) -> None:
+    def __init__(self, agent: OnRust, first: dict[str, Any], state: Path | None) -> None:
         self.agent = agent
         self.home = Path(tempfile.mkdtemp(prefix="on-rust-"))
+        self.has_own_state = state is None
+        self.state = self.home / "state/jarvis-host" if state is None else state
         ours, theirs = socket.socketpair()
         home = {name: str(self.home / name) for name in ("config", "state", "data")}
         env = {
@@ -235,16 +246,23 @@ class _Program:
             pytest.fail(f"{done['lost']}\n{self.err.read()[-3000:]}")
         return done
 
-    def events(self) -> list[dict[str, Any]]:
+    def _lines(self) -> list[str]:
+        found = sorted(self.state.glob("audit*.jsonl"))
+        return [line for file in found for line in file.read_text().splitlines()]
+
+    def skips(self) -> None:
+        """What is in the audit log by now is another agent's."""
+        self._read = len(self._lines())
+
+    def events(self) -> list[str]:
         """What the audit log got since the last time."""
-        found = sorted((self.home / "state/jarvis-host").glob("audit*.jsonl"))
-        lines = [json.loads(line) for file in found for line in file.read_text().splitlines()]
+        lines = self._lines()
         new, self._read = lines[self._read :], len(lines)
         return new
 
     def sessions(self) -> list[dict[str, Any]]:
         """What the transcripts hold."""
-        found = sorted((self.home / "state/jarvis-host/transcripts").glob("*.jsonl"))
+        found = sorted((self.state / "transcripts").glob("*.jsonl"))
         return [json.loads(line) for file in found for line in file.read_text().splitlines()]
 
     def close(self) -> None:
@@ -268,6 +286,7 @@ class OnRust(Agent):
 
     program: _Program | None = None
     now: Hooks | None = None
+    request: Request | None = None  # the one that its tools know
 
     def __init__(self, *made_of: Any, **more: Any) -> None:  # ruff: ignore[any-type] - what `Agent` takes
         """Make the agent. Its program starts with the first request."""
@@ -277,16 +296,46 @@ class OnRust(Agent):
         self.bound: dict[str, dict[str, Any]] = {}
         # Who waits to hear what the model read of a result.
         self.brought: dict[str, Callable[[str], object]] = {}
+        self.messages: list[int] = []  # how many calls each of the model's held
         self._has_changed = False  # the program's conversation, since it was read here
         self._handed = Conversation(self._memory.budget)  # as the program was given it
 
+    def _state(self) -> Path | None:
+        """The folder of the test that holds what Jarvis keeps, if it has one."""
+        audit: Path | None = getattr(self._audit, "_path", None)
+        files = [self._memory_file, audit]
+        if self._shared is not None:
+            files.insert(0, self._shared.path)
+        found = next((file for file in files if file is not None), None)
+        return None if found is None else found.parent
+
+    def _setups(self) -> list[tuple[str, str, Registry, Limits, bool]]:
+        """What it works with in each mode, the one it is in first."""
+        found = [(self._mode, self._system, self._registry, self._limits, self._pictures)]
+        for mode in {"normal", "coding"} - {self._mode}:
+            with contextlib.suppress(Exception):  # most tests have one mode
+                made = self._modes.setup(mode)
+                found.append((mode, made.system_prompt, made.registry, made.limits, made.pictures))
+        return found
+
     def _started(self) -> _Program:
         if self.program is None:
+            state, shared = self._state(), None
+            if self._shared is not None and state is not None:
+                shared = getattr(self._shared, "_idle_s", 0.0)
             first = {
-                "tools": [_tool(op) for op in self.ops.values() if self._is_on(op.name)],
-                "prompt": self._system,
-                "limits": _limits(self._limits),
-                "sees": self._pictures,
+                "modes": {
+                    mode: {
+                        "tools": [_tool(op) for op in _all(registry) if self._is_on(op.name)],
+                        "prompt": prompt,
+                        "limits": _limits(limits),
+                        "sees": sees,
+                    }
+                    for mode, prompt, registry, limits, sees in self._setups()
+                },
+                "state": None if state is None else str(state),
+                "shared": shared,
+                "sandbox": paths.profile() == paths.SANDBOX,
                 "front": "voice",
                 "settings": {
                     "boundaries": {
@@ -295,7 +344,7 @@ class OnRust(Agent):
                     }
                 },
             }
-            self.program = _Program(self, first)
+            self.program = _Program(self, first, state)
             RUNNING.append(self.program)
         self._hands_over()
         return self.program
@@ -321,12 +370,15 @@ class OnRust(Agent):
         if any((pictures, steered_by, scheduled, noted, typed, resume)):
             pytest.fail("on_rust: a request that no voice makes")
         program = self._started()
-        persona = program.home / "state/jarvis-host/persona.json"
+        persona = program.state / "persona.json"
         persona.parent.mkdir(parents=True, exist_ok=True)
-        persona.touch(0o600)  # one that others may read is not taken
-        persona.write_text(json.dumps({"version": 1, "language": self._language()}))
+        if program.has_own_state or not persona.exists():
+            persona.touch(0o600)  # one that others may read is not taken
+            persona.write_text(json.dumps({"version": 1, "language": self._language()}))
+        program.skips()
         self._counts_actions(program, before=True)
-        self.now, self.context = hooks, copy_context()
+        self.now, self.context, self.request = hooks, copy_context(), None
+        self.messages.clear()
         if hooks.steering is not Hooks.steering and not hooks.steer_cuts_answer:
             pytest.fail("on_rust: words that a window's user typed meanwhile")
         beside = None
@@ -367,7 +419,7 @@ class OnRust(Agent):
     def _counts_actions(self, program: _Program, *, before: bool) -> None:
         """Have the program count in the file of the test, or from what the test counted."""
         shared: Path | None = getattr(self._actions, "_path")  # ruff: ignore[getattr-with-constant] - only the test's own count has it
-        own = program.home / "state/jarvis-host/actions.json"
+        own = program.state / "actions.json"
         if shared is not None:
             source, to = (shared, own) if before else (own, shared)
             if source.exists():
@@ -378,9 +430,18 @@ class OnRust(Agent):
 
     def _keep_events(self) -> None:
         if self.program is not None:
-            self._audit.events += self.program.events()
+            lines = self.program.events()
+            self._audit.events += map(json.loads, lines)
+            file: Path | None = getattr(self._audit, "_path", None)
+            if file is not None and file.name != "audit.jsonl":  # the program writes that one
+                with file.open("a", encoding="utf-8") as log:
+                    log.writelines(f"{line}\n" for line in lines)
             if self._transcript is not None:
                 self._transcript.records[:] = self.program.sessions()
+                folder: Path | None = self._transcript.folder
+                own = self.program.state / "transcripts"
+                if folder is not None and folder != own and own.is_dir():
+                    shutil.copytree(own, folder, dirs_exist_ok=True)
 
     def _watch(self, hooks: Hooks, over: threading.Event) -> None:
         while not over.wait(0.005):
@@ -446,12 +507,47 @@ class OnRust(Agent):
         """Answer one question of the program."""
         what = asked["what"]
         if what == "model":
-            return self._model_answers(asked)
+            answer = self._model_answers(asked)
+            if calls := answer.get("tool_calls"):
+                self.messages.append(len(calls))
+            return answer
         if what == "loaded":
             return self._model.is_loaded()
+        if what in {"heard", "gave", "left", "over", "kept"}:
+            return self._tells_tools(what, str(asked.get("text", "")))
+        if what == "mode":
+            return self._switches(asked["does"], asked["to"])
         if what == "hook":
             return self._hook(asked["hook"], asked["about"])
         return self._tool_answers(what, asked)
+
+    def _tells_tools(self, what: str, text: str) -> str | None:
+        """Tell all tools of the test one thing about the conversation."""
+        if what == "kept":
+            for op in self.ops.values():
+                text = text if op.kept_text is None else op.kept_text(text)
+            return text
+        tools = self._registry
+        if what in {"heard", "gave"}:
+            getattr(tools, what)(text)
+        else:
+            tools.leave()
+            if what == "over":
+                tools.reset()
+        return None
+
+    def _switches(self, does: str, to: str) -> dict[str, Any]:
+        says, said = list[str](), None
+        if does == "current":
+            said = self._modes.current()
+        elif does == "switch":
+            said = self._modes.switch(to, says.append)
+        elif does == "rest":
+            self._modes.rest(says.append)
+        else:
+            self._modes.used()
+        self._follow_mode()
+        return {"says": says, "said": said}
 
     def _hook(self, name: str, about: list[Any]) -> object:
         hooks = self.now
@@ -476,7 +572,7 @@ class OnRust(Agent):
             return None if hook is None else hook(*about)
         return None
 
-    def _model_answers(self, asked: dict[str, Any]) -> object:
+    def _model_answers(self, asked: dict[str, Any]) -> dict[str, Any]:
         body, program = asked["body"], self._started()
         hooks = self.now
         choice = body.get("tool_choice")
@@ -535,7 +631,10 @@ class OnRust(Agent):
         if what == "looks_for":
             return "" if op.looks_for is None else op.looks_for(args)
         hooks = self.now or Hooks()
-        with operations.handling(_request(asked, hooks)):
+        self.request = _request(asked, hooks, self.request)
+        for calls in self.messages[self.request.message :]:
+            self.request.next_message(calls)
+        with operations.handling(self.request):
             return self._does(what, op, args, asked, hooks)
 
     def _does(
@@ -588,9 +687,12 @@ class OnRust(Agent):
     @property
     def ops(self) -> dict[str, Operation]:
         """The tools of the test, by name."""
-        names = self._registry.names()
-        found = {name: self._registry.get(name) for name in names}
-        return {name: op for name, op in found.items() if op is not None}
+        return {op.name: op for op in _all(self._registry)}
+
+
+def _all(registry: Registry) -> list[Operation]:
+    found = [registry.get(name) for name in registry.names()]
+    return [op for op in found if op is not None]
 
 
 def _over(steer: str | Steer) -> dict[str, object]:
@@ -611,15 +713,13 @@ def _thinking(body: dict[str, Any]) -> models.Thinking | None:
     return models.Thinking(effort, tokens)
 
 
-def _request(asked: dict[str, Any], hooks: Hooks) -> Request:
+def _request(asked: dict[str, Any], hooks: Hooks, known: Request | None) -> Request:
+    """The request as the program has it now, which is the same object for all of its tools."""
     said, until = asked["request"], time.monotonic() + asked["left"]
     first, *more = said["words"] or [""]
-    return Request(
+    request = known or Request(
         foreign=said["foreign"],
-        outside=set(said["outside"]),
         typed=first,
-        steered=list(more),
-        time_left=lambda: until - time.monotonic(),
         cancelled=hooks.cancelled,
         hushed=hooks.hushed,
         making_sound=hooks.making_sound,
@@ -627,9 +727,17 @@ def _request(asked: dict[str, Any], hooks: Hooks) -> Request:
         noted=said["noted"],
         delegated=said["delegated"],
         pc_overlap=said["overlap"],
-        sandboxed=asked["contained"],
-        said=asked["heard"],
     )
+    request.outside.update(said["outside"])
+    request.steered[:] = more
+    now = {
+        "time_left": lambda: until - time.monotonic(),
+        "sandboxed": asked["contained"],
+        "said": asked["heard"],
+    }
+    for name, value in now.items():
+        object.__setattr__(request, name, value)  # ruff: ignore[unnecessary-dunder-call] - it is frozen, and each of its tools is told anew
+    return request
 
 
 jarvis.agent.Agent = OnRust  # type: ignore[misc]  # ty: ignore[invalid-assignment] - before any test imports it

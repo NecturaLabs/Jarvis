@@ -103,12 +103,14 @@ impl Talk {
         }
     }
 
-    /// A conversation that works with `setup`, whatever the settings say. For a test's own tools.
-    pub fn with(setup: Setup) -> Self {
-        let setup = Arc::new(setup);
-        let mut talk = Self::new(setup.limits.memory_idle_s);
-        talk.made.push(setup.clone());
-        talk.now = Some(setup);
+    /// A conversation that works with these in their modes, whatever the settings say. For a test's own
+    /// tools. One that is `shared` is kept in the folder of that name, until nobody went on for so long.
+    pub fn with(setups: Vec<Setup>, shared: Option<(&Path, f64)>) -> Self {
+        let made: Vec<_> = setups.into_iter().map(Arc::new).collect();
+        let idle = made.first().map_or(0.0, |setup| setup.limits.memory_idle_s);
+        let mut talk = Self::new(idle);
+        talk.made = made;
+        talk.shared = shared.map(|(folder, idle)| Shared::new(folder, idle));
         talk
     }
 

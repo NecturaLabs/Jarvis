@@ -31,6 +31,8 @@ use jarvis_system::scope::Stop;
 use script::{Answers, FOUND, Script, Scripted, calls, fault, replies, waits};
 use serde_json::{Map, Value, json};
 
+const WITH_THE_ANSWER: usize = usize::MAX;
+
 /// Hears and keeps all that a request says.
 #[derive(Default)]
 struct Front {
@@ -38,7 +40,7 @@ struct Front {
     /// The user ends the request when it asks for the so-manieth time whether to go on.
     ends_at: Option<(usize, Stop)>,
     steps: AtomicUsize,
-    /// Words said over it then.
+    /// Words said over it then, or as the model's first answer came.
     over: Mutex<Vec<(usize, Over)>>,
 }
 
@@ -59,6 +61,11 @@ impl Hears for Front {
 
     fn draft(&self, reply: &str) {
         self.note(format!("draft {reply}"));
+    }
+
+    fn narrate(&self, line: &str) -> bool {
+        self.note(format!("narrate {line}"));
+        true
     }
 
     fn before_a_step(&self) {
@@ -87,6 +94,10 @@ impl Hears for Front {
 impl Keeps for Front {
     fn answer(&self, _: &Value, step: u64, _: f64, _: bool) {
         self.note(format!("answer {step}"));
+        let mut over = self.over.lock().unwrap();
+        for (at, _) in over.iter_mut().filter(|(at, _)| *at == WITH_THE_ANSWER) {
+            *at = 0;
+        }
     }
 
     fn result(&self, call: &str, tool: &str, text: &str, is_ok: bool, origin: &str) {
@@ -556,6 +567,30 @@ fn a_call_that_words_came_before_does_not_run() {
     assert!(after.said.contains(&"added No, leave it on.".into()));
     assert_eq!(after.turn.request.words.len(), 2);
     assert!(!after.turn.has_tried);
+}
+
+/// What the model looks up for words that were changed meanwhile is neither said nor done.
+#[test]
+fn a_look_up_that_words_came_before_is_not_announced() {
+    let line = "Looking up kettles.";
+    for has_changed in [false, true] {
+        let more = over(WITH_THE_ANSWER, "Make it flasks.", "owner_speech");
+        let after = Ask {
+            over: has_changed.then_some(more).into_iter().collect(),
+            ..Ask::default()
+        }
+        .run(
+            vec![
+                calls(&[("web_search", json!({"query": "kettles", "progress": line}))]),
+                replies("Here they are."),
+            ],
+            |_| Ok(Done::of("Two of them.")),
+        );
+        let is_said = after.said.contains(&format!("narrate {line}"));
+        assert_eq!(is_said, !has_changed, "{:?}", after.said);
+        assert_eq!(after.events().contains(&"narrated"), !has_changed);
+        assert_eq!(after.events().contains(&"tool_result"), !has_changed);
+    }
 }
 
 #[test]
