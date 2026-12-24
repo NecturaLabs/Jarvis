@@ -152,12 +152,11 @@ def test_the_chat_closes_the_file_it_could_not_make_private(
         real(fd, mode)
 
     monkeypatch.setattr(handover.os, "fchmod", refuse_the_file)
-    before = open_files.count()
 
     with pytest.raises(OSError, match="not permitted"):
         handover.write(SONG)
 
-    assert open_files.count() == before
+    assert open_files.within(handover.songs_dir()) == []
     assert not list(handover.songs_dir().glob("*"))  # and no file is left behind
 
 
@@ -303,13 +302,12 @@ def test_a_file_that_is_not_a_regular_file_is_refused_without_waiting_on_it() ->
 
 def test_a_folder_named_like_a_song_is_refused_removed_and_leaks_no_descriptor() -> None:
     folder = _folder()
-    before = open_files.count()
     for _ in range(50):
         (folder / "song-0123456789abcdef.wav").mkdir()
         with pytest.raises(SongRefusedError, match="not a regular file"):
             handover.take(str(folder / "song-0123456789abcdef.wav"))
         assert not (folder / "song-0123456789abcdef.wav").exists()
-    assert open_files.count() <= before
+    assert open_files.within(folder) == []
 
 
 def test_a_file_over_the_size_cap_is_refused_and_removed_unread(
