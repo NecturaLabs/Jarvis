@@ -3,7 +3,7 @@
 
 #![expect(clippy::unwrap_used, reason = "a test stops at what is wrong")]
 
-use std::{fs, path::Path, time::Duration};
+use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
 
 use jarvis_system::{folder::Private, scope::Ran};
 use jarvis_tools_media::{
@@ -21,6 +21,45 @@ fn cases<T: DeserializeOwned>(about: &str) -> T {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../contracts/cases/media.json");
     let mut cases: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     serde_json::from_value(cases[about].take()).unwrap()
+}
+
+/// Where a system's /lib64 and /sbin lead.
+struct System(&'static str, &'static str);
+
+/// The one of the cases, which has all in one folder, and one with a folder for each.
+const SYSTEMS: [System; 2] = [
+    System("usr/lib", "usr/bin"),
+    System("usr/lib64", "usr/sbin"),
+];
+
+impl System {
+    fn links(&self) -> [(&str, &str); 4] {
+        let Self(lib64, sbin) = self;
+        [
+            ("/bin", "usr/bin"),
+            ("/lib", "usr/lib"),
+            ("/lib64", lib64),
+            ("/sbin", sbin),
+        ]
+    }
+
+    fn lay(&self) -> Private {
+        let place = Private::new(&std::env::temp_dir(), "jarvis-media-").unwrap();
+        for (at, to) in self.links() {
+            symlink(to, place.path().join(&at[1..])).unwrap();
+        }
+        place
+    }
+
+    /// The command of a case, with this system's links.
+    fn has(&self, mut command: Vec<String>) -> Vec<String> {
+        for (at, to) in self.links() {
+            if let Some(place) = command.iter().position(|it| it == at) {
+                command[place - 1] = to.into();
+            }
+        }
+        command
+    }
 }
 
 fn read<T: DeserializeOwned>(value: &Value) -> T {
@@ -167,10 +206,7 @@ fn every_program_is_started_as_the_cases_say() {
         assert_eq!(command, read::<Vec<String>>(&case["command"]));
     }
     // Up to here both are the same. Then Python runs its bridge, and this program its own.
-    let expected: Vec<String> = cases("download_sandbox");
     let hour = Duration::from_secs(3600);
-    let command = ytdlp::in_sandbox(folder, Path::new("/run/s"), "unit-1", hour);
-    assert_eq!(command[..expected.len()], expected);
     let rest = [
         "--perms",
         "0755",
@@ -184,15 +220,21 @@ fn every_program_is_started_as_the_cases_say() {
         "3128",
         "/run/bridge/proxy.sock",
     ];
-    assert_eq!(command[expected.len()..], rest);
-    for case in cases::<Vec<Value>>("watch_sandbox") {
-        let (program, half) = (
-            ["/usr/bin/x", "-a"].map(String::from),
-            Duration::from_secs(30),
-        );
-        let shows = case["shows"] == true;
-        let command = watch::in_sandbox(&program, folder, shows, "unit-1", half);
-        assert_eq!(command, read::<Vec<String>>(&case["command"]));
+    for system in SYSTEMS {
+        let place = system.lay();
+        let expected = system.has(cases("download_sandbox"));
+        let command = ytdlp::in_sandbox(place.path(), folder, Path::new("/run/s"), "unit-1", hour);
+        assert_eq!(command[..expected.len()], expected);
+        assert_eq!(command[expected.len()..], rest);
+        for case in cases::<Vec<Value>>("watch_sandbox") {
+            let (program, half) = (
+                ["/usr/bin/x", "-a"].map(String::from),
+                Duration::from_secs(30),
+            );
+            let shows = case["shows"] == true;
+            let command = watch::in_sandbox(place.path(), &program, folder, shows, "unit-1", half);
+            assert_eq!(command, system.has(read(&case["command"])));
+        }
     }
     let source = "/in/video";
     assert_eq!(

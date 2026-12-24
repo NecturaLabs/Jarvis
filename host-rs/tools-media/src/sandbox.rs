@@ -1,8 +1,9 @@
 //! What every sandbox here starts with: a scope with its caps, and a view of the system's programs
 //! without a network, a home or anything of the user's.
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
+use jarvis_local::layout::{self, Place};
 use jarvis_system::scope::SYSTEMD_RUN;
 
 use crate::facts::FACTS;
@@ -14,27 +15,22 @@ pub struct Caps {
     pub limit: Duration,
 }
 
-/// The system's programs, read-only, and empty folders in place of the rest.
-pub const SYSTEM: [&str; 18] = [
-    "--ro-bind",
-    "/usr",
-    "/usr", //
-    "--symlink",
-    "usr/bin",
-    "/bin", //
-    "--symlink",
-    "usr/lib",
-    "/lib", //
-    "--symlink",
-    "usr/lib",
-    "/lib64", //
-    "--proc",
-    "/proc", //
-    "--dev",
-    "/dev", //
-    "--tmpfs",
-    "/tmp",
-];
+/// The programs of the system below `root`, read-only, and empty folders in place of the rest.
+pub fn system(root: &Path) -> Vec<String> {
+    let mut all = ["--ro-bind", "/usr", "/usr"].map(String::from).to_vec();
+    all.extend(places(root, &["/bin", "/lib", "/lib64"]));
+    all.extend(["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"].map(String::from));
+    all
+}
+
+/// What the system has at these places, beside its /usr.
+pub fn places(root: &Path, names: &[&str]) -> Vec<String> {
+    let places = layout::places(root, names, &["/usr"]);
+    let options = places.iter().flat_map(Place::options);
+    options
+        .map(|option| option.to_string_lossy().into_owned())
+        .collect()
+}
 
 /// The start of a command line, up to what the sandbox is to show.
 pub fn start(unit: &str, caps: &Caps) -> Vec<String> {

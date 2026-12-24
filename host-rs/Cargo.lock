@@ -1587,6 +1587,7 @@ dependencies = [
 name = "jarvis-tools-media"
 version = "0.1.0"
 dependencies = [
+ "jarvis-local",
  "jarvis-program",
  "jarvis-system",
  "jarvis-tools-web",
