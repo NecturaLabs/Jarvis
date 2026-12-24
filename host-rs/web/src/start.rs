@@ -194,14 +194,17 @@ async fn run(site: Site, python: &Path) -> anyhow::Result<bool> {
         anyhow::ensure!(is_asked, not_started);
         return Ok(true);
     }
+    let link = Arc::new(link);
     let served = hold(
         hello,
         site.sockets,
-        Arc::new(link),
+        Arc::clone(&link),
         &site.listening,
         stop.asked(),
     )
     .await;
+    // What was begun before a start failed may have it still.
+    link.close();
     let ended = tokio::task::spawn_blocking(move || end(child, LAST)).await?;
     served?;
     Ok(stop.was_asked().await && ended)

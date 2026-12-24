@@ -1545,6 +1545,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - A site is no longer released with a page that a program was halfway through writing.
 - Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
 - Changing the model's mode no longer says now and then that Jarvis is busy when a request has just ended.
+- Jarvis Web no longer says now and then that a request is still running when it has just ended. A request that a restart
+  cut waits for as long as the program before takes to stop, instead of being given up after a minute.
+- Jarvis Web that cannot start ends at once and is started again, also with speech set up. It took half a minute.
 - `jarvisctl doctor` on a computer with only the model server no longer looks for the programs of Jarvis Web and of the
   tools, which it does not use.
 - In Jarvis Web, a chat in which a command had run goes on after a restart of the server or the PC. It could say
