@@ -61,14 +61,18 @@ _KINDS: Final = {
     if isinstance(kind, type) and issubclass(kind, Exception)
 } | {"LxmlError", "ParserError", "XMLSyntaxError"}
 
+# Runs `apart`. The interpreter's own files may name another place than where the packages lie here,
+# as in the sandbox of Jarvis Web's tools, and the environment is empty.
+_START: Final = (
+    "import runpy, sys; sys.path[:0] = {packages!r}; "
+    "runpy.run_module('jarvis_host.reader.apart', run_name='__main__')"
+)
+
 
 def command(filter_fd: int) -> list[str]:
     """Return what starts `apart` in a sandbox that shows the programs' own files alone."""
-    shown = {
-        Path(sys.prefix),
-        *(Path(one.__file__).resolve().parents[1] for one in (jarvis, jarvis_host)),
-        contract.FOLDER,
-    }
+    packages = [Path(one.__file__).resolve().parents[1] for one in (jarvis, jarvis_host)]
+    shown = {Path(sys.prefix), *packages, contract.FOLDER}
     if not (base := Path(sys.base_prefix)).resolve().is_relative_to("/usr"):
         shown |= {base, base.resolve(), *_names_of(base.resolve())}
     binds = (part for path in sorted(shown) for part in ("--ro-bind", str(path), str(path)))
@@ -98,8 +102,8 @@ def command(filter_fd: int) -> list[str]:
         str(filter_fd),
         sys.executable,
         "-I",
-        "-m",
-        "jarvis_host.reader.apart",
+        "-c",
+        _START.format(packages=[str(path) for path in packages]),
     ]
 
 

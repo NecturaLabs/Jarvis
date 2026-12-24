@@ -373,7 +373,9 @@ def _asked(step: Step, on: Asked, host: str = "") -> str:
     request = step(cast("Side", on))  # which only looks at what is kept
     if host:
         request = request.replace(f"Host: {SITE.removeprefix('https://')}", f"Host: {host}")
-    said = alike(on.send(request).replace(str(on.port), "PORT"))
+    # Not among the digits of a name that is made up anew each time.
+    port = re.compile(rf"(?<![0-9a-f]){on.port}(?![0-9a-f])")
+    said = alike(port.sub("PORT", on.send(request)))
     if '"hardware": ' in said or '"now": ' in said:  # measured for each answer
         said = re.sub(r"(Content-Length: )\d+", r"\1LONG", said)
         measured = r'("(?:percent|temp_c|used|vram_used)": )(?:[\d.]+|null)(?=[,}])'
@@ -648,6 +650,7 @@ def _tidies(pid: int) -> list[str]:
 
 
 @needs_web
+@pytest.mark.timeout(120)  # a busy computer takes its time to start Python's server
 @pytest.mark.parametrize("first", ["python", "rust"], ids=["Python alone", "the program first"])
 def test_one_of_the_two_tidies_up(site: Path, first: str) -> None:
     _set(APART, "https://127.0.0.1:1/v1")

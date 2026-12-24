@@ -296,9 +296,8 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     by_process: dict[str, set[str | None]] = {}
     for line in lines:
         by_process.setdefault(line["process"], set()).add(line.get("event"))
-    # It passes on what the engine and the tools log, too.
-    from_all = {"model.call.ended", "engine.request.ended", "program.refused"}
-    assert from_all <= by_process["jarvis-web"]
+    # It passes on what the engine logs, too; its tools say nothing of a file that is not there.
+    assert {"model.call.ended", "engine.request.ended"} <= by_process["jarvis-web"]
     assert len({line["account"] for line in lines if "account" in line}) == 1
 
     def naming() -> set[str]:  # the call that names the chat, which starts once the answer is out

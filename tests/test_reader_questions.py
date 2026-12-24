@@ -272,7 +272,7 @@ def test_a_whole_workspace_is_a_page_only_where_there_is_nothing_else(
         return
     page = said["address"]
     assert "view" in asker.told(do="open", url=page)[0]
-    answer = agent._result
+    answer = agent.result_of
 
     def measured(command: list[str]) -> dict[str, Any]:
         told = {
@@ -282,7 +282,7 @@ def test_a_whole_workspace_is_a_page_only_where_there_is_nothing_else(
         }
         return told.get(command[-1]) or answer(command)
 
-    monkeypatch.setattr(agent, "_result", measured)
+    monkeypatch.setattr(agent, "result_of", measured)
     seen = asker.told(do="observe")[0]
     assert (seen["state"]["y"], seen["state"]["errors"]) == (40, ["slow"])
     assert isinstance(seen["build"], str)
@@ -303,7 +303,7 @@ def test_a_fault_is_logged_without_its_words(
     monkeypatch.setattr(questions, "hear_whole", breaks)
     asker = _Asker(ups, {"what": "page", "url": URL, "kind": "", "content_type": ""})
     asker.answering.join(10)
-    assert "RuntimeError" in caplog.text
+    assert "RuntimeError at test_reader_questions.py:" in caplog.text
     assert "words of a page" not in caplog.text
 
 

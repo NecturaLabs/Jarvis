@@ -3,9 +3,10 @@
 
 A page repeats what was typed into it, and one at `/deaf` ends the talk when something is clicked.
 A page that is sent to it is all text without its marks. One at `/still` never opens, and one at
-`/numb` never answers a click. One at `/check` is a verification screen. A preview is scrolled by
-the wheel alone, and one of `blind` cannot be looked at any more after that. One of `idle` has
-closed by itself when it is first looked at, and one of `half` misses a part of its page.
+`/numb` never answers a click. One at `/check` is a verification screen, and one at `/sent` sends
+on to such a screen the first time. A preview is scrolled by the wheel alone, and one of `blind`
+cannot be looked at any more after that. One of `idle` has closed by itself when it is first looked
+at, and one of `half` misses a part of its page.
 """
 
 import json
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import quote
 
+SENT_ON = set[str]()  # the pages that sent on to a verification screen
 # What is never answered, and where.
 UNANSWERED = {("open", "still"), ("click", "numb")}
 SIZES = {"x": 0, "inner": -1, "width": 390, "height": 844, "pageWidth": 390, "pageHeight": 2000}
@@ -61,7 +63,10 @@ def view(url: str, typed: str) -> dict[str, Any]:
     """Return what the page shows after `typed` was typed into it."""
     fields = ["textbox", "Name"], ["textbox", "Secret"], ["textbox", "File"]
     elements = [["link", "Next"], *fields, ["button", f"Send {typed}"]]
-    if url.endswith("/check"):
+    if url.endswith("/sent") and url not in SENT_ON:
+        SENT_ON.add(url)
+        url = url.removesuffix("sent") + "bay/check/"
+    if url.endswith(("/check", "bay/check/")):
         text = "Verifying you are human."
         return {
             "url": url,
