@@ -12,26 +12,5 @@
       "test_agent_cases.py::test_a_shared_request_ends_as_agreed[speech.json: after an action failed, no deed is said before the whole answer is checked]",
       "test_agent_cases.py::test_a_shared_request_ends_as_agreed[speech.json: an answer that repeats what was said before the call goes on after it]"
     ]
-  },
-  {
-    "why": "The last step may only answer, after the engine's note. If it does not, the request ends with the engine's words.",
-    "covered_by": [
-      "cli-rs/engine/src/agent/limits_tests.rs::whatever_the_last_step_brings_the_request_ends_with_an_answer",
-      "cli-rs/engine/src/agent/limits_tests.rs::answers_that_bring_nothing_new_end_the_request_only_where_that_is_set",
-      "cli-rs/engine/src/agent/limits_tests.rs::a_step_and_a_call_limit_reached_together_are_answered"
-    ],
-    "tests": [
-      "test_first_audio_tool.py::test_a_request_that_failed_is_not_counted_and_the_run_exits_3[step cap]",
-      "test_first_audio_tool.py::test_a_sample_says_why_it_failed"
-    ]
-  },
-  {
-    "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for"
-    ],
-    "tests": [
-      "test_router_bench.py::test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it"
-    ]
   }
 ]

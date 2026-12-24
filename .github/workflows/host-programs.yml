@@ -115,6 +115,25 @@ on:
       - "tests/test_document_cases.py"
       - "tests/test_client_*.py"
       - "tests/test_app.py"
+      - "tests/test_acknowledge.py"
+      - "tests/test_browser_ops.py"
+      - "tests/test_browser_passwords.py"
+      - "tests/test_caller_powers.py"
+      - "tests/test_claims_narrative.py"
+      - "tests/test_first_audio_timing.py"
+      - "tests/test_first_audio_tool.py"
+      - "tests/test_injection_matrix.py"
+      - "tests/test_logfiles.py"
+      - "tests/test_long_run_config.py"
+      - "tests/test_narration.py"
+      - "tests/test_outside_refusals.py"
+      - "tests/test_progress.py"
+      - "tests/test_router.py"
+      - "tests/test_session.py"
+      - "tests/test_sing_ops.py"
+      - "tests/test_todos.py"
+      - "tests/test_transitions.py"
+      - "tests/test_voice_steer.py"
       - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
@@ -157,9 +176,8 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
-      - "tests/engine_messages.py"
-      - "tests/on_engine*"
-      - "tests/on_rust*"
+      - "tests/on_engine_differs.json"
+      - "tests/on_rust_differs.json"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -174,7 +192,6 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
       - "tests/test_plugin*.py"
-      - "tests/test_tools_default.py"
       - "tests/test_log_program.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
@@ -192,8 +209,10 @@ on:
       - "tests/test_workspace.py"
       - "tests/turn_*.py"
       - "tests/webchat_*.py"
-      - "tools/engine_tests.py"
+      - "tools/agent_words.py"
+      - "tools/first_audio.py"
       - "tools/router_bench*"
+      - "tools/rust_agent.py"
       - "tools/turn_line.py"
       - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
@@ -293,6 +312,25 @@ on:
       - "tests/test_document_cases.py"
       - "tests/test_client_*.py"
       - "tests/test_app.py"
+      - "tests/test_acknowledge.py"
+      - "tests/test_browser_ops.py"
+      - "tests/test_browser_passwords.py"
+      - "tests/test_caller_powers.py"
+      - "tests/test_claims_narrative.py"
+      - "tests/test_first_audio_timing.py"
+      - "tests/test_first_audio_tool.py"
+      - "tests/test_injection_matrix.py"
+      - "tests/test_logfiles.py"
+      - "tests/test_long_run_config.py"
+      - "tests/test_narration.py"
+      - "tests/test_outside_refusals.py"
+      - "tests/test_progress.py"
+      - "tests/test_router.py"
+      - "tests/test_session.py"
+      - "tests/test_sing_ops.py"
+      - "tests/test_todos.py"
+      - "tests/test_transitions.py"
+      - "tests/test_voice_steer.py"
       - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
@@ -335,9 +373,8 @@ on:
       - "tests/stand_in_web.py"
       - "tests/test_reader.py"
       - "tests/test_reader_questions.py"
-      - "tests/engine_messages.py"
-      - "tests/on_engine*"
-      - "tests/on_rust*"
+      - "tests/on_engine_differs.json"
+      - "tests/on_rust_differs.json"
       - "tests/scripted_program.py"
       - "tests/spotify_stage.py"
       - "tests/test_agent*.py"
@@ -352,7 +389,6 @@ on:
       - "tests/test_longterm_ops.py"
       - "tests/test_*skills.py"
       - "tests/test_plugin*.py"
-      - "tests/test_tools_default.py"
       - "tests/test_log_program.py"
       - "tests/test_memory*.py"
       - "tests/*notes*.py"
@@ -370,8 +406,10 @@ on:
       - "tests/test_workspace.py"
       - "tests/turn_*.py"
       - "tests/webchat_*.py"
-      - "tools/engine_tests.py"
+      - "tools/agent_words.py"
+      - "tools/first_audio.py"
       - "tools/router_bench*"
+      - "tools/rust_agent.py"
       - "tools/turn_line.py"
       - "tools/web_turn.py"
       - ".github/workflows/host-programs.yml"
@@ -484,12 +522,6 @@ jobs:
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
         run: uv run --no-sync pytest -q -m "not local" tests/test_artifact_reports.py tests/test_artifacts.py tests/test_artifact_tool_cases.py tests/test_rustartifacts.py
 
-      - name: Whole requests of the voice and -p, with the tools in Python and in Rust
-        env:
-          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
-          JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
-        run: uv run --no-sync pytest -q tests/test_tools_default.py
-
       - name: The web tools' tests, with the program at the network
         env:
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
@@ -594,11 +626,17 @@ jobs:
           tail -n 40 calls.txt decides.txt
           exit "$failed"
 
-      - name: The tests of the agent, with the Rust agent of the voice in its place
+      - name: The tests of the agent, on the Rust agent of the voice
         env:
+          JARVIS_AGENT_STAND: ${{ github.workspace }}/host-rs/target/release/examples/stand
+          JARVIS_NEEDS_SANDBOX: "1" # without the agent's program they fail instead of being skipped
           JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
           JARVIS_TOOLS_RELAYED: ${{ github.workspace }}/host-rs/target/release/examples/relayed
-        run: uv run --no-sync python tools/engine_tests.py --agent
+        run: |
+          set -euo pipefail
+          # The router benchmark also asks Jarvis Web, whose sandbox is in the job below.
+          mapfile -t driven < <(grep -lw rust_agent tests/test_*.py | grep -v test_router_bench)
+          uv run --no-sync python tools/run_tests.py --workers 4 "${driven[@]}"
 
       - name: The guides' tests, with the program at work
         env:
@@ -740,6 +778,7 @@ jobs:
           chown -R me: .
           runuser -u me -- env HOME=/home/me bash -euo pipefail <<'EOF'
           bwrap --unshare-user --ro-bind / / true
+          export JARVIS_AGENT_STAND=$PWD/host-rs/target/release/examples/stand
           export JARVIS_TURN_PROGRAM=$PWD/host-rs/target/release/examples/turn
           export JARVIS_APART_PROGRAM=$PWD/host-rs/target/release/examples/apart
           export JARVIS_WEB_PROGRAM=$PWD/host-rs/target/release/jarvis-web
@@ -751,6 +790,7 @@ jobs:
           cargo test --locked --manifest-path cli-rs/Cargo.toml -p jarvis-engine-process
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program -p jarvis-tools
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-tools --example relayed
+          cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-agent --example stand
           cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bins --examples
           uv sync --locked
           uv run --no-sync pytest -q tests/test_webchat_auto_coding.py >coding.txt 2>&1 &
@@ -772,5 +812,4 @@ jobs:
           wait "$coding" || { cat coding.txt; exit 1; }
           wait "$turns" || { cat turns.txt; exit 1; }
           tail -qn 1 coding.txt turns.txt
-          uv run --no-sync python tools/engine_tests.py
           EOF

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from jarvis import config, paths, profiles
-from jarvis.agent import Hooks, Steer
+from jarvis.hooks import Hooks, Steer
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis.policy import Origin

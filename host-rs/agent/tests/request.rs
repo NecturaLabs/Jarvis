@@ -1286,6 +1286,20 @@ fn foreign() -> Whose {
 }
 
 #[test]
+fn only_the_voice_service_has_its_conversation_in_the_file_and_only_a_shared_one() {
+    for shared in [true, false] {
+        let home = Home::new(&format!("{SETTINGS}[channels]\nshared = {shared}\n"));
+        let file = Path::new(&home.place.state).join("conversation.json");
+        ask(&home, "Hello.", vec![replies("Hi.")], &Stop::default());
+        assert!(!file.exists(), "a question in a terminal, {shared}");
+        voice(&home, tools, vec![replies("Hi.")], |jarvis, talk, model| {
+            says((jarvis, talk, model), "Hello.", Whose::default());
+        });
+        assert_eq!(file.exists(), shared);
+    }
+}
+
+#[test]
 fn a_call_and_the_user_have_conversations_of_their_own() {
     let home = Home::new(&format!("{SETTINGS}[channels]\nshared = true\n"));
     let answers = ["Amber.", "Beryl.", "Coral.", "Dusk.", "Ebony."].map(replies);

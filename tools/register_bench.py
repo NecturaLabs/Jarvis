@@ -21,8 +21,8 @@ Each reply is checked by code, with pure functions that are tested on their own:
   `paths` (file paths, web addresses) and `tool_names` (the names in the session's registry).
 
 The agent's guard (`replyguard`) drops a stock opener and a closing offer before a reply is
-returned, so `opener` and `closer` also read what the guard dropped, from the audit events: they
-measure what the model wrote, not what the owner hears. Across the runs of one case it reports
+returned, so `opener` and `closer` also read the model's own answer for what the guard dropped:
+they measure what the model wrote, not what the owner hears. Across the runs of one case it reports
 the variety of first words, distinct first words over runs.
 
 `--sample N` writes N replies chosen at random (`--seed`) to a Markdown file in `--out`, for a
@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, cast
 import router_bench
 from first_audio import percentile
 from router_bench import CaseError, Channel, Report, UnavailableError, Variant
+from rust_agent import ends_programs
 
 from jarvis import config, replyguard
 from jarvis.jsonutil import obj
@@ -209,8 +210,8 @@ def _word(text: str) -> str:
 def stock_opener(text: str, dropped: str = "") -> str:
     """Return the stock opener a reply was written with, or "" when it has none.
 
-    `dropped` is what the guard took off the front of the reply before it was returned (the
-    audit's `reply_trimmed` lead): the model wrote it. Otherwise the opener is the interjection
+    `dropped` is what the guard took off the front of the reply before it was returned: the model
+    wrote it. Otherwise the opener is the interjection
     the guard would trim (`replyguard.trimmed(...).lead`) or a reply that starts with one of
     `replyguard.OPENERS` as its first word.
     """
@@ -225,7 +226,7 @@ def stock_opener(text: str, dropped: str = "") -> str:
 def closing_offer(text: str, dropped: str = "") -> str:
     """Return the closing offer a reply ended with, or "" when it ends on something else.
 
-    `dropped` is what the guard took off the end (the audit's `reply_trimmed` offer). Otherwise
+    `dropped` is what the guard took off the end. Otherwise
     the last sentence is an offer when `replyguard.is_offer` says so, even when it is all there is.
     """
     if dropped.strip():
@@ -400,13 +401,10 @@ def _as_router_case(case: RegisterCase) -> router_bench.Case:
     )
 
 
-def _dropped(session: router_bench.Session, key: str) -> str:
-    """Return what the guard took off a reply, from the audit events of this one request."""
-    return " ".join(
-        text
-        for event in session.audit.events
-        if event.get("event") == "reply_trimmed" and (text := str(event.get(key) or "").strip())
-    )
+def _dropped(session: router_bench.Session) -> tuple[str, str]:
+    """Return the opener and the offer that the agent took off the model's last answer."""
+    guarded = replyguard.trimmed(session.probe.said[-1] if session.probe.said else "")
+    return guarded.lead.strip(), guarded.offer.strip()
 
 
 def run_channel(  # ruff: ignore[too-many-parameters] - the cases, what they run on and how it is timed and shown
@@ -430,6 +428,7 @@ def run_channel(  # ruff: ignore[too-many-parameters] - the cases, what they run
                 session = router_bench.make_session(base, model, variant, root, clock)
                 result = router_bench.run_case(_as_router_case(case), session, run)
                 names = list(session.registry.names())
+            ends_programs()
             if run == 0:
                 continue  # the warm-up only loads the prompt on the server
             reply = Reply(
@@ -440,8 +439,7 @@ def run_channel(  # ruff: ignore[too-many-parameters] - the cases, what they run
                 case.request,
                 result.turns[-1].reply if result.turns else "",
                 result.reason if result.outcome == "error" else "",
-                _dropped(session, "lead"),
-                _dropped(session, "offer"),
+                *_dropped(session),
                 [call.tool for call in result.calls],
             )
             if not reply.error:
@@ -814,6 +812,9 @@ def main(
         return _baseline(args)
     if args.base_url is None or args.out is None or (args.key is None and args.key_file is None):
         parser.error("--base-url, --out and --key or --key-file are needed (or --baseline-audit)")
+    if why := router_bench.no_program(None, CHANNELS):
+        print(f"register_bench: {why}", file=sys.stderr)
+        return EXIT_REFUSED
     try:
         key = router_bench.key_of(args)
         cases = load_cases(args.cases)

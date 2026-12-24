@@ -5,12 +5,10 @@ import json
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
-from looked_up import web_programs, wire
+from looked_up import web_programs
 from rust_agent import Agent, Limits, Setup
 from strata_fixture import engine_run_config, install_engine, touch
-from test_web_ops import Net
 
 from jarvis import config, operations, paths
 from jarvis.audit import AuditLog
@@ -19,12 +17,10 @@ from jarvis.hooks import Hooks
 from jarvis.model import TODAY
 from jarvis.operations import (
     Operation,
-    OperationError,
     Registry,
     Request,
     Result,
     current_request,
-    validate_args,
 )
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
@@ -32,14 +28,11 @@ from jarvis.transcript import Transcript
 from jarvis_host import modes
 from jarvis_host import paths as host_paths
 from jarvis_host.app import (
-    build,
     channel_limits,
     channel_registry,
-    mode_model,
     no_action_operation,
     switch_operation,
     system_prompt,
-    unknown_overrides,
 )
 from jarvis_host.router import use_tools_operation
 
@@ -625,32 +618,6 @@ def test_a_refused_unoffered_call_does_not_stop_a_switch_to_coding_mode() -> Non
     assert kept.switched == ["coding"]  # and it was no action tried, so the switch was allowed
 
 
-def test_a_missing_model_file_is_the_one_of_the_mode_jarvis_is_in(
-    installed: Config, tmp_path: Path
-) -> None:
-    model = mode_model(installed, "k")
-    modes._write_state(modes.State("coding"))
-    assert not model.file_missing()
-
-    (tmp_path / "models" / "coder.gguf").unlink()  # the coding model's drive went away
-
-    assert model.file_missing()
-    assert model.served_file() == tmp_path / "models" / "coder.gguf"
-    modes._write_state(modes.State("normal"))
-    assert not model.file_missing()  # the usual model's file is there
-
-
-def test_the_switch_tool_can_be_denied_while_no_channel_offers_it() -> None:
-    cfg = Config.model_validate(
-        {
-            "coding": {"chat": {"auto": False}},
-            "boundaries": {"classes": {"switch_model": "deny"}},
-        }
-    )
-
-    assert unknown_overrides(cfg, []) == []
-
-
 def test_a_scheduled_request_never_switches_the_model() -> None:
     model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Done here.")])
     agent, kept = _agent(model)
@@ -659,81 +626,6 @@ def test_a_scheduled_request_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert "only the owner" in _tool_results(model.seen[1])[0]
-
-
-def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
-    installed: Config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
-    cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
-
-    built = build(cfg, via="ask", switches_modes=True, model_off=lambda: True)
-
-    assert built.modes is not None
-    assert built.switcher is not None
-    assert built.model.server_off is not None
-    assert built.model.server_off()  # a request can say that the model server is off
-
-
-def test_both_modes_of_one_jarvis_drive_the_same_browser(
-    installed: Config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A page opened before a switch is still open in the request begun anew, and no second
-    # browser is left running beside it.
-    made: list[object] = []
-
-    class Session:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            super().__init__()
-            made.append(self)
-
-    def which(_name: str) -> str:
-        return "/usr/bin/agent-browser"
-
-    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
-    monkeypatch.setattr("jarvis_host.app.shutil.which", which)
-    monkeypatch.setattr("jarvis_host.app.browser.Browser", Session)
-    cfg = installed.model_copy(
-        update={
-            "spotify": config.SpotifyConfig(client_id="id"),
-            "agent": config.AgentConfig(browser=True),
-        }
-    )
-
-    built = build(cfg, via="ask", switches_modes=True)
-    assert built.modes is not None
-    before = len(made)  # the normal mode's, and those of the checks of the config (never started)
-    coding = built.modes.setup("coding")
-
-    assert coding.registry.get("browser_open") is not None
-    assert len(made) == before  # coding mode made none of its own
-
-
-def test_what_a_search_found_before_a_switch_is_still_found_after_it(
-    installed: Config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Memory carries across a switch, so the results it speaks of must too: "read the second
-    # result" after the switch reads it, and forgetting in either mode forgets it in both.
-    net = Net()
-    wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
-    monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
-    built = build(installed, via="ask", switches_modes=True)
-    assert built.modes is not None
-    normal = built.modes.setup("normal").registry
-    coding = built.modes.setup("coding").registry
-    _run(normal, "web_search", query="kettle")
-
-    assert "citric acid" in _run(coding, "web_read", result=1).text
-
-    normal.reset()
-    with pytest.raises(OperationError, match="no result 1"):
-        _run(coding, "web_read", result=1)
-
-
-def _run(registry: Registry, name: str, **args: object) -> Result:
-    op = registry.get(name)
-    assert op is not None
-    return op.run(validate_args(op, args))
 
 
 def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> None:
@@ -766,27 +658,6 @@ def test_forgetting_the_conversation_clears_what_every_mode_kept_from_it() -> No
     agent.forget()
 
     assert sorted(cleared) == ["coding", "normal"]
-
-
-def test_the_bias_against_openers_follows_the_model_of_the_mode_jarvis_is_in(
-    installed: Config, tmp_path: Path
-) -> None:
-    usual = tmp_path / "packs" / "q4" / "tokenizer"
-    usual.mkdir(parents=True)
-    (usual / "vocab.json").write_text(json.dumps({"Sure": 5}), encoding="utf-8")
-    coder = tmp_path / "packs" / "coder"
-    coder.mkdir()
-    (coder / "vocab.json").write_text(json.dumps({"Sure": 9}), encoding="utf-8")
-    coding = installed.strata.coding_run_config
-    data = json.loads(coding.read_text(encoding="utf-8"))
-    coding.write_text(json.dumps({**data, "tokenizer": str(coder)}), encoding="utf-8")
-
-    model = mode_model(installed, "k")
-    assert model.bias_of is not None
-    assert set(model.bias_of()) == {"5"}
-    modes._write_state(modes.State("coding"))
-    assert set(model.bias_of()) == {"9"}
-    modes._write_state(modes.State("normal"))
 
 
 def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_value(
