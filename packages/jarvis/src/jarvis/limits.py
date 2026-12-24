@@ -1,33 +1,43 @@
-"""What a request may use: `Limits` and `Setup`, the `Modes` it follows, and two helpers."""
+"""How much one request may do, and how much of a conversation is remembered (`Limits`)."""
+
+from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal
 
-from jarvis.agent.constants import (
-    CONTEXT_TOKENS,
-    LONG_RUN_CEILING,
-    MAX_CALLS_PER_TURN,
-    MAX_SECONDS,
-    MAX_STEPS,
-    MAX_TOOL_TEXT,
-    MEMORY_IDLE_S,
-    MEMORY_TOKENS,
-    NO_PROGRESS_CALLS,
-    REPLY_TOKENS,
-    THINKING,
-)
+from jarvis import contract
 from jarvis.config import EFFORTS, MemoryDetail, ToolMode
 from jarvis.efforts import thinking_budget
+from jarvis.memory import CHARS_PER_TOKEN
 from jarvis.model import Thinking
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from contextlib import AbstractContextManager
-
     from jarvis.config import RequestConfig
-    from jarvis.hooks import Hooks
-    from jarvis.model import ChatModel
-    from jarvis.operations import Registry
+
+CONTEXT_TOKENS = 24576
+# A long run (coding mode in the chat, a thorough written look-up) is ended by its time, never by
+# its step or call count: those ceilings are lifted to this (`Limits.deeper`).
+LONG_RUN_CEILING = 1_000_000
+MAX_CALLS_PER_TURN = 12
+MAX_SECONDS = 90.0
+MAX_STEPS = 8
+MAX_TOOL_TEXT = 3000  # a read page or Reddit thread, with its title line
+MEMORY_IDLE_S = 300.0
+MEMORY_TOKENS = 3000  # `Limits`' own default; `[agent] memory_tokens` sets speech's (8,000)
+# Model calls in a row with no new successful call and no change to the todo list end a request.
+NO_PROGRESS_CALLS = 12
+REPLY_TOKENS = 1024
+THINKING: tuple[Literal["low", "medium", "high"], ...] = tuple(contract.CHOICES["effort"])[1:]
+
+
+def answer_chars(reply_tokens: int) -> int:
+    """Return about how many characters one answer of `reply_tokens` holds, in hundreds."""
+    return int(reply_tokens * CHARS_PER_TOKEN) // 100 * 100
+
+
+def part_chars(reply_tokens: int) -> int:
+    """Return how much text one call may carry: half an answer, leaving room for the call."""
+    return answer_chars(reply_tokens) // 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,53 +140,3 @@ class Limits:
             section.no_progress_calls,
             auto_compact_percent=getattr(section, "auto_compact_percent", 80),
         )
-
-
-@dataclass(frozen=True, slots=True)
-class Setup:
-    """What an agent works with in one mode: its prompt, its operations and its limits."""
-
-    system_prompt: str
-    registry: Registry
-    limits: Limits
-    pictures: bool = False  # the mode's model can see pictures
-    model: ChatModel | None = None  # the mode's own client (its sampling); None: the agent's
-
-
-class Modes(Protocol):
-    """The modes Jarvis can be in (normal, coding), as the agent uses them (`jarvis_host.modes`)."""
-
-    def current(self) -> str:
-        """Return the mode Jarvis is in now; another Jarvis process may have changed it."""
-        ...
-
-    def setup(self, mode: str) -> Setup:
-        """Return what the agent works with in `mode`."""
-        ...
-
-    def switch(self, to: str, say: Callable[[str], None]) -> str:
-        """Switch Jarvis to `to`, telling the owner through `say` first when it takes a while.
-
-        Return "" once Jarvis is in that mode, else what to tell the owner instead.
-        """
-        ...
-
-    def used(self) -> None:
-        """Note that a request was just answered in the current mode."""
-        ...
-
-    def rest(self, say: Callable[[str], None]) -> None:
-        """Go back to the normal mode when coding mode went unused too long, telling the owner."""
-        ...
-
-    def answering(self) -> AbstractContextManager[object]:
-        """Return the mark held while a request is answered, so no switch cuts its model call."""
-        ...
-
-
-def tell_owner(hooks: Hooks, line: str) -> None:
-    """Tell the owner a line while a request runs: said by voice, shown in a window."""
-    if hooks.speak is not None:
-        hooks.speak(line)
-    elif hooks.draft is not None:
-        hooks.draft(line)

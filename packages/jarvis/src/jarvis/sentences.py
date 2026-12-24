@@ -1,7 +1,7 @@
 """Where a sentence of a reply ends, so speech can start before the whole reply is written.
 
 A sentence ends at `.`, `!` or `?` followed by white space, or at a line break. Every end found
-here is also a sentence end for `jarvis.agent.claims_action`, so a reply cut at these points is
+here is also one for the engine's check of claimed actions, so a reply cut at these points is
 checked the same in pieces as whole. An abbreviation ("Dr.", "e.g.", "a.m."), an initial ("J.") or
 a list number ("1.") does not end a sentence, except "a.m." and "p.m." at the end of a line.
 """

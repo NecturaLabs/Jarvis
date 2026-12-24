@@ -1,4 +1,4 @@
-//! Whether a call runs, and what the audit log keeps of it (`jarvis/callgate.py`). `jarvis-gate` decides.
+//! Whether a call runs, and what the audit log keeps of it. `jarvis-gate` decides.
 //! Here is what it must know, what a call binds once it may run, and the place that an action takes.
 
 use std::{

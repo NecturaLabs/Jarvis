@@ -400,7 +400,7 @@ went on is stopped as the speech resumes (`on_resume`; `StopRun` kills its `voxt
 group, Voxtype's model worker with it), so the next pause, or the request's own transcription, never
 waits for it (#91); otherwise the request is transcribed as before, so it has one transcript. The
 follow-up window starts none for speech it would drop. At the microphone's wake word the prewarm
-thread then has the model read the request's start ahead (`prime`, `Agent.prime_conversation`).
+thread then has the model read the request's start ahead (`prime`, `VoiceAgent.prime_conversation`).
 The agent records and shares the reply once playback settles. An interruption records the sentences
 that had started playing and marks the turn as stopped.
 The loop's state stays as it was while the watcher listens.
@@ -449,48 +449,45 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
    `echo.OVERLAP_S` (10 s) before a microphone request (`Hooks.pc_overlap`). With PC audio not
    listened to, or muted at any time since then, no check runs and the request is the owner's, unmarked
    ([ADR 0056](../adr/0056-no-refusal-without-an-echo-check.md)). **Provenance is first attached here.**
-3. `agent/`, `Agent.handle`: records a `request` audit event. With PC audio listened to, a
+3. `voiceagent.py` hands the request to `jarvis-tools`, where `host-rs/agent` works it out from here on
+   (`voice.rs`, `request.rs`): it records a `request` audit event. With PC audio listened to, a
    microphone request's event also holds `pc_overlap`, `pc_wake_gap_s` (seconds from PC audio's last
    wake word to this request's, null for none) and `pc_echo`: `echo`, `none`, or `not_run` when the
    check failed and the request was kept as heard, with `pc_overlap` set since nothing cleared it.
    A request during which PC audio was muted holds only `pc_echo: muted`.
-   `pc_overlap` also reaches the request's operations (`Request.pc_overlap`). A request that is not the
+   `pc_overlap` also reaches the gate and the tools. A request that is not the
    owner's is wrapped as someone else's words and kept out of the history. While Jarvis asks
    first, a chat paste over 200 characters is wrapped as `<data origin="paste">` and marks the
    request as untrusted.
-4. `shortcuts.match`: a plain command said to Jarvis (`Hooks.commands`, set by the voice channel; typed
-   words never match) skips the model and becomes a tool call, answered with the
-   operation's ready sentence (`Result.spoken`) or, in a window that shows the reply, its Markdown
-   layout (`Result.written`) when it has one. Anything else goes to
-   `StrataModel.chat` with the system prompt, the remembered conversation (its newest turns that fit,
+4. A plain command said to Jarvis (`contracts/shortcuts.json`; typed words never match) skips the model and becomes a tool call, answered with the
+   operation's ready sentence. Anything else goes to the model with the system prompt, the remembered conversation (its newest turns that fit,
    when it is over its budget; it is summarized after the reply, not inside the request) and the tool
-   schemas. Before that call `Agent._recall` looks the owner's own words up in long-term memory
-   (`longterm/`, [ADR 0040](../adr/0040-long-term-memory.md)) and adds the few memories that bear on
-   them after the request, as data, for that request only; never for a request heard in PC audio, a
+   schemas. Before that call the owner's own words are looked up in long-term memory
+   ([ADR 0040](../adr/0040-long-term-memory.md)) and the few memories that bear on
+   them are added after the request, as data, for that request only; never for a request heard in PC audio, a
    scheduled one or one Jarvis began itself.
-5. Each call goes through `Agent._run_calls` (`_screened`, `_guarded`, `_admitted`, `_decided`, then `CallGate.attempt`):
-   - `operations.validate_args` checks it against the operation's schema; an unknown name or bad
-     argument is refused and audited. An amount past either end of its range (`Operation.clamped`:
+5. Each call goes through `calls.rs` and `gate.rs`, and `jarvis-gate` (`host-rs/gate`) decides:
+   - It is checked against the operation's schema; an unknown name or bad
+     argument is refused and audited. An amount past either end of its range (
      a volume, a skip count, a timer's minutes) is brought to that end instead: a volume of 200 is
      set to 100, and the audit log records it (`tool_clamped`, what was asked and what was used). A
      number that picks something (an id, a PID) is never clamped.
-   - **The policy decides** here: `policy.decide` returns run or deny from the operation's class (the
+   - **The policy decides** here: run or deny from the operation's class (the
      owner's override, else `safe`); nothing asks before an action ([ADR 0041](../adr/0041-nothing-asks-before-an-action.md)).
      A request heard in PC audio without the owner's grant may make no side effect (`tool_denied`), and
-     a serious call (`Operation.serious`) is refused when the request was heard in PC audio, came while
-     PC audio played (`Request.pc_overlap`, #86) or was scheduled (`tool_rejected`).
-   - Only when the call is not refused, `Operation.prepare` may bind "whatever is current" to a
+     a serious call is refused when the request was heard in PC audio, came while
+     PC audio played (#86) or was scheduled (`tool_rejected`).
+   - Only when the call is not refused, the operation may bind "whatever is current" to a
      concrete target (`spotify_play`, `spotify_change_volume` and `spotify_like`; `write_file`
      binds the resolved path, the folders it would make and a replaced file's size and identity),
      or refuse it (`stop_process` refuses a PID `find_processes` did not list in this request, and
-     any request heard in PC audio: `Agent.handle` runs each request in its own `request_scope`).
+     any request heard in PC audio).
    - **The cap on actions**: a side effect the policy lets through is refused when
-     `ratelimit.ActionRate` has no room (`full`, which counts nothing); it takes its place (`take`)
-     only once it may run, right before `op.run` (`CallGate.run_counted`), so a refused action takes
+     the window has no room; it takes its place only once it may run, right before it does, so a refused action takes
      none. Past `boundaries.max_actions` in the window it is refused,
      audited as `action_limit`, and the owner hears why.
-   - **The call is bound to one exact action**: `action_hash` of the operation and its final
-     arguments is computed after `prepare`, and is the digest the call runs and is audited under.
+   - **The call is bound to one exact action**: the hash of the operation and its final
+     arguments is computed after that, and is the digest the call runs and is audited under.
    - **The audit entry is written**: `tool_call` (with the verdict and digest, and an operation's
      `hashed` arguments, such as a write's content, as a SHA-256 and a length) before the call runs,
      then `tool_result`, `tool_failed`, or `tool_stopped` for an operation stopped part way (a song
@@ -499,18 +496,15 @@ Every capture has a timeout, and a failed request ends in `IDLE`.
 6. A tool result keeps its origin. Text from outside (Spotify names) is wrapped as
    `<data origin="...">` for the model and marks the rest of the request as untrusted. Jarvis's own
    status text stays trusted.
-7. The reply is streamed (`StrataModel.chat` with `on_delta`): `agent._ReplyStream` passes each
-   finished sentence (`sentences.sentence_end`) of the message's text, or of a first `no_action`
-   call's `reply`, to `Hooks.speak` while the model writes on; before anything is said, a long first
-   sentence goes from its first clause (`sentences.first_clause_end`). `Hooks.answering` is told once
+7. The reply is streamed: `run.rs` passes each finished sentence of the message's text, or of a first
+   `no_action` call's `reply`, to `voiceagent.py` and `Hooks.speak` while the model writes on; before anything is
+   said, a long first sentence goes from its first clause. `Hooks.answering` is told once
    as the answer's words begin, so the voice skips its line for a request taken. It holds a sentence claiming an
    action before any succeeded, and stops once a tool call follows: sentences of the text already
    passed on play out, unless one claims an action; then, as for a `no_action` reply that is not the
    answer, the speaker is hushed (what is playing ends, the rest is dropped).
-   `Agent._final` checks the whole reply that claims an action when no action succeeded (a tool
-   that only looks something up, `side_effect=False`, does not count; one that acted but did not
-   end cleanly, `Result.acted`, does); it challenges the model once, then speaks a plain "I didn't
-   manage that". `Agent._deliver` speaks
-   what was not streamed yet. `speakable.speakable` turns each part into plain words and
+   The engine checks the whole reply that claims an action when no action succeeded (a tool
+   that only looks something up does not count; one that acted but did not end cleanly does); it challenges the model once, then speaks a plain "I didn't
+   manage that". What was not streamed yet is then spoken. `speakable.speakable` turns each part into plain words and
    `audio.Speaker` synthesizes each sentence while the one before plays, through one `pw-play`,
    started while the first sentence is made.

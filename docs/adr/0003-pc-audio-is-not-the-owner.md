@@ -113,7 +113,7 @@ origin, never by the marker.
 ## Related
 
 - `docs/adr/0002-typed-operation-policy.md`: provenance and confirmation
-- `packages/jarvis/src/jarvis/agent/`, `packages/jarvis-host/src/jarvis_host/voice/`, `packages/jarvis/src/jarvis/policy.py`
+- `host-rs/agent/`, `packages/jarvis-host/src/jarvis_host/voice/`, `packages/jarvis/src/jarvis/policy.py`
 
 ## Amendment (2026-12-02): the answer-window block asks once more
 

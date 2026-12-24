@@ -563,8 +563,8 @@ def test_the_doctor_knows_every_tool_that_can_run_in_the_program() -> None:
     named = [key for key, _ in contract.doctor()["tools_of"]]
 
     # `gate` judges the tools and is none; `program` is where the program lies.
-    switches = ToolsConfig.model_fields.keys() - {"gate", "program"}
-    assert set(named) == switches | set(config_migrate.RETIRED["tools"])
+    switches = ToolsConfig.model_fields.keys() | set(config_migrate.RETIRED["tools"])
+    assert set(named) == switches - {"gate", "program"}
 
 
 def test_an_answer_at_the_last_moment_gives_the_program_its_time_again(

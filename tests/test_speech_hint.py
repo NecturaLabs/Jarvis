@@ -3,7 +3,7 @@
 import pytest
 
 from jarvis.config import AudioConfig, Config, PersonaConfig
-from jarvis_host.app import MAX_HINT_CHARS, echoes_hint, speech_hint
+from jarvis_host.voicesetup import MAX_HINT_CHARS, echoes_hint, speech_hint
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:

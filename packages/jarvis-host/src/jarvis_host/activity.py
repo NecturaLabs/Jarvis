@@ -10,7 +10,6 @@ from typing import Any, Final
 from jarvis import contract
 from jarvis.jsonutil import obj
 
-VOICE_VIA = "voice"  # the `via` of every event the voice service's agent writes
 _PROGRESS: Final[dict[str, Any]] = contract.jarvisctl()["progress"]
 _SAID: Final[dict[str, str]] = _PROGRESS["said"]
 MAX_SHOWN_CHARS: int = _PROGRESS["tool_characters"]

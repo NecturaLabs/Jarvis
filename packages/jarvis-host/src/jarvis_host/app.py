@@ -4,26 +4,19 @@ import logging
 import os
 import re
 import shutil
-import sys
-from dataclasses import dataclass, replace
-from functools import partial
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from jarvis import (
     __version__,
     contract,
-    efforts,
     offers,
     operationdata,
     paths,
-    replyguard,
 )
-from jarvis.agent import SWITCH_MODEL, Agent, Limits, Setup, part_chars
-from jarvis.audit import AuditLog
-from jarvis.contract import PROMPT, REPLIES, TEXTS
-from jarvis.model import StrataModel
+from jarvis.contract import PROMPT, REPLIES
+from jarvis.limits import Limits, part_chars
 from jarvis.noaction import MAX_REPEATS as MAX_REPEATS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import MAX_REPLY_CHARS as MAX_REPLY_CHARS  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.noaction import no_action_operation as no_action_operation  # ruff: ignore[useless-import-alias] - re-export
@@ -35,37 +28,28 @@ from jarvis.operations import (
     Result,
     current_request,
 )
-from jarvis.paths import audit_file, spotify_token_file, transcripts_dir
+from jarvis.paths import spotify_token_file
 from jarvis.paths import strata_key_file as strata_key_file  # ruff: ignore[useless-import-alias] - re-export
 from jarvis.pictures import PictureCache
-from jarvis.policy import OpClass
 from jarvis.ratelimit import ActionRate
 from jarvis.todos import TodoList
 from jarvis.todos import operation as todo_operation
 from jarvis.toolgroups import USE_TOOLS
-from jarvis.transcript import Index, Transcript
+from jarvis_host import modes as mode_state
 from jarvis_host import (
-    besidegate,
-    enginechoice,
     plugins,
-    privacy,
     profileops,
-    ramguard,
     services,
     skills,
-    voices,
 )
-from jarvis_host import modes as mode_state
 from jarvis_host.about import about_ops
-from jarvis_host.agentmodes import AgentModes, voice_modes
 from jarvis_host.media import download, watch
 from jarvis_host.notes import notes_store
 from jarvis_host.owner import owner_details
-from jarvis_host.pc import hearing
 from jarvis_host.pc.apps import app_ops, page_ops
 from jarvis_host.pc.coding_shell import coding_shell
 from jarvis_host.pc.files import MAX_CONTENT, Boundary, file_ops
-from jarvis_host.pc.hearing import AUDIO_AUTHORITY, HearingOps, Listening, PcAudioAuthority
+from jarvis_host.pc.hearing import HearingOps, Listening, PcAudioAuthority
 from jarvis_host.pc.media import media_ops
 from jarvis_host.pc.power import power_ops
 from jarvis_host.pc.processes import process_ops
@@ -73,7 +57,6 @@ from jarvis_host.pc.screenshot import save_folder, screenshot_ops
 from jarvis_host.pc.shell import shell_ops
 from jarvis_host.pc.stats import StatsOps
 from jarvis_host.pc.volume import volume_ops
-from jarvis_host.pc.watch import ScreenWatch
 from jarvis_host.pc.windows import window_ops
 from jarvis_host.pc.workspace import (
     files_in_use,
@@ -91,7 +74,6 @@ from jarvis_host.personaprompt import (
     channel_prompt_fill,
     identity_line,
     persona_block,
-    voice_note,
 )
 from jarvis_host.router import toolbox_section, use_tools_operation
 from jarvis_host.rustartifacts import artifact_operations
@@ -101,31 +83,27 @@ from jarvis_host.rustmemory import memory_ops
 from jarvis_host.rustsessions import transcript_search
 from jarvis_host.schedule import schedule_ops
 from jarvis_host.services import StrataSetupError, read_run_config, reads_pictures
-from jarvis_host.session import Session
 from jarvis_host.sing.engines import sing_ops
 from jarvis_host.spotify.rustspotify import spotify_ops
-from jarvis_host.switching import Switcher
 from jarvis_host.voices import with_voice
+from jarvis_host.voicesetup import pc_audio_heard, switched_off
 from jarvis_host.web import browser, browserops, preview
-from jarvis_host.web.found import Found
 from jarvis_host.web.online import web_ops
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
 
-    from jarvis.config import Config, FormatConfig, PrivacyConfig
-    from jarvis.config_tools import ToolsConfig
-    from jarvis.model import ModelStatus
-    from jarvis.operations import Decides
+    from jarvis.config import Config, FormatConfig
     from jarvis_host.notes import NotesStore
     from jarvis_host.owner import OwnerDetails
+    from jarvis_host.pc.watch import ScreenWatch
     from jarvis_host.persona import PersonaStore
     from jarvis_host.recording import OutputRecorder
     from jarvis_host.rustmemory import MemoryOps
     from jarvis_host.rustsessions import SessionSearch
     from jarvis_host.spotify.ops import SpotifyOps
-    from jarvis_host.voiceagent import VoiceAgent
     from jarvis_host.voices import VoiceControl
+    from jarvis_host.web.found import Found
     from jarvis_host.web.ops import WebOps
 
 
@@ -204,15 +182,23 @@ def switch_operation(config: Config, *, coding: bool) -> Operation:
     )
 
 
+class Forgets(Protocol):
+    """What keeps a conversation that can be forgotten."""
+
+    def forget_after_request(self) -> None:
+        """Forget the conversation once the request is answered."""
+        ...
+
+
 class Forgetter:
     """`forget_conversation`, for an agent made after its operations (`attach`)."""
 
     def __init__(self) -> None:
         """Forget nothing until an agent is attached."""
         super().__init__()
-        self._agent: Agent | None = None
+        self._agent: Forgets | None = None
 
-    def attach(self, agent: Agent) -> None:
+    def attach(self, agent: Forgets) -> None:
         """Forget `agent`'s conversation when asked."""
         self._agent = agent
 
@@ -362,85 +348,6 @@ def system_prompt(
 
 # A read page's title line, within the channel's tool_text_chars.
 PAGE_HEADROOM: Final[int] = contract.WEB["answers"]["headroom"]
-MAX_HINT_NAME_CHARS = 100
-MAX_HINT_CHARS = 800
-MIN_ECHO_WORDS = 4
-
-
-def _fits_hint(name: str) -> bool:
-    """Return whether a library name may go into the hint (it reaches the transcriber's argv)."""
-    if not name.strip() or len(name) > MAX_HINT_NAME_CHARS or not name.isprintable():
-        return False
-    try:
-        name.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
-def speech_hint(config: Config, artist_names: list[str]) -> str:
-    """Return words speech-to-text should expect.
-
-    The assistant's name and the owner's artist names, taken from the config and the owner's
-    library, so the hint follows what is played. Tool names are not in it: nobody says "list dir",
-    and a hint of such words primes the transcriber toward them. Library names are someone
-    else's text: only short printable ones are used, up to a length cap.
-    """
-    head = f"{config.persona.name}."
-    names: list[str] = []
-    room = MAX_HINT_CHARS - len(head) - 1
-    for name in filter(_fits_hint, artist_names[: config.audio.hint_names]):
-        cost = len(name) + (2 if names else 0)
-        if cost > room:
-            break
-        names.append(name)
-        room -= cost
-    return f"{head} {', '.join(names)}." if names else head
-
-
-def _words(text: str) -> list[str]:
-    return "".join(ch if ch.isalnum() else " " for ch in text.lower()).split()
-
-
-def echoes_hint(transcript: str, hint: str) -> bool:
-    """Return whether a transcript is only a run of the hint's own words.
-
-    On silence or noise, a transcriber primed with a hint can return the hint itself; that is
-    not a request.
-    """
-    heard = _words(transcript)
-    if len(heard) < MIN_ECHO_WORDS:
-        return False
-    primed = _words(hint)
-    return any(primed[i : i + len(heard)] == heard for i in range(len(primed) - len(heard) + 1))
-
-
-@dataclass(frozen=True, slots=True)
-class Jarvis:
-    """The assembled agent and what it needs; `switcher` changes its mode, where it can."""
-
-    agent: Agent
-    model: StrataModel
-    audit: AuditLog
-    ops: SpotifyOps | None
-    hint: Callable[[], str]
-    switcher: Switcher | None = None
-    modes: AgentModes | None = None  # what the agent works with in each mode
-    watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
-    voice: VoiceAgent | None = None  # what has a program answer what is spoken
-
-    @property
-    def answers(self) -> Agent | VoiceAgent:
-        """What answers requests: `agent`, unless a program does."""
-        return self.voice or self.agent
-
-
-def voice_busy() -> bool:
-    """Whether the voice service is in the middle of a request (a switch would cut it)."""
-    from jarvis_host import control  # ruff: ignore[import-outside-top-level] - the socket client, kept out of programs that never ask
-
-    answer = control.send("status", timeout=1.0)
-    return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
 
 
 def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made from; all but three keyword-only
@@ -601,16 +508,6 @@ def _number_rule(separator: str) -> str:
     return said["grouped"].format(mark=said["marks"][separator], small=small, large=large)
 
 
-def pc_audio_heard(config: Config) -> str:
-    """Say whose audio PC audio is, as `audio.pc_audio_apps` sets it ("what discord plays")."""
-    apps = list(config.audio.pc_audio_app_names)
-    if not apps:
-        return TEXTS["pc_audio"]["heard_all"]
-    if len(apps) == 1:
-        return TEXTS["pc_audio"]["heard_one"].format(apps=apps[0])
-    return TEXTS["pc_audio"]["heard_some"].format(apps=", ".join(apps[:-1]) + " and " + apps[-1])
-
-
 def _pc_audio_rule(config: Config, channel: Channel) -> str:
     """Say truthfully what the voice model hears of the PC's own audio, as `audio` sets it.
 
@@ -632,10 +529,6 @@ def voice_service_running() -> bool:
     return control.send("status", timeout=1.0) is not None
 
 
-class SetupError(Exception):
-    """Something setup provides is missing."""
-
-
 def write_part_chars(limits: Limits) -> int:
     """Return the character limit shared by the prompt and the `write_file` schema."""
     return min(part_chars(limits.reply_tokens), MAX_CONTENT)
@@ -650,15 +543,6 @@ def channel_limits(config: Config, channel: Channel) -> Limits:
     """
     section = config.chat if channel == "chat" else config.agent
     return Limits.of(section, config.strata.context)
-
-
-def _decides(tools: ToolsConfig) -> Decides | None:
-    """Return the gate in Rust, when `[tools] gate` says that it decides (ADR 0086)."""
-    if tools.gate != "rust":
-        return None
-    from jarvis_host import rustgate  # ruff: ignore[import-outside-top-level] - what starts a program, kept out of a plain tool import
-
-    return rustgate.decides(tools)
 
 
 def _offer(
@@ -791,7 +675,9 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         *guides.os_skill(limits.tool_text_chars, channel, coding=coding),
         *(
             HearingOps(
-                listening, heard=pc_audio_heard(config), max_chars=limits.tool_text_chars
+                listening,
+                heard=pc_audio_heard(config),
+                max_chars=lambda: limits.tool_text_chars,
             ).operations()
             if "pc_audio_listen" in offer
             else []
@@ -852,8 +738,6 @@ def channel_registry(  # ruff: ignore[too-many-parameters] - what a channel offe
         leaves=tuple(op.reset for op in (shell,) if op),
         heard=(online.addresses.heard,),
         gave=(online.addresses.gave,),
-        beside=besidegate.beside(config.tools),
-        decides=_decides(config.tools),
     )
 
 
@@ -879,45 +763,6 @@ def channel_of(front: str | None) -> Channel:
     return "chat" if front is not None and offers.FRONTS.get(front) == "chat" else "voice"
 
 
-def shared_turns(config: Config, via: str | None) -> Session | None:
-    """Return the voice service's hold on the conversation it keeps in a file, if on.
-
-    `jarvisctl -p` and a speech test keep their own conversation (ADR 0035). The
-    first time, the conversation an earlier version's chat window saved becomes this one, and the
-    turns file the two used to copy each other's requests through (ADR 0030) is removed.
-    """
-    from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
-
-    if not config.channels.shared or via != VOICE_VIA:
-        return None
-    shared = Session(
-        paths.conversation_file(), "voice", outside_idle_s=config.channels.outside_idle_s
-    )
-    _start_shared_conversation(shared)
-    return shared
-
-
-def _start_shared_conversation(session: Session) -> None:
-    """Carry the old chat window's saved conversation over once, and remove the old turns file."""
-    try:
-        session.adopt(chat_memory_file())
-    except (OSError, ValueError) as exc:
-        log.warning("the chat's conversation could not be carried over: %s", exc)
-    for old in (
-        paths.shared_turns_file(),
-        paths.shared_turns_file().with_suffix(".jsonl.lock"),
-    ):
-        try:
-            old.unlink(missing_ok=True)
-        except OSError as exc:
-            log.warning("the old turns file could not be removed: %s", exc)
-
-
-def switched_off(config: Config) -> set[str]:
-    """Return the operations `boundaries.classes` sets to `deny`: they are not even offered."""
-    return {name for name, cls in config.boundaries.classes.items() if cls == OpClass.DENY.value}
-
-
 def spotify_operations(config: Config) -> list[Operation]:
     """Return the Spotify operations, without reaching Spotify (for listing what there is)."""
     return _spotify_ops(config).operations() if config.spotify.client_id else []
@@ -927,25 +772,9 @@ def _spotify_ops(config: Config) -> SpotifyOps:
     return spotify_ops(config.spotify.client_id, spotify_token_file(), config.spotify, config.tools)
 
 
-def unknown_overrides(config: Config, spotify: list[Operation]) -> list[str]:
-    """Return the names in `boundaries.classes` that no operation of either channel has."""
-    known = set(SOMETIMES)
-    for channel, coding in CHANNEL_VIEWS:
-        registry = channel_registry(
-            config, spotify, channel_limits(config, channel), channel, coding=coding
-        )
-        known.update(registry.names())
-    return sorted(set(config.boundaries.classes) - known)
-
-
 def chat_pictures() -> PictureCache:
     """Return where the chat keeps the pictures it shows (0600, the newest 50)."""
     return PictureCache(paths.chat_pictures_dir())
-
-
-def chat_memory_file() -> Path:
-    """Return where an earlier version's chat window kept its conversation."""
-    return paths.chat_conversation_file()
 
 
 def action_rate(config: Config) -> ActionRate:
@@ -954,51 +783,6 @@ def action_rate(config: Config) -> ActionRate:
         paths.actions_file(),
         limit=config.boundaries.max_actions,
         window_s=config.boundaries.actions_window_s,
-    )
-
-
-def strata_model(config: Config, key: str) -> StrataModel:
-    """Return the client for this config's Strata server, knowing its model file when set."""
-    endpoint = config.model.model_copy(update={"base_url": config.model_base_url()})
-    if config.strata.mode == "remote":
-        return StrataModel(
-            endpoint,
-            key,
-            remote=True,
-            tls_ca=config.strata.tls_ca if config.strata.tls_ca != Path() else None,
-        )
-    try:
-        run = read_run_config(config)
-    except StrataSetupError:  # no usable run config: the server cannot start, `doctor` says why
-        model_file, tokenizer = Path(), None
-    else:
-        model_file, tokenizer = run.model, run.tokenizer
-    return StrataModel(
-        endpoint,
-        key,
-        model_file=model_file if model_file != Path() else None,
-        ram_guard=lambda file: ramguard.server_verdict(file, config.strata),
-        logit_bias=replyguard.opener_bias(tokenizer),
-        efforts=efforts.routing_in(tokenizer),
-    )
-
-
-def mode_model(config: Config, key: str) -> StrataModel:
-    """Return the model server's client for a Jarvis that changes modes.
-
-    It talks to the server as the normal mode sets it, and knows the model file of the mode
-    Jarvis is in now: a missing file is named rightly in coding mode too.
-    """
-    if config.strata.mode == "remote":
-        return strata_model(config, key)
-    clients = {
-        mode: strata_model(mode_state.effective(config, mode), key) for mode in mode_state.MODES
-    }
-    return replace(
-        strata_model(config, key),
-        file_of=lambda: clients[mode_state.current()].model_file,
-        bias_of=lambda: clients[mode_state.current()].logit_bias,
-        efforts_of=lambda: clients[mode_state.current()].efforts,
     )
 
 
@@ -1037,7 +821,7 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         *(config.coding.tools_off if coding else ()),
     }
     if not can_switch:
-        off.add(SWITCH_MODEL)
+        off.add("switch_model")
     return channel_registry(
         config,
         spotify,
@@ -1061,287 +845,4 @@ def offered_registry(  # ruff: ignore[too-many-parameters] - what a mode offers;
         todos=todos,
         front=via,
         off=off,  # a tool switched off is not offered at all, nor counted in the router's groups
-    )
-
-
-def with_remote_metadata(config: Config, status: ModelStatus) -> Config:
-    """Apply advertised capabilities in memory. Missing fields keep the client's settings."""
-    strata: dict[str, object] = {}
-    if status.context is not None:
-        strata["context"] = status.context
-    if status.pictures is not None:
-        strata["remote_pictures"] = status.pictures
-    return config.model_copy(
-        update={
-            "strata": config.strata.model_copy(update=strata),
-            "model": config.model.model_copy(update={"model": status.name or config.model.model}),
-        }
-    )
-
-
-def _agent_model(config: Config) -> tuple[Config, str, StrataModel]:
-    key_file = services.key_file(config)
-    try:
-        key = services.read_key(config)
-    except OSError, ValueError:
-        raise SetupError(services.said("key_unread", path=key_file)) from None
-    if not key:
-        setup_command = "jarvisctl setup"
-        if config.strata.mode == "remote":
-            setup_command += " --remote <url>"
-        raise SetupError(services.said("no_api_key", path=key_file, command=setup_command))
-    model = mode_model(config, key)
-    if model.remote:
-        config = with_remote_metadata(config, model.probe())
-        model = replace(model, config=model.config.model_copy(update={"model": config.model.model}))
-    return config, key, model
-
-
-def _knowing_when_off(model: StrataModel, model_off: Callable[[], bool] | None) -> StrataModel:
-    """Return a client that can say that the server here was turned off, in whichever mode."""
-    return model if model_off is None or model.remote else replace(model, server_off=model_off)
-
-
-def _check_overrides(config: Config, operations: list[Operation]) -> None:
-    if unknown := unknown_overrides(config, operations):
-        raise SetupError(services.said("classes_unknown", names=", ".join(unknown)))
-    if core := sorted(switched_off(config) & offers.ALWAYS):
-        raise SetupError(services.said("classes_needed", names=", ".join(core)))
-
-
-def _tagged_audit(via: str | None, session: str, privacy: PrivacyConfig) -> AuditLog:
-    """Return the audit log whose events say where requests come from and which window.
-
-    It keeps events as `[privacy]` says: for how long, and as words or as digests.
-    """
-    tags = {"via": via} if via else {}
-    if session:
-        tags["session"] = session
-    return AuditLog(audit_file(), tags=tags or None, privacy=privacy)
-
-
-def _screen_watch(tools: ToolsConfig, audit: AuditLog) -> ScreenWatch:
-    """Return the voice service's screen watches, over the window and the process tools."""
-    return ScreenWatch(window_ops(tools), process_ops(tools), audit=audit)
-
-
-def self_note(config: Config, persona: PersonaStore, voice_control: VoiceControl | None) -> str:
-    """Return the prompt's note on how Jarvis refers to itself and talks now.
-
-    It is read for each request: the voice and the style can change while Jarvis runs.
-    """
-    audio = config.audio
-    voice = audio.voice if voice_control is None else voice_control.setting()
-    gender = voices.gender(voice, audio.rvc, audio.bluetts, audio.pockettts)
-    return voice_note(gender) + persona.note()
-
-
-def _voice_agent(
-    config: Config,
-    audit: AuditLog,
-    voice: Mapping[str, object],
-    now: tuple[
-        Callable[[], Registry],
-        Callable[[float | None], bool],
-        Callable[[], Mapping[str, object]],
-    ],
-) -> VoiceAgent:
-    """Return what has `jarvis-tools` answer the requests that the voice service hears.
-
-    `now` tells what may change while the service runs, in the order of `voiceagent.Service`.
-    """
-    from jarvis_host import toolprogram, voiceagent  # ruff: ignore[import-outside-top-level] - starting programs, kept out of a Jarvis that starts none
-
-    about = {
-        "python": sys.executable,
-        "version": __version__,
-        "sandbox": paths.profile() == paths.SANDBOX,
-        "voice": voice,
-    }
-    program = toolprogram.chosen(config.tools)
-
-    def sees() -> bool:
-        return reads_pictures(mode_state.effective(config, mode_state.current()))
-
-    downloaded = download.downloads(config.tools).tell
-    return voiceagent.VoiceAgent(program, audit, voiceagent.Service(about, *now, sees, downloaded))
-
-
-def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each front end sets, and the setup of both modes
-    config: Config,
-    *,
-    via: str | None = None,
-    session: str = "",
-    switches_modes: bool = False,
-    model_off: Callable[[], bool] | None = None,
-    listening: Listening | None = None,
-    pc_enabled: Callable[[], bool] | None = None,
-    recording: OutputRecorder | None = None,
-    voice_control: VoiceControl | None = None,
-) -> Jarvis:
-    """Assemble the agent from the config.
-
-    `via` and `session` label audit events. With `switches_modes` it can change its mode.
-    `model_off` says whether the model server was turned off, so that a request can say so.
-
-    Raises:
-        SetupError: the Spotify client ID or the Strata API key is missing, or
-            `boundaries.classes` names an operation that does not exist (a typo would otherwise
-            leave it at its default class) or sets one below its lowest class.
-    """
-    if config.strata.mode == "backend":
-        raise SetupError(services.said("serves_only"))
-    switches_modes = switches_modes and paths.profile() != paths.SANDBOX
-    config, key, model = _agent_model(config)
-    model = _knowing_when_off(model, model_off)
-    privacy.expire_kept(config.privacy)
-    ops = _spotify_ops(config)
-    available = ops.operations()
-    audit = _tagged_audit(via, session, config.privacy)
-    _check_overrides(config, available)
-    channel = channel_of(via)
-    from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
-
-    watch = (
-        _screen_watch(config.tools, audit) if via in {None, VOICE_VIA} else None
-    )  # only the voice's
-    # The voice service says reminders; is one running?
-    elsewhere = channel == "chat" or via == "ask"
-    todos = TodoList() if channel == "chat" else None  # both modes share them: one conversation
-    # Made before the agent, which is made below, after the operations.
-    forgetter, transcripts = Forgetter(), transcript_search(config.tools)
-    persona = persona_store(config.tools)  # one style for every front end
-    # One set of notes and one long-term memory for every front end; the memory's ranking follows
-    # the language replies are in.
-    notes, memory = (
-        notes_store(config.tools, paths.notes_file()),
-        memory_ops(paths.memory_file(), config.tools, language=persona.language),
-    )
-    owner = owner_details(config.tools)  # read again from config once changed
-
-    audio_authority = (
-        PcAudioAuthority(config.audio, paths.audio_authority_file(), audit)
-        if listening is not None
-        and (config.audio.listen_to_pc or pc_enabled is not None)
-        and AUDIO_AUTHORITY not in switched_off(config)
-        else None
-    )
-    authorized = hearing.audio_permission(audio_authority, pc_enabled)
-
-    found = Found()
-
-    def setup(
-        mode: mode_state.Mode,
-        *,
-        pc_on: bool | None = None,
-        browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-parameter-default] - kept across calls on purpose: one browser for both modes
-    ) -> Setup:
-        coding = mode == "coding"
-        cfg = mode_state.effective(config, mode)
-        cfg = hearing.voice_config(cfg, pc_on=pc_on)
-        limits = channel_limits(cfg, channel)
-        registry = offered_registry(
-            cfg,
-            available if cfg.spotify.client_id else [],
-            channel,
-            coding=coding,
-            via=via,
-            can_switch=switches_modes,
-            voice_running=voice_service_running if elsewhere else lambda: True,
-            listening=listening,
-            audio_authority=audio_authority if cfg.audio.listen_to_pc else None,
-            recording=recording,
-            voice_control=voice_control,
-            forgetter=forgetter,
-            transcripts=transcripts,
-            persona=persona,
-            notes=notes,
-            memory=memory,
-            owner=owner,
-            browsers=browsers,
-            found=found,
-            watching=watch,
-            todos=todos,
-        )
-        registry = hearing.gate_pc_tools(registry, pc_enabled)
-        prompt = system_prompt(cfg, channel, coding=coding, registry=registry, via=via)
-        client = _knowing_when_off(strata_model(cfg, key), model_off)
-        return Setup(prompt, registry, limits, reads_pictures(cfg), client)
-
-    by_program = via == VOICE_VIA and config.agent.program == "rust"
-    # A program that works out whole requests keeps the conversation as well.
-    shared = None if by_program else shared_turns(config, via)
-    switcher = (
-        Switcher(config, audit, busy=voice_busy if elsewhere else lambda: False)
-        if switches_modes
-        else None
-    )
-    agent_modes = voice_modes(
-        switcher,
-        setup,
-        pc_enabled=pc_enabled,
-        with_pc=lambda name, on: setup(name, pc_on=on),
-    )
-    normal = setup("normal") if agent_modes is None else agent_modes.setup("normal")
-    # With a program for the whole of a request, this agent answers nothing.
-    made = Agent if by_program else partial(enginechoice.agent_for, config.agent)
-    agent = made(
-        model,
-        normal.registry,
-        normal.system_prompt,
-        audit,
-        config.boundaries.classes,
-        pc_audio_source=config.audio.pc_audio_source,
-        audio_authorized=authorized,
-        live_setup=pc_enabled is not None,
-        names=(config.persona.name,),
-        style=lambda: self_note(config, persona, voice_control),
-        notes=lambda: owner.note() + notes.note(),
-        language=persona.language,
-        limits=normal.limits,
-        pictures=normal.pictures,
-        actions=action_rate(config),
-        modes=agent_modes,
-        shared=shared,
-        transcript=(
-            Transcript(transcripts_dir(), via or "voice") if config.privacy.transcripts else None
-        ),
-        earlier=transcripts.index if config.privacy.transcripts else lambda _skip: Index(),
-        recall=memory.recall,
-    )
-    forgetter.attach(agent)
-    transcripts.attach(lambda: agent.memory.session)
-    there = {
-        "authority": audio_authority is not None,
-        "recalls_s": 0 if listening is None else int(listening.hearing.recall_s),
-        "records": recording is not None,
-        "speaks": voice_control is not None,
-        "watches": watch is not None,
-    }
-
-    def offered() -> Registry:
-        now = None if agent_modes is None else agent_modes.setup(agent_modes.current())
-        return (now or normal).registry
-
-    def live() -> dict[str, object]:
-        return {
-            "voice": "" if voice_control is None else voice_control.setting(),
-            "hears_pc": None if pc_enabled is None else pc_enabled(),
-        }
-
-    by_voice = (
-        _voice_agent(config, audit, there, (offered, authorized, live)) if by_program else None
-    )
-    if watch is not None:
-        watch.attach(by_voice or agent)
-    return Jarvis(
-        agent,
-        model,
-        audit,
-        ops if config.spotify.client_id else None,
-        lambda: speech_hint(config, ops.artist_names() if config.spotify.client_id else []),
-        switcher,
-        agent_modes,
-        watch,
-        by_voice,
     )

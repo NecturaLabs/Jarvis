@@ -295,7 +295,7 @@ class Service:
 
 
 class VoiceAgent:
-    """Stands where `jarvis.agent.Agent` does for the voice service."""
+    """Answers the voice service's requests, by the program that works them out."""
 
     def __init__(self, path: Path, audit: AuditLog, service: Service) -> None:
         """Have the program at `path` answer what `service` hears."""
@@ -326,7 +326,7 @@ class VoiceAgent:
         steered_by: Collection[str] = (),
         scheduled: bool = False,
     ) -> str:
-        """Answer one request and return the reply (`Agent.handle`).
+        """Answer one request and return the reply.
 
         Whose it is goes by how the service heard it, and is said beside the words. A request whose
         program is lost is not made again: its tools may have done something.
@@ -379,6 +379,16 @@ class VoiceAgent:
         self._audit.record("reply", text=said, seconds=0.0)
         return said
 
+    def ready(self) -> None:
+        """Have the program started, so that the next request need not wait for that."""
+        if self._answering.acquire(blocking=False):  # else it is in use
+            try:
+                self._running()
+            except OSError as exc:  # the request says so
+                log.warning("the program that answers does not start: %s", type(exc).__name__)
+            finally:
+                self._answering.release()
+
     def prime(self) -> bool:
         """Have the model read the instructions and the tools, and return whether it did."""
         return self._reads_ahead("prompt") is True
@@ -390,7 +400,7 @@ class VoiceAgent:
     def prime_conversation(self) -> bool | None:
         """Have the model read all that the next request begins with, while it is said.
 
-        Return None when there was nothing to do (`Agent.prime_conversation`).
+        Return None when there was nothing to do.
         """
         return self._reads_ahead("conversation")
 

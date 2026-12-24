@@ -1,6 +1,5 @@
 //! One request, worked out by the engine in this process: what it asks for reaches the model and the
-//! tools, and what it says reaches the front (`jarvis_host/enginerequest.py`, `engineagent.py`,
-//! `enginetold.py`).
+//! tools, and what it says reaches the front.
 //!
 //! The request's own thread decides and notes everything. The engine, each question to the model and
 //! each tool have a thread of their own, and leave what they have in one channel.

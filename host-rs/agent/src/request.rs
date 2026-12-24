@@ -1,5 +1,4 @@
-//! A request of the user from their words to the reply, with all that is kept of it (`Agent.handle` of
-//! `jarvis/agent/loop.py`). The engine works it out (`run.rs`).
+//! A request of the user from their words to the reply, with all that is kept of it. The engine works it out (`run.rs`).
 
 use std::{
     path::Path,
@@ -980,7 +979,7 @@ impl Round<'_> {
         name
     }
 
-    /// The words that a request ends with (`_ended` and `_lost` of `engineagent.py`).
+    /// The words that a request ends with.
     fn ending(
         &self,
         ended: Option<Ended>,

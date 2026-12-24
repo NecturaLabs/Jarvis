@@ -26,8 +26,9 @@ from jarvis.hooks import Hooks
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
 from jarvis_host import control, voice
-from jarvis_host.app import no_action_operation, strata_model
+from jarvis_host.app import no_action_operation
 from jarvis_host.cli import run as cli_run
+from jarvis_host.modelclient import strata_model
 
 if TYPE_CHECKING:
     from pathlib import Path

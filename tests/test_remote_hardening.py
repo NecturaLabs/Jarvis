@@ -4,7 +4,6 @@ Nothing here reaches a real server, resolver, terminal of the owner or systemd: 
 answered by httpx mock transports, names by a patched resolver, the clock by a fake one.
 """
 
-import io
 import json
 import logging
 import socket
@@ -16,15 +15,14 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from python_commands import main as python_main
 from strata_key import make_remote_key
 from test_remote import KEY, LISTED, TUNNEL
 from told_about import facts, needs_program, told_about
 
-from jarvis import config, paths
-from jarvis.agent import Limits
+from jarvis import config
+from jarvis.limits import Limits
 from jarvis.model import REMOTE_PROBE_CACHE_S, RemoteModelError, StrataModel
-from jarvis_host import app
+from jarvis_host import modelclient
 from jarvis_host.cli import run as cli_run
 
 if TYPE_CHECKING:
@@ -33,8 +31,6 @@ if TYPE_CHECKING:
 
 
 __all__ = ["told_about"]
-
-PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
 
 
 def _listing(_request: httpx.Request) -> httpx.Response:
@@ -57,12 +53,12 @@ def _remote(**settings: object) -> config.Config:
 
 
 def _fake_strata(monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport) -> None:
-    real = app.strata_model
+    real = modelclient.strata_model
 
     def make(cfg: config.Config, key: str) -> StrataModel:
         return replace(real(cfg, key), transport=transport)
 
-    monkeypatch.setattr(app, "strata_model", make)
+    monkeypatch.setattr(modelclient, "strata_model", make)
 
 
 @pytest.fixture
@@ -112,7 +108,9 @@ def _model(
     cfg: config.Config, transport: httpx.MockTransport, clock: Clock | None = None
 ) -> StrataModel:
     clock = clock or Clock()
-    return replace(app.strata_model(cfg, KEY), transport=transport, clock=clock, sleep=clock.sleep)
+    return replace(
+        modelclient.strata_model(cfg, KEY), transport=transport, clock=clock, sleep=clock.sleep
+    )
 
 
 def _refusing(clock: Clock, seconds: float, seen: list[httpx.Request]) -> httpx.MockTransport:
@@ -358,11 +356,11 @@ def test_the_ca_file_is_the_clients_tls_trust_and_a_foreign_certificate_is_refus
 
     monkeypatch.setattr(ssl, "create_default_context", create)
 
-    trusting = app.strata_model(_remote(url=url, tls_ca=str(served)), KEY)
+    trusting = modelclient.strata_model(_remote(url=url, tls_ca=str(served)), KEY)
     assert trusting.probe().reachable
     assert seen == [str(served)]
 
-    foreign = app.strata_model(_remote(url=url, tls_ca=str(other)), KEY)
+    foreign = modelclient.strata_model(_remote(url=url, tls_ca=str(other)), KEY)
     refused = foreign.probe()
     assert not refused.reachable
     assert KEY not in repr(refused)
@@ -377,7 +375,7 @@ def test_a_client_without_a_ca_does_not_trust_a_self_signed_server(
     _resolving(monkeypatch, "127.0.0.1")
     port, thread = _https_server(served, key, connections=1)
 
-    model = app.strata_model(_remote(url=f"https://localhost:{port}"), KEY)
+    model = modelclient.strata_model(_remote(url=f"https://localhost:{port}"), KEY)
 
     assert not model.probe().reachable
     thread.join(timeout=15)
@@ -388,33 +386,19 @@ def test_a_client_without_a_ca_does_not_trust_a_self_signed_server(
 SENTINEL = "sentinel-key-9f3a"
 
 
-def test_the_key_never_reaches_logs_audit_or_error_text(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+def test_the_key_never_reaches_the_log_or_an_error(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
-    cfg = _remote().model_copy(update={"agent": PYTHON})
+    cfg = _remote()
     config.save(cfg)
     make_remote_key(cfg, SENTINEL)
 
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"offline {request.headers['Authorization']}", request=request)
 
-    model = replace(app.strata_model(cfg, SENTINEL), transport=httpx.MockTransport(refuse))
+    model = replace(modelclient.strata_model(cfg, SENTINEL), transport=httpx.MockTransport(refuse))
     status = model.probe()
     with pytest.raises(RemoteModelError) as error:
         model.chat([], [])
     texts = [str(error.value), repr(model), repr(status)]
     assert not any(SENTINEL in text for text in texts)
-
-    _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert python_main(["-p", "hello"]) == 0
-    seen = capsys.readouterr()
-    assert "remote model server" in seen.out
-    assert SENTINEL not in seen.out + seen.err
-    audit = paths.audit_file()
-    assert audit.exists()
-    assert SENTINEL not in audit.read_text(encoding="utf-8")
     assert SENTINEL not in " ".join(r.getMessage() for r in caplog.records)

@@ -387,6 +387,20 @@ def test_a_program_that_does_not_stop_is_left(
     assert ended == ["stopped", "stopped"]
 
 
+def test_the_program_runs_before_a_request_and_again_after_it_ended(program: Make) -> None:
+    script = program("done()\nos._exit(1)\n")
+    agent = _agent(script)
+    for start in (1, 2):
+        agent.ready()
+        agent.ready()  # it runs already
+        assert script.starts == start
+        assert agent.handle("Hi", Hooks()) == "Noon."
+        assert script.starts == start
+        line = agent._line
+        assert line is not None
+        assert line.gone.wait(5)
+
+
 def test_without_a_program_each_request_says_so(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -398,6 +412,7 @@ def test_without_a_program_each_request_says_so(
     assert said == [NO_ENGINE]
     assert audit.events[0] == {"event": "engine_lost", "started": False}
     assert agent.prime() is False
+    agent.ready()  # raises nothing
     # The log says why, and never where: that names a folder of the user.
     assert "cannot be used" in caplog.text
     assert str(tmp_path) not in caplog.text

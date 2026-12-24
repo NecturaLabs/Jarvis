@@ -19,13 +19,10 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
-      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
-      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -54,7 +51,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
-      - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/transcript.py"
@@ -156,6 +152,9 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/recorded_answers.py"
       - "tests/fixtures/jarvisctl/**"
+      - "tests/fixtures/agent/**"
+      - "tests/frozen_agent.py"
+      - "tests/ask_sides.py"
       - "tests/*voice_agent.py"
       - "tests/voice_*.py"
       - "tests/*_cases.py"
@@ -194,6 +193,7 @@ on:
       - "tests/test_plugin*.py"
       - "tests/test_log_program.py"
       - "tests/test_memory*.py"
+      - "tests/test_model_left_off.py"
       - "tests/*notes*.py"
       - "tests/*persona*.py"
       - "tests/test_owner.py"
@@ -221,13 +221,10 @@ on:
     paths:
       - "host-rs/**"
       - "packages/jarvis-host/src/jarvis_host/webchat/*.py"
-      - "packages/jarvis/src/jarvis/callgate.py"
       - "packages/jarvis/src/jarvis/gatewire.py"
       - "packages/jarvis/src/jarvis/grounding.py"
       - "packages/jarvis/src/jarvis/policy.py"
       - "packages/jarvis-host/src/jarvis_host/activity.py"
-      - "packages/jarvis-host/src/jarvis_host/besidegate.py"
-      - "packages/jarvis-host/src/jarvis_host/rustgate.py"
       - "packages/jarvis-host/src/jarvis_host/engine*.py"
       - "packages/jarvis-host/src/jarvis_host/hostprogram.py"
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
@@ -256,7 +253,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/spotify/*.py"
       - "packages/jarvis-host/src/jarvis_host/media/*.py"
       - "packages/jarvis-host/src/jarvis_host/pc/*.py"
-      - "packages/jarvis/src/jarvis/agent/**"
       - "packages/jarvis/src/jarvis/memory.py"
       - "packages/jarvis/src/jarvis/operations.py"
       - "packages/jarvis/src/jarvis/transcript.py"
@@ -353,6 +349,9 @@ on:
       - "tests/test_ctl_*.py"
       - "tests/recorded_answers.py"
       - "tests/fixtures/jarvisctl/**"
+      - "tests/fixtures/agent/**"
+      - "tests/frozen_agent.py"
+      - "tests/ask_sides.py"
       - "tests/*voice_agent.py"
       - "tests/voice_*.py"
       - "tests/*_cases.py"
@@ -391,6 +390,7 @@ on:
       - "tests/test_plugin*.py"
       - "tests/test_log_program.py"
       - "tests/test_memory*.py"
+      - "tests/test_model_left_off.py"
       - "tests/*notes*.py"
       - "tests/*persona*.py"
       - "tests/test_owner.py"
@@ -458,6 +458,7 @@ jobs:
           dist/jarvis-engine --version
 
       - name: Install uv and Python
+        id: python
         run: |
           set -euo pipefail
           . tools/ci-tool-install.sh
@@ -494,6 +495,8 @@ jobs:
         run: uv run --no-sync pytest -q tests/test_webchat_serve.py
 
       - name: jarvisctl's tests, with the program at work
+        # Also when the web server's tests failed: what is wrong here is told in the same run.
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         env:
           JARVIS_CTL_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-ctl
           JARVIS_ENGINE_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-engine
@@ -609,22 +612,6 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q tests/test_client_office.py tests/test_client_pdf.py \
             tests/test_document_cases.py
-
-      - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
-        env:
-          ASK: ${{ github.workspace }}/host-rs/target/release/examples/ask
-          JARVIS_TOOLS_PROGRAM: ${{ github.workspace }}/host-rs/dist/jarvis-tools
-        run: |
-          set -euo pipefail
-          uv run --no-sync python tests/rust_gate.py "$ASK" --calls 40000 >calls.txt 2>&1 &
-          calls=$!
-          uv run --no-sync python tests/rust_gate.py "$JARVIS_TOOLS_PROGRAM" --decides --calls 40000 >decides.txt 2>&1 &
-          decides=$!
-          failed=0
-          wait "$calls" || failed=1
-          wait "$decides" || failed=1
-          tail -n 40 calls.txt decides.txt
-          exit "$failed"
 
       - name: The tests of the agent, on the Rust agent of the voice
         env:

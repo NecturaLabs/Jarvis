@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, override
 
@@ -97,6 +98,7 @@ def scripts(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Make]:
     monkeypatch.setattr(hostprogram, "END_S", 1.0)
     monkeypatch.setattr(toolprogram, "LAST_S", 1.0)
     made: list[Scripted] = []
+    others = set(threading.enumerate())
 
     def make(body: str, version: str = VERSION) -> Scripted:
         own = folder / str(len(made))
@@ -109,3 +111,7 @@ def scripts(folder: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Make]:
     finally:
         for one in made:
             one.link.close()
+        # Who listens to a program logs how it ended, which is not to come in the next test.
+        for thread in set(threading.enumerate()) - others:
+            if thread.name == NAME:
+                thread.join(5.0)

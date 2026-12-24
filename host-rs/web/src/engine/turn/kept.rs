@@ -1,5 +1,5 @@
-//! Where a request is recorded, as the Python agent records it in the profile: its transcript and the
-//! audit log. A record that cannot be written ends no request.
+//! Where a request is recorded, in the profile: its transcript and the audit log. A record that cannot
+//! be written ends no request.
 
 use std::{
     io,

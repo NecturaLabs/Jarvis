@@ -117,6 +117,13 @@ writable paths nobody has listed.
 - The pre-commit hook lints and tests the files as they are on disk, not as staged: another uncommitted edit in
   the worktree (a long line, a module over its ceiling) fails a commit it is not part of. Commit or set aside
   the other edits first.
+- Never edit the worktree that a test run uses: tests read sources, contracts and the Rust programs' digest while they
+  run, so an edit fails tests it has nothing to do with. Run them in another worktree, or wait.
+- A test that writes a program and starts it at once can fail with "Text file busy": a child that another thread
+  started holds the file open for writing until it executes. Let another process write it
+  (`cli-rs/tests/program/mod.rs`).
+- The Rust programs refuse to work for a checkout they were not built from. After a change below `host-rs/`,
+  `cli-rs/` or `contracts/`, build them again before the Python tests that start them.
 - Ruff's base config ignores `PT009`/`PT027` for unittest scripts; `ruff.toml` re-selects them for pytest.
 - A test fixture that wraps its process in `sh -c` must `exec` the real program. Otherwise stopping it kills the
   shell and leaves the child running; one such child spun a CPU core and slowed the whole suite about 8 times

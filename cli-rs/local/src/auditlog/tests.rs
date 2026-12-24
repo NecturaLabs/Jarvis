@@ -212,6 +212,9 @@ fn a_waiting_writer_goes_on_when_the_log_it_waited_for_is_gone() {
             log.expire_older(&dir, Timestamp::now());
             writer.join().unwrap().unwrap();
         });
+        // Windows lets nobody read the old log while the writer has its lock, and such a log is left
+        // for the next time.
+        log.expire_older(&dir, Timestamp::now());
         assert!(read(state.path(), NAME).contains("mine"));
         let left = files()
             .skip(1)

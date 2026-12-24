@@ -40,8 +40,8 @@ pub const STOPPED: &str =
         .at("cancelled")
         .words();
 
-/// What is kept of a request for the next one of its chat, in the form that Python reads and writes.
-/// Most of it is of requests that Python's own agent answers.
+/// What is kept of a request for the next one of its chat, in the form that Python wrote it.
+/// Most of it is of requests that Python's agent answered.
 #[derive(Debug, Deserialize, Serialize)]
 struct Record {
     #[serde(default = "version")]

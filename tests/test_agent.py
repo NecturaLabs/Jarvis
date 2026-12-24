@@ -4445,7 +4445,7 @@ def test_the_owners_own_request_to_forget_is_not_asked_about() -> None:
     forgetter = Forgetter()
     model = ScriptedModel([_call("forget_conversation"), _say("Forgotten.")])
     agent, _ = _agent(model, [forgetter.operation()])
-    forgetter.attach(cast("Any", agent))  # the test's own agent is no `jarvis.agent.Agent`
+    forgetter.attach(agent)
     agent.memory.add(Turn("earlier", "earlier reply"))
 
     agent.handle("forget our chat", Hooks())

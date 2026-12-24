@@ -15,8 +15,8 @@ from jarvis import config
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import control, services
-from jarvis_host.app import strata_model
 from jarvis_host.audio import MIC_STALL_S, AudioError, Microphone, lock_state
+from jarvis_host.modelclient import strata_model
 
 pytestmark = pytest.mark.local
 

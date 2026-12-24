@@ -92,7 +92,7 @@ Threads in the `jarvisctl run` process:
 | `jarvis-restart-pending` | Restarts the service, once idle, for settings the chat changed. |
 | `jarvis-mode-idle` | Starts the model warm-up, returns an idle coding mode to normal and starts a local model server that stopped by itself. Only with a model switcher. |
 | `jarvis-screen-watch` | One round of due `pc_watch` checks, started while the loop is idle. |
-| `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `Agent.prime`), the unload after a pause, the check after a suspend. |
+| `jarvis-control-work` | `Controls`' slow work, off the request path: the model load at start and on resume (then one read of the prompt, `VoiceAgent.prime`), the unload after a pause, the check after a suspend. |
 | `jarvis-lookup-N` | The read-only look-ups of one model message, side by side (`ThreadPoolExecutor`, at most `MAX_SIDE_BY_SIDE`); they end with the request's step. |
 | `jarvis-speech-warm` | `FileWarmer`: reads the speech model's file into the file cache at start and at each wake word, never within 5 minutes of a whole read; ends once read. Never with `audio.speech_server` set. |
 | `jarvis-speech-server-wake` | `SpeechServer.wake`: with `audio.speech_server` set, a moment of silence sent to it at start and at each wake word; ends with the answer, or when none comes. |
@@ -106,7 +106,7 @@ Threads in the `jarvisctl run` process:
 | `jarvis-dns` | One name lookup of the web tools, given up on after its timeout. |
 | `jarvis-shell-output` | Drains the output of a `pc_shell` or `run_command` program. |
 | `jarvis-proxy`, `jarvis-preview` | Serve the browser's egress proxy and a project preview on loopback; `jarvis-browser-idle` is the timer that closes an unused browser. |
-| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `Agent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort; at the microphone's wake word it then has the model read the conversation ahead, `Agent.prime_conversation`), the chime or a spoken acknowledgement (`jarvis-chime`), the spoken acknowledgements made at start and after a voice or name change (`jarvis-acknowledge`, one at a time), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
+| Short-lived | A model prewarm on each wake (`jarvis-prewarm`; it also has a loaded model read the prompt again when anything a request starts with changed, `VoiceAgent.prime_if_changed`: instructions, style, notes, the date, the mode's tools or the thinking effort; at the microphone's wake word it then has the model read the conversation ahead, `VoiceAgent.prime_conversation`), the chime or a spoken acknowledgement (`jarvis-chime`), the spoken acknowledgements made at start and after a voice or name change (`jarvis-acknowledge`, one at a time), the "waking up" lines (`jarvis-waking` and the `jarvis-still-waiting` timer). |
 
 Every thread and timer Jarvis starts with `threading` has a name and is a daemon thread, so
 Python ends the process without waiting for any. That is deliberate (#32): Python's docs warn that a
@@ -150,8 +150,6 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 
 | Lock | Guards |
 |---|---|
-| `Agent._answering` (`agent/`, re-entrant) | A request being answered; `prime_if_changed` and `prime_conversation` read ahead only when they get the lock without waiting. |
-| `Agent._priming` (`agent/`) | A read-ahead of the conversation under way (`prime_conversation`), taken under `_answering` without waiting and held only over its model call; a request's model call waits for it (`_after_prime`), never holding it. |
 | `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
 | `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
@@ -194,7 +192,6 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 | `OpenMeteo._lock`, `Searxng._lock`, `PageReader._lock` (`web/`) | Making the one HTTP client. |
 | `ArcticShift._lock` | The HTTP client and the time until which each address is busy. |
 | `_IMPORTING` (`web/page.py`) | The first import of trafilatura. |
-| `EngineProgram._lock`, `Line._writing` (`engineprogram.py`) | The running `jarvis-engine` and its crashes; what is written to it. |
 | `ToolProgram._lock` (`toolprogram.py`, re-entrant) | The running `jarvis-tools`, its crashes, the calls it answers and what is written to it. |
 | `Browser._lock` (`web/browser.py`, re-entrant) | The browser session: one command, expiry or close at a time. |
 | `_IN_USE_LOCK` | The session folders in use in this process. |
@@ -217,8 +214,7 @@ Where one lock is held while another is taken; take them in this order.
 
 | Held first | Then taken | Where |
 |---|---|---|
-| `Agent._answering` | Every lock a request takes, `VoiceLoop._hearing` (the `cancelled` hook) and `Answering._own` among them | `Agent.handle`, `Agent.prime_if_changed` |
-| `Controls._model_turn` | `_Loads._lock`, `Answering._own`, `Agent._answering` only without waiting, and `AuditLog._lock` (the `prompt_primed` record of `prime` and `prime_if_changed`) | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
+| `Controls._model_turn` | `_Loads._lock`, `Answering._own` and `ToolProgram._lock` | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
 | `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
 | `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
@@ -245,7 +241,7 @@ with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[codin
 and the model are shared on purpose. They never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every
-  audit event it writes with `via` `voice` (`activity.VOICE_VIA`).
+  audit event it writes with `via` `voice` (`voicesetup.VOICE_VIA`).
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that a setting needs is left as a note the voice
@@ -303,10 +299,10 @@ its own action count, so the cap never lifts. `jarvisctl forget --everything` de
 
 The code AGENTS.md ("Boundaries") calls security-sensitive:
 
-- the policy engine: `policy.py`, `callgate.py`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `host-rs/gate/`, `operations.py`, `shortcuts.py`, `ratelimit.py` and the call path
-  in `agent/`;
+- the policy engine: `host-rs/gate/`, `host-rs/agent/`, `policy.py`, `gatewire.py`, `operations.py`, `shortcuts.py` and
+  `ratelimit.py`;
 - the refusals that stand in for asking (ADR 0041): the PC-audio grant and the serious check in
-  `callgate.py`, `pc/serious.py` and each operation's `serious`;
+  `host-rs/gate/`, `pc/serious.py` and each operation's `serious`;
 - the audit log: `audit.py`, `redact.py` (secret masking) and the export `host-rs/ctl/src/archive.rs`;
 - the Spotify OAuth flow and token files: `spotify/`, `secretfile.py`, `host-rs/tools-spotify/src/consent.rs` and
   `tokens.rs`, `host-rs/ctl/src/spotify.rs`;

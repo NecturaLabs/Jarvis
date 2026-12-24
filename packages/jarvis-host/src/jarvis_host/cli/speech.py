@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from jarvis.files import write_atomic
-from jarvis_host import control
-from jarvis_host.app import SetupError, build
+from jarvis_host import control, voicesetup
 from jarvis_host.cli.common import VAD_MODEL, load_config
 from jarvis_host.cli.run import Transcriber, own_noise_removal, transcribers
 
@@ -92,13 +91,9 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
         }
     )
     cfg = cfg.model_copy(update={"audio": audio})
-    try:
-        jarvis = build(cfg, via="speech-test")
-    except SetupError as exc:
-        print(f"jarvis: {exc}", file=sys.stderr)
-        return 2
-    if jarvis.ops is not None:
-        jarvis.ops.refresh()  # your artists, for the cards and the hint
+    ops = voicesetup.spotify(cfg)
+    if ops is not None:
+        ops.refresh()  # your artists, for the cards and the hint
     if args.action == "record" and _listening():
         print(
             "jarvis: Jarvis is listening; `jarvisctl pause` it first, then record", file=sys.stderr
@@ -107,13 +102,13 @@ def cmd_speech_test(args: argparse.Namespace) -> int:
     heard_with = f"{audio.transcribe_engine or 'default'} {audio.transcribe_model}".strip()
     if audio.speech_server:
         heard_with = "the speech server"
-    artists = jarvis.ops.artist_names() if jarvis.ops is not None else []
+    artists = ops.artist_names() if ops is not None else []
     if args.action == "record" and not artists:
         print("No artists from Spotify, so every card is an open request.")
     try:
         # ValueError: a --model path TOML can't hold
         request, _answer = transcribers(
-            cfg, jarvis.hint, "voxtype-speech-test.toml", removal=own_noise_removal
+            cfg, voicesetup.hint_of(cfg, ops), "voxtype-speech-test.toml", removal=own_noise_removal
         )
         if args.action == "record":
             return _record_set(cfg, folder, request, args, (artists, heard_with))

@@ -1,5 +1,5 @@
 //! Requests that are not the user's own: words that the voice service heard in what the PC plays, and those
-//! of a job that fell due (`Agent.handle` and `_heard_just_before` of `jarvis/agent/loop.py`).
+//! of a job that fell due.
 //!
 //! What somebody in PC audio asks has a conversation of its own. It is kept in memory alone, for a few
 //! minutes, and the user's own is never given to them.

@@ -79,7 +79,7 @@ Chosen option 2.
 
 ## Related
 
-- `packages/jarvis/src/jarvis/todos.py`, `packages/jarvis/src/jarvis/agent/` (`Hooks.notices`),
+- `packages/jarvis/src/jarvis/todos.py`, `host-rs/agent/`,
   `the retired chat application`
 - [ADR 0002](0002-typed-operation-policy.md), [ADR 0013](0013-free-speech-no-new-shortcuts.md),
   [ADR 0028](0028-voice-and-chat-as-two-channels.md)

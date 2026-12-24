@@ -116,7 +116,7 @@ def test_it_says_when_nothing_failed(
         paths.config_file(),
         f'[strata]\nmode = "backend"\nrun_config = "{run}"\nlearn_experts = false\n'
         f"min_free_ram_mib = 0\nallow_low_ram = true\n"
-        f'[agent]\nengine = "python"\n[webchat]\nprogram = "{web}"\nengine_program = "{engine}"\n'
+        f'[webchat]\nprogram = "{web}"\nengine_program = "{engine}"\n'
         f'[tools]\nprogram = "{tools}"\n',
     )
     keep_file(paths.state_dir() / "strata-backend.env", "STRATA_API_KEY=a-key\n")
@@ -230,7 +230,7 @@ def test_it_says_that_a_program_belongs_to_somebody_else(state: Path, checkout: 
 def test_it_says_that_no_call_is_made_without_the_program_that_decides(checkout: Path) -> None:
     built_in(checkout / "host-rs" / "target")
     missing = checkout / "no-such-program"
-    keep_file(paths.config_file(), f'[tools]\ngate = "rust"\nprogram = "{missing}"\n')
+    keep_file(paths.config_file(), f'[tools]\nprogram = "{missing}"\n')
     done = ask_program(checkout / ".venv", "doctor", "--quick", "--no-service")
     [line] = said_of(done, "decides about tool calls")
     why = SAID["program_missing"].format(path=missing)
@@ -257,8 +257,7 @@ def test_it_names_the_repair_of_a_damaged_program_and_does_not_start_it(
     (ctl.parent / hostprogram.SUMS).write_text(f"{'0' * 64}  {name}\n{sums}", encoding="ascii")
     keep_file(
         paths.config_file(),
-        '[agent]\nengine = "python"\n'
-        f'[tools]\ngate = "python"\nprogram = "{ctl.with_name("jarvis-tools")}"\n'
+        f'[tools]\nprogram = "{ctl.with_name("jarvis-tools")}"\n'
         f'[webchat]\nengine_program = "{ctl.with_name("jarvis-engine")}"\n',
     )
 

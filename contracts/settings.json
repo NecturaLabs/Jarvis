@@ -6,8 +6,9 @@
     "model": ["max_tokens"],
     "chat": ["resume", "verbosity", "toolbar", "project_line", "time_format", "while_working", "reply_text", "ask_timeout_s", "history_size", "archive_keep"],
     "acp": ["push_to_t3", "t3_command", "t3_provider"],
+    "agent": ["program", "engine", "engine_program"],
     "audio": ["pc_audio_cooldown_s", "speech_process"],
-    "tools": ["calculate", "documents", "about", "guides", "artifacts", "schedule", "memory", "media", "pc", "commands", "processes", "desktop", "web", "web_answers", "switching"],
+    "tools": ["calculate", "documents", "about", "guides", "artifacts", "schedule", "memory", "media", "pc", "commands", "processes", "desktop", "web", "web_answers", "switching", "gate"],
     "webchat": ["engine", "engine_accounts", "server", "start"]
   },
   "replaced_by_run_config": ["model_file", "tokenizer_dir", "model_id", "prefill", "vision_file"],
@@ -133,10 +134,7 @@
       "thinking_max": {"type": "choice", "of": ["none", "low", "medium", "high"], "default": "high", "about": "Most the model may raise its own effort to during a request."},
       "thinking_raised_tokens": {"type": "int", "min": 32, "max": 32768, "default": 768, "about": "Most tokens a call may think after a raise."},
       "browser": {"type": "bool", "default": false, "about": "Offer the headless browser tools, when agent-browser is installed."},
-      "tools": {"type": "choice", "of": ["all", "routed"], "default": "all", "about": "Offer every tool on every call, or the core ones first and the rest when asked for."},
-      "program": {"type": "choice", "of": ["python", "rust"], "default": "python", "about": "What works out the whole of a spoken request: Python, or `jarvis-tools`. The second is not finished yet."},
-      "engine": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "What works out your own requests, spoken and typed: the Rust engine or the Python agent."},
-      "engine_program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-engine`; empty: the checkout's."}
+      "tools": {"type": "choice", "of": ["all", "routed"], "default": "all", "about": "Offer every tool on every call, or the core ones first and the rest when asked for."}
     }},
     "chat": {"type": "section", "called": "ChatConfig", "rules": ["ceiling_above_start"], "keys": {
       "max_steps": {"type": "int", "min": 1, "max": 100, "default": 30, "about": "Most model calls in one request."},
@@ -390,8 +388,7 @@
       "read_first": {"type": "int", "min": 0, "max": 3, "default": 0, "about": "How many results a search reads when the model's call gives no number."}
     }},
     "tools": {"type": "section", "called": "ToolsConfig", "keys": {
-      "spotify": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side runs the Spotify operations."},
-      "gate": {"type": "choice", "of": ["python", "compare", "rust"], "default": "rust", "about": "What decides whether a tool call may run. With `compare` Python does and Rust is asked too."},
+      "spotify": {"type": "choice", "of": ["python", "rust"], "default": "rust", "about": "Which side looks up the names of your artists for speech to text."},
       "program": {"type": "text", "rules": ["whole_path"], "default": "", "about": "Another build of `jarvis-tools`; empty: the checkout's."}
     }},
     "browser": {"type": "section", "called": "BrowserConfig", "keys": {

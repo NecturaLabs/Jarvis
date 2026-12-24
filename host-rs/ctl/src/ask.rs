@@ -1,8 +1,6 @@
-//! `jarvisctl -p`: answers one request, typed or piped, and prints the reply (`cmd_print` of
-//! `cli/frontends.py`).
+//! `jarvisctl -p`: answers one request, typed or piped, and prints the reply.
 
 use std::{
-    env,
     io::{self, IsTerminal as _, Read as _, Write as _},
     path::Path,
     process::ExitCode,
@@ -36,15 +34,13 @@ use signal_hook::{
 
 use crate::{
     agent,
-    door::{Answer, PYTHON, installed, noted},
+    door::{Answer, Undone, noted},
     line::LINE,
     pace::Pace,
     status::{self, Settings},
     switch,
 };
 
-/// Has this program answer, not Python, until its own is the usual one.
-const WANTED: &str = "JARVIS_ASK_RUST";
 /// More than any model reads. What is longer is told so by its first part.
 const LONGEST: u64 = 16 << 20;
 /// The exit code when there is nothing to answer, or nobody who could.
@@ -52,26 +48,19 @@ const REFUSED: u8 = 2;
 /// Whom the web tools trust to say who a site is.
 pub const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
 
-pub fn is_wanted() -> bool {
-    env::var_os(WANTED).is_some_and(|wanted| wanted == "1")
-}
-
 fn said(name: &str) -> &'static str {
     LINE.print.get(name).map_or("", String::as_str)
 }
 
-/// `None` for Python, before anything was read from the standard input.
-pub fn answer(words: &str, for_agent: bool, environment: &Path) -> Option<Answer> {
-    if for_agent {
-        let said = agent::told("print", Map::new(), &[said("agent").into()], REFUSED);
-        return Some(Answer::Said(said, REFUSED));
-    }
-    let place = Place::chosen(&environment.join(PYTHON))?;
-    let version = installed(environment)?;
-    let Settings { values, notes } = status::settings(&place).ok()?;
-    if values["agent"]["engine"] != "rust" {
-        return None;
-    }
+/// An agent gets no answer: it is told what to use.
+pub fn refusal() -> Answer {
+    let said = agent::told("print", Map::new(), &[said("agent").into()], REFUSED);
+    Answer::Said(said, REFUSED)
+}
+
+/// Works out the answer to these words, and to what is piped in, once the settings are read.
+pub fn answer(words: &str, version: String, place: Place) -> Result<Answer, Undone> {
+    let Settings { values, notes } = status::settings(&place)?;
     let words = words.to_owned();
     let answer = Answer::Goes(Box::new(move || {
         let Some(words) = asked(&words) else {
@@ -94,7 +83,7 @@ pub fn answer(words: &str, for_agent: bool, environment: &Path) -> Option<Answer
             Err(why) => refused(&why),
         }
     }));
-    Some(noted(notes, answer, false))
+    Ok(noted(notes, answer, false))
 }
 
 fn refused(why: &str) -> ExitCode {

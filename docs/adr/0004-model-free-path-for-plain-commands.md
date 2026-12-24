@@ -58,6 +58,6 @@ with a match: the same gate, the same audit log, and the model goes on from a re
 
 ## Related
 
-- `packages/jarvis/src/jarvis/shortcuts.py`, `packages/jarvis/src/jarvis/agent/` (`Agent._shortcut`), `packages/jarvis/src/jarvis/operations.py`,
+- `packages/jarvis/src/jarvis/shortcuts.py`, `host-rs/agent/src/shortcuts.rs`, `packages/jarvis/src/jarvis/operations.py`,
   `packages/jarvis-host/src/jarvis_host/spotify/ops.py`
 - `docs/models.md`: latency

@@ -1,7 +1,6 @@
 """Has the agent of the voice service answer requests, and prints all that its hooks were told.
 
-`voice_sides` starts it in a home of its own, once for each program that can answer. The file it is
-given holds the requests as JSON.
+`voice_sides` starts it in a home of its own. The file it is given holds the requests as JSON.
 """
 
 import gc
@@ -14,19 +13,24 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from jarvis import config, paths, profiles
+from jarvis import __version__, config, paths, profiles
+from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks, Steer
 from jarvis.model import ModelError
+from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis.shortcuts import Reach
-from jarvis_host import modes
-from jarvis_host.app import Jarvis, build
+from jarvis_host import modes, toolprogram
 from jarvis_host.media import download
-from jarvis_host.pc import hearing
-from jarvis_host.pc.hearing import Listening, PcHearing
+from jarvis_host.pc.processes import process_ops
+from jarvis_host.pc.watch import ScreenWatch
+from jarvis_host.pc.windows import window_ops
+from jarvis_host.services import reads_pictures
+from jarvis_host.voiceagent import Service, VoiceAgent
 from jarvis_host.voices import VoiceControl
+from jarvis_host.voicesetup import VOICE_VIA
 
 
 class Voice:
@@ -134,9 +138,8 @@ def _changes(file: Path, change: dict[str, Any] | str | None) -> None:
     file.write_text(change, encoding="utf-8")
 
 
-def _looks(jarvis: Jarvis, condition: str) -> object:
+def _looks(agent: VoiceAgent, condition: str) -> object:
     """Ask about a picture as a watch does. Return whether it shows that, or that nobody knows."""
-    agent = jarvis.answers
     if not agent.sees():
         return "sees nothing"
     try:
@@ -162,50 +165,60 @@ def main() -> None:
     asks = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 
     voice = Voice({})
-    # What the owner lets those heard in PC audio do is known to the service alone.
-    vars(hearing)["audio_permission"] = lambda *_: lambda _at: bool(voice.asked.get("granted"))
-
-    listening = Listening(PcHearing(0), lambda _frames: "")
     control = VoiceControl(config.load().audio.voice)
+    hears_pc = config.load().audio.listen_to_pc
 
-    def begun() -> Jarvis:
-        return build(
-            config.load(),
-            via="voice",
-            switches_modes=True,
-            listening=listening,
-            pc_enabled=lambda: live["hears_pc"],
-            voice_control=control,
+    def begun() -> VoiceAgent:
+        """Put it together as the voice service does, with the watches as its only own tools."""
+        cfg = config.load()
+        audit = AuditLog(paths.audit_file(), tags={"via": VOICE_VIA}, privacy=cfg.privacy)
+        watch = ScreenWatch(window_ops(cfg.tools), process_ops(cfg.tools), audit=audit)
+        has = {"authority": True, "recalls_s": 0, "records": True, "speaks": True, "watches": True}
+        about = {
+            "python": sys.executable,
+            "version": __version__,
+            "sandbox": paths.profile() == paths.SANDBOX,
+            "voice": has,
+        }
+        service = Service(
+            about,
+            lambda: Registry(watch.operations()),
+            # What the owner lets those heard in PC audio do is known to the service alone.
+            lambda _at: bool(voice.asked.get("granted")),
+            lambda: {"voice": control.setting(), "hears_pc": hears_pc},
+            lambda: reads_pictures(modes.effective(cfg, modes.current())),
+            download.downloads(cfg.tools).tell,
         )
-
-    live = {"hears_pc": config.load().audio.listen_to_pc}
+        agent = VoiceAgent(toolprogram.chosen(cfg.tools), audit, service)
+        watch.attach(agent)
+        return agent
 
     ends: queue.SimpleQueue[str] = queue.SimpleQueue()
     download.downloads(config.load().tools).speak_with(ends.put)
-    jarvis = begun()
+    agent = begun()
     came: list[dict[str, object]] = []
     for asked in asks:
         _chooses(asked)
         if "voice" in asked:
             control.reload(lambda _before, voice=asked["voice"]: voice)
-        live["hears_pc"] = asked.get("hears_pc", live["hears_pc"])
+        hears_pc = asked.get("hears_pc", hears_pc)
         if "reads" in asked:
-            came.append({"reads": getattr(jarvis.answers, asked["reads"])()})
+            came.append({"reads": getattr(agent, asked["reads"])()})
             continue
         if "looks_for" in asked:
-            came.append({"seen": _looks(jarvis, asked["looks_for"])})
+            came.append({"seen": _looks(agent, asked["looks_for"])})
             continue
         if "file" in asked:
             _changes(paths.conversation_file(), asked["file"])
         if asked.get("restarts"):
-            del jarvis  # which ends its program
+            del agent  # which ends its program
             gc.collect()
-            jarvis = begun()
+            agent = begun()
         voice = Voice(asked)
         began = time.monotonic()
         whose: dict[str, Any] = {"origin": "owner_speech", **asked.get("whose", {})}
         whose["origin"] = Origin(whose["origin"])
-        reply = jarvis.answers.handle(asked["words"], voice.hooks(), **whose)
+        reply = agent.handle(asked["words"], voice.hooks(), **whose)
         took = time.monotonic() - began
         came.append({"reply": reply, "told": voice.told, "took": took})
         if asked.get("downloads"):

@@ -1,5 +1,4 @@
-//! What the user hears of a request that ends without the model's own answer (`jarvis/agent/endings.py`,
-//! and `_failed` of `usage.py`).
+//! What the user hears of a request that ends without the model's own answer.
 
 use std::sync::LazyLock;
 

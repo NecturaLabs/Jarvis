@@ -4,7 +4,7 @@ import functools
 from typing import TYPE_CHECKING
 
 from jarvis.config import BoundariesConfig, Config, OpClassName, SpotifyConfig
-from jarvis_host import app
+from jarvis_host import voicesetup
 from jarvis_host.pc import coding_shell
 from jarvis_host.pc.coding_shell import CodingShell
 
@@ -28,7 +28,7 @@ def test_a_coding_only_tool_is_known_to_class_overrides(
     )
     config = _config(run_command="deny")
 
-    assert app.unknown_overrides(config, []) == []
+    assert voicesetup.unknown_overrides(config) == []
 
 
 def test_a_class_override_for_a_coding_only_tool_is_known_without_the_sandbox(
@@ -38,4 +38,4 @@ def test_a_class_override_for_a_coding_only_tool_is_known_without_the_sandbox(
         coding_shell, "CodingShell", functools.partial(CodingShell, bwrap="/nonexistent")
     )
 
-    assert app.unknown_overrides(_config(run_command="deny"), []) == []
+    assert voicesetup.unknown_overrides(_config(run_command="deny")) == []

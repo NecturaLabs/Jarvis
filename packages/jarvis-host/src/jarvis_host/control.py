@@ -202,9 +202,9 @@ class Controls:
         """Act on `loop`, `mic` and `model`; slow work (unloading, loading) goes to `background`.
 
         `prime` has the model read its prompt once it is loaded at start or on resume
-        (`Agent.prime`), so the first request does not wait for that; `prime_if_changed` and
+        (`VoiceAgent.prime`), so the first request does not wait for that; `prime_if_changed` and
         `prime_conversation` read ahead at a wake word what the request will start with
-        (`Agent.prime_if_changed`, `Agent.prime_conversation`). `songs` is where the songs
+        (`VoiceAgent.prime_if_changed`, `VoiceAgent.prime_conversation`). `songs` is where the songs
         the chat hands over wait for the voice loop (`play_song`); without it none is taken.
         `mutes` are the owner's mutes of the microphone and PC audio; without them, a mute
         command is refused.
@@ -405,7 +405,7 @@ class Controls:
 
         Called after `prewarm` at the microphone's wake word, on the same thread, so a model it
         loaded is in by then. Nothing is read while paused, for a remote server or with no model
-        in; the result is `Agent.prime_conversation`'s, None for nothing done.
+        in; the result is `VoiceAgent.prime_conversation`'s, None for nothing done.
         """
         if self._remote_status is not None:
             return None

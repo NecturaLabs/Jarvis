@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pytest
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import AudioConfig
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
@@ -378,7 +379,9 @@ def _op(
     hearing: PcHearing | None, transcriber: Transcriber | None = None, max_chars: int = 3000
 ) -> Operation:
     listening = None if hearing is None else Listening(hearing, transcriber or Transcriber())
-    (op,) = HearingOps(listening, heard="what discord plays", max_chars=max_chars).operations()
+    (op,) = HearingOps(
+        listening, heard="what discord plays", max_chars=lambda: max_chars
+    ).operations()
     return op
 
 
@@ -664,7 +667,7 @@ def test_without_the_voice_service_every_listen_is_refused() -> None:
 def test_a_listen_while_the_owner_muted_pc_audio_is_refused_before_it_starts() -> None:
     transcriber = Transcriber()
     listening = Listening(PcHearing(10), transcriber, muted=lambda: True)
-    (op,) = HearingOps(listening, heard="what discord plays", max_chars=3000).operations()
+    (op,) = HearingOps(listening, heard="what discord plays", max_chars=lambda: 3000).operations()
 
     with request_scope(foreign=False), pytest.raises(OperationError, match="muted PC audio"):
         op.run(validate_args(op, {"seconds": 3, "when": "last"}))

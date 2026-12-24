@@ -77,5 +77,5 @@ voice's reasons, which name the machine ("Is its drive mounted?").
 
 - [ADR 0046](0046-browser-chat-profiles.md): the profiles and sandbox the steps come from
 - [ADR 0048](0048-webchat-transport-and-egress.md): the web chat's transport
-- `packages/jarvis/src/jarvis/hooks.py`, `packages/jarvis/src/jarvis/agent/gate.py`, `packages/jarvis-host/src/jarvis_host/webchat/steps.py`,
+- `packages/jarvis/src/jarvis/hooks.py`, `host-rs/agent/src/gate.rs`, `packages/jarvis-host/src/jarvis_host/webchat/steps.py`,
   `packages/jarvis-host/src/jarvis_host/webchat/sandbox.py`, `host-rs/web/src/engine/turn/steps.rs`, `docs/web-chat.md`

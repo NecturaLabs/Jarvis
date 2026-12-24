@@ -236,12 +236,12 @@ def test_no_program_can_write_a_line_of_another(root: Path, *, trusted: bool) ->
 
 
 def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> None:
-    frame = '  File "/app/jarvis/agent.py", line 12, in answer'
+    frame = '  File "/app/jarvis/model.py", line 12, in answer'
     error = f"Traceback (most recent call last):\n{frame}\n    {WORDS}\nOSError ENOENT: {WORDS}"
     run(
         say(
             INSIDE | {"level": "CRITICAL", "msg": WORDS, "path": "/home/me/plan.txt", "chars": 3},
-            LINE | {"msg": WORDS, "logger": "jarvis.agent.loop", "at_line": 7, "exc": error},
+            LINE | {"msg": WORDS, "logger": "jarvis.model", "at_line": 7, "exc": error},
         ),
         ChildLog("web-tools", trusted=False),
     )
@@ -251,7 +251,7 @@ def test_a_sandboxed_program_says_only_what_the_contract_lets_it(root: Path) -> 
     assert (allowed["tool"], allowed["chars"]) == ("read_file", 3)
     assert "path" not in allowed
     assert "event" not in other
-    assert (other["logger"], other["at_line"]) == ("jarvis.agent.loop", 7)
+    assert (other["logger"], other["at_line"]) == ("jarvis.model", 7)
     assert other["exc"] == f"Traceback (most recent call last):\n{frame}\nOSError ENOENT"
     assert WORDS not in json.dumps([allowed, other])
 
@@ -313,14 +313,14 @@ def test_a_program_in_python_speaks_and_its_own_programs_do_not(root: Path) -> N
         childlog.log_crashes()
         subprocess.run([sys.executable, "-c", "import sys; print('noise', file=sys.stderr)"])
         print("more noise", file=sys.stderr)
-        logging.getLogger("jarvis.agent").info("a step")
+        logging.getLogger("jarvis.model").info("a step")
         raise ValueError("-".join(["my", "secret", "plan"]))
     """
     run(code, ChildLog("web-tools", trusted=False))
 
     step, crash = log_lines.read(root)
     assert "a step" not in step["msg"]
-    assert (step["logger"], step["at_line"]) == ("jarvis.agent", 10)
+    assert (step["logger"], step["at_line"]) == ("jarvis.model", 10)
     assert (crash["event"], crash["error"]) == ("program.crashed", "ValueError")
     assert "my-secret-plan" not in json.dumps(crash)
 

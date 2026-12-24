@@ -4,24 +4,20 @@ Nothing here reaches a real server: the client's requests are answered by httpx 
 and systemd by stand-ins. The SSH recipe is inspected as text.
 """
 
-import io
 import json
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from python_commands import main as python_main
 from strata_key import make_remote_key
 
 from jarvis import config
 from jarvis.model import ModelError, StrataModel
-from jarvis_host import app, services
+from jarvis_host import modelclient, modes, services
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-PYTHON = config.AgentConfig(engine="python")  # the engine is no part of what these tests are about
 
 
 @pytest.fixture
@@ -112,18 +108,17 @@ def _fake_strata(
     monkeypatch: pytest.MonkeyPatch,
     transport: httpx.MockTransport,
 ) -> None:
-    real = app.strata_model
+    real = modelclient.strata_model
 
     def make(cfg: config.Config, key: str) -> StrataModel:
         return replace(real(cfg, key), transport=transport)
 
-    monkeypatch.setattr(app, "strata_model", make)
+    monkeypatch.setattr(modelclient, "strata_model", make)
 
 
-def test_remote_metadata_sets_limits_picture_support_and_about(
-    monkeypatch: pytest.MonkeyPatch, with_tools: None
+def test_remote_metadata_sets_the_window_and_picture_support(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    del with_tools
     cfg = _remote()
     make_remote_key(cfg, KEY)
     seen: list[httpx.Request] = []
@@ -135,17 +130,13 @@ def test_remote_metadata_sets_limits_picture_support_and_about(
         return httpx.Response(200, json={"choices": [{"message": {"content": "hello"}}]})
 
     _fake_strata(monkeypatch, httpx.MockTransport(respond))
-    built = app.build(cfg, via="ask", switches_modes=True)
-    assert built.modes is not None
-    for mode in ("normal", "coding"):
-        setup = built.modes.setup(mode)
-        assert setup.limits.context_tokens == 8192
-        assert setup.pictures
-        about = setup.registry.get("about_jarvis")
-        assert about is not None
-        assert "flash" in about.run({}).text
-        assert "8192" in about.run({}).text
-    built.model.chat([], [])
+    served, model = modelclient.chosen_model(cfg)
+    for mode in modes.MODES:
+        there = modes.effective(served, mode)
+        assert there.strata.context == 8192
+        assert services.reads_pictures(there)
+        assert there.model.model == "flash"
+    model.chat([], [])
     assert json.loads(seen[-1].content)["model"] == "flash"
 
 
@@ -160,12 +151,11 @@ def test_missing_remote_metadata_uses_the_local_client_settings(
             lambda _request: httpx.Response(200, json={"data": [{"status": {"value": "loaded"}}]})
         ),
     )
-    built = app.build(cfg, switches_modes=True)
-    assert built.modes is not None
-    setup = built.modes.setup("coding")
-    assert setup.limits.context_tokens == 4096
-    assert setup.pictures
-    assert built.model.config.model == "jarvis"
+    served, model = modelclient.chosen_model(cfg)
+    there = modes.effective(served, "coding")
+    assert there.strata.context == 4096
+    assert services.reads_pictures(there)
+    assert model.config.model == "jarvis"
 
 
 def test_remote_connect_failure_is_tried_once_without_polling_or_loading() -> None:
@@ -177,7 +167,7 @@ def test_remote_connect_failure_is_tried_once_without_polling_or_loading() -> No
         assert request.extensions["timeout"]["connect"] <= 2.0
         raise httpx.ConnectError("offline", request=request)
 
-    model = replace(app.strata_model(cfg, KEY), transport=httpx.MockTransport(refuse))
+    model = replace(modelclient.strata_model(cfg, KEY), transport=httpx.MockTransport(refuse))
     assert model.probe().reachable is False
     assert not model.warm()
     assert not model.load()
@@ -199,25 +189,11 @@ def test_a_redirect_cannot_send_the_remote_key_to_another_address() -> None:
         seen.append(request.url.host)
         return httpx.Response(302, headers={"Location": "https://other.example.test/v1/models"})
 
-    model = replace(app.strata_model(_remote(), KEY), transport=httpx.MockTransport(redirect))
+    model = replace(
+        modelclient.strata_model(_remote(), KEY), transport=httpx.MockTransport(redirect)
+    )
     assert not model.probe().reachable
     assert seen == ["127.0.0.1"]
-
-
-def test_an_unreachable_remote_model_prints_what_failed(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    config.save(_remote().model_copy(update={"agent": PYTHON}))
-    make_remote_key(config.load(), KEY)
-
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("offline", request=request)
-
-    _fake_strata(monkeypatch, httpx.MockTransport(refuse))
-    monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert python_main(["-p", "hello"]) == 0
-    assert "remote model server" in capsys.readouterr().out
 
 
 def test_an_endpoint_change_cannot_send_the_previous_servers_key() -> None:

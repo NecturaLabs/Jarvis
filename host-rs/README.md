@@ -126,7 +126,6 @@ everything on Spotify
 | `gate/src/workspace.rs`, `path.rs` | Whose words name a file of a web chat |
 | `gate/src/web/check.rs`, `words.rs` | The check of what the user's words allow in a web chat: what the model is asked, and its answer bound to those words |
 | `gate/src/web/allow.rs`, `instruction.rs` | An edit, a command or a standing instruction held to them |
-| `gate/src/wire.rs` | A call as Python tells it, also for the comparison in use (`[tools] gate`); what cannot be read is refused |
 | `tools-about/src/lib.rs`, `about.rs` | `call`, one call about Jarvis itself, and what it says of how it is set up. `Web` is all that Jarvis Web is told |
 | `tools-about/src/files.rs`, `hide.rs` | Jarvis's own settings files, a fixed list by name, and what is left out of them |
 | `tools-guides/src/lib.rs` | `call`, one call about the guides the model reads: all of them, their list in the prompt, or a part of one |
@@ -237,7 +236,7 @@ what others may write to), and ends with 127, for which systemd does not start a
 | `ctl/src/logs.rs`, `journal.rs`, `status.rs` | `jarvisctl logs` on the log files and on the journal, and `status` |
 | `ctl/src/overview.rs` | `jarvisctl` without a command: what runs, PC audio, the Spotify login, then the live log |
 | `ctl/src/control.rs` | `pause`, `resume`, `hush` and `unload`: sent once at most |
-| `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent`. Python still answers it unless `JARVIS_ASK_RUST=1` is set |
+| `ctl/src/ask.rs` | `-p`: one request, typed or piped, answered in this process by `jarvis-agent` |
 | `ctl/src/pace.rs` | How a long answer of `-p` goes on, in lines on a terminal |
 | `ctl/src/archive.rs` | `archive`: the kept conversations and recordings in one ZIP, which has no name until it is whole |
 | `ctl/src/forget.rs` | `forget --everything`: what goes is in `contracts/kept.json` |

@@ -30,7 +30,7 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis_host import app, control
+from jarvis_host import app, control, voicesetup
 from jarvis_host.app import no_action_operation
 from jarvis_host.sing import engines, handover, soulx
 from jarvis_host.sing.budget import Budget, OutOfTimeError, SongStoppedError
@@ -421,7 +421,7 @@ def test_sing_is_offered_by_voice_and_deny_switches_it_off() -> None:
     assert "sing" in _offered(voice)
     off = Config.model_validate({"boundaries": {"classes": {"sing": "deny"}}})
     assert "sing" in app.switched_off(off)
-    assert not app.unknown_overrides(off, [])
+    assert not voicesetup.unknown_overrides(off)
 
 
 def test_sing_is_offered_in_the_chat_only_while_the_voice_service_runs() -> None:

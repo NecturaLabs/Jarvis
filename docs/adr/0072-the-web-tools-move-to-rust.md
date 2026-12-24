@@ -132,7 +132,7 @@ Without the program nothing is switched.
 Each group under `[tools]` now runs in `jarvis-tools` (those whose setting is left, unless it says `"python"`); only who decides whether a call
 may run (`gate`) stays with Python ([ADR 0086](0086-the-gate-moves-to-rust.md)). Whole requests of the voice, `jarvisctl
 acp` and `jarvisctl -p` were played with both sides: the model was offered the same tools and read the same results, but for the
-health of the drives, which only Rust reads (`tests/test_tools_default.py`).
+health of the drives, which only Rust reads. That comparison went with Python's agent.
 
 - **Without the program a call fails and says so** (since the Python halves went, the same day; until then Python did
   again what only reads). A change that the program had is never made twice. An answer in a form that Python does not know counts as none (`jsonutil.answered`): a

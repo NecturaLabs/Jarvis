@@ -1,11 +1,11 @@
-"""Requests of `jarvisctl -p` for sums, reminders, memory and guides, in Rust as in Python."""
+"""Requests of `jarvisctl -p` for sums, reminders, memory and guides."""
 
 import json
 import re
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
-from ask_sides import Asks, Done, Side, built, calls, says, unlike
+from ask_sides import LEFT, Asks, Done, Side, built, calls, says, unlike
 from ctl_cases import environment
 
 if TYPE_CHECKING:
@@ -120,12 +120,11 @@ def known(done: Done) -> dict[str, object]:
     ],
     ids=["sums", "reminders", "memory", "planted", "guides"],
 )
-def test_a_request_for_what_jarvis_keeps_leaves_what_python_leaves(
+def test_what_a_request_about_what_jarvis_keeps_leaves(
     words: str, answers: list[Answer], environment: Path, tmp_path: Path
 ) -> None:
     asks = Asks(("-p", words), answers, settings=FILES, before=has_a_plan)
-    python, rust = asks.both(tmp_path, environment)
+    done = asks.ask(tmp_path, environment)
 
-    assert len(python.asked) == len(answers)
-    assert not unlike(known(rust), known(python))
-    assert kept(rust) == kept(python)
+    assert len(done.asked) == len(answers)
+    assert not unlike(*LEFT.of_this_test({**known(done), "kept": kept(done)}))

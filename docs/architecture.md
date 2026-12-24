@@ -9,16 +9,15 @@
  │ voice/    VoiceLoop (main thread)        │  HTTP  │ 127.0.0.1, API key,  │
  │    │  voxtype transcribe (child process) │ ─────▶ │ lazy load, idle      │
  │    ▼                                     │ 127.0.0.1  unload            │
- │ agent/    Agent ─▶ policy.py ─▶ Registry │        └──────────────────────┘
- │    │          shortcuts.py (no model)    │
- │    ▼                                     │        Spotify Web API (HTTPS)
- │ spotify/ops.py ─▶ spotify/api.py ────────┼──────▶ and the Spotify app
- │ web/ops.py ─▶ jarvis-tools ──────────────┼──────▶ SearXNG container, 127.0.0.1:8888
- │    │                   └─────────────────┼──────▶ Open-Meteo, Arctic Shift, pages (HTTPS)
- │    ├─▶ web/page.py ─▶ web/guard.py ──────┼──────▶ public web pages only
- │    └─▶ web/browserops.py, web/browser.py│
- │           └─▶ web/proxy.py on loopback ───┼──────▶ public web pages only
- │    audit.py ─▶ audit.jsonl               │
+ │ voiceagent.py ─▶ jarvis-tools            │        └──────────────────────┘
+ │    jarvis-agent ─▶ jarvis-gate ─▶ tools  │
+ │    │      shortcuts (no model)           │        Spotify Web API (HTTPS)
+ │    ├─▶ Spotify ──────────────────────────┼──────▶ and the Spotify app
+ │    ├─▶ web search ───────────────────────┼──────▶ SearXNG container, 127.0.0.1:8888
+ │    ├─▶ weather, threads, pages ──────────┼──────▶ Open-Meteo, Arctic Shift, pages (HTTPS)
+ │    ├─▶ web/browser.py (headless)         │
+ │    │      └─▶ web/proxy.py on loopback ──┼──────▶ public web pages only
+ │    └─▶ audit.jsonl                       │
  │ audio/    Speaker ─▶ pw-play             │
  └──────────────────────────────────────────┘
 ```
@@ -82,17 +81,18 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `agent/`: `loop.py`, `constants.py`, `claims.py`, `content.py`, `limits.py`, `stream.py`, `turn.py`, `endings.py`, `base.py`, `memory.py`, `usage.py`, `words.py`, `longrun.py`, `gate.py`, `calls.py`, `steps.py`, `narration.py` | `Agent`: a request as model and tool calls, run or refused, never asked (ADR 0041) | Run a refused operation or exceed the side-effect cap. |
+| `voiceagent.py`, `voicesetup.py`, `voicetools.py`, `modelclient.py` | Spoken requests, answered by `jarvis-tools` ([`host-rs/agent`](../host-rs/README.md)); the service's own tools; the model's client. | Say whose words they are by anything but how they were heard. |
+| `limits.py` | How much of a result the model reads. | Say more than the settings do. |
 | `hooks.py`, `summaries.py` | `Hooks`: what a front end gives one request and hears back; how work is written down for a summary. | Hold state between requests; call the model. |
 | `clock.py` | `boot_clock`: time that keeps running while the PC sleeps. | Let a wait outlast its time by a suspend. |
-| `callgate.py`, `gatewire.py`, `besidegate.py`, `rustgate.py`, `failures.py` | Gate, or `host-rs/gate` | Ask; run a refused call. |
+| `host-rs/gate`, `gatewire.py`, `failures.py` | Whether a call may run (ADR 0086); what is kept of one that failed. | Ask; run a refused call. |
 | `policy.py`, `grounding.py` | `Origin`, `OpClass`, `decide`; whether a target came from outside text (ADR 0042). | Do I/O; let outside text lower a class. |
 | `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
 | `shortcuts.py` | Plain spoken commands, each one call without the model (`contracts/shortcuts.json`). | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated. | Fail or stall the caller on a write. |
-| `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
+| `app.py`, `personaprompt.py` | Python's operations and prompt, which the tests hold the programs to. | Be started by a service. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |
 | `prompts/core.md`, `prompts/voice.md`, `prompts/chat.md` | The shipped system prompt, core then per channel. | Be the only guard. |
 | `contracts/guides/*.md`, `skills.py` | Shipped and owner skills: listed, read on request. | Read other files; widen an operation. |
@@ -136,17 +136,15 @@ See [Services, CLI and front ends](reference/services-and-cli.md).
 
 | Module | Owns | Must not |
 |---|---|---|
-| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `engineprogram.py`, `enginelink.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
-| `enginechoice.py`, `engineagent.py`, `enginegiven.py`, `enginecalls.py`, `enginetold.py`, `enginerequest.py` | Voice engine. | Act on its word alone. |
-| `voiceagent.py`, `voicetools.py` | Spoken requests answered by `jarvis-tools`. | Say whose words they are by anything but how they were heard. |
-| `cli/`: `__main__.py`, `common.py`, `units.py`, `speechproc.py`, `frontends.py`, `run.py`, `speech.py`, `say.py` | What `jarvisctl` has Python do. | Read a command line; hold logic tests need elsewhere. |
+| `hostprogram.py`, `settingscheck.py`, `toolprogram.py`, `enginelink.py`, `reports.py` | Run them. | Pass the environment; retry a refusal. |
+| `cli/`: `__main__.py`, `common.py`, `units.py`, `speechproc.py`, `run.py`, `speech.py`, `say.py` | What `jarvisctl` has Python do. | Read a command line; hold logic tests need elsewhere. |
 | `cliout.py` | How a Python command answers an agent, in one line. | Decide what a command says. |
 | `logsetup.py`, `logfiles.py`, `logline.py`, `childlog.py`, `stratalog.py`, `steplog.py` | Logs. | Hold words. |
 | `ramguard.py` | Whether the model fits in free RAM; start check. | Start, stop or load anything. |
 | `services.py` | The model server's run config, key and unit names. | Write a unit or a profile. |
 | `install.sh` and `tools/get_models.py` | The installer and verified model downloader. | Run a package manager; replace a user's model. |
 | `strataguard.py` | `Keeper`: restarts a failed local model server, backing off. | Run `systemctl` itself; decide whether the model fits. |
-| `modes.py`, `agentmodes.py`, `switching.py`, `choices.py` | Coding mode (ADR 0017). | Run two models. |
+| `modes.py`, `switching.py`, `choices.py` | Coding mode (ADR 0017). | Run two models. |
 | `efforts.py` | Jarvis's efforts sent as the model's own (#158). | Name a model. |
 | `control.py`, `mutes.py`, `unixsocket.py` | The control socket, same-user only; input mutes. | Take a command outside its list. |
 | `recording.py` | `voice_record`: keeps Jarvis's own speech on request. | Record the mic or PC audio. |

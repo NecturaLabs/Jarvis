@@ -50,7 +50,7 @@ CHECK_S = 0.25  # how often a call that can be stopped looks whether it was
 CRASHES = 5  # within `CRASH_WINDOW_S`, and it is not started for `AGAIN_S`
 CRASH_WINDOW_S = 60.0
 AGAIN_S = 60.0  # how long one that does not start, or crashed too often, is left alone
-# Of a tool's call. The program reads longer lines, for the gate (`rustgate.LONGEST_LINE`).
+# Of a tool's call. The program reads longer lines, for the gate.
 # A page of 256 KiB, of which each byte may be six in JSON, with the largest change fits.
 LONGEST_LINE = 1792 * 1024
 # How many lists and objects of a line may lie in each other, the line itself among them. The

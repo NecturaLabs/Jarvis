@@ -53,7 +53,7 @@ from jarvis.operations import Registry
 from jarvis.paths import strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import app
-from jarvis_host.app import strata_model
+from jarvis_host.modelclient import strata_model
 
 DEFAULT_PROMPTS = (
     "Tell me about owls in four or five sentences.",
