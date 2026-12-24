@@ -26,7 +26,9 @@ use std::{
 
 use jarvis_system::scope::Stop;
 use jarvis_tools_processes::{
-    Pc, Space, call,
+    Pc, Space,
+    bounded::hangs,
+    call,
     drives::{Drive, Flaws, Health, Silent, Unknown},
 };
 use serde_json::{Value, json};
@@ -40,7 +42,14 @@ const SOON: Duration = Duration::from_secs(8);
 static ALONE: Mutex<()> = Mutex::new(());
 
 fn alone() -> MutexGuard<'static, ()> {
-    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+    // What the test before had hang was let go, and takes a moment to end on a busy computer.
+    let began = Instant::now();
+    while hangs() {
+        assert!(began.elapsed() < SOON * 4, "something hangs for good");
+        thread::sleep(Duration::from_millis(5));
+    }
+    alone
 }
 
 struct Folder(PathBuf);
@@ -563,7 +572,7 @@ fn a_compositor_and_a_process_that_hang_are_a_failed_look_and_no_end() {
     let _alone = alone();
     let folder = Folder::new("hangs");
     let mut setting = pc(&folder);
-    setting["socket"] = json!(hyprland(&folder, "slow", SOON * 2));
+    setting["socket"] = json!(hyprland(&folder, "slow", SOON));
     grim(&folder, "printf picture");
     let began = Instant::now();
     let look = asked("watch_look", window(), &setting);
