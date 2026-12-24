@@ -3,8 +3,7 @@
 use std::{
     cell::RefCell,
     collections::BTreeMap,
-    env,
-    fs::{self, Permissions},
+    env, fs,
     os::unix::fs::{PermissionsExt as _, symlink},
     path::{Path, PathBuf},
     process::Command,
@@ -20,6 +19,9 @@ use jarvis_services::{
 use serde_json::{Map, Value, json};
 
 use crate::{held, laid_out};
+
+#[path = "../../../../cli-rs/tests/program/mod.rs"]
+pub mod program;
 
 const CASES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../contracts/cases");
 
@@ -52,9 +54,10 @@ fn git() -> PathBuf {
 
 fn script(home: &str, name: &str, script: &str) {
     let text = fs::read_to_string(format!("{CASES}/{script}")).unwrap();
-    laid_out::write(home, name, &text.into());
+    let text = text.replace("{home}", home);
     let path = Path::new(home).join(name);
-    fs::set_permissions(path, Permissions::from_mode(0o755)).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    program::write(&path, text.as_bytes(), "755");
 }
 
 /// Makes the home of a case, with its checkout and its services.
