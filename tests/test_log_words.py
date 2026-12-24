@@ -4,16 +4,17 @@ import json
 import logging
 import os
 import threading
-from contextlib import contextmanager
-from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
+from front_server import Server, log_text, logged, needs_program
 from test_voice import CFG, REQUEST, SILENCE, Idle, Mic, PcAudio, Speaker, Vad, Wake
 from test_voice import Agent as VoiceAgent
-from turn_program import RustEngine
+from turn_program import WEB, RustEngine
 from waiting import wait_until
 from webchat_engine import PROGRAM, require_sandbox
 
@@ -28,16 +29,14 @@ from jarvis_host.audioerror import AudioError
 from jarvis_host.logsetup import quiet_libraries
 from jarvis_host.schedule import Due, Job
 from jarvis_host.voice import PcListener, VoiceLoop
-from jarvis_host.webchat import sandbox, weblog
+from jarvis_host.webchat import sandbox, turn_front, weblog
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.chaterrors import ChatStoppedError
-from jarvis_host.webchat.server import Handler, Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.workspaces import Workspaces
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
-    from contextlib import AbstractContextManager
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from test_voice import Step
@@ -49,15 +48,15 @@ type Logs = Callable[[], list[dict[str, Any]]]
 ASKED = "marzipan"  # in what the user says or writes
 ANSWERED = "quagmire"  # in what the model answers
 READ = "zeppelin"  # in a tool's arguments and what comes back
-DIGEST = "c0" * 32  # of the browser's sign-in cookie
-WORDS = (ASKED, ANSWERED, READ, DIGEST)
+WORDS = (ASKED, ANSWERED, READ)
 REQUEST_ID = "a1" * 16
 
 
 @pytest.fixture
-def sandboxed() -> None:
+def sandboxed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Skip a test of the engine where it cannot run, before `logs` wants something logged."""
     require_sandbox()
+    monkeypatch.setattr(turn_front, "SCOPED", False)  # no systemd in a test
 
 
 @pytest.fixture
@@ -88,11 +87,12 @@ def logs(
         printed[0] += capfd.readouterr().err
         program = [line for line in printed[0].splitlines() if line.startswith('{"ts"')]
         said = [json.loads(line) for line in written().splitlines()]
-        return said + [{"process": "jarvis-web", **json.loads(line)} for line in program]
+        said += [{"process": "jarvis-web", **json.loads(line)} for line in program]
+        return said + logged()
 
     try:
         yield lines
-        everything = written() + printed[0] + capfd.readouterr().err
+        everything = written() + printed[0] + capfd.readouterr().err + log_text()
         assert everything
         assert not [word for word in WORDS if word in everything.casefold()]
     finally:
@@ -251,19 +251,19 @@ def _at_rest(before: set[threading.Thread]) -> bool:
 def _send(
     tmp_path: Path,
     strata: _Strata,
-    monkeypatch: pytest.MonkeyPatch,
     ids: tuple[str, ...] = (REQUEST_ID,),
+    meanwhile: Callable[[ChatService, httpx.Client, str], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Send messages to a whole Jarvis Web on the real engine; return the last one's events."""
-    monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
+    """Send messages to a whole Jarvis Web on the real engine; return the last one's events.
+
+    With `meanwhile`, somebody else has the model as each but the first is sent.
+    """
     python = sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
-    engine = RustEngine(python, PROGRAM)
+    engine = RustEngine(python, PROGRAM, WEB)
     service = ChatService(strata.model(), sandbox=engine)
     server = Server(0, Site("", tmp_path / "web", service))
     before = set(threading.enumerate())
-    origin = f"http://127.0.0.1:{server.server_address[1]}"
-    server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    origin = server.start().origin
     body, events = {"message": f"Buy {ASKED}."}, []
     try:
         with httpx.Client(
@@ -271,22 +271,29 @@ def _send(
         ) as client:
             client.post("/api/consent", json={"version": TERMS_VERSION})
             for request in ids:
-                with client.stream("POST", "/api/send", json=body | {"request": request}) as reply:
-                    events = [json.loads(line) for line in reply.iter_lines() if line]
+                with ThreadPoolExecutor(1) as other, ExitStack() as held:
+                    if meanwhile is not None and request != ids[0]:
+                        held.enter_context(service.claim("another", "0" * 32, threading.Event()))
+                    if meanwhile is not None:
+                        done = other.submit(meanwhile, service, client, request)
+                        held.callback(done.result, 20)
+                    sent = body | {"request": request}
+                    with client.stream("POST", "/api/send", json=sent) as reply:
+                        events = [json.loads(line) for line in reply.iter_lines() if line]
                 # Not only until the run is over: naming the chat asks the model server after it,
                 # and the test closes that server.
                 assert wait_until(lambda: _at_rest(before)), "the run or the naming never ended"
     finally:
-        server.shutdown()
         server.server_close()
     return events
 
 
+@needs_program
 @pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
-    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    logs: Logs, strata: _Strata, tmp_path: Path
 ) -> None:
-    events = _send(tmp_path, strata, monkeypatch)
+    events = _send(tmp_path, strata)
 
     assert events[-1]["type"] == "done", events[-1]
     assert ANSWERED in json.dumps(events)
@@ -308,13 +315,14 @@ def test_a_web_message_is_followed_by_the_pages_own_id_through_its_engine(
     assert naming() == {REQUEST_ID}
 
 
+@needs_program
 @pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_the_model_fails_says_so_under_the_same_id(
-    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    logs: Logs, strata: _Strata, tmp_path: Path
 ) -> None:
     strata.fails = True
 
-    _send(tmp_path, strata, monkeypatch)
+    _send(tmp_path, strata)
 
     calls = [line for line in _named(logs, "model.call.ended") if line.get("request") == REQUEST_ID]
     (failed,) = (line for line in calls if line["process"] == "jarvis-web")  # asked once
@@ -323,6 +331,7 @@ def test_a_web_message_the_model_fails_says_so_under_the_same_id(
     assert (ended["outcome"], ended["error"], ended["level"]) == ("failed", "ModelError", "WARNING")
 
 
+@needs_program
 @pytest.mark.usefixtures("sandboxed")
 def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
     logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -331,9 +340,9 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
         msg = f"cannot answer: Buy {ASKED}."
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(RustEngine, "reply", fail)
+    monkeypatch.setattr(turn_front.FrontTurn, "reply", fail)
 
-    events = _send(tmp_path, strata, monkeypatch)
+    events = _send(tmp_path, strata)
 
     (error,) = (event for event in events if event["type"] == "error")
     assert REQUEST_ID.startswith(error["reference"])
@@ -343,70 +352,22 @@ def test_a_web_message_that_fails_is_found_by_the_reference_the_page_shows(
     assert any("in fail" in line.get("exc", "") for line in lines)
 
 
-def test_a_web_request_that_breaks_has_its_id_beside_the_traceback(
-    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def fail(_self: Handler) -> None:
-        msg = f"cannot show {READ}"
-        raise ValueError(msg)
-
-    monkeypatch.setattr(Handler, "do_GET", fail)
-    server = Server(0, Site("", tmp_path / "web", ChatService(strata.model())))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        with pytest.raises(httpx.HTTPError):
-            httpx.get(f"http://127.0.0.1:{server.server_address[1]}/api/me", trust_env=False)
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    (ended,) = _named(logs, "web.request.ended")
-    (broken,) = (line for line in logs() if "in fail" in line.get("exc", ""))
-    assert (ended["outcome"], broken["request"]) == ("failed", ended["request"])
-
-
+@needs_program
 @pytest.mark.usefixtures("sandboxed")
 def test_a_message_stopped_in_line_does_not_show_the_waits_of_the_one_before(
-    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    logs: Logs, strata: _Strata, tmp_path: Path
 ) -> None:
-    seated = cast("Callable[..., AbstractContextManager[float]]", ChatService.seated)
-    turns: list[None] = []
+    def stopped(service: ChatService, client: httpx.Client, request: str) -> None:
+        if request != REQUEST_ID:
+            assert wait_until(lambda: service.line("")["waiting"] == 1)
+            assert client.post("/api/stop", json={"request": request}).json() == {"stopped": True}
 
-    @contextmanager
-    def once(*where: object) -> Generator[float]:
-        turns.append(None)
-        if len(turns) > 1:
-            raise ChatStoppedError
-        with seated(*where) as waited:
-            yield waited
-
-    monkeypatch.setattr(ChatService, "seated", once)
-
-    _send(tmp_path, strata, monkeypatch, (REQUEST_ID, "b2" * 16))
+    _send(tmp_path, strata, (REQUEST_ID, "b2" * 16), meanwhile=stopped)
 
     first, second = _named(logs, "web.run.ended")
     assert (first["outcome"], second["outcome"]) == ("ok", "stopped")
     assert "waited_ms" in first
     assert "waited_ms" not in second
-
-
-def test_a_client_that_goes_quiet_in_its_request_is_a_timeout(
-    logs: Logs, strata: _Strata, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def quiet(_self: Handler) -> None:
-        raise TimeoutError
-
-    monkeypatch.setattr(Handler, "do_GET", quiet)
-    server = Server(0, Site("", tmp_path / "web", ChatService(strata.model())))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        with pytest.raises(httpx.HTTPError):
-            httpx.get(f"http://127.0.0.1:{server.server_address[1]}/api/me", trust_env=False)
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    assert [line["outcome"] for line in _named(logs, "web.request.ended")] == ["timeout"]
 
 
 def test_what_pc_audio_asked_is_told_from_the_microphone(logs: Logs) -> None:

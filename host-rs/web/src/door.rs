@@ -1,13 +1,11 @@
 //! How a request is read, what is wrong with it, and its answer.
 
-use std::{io, mem, sync::Arc, time::Duration};
+use std::{mem, sync::Arc, time::Duration};
 
+use anyhow::Context as _;
 use bytes::Bytes;
 use http::StatusCode;
-use tokio::{
-    net::UnixStream,
-    sync::{Semaphore, SemaphorePermit},
-};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::{
     api::{
@@ -33,6 +31,8 @@ const LONGEST_METHOD: usize = 16;
 /// Past what a renewal takes at most. The Python server waits a little longer (`LAST_S`).
 const LAST_LOGIN: Duration = Duration::from_secs(25);
 const MOST_HEADERS: usize = 100;
+/// The most bytes a stream may send for any address.
+const LARGEST_STREAM: usize = jarvis_contracts::LIMITS.at("picture").at("bytes").whole();
 /// What is said of a request that cannot be read.
 const INVALID: &str = "Invalid request.";
 /// How long a browser may keep the answer to a preflight.
@@ -131,9 +131,7 @@ pub enum Short {
 #[derive(Debug)]
 pub enum Answered {
     Reply(Reply),
-    /// This program has no answer after all: the Python server gets the same bytes.
-    HandOn,
-    /// It failed after it changed something, so nobody else may take it up.
+    /// It failed, perhaps after it changed something: the connection ends.
     Failed,
 }
 
@@ -148,15 +146,14 @@ pub struct Reply {
 pub struct Door {
     hello: Hello,
     files: Files,
-    link: Arc<Link>,
     api: Arc<Api>,
     requests: Semaphore,
 }
 
 impl Door {
     pub fn new(mut hello: Hello, link: Arc<Link>) -> anyhow::Result<Self> {
-        let told = hello.accounts.take();
-        let accounts = told.ok_or_else(|| anyhow::anyhow!("nothing is told of the accounts"))?;
+        let accounts = hello.accounts.take();
+        let accounts = accounts.context("nothing is told of the accounts")?;
         let files = Files::new(mem::take(&mut hello.assets));
         let has_sign_in = accounts.discord.is_some() || accounts.google.is_some();
         // Whoever reaches such a site is let in, so nothing but this PC may.
@@ -168,24 +165,22 @@ impl Door {
         );
         let (page, most) = (hello.page.clone(), hello.connections);
         let policy = hello.content_security_policy.clone();
-        let api = Arc::new(Api::new(accounts, page, policy, most, Arc::clone(&link))?);
+        let api = Arc::new(Api::new(accounts, page, policy, most, link)?);
         api.serves_requests();
         Ok(Self {
             hello,
             files,
-            link,
             api,
             requests: Semaphore::new(REQUESTS as usize),
         })
     }
 
-    /// The most bytes a stream may send for `path`, whichever program answers it: what all may, or
-    /// more for a file.
+    /// The most bytes a stream may send for `path`: what all may, or more for a file.
     pub fn largest_body(&self, is_post: bool, path: &str) -> usize {
-        // That of a picture is the one it was told: the largest that the Python server takes.
+        // A picture's own limit is past this one, so that a larger picture hears what is wrong.
         let own = api::largest_body(is_post, path)
             .filter(|own| *own > api::LARGEST_BODY && !api::is_picture(path));
-        self.hello.largest_body.max(own.unwrap_or_default())
+        LARGEST_STREAM.max(own.unwrap_or_default())
     }
 
     /// The requests of accounts.
@@ -208,15 +203,6 @@ impl Door {
     pub async fn finish(&self, longest: Duration) {
         let _ = tokio::time::timeout(longest, self.requests.acquire_many(REQUESTS)).await;
         let _ = tokio::time::timeout(LAST_LOGIN, self.api.settle()).await;
-    }
-
-    /// Gives a request to the Python server: a socket to write it to and read the reply from.
-    pub async fn hand_on(&self, told: &mut Told) -> io::Result<UnixStream> {
-        let handed = self.link.hand_on(&told.id).await;
-        if handed.is_err() {
-            told.failed("not-handed-on");
-        }
-        handed
     }
 
     /// Decides from the first bytes of an HTTP/1.1 request who answers it.
@@ -706,7 +692,7 @@ mod tests {
             "page": "https://page.test",
             "content_security_policy": "", "permissions_policy": "",
             "assets": {"/": ["/ui/index.html", "text/html"]},
-            "connections": 1, "largest_body": 1, "tls": null, "log_level": "INFO",
+            "connections": 1, "tls": null, "log_level": "INFO",
             "accounts": null,
         }))
         .unwrap();

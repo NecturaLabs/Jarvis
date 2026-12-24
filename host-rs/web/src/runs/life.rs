@@ -755,7 +755,7 @@ impl Life {
             let prefer = prefer.filter(|chat| self.queues.has(profile, chat));
             let chat = prefer.map(str::to_owned);
             let chat = chat.or_else(|| self.queues.oldest(profile))?;
-            let item = self.queues.pop(profile, &chat, true)?;
+            let item = self.queues.pop(profile, &chat, !self.access.is_local)?;
             Some((chat, item))
         })?;
         self.start_queued(profile, chat, item).await

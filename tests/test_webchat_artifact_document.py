@@ -12,14 +12,11 @@ from urllib.parse import quote
 import pytest
 import rust_reports
 from front_files import count_as_older, files_of, lend
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import PAGE, SITE, TESTER, Side, get, post, serving
 
 from jarvis import contract
-from jarvis.artifacts import MAX_ARTIFACT_BYTES, NotBuiltError
-from jarvis_host.reports import BuiltReports
-from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import artifact_api
+from jarvis.artifacts import MAX_ARTIFACT_BYTES
 from jarvis_host.webchat.pagefiles import CSP
 from jarvis_host.webchat.workspaces import file_revision
 
@@ -27,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
+pytestmark = needs_program
 HOSTILE = (
     '<!doctype html><meta http-equiv="refresh" content="0;url=https://a.example/">'
     '<style>body{color:red}</style><h1 onclick="parent.x=1">Grüße</h1>'
@@ -70,9 +68,9 @@ ASKS_NOTHING = (
 )
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
-    with serving(tmp_path / "state", rust=request.param == "rust") as server:
+@pytest.fixture
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "state") as server:
         lend(server, tmp_path / "files")
         folder = files_of(server)
         for name, (path, content) in FILES.items():
@@ -287,27 +285,6 @@ def test_a_file_that_is_longest_as_json_is_code_too(side: Side) -> None:
     assert next(one["kind"] for one in listed if one["path"] == FILES["public"][0]) == "code"
 
 
-def test_without_the_program_no_page_is_sent(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=False) as side, pytest.MonkeyPatch.context() as patched:
-        lend(side, tmp_path / "files")
-        file = files_of(side) / FILES["public"][0]
-        file.parent.mkdir(parents=True)
-        side.kept["public"] = (
-            side.site.artifact_store().ensure(side.kept["tester profile"], FILES["public"][0]).id
-        )
-        shared = _put(side, "<p>a secret</p>")
-        none = BuiltReports(lambda: ToolProgram(tmp_path / "none"))
-        patched.setattr(artifact_api, "builder", lambda: none)
-        for path in (shared, f"{shared}/document", _preview("public")):
-            status, _, words = _see(side, path, "tester")
-            assert (status, words) == (503, contract.TEXTS["artifacts"]["unbuilt"].encode())
-        said = _ask(side, get(f"/api/shared/artifact?id={shared[3:]}")(side))
-        assert said[0][0].split()[1] == "503"
-        assert b"secret" not in said[1]
-        listed = _json(side, "/api/artifacts", "tester")["artifacts"]
-        assert [one["kind"] for one in listed] == ["html"]  # by its name
-
-
 @pytest.mark.parametrize("piece", ["<", "<meta", '<meta name="viewport" content="', "<link>"])
 def test_the_largest_document_is_sent_whatever_it_repeats(side: Side, piece: str) -> None:
     words = piece * (MAX_ARTIFACT_BYTES // len(piece))
@@ -414,36 +391,17 @@ def test_a_visit_counts_once_for_the_owner_of_the_document(side: Side) -> None:
 
 
 def test_no_page_is_built_once_the_hours_limit_is_reached(side: Side) -> None:
+    """Whether it is known to be a page already or not."""
     shared = f"/a/{side.kept['public']}"
-    built: list[str] = []
-
-    class Counted:
-        @staticmethod
-        def show(page: str) -> str:
-            built.append(page)
-            raise NotBuiltError
-
-    store, usage = side.site.artifact_store(), side.site.usage_store()
-    with closing(sqlite3.connect(store.file)) as db, db:
-        db.execute("UPDATE artifact_share SET updated_at = updated_at + 60")  # approved long ago
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(artifact_api, "builder", Counted)
-        # Only a look at what it holds tells that it is no page, and the page around it is not
-        # counted: with other answers below, nothing was built to find that out.
-        count_as_older(store, older=False)
-        assert _see(side, _preview("public"), "tester")[0] == 404
-        count_as_older(store)
-        assert _see(side, shared, framed=False)[0] == 200
-        before = len(built)
-        assert (before > 0) == (side.front is None)
-        most = usage.limits.download_bytes_per_hour
-        usage.record_transfer(side.kept["tester profile"], "download", most)
-        for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}"):
-            said = _ask(side, get(path)(side))
-            assert said[0][0].split()[1] == "429", path
-        count_as_older(store, older=False)
+    usage = side.site.usage_store()
+    most = usage.limits.download_bytes_per_hour
+    usage.record_transfer(side.kept["tester profile"], "download", most)
+    for path in (shared, f"{shared}/document", f"/api/shared/artifact?id={shared[3:]}"):
+        said = _ask(side, get(path)(side))
+        assert said[0][0].split()[1] == "429", path
+    for older in (True, False):
+        count_as_older(side.site.artifact_store(), older=older)
         assert _see(side, _preview("public"), "tester")[0] == 429
-        assert len(built) == before
 
 
 def test_a_page_whose_file_changed_since_reads_it_and_counts_it(side: Side) -> None:

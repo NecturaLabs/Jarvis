@@ -1,7 +1,6 @@
 """Chats through the Rust program: what is listed, opened and changed is the same."""
 
 import json
-import logging
 import re
 import shutil
 import sqlite3
@@ -13,23 +12,21 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from front_chats import Served, Working
 from front_files import Workspaces
-from front_program import needs_program
+from front_server import log_text, needs_program
 from front_sides import (
-    Line,
     Side,
     Step,
     alike,
     alike_lines,
-    both,
     get,
     kept_files,
     post,
     remember,
     serving,
 )
+from frozen import held
 from waiting import wait_until
 
-from jarvis import logfiles
 from jarvis.model import ModelError
 from jarvis.pictures import Picture
 from jarvis.transcript import Transcript, freeze_transcript
@@ -38,7 +35,6 @@ from jarvis_host.webchat.queue import queue_file
 from jarvis_host.webchat.store import Chats
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Generator
     from pathlib import Path
 
@@ -120,60 +116,46 @@ def _seed(folder: Path) -> None:
 
 
 @pytest.fixture
-def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
-    with both(tmp_path) as servers:
-        yield servers
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "site") as side:
+        yield side
 
 
 @pytest.fixture
-def chats(sides: tuple[Side, Side]) -> tuple[Side, Side]:
-    """Both servers with the same chats for the tester."""
-    first, second = (side.site.root / "profiles" / side.kept["tester profile"] for side in sides)
-    _seed(first)
-    with closing(sqlite3.connect(first / "chat.sqlite3")) as db:
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-    for file in sorted(first.rglob("*")):
-        copy = second / file.relative_to(first)
-        if file.is_dir():
-            copy.mkdir(mode=file.stat().st_mode & 0o777, exist_ok=True)
-        else:
-            copy.write_bytes(file.read_bytes())
-            copy.chmod(file.stat().st_mode & 0o777)
-    return sides
+def chats(side: Side) -> Side:
+    """A server with chats of the tester."""
+    _seed(side.site.root / "profiles" / side.kept["tester profile"])
+    return side
 
 
 def _sent(found: re.Match[str]) -> str:
-    """What was sent in this test has no time that is the same on both."""
+    """What was sent in this test has another time in each run."""
     return '"sent": NOW' if time.time() - int(found[1]) / 1000 < 60 else found[0]
 
 
-def _alike_on_both(
-    sides: tuple[Side, Side],
+def _alike_as_before(
+    side: Side,
     name: str,
     step: Step,
     *,
-    names: list[dict[str, str]] | None = None,
+    names: dict[str, str] | None = None,
 ) -> str:
-    replies: list[str] = []
-    for side, given in zip(sides, names or ({}, {}), strict=True):
-        sent = side.send(step(side))
-        length = f"\r\nContent-Length: {len(sent.partition(b'\r\n\r\n')[2])}"
-        reply = sent.decode("latin-1")
-        assert reply.count(length) == 1, name
-        for made_up, known in given.items():
-            reply = reply.replace(made_up, known)
-        # Its place in the line is an event of a request only when the model was not free at once.
-        reply = re.sub(r'("started_at": [^{}]*"seq": )\d+', r"\1N", reply)
-        reply = re.sub(r'"sent": (\d{13})', _sent, reply)
-        # Whether a new chat still waits for its name depends on when the model was free.
-        reply = re.sub(r'("title": "waiting a words"), "title_pending": true', r"\1", reply)
-        reply = re.sub(r'"(\w+_s)": [\d.]+', r'"\1": N', reply)
-        replies.append(alike(reply.replace(length, "")))  # a time may have a digit less
-    python, rust = replies
-    assert rust == python, name
-    assert python.startswith("HTTP/1.1 "), name
-    assert not sides[1].handed_on, name
-    return python
+    sent = side.send(step(side))
+    length = f"\r\nContent-Length: {len(sent.partition(b'\r\n\r\n')[2])}"
+    reply = sent.decode("latin-1")
+    assert reply.count(length) == 1, name
+    for made_up, known in (names or {}).items():
+        reply = reply.replace(made_up, known)
+    # Its place in the line is an event of a request only when the model was not free at once.
+    reply = re.sub(r'("started_at": [^{}]*"seq": )\d+', r"\1N", reply)
+    reply = re.sub(r'"sent": (\d{13})', _sent, reply)
+    # Whether a new chat still waits for its name depends on when the model was free.
+    reply = re.sub(r'("title": "waiting a words"), "title_pending": true', r"\1", reply)
+    reply = re.sub(r'"(\w+_s)": [\d.]+', r'"\1": N', reply)
+    said = alike(reply.replace(length, ""))  # a time may have a digit less
+    held(name, said)
+    assert said.startswith("HTTP/1.1 "), name
+    return said
 
 
 CHAT, IMAGE = "/api/chat?chat=", "/api/reply-image?id="
@@ -273,90 +255,76 @@ STEPS: list[tuple[str, Step]] = [
 ]
 
 
-def test_every_step_with_chats_is_the_same_on_both(chats: tuple[Side, Side]) -> None:
+def test_every_step_with_chats_is_the_same_on_both(chats: Side) -> None:
     assert len(dict(STEPS)) == len(STEPS)
     for name, step in STEPS:
-        _alike_on_both(chats, name, step)
-    python, rust = (kept_files(side.site.root / "profiles") for side in chats)
-    for kept in (python, rust):  # the transcript the server named has another name in each
-        for name, words in kept.items():
-            kept[name] = re.sub(r"\b(?!20260101)20\d{6}-\d{6}-[0-9a-f]{6}\b", "NAMED", words)
-    assert rust == python
-    left = chats[1].site.root / "profiles" / chats[1].kept["tester profile"]
+        _alike_as_before(chats, name, step)
+    now = kept_files(chats.site.root / "profiles")
+    for name, words in now.items():  # the transcript the server named has another name each time
+        now[name] = re.sub(r"\b(?!20260101)20\d{6}-\d{6}-[0-9a-f]{6}\b", "NAMED", words)
+    held("all", now)
+    left = chats.site.root / "profiles" / chats.kept["tester profile"]
     aside = left / "state" / "jarvis" / "transcripts" / "deleted"
     assert len(list(aside.iterdir())) == 3
 
 
-def test_both_servers_log_the_same_of_each_step_with_chats(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    caplog.set_level(logging.DEBUG)
-    said: list[Counter[Line]] = []
+def test_both_servers_log_the_same_of_each_step_with_chats(tmp_path: Path) -> None:
     page = "ab" * 16
-    for rust in (False, True):
-        caplog.clear()
-        with serving(tmp_path / str(rust), rust=rust) as side:
-            _seed(side.site.root / "profiles" / side.kept["tester profile"])
-            for _name, step in STEPS:
-                side.send(step(side))
-            side.send(get("/api/chats", extra=f"Jarvis-Request: {page}\r\n")(side))
-            assert wait_until(lambda: page in caplog.text)
-        for private in (LONG, "Chat 4", "Short", "transcripts/"):
-            assert private not in caplog.text
-        said.append(alike_lines(side, caplog))
-    python, own = said
-    assert own == python
+    with serving(tmp_path) as side:
+        _seed(side.site.root / "profiles" / side.kept["tester profile"])
+        for _name, step in STEPS:
+            side.send(step(side))
+        side.send(get("/api/chats", extra=f"Jarvis-Request: {page}\r\n")(side))
+        assert wait_until(lambda: page in log_text())
+    for private in (LONG, "Chat 4", "Short", "transcripts/"):
+        assert private not in log_text()
+    held("all", alike_lines(side))
 
 
-class _Pair:
-    """Both servers with a worker each. What they name by themselves has one name on both."""
+class _Working:
+    """A server with a worker. What it names by itself has one name in each run."""
 
-    def __init__(self, chats: tuple[Side, Side], files: Path) -> None:
+    def __init__(self, chats: Side, files: Path) -> None:
         self.chats = chats
-        self.servers = [Served(side, Working(Workspaces(files))) for side in chats]
-        self.names: list[dict[str, str]] = [{}, {}]
-        for server in self.servers:
-            server.side.site.chat.sandbox = cast("EngineSandbox", server.worker)
+        self.server = Served(chats, Working(Workspaces(files)))
+        self.names: dict[str, str] = {}
+        chats.site.chat.sandbox = cast("EngineSandbox", self.server.worker)
 
     def ask(self, path: str, **body: object) -> None:
-        for server in self.servers:
-            assert server.ask(path, body).status_code == 200
+        assert self.server.ask(path, body).status_code == 200
 
     def works_on(self, words: str) -> None:
-        for server in self.servers:
-            server.works_on(words)
+        self.server.works_on(words)
 
     def end(self, words: str, said: str | Exception = "Done.") -> None:
-        for server in self.servers:
-            server.end(words, said)
+        self.server.end(words, said)
 
     def name(self) -> None:
-        for server, names in zip(self.servers, self.names, strict=True):
-            for kept in (WAITING, RUNNING, LONG):
-                said = server.chat(kept)
-                for item in [*said.get("steers", []), *said.get("queue", {}).get("items", [])]:
-                    names.setdefault(item["id"], f"<{item['text'][:20]}>")
-                for number, message in enumerate(said.get("messages", [])):
-                    request = message.get("request", "")
-                    if request.strip(string.digits):  # not one of those both were given
-                        names.setdefault(request, f"<message {number}>")
-                if run := said.get("running"):
-                    names.setdefault(run["request"], f"<request {run['message']}>")
+        server, names = self.server, self.names
+        for kept in (WAITING, RUNNING, LONG):
+            said = server.chat(kept)
+            for item in [*said.get("steers", []), *said.get("queue", {}).get("items", [])]:
+                names.setdefault(item["id"], f"<{item['text'][:20]}>")
+            for number, message in enumerate(said.get("messages", [])):
+                request = message.get("request", "")
+                if request.strip(string.digits):  # not one of those both were given
+                    names.setdefault(request, f"<message {number}>")
+            if run := said.get("running"):
+                names.setdefault(run["request"], f"<request {run['message']}>")
 
     def look(self, name: str) -> list[str]:
-        """Compare all that a page is shown of the chats."""
+        """Return all that a page is shown of the chats, held to what it was."""
         self.name()
         paths = ("/api/chats", "/api/me?init=1", "/api/me", CHAT + LONG, CHAT + WAITING)
         paths += (CHAT + RUNNING, CHAT + SHORT, f"/api/me?init=1&chat={RUNNING}")
         return [self.alike(f"{name}: {path}", get(path, "tester")) for path in paths]
 
     def alike(self, name: str, step: Step) -> str:
-        return _alike_on_both(self.chats, name, step, names=self.names)
+        return _alike_as_before(self.chats, name, step, names=self.names)
 
 
-def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_path: Path) -> None:
-    pair = _Pair(chats, tmp_path / "files")
+def test_what_runs_and_waits_is_the_same_on_both(chats: Side, tmp_path: Path) -> None:
+    pair = _Working(chats, tmp_path / "files")
     pair.ask("/api/queue/add", chat=RUNNING, message="What is\nthe time?")
     pair.works_on("What is\nthe time?")
     for name, chosen in (("a", WAITING), ("b", WAITING), ("c", LONG)):
@@ -379,8 +347,7 @@ def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_p
     pair.ask("/api/queue/add", chat=WAITING, message="last")
     for words in ("waiting c\n  words", "last"):
         pair.end(words, ModelError("it is gone"))
-    for server in pair.servers:
-        assert wait_until(lambda server=server: not server.is_busy())
+    assert wait_until(lambda: not pair.server.is_busy())
     pair.look("both are held")
     # What only waits goes with its chat.
     many = post(MANY, {"chats": [SHORT, WAITING, LONG]}, "tester")
@@ -388,23 +355,23 @@ def test_what_runs_and_waits_is_the_same_on_both(chats: tuple[Side, Side], tmp_p
     assert " 200 " in gone
     again = post(DELETE, {"chat": WAITING}, "tester")
     assert " 404 " in pair.alike("gone", again)
-    for side in chats:
-        assert not queue_file(side.site.root / "profiles" / side.kept["tester profile"]).exists()
+    assert not queue_file(chats.site.root / "profiles" / chats.kept["tester profile"]).exists()
 
 
 def test_a_compressed_transcript_is_ready_once_its_chat_is_opened(
-    chats: tuple[Side, Side],
+    chats: Side,
 ) -> None:
-    rust = chats[1]
-    folder = rust.site.root / "profiles" / rust.kept["tester profile"] / "state/jarvis/transcripts"
+    folder = (
+        chats.site.root / "profiles" / chats.kept["tester profile"] / "state/jarvis/transcripts"
+    )
     session = f"20260101-10101{QUIET[-1]}-abcdef"
     Transcript(folder, "web").reply(session, "herons", seconds=1.0)
     path = folder / f"{session}.jsonl"
     whole = path.read_bytes()
     assert freeze_transcript(path)
-    rust.send(get(CHAT + SHORT, "tester")(rust))
+    chats.send(get(CHAT + SHORT, "tester")(chats))
     assert not path.exists()
-    rust.send(get(CHAT + QUIET, "tester")(rust))
+    chats.send(get(CHAT + QUIET, "tester")(chats))
     assert path.read_bytes() == whole
     assert not path.with_name(f"{path.name}.zst").exists()
 
@@ -424,22 +391,21 @@ def _chosen(theme: str) -> dict[str, object]:
         "state/jarvis/transcripts/deleted",
     ],
 )
-def test_neither_follows_a_link_in_a_profile(chats: tuple[Side, Side], part: str) -> None:
+def test_neither_follows_a_link_in_a_profile(chats: Side, part: str) -> None:
     behind = []
-    for side in chats:
-        mine = side.site.root / "profiles" / side.kept["tester profile"]
-        remember(side, "", side.send(get("/api/me", "tester")(side)).decode())
-        side.send(post("/api/preferences", _chosen("light"), "tester")(side))
-        for name in ("state/jarvis/checks", "state/jarvis/transcripts/deleted"):
-            (mine / name).mkdir(parents=True, exist_ok=True)
-        session = f"20260101-10101{QUIET[-1]}-abcdef"
-        (mine / f"state/jarvis/checks/{session}.json").write_text("{}")
-        (mine / f"state/jarvis/transcripts/{session}.jsonl").write_text("said\n")
-        theirs = side.site.root / "elsewhere"
-        shutil.copytree(mine, theirs)
-        shutil.rmtree(mine / part) if (mine / part).is_dir() else (mine / part).unlink()
-        (mine / part).symlink_to(theirs / part)
-        behind.append((theirs, kept_files(theirs)))
+    mine = chats.site.root / "profiles" / chats.kept["tester profile"]
+    remember(chats, "", chats.send(get("/api/me", "tester")(chats)).decode())
+    chats.send(post("/api/preferences", _chosen("light"), "tester")(chats))
+    for name in ("state/jarvis/checks", "state/jarvis/transcripts/deleted"):
+        (mine / name).mkdir(parents=True, exist_ok=True)
+    session = f"20260101-10101{QUIET[-1]}-abcdef"
+    (mine / f"state/jarvis/checks/{session}.json").write_text("{}")
+    (mine / f"state/jarvis/transcripts/{session}.jsonl").write_text("said\n")
+    theirs = chats.site.root / "elsewhere"
+    shutil.copytree(mine, theirs)
+    shutil.rmtree(mine / part) if (mine / part).is_dir() else (mine / part).unlink()
+    (mine / part).symlink_to(theirs / part)
+    behind.append((theirs, kept_files(theirs)))
     refused = {"chat.sqlite3": "/api/chats", "web-preferences.json": "/api/preferences"}.get(part)
     for path, step in (
         ("/api/chats", get("/api/chats", "tester")),
@@ -449,25 +415,24 @@ def test_neither_follows_a_link_in_a_profile(chats: tuple[Side, Side], part: str
         ("/api/chats", post(DELETE, {"chat": QUIET}, "tester")),
     ):
         is_refused = path == refused
-        told = _alike_on_both(chats, f"{part}: {path}", step)
+        told = _alike_as_before(chats, f"{part}: {path}", step)
         # Settings that cannot be read are set aside and begun anew, a link itself too.
         assert (" 500 " in told) == (is_refused and part == "chat.sqlite3"), told
     for theirs, before in behind:
         assert kept_files(theirs) == before
 
 
-def test_chats_are_closed_during_maintenance(chats: tuple[Side, Side]) -> None:
-    for side in chats:
-        maintenance.switch(side.site.root, closed=True)
+def test_chats_are_closed_during_maintenance(chats: Side) -> None:
+    maintenance.switch(chats.site.root, closed=True)
     for path in ("/api/chats", CHAT + LONG, "/api/me?init=1", f"{IMAGE}{1:032x}"):
-        told = _alike_on_both(chats, path, get(path, "tester"))
+        told = _alike_as_before(chats, path, get(path, "tester"))
         assert " 503 " in told
     kept = post(DELETE, {"chat": LONG}, "tester")
-    assert " 503 " in _alike_on_both(chats, "delete", kept)
+    assert " 503 " in _alike_as_before(chats, "delete", kept)
 
 
-def test_a_long_queue_is_told_whole(chats: tuple[Side, Side], tmp_path: Path) -> None:
-    pair = _Pair(chats, tmp_path / "files")
+def test_a_long_queue_is_told_whole(chats: Side, tmp_path: Path) -> None:
+    pair = _Working(chats, tmp_path / "files")
     pair.ask("/api/queue/add", chat=RUNNING, message="Runs")
     pair.works_on("Runs")
     for number in range(20):

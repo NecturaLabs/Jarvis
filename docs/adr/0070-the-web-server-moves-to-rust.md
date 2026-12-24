@@ -557,6 +557,12 @@ was first, held the address after five crashes, and answered while the program w
 - **A crash ends both programs,** and systemd starts them again. Running requests go on from what is on disk.
 - **What Python's start answered** is kept in `tests/fixtures/web/serve.json`, and `tests/test_webchat_serve.py` holds the
   program to it.
+- **No request goes to Python any more.** `spotify = "python"` under `[tools]` changes nothing in Jarvis Web, and Python answers
+  only the program's questions.
+- **What Python's server answered** is kept the same way (`tests/fixtures/web/front_*.json`, `tests/frozen.py`). The tests
+  start `apart`, a `jarvis-web` that is told what a test puts in the place of a real service.
+- **A site without accounts starts what waits in its queue,** as Python did it. The program held each such message for a browser
+  that signs in.
 
 ## Related
 

@@ -7,6 +7,7 @@
 use std::{
     ffi::OsString,
     io::Write as _,
+    os::fd::OwnedFd,
     path::Path,
     process::{Child, Command, ExitCode},
     sync::Arc,
@@ -26,11 +27,14 @@ use tokio::{
 };
 
 use crate::{
-    THREADS, hold,
+    door::Door,
     link::{Hello, Link},
-    sweep,
+    sweep, tls, told,
 };
 
+const THREADS: usize = 4;
+/// How long the replies under way get to reach their readers once the Python server is gone.
+const LAST_REPLIES: Duration = Duration::from_secs(2);
 /// What is made is for this user alone.
 const PRIVATE: rustix::fs::Mode = rustix::fs::Mode::from_bits_truncate(0o077);
 /// For the Python server to end once its socket is closed. Requests are set aside by then, for which
@@ -49,6 +53,17 @@ const AGAIN: Duration = Duration::from_millis(20);
 
 /// Serves until the Python server ends, or says why not.
 pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
+    serve_with(python, words, python, |_| ())
+}
+
+/// As `serve`, with `behind` in the place of the Python server and a change of what the site knows.
+/// The tests have both of their own (`examples/apart.rs`).
+pub fn serve_with(
+    python: &Path,
+    words: &[OsString],
+    behind: &Path,
+    change: impl FnOnce(&mut Value),
+) -> ExitCode {
     // Before anything is made: what the Python server starts later has it from here.
     rustix::process::umask(PRIVATE);
     let words: Option<Vec<String>> = words
@@ -57,13 +72,14 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
         .collect();
     let words = words.unwrap_or_else(|| vec![String::new()]); // which is no option
     let opened = Options::read(&words).and_then(|options| jarvis_serving::open(&options, python));
-    let site = match opened {
+    let mut site = match opened {
         Ok(site) => site,
         Err(jarvis_serving::Stop { said, code }) => {
             tell(&said);
             return ExitCode::from(code);
         }
     };
+    change(&mut site.hello);
     if sweep::begin(site.profiles.clone(), site.logs.clone()).is_err() {
         return jarvis_program::failed("no thread to tidy up with");
     }
@@ -89,7 +105,7 @@ pub fn serve(python: &Path, words: &[OsString]) -> ExitCode {
         .build();
     let served = runtime
         .context("could not start")
-        .and_then(|runtime| runtime.block_on(run(site, python, &words)));
+        .and_then(|runtime| runtime.block_on(run(site, behind, &words)));
     match served {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => jarvis_program::failed("the Python server behind it ended"),
@@ -182,13 +198,77 @@ async fn run(site: Site, python: &Path, words: &[String]) -> anyhow::Result<bool
         hello,
         site.sockets,
         Arc::new(link),
-        Some(&site.listening),
+        &site.listening,
         stop.asked(),
     )
     .await;
     let ended = tokio::task::spawn_blocking(move || end(child, LAST)).await?;
     served?;
     Ok(stop.was_asked().await && ended)
+}
+
+/// Holds the address until the Python server at the other end of `link` is gone, or `stop` asks for the
+/// end: then the running requests are set aside first. Once it serves, it says `listening`.
+async fn hold(
+    hello: Hello,
+    mut sockets: Vec<OwnedFd>,
+    link: Arc<Link>,
+    listening: &str,
+    stop: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(!sockets.is_empty(), "no address to serve");
+    let listener = std::net::TcpListener::from(sockets.remove(0));
+    listener.set_nonblocking(true)?;
+    let listener = tokio::net::TcpListener::from_std(listener)?;
+    let tls = hello.tls.as_ref().map(tls::Tls::load).transpose()?;
+    let connections = hello.connections;
+    let log_level = hello.log_level.clone();
+    let door = Arc::new(Door::new(hello, Arc::clone(&link))?);
+    let quic = match (&tls, sockets.pop()) {
+        (Some(tls), Some(socket)) => Some(tls.quic(socket.into())?),
+        _ => None,
+    };
+    let requests = door.requests_of_accounts();
+    // Before anyone may send: what waits longest goes on first.
+    let cut = requests.reserve().await;
+    let mut out = std::io::stdout();
+    let _ = writeln!(out, "{listening}").and_then(|()| out.flush());
+    jarvis_program::ready(env!("CARGO_PKG_VERSION"), &log_level);
+    let tcp = match tls {
+        Some(tls) => tokio::spawn(tls::accept(listener, tls, Arc::clone(&door))),
+        None => tokio::spawn(crate::plain::accept(
+            listener,
+            connections,
+            Arc::clone(&door),
+        )),
+    };
+    let udp = quic.map(|endpoint| tokio::spawn(tls::accept_quic(endpoint, Arc::clone(&door))));
+    tokio::spawn(Arc::clone(&requests).resume(cut));
+    let ends = async {
+        stop.await;
+        let began = Instant::now();
+        // What the requests need of the Python server still comes meanwhile.
+        let cut = requests.drain().await;
+        Event::new(Level::Info, "program.stopped", "The web server stopped")
+            .count("cut_runs", cut as u64)
+            .took(began.elapsed())
+            .write();
+        link.close();
+        std::future::pending().await // `listen` hears of it
+    };
+    tokio::select! {
+        () = ends => {}
+        () = link.listen(|asked| {
+            tokio::spawn(Arc::clone(&requests).tell(asked));
+        }) => {}
+    }
+    tcp.abort();
+    if let Some(udp) = udp {
+        udp.abort();
+    }
+    door.finish(LAST_REPLIES).await;
+    told::rest(true);
+    Ok(())
 }
 
 /// Waits for the Python server, whose socket is closed, and ends it when it does not. Whether it ended

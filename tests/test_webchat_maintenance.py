@@ -1,13 +1,13 @@
 """Jarvis Web closed for maintenance: everyone but its owners is turned away in words."""
 
 import stat
-import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from front_server import Server
 
 from jarvis import config
 from jarvis.config import ModelConfig
@@ -24,7 +24,7 @@ from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Ide
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.run_control import queue_refusal
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
 
@@ -107,13 +107,11 @@ def _running(root: Path) -> Generator[Running]:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Running(root, srv.site, *people)
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_everyone_but_the_owner_is_turned_away_until_it_ends(running: Running) -> None:
@@ -166,7 +164,7 @@ def test_a_testers_terminal_client_is_told_and_stays_signed_in(running: Running)
         assert client.post("/device/token", json=renewal).json()["access_token"]
     maintenance.switch(running.root, closed=True)
     with running.computer(running.owner) as client:
-        assert client.get("/gateway/v1/models").status_code == 200
+        assert client.get(gateway.USAGE).status_code == 200
 
 
 def test_a_message_waiting_in_line_is_not_started(running: Running) -> None:

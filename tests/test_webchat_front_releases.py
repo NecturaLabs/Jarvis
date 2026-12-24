@@ -4,7 +4,6 @@ import json
 import os
 import random
 import re
-import signal
 import sqlite3
 import threading
 import time
@@ -14,14 +13,16 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from front_files import files_of, lend
-from front_program import needs_program
-from front_sides import SITE, TESTER, Side, both, get, post, serving
+from front_server import needs_program
+from front_sides import SITE, TESTER, Side, from_now, get, post, serving
+from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
+from jarvis.contract import TEXTS
 from jarvis_host.webchat import maintenance
 from jarvis_host.webchat.site_build import MAX_ASSETS, collect, fingerprint
-from jarvis_host.webchat.site_store import MAX_STORAGE, SAID, SiteConflictError
+from jarvis_host.webchat.site_store import MAX_STORAGE, SAID
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -37,13 +38,11 @@ type Tree = Mapping[str, str | bytes]
 
 
 @pytest.fixture
-def sides(tmp_path: Path) -> Generator[Sides]:
-    with both(tmp_path) as servers:
-        for side, name in zip(servers, ("python files", "rust files"), strict=True):
-            lend(side, tmp_path / name)
-            sign_in(side, "tester")
-            side.handed_on.clear()
-        yield servers
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "site") as side:
+        lend(side, tmp_path / "files")
+        sign_in(side, "tester")
+        yield side
 
 
 def write(side: Side, folder: str, files: Tree) -> None:
@@ -71,29 +70,21 @@ STORED = {
 
 
 def plain(words: str, side: Side) -> str:
-    """Take out what no two sites share: their names, and the time to the minute."""
+    """Take out what no two sites share: their names, and how a time is written."""
     for (site,) in rows(side, "SELECT site_id FROM site"):
         words = words.replace(site, "SITE")
     words = words.replace(side.kept["tester profile"], "TESTER")
     words = re.sub(r"\r\n(Date|Content-Length): [^\r]+", "", words)
-    now = time.time()
-    return re.sub(
-        r"\b1[78]\d{8}(\.\d+)?\b", lambda at: f"NOW{round((float(at[0]) - now) / 60):+}", words
-    )
+    return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", lambda at: from_now(at[0]), words)
 
 
-def same(sides: Sides, name: str, step: Step) -> str:
-    """Send a step to both, hold their replies and stores together, and return Rust's reply."""
-    replies = [side.send(step(side)) for side in sides]
-    ours, theirs = (
-        plain(reply.decode("latin-1"), side) for reply, side in zip(replies, sides, strict=True)
-    )
-    assert theirs == ours, name
-    for table, sql in STORED.items():
-        kept = [plain(repr(rows(side, sql)), side) for side in sides]
-        assert kept[1] == kept[0], (name, table)
-    assert sides[1].handed_on == [], name
-    return replies[1].decode("latin-1")
+def same(side: Side, name: str, step: Step) -> str:
+    """Send a step, hold the answer and what is kept to what they were, and return it."""
+    reply = side.send(step(side)).decode("latin-1")
+    held(name, plain(reply, side))
+    kept = {table: plain(repr(rows(side, sql)), side) for table, sql in STORED.items()}
+    held(f"{name}, kept", kept, since="kept")
+    return reply
 
 
 def site_of(side: Side, folder: str) -> str:
@@ -169,77 +160,71 @@ REQUESTS: dict[str, tuple[int, dict[str, object]]] = {
 
 
 @pytest.mark.parametrize("asks", ["page", "computer"])
-def test_a_request_for_a_site_is_answered_the_same(sides: Sides, asks: str) -> None:
-    for side in sides:
-        write(side, "web", BUILD)
-        write(side, "in/side", {"index.html": "in"})
-        write(side, "empty", {"index.html": ""})
-        write(side, "lost+found", {"index.html": "found"})
-        (files_of(side) / "linked").symlink_to("web")
+def test_a_request_for_a_site_is_answered_the_same(side: Side, asks: str) -> None:
+    write(side, "web", BUILD)
+    write(side, "in/side", {"index.html": "in"})
+    write(side, "empty", {"index.html": ""})
+    write(side, "lost+found", {"index.html": "found"})
+    (files_of(side) / "linked").symlink_to("web")
     for name, (status, sent) in REQUESTS.items():
         step = post(CREATE, sent, "tester")
         if asks == "computer":
             step = ask("/gateway/v1/sites/create", sent)
-        reply = same(sides, name, step)
+        reply = same(side, name, step)
         assert f" {status} " in reply, name
         if status == 200:
             url = json.loads(reply.partition("\r\n\r\n")[2])["site"]["url"]
             assert url.startswith(f"{SITE}/sites/" if asks == "computer" else "/sites/")
             same(
-                sides,
+                side,
                 name,
                 lambda side: post(
                     DELETE, {"id": rows(side, "SELECT site_id FROM site")[0][0]}, "tester"
                 )(side),
             )
-    assert " 401 " in same(sides, "nobody", post(CREATE, {"path": "web"}))
-    assert " 403 " in same(sides, "without the terms", post(CREATE, {"path": "web"}, "second"))
-    assert " 404 " in same(sides, "another's folder", post(CREATE, {"path": "web"}, "owner"))
+    assert " 401 " in same(side, "nobody", post(CREATE, {"path": "web"}))
+    assert " 403 " in same(side, "without the terms", post(CREATE, {"path": "web"}, "second"))
+    assert " 404 " in same(side, "another's folder", post(CREATE, {"path": "web"}, "owner"))
     stranger = ask("/gateway/v1/sites/create", {"path": "web"}, bearer="Bearer x")
-    assert all(b" 401 " in side.send(stranger(side))[:15] for side in sides)
+    assert b" 401 " in side.send(stranger(side))[:15]
 
 
-def test_releases_follow_each_other(sides: Sides) -> None:
+def test_releases_follow_each_other(side: Side) -> None:
     """The one before stays for a way back, and what cannot be built changes nothing."""
 
     def shown() -> str:
         return same(
-            sides, "its page", lambda side: get(f"/sites/{site_of(side, 'web')}/", "tester")(side)
+            side, "its page", lambda side: get(f"/sites/{site_of(side, 'web')}/", "tester")(side)
         )
 
     def released(name: str, status: int, **change: object) -> None:
-        reply = same(sides, name, update("web", {"action": "release", **change}))
+        reply = same(side, name, update("web", {"action": "release", **change}))
         assert f" {status} " in reply, name
 
-    for side in sides:
-        write(side, "web", BUILD)
+    write(side, "web", BUILD)
     assert (
-        "data:text/css;base64," in same(sides, "made", post(CREATE, {"path": "web"}, "tester"))
+        "data:text/css;base64," in same(side, "made", post(CREATE, {"path": "web"}, "tester"))
         or shown()
     )
-    for side in sides:
-        write(side, "web", {"index.html": "second"})
+    write(side, "web", {"index.html": "second"})
     assert "second" not in shown()
     released("another revision", 409, revision=9)
     released("two things", 400, title="Other")
     released("another build", 409, build="0" * 64)
     released("the second", 200, revision="NOW")
     assert shown().endswith("second")
-    build = fingerprint(collect(files_of(sides[1]), "web"))
+    build = fingerprint(collect(files_of(side), "web"))
     released("the same again, as it was checked", 200, build=build, ttl_hours=3)
     for broken in ("<img src=none.png>", "", '<base href="/">', b"\xff"):
-        for side in sides:
-            write(side, "web", {"index.html": broken})
+        write(side, "web", {"index.html": broken})
         released(f"broken: {broken!r}", 400)
         assert shown().endswith("second")
-    for side in sides:
-        write(side, "web", {"index.html": "third"})
+    write(side, "web", {"index.html": "third"})
     released("the third", 200)
-    assert " 200 " in same(sides, "back", update("web", {"action": "rollback"}))
+    assert " 200 " in same(side, "back", update("web", {"action": "rollback"}))
     assert shown().endswith("second")
-    for side in sides:
-        with closing(sqlite3.connect(side.site.site_store().db_path)) as db, db:
-            db.execute("UPDATE site SET expires = 1700000000")
+    with closing(sqlite3.connect(side.site.site_store().db_path)) as db, db:
+        db.execute("UPDATE site SET expires = 1700000000")
     assert " 404 " in shown()
     released("after its time", 200)
     assert shown().endswith("third")
@@ -247,38 +232,33 @@ def test_releases_follow_each_other(sides: Sides) -> None:
         "the same site": {"path": "web"},
         "another title": {"path": "web", "title": "Other"},
         "for all": {"path": "web", "visibility": "public"},
-        "a first one": {"path": "web", "build": fingerprint(collect(files_of(sides[1]), "web"))},
+        "a first one": {"path": "web", "build": fingerprint(collect(files_of(side), "web"))},
     }.items():
-        same(sides, name, post(CREATE, sent, "tester"))
-    assert " 404 " in same(sides, "another's", update("web", {"action": "release"}, "owner"))
+        same(side, name, post(CREATE, sent, "tester"))
+    assert " 404 " in same(side, "another's", update("web", {"action": "release"}, "owner"))
 
 
 def test_no_release_while_they_are_off(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with both(tmp_path) as sides:
-        for side, name in zip(sides, ("python files", "rust files"), strict=True):
-            lend(side, tmp_path / name)
-            write(side, "web", {"index.html": "first"})
-            side.handed_on.clear()
-        assert " 200 " in same(sides, "made", post(CREATE, {"path": "web"}, "tester"))
-        for side in sides:
-            _workspaces(side).mounted = False
-        same(sides, "no disk", post(CREATE, {"path": "web"}, "tester"))
-        assert SAID["unavailable"] in same(sides, "no disk", update("web", {"action": "release"}))
+    with serving(tmp_path / "site") as side:
+        lend(side, tmp_path / "files")
+        write(side, "web", {"index.html": "first"})
+        assert " 200 " in same(side, "made", post(CREATE, {"path": "web"}, "tester"))
+        _workspaces(side).mounted = False
+        same(side, "no disk", post(CREATE, {"path": "web"}, "tester"))
+        assert SAID["unavailable"] in same(side, "no disk", update("web", {"action": "release"}))
     monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-    with both(tmp_path / "off") as sides:
-        for side, name in zip(sides, ("python off", "rust off"), strict=True):
-            lend(side, tmp_path / name)
-            write(side, "web", {"index.html": "first"})
-            side.site.site_store().create(
-                profile=side.kept["tester profile"],
-                rel="web",
-                title="w",
-                visibility="private",
-                files={"index.html": b"x"},
-            )
-            side.handed_on.clear()
-        assert SAID["disabled"] in same(sides, "made", post(CREATE, {"path": "web"}, "tester"))
-        assert SAID["disabled"] in same(sides, "again", update("web", {"action": "release"}))
+    with serving(tmp_path / "off") as side:
+        lend(side, tmp_path / "files")
+        write(side, "web", {"index.html": "first"})
+        side.site.site_store().create(
+            profile=side.kept["tester profile"],
+            rel="web",
+            title="w",
+            visibility="private",
+            files={"index.html": b"x"},
+        )
+        assert SAID["disabled"] in same(side, "made", post(CREATE, {"path": "web"}, "tester"))
+        assert SAID["disabled"] in same(side, "again", update("web", {"action": "release"}))
 
 
 def _odd_pages() -> Generator[str]:
@@ -427,7 +407,7 @@ def _random_pages(count: int) -> Generator[str]:
         yield "".join(chance.choices(bits, k=chance.randrange(3, 24)))
 
 
-def test_a_page_is_built_the_same_whatever_is_in_it(sides: Sides) -> None:
+def test_a_page_is_built_the_same_whatever_is_in_it(side: Side) -> None:
     """Each page is stored and served byte for byte as Python would, or refused in its words."""
     beside: Tree = {
         "dot.png": b"\x89PNG",
@@ -440,28 +420,25 @@ def test_a_page_is_built_the_same_whatever_is_in_it(sides: Sides) -> None:
         "n.js": "",
         "loop.js": "import './loop.js'",
     }
-    for side in sides:
-        write(side, "web", beside)
+    write(side, "web", beside)
     outcomes: dict[str, int] = {}
     for page in [*_odd_pages(), *_random_pages(150)]:
-        for side in sides:
-            write(side, "web", {"index.html": page})
-        reply = same(sides, page[:200], post(CREATE, {"path": "web"}, "tester"))
+        write(side, "web", {"index.html": page})
+        reply = same(side, page[:200], post(CREATE, {"path": "web"}, "tester"))
         said = json.loads(reply.partition("\r\n\r\n")[2]).get("error", "made")
         outcomes[said] = outcomes.get(said, 0) + 1
         if said == "made":
             assert " 200 " in same(
-                sides,
+                side,
                 page[:200],
                 lambda side: get(f"/sites/{site_of(side, 'web')}/", "tester")(side),
             )
-            for side in sides:
-                side.site.site_store().delete(site_of(side, "web"))
+            side.site.site_store().delete(site_of(side, "web"))
     assert outcomes["made"] > 100
     assert len(outcomes) >= 6
 
 
-def test_files_from_elsewhere_and_secrets_stay_out(sides: Sides, tmp_path: Path) -> None:
+def test_files_from_elsewhere_and_secrets_stay_out(side: Side, tmp_path: Path) -> None:
     outside = tmp_path / "outside.css"
     outside.write_text("i{color:red}")
 
@@ -490,38 +467,33 @@ def test_files_from_elsewhere_and_secrets_stay_out(sides: Sides, tmp_path: Path)
     }
     for at, (name, (path, make)) in enumerate(ways.items()):
         tag = f'<link rel="stylesheet" href="{path}">'
-        for side in sides:
-            write(side, f"web{at}", {"index.html": tag})
-            make(files_of(side) / f"web{at}" / path)
-        reply = same(sides, name, post(CREATE, {"path": f"web{at}"}, "tester"))
+        write(side, f"web{at}", {"index.html": tag})
+        make(files_of(side) / f"web{at}" / path)
+        reply = same(side, name, post(CREATE, {"path": f"web{at}"}, "tester"))
         assert " 400 " in reply, name
-    for side in sides:
-        many = "".join(f"<img src={at}.png>" for at in range(MAX_ASSETS))
-        write(side, "many", {"index.html": many, **{f"{at}.png": b"" for at in range(MAX_ASSETS)}})
-        write(side, "node_modules/.git/x", {"index.html": "x"})
-    assert SAID["unsupported"] in same(sides, "many", post(CREATE, {"path": "many"}, "tester"))
+    many = "".join(f"<img src={at}.png>" for at in range(MAX_ASSETS))
+    write(side, "many", {"index.html": many, **{f"{at}.png": b"" for at in range(MAX_ASSETS)}})
+    write(side, "node_modules/.git/x", {"index.html": "x"})
+    assert SAID["unsupported"] in same(side, "many", post(CREATE, {"path": "many"}, "tester"))
 
 
-def test_a_page_too_large_for_the_hour_is_no_release(sides: Sides) -> None:
-    for side in sides:
-        write(side, "web", {"index.html": "x" * 10})
-        limit = side.site.usage_store().limits.download_bytes_per_hour
-        side.site.usage_store().record_transfer(side.kept["tester profile"], "download", limit - 50)
-    assert " 200 " in same(sides, "one that fits", post(CREATE, {"path": "web"}, "tester"))
-    for side in sides:
-        write(side, "web", {"index.html": "x" * 60})
-    assert " 429 " in same(sides, "a larger one", update("web", {"action": "release"}))
+def test_a_page_too_large_for_the_hour_is_no_release(side: Side) -> None:
+    write(side, "web", {"index.html": "x" * 10})
+    limit = side.site.usage_store().limits.download_bytes_per_hour
+    side.site.usage_store().record_transfer(side.kept["tester profile"], "download", limit - 50)
+    assert " 200 " in same(side, "one that fits", post(CREATE, {"path": "web"}, "tester"))
+    write(side, "web", {"index.html": "x" * 60})
+    assert " 429 " in same(side, "a larger one", update("web", {"action": "release"}))
 
 
 @pytest.fixture
 def rust(tmp_path: Path) -> Generator[Side]:
-    with serving(tmp_path / "state", rust=True) as side:
+    with serving(tmp_path / "state") as side:
         lend(side, tmp_path / "files")
         sign_in(side, "tester")
         write(side, "web", {"index.html": "first"})
         assert b" 200 " in side.send(post(CREATE, {"path": "web"}, "tester")(side))
         yield side
-        assert not side.handed_on
 
 
 def test_a_full_account_gets_no_more(rust: Side) -> None:
@@ -651,7 +623,7 @@ def test_a_kill_leaves_the_release_before_or_the_next(rust: Side) -> None:
     page = get(f"/sites/{site_of(rust, 'web')}/", "tester")(rust)
     names = [f"{at}.png" for at in range(8)]
     asked = _workspaces(rust).asked
-    for at in range(4):  # the program is not started more often than that
+    for at in range(4):
         ((before,),) = rows(rust, "SELECT version FROM head")
         mark = f"<!--{at}-->"
         tags = "".join(f'<a href="{name}">' for name in names)
@@ -664,18 +636,12 @@ def test_a_kill_leaves_the_release_before_or_the_next(rust: Side) -> None:
             thread.start()
             assert wait_until(lambda count=count: len(asked) > count, 5)
             time.sleep(0.005 * at)
-            assert rust.front
-            killed = rust.front.pid
-            os.kill(killed, signal.SIGKILL)
+            rust.server.kill()
             thread.join(10)
-        assert wait_until(lambda killed=killed: _is_new(rust, killed), 10)
+        rust.server.start()
         version, shown = _whole(rust, names)
         assert version - before in ({0} if at == 0 else {0, 1})
         assert wait_until(lambda shown=shown: _lost(rust, page).endswith(shown), 10)
-
-
-def _is_new(side: Side, killed: int) -> bool:
-    return side.front is not None and side.front.pid != killed
 
 
 def _whole(side: Side, names: list[str]) -> tuple[int, bytes]:
@@ -697,33 +663,29 @@ def _lost(side: Side, request: str) -> bytes:
         return b""
 
 
-def test_both_languages_release_the_same_site(rust: Side) -> None:
-    """No change is lost, none is made twice, and each release is whole."""
-    store, site = rust.site.site_store(), site_of(rust, "web")
+def test_two_who_release_the_same_site_at_once_lose_no_change(rust: Side) -> None:
+    """None is made twice, either, and each release is whole."""
     made: list[int] = []
+    refused: list[str] = []
 
-    def in_python() -> None:
+    def releases(who: str) -> None:
         for at in range(40):
-            now = store.get(site)
-            assert now
-            try:
-                data = {"index.html": f"python {at}".encode()}
-                made.append(store.update(site, files=data, expected=now.revision).revision)
-            except SiteConflictError:
-                pass
+            write(rust, "web", {"index.html": f"{who} {at}"})
+            reply = rust.send(update("web", {"action": "release", "revision": "NOW"})(rust))
+            if b" 200 " in reply[:15]:
+                made.append(body(reply)["site"]["revision"])
+            else:
+                refused.append(body(reply)["error"])
 
-    thread = threading.Thread(target=in_python)
-    thread.start()
-    for at in range(40):
-        write(rust, "web", {"index.html": f"rust {at}"})
-        reply = rust.send(update("web", {"action": "release", "revision": "NOW"})(rust))
-        if b" 200 " in reply[:15]:
-            made.append(body(reply)["site"]["revision"])
-        else:
-            assert SAID["changed"] in body(reply)["error"]
-    thread.join(20)
+    threads = [threading.Thread(target=releases, args=(who,)) for who in ("one", "another")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    known = {SAID["changed"], TEXTS["files"]["busy"]}
+    assert set(refused) <= known, refused
     assert sorted(made) == list(range(2, len(made) + 2))
-    assert len(made) > 40
+    assert len(made) > 20
     assert rows(rust, "SELECT count(*) FROM asset") == [(2,)]
 
 

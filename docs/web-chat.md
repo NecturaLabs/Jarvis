@@ -35,10 +35,9 @@ curl --http3-only --cacert /path/to/preview-state/tls/cert.pem \
   https://127.0.0.1:8765/api/status
 ~~~
 
-### The Rust front
+### The Rust server
 
-Jarvis Web's server is moving to Rust one group of addresses at a time
-([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). The program `jarvis-web` holds the address. It serves the
+The program `jarvis-web` serves Jarvis Web alone ([ADR 0070](adr/0070-the-web-server-moves-to-rust.md)). It serves the
 page's files and `/api/status`. It signs people and their computers in and out, and answers for their
 settings, devices and usage and for the owner's access and accounts pages. It lists and opens saved chats, and
 renames and deletes them. It shows and changes an account's personality and voices, lists and forgets its
@@ -49,9 +48,7 @@ see them, and the pages others see of them. It listens to the page and to the te
 it asks the speech service (`jarvisctl speech`) for that. It takes messages in, keeps their line for the model, what waits in each
 chat and the events of a request, and passes those to every page that follows it. It has the engine answer a request; the
 Python server still prepares one, saves its reply, names chats and compacts them. The program answers every request itself, and refuses one that is not
-written as the standards of HTTP have it. Only connecting Spotify goes to the Python server, while `spotify = "python"` is set
-under `[tools]`. `jarvisctl update --apply` brings the program, or
-you build it in the checkout:
+written as the standards of HTTP have it. `jarvisctl update --apply` brings the program, or you build it in the checkout:
 
 ~~~sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml --target-dir host-rs/target

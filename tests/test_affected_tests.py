@@ -372,8 +372,8 @@ def test_a_changed_workflow_selects_the_workflow_checks(tmp_path: Path) -> None:
 def test_a_changed_host_program_selects_the_tests_that_start_it(tmp_path: Path) -> None:
     files = {
         "host-rs/web/src/main.rs": "fn main() {}\n",
-        "tests/front_program.py": "BUILT = 1\n",
-        "tests/test_front.py": "from front_program import BUILT\n",
+        "tests/front_server.py": "BUILT = 1\n",
+        "tests/test_front.py": "from front_server import BUILT\n",
         "tests/test_other.py": "import os\n",
     }
 

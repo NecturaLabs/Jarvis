@@ -1,4 +1,7 @@
-"""Two servers side by side, one behind the Rust program, for tests that compare them."""
+"""A server with accounts of its own, asked as browsers and computers ask it.
+
+What it answers is held to what the server in Python answered (`frozen.py`).
+"""
 
 import base64
 import hashlib
@@ -9,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,20 +20,16 @@ from typing import TYPE_CHECKING, Any, override
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-import pytest
-import rust_reports
-from front_program import program
+from front_server import Server, logged
 
 from jarvis.config import ModelConfig
 from jarvis.config_tools import ToolsConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import artifact_api, front
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.front import FrontServer
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
@@ -38,6 +37,8 @@ from jarvis_host.webchat.usage import Spent, UsageStore
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
+
+    import pytest
 
     from jarvis_host.webchat.engine import EngineSandbox
     from jarvis_host.webchat.speech import Speech
@@ -128,11 +129,16 @@ class _Provider(BaseHTTPRequestHandler):
 class Side:
     """One server with a state folder of its own, and what a browser there would remember."""
 
-    port: int
-    site: Site
-    handed_on: list[bytes]
+    server: Server
     kept: dict[str, str] = field(default_factory=dict)
-    front: FrontServer | None = None
+
+    @property
+    def port(self) -> int:
+        return self.server.port
+
+    @property
+    def site(self) -> Site:
+        return self.server.site
 
     def send(self, request: str) -> bytes:
         with socket.create_connection(("127.0.0.1", self.port), timeout=8) as client:
@@ -187,16 +193,10 @@ def _seed(side: Side) -> None:
     damaged.chmod(0o600)
 
 
-def _link(store: AuthStore, spotify: str, *, rust: bool) -> SpotifyLink | None:
-    tools = ToolsConfig(spotify="rust" if rust else "python")  # never the installed program
-    return SpotifyLink("a client", store, tools, stand_in=spotify) if spotify else None
-
-
 @contextmanager
 def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyword-only
     root: Path,
     *,
-    rust: bool,
     model: StrataModel | None = None,
     before: Side | None = None,
     sandbox: EngineSandbox | None = None,
@@ -204,12 +204,13 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     research: ResearchGateway | None = None,
     search: str = "",
     speech: Speech | None = None,
+    knows: Mapping[str, object] | None = None,
 ) -> Generator[Side]:
-    """Run one server on accounts of its own, behind the Rust program or not.
+    """Run one server on accounts of its own.
 
     One that comes `before` it left its accounts in `root`, and what a restart goes on with.
     `spotify` is the address of a test's own, for accounts to link, and `search` that of its search
-    service, which Diagnostics asks after.
+    service, which Diagnostics asks after. `knows` is what else the program is to know otherwise.
     """
 
     def respond(_request: httpx.Request) -> httpx.Response:
@@ -221,6 +222,7 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
     auth = DiscordAuth("2000", "a secret", f"{SITE}/auth/callback", store)
     google = GoogleAuth("fixture.apps.googleusercontent.com", "s%&", f"{SITE}/x", store)
     usage = UsageStore(root / "usage.sqlite3", owner=store.is_owner)
+    linked = SpotifyLink("a client", store, ToolsConfig(), stand_in=spotify) if spotify else None
     site = Site(
         SITE,
         root,
@@ -229,45 +231,24 @@ def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyw
         page=PAGE,
         google=google,
         usage=usage,
-        spotify=_link(store, spotify, rust=rust),
+        spotify=linked,
         research=research or ResearchGateway(),
         services=ServiceMonitor(search),
     )
     site.artifact_store().prepare()  # as the program has it done when it starts
-    backend = Server(0, site)
-    port = backend.server_address[1]
-    backend.site = replace(backend.site, loopback=f"http://127.0.0.1:{port}")
-    side = Side(port, backend.site, [])
-    take = backend.process_request
-
-    def counted(request: socket.socket, address: tuple[str, int]) -> None:
-        side.handed_on.append(request.recv(200, socket.MSG_PEEK))
-        take(request, address)
-
-    if rust:
-        backend.process_request = counted  # ty: ignore[invalid-assignment] - for this test alone
-    if before is None:
-        _seed(side)
-    else:
-        side.kept = before.kept
-    running = FrontServer(program(), backend, [backend.socket]) if rust else backend
-    side.front = running if isinstance(running, FrontServer) else None
-    reports = rust_reports.reports()
-    with running, pytest.MonkeyPatch.context() as patched:
-        patched.setattr(artifact_api, "builder", lambda: reports)
-        thread = threading.Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        front.resume(side.site)
-        try:
-            yield side
-        finally:
-            running.shutdown()
-            thread.join(5)
+    with Server(0, site, knows=knows) as server:
+        side = Side(server)
+        if before is None:
+            _seed(side)
+        else:
+            side.kept = before.kept
+        server.start()
+        yield side
 
 
 @contextmanager
 def stand_ins(monkeypatch: pytest.MonkeyPatch) -> Generator[Providers]:
-    """Stand in for Google and Discord in both servers."""
+    """Stand in for Google and Discord."""
     with Providers() as server:
         at = f"http://127.0.0.1:{server.server_address[1]}"
         monkeypatch.setattr(DiscordAuth, "exchange_url", f"{at}/discord")
@@ -278,16 +259,6 @@ def stand_ins(monkeypatch: pytest.MonkeyPatch) -> Generator[Providers]:
             yield server
         finally:
             server.shutdown()
-
-
-@contextmanager
-def both(root: Path, *, spotify: str = "") -> Generator[tuple[Side, Side]]:
-    """Run the Python server, and one behind the Rust program, with the same accounts."""
-    with (
-        serving(root / "python", rust=False, spotify=spotify) as python,
-        serving(root / "rust", rust=True, spotify=spotify) as rust,
-    ):
-        yield python, rust
 
 
 type Step = Callable[[Side], str]
@@ -349,14 +320,15 @@ def remember(side: Side, name: str, reply: str) -> None:
 YEAR = 365 * 24 * 60  # in minutes
 
 
+def from_now(at: str) -> str:
+    """Say a time by its distance from now, in tens of minutes: a slow test takes some of them."""
+    minutes = 10 * round((float(at) - time.time()) / 600)
+    # A date that a test wrote down stays: the minutes from it change while it is read.
+    return at if minutes < -YEAR else f"NOW{minutes:+}"
+
+
 def alike(words: str) -> str:
-    """Take out what differs between runs: secrets, their hashes, and the time to the minute."""
-
-    def from_now(found: re.Match[str]) -> str:
-        minutes = round((float(found[0]) - time.time()) / 60)
-        # A date that a test wrote down stays: the minutes from it change while it is read.
-        return found[0] if minutes < -YEAR else f"NOW{minutes:+}"
-
+    """Take out what differs between runs: secrets, their hashes, and the time."""
     for pattern, name in (
         (r"\r\nDate: [^\r]+", ""),
         (r"\b190000000\d\b", "PINNED"),
@@ -370,7 +342,7 @@ def alike(words: str) -> str:
         (r'(/a/|artifact=|"artifact": ")[\w-]{24}(?![\w-])', r"\1ARTIFACT"),
     ):
         words = re.sub(pattern, name, words)
-    return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", from_now, words)
+    return re.sub(r"\b1[78]\d{8}(\.\d+)?\b", lambda at: from_now(at[0]), words)
 
 
 def kept_files(root: Path) -> dict[str, str]:
@@ -402,15 +374,13 @@ def kept_files(root: Path) -> dict[str, str]:
     return kept
 
 
-def told(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
-    """Return what both halves of a server logged of the requests they answered."""
-    lines = [json.loads(line) for line in caplog.text.splitlines()]
-    return [
-        line for line in lines if line.get("event") in {"web.request.ended", "web.signin.ended"}
-    ]
+def told() -> list[dict[str, Any]]:
+    """Return what the program logged of the requests it answered."""
+    ended = {"web.request.ended", "web.signin.ended"}
+    return [line for line in logged() if line.get("event") in ended]
 
 
-def alike_lines(side: Side, caplog: pytest.LogCaptureFixture) -> Counter[Line]:
+def alike_lines(side: Side) -> Counter[Line]:
     """Return what was logged of each request, with the same words for the same account."""
     accounts = {who: name for name, who in side.kept.items() if name.endswith("profile")}
     compared = ("event", "level", "method", "route", "status", "outcome", "provider", "linking")
@@ -419,5 +389,5 @@ def alike_lines(side: Side, caplog: pytest.LogCaptureFixture) -> Counter[Line]:
             ("account", accounts.get(line.get("account", ""), line.get("account"))),
             *((key, line.get(key)) for key in compared),
         )
-        for line in told(caplog)
+        for line in told()
     )

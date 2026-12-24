@@ -177,7 +177,7 @@ impl Api {
             (api.keep_picture(&account, &body, &request), account)
         });
         done.await.unwrap_or_else(|_| {
-            let panicked = Halt::Broken(anyhow::anyhow!("it panicked"));
+            let panicked = Halt(anyhow::anyhow!("it panicked"));
             (Err(panicked), String::new())
         })
     }

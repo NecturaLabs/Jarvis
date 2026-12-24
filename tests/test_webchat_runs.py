@@ -5,11 +5,11 @@ import json
 import threading
 import time
 from dataclasses import replace
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, override
 
 import httpx
 import pytest
+from front_server import Server
 from PIL import Image
 
 from jarvis.agent.constants import MAINTENANCE, STOPPED
@@ -26,7 +26,7 @@ from jarvis_host.webchat.chat import (
 )
 from jarvis_host.webchat.queue import Queued
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.verification import LABEL
@@ -285,7 +285,7 @@ def _site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
     server = Server(0, Site("", tmp_path, service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.start()
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         client.post("/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin})
     return server, origin
@@ -602,30 +602,6 @@ def test_a_drained_restart_resumes_the_run_and_a_follow_replays_across_the_gap(
     found = _chats(tmp_path, "mine").get(chat)
     assert found is not None
     assert [m["content"] for m in found[1]] == ["Do the long thing.", "Finished."]
-
-
-@pytest.mark.parametrize("still", [True, False])
-@pytest.mark.parametrize("began", [True, False])
-def test_a_run_goes_on_as_the_owners_only_while_the_account_is(
-    tmp_path: Path, began: bool, still: bool
-) -> None:
-    first, sandbox = _open()
-    sandbox.snapshot = _snapshot()
-    first.start_run(
-        _chats(tmp_path, "mine"), None, "Do the long thing.", request="a" * 32, web_owner=began
-    )
-    assert sandbox.started.wait(5)
-    assert first.drain(wait_s=10) == 1
-    (tmp_path / "profiles" / "mine").mkdir(parents=True, exist_ok=True)
-    second, sandbox2 = _open()
-    accounts = SimpleNamespace(
-        store=SimpleNamespace(is_owner={"mine": still}.__getitem__, prepare=lambda: None)
-    )
-    Server(0, Site("", tmp_path, second, cast("Any", accounts)), bind=False).server_close()
-    sandbox2.gate.set()
-    assert second.resume_runs(tmp_path, lambda profile: _chats(tmp_path, profile)) == 1
-    _until(lambda: second.run_of("mine") is None, "the resumed run ending")
-    assert (sandbox.owners, sandbox2.owners) == ([began], [began and still])
 
 
 def test_the_resumed_runs_events_continue_the_numbering_with_a_resumed_event(

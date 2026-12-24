@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from front_files import files_of, lend
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import OWNER, TESTER, Side, get, post, serving
 
 from jarvis_host.webchat.auth import Identity
@@ -16,13 +16,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
+pytestmark = needs_program
 ARTIFACT, LISTED = "artifacts/notes/open.md", "artifacts/notes/listed.md"
 WHO = ("owner", "tester", "discord")
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def side(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Side]:
-    with serving(tmp_path / "state", rust=request.param == "rust") as server:
+@pytest.fixture
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "state") as server:
         lend(server, tmp_path / "files")
         for who in WHO:
             _share(server, who)

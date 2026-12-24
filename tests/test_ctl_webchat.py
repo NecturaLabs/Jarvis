@@ -26,8 +26,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
-from front_program import needs_program
-from front_sides import OWNER, TESTER, both, get, stand_ins
+from front_server import needs_program
+from front_sides import OWNER, TESTER, get, serving, stand_ins
 
 from jarvis import contract
 from jarvis_host.cli import start
@@ -724,14 +724,14 @@ def test_a_server_that_runs_goes_by_each_change_at_its_next_request(
         done = ask_program(environment, *_words(action, folder, *words))
         assert done.returncode == 0, done.stderr
 
-    with stand_ins(monkeypatch), both(tmp_path) as (rust, _python):
-        root = rust.site.root
+    with stand_ins(monkeypatch), serving(tmp_path) as side:
+        root = side.site.root
 
         def answers(path: str, who: str) -> bytes:
-            return rust.send(get(path, who)(rust)).split(b" ", 2)[1]
+            return side.send(get(path, who)(side)).split(b" ", 2)[1]
 
         def used() -> dict[str, dict[str, Any]]:
-            page = rust.send(get("/api/accounts", "owner")(rust))
+            page = side.send(get("/api/accounts", "owner")(side))
             body = json.loads(page.split(b"\r\n\r\n", 1)[1])
             return {account["profile"]: account["usage"] for account in body["accounts"]}
 
@@ -740,7 +740,7 @@ def test_a_server_that_runs_goes_by_each_change_at_its_next_request(
         assert (answers("/api/usage", "owner"), answers("/api/usage", "tester")) == (b"200", b"503")
         run(root, "maintenance", "off")
         assert answers("/api/usage", "tester") == b"200"
-        tester = rust.kept["tester profile"]
+        tester = side.kept["tester profile"]
         assert used()[tester]["five_hours"]["used"] != 0
         run(root, "tier", "T3", TESTER)
         run(root, "reset-usage", TESTER)

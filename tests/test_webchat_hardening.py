@@ -11,24 +11,20 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 
-import httpx
 import pytest
 from PIL import Image
 from speech_paths import Models
 
-from jarvis.config import Config, ModelConfig
-from jarvis.model import StrataModel
+from jarvis.config import Config
 from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.reply_images import (
     MAX_ENCODED_IMAGE,
     MAX_REPLY_IMAGE_BYTES,
     ShownImages,
     clean_reply_image,
 )
-from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.shell import ISOLATED
 from jarvis_host.webchat.speech import (
     MAX_PENDING_CLIPS,
@@ -37,7 +33,6 @@ from jarvis_host.webchat.speech import (
     SpeechBusyError,
     wav_bytes,
 )
-from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -167,73 +162,6 @@ def test_speech_pending_trim_and_per_profile_busy_guard(tmp_path: Path) -> None:
         release.set()
         t2.join(timeout=5)
     assert spoken == [wav]
-
-
-def test_server_daemon_threads_and_speech_busy_returns_429(tmp_path: Path) -> None:
-    assert Server.daemon_threads is True
-
-    class _BusySpeech(Speech):
-        @override
-        def hear(self, root: Path, data: bytes) -> tuple[str, str]:
-            del root, data
-            raise SpeechBusyError
-
-        @override
-        def say(self, root: Path, session: str, text: str) -> bytes:
-            del root, session, text
-            raise SpeechBusyError
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
-        piece = {"choices": [{"delta": {"content": "Hi"}, "finish_reason": "stop"}]}
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "k",
-        transport=httpx.MockTransport(respond),
-    )
-    speech = _BusySpeech(Config(), speaker=lambda _v, _t: b"")
-    site = Site("", tmp_path, ChatService(model, speech=speech))
-    with Server(0, site) as srv:
-        port = srv.server_address[1]
-        origin = f"http://127.0.0.1:{port}"
-        srv.site = Site(origin, tmp_path, srv.site.chat)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
-        try:
-            with httpx.Client(trust_env=False) as client:
-                consent = client.post(
-                    f"{origin}/api/consent",
-                    headers={"Origin": origin},
-                    json={"version": TERMS_VERSION},
-                )
-                assert consent.status_code == 200
-                r_hear = client.post(
-                    f"{origin}/api/transcribe",
-                    headers={"Origin": origin, "Content-Type": "audio/wav"},
-                    content=_sample_wav(),
-                )
-                assert r_hear.status_code == 429
-
-                send = client.post(
-                    f"{origin}/api/send",
-                    headers={"Origin": origin},
-                    json={"message": "hi", "request": "c" * 32},
-                )
-                events = [json.loads(line) for line in send.text.splitlines() if line.strip()]
-                chat_key = next(e["id"] for e in events if e["type"] == "started")
-
-                r_speak = client.post(
-                    f"{origin}/api/speak",
-                    headers={"Origin": origin},
-                    json={"chat": chat_key, "turn": 0},
-                )
-                assert r_speak.status_code == 429
-        finally:
-            srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_reply_images_rejects_malformed_and_non_cache_inputs(

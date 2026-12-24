@@ -1,15 +1,14 @@
 """Workspace artifacts web routes, sharing modes, and isolated view-only OAuth (ADR 0061)."""
 
-import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, override
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import rust_reports
 from front_files import count_as_older
+from front_server import Server
 
 from jarvis import config_testers
 from jarvis.config import ModelConfig
@@ -19,7 +18,6 @@ from jarvis_host import enginelink
 from jarvis_host.webchat import artifact_api
 from jarvis_host.webchat.artifact_document import RIGHTS
 from jarvis_host.webchat.artifact_store import (
-    VIEWER_COOKIE,
     ArtifactStore,
     ViewerIdentity,
     can_view,
@@ -37,7 +35,7 @@ from jarvis_host.webchat.auth import (
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
 from jarvis_host.webchat.workspaces import Workspaces
@@ -171,8 +169,7 @@ def _running(
                 store,
             ),
         )
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield ArtifactServer(
                 origin=origin,
@@ -184,7 +181,6 @@ def _running(
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_normalize_target_and_store_validation(tmp_path: Path) -> None:
@@ -360,114 +356,6 @@ def test_public_html_sandbox_and_code_viewer(tmp_path: Path) -> None:
         assert code_page.status_code == 200
         assert 'class="artifact-code"' in code_page.text
         assert "return x &lt; 10" in code_page.text
-
-
-def test_whitelist_isolated_viewer_oauth_never_grants_jarvis_web_access(tmp_path: Path) -> None:
-    """View-only sign-in via Google or Discord views the whitelisted artifact ONLY.
-
-    An outsider who is NOT on Jarvis's webchat whitelist receives only `jarvis-viewer`,
-    never `jarvis-chat`, and is rejected (401) by every Jarvis webchat API route.
-    """
-    with (
-        _running(tmp_path) as srv,
-        srv.page(srv.owner_cookie) as owner,
-        httpx.Client(base_url=srv.origin, trust_env=False, follow_redirects=False) as guest,
-    ):
-        created = owner.post(
-            "/api/artifacts/create",
-            json={
-                "title": "Design Spec",
-                "category": "research",
-                "kind": "markdown",
-                "content": "# Secret Spec\nConfidential details.",
-            },
-        ).json()
-        shared = owner.post(
-            "/api/artifacts/share",
-            json={
-                "path": created["path"],
-                "mode": "whitelist",
-                "whitelist": [
-                    {"provider": "google", "target": "guest@example.com"},
-                    {"provider": "discord", "target": "99999999999999999"},
-                ],
-            },
-        )
-        assert shared.status_code == 200
-        artifact_id = shared.json()["share"]["id"]
-
-        # Unauthenticated visitor gets 403 sign-in gate (never leaks content).
-        gate = guest.get(f"/a/{artifact_id}")
-        assert gate.status_code == 403
-        assert "Confidential details" not in gate.text
-        assert f"/artifact-auth/google/start?artifact={artifact_id}" in gate.text
-        assert f"/artifact-auth/discord/start?artifact={artifact_id}" in gate.text
-
-        # Start isolated Google view-only sign-in flow.
-        start = guest.get(f"/artifact-auth/google/start?artifact={artifact_id}")
-        assert start.status_code == 303
-        state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-
-        # Complete Google callback: sets jarvis-viewer cookie, redirects to /a/<id>.
-        cb = guest.get(f"/auth/google/callback?code=good-google&state={state}")
-        assert cb.status_code == 303
-        assert cb.headers["location"] == f"/a/{artifact_id}"
-        assert VIEWER_COOKIE in cb.cookies
-        assert SESSION_COOKIE not in cb.cookies
-
-        # Guest can now view the whitelisted artifact (HTML + JSON).
-        viewed = guest.get(f"/a/{artifact_id}")
-        assert viewed.status_code == 200
-        assert "Confidential details" in viewed.text
-        assert "View only" in viewed.text
-        assert guest.get(f"/api/shared/artifact?id={artifact_id}").status_code == 200
-
-        # CRITICAL ISOLATION CHECK: guest's jarvis-viewer cookie grants ZERO Jarvis web access!
-        me = guest.get("/api/me")
-        assert me.status_code == 200
-        assert me.json()["subject"] is None
-        assert guest.get("/api/files").status_code == 401
-        assert guest.get("/api/artifacts").status_code == 401
-        assert (
-            guest.post(
-                "/api/chat", json={"message": "hi"}, headers={"Origin": srv.origin}
-            ).status_code
-            == 401
-        )
-
-        # Removing guest from whitelist immediately denies access.
-        owner.post(
-            "/api/artifacts/share",
-            json={
-                "path": created["path"],
-                "mode": "whitelist",
-                "whitelist": [{"provider": "discord", "target": "99999999999999999"}],
-            },
-        )
-        denied = guest.get(f"/a/{artifact_id}")
-        assert denied.status_code == 403
-        assert "not on this artifact" in denied.text
-
-        # Viewer logout clears jarvis-viewer cookie.
-        out = guest.post(
-            f"/artifact-auth/logout?artifact={artifact_id}",
-            headers={"Origin": srv.origin},
-        )
-        assert out.status_code == 303
-        assert out.headers["location"] == f"/a/{artifact_id}"
-
-        # Now sign in via isolated Discord view-only flow and verify view access.
-        d_start = guest.get(f"/artifact-auth/discord/start?artifact={artifact_id}")
-        assert d_start.status_code == 303
-        d_state = parse_qs(urlsplit(d_start.headers["location"]).query)["state"][0]
-        d_cb = guest.get(f"/auth/callback?code=good-discord&state={d_state}")
-        assert d_cb.status_code == 303
-        assert d_cb.headers["location"] == f"/a/{artifact_id}"
-        assert VIEWER_COOKIE in d_cb.cookies
-        assert SESSION_COOKIE not in d_cb.cookies
-        assert guest.get(f"/a/{artifact_id}").status_code == 200
-        assert guest.get("/api/me").json()["subject"] is None
-        assert guest.get("/api/files").status_code == 401
 
 
 def test_shared_artifact_enforces_owners_download_transfer_limit(tmp_path: Path) -> None:

@@ -250,9 +250,7 @@ impl Api {
             Ok(Err(error)) => return (Err(Err(error.into())), String::new()),
             Err(error) => return (Err(Err(error.into())), String::new()),
         };
-        let opened = if is_chat && self.model.is_none() {
-            Err(Err(Halt::HandOn)) // a test stands in for the model, in Python
-        } else if is_chat {
+        let opened = if is_chat {
             let guest = Guest {
                 api: Arc::clone(self),
                 bearer: call.bearer.clone(),
@@ -349,7 +347,7 @@ impl Api {
 
     /// The model that answers, without its name or anything only the server needs.
     fn models(&self, asked: &Asked<'_>, profile: &str) -> Answer {
-        let model = self.model.as_ref().ok_or_else(Halt::misplaced)?;
+        let model = &self.model;
         let listed = Handle::current().block_on(async {
             let begins = AtomicBool::default(); // it costs nothing
             let asked = model.ask(Method::GET, "/models", Bytes::new(), &begins);

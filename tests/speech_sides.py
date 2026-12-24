@@ -4,13 +4,11 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-import pytest
 from front_sides import serving
 
 from jarvis.config import AudioConfig, Config
 from jarvis_host.speechproc.client import RemoteEngine, SpeechClient
 from jarvis_host.speechproc.server import serving as speech_process
-from jarvis_host.webchat import front
 from jarvis_host.webchat.speech import Speech
 
 if TYPE_CHECKING:
@@ -74,19 +72,17 @@ class Pair:
 
 
 @contextlib.contextmanager
-def speaking(
-    root: Path, voices: Voices, *, rust: bool, audio: AudioConfig | None = None
-) -> Generator[Pair]:
+def speaking(root: Path, voices: Voices, *, audio: AudioConfig | None = None) -> Generator[Pair]:
     """Run a server at `root` that speaks and hears with `voices`, over a speech process."""
     socket = root / "run" / "speech.sock"
     (voices.folder / "voices" / "kokoro").mkdir(parents=True, exist_ok=True)
     cfg = Config(data_dir=voices.folder, audio=audio or AudioConfig(wake_words=["hey_there_v2"]))
     client = SpeechClient(cfg, "web", socket)
-    with pytest.MonkeyPatch.context() as patched, contextlib.closing(client):
-        patched.setattr(front, "speech_socket", lambda: socket)
+    knows = {"accounts": {"speech": {"socket": str(socket)}}}
+    with contextlib.closing(client):
         speech = Speech(cfg, engine=RemoteEngine(client))
         with (
             speech_process(socket, voices.engine) as process,
-            serving(root, rust=rust, speech=speech) as side,
+            serving(root, speech=speech, knows=knows) as side,
         ):
             yield Pair(side, voices, process)

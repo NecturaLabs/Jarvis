@@ -1,7 +1,4 @@
-"""What takes the model between requests: a chat's title, and summing a chat up (ADR 0055).
-
-Written against the web address, so that the same rules hold whichever program keeps the line.
-"""
+"""What takes the model between requests: a chat's title, and summing a chat up (ADR 0055)."""
 
 import threading
 import time
@@ -12,7 +9,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import httpx
 import pytest
 from front_files import Box, Workspaces
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import Side, get, post, serving
 from waiting import settle, wait_until
 
@@ -27,6 +24,7 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.engine import EngineSandbox
 
+pytestmark = needs_program
 TITLE_TOKENS = 40
 CHAT = "c" * 32
 
@@ -118,12 +116,11 @@ class _Line:
         return httpx.get(url, headers=headers, timeout=20).json()
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def line(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[_Line]:
+@pytest.fixture
+def line(tmp_path: Path) -> Generator[_Line]:
     config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
     model = _Model(config, "k", transport=httpx.MockTransport(_loaded))
-    rust = request.param == "rust"
-    with serving(tmp_path / "state", rust=rust, model=model) as side:
+    with serving(tmp_path / "state", model=model) as side:
         worker = _Worker(Workspaces(tmp_path / "files"))
         side.site.chat.sandbox = cast("EngineSandbox", worker)
         side.site.terms().accept(side.kept["owner profile"], TERMS_VERSION)

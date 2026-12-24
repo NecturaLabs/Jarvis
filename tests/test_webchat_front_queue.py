@@ -1,4 +1,4 @@
-"""What becomes of messages that wait when something goes wrong, on both servers (ADR 0070)."""
+"""What becomes of messages that wait when something goes wrong (ADR 0070)."""
 
 import json
 import time
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from front_chats import Served, Working
 from front_files import Workspaces
-from front_program import needs_program
+from front_server import needs_program
 from front_sides import TESTER, identity, serving
 from waiting import settle, wait_until
 
@@ -22,15 +22,16 @@ if TYPE_CHECKING:
 
     from jarvis_host.webchat.engine import EngineSandbox
 
+pytestmark = needs_program
 CHAT = "c" * 32
 SAID = contract.TEXTS
 
 
-@pytest.fixture(params=["python", pytest.param("rust", marks=needs_program)])
-def server(request: pytest.FixtureRequest, tmp_path: Path) -> Generator[Served]:
+@pytest.fixture
+def server(tmp_path: Path) -> Generator[Served]:
     worker = Working(Workspaces(tmp_path / "files"))
     sandbox = cast("EngineSandbox", worker)
-    with serving(tmp_path / "state", rust=request.param == "rust", sandbox=sandbox) as side:
+    with serving(tmp_path / "state", sandbox=sandbox) as side:
         yield Served(side, worker)
         worker.closing.set()
 
@@ -109,9 +110,8 @@ def test_a_message_that_cannot_start_waits_first_again(server: Served) -> None:
     assert said.status_code == 503
     assert said.json()["error"] == SAID["queue"]["not_started"]
     assert [item["text"] for item in said.json()["queue"]["items"]] == ["Keep me"]
-    if server.side.front is not None:  # the Python server ends the answer without a word
-        page = server.ask("/api/send", {"message": "New", "request": "2" * 32})
-        assert json.loads(page.text) == {"type": "error", "error": SAID["run"]["unsaved"]}
+    page = server.ask("/api/send", {"message": "New", "request": "2" * 32})
+    assert json.loads(page.text) == {"type": "error", "error": SAID["run"]["unsaved"]}
     assert not server.is_busy()
     runs.unlink()
     aside.rename(runs)
@@ -165,8 +165,6 @@ def test_a_chat_is_never_lost_between_two_of_its_messages(server: Served) -> Non
         assert all(look.result(20) for look in looking)
 
 
-@needs_program
-@pytest.mark.parametrize("server", ["rust"], indirect=True)
 def test_a_chat_is_there_as_soon_as_its_first_message_failed(server: Served) -> None:
     """Nothing of it is kept but that message, which goes back into the queue."""
     server.worker.ends["Fails"] = ModelError("it is gone")

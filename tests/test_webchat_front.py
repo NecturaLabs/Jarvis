@@ -1,56 +1,43 @@
-"""The Rust program at Jarvis Web's address: the same answers, and what happens when a half ends."""
+"""Jarvis Web at its address: what requests of every kind get, and which program serves them."""
 
-import errno
 import json
-import logging
-import os
 import re
-import signal
 import socket
 import sqlite3
-import subprocess
-import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
-from dataclasses import replace
-from http.server import BaseHTTPRequestHandler
+from contextlib import closing
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from front_program import needs_program, program
-from waiting import wait_until
+from front_server import Server, needs_program
+from frozen import held
 
-from jarvis import logfiles
 from jarvis.config import Config, ModelConfig
-from jarvis.config_tools import ToolsConfig
 from jarvis.config_webchat import WebchatConfig
 from jarvis.model import StrataModel
 from jarvis_host.cli import doctor
-from jarvis_host.webchat import front, maintenance, server
+from jarvis_host.webchat import front, maintenance
 from jarvis_host.webchat import program as web
-from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.front import FrontError, FrontServer
 from jarvis_host.webchat.pagefiles import ASSETS
-from jarvis_host.webchat.profile import SpotifyLink
-from jarvis_host.webchat.server import MAX_BODY, Server, Site
+from jarvis_host.webchat.server import MAX_BODY, Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Iterator
 
-SITE = "https://localhost"
-HOST = "Host: localhost\r\n"
+# `_exchange` says for PORT where the server is.
+SITE = "http://127.0.0.1:PORT"
+HOST = "Host: 127.0.0.1:PORT\r\n"
 JSON = "Content-Type: application/json\r\n"
 CONSENT = json.dumps({"version": TERMS_VERSION})
-LEFT = "/spotify/start"  # what the program leaves to the Python server while `spotify = "python"`
 
 
-def _site(root: Path, port: int = 0) -> Site:
+def _site(root: Path) -> Site:
     def respond(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded"}}]})
 
@@ -59,32 +46,13 @@ def _site(root: Path, port: int = 0) -> Site:
         "k",
         transport=httpx.MockTransport(respond),
     )
-    spotify = SpotifyLink("a client", AuthStore(root / "a.sqlite3"), ToolsConfig(spotify="python"))
-    loopback = f"http://127.0.0.1:{port}"
-    return Site(SITE, root, ChatService(model), loopback=loopback, spotify=spotify)
-
-
-@contextmanager
-def _serving(root: Path, *, rust: bool) -> Generator[Server | FrontServer]:
-    backend = Server(0, _site(root))
-    backend.site = _site(root, backend.server_address[1])
-    running = FrontServer(program(), backend, [backend.socket]) if rust else backend
-    with running:
-        thread = threading.Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield running
-        finally:
-            running.shutdown()
-            thread.join(5)
-        assert not thread.is_alive()
+    return Site("", root, ChatService(model))
 
 
 @pytest.fixture
-def rust(tmp_path: Path) -> Iterator[FrontServer]:
-    with _serving(tmp_path, rust=True) as running:
-        assert isinstance(running, FrontServer)
-        yield running
+def server(tmp_path: Path) -> Iterator[Server]:
+    with Server(0, _site(tmp_path)) as running:
+        yield running.start()
 
 
 def _exchange(port: int, *pieces: str | bytes, stop: bool = False) -> bytes:
@@ -94,7 +62,8 @@ def _exchange(port: int, *pieces: str | bytes, stop: bool = False) -> bytes:
         for number, piece in enumerate(pieces):
             if number:
                 time.sleep(0.05)
-            client.sendall(piece if isinstance(piece, bytes) else piece.encode())
+            sent = piece if isinstance(piece, bytes) else piece.encode()
+            client.sendall(sent.replace(b"PORT", str(port).encode()))
         if stop:
             client.shutdown(socket.SHUT_WR)
         while part := client.recv(65536):
@@ -122,15 +91,17 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "a file asked in pieces": ("GE", "T /mark.svg HT", f"TP/1.1\r\n{HOST}", "\r\n"),
     "a file, then no more": (f"GET /mark.svg HTTP/1.1\r\n{HOST}\r\n", None),
     "another host": ("GET / HTTP/1.1\r\nHost: evil.example.test\r\n\r\n",),
-    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: localhost \r\n\r\n",),
-    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: localhost\t\r\n\r\n",),
-    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: localhost \n\r\n\r\n",),
-    "a header after a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: localhost\t\nX-A: 1\r\n\r\n",),
-    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  localhost\r\n\r\n",),
+    "a space after the host": ("GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT \r\n\r\n",),
+    "a tab after the host": ("GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT\t\r\n\r\n",),
+    "a space and a line feed": ("GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT \n\r\n\r\n",),
+    "a header after a line feed": (
+        "GET /mark.svg HTTP/1.1\r\nHost: 127.0.0.1:PORT\t\nX-A: 1\r\n\r\n",
+    ),
+    "two spaces before the host": ("GET /mark.svg HTTP/1.1\r\nHost:  127.0.0.1:PORT\r\n\r\n",),
     "no host": ("GET / HTTP/1.1\r\n\r\n",),
     "two hosts": (f"GET / HTTP/1.1\r\n{HOST}{HOST}\r\n",),
     "a host of another case": ("GET / HTTP/1.1\r\nHost: CHAT.example.test\r\n\r\n",),
-    "lowercase header names": ("GET /mark.svg HTTP/1.1\r\nhost: localhost\r\n\r\n",),
+    "lowercase header names": ("GET /mark.svg HTTP/1.1\r\nhost: 127.0.0.1:PORT\r\n\r\n",),
     "head": (f"HEAD / HTTP/1.1\r\n{HOST}\r\n",),
     "put": (f"PUT / HTTP/1.1\r\n{HOST}\r\n",),
     "lowercase method": (f"get / HTTP/1.1\r\n{HOST}\r\n",),
@@ -145,7 +116,7 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "nothing": ("", None),
     "half a request line": ("GET /mark.s", None),
     "half a head": (f"GET /mark.svg HTTP/1.1\r\n{HOST}", None),
-    "line ends of one byte": ("GET /mark.svg HTTP/1.1\nHost: localhost\n\n", None),
+    "line ends of one byte": ("GET /mark.svg HTTP/1.1\nHost: 127.0.0.1:PORT\n\n", None),
     "two slashes": (f"GET //mark.svg HTTP/1.1\r\n{HOST}\r\n",),
     "a whole address": (f"GET {SITE}/mark.svg HTTP/1.1\r\n{HOST}\r\n",),
     "a path up": (f"GET /../server.py HTTP/1.1\r\n{HOST}\r\n",),
@@ -153,7 +124,7 @@ REQUESTS: dict[str, tuple[str | bytes | None, ...]] = {
     "an unknown page": (f"GET /nothing HTTP/1.1\r\n{HOST}\r\n",),
     "a folded header": (f"GET / HTTP/1.1\r\n{HOST}X-A: 1\r\n 2\r\n\r\n",),
     "a header without a name": (f"GET / HTTP/1.1\r\n{HOST}: 1\r\n\r\n",),
-    "a space before a colon": ("GET / HTTP/1.1\r\nHost : localhost\r\n\r\n",),
+    "a space before a colon": ("GET / HTTP/1.1\r\nHost : 127.0.0.1:PORT\r\n\r\n",),
     "many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 90}\r\n",),
     "too many headers": (f"GET / HTTP/1.1\r\n{HOST}{'X-A: 1\r\n' * 100}\r\n",),
     "a long address": (f"GET /?{'a' * 60_000} HTTP/1.1\r\n{HOST}\r\n",),
@@ -206,75 +177,34 @@ OWN_WORDS = {
 
 
 def _seen(port: int, name: str) -> bytes:
-    pieces = [
-        piece.replace("PORT", str(port)) if isinstance(piece, str) else piece
-        for piece in REQUESTS[name]
-        if piece is not None
-    ]
+    pieces = [piece for piece in REQUESTS[name] if piece is not None]
     reply = _exchange(port, *pieces, stop=REQUESTS[name][-1] is None)
-    return re.sub(rb"\r\nDate: [^\r]+", b"", reply)
+    reply = re.sub(rb"\r\nDate: [^\r]+", b"", reply)
+    return reply.replace(b"127.0.0.1:%d" % port, b"127.0.0.1:PORT")
 
 
 @needs_program
-def test_every_request_gets_the_same_bytes_from_both(tmp_path: Path) -> None:
-    roots = tmp_path / "python", tmp_path / "rust"
-    with _serving(roots[0], rust=False) as python, _serving(roots[1], rust=True) as rust:
-        ports = python.server_address[1], rust.server_address[1]
-        for name in REQUESTS:
-            # In order: a later request sees what an earlier one changed.
-            ours, theirs = _seen(ports[1], name), _seen(ports[0], name)
-            if name not in OWN_WORDS:
-                assert ours == theirs, name
-                continue
-            assert ours != theirs, name
-            assert ours.startswith(f"HTTP/1.1 {OWN_WORDS[name]} ".encode() * bool(ours)), name
-            assert bool(ours) == bool(OWN_WORDS[name]), name
-        for path in ASSETS:
-            ours, theirs = (_get(port, path) for port in reversed(ports))
-            assert ours == theirs, path
-            assert ours.startswith(b"HTTP/1.1 200 OK\r\n")
-    kept = [{p.relative_to(root).as_posix() for p in root.rglob("*")} for root in roots]
+def test_every_request_gets_the_same_bytes_from_both(server: Server, tmp_path: Path) -> None:
+    for name in REQUESTS:
+        # In order: a later request sees what an earlier one changed.
+        reply = _seen(server.port, name)
+        held(name, reply)
+        if name in OWN_WORDS:
+            assert reply.startswith(f"HTTP/1.1 {OWN_WORDS[name]} ".encode() * bool(reply)), name
+            assert bool(reply) == bool(OWN_WORDS[name]), name
+    for path in ASSETS:
+        assert _get(server.port, path).startswith(b"HTTP/1.1 200 OK\r\n")
     # The program makes the site's stores at its start, not at their first use.
-    stores = ("artifacts", "devices", "sites", "usage")
-    assert kept[1] - kept[0] == {f"{name}.sqlite3" for name in stores}
-    assert kept[0] <= kept[1]
-    for root in roots:
-        with closing(sqlite3.connect(root / "consent.sqlite3")) as db:
-            rows = db.execute("SELECT version FROM consent").fetchall()
-            assert rows == [(TERMS_VERSION,)]
-
-
-@pytest.mark.parametrize("line", ["GET /\r\n", "GET /api/me\r\n\r\n"])
-def test_a_request_without_a_version_ends_without_an_answer_or_an_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], line: str
-) -> None:
-    with _serving(tmp_path, rust=False) as python:
-        assert _exchange(python.server_address[1], line, stop=True) == b""
-    assert "Traceback" not in capsys.readouterr().err
-
-
-@needs_program
-@pytest.mark.parametrize(
-    ("origin", "page"),
-    [
-        ("https://chat.example.test", ""),
-        ("http://127.0.0.1.example.test", ""),
-        ("http://192.168.1.2:8765", ""),
-        (SITE, "https://page.example.test"),
-    ],
-)
-def test_the_program_starts_no_site_without_accounts_that_others_can_reach(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, origin: str, page: str
-) -> None:
-    site = replace(_site(tmp_path), origin=origin, page=page)
-    with pytest.raises(FrontError):
-        front.serve_http(program(), 0, site)
-    assert "Jarvis Web's program listens" not in caplog.text
+    stores = ("artifacts", "consent", "devices", "sites", "usage")
+    assert {p.name for p in tmp_path.glob("*.sqlite3")} >= {f"{name}.sqlite3" for name in stores}
+    with closing(sqlite3.connect(tmp_path / "consent.sqlite3")) as db:
+        rows = db.execute("SELECT version FROM consent").fetchall()
+        assert rows == [(TERMS_VERSION,)]
 
 
 @needs_program
 def test_many_who_ask_for_the_status_cost_one_answer(
-    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+    server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[float] = []
 
@@ -286,24 +216,24 @@ def test_many_who_ask_for_the_status_cost_one_answer(
 
     monkeypatch.setattr(front, "public_status", slow)
     with ThreadPoolExecutor(24) as pool:
-        replies = list(pool.map(_get, [rust.port] * 24))
+        replies = list(pool.map(_get, [server.port] * 24))
     assert all(b'"running": 0' in reply for reply in replies)
     assert len(asked) <= 4
 
 
 @needs_program
-def test_the_status_says_when_only_the_owner_is_served(rust: FrontServer, tmp_path: Path) -> None:
-    assert b'"maintenance": false' in _get(rust.port)
+def test_the_status_says_when_only_the_owner_is_served(server: Server, tmp_path: Path) -> None:
+    assert b'"maintenance": false' in _get(server.port)
     maintenance.switch(tmp_path, closed=True)
     ends = time.monotonic() + 5  # the program may give an answer it was just told once more
-    while b'"maintenance": true' not in (told := _get(rust.port)):
+    while b'"maintenance": true' not in (told := _get(server.port)):
         assert time.monotonic() < ends, told
         time.sleep(0.05)
 
 
 @needs_program
 def test_a_status_the_program_was_not_told_ends_without_an_answer(
-    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+    server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def broken(_chat: ChatService, *, closed: bool) -> dict[str, object]:
         assert not closed
@@ -311,74 +241,12 @@ def test_a_status_the_program_was_not_told_ends_without_an_answer(
 
     monkeypatch.setattr(front, "public_status", broken)
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
-    assert _get(rust.port) == b""
-
-
-@needs_program
-def test_a_program_that_is_killed_starts_again_and_refuses_no_one(rust: FrontServer) -> None:
-    before = rust.pid
-    os.kill(before, signal.SIGKILL)
-    assert b'"online": true' in _get(rust.port)  # at once: it waits for the new one
-    assert b"terms" in _get(rust.port, "/api/me")
-    assert rust.pid != before
-
-
-@needs_program
-def test_after_too_many_crashes_the_python_server_serves(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(front, "CRASHES", 2)
-    with _serving(tmp_path, rust=True) as running:
-        assert isinstance(running, FrontServer)
-        for _ in range(2):
-            pid = running.pid
-            os.kill(pid, signal.SIGKILL)
-            assert b'"online": true' in _get(running.port)
-        time.sleep(0.1)
-        assert not Path(f"/proc/{running.pid}").exists()
-        assert b'"online": true' in _get(running.port)
-
-
-@needs_program
-def test_after_too_many_crashes_https_is_served_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from jarvis_host.webchat.transport import ensure_self_signed_cert  # ruff: ignore[import-outside-top-level] - this test alone needs it
-
-    monkeypatch.setattr(front, "CRASHES", 1)
-    cert, key = ensure_self_signed_cert(tmp_path / "tls")
-    site = Site("", tmp_path, _site(tmp_path).chat)
-    with front.serve_https(program(), 0, site, cert, key) as running:
-        thread = threading.Thread(target=running.serve_forever, daemon=True)
-        thread.start()
-        os.kill(running.pid, signal.SIGKILL)
-        thread.join(1)
-        transport = httpx.HTTPTransport(verify=False, http2=True, retries=5)
-        with httpx.Client(transport=transport, trust_env=False) as client:
-            reply = client.get(f"https://127.0.0.1:{running.port}/api/status")
-        assert reply.json()["online"] is True
-        running.shutdown()
-        thread.join(5)
-        assert not thread.is_alive()
-
-
-@needs_program
-def test_a_program_that_no_socket_can_be_made_for_is_given_up(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def full(*_: object) -> None:
-        raise OSError(errno.EMFILE, os.strerror(errno.EMFILE))
-
-    with _serving(tmp_path, rust=True) as running:
-        assert isinstance(running, FrontServer)
-        monkeypatch.setattr(front.socket, "socketpair", full)
-        os.kill(running.pid, signal.SIGKILL)
-        assert b'"online": true' in _get(running.port)
+    assert _get(server.port) == b""
 
 
 @needs_program
 def test_a_status_without_a_thread_to_tell_it_keeps_nobody_waiting(
-    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
+    server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     start = threading.Thread.start
 
@@ -390,149 +258,8 @@ def test_a_status_without_a_thread_to_tell_it_keeps_nobody_waiting(
     with monkeypatch.context() as patched:
         patched.setattr(threading.Thread, "start", none_left)
         for _ in range(2):
-            assert _get(rust.port) == b""
-    assert b'"online": true' in _get(rust.port)
-
-
-@needs_program
-def test_no_program_started_meanwhile_gets_a_request(
-    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    kept: list[bool] = []
-    take = Server.process_request
-
-    def note(self: Server, request: socket.socket, client: tuple[str, int]) -> None:
-        kept.append(request.get_inheritable())
-        take(self, request, client)
-
-    monkeypatch.setattr(Server, "process_request", note)
-    _get(rust.port, LEFT)
-    assert kept == [False]
-
-
-@needs_program
-def test_a_request_has_one_id_in_the_program_and_behind_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-
-    def told(name: str) -> list[dict[str, Any]]:
-        said = [json.loads(line) for line in caplog.text.splitlines()]
-        return [line for line in said if line.get("event") == name]
-
-    page = "ab" * 16
-    with (
-        caplog.at_level(logging.DEBUG),
-        _serving(tmp_path, rust=True) as running,
-    ):
-        port = running.server_address[1]
-        _get(port, LEFT)
-        _exchange(port, f"GET {LEFT} HTTP/1.1\r\n{HOST}Jarvis-Request: {page}\r\n\r\n")
-        _get(port, "/mark.svg")
-        assert wait_until(lambda: len(told("front.request.ended")) == 3)
-
-    (started,) = told("program.started")
-    assert (started["process"], started["log_level"]) == ("jarvis-web", "DEBUG")
-    first, second, own = told("front.request.ended")
-    assert {line["outcome"] for line in (first, second, own)} == {"ok"}
-    behind, named = told("web.request.ended")
-    assert behind["request"] == first["request"]
-    assert "came_as" not in behind
-    assert (named["request"], named["came_as"]) == (page, second["request"])
-
-
-@needs_program
-@pytest.mark.parametrize(
-    ("reply", "error"),
-    [
-        (b"", "no-reply"),
-        (b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nabc", "reply-cut"),
-        (b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", None),
-    ],
-)
-def test_a_reply_that_breaks_off_is_a_failure_in_the_programs_line(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    reply: bytes,
-    error: str | None,
-) -> None:
-    class Broken(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            self.wfile.write(reply)
-
-    monkeypatch.setattr(server, "Handler", Broken)
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    with caplog.at_level(logging.DEBUG), _serving(tmp_path, rust=True) as running:
-        assert _get(running.server_address[1], LEFT) == reply  # as it came
-        assert wait_until(lambda: "front.request.ended" in caplog.text)
-
-    said = [json.loads(line) for line in caplog.text.splitlines()]
-    (ended,) = (line for line in said if line.get("event") == "front.request.ended")
-    level, outcome = ("WARNING", "failed") if error else ("DEBUG", "ok")
-    assert (ended["level"], ended["outcome"], ended.get("error")) == (level, outcome, error)
-
-
-@needs_program
-def test_a_stop_signal_alone_does_not_end_the_program(rust: FrontServer) -> None:
-    # systemd sends it to both at once, and the Python server still has pages to tell.
-    pid = rust.pid
-    for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        os.kill(pid, sent)
-    assert b'"online": true' in _get(rust.port)
-    assert rust.pid == pid
-
-
-@needs_program
-def test_the_program_ends_when_the_python_server_is_killed(tmp_path: Path) -> None:
-    script = (
-        "import sys; from pathlib import Path; sys.path.insert(0, 'tests')\n"
-        "import test_webchat_front as t\n"
-        "with t._serving(Path(sys.argv[1]), rust=True) as running:\n"
-        "    print(running.pid, flush=True); sys.stdin.read()\n"
-    )
-    with subprocess.Popen(
-        [sys.executable, "-c", script, str(tmp_path)],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        text=True,
-        cwd=Path(__file__).parents[1],
-        env={**os.environ, "JARVIS_WEB_PROGRAM": str(program())},
-    ) as python:
-        assert python.stdout is not None
-        pid = int(python.stdout.readline())
-        assert Path(f"/proc/{pid}").exists()
-        python.kill()
-    deadline = time.monotonic() + 4
-    while Path(f"/proc/{pid}").exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
-    assert not Path(f"/proc/{pid}").exists()
-
-
-@needs_program
-def test_a_reply_already_written_still_arrives_after_a_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    size = 200_000  # what the sockets hold, so all of it is written before the stop
-    written = threading.Event()
-
-    class Body(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            self.wfile.write(b"x" * size)
-            written.set()
-
-    monkeypatch.setattr(server, "Handler", Body)
-    with _serving(tmp_path, rust=True) as running:
-        port = running.server_address[1]
-        with socket.create_connection(("127.0.0.1", port), timeout=8) as client:
-            client.sendall(f"GET {LEFT} HTTP/1.1\r\n{HOST}\r\n".encode())
-            assert written.wait(5)
-            threading.Thread(target=running.shutdown, daemon=True).start()
-            time.sleep(0.2)
-            taken = 0
-            while part := client.recv(65536):
-                taken += len(part)
-        assert taken == size
+            assert _get(server.port) == b""
+    assert b'"online": true' in _get(server.port)
 
 
 def _script(path: Path, body: str) -> Path:
@@ -577,24 +304,3 @@ def test_doctor_says_whether_the_program_can_serve(tmp_path: Path) -> None:
     assert what.startswith("Jarvis Web's Rust program: there is no program at")
     assert what.endswith("so Jarvis Web does not start")
     assert not notes
-
-
-@needs_program
-def test_a_request_that_came_without_its_socket_ends_nothing(
-    rust: FrontServer, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    receive = socket.recv_fds
-    lost: list[int] = []
-
-    def none_left(*args: object, **more: object) -> tuple[bytes, list[int], int, object]:
-        said, sockets, flags, address = receive(*args, **more)  # ty: ignore[invalid-argument-type] - as it was called
-        if sockets and not lost:
-            lost.extend(sockets)
-            os.close(sockets.pop())
-        return said, sockets, flags, address
-
-    monkeypatch.setattr(front.socket, "recv_fds", none_left)
-    replies = [_get(rust.port, LEFT) for _ in range(3)]
-    assert lost
-    assert replies.count(b"") == 1
-    assert sum(b"Spotify" in reply for reply in replies) == 2

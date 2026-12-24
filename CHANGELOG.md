@@ -11,7 +11,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
-  `jarvisctl doctor` name the cause and the repair.
+  `jarvisctl doctor` name the cause and the repair. `spotify = "python"` under `[tools]` changes nothing there any more.
 - The Rust program of Jarvis Web, `jarvis-web`, now runs the engine of a request itself. Requests, limits and records are
   as before. A download that is stopped is told as it ended: saved, not saved or unknown. After a restart the reply says
   whether the change of a site it was about to make was left out, or that nobody knows.
@@ -110,7 +110,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   look up on the web and on Reddit, which Python then does, and a look-up ends once its client is gone. With the
   model server off, a look-up that must be checked first is refused at once. It answers for an account's
   profile and memories, checks the pictures people attach, and answers Diagnostics. It signs accounts in at Spotify
-  and does what the client asks of it there, unless `spotify = "python"` is set under `[tools]`. It
+  and does what the client asks of it there. It
   takes messages in, keeps the line, the queues and the events of each request, and goes on with them after a
   restart, with the pictures' names and what the memory held on it. A stop that arrives before its message now holds
   over a restart, too. Queued messages and words you add to a

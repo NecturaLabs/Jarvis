@@ -2,8 +2,6 @@
 
 import contextlib
 import json
-import logging
-import select
 import socket
 import threading
 import zlib
@@ -17,10 +15,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import httpx
 import pytest
-from gateway_client import ACCEPTED, CHAT, DROPPED, Computer, finish_turn, generate, run_turn, said
-from looked_up import Made, html, needs_program, web_programs, wire
+from front_server import Server
+from gateway_client import ACCEPTED, CHAT, Computer, finish_turn, generate, run_turn, said
+from looked_up import Made, html, needs_program
+from rust_relay import Handled, Relay
 from waiting import wait_until
-from webchat_engine import FilterProgram, require_sandbox
+from webchat_engine import FilterProgram
 from wsproto import WSConnection
 from wsproto.connection import ConnectionType
 from wsproto.events import CloseConnection, Request, TextMessage
@@ -35,7 +35,6 @@ from jarvis.model import StrataModel
 from jarvis.operations import Result
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
-from jarvis.web import page as webpage
 from jarvis_host.reader import lookups
 from jarvis_host.spotify.api import SpotifyApi
 from jarvis_host.spotify.auth import TokenStore
@@ -45,13 +44,12 @@ from jarvis_host.webchat import gateway_socket, listen
 from jarvis_host.webchat import gateway_spotify as music
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
-from jarvis_host.webchat.chaterrors import ChatBusyError
 from jarvis_host.webchat.devices import DeviceStore, Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS, MAX_CALL_BODY, MODELS, USAGE, Gateway
 from jarvis_host.webchat.gateway_filter import LookupFilter
 from jarvis_host.webchat.gateway_research import ResearchGateway
 from jarvis_host.webchat.profile import SpotifyLink, spotify_path
-from jarvis_host.webchat.server import Handler, Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import Spent, UsageStore
 
@@ -59,8 +57,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
 
     from jarvis_host.webchat.workspace_api import Answer
-
-__all__ = ["web_programs"]  # asks the program from here
 
 
 ACCOUNT = "1300"
@@ -80,13 +76,14 @@ SSE = (
 
 def judges(body: dict[str, Any]) -> bool:
     """Whether a call is the filters' question about a look-up."""
-    return [tool["function"]["name"] for tool in body.get("tools") or ()] == ["judge"]
+    return [tool["function"]["name"] for tool in body.get("tools") or ()] == ["verdict"]
 
 
-def allowed(word: str = "allow") -> httpx.Response:
+def allowed() -> httpx.Response:
     """The answer to it."""
-    message = {"role": "assistant", "content": word}
-    return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
+    call = {"name": "verdict", "arguments": json.dumps({"verdict": "allow"})}
+    message = {"role": "assistant", "content": None, "tool_calls": [{"function": call}]}
+    return httpx.Response(200, json={"choices": [{"message": message}]})
 
 
 @dataclass
@@ -163,8 +160,12 @@ def serving(
     denied: frozenset[str] = frozenset(),
     strata: Strata | None = None,
     lookups: LookupFilter | None = None,
+    web: Made | None = None,
 ) -> Generator[Served]:
-    """Serve one tester's computer, with a model that calls every look-up harmless."""
+    """Serve one tester's computer, with a model that calls every look-up harmless.
+
+    Look-ups reach `web`, and nothing when there is none.
+    """
     store = AuthStore(tmp_path / "access.sqlite3")
     store.allow_discord(ACCOUNT, permitted=True)
     token = store.grant(TESTER)
@@ -177,13 +178,16 @@ def serving(
         transport=httpx.MockTransport(strata),
     )
     devices = DeviceStore(tmp_path / "devices.sqlite3")
+    relay = None if web is None else Relay(Handled(web.client()), tmp_path)
+    tools = ToolsConfig(program=str(relay.path)) if relay else ToolsConfig()
+    judge = lookups or LookupFilter(FilterProgram())
     site = Site(
         "",
         tmp_path,
         ChatService(model),
         devices=devices,
         testers=LIMITS,
-        research=ResearchGateway(denied=denied, filter=lookups or LookupFilter(FilterProgram())),
+        research=ResearchGateway(tools=tools, denied=denied, filter=judge),
         usage=UsageStore(tmp_path / "usage.sqlite3", LIMITS, store.is_owner),
     )
     site.terms().accept(user.profile, TERMS_VERSION)
@@ -192,15 +196,15 @@ def serving(
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Served(
                 origin, store, srv.site, strata, user.profile, tokens.access, tokens.device
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
+            if relay:
+                relay.close()
 
 
 @pytest.mark.parametrize("gate", ["compare", "rust"])
@@ -236,28 +240,6 @@ def test_a_call_needs_an_access_token_and_never_takes_a_cookie(served: Served) -
     with served.cli("not-a-token") as wrong:
         assert wrong.post(COMPLETIONS, json={"messages": [{"role": "user"}]}).status_code == 401
     assert not served.strata.sent
-
-
-def test_the_model_list_names_neither_the_model_nor_the_server(served: Served) -> None:
-    with served.cli() as cli:
-        listed = cli.get(MODELS)
-    assert listed.status_code == 200
-    (entry,) = listed.json()["data"]
-    assert entry == {
-        "id": "jarvis",
-        "object": "model",
-        "display_name": "Jarvis",
-        "status": {"value": "loaded"},
-        "context_length": 65536,
-        "vision": False,
-    }
-
-
-def test_the_model_list_says_whether_the_model_sees_pictures(served: Served) -> None:
-    served.strata.modalities = ["text", "image"]
-    with served.cli() as cli:
-        (entry,) = cli.get(MODELS).json()["data"]
-    assert entry["vision"] is True
 
 
 def test_a_call_goes_to_strata_with_the_owners_key_capped_and_unpinned(served: Served) -> None:
@@ -350,40 +332,6 @@ def test_a_call_that_is_no_chat_completion_is_refused(served: Served) -> None:
         assert listed.status_code == 400
         assert cli.get(COMPLETIONS).status_code == 404
     assert not served.strata.sent
-
-
-def test_a_second_call_from_the_same_account_waits_its_turn(served: Served) -> None:
-    gateway = Gateway(served.site.computers(), served.usage(), served.site.chat, LIMITS)
-    stop = threading.Event()
-    with served.cli() as cli:
-        assert cli.get(MODELS).status_code == 200  # whoever answers is there to be asked
-    with served.site.chat.claim(f"{served.profile}:cli", "first", stop), served.cli() as cli:
-        busy = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "hi"}]})
-    assert busy.status_code == 409
-    assert busy.json()["error"]["type"] == "busy"
-    assert busy.headers["Jarvis-Dispatch"] == "not-started"
-    assert gateway.prepared({"messages": "nope"}) is None
-
-
-def test_a_call_the_line_has_no_room_for_is_logged_as_refused(
-    served: Served, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    def full(*_args: object) -> None:
-        raise ChatBusyError
-
-    monkeypatch.setattr(type(served.site.chat), "claim", full)
-    with caplog.at_level(logging.INFO), served.cli() as cli:
-        body = {"messages": [{"role": "user", "content": "hi"}]}
-        assert cli.post(COMPLETIONS, json=body).status_code == 503
-        assert wait_until(lambda: any(r.msg == "A web request ended" for r in caplog.records))
-    fields = [r.__dict__.get("fields") for r in caplog.records if r.msg.startswith("A computer's")]
-    assert [found and found["outcome"] for found in fields] == ["refused"]
-    routes = [
-        found["route"]
-        for r in caplog.records
-        if (found := r.__dict__.get("fields")) and "route" in found
-    ]
-    assert routes == [COMPLETIONS]
 
 
 def test_upstream_errors_say_nothing_of_the_owners_server(served: Served) -> None:
@@ -757,32 +705,32 @@ def test_a_testers_spotify_waits_as_spotify_asked_and_its_words_are_marked(
 
 
 @needs_program
-def test_cli_backend_research(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_backend_research(tmp_path: Path) -> None:
     guide = {"title": "Guide", "url": "https://example.org/page", "content": "sample"}
     web = Made([guide, *({**guide, "url": f"{guide['url']}/{n}"} for n in range(5))])
-    wire(monkeypatch, web.client())
     route = "/gateway/v1/web/search"
-    with served.cli("") as visitor:
-        assert visitor.post(route, json={"query": "news"}).status_code == 401
-    with served.cli() as client:
-        for invalid in (
-            {},
-            {"query": "x", "url": "https://example.org"},
-            {"query": "x", "count": 99},
-            {"query": "x" * 201},
-        ):
-            assert client.post(route, json=invalid).status_code == 400
-        assert not web.asked
-        result = client.post(route, json={"query": "news", "count": 3})
-        assert result.status_code == 200
-        assert "https://example.org/page\n" in result.json()["text"]
-        assert "4. Guide" not in result.json()["text"]
-        assert web.searched() == ["news"]
-        denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
-        assert not denied.json()["ok"]
-        served.usage().pause(served.profile, paused=True, actor="test")
-        assert client.post(route, json={"query": "news"}).status_code == 403
-        assert web.searched() == ["news"]
+    with serving(tmp_path, web=web) as served:
+        with served.cli("") as visitor:
+            assert visitor.post(route, json={"query": "news"}).status_code == 401
+        with served.cli() as client:
+            for invalid in (
+                {},
+                {"query": "x", "url": "https://example.org"},
+                {"query": "x", "count": 99},
+                {"query": "x" * 201},
+            ):
+                assert client.post(route, json=invalid).status_code == 400
+            assert not web.asked
+            result = client.post(route, json={"query": "news", "count": 3})
+            assert result.status_code == 200
+            assert "https://example.org/page\n" in result.json()["text"]
+            assert "4. Guide" not in result.json()["text"]
+            assert web.searched() == ["news"]
+            denied = client.post("/gateway/v1/web/read", json={"url": "http://127.0.0.1/"})
+            assert not denied.json()["ok"]
+            served.usage().pause(served.profile, paused=True, actor="test")
+            assert client.post(route, json={"query": "news"}).status_code == 403
+            assert web.searched() == ["news"]
 
 
 def test_research_rejects_oversized_or_implicit_reads_and_exhausted_accounts(
@@ -815,12 +763,9 @@ def test_gateway_routes_cli_effort_like_host_chat(served: Served) -> None:
 
 
 @needs_program
-def test_research_gateway_distinguishes_missing_threads_and_read_failures(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_research_gateway_distinguishes_missing_threads_and_read_failures(tmp_path: Path) -> None:
     web = Made()
-    wire(monkeypatch, web.client())
-    with served.cli() as client:
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         route = "/gateway/v1/web/read"
         data = {"url": "https://old.reddit.com/r/Coffee/comments/abc123/test/"}
         reply = client.post(route, json=data).json()
@@ -834,38 +779,44 @@ def test_research_gateway_distinguishes_missing_threads_and_read_failures(
 
 
 @needs_program
-def test_gateway_reddit_search_and_read(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gateway_reddit_search_and_read(tmp_path: Path) -> None:
     beans = {"title": "Roasting", "url": "https://www.reddit.com/r/Coffee/comments/abc123/beans/"}
     post = {"id": "abc123", "subreddit": "Coffee", "title": "Roasting", "selftext": "Light roast"}
     web = Made([beans], posts={"abc123": post}, comments=[{"score": 4, "body": "Good beans"}])
-    wire(monkeypatch, web.client())
     route = "/gateway/v1/reddit/search"
     read = "/gateway/v1/reddit/read"
-    with served.cli("") as visitor:
-        assert visitor.post(route, json={"query": "beans"}).status_code == 401
-    with served.cli() as client:
-        for args in ({}, {"query": "beans", "count": 9}, {"query": "beans", "subreddit": "../bad"}):
-            assert client.post(route, json=args).status_code == 400
-        for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
-            assert client.post(read, json=args).status_code == 400
-        assert not web.asked
-        data = client.post(route, json={"query": "beans", "subreddit": "Coffee", "count": 2}).json()
-        assert data["ok"]
-        assert "post_id abc123" in data["text"]
-        assert web.searched() == ["site:reddit.com/r/Coffee beans"]
-        details = client.post(read, json={"post_id": "abc123"}).json()
-        assert details["ok"]
-        assert "Light roast" in details["text"]
-        assert "Good beans" in details["text"]
-        served.usage().pause(served.profile, paused=True, actor="test")
-        assert client.post(read, json={"post_id": "abc123"}).status_code == 403
+    with serving(tmp_path, web=web) as served:
+        with served.cli("") as visitor:
+            assert visitor.post(route, json={"query": "beans"}).status_code == 401
+        with served.cli() as client:
+            for args in (
+                {},
+                {"query": "beans", "count": 9},
+                {"query": "beans", "subreddit": "../bad"},
+            ):
+                assert client.post(route, json=args).status_code == 400
+            for args in ({}, {"result": 1}, {"post_id": "../abc"}, {"post_id": "abc", "result": 1}):
+                assert client.post(read, json=args).status_code == 400
+            assert not web.asked
+            data = client.post(
+                route, json={"query": "beans", "subreddit": "Coffee", "count": 2}
+            ).json()
+            assert data["ok"]
+            assert "post_id abc123" in data["text"]
+            assert web.searched() == ["site:reddit.com/r/Coffee beans"]
+            details = client.post(read, json={"post_id": "abc123"}).json()
+            assert details["ok"]
+            assert "Light roast" in details["text"]
+            assert "Good beans" in details["text"]
+            served.usage().pause(served.profile, paused=True, actor="test")
+            assert client.post(read, json={"post_id": "abc123"}).status_code == 403
 
 
-def test_gateway_can_disable_reddit_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@needs_program
+def test_gateway_can_disable_reddit_tools(tmp_path: Path) -> None:
     web = Made()
-    wire(monkeypatch, web.client())
     with (
-        serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"})) as server,
+        serving(tmp_path, denied=frozenset({"reddit_search", "reddit_read"}), web=web) as server,
         server.cli() as client,
     ):
         assert client.post("/gateway/v1/reddit/search", json={"query": "coffee"}).status_code == 403
@@ -891,40 +842,18 @@ def test_half_an_emoji_does_not_break_a_streamed_reply(
     assert answer.text.rstrip().endswith("data: [DONE]")
 
 
-def test_a_computer_never_hears_which_model_answers(served: Served) -> None:
-    asked: dict[str, Any] = {"messages": [{"role": "user", "content": "hi"}]}
-    with served.cli() as cli:
-        whole = cli.post(COMPLETIONS, json=asked)
-        streamed = cli.post(COMPLETIONS, json={**asked, "stream": True})
-        listed = cli.get(MODELS)
-    assert whole.json()["choices"][0]["message"]["content"] == "Hello"
-    assert '"content":" there"' in streamed.text
-    for answer in (whole, streamed):
-        assert '"model":"jarvis"' in answer.text
-    for answer in (whole, streamed, listed):
-        assert "example4" not in answer.text
-        assert "owner-model" not in answer.text
-
-
-@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout])
-def test_gateway_distinguishes_a_failed_connection_from_a_lost_reply(
-    served: Served, monkeypatch: pytest.MonkeyPatch, failure: type[httpx.HTTPError]
+def test_a_call_that_the_model_server_never_answers_is_not_told_as_not_started(
+    served: Served, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def unavailable(_self: Strata, _request: httpx.Request) -> httpx.Response:
-        raise failure("private transport details")
+        raise httpx.ReadTimeout("private transport details")
 
     monkeypatch.setattr(Strata, "__call__", unavailable)
     with served.cli() as cli:
         answer = cli.post(COMPLETIONS, json={"messages": [{"role": "user", "content": "Example"}]})
     assert "private transport details" not in answer.text
-    if failure is httpx.ReadTimeout:
-        assert answer.status_code == 502
-        assert "Jarvis-Dispatch" not in answer.headers
-    else:
-        assert answer.status_code == 503
-        assert answer.headers["Jarvis-Dispatch"] == "not-started"
-        assert int(answer.headers["Retry-After"]) > 0
-        assert answer.json()["error"]["type"] == "upstream"
+    assert answer.status_code == 502
+    assert "Jarvis-Dispatch" not in answer.headers
 
 
 def test_nonstreaming_reply_lost_after_headers_is_not_a_connect_failure(
@@ -1019,27 +948,6 @@ def test_a_call_sets_nothing_of_the_model_server_itself(served: Served) -> None:
     assert not [name for name in sent if name.startswith("strata_")]
 
 
-def test_model_steps_reuse_one_chat_socket(served: Served, monkeypatch: pytest.MonkeyPatch) -> None:
-    upgrades = 0
-    actual = Handler.do_GET
-
-    def count(handler: Handler) -> None:
-        nonlocal upgrades
-        if handler.path == CHAT:
-            upgrades += 1
-        actual(handler)
-
-    monkeypatch.setattr(Handler, "do_GET", count)
-    with served.computer().chat() as ws:
-        assert ws.receive() == {"type": "ready", "version": 1}
-        assert said(run_turn(ws, 1)) == "Hello"
-        assert said(run_turn(ws, 2, stream=True)) == "Hi there"
-        assert said(run_turn(ws, 3, stream=True)) == "Hi there"
-        assert upgrades == 1
-        assert len(served.strata.sent) == 3
-        assert served.usage().usage(served.profile).five.used == 45 + 2 * (10 + 9 + 2)
-
-
 def test_a_chat_socket_needs_a_token_and_checks_it_again_for_each_turn(served: Served) -> None:
     with Computer(served.origin, "").chat() as visitor:
         assert visitor.status == 401
@@ -1074,25 +982,6 @@ def test_a_generation_cut_short_is_told_and_counted_once(
         assert len(served.strata.sent) == 2
 
 
-def test_a_reply_that_could_not_start_is_counted(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    send = listen.Link.send
-
-    def interrupted(link: listen.Link, kind: str, **values: object) -> None:
-        if kind == "start":
-            raise listen.GoneError
-        send(link, kind, **values)
-
-    monkeypatch.setattr(listen.Link, "send", interrupted)
-    with served.computer().chat() as ws:
-        ws.receive()
-        assert run_turn(ws, 1, stream=True) == [{"type": "interrupted", "id": 1}]
-    assert len(served.strata.sent) == 1
-    assert served.usage().usage(served.profile).five.used > 0
-    assert len(served.usage().calls(served.profile)) == 1
-
-
 class _Stalled(httpx.SyncByteStream):
     """A reply that says `first`, then nothing until the server gives up on it."""
 
@@ -1112,78 +1001,6 @@ class _Stalled(httpx.SyncByteStream):
     @override
     def close(self) -> None:
         self.aborted.set()
-
-
-def test_a_computer_lost_during_a_reply_ends_it_and_is_counted_once(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    reply = _Stalled(SSE.split(b"\n\n", maxsplit=1)[0] + b"\n\n")
-    monkeypatch.setattr(
-        Strata,
-        "__call__",
-        lambda *_: httpx.Response(200, stream=reply, headers={"Content-Type": "text/event-stream"}),
-    )
-    ws = served.computer().chat("cancel")
-    ws.receive()
-    ws.send_json(generate(1, stream=True))
-    assert [ws.receive()["type"] for _ in range(2)] == ["start", "delta"]
-    ws.abort()
-    assert reply.aborted.wait(2.0), "the model kept writing for nobody"
-    assert wait_until(lambda: not served.site.chat.holds(f"{served.profile}:cli"))
-    (call,) = served.usage().calls(served.profile)
-    assert call["completion"] == 1  # the one piece that was said
-    assert served.usage().usage(served.profile).five.used > 1  # and a guess at the question
-
-
-def test_an_upgrade_given_up_dispatches_nothing_and_frees_its_place(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
-    asked, release, done = threading.Event(), threading.Event(), threading.Event()
-    actual = Handler.do_GET
-
-    def late(handler: Handler) -> None:
-        asked.set()
-        assert release.wait(timeout=3)
-        try:
-            actual(handler)
-        finally:
-            done.set()
-
-    with monkeypatch.context() as slow:
-        slow.setattr(Handler, "do_GET", late)
-        with pytest.raises(TimeoutError):
-            served.computer().chat(timeout_s=0.1)
-        assert asked.wait(timeout=3)
-        release.set()
-        assert done.wait(timeout=3)
-    assert not served.strata.sent
-    assert not served.usage().calls(served.profile)
-    with served.computer().chat() as ws:
-        assert ws.receive() == {"type": "ready", "version": 1}
-
-
-def test_a_socket_lost_between_turns_dispatches_nothing_and_frees_its_place(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gateway_socket, "_MAX_PER_PROFILE", 1)
-    first = served.computer().chat()
-    first.receive()
-    assert said(run_turn(first, 1)) == "Hello"
-    with served.computer().chat() as second:
-        assert second.status == 503
-    first.abort()
-
-    def answered() -> bool:
-        with served.computer().chat() as ws:
-            if ws.status != 101:
-                return False
-            ws.receive()
-            return said(run_turn(ws, 1)) == "Hello"
-
-    assert wait_until(answered)
-    assert len(served.strata.sent) == 2
-    assert served.usage().usage(served.profile).five.used == 2 * 45
 
 
 def test_chat_socket_negotiates_zlib_and_in_band_cancel(served: Served) -> None:
@@ -1215,46 +1032,6 @@ def test_chat_socket_rejects_oversized_zlib_payload(served: Served) -> None:
         ws.send_bytes(zlib.compress(bomb, level=9))
         ws.closed()
     assert not served.strata.sent
-
-
-def test_chat_socket_cancels_upstream_immediately_during_prefill(tmp_path: Path) -> None:
-    """In-band cancel aborts a stalled upstream stream before the first token arrives."""
-    stalled = _Stalled()
-    calls = 0
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        if request.url.path.endswith("/models"):
-            listed = {"id": "x", "status": {"value": "loaded"}}
-            return httpx.Response(200, json={"data": [{**listed, "context_length": 65536}]})
-        calls += 1
-        if calls == 1:
-            return httpx.Response(
-                200, stream=stalled, headers={"Content-Type": "text/event-stream"}
-            )
-        return httpx.Response(200, content=SSE, headers={"Content-Type": "text/event-stream"})
-
-    with serving(tmp_path) as s:
-        s.site.chat.model = StrataModel(
-            ModelConfig(base_url="http://127.0.0.1:9/v1", model="owner-model"),
-            OWNER_KEY,
-            transport=httpx.MockTransport(respond),
-        )
-        with s.computer().chat("cancel,zlib") as ws:
-            assert ws.receive()["capabilities"] == ["cancel", "zlib"]
-            ws.send_json(generate(1, "slow prefill", stream=True))
-            assert ws.receive()["type"] == "start"
-            assert stalled.started.wait(2.0)
-
-            # Cancel while upstream has emitted ZERO tokens.
-            ws.send_json({"type": "cancel", "id": 1})
-            assert stalled.aborted.wait(1.0), "upstream stream was not closed on in-band cancel"
-            assert ws.receive() == {"type": "interrupted", "id": 1}
-
-            # Same socket immediately serves the next turn with zero reconnect.
-            frames = run_turn(ws, 2, "next", stream=True)
-            assert frames[0]["type"] == "start"
-            assert frames[-1] == {"type": "done", "id": 2}
 
 
 def test_the_next_call_may_come_as_soon_as_one_is_done(
@@ -1320,159 +1097,6 @@ class _FailingRecvSock:
     @staticmethod
     def recv(*_args: object, **_kwargs: object) -> bytes:
         raise OSError("reset")
-
-
-def test_socket_turn_write_chunk_and_delta() -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 1, {})
-
-        turn.write(b"{bad")
-        assert link.sent[-1] == ("interrupted", {"id": 1})
-        assert turn.finished
-
-        turn.finished = False
-        turn.write(b'{"ok":true}')
-        assert link.sent[-1][0] == "result"
-        assert link.sent[-1][1]["body"] == {"ok": True}
-
-        turn.chunk(b": keepalive\n")
-        assert not link.raw_sent
-        turn.chunk(b'data: {"choices":[]}\n')
-        assert link.raw_sent == ['{"type":"delta","id":1,"event":{"choices":[]}}']
-        for bad_chunk in (b"data: \xff\n", b"data: {\n", b"data: []\n"):
-            with pytest.raises(OSError, match="Invalid model event"):
-                turn.chunk(bad_chunk)
-
-        turn.chunk(b"data: [DONE]\n")
-        assert turn.saw_end
-        turn.chunk(b'data: {"choices":[]}\n')
-        turn.send_delta_raw('{"ignored":true}')
-        assert len(link.raw_sent) == 1
-
-        turn.saw_end = False
-        link.fail_send = True
-        with pytest.raises(OSError, match="Chat socket closed"):
-            turn.send_delta_raw('{"a":1}')
-    finally:
-        server_sock.close()
-        client_sock.close()
-
-
-def test_socket_turn_gone_and_poll_cancel() -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 1, {})
-
-        assert not turn.gone()
-        client_sock.sendall(b"x")
-        assert not turn.gone()
-        assert not turn.disconnected
-
-        bad_recv_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link),
-            cast("socket.socket", _FailingRecvSock(server_sock.fileno())),
-            2,
-            {},
-        )
-        assert bad_recv_turn.gone()
-        assert bad_recv_turn.disconnected
-        assert server_sock.recv(1) == b"x"
-
-        cancel_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 7, {}, allow_cancel=True
-        )
-        client_sock.sendall(b"p")
-        link.incoming.append(['{"type":"ping"}', '{"type":"cancel","id":99}'])
-        assert not cancel_turn.gone()
-        assert not cancel_turn.cancelled
-
-        link.incoming.append(['{"type":"cancel","id":7}'])
-        assert cancel_turn.gone()
-        assert cancel_turn.cancelled
-        assert cancel_turn.gone()
-        with pytest.raises(OSError, match="cancelled"):
-            cancel_turn.send_delta_raw('{"a":1}')
-        with pytest.raises(OSError, match="cancelled"):
-            cancel_turn.chunk(b'data: {"a":1}\n')
-
-        bad_frame_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 8, {}, allow_cancel=True
-        )
-        link.incoming.append(["{bad"])
-        assert bad_frame_turn.gone()
-        assert bad_frame_turn.disconnected
-
-        gone_read_turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 9, {}, allow_cancel=True
-        )
-        link.fail_receive = True
-        assert gone_read_turn.gone()
-        assert gone_read_turn.disconnected
-        link.fail_receive = False
-
-        assert server_sock.recv(1) == b"p"
-        client_sock.close()
-        eof_turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 10, {})
-        assert eof_turn.gone()
-        assert eof_turn.disconnected
-
-        server_sock.close()
-        closed_turn = gateway_socket.SocketTurn(cast("listen.Link", link), server_sock, 11, {})
-        assert closed_turn.gone()
-        assert closed_turn.disconnected
-    finally:
-        server_sock.close()
-        client_sock.close()
-
-
-def test_socket_turn_watch_cancel_fallback_and_edges(monkeypatch: pytest.MonkeyPatch) -> None:
-    server_sock, client_sock = socket.socketpair()
-    try:
-        link = _StubLink()
-        no_cancel = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 1, {}, allow_cancel=False
-        )
-        with no_cancel.watch_cancel(lambda: pytest.fail("should not cancel")):
-            assert not no_cancel.cancelled
-
-        turn = gateway_socket.SocketTurn(
-            cast("listen.Link", link), server_sock, 1, {}, allow_cancel=True
-        )
-        with monkeypatch.context() as mp:
-
-            def fail_pair(*_args: object, **_kwargs: object) -> tuple[socket.socket, socket.socket]:
-                raise OSError("emfile")
-
-            mp.setattr(socket, "socketpair", fail_pair)
-            with turn.watch_cancel(lambda: pytest.fail("should not cancel")):
-                assert not turn.gone()
-
-        with monkeypatch.context() as mp:
-            select_called = threading.Event()
-
-            def fail_select(*_args: object, **_kwargs: object) -> object:
-                select_called.set()
-                raise OSError("ebadf")
-
-            mp.setattr(select, "select", fail_select)
-            with turn.watch_cancel(lambda: pytest.fail("should not cancel")):
-                assert select_called.wait(1.0)
-                assert not turn.gone()
-
-        # Non-cancel frame loops back in watch thread, then matching cancel invokes on_cancel.
-        cancelled = threading.Event()
-        link.incoming.extend([['{"type":"ping"}'], ['{"type":"cancel","id":1}']])
-        with turn.watch_cancel(cancelled.set):
-            assert not turn.gone()
-            client_sock.sendall(b"1")
-            assert cancelled.wait(1.0)
-        assert turn.cancelled
-    finally:
-        server_sock.close()
-        client_sock.close()
 
 
 def test_chat_socket_capabilities_ping_and_frame_errors(served: Served) -> None:
@@ -1601,56 +1225,12 @@ def test_chat_socket_serve_timeouts(
         client_sock.close()
 
 
-def test_chat_socket_binary_and_upstream_error_paths(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Non-zlib socket rejects a binary frame (listen.Link binary refusal).
-    with served.computer().chat() as ws:
-        ws.receive()
-        ws.send_bytes(zlib.compress(json.dumps(generate(1)).encode()))
-        assert ws.closed().code == DROPPED
-    assert not served.strata.sent
-
-    # Zlib socket accepts a fragmented binary frame and rejects an oversized binary frame.
-    with served.computer().chat("zlib") as ws:
-        ws.receive()
-        payload = zlib.compress(json.dumps(generate(1, "frag")).encode())
-        mid = len(payload) // 2
-        ws.send_bytes(payload[:mid], last=False)
-        ws.send_bytes(payload[mid:])
-        assert said(finish_turn(ws, 1)) == "Hello"
-
-        ws.send_bytes(b"\x00" * (MAX_CALL_BODY + 256))
-        assert ws.closed().code == DROPPED
-
-    # Malformed upstream SSE JSON, non-dict JSON, and mid-stream ReadError all send interrupted.
-    class _BrokenStream(httpx.SyncByteStream):
-        @override
-        def __iter__(self) -> Generator[bytes]:
-            yield b'data: {"choices":[{"delta":{"content":"a"}}]}\n\n'
-            raise httpx.ReadError("upstream dropped")
-
-    for response in (
-        httpx.Response(
-            200, content=b"data: {not-json\n\n", headers={"Content-Type": "text/event-stream"}
-        ),
-        httpx.Response(200, content=b"data: []\n\n", headers={"Content-Type": "text/event-stream"}),
-        httpx.Response(200, stream=_BrokenStream(), headers={"Content-Type": "text/event-stream"}),
-    ):
-        monkeypatch.setattr(Strata, "__call__", lambda _self, _req, r=response: r)
-        with served.computer().chat() as ws:
-            ws.receive()
-            assert run_turn(ws, 1, "err", stream=True)[-1] == {"type": "interrupted", "id": 1}
-
-
 @needs_program
-def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(tmp_path: Path) -> None:
     screen = "A required part couldn't load. Disable any ad blockers. Private details."
     news = "https://example.org/news"
-    wire(monkeypatch, Made(pages={news: html("Client Challenge", screen)}).client())
-    with served.cli() as client:
+    web = Made(pages={news: html("Client Challenge", screen)})
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/news"}).json()
         assert not reply["ok"]
         assert reply["reason"] == "challenge"
@@ -1659,31 +1239,11 @@ def test_gateway_reports_challenge_without_page_text_or_site_diagnostics(
 
 
 @needs_program
-def test_no_page_is_read_in_the_server_itself(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    require_sandbox(engine=False)
-    page = html("Tides", "High water is at noon today.")
-    wire(monkeypatch, Made(pages={"https://example.org/": page}).client())
-
-    def here(*_: object) -> None:
-        pytest.fail("a page was read in the server")
-
-    monkeypatch.setattr(webpage, "_extract", here)
-    with served.cli() as client:
-        reply = client.post("/gateway/v1/web/read", json={"url": "https://example.org/"}).json()
-    assert reply["ok"], reply
-    assert "High water" in reply["text"]
-
-
-@needs_program
-def test_a_signed_link_the_client_names_is_read(
-    served: Served, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_signed_link_the_client_names_is_read(tmp_path: Path) -> None:
     link = (
         "https://example.org/report?sig=" + "a8f5f167f44f4964e6c998de" + "e827110c3e57b5b4f1f2a9d0"
     )
-    wire(monkeypatch, Made(pages={link: html("Report", "Herons wade.")}).client())
-    with served.cli() as client:
+    web = Made(pages={link: html("Report", "Herons wade.")})
+    with serving(tmp_path, web=web) as served, served.cli() as client:
         reply = client.post("/gateway/v1/web/read", json={"url": link}).json()
-    assert reply["ok"], reply
+        assert reply["ok"], reply

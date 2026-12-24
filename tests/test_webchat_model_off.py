@@ -8,12 +8,12 @@ it. They read the general words, also with a model that knows that its server wa
 
 import contextlib
 import json
-import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from front_server import Server
 from gateway_client import Computer, run_turn
 
 from jarvis import config
@@ -26,7 +26,7 @@ from jarvis_host.webchat import chat, gateway
 from jarvis_host.webchat.auth import AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import UsageStore
 
@@ -69,13 +69,11 @@ def _serving(site: Site, store: AuthStore | None = None) -> Generator[str]:
         origin = f"http://127.0.0.1:{server.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store) if store else None
         server.site = replace(site, origin=origin, auth=auth, loopback="" if auth else origin)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
+        server.start()
         try:
             yield origin
         finally:
             server.shutdown()
-            thread.join(timeout=5)
 
 
 @pytest.mark.parametrize("lists", [False, True], ids=["off", "goes off"])
@@ -113,7 +111,7 @@ def computer(tmp_path: Path) -> Generator[Computer]:
     site = Site(
         "",
         tmp_path,
-        ChatService(_model(lists=False)),
+        ChatService(replace(_model(lists=False), transport=None)),  # nothing listens there
         devices=devices,
         testers=limits,
         usage=UsageStore(tmp_path / "usage.sqlite3", limits, store.is_owner),

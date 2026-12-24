@@ -40,7 +40,7 @@ CI_ONLY = {
 CONTRACTS = Path("contracts")  # what Rust, Python and the page share, linked into the package
 HOST_PROGRAMS = Path("host-rs")
 # What the tests that start a host program import. Without a built program they are skipped.
-HOST_PROGRAM_FINDER = TESTS / "front_program.py"
+HOST_PROGRAM_FINDER = TESTS / "front_server.py"
 WORKFLOWS = Path(".github/workflows")
 WORKFLOW_CHECKS = TESTS / "test_workflows.py"  # permissions, pins, expressions of every workflow
 WEBCHAT_UI = Path("webchat-ui")

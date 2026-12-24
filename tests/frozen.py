@@ -6,9 +6,12 @@ the difference before it is committed.
 """
 
 import atexit
+import hashlib
 import json
 import os
 import re
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
@@ -17,6 +20,8 @@ from jarvis import contract
 FOLDER = Path(__file__).parent / "fixtures" / "web"
 CHECKOUT = Path(__file__).resolve().parent.parent
 PAGE: Final = CHECKOUT / "packages/jarvis-host/src/jarvis_host/webchat/ui"
+LONGEST_NAME = 160
+LONGEST, BEGINS = 800, 200  # letters of an answer that is kept whole, and of a longer one
 RECORDS = bool(os.environ.get("JARVIS_RECORD"))
 
 
@@ -62,6 +67,10 @@ def nameless(value: object, *names: tuple[str, str]) -> object:
     return json.loads(words)
 
 
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
 class Frozen:
     """The answers kept in one file, by name."""
 
@@ -81,9 +90,73 @@ class Frozen:
             self._kept[name] = said
             return
         assert name in self._kept, f"nobody kept {name!r}: run with JARVIS_RECORD=1"
-        assert said == self._kept[name], name
+        assert (name, said) == (name, self._kept[name])  # so that a failure shows where they differ
 
     def _write(self) -> None:
         self._file.parent.mkdir(exist_ok=True)
-        words = json.dumps(dict(sorted(self._kept.items())), ensure_ascii=False, indent=1)
-        self._file.write_text(f"{words}\n", "utf-8")
+        said = sorted(self._kept.items())  # each on a line of its own
+        lines = [f" {_json(name)}: {_json(one)}" for name, one in said]
+        self._file.write_text("{\n" + ",\n".join(lines) + "\n}\n", "utf-8")
+
+
+USUAL: Final = "THE USUAL HEADERS"
+_USUAL: Final = (
+    "X-Content-Type-Options: nosniff\r\n"
+    "Content-Security-Policy: OF THE PAGE\r\n"
+    "Referrer-Policy: no-referrer\r\n"
+    "Permissions-Policy: OF THE PAGE\r\n"
+    "Connection: close\r\n"
+    "Strict-Transport-Security: max-age=86400"
+)
+
+
+def _kept(value: object) -> object:
+    """Write a value as JSON has it, and of a long text only how it begins and its hash."""
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    if isinstance(value, str):
+        if value.startswith("HTTP/1.1 "):
+            value = plain(value).replace(_USUAL, USUAL)
+            # An hour that began a few seconds ago is over that much sooner.
+            value = re.sub(r"(?<=\r\nRetry-After: )359\d", "3600", value)
+        if len(value) <= LONGEST:
+            return value
+        whole = hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()
+        return f"{value[:BEGINS]}… {len(value)} letters, {whole}"
+    if isinstance(value, Mapping):
+        return {str(_kept(name)): _kept(one) for name, one in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return sorted((_kept(one) for one in value), key=repr)
+    if isinstance(value, (list, tuple)):
+        return [_kept(one) for one in value]
+    return value
+
+
+_FILES_OF_TESTS: dict[str, Frozen] = {}
+_ASKED: Counter[tuple[str, str]] = Counter()
+_BEFORE: dict[tuple[str, str, str], dict[object, object]] = {}
+
+
+def held(name: object, said: object, *, since: str = "") -> None:
+    """Fail unless this is what Python's server said at this step of the test that runs.
+
+    Of a state that is looked at after each step, called `since`, only what changed is kept.
+    """
+    module, _, test = os.environ["PYTEST_CURRENT_TEST"].partition("::")
+    test = test.rpartition(" (")[0]
+    kept = Path(module).stem.removeprefix("test_webchat_")
+    if since:
+        assert isinstance(said, Mapping)
+        before = _BEFORE.get((module, test, since), {})
+        _BEFORE[module, test, since] = dict(said)
+        gone = dict.fromkeys(name for name in before if name not in said)
+        said = {name: one for name, one in said.items() if before.get(name) != one} | gone
+    if kept not in _FILES_OF_TESTS:
+        _FILES_OF_TESTS[kept] = Frozen(kept)
+    step = f"{test}: {name}"
+    if len(step) > LONGEST_NAME:
+        step = f"{step[:LONGEST_NAME]}… {hashlib.sha256(step.encode()).hexdigest()[:12]}"
+    _ASKED[kept, step] += 1
+    if (time := _ASKED[kept, step]) > 1:
+        step += f" ({time})"
+    _FILES_OF_TESTS[kept].holds(step, _kept(said))

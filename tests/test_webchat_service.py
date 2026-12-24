@@ -7,7 +7,6 @@ import io
 import json
 import os
 import runpy
-import socket
 import sqlite3
 import threading
 import time
@@ -20,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import numpy as np
 import pytest
+from front_server import Answers, Server
 from speech_paths import PATHS, Models, SpeechMaker, making
 from waiting import wait_until
 
@@ -47,17 +47,16 @@ from jarvis_host.webchat.images import (
 )
 from jarvis_host.webchat.memories import notes_store
 from jarvis_host.webchat.runs import state_folder, transcript_folder
-from jarvis_host.webchat.server import Handler, Server, Site
+from jarvis_host.webchat.server import Handler, Site
 from jarvis_host.webchat.services import ServiceMonitor
 from jarvis_host.webchat.speech import Speech, read_wav, speech_folder, wav_bytes
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator
 
     from jarvis_host.webchat.engine import EngineSandbox
-    from jarvis_host.webchat.runs import Run
     from jarvis_host.webchat.web_state import WebTurn
 
 
@@ -317,8 +316,7 @@ def site(tmp_path: Path) -> Iterator[tuple[Server, str]]:
     server = Server(0, Site("", tmp_path, ChatService(_model(), speech=_speech())))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     yield server, origin
     server.shutdown()
     server.server_close()
@@ -360,77 +358,6 @@ def test_nothing_is_served_until_the_current_terms_are_accepted(site: tuple[Serv
     assert polled["status"]
 
 
-def test_speech_routes_take_only_recordings_and_saved_replies(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    status, _, body = _call(origin, "POST", "/api/transcribe", _recording(), "audio/wav")
-    assert status == 200
-    assert json.loads(body)["text"] == "play something calm"
-    assert _call(origin, "POST", "/api/transcribe", b"{}", "application/json")[0] == 400
-    assert _call(origin, "POST", "/api/transcribe", _recording(0.1), "audio/wav")[0] == 400
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
-    speak = json.dumps({"chat": "c" * 32, "turn": 0}).encode()
-    status, kind, audio = _call(origin, "POST", "/api/speak", speak)
-    assert (status, kind) == (200, "audio/wav")
-    assert audio.endswith(b"|Four.")
-    # The page asks for the pieces as they are ready, as the reply stream sends them.
-    streamed = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True}).encode()
-    status, kind, body = _call(origin, "POST", "/api/speak", streamed)
-    assert (status, kind) == (200, "application/x-ndjson; charset=utf-8")
-    events = [json.loads(line) for line in body.splitlines()]
-    assert [event["type"] for event in events] == ["audio", "done"]
-    assert base64.b64decode(events[0]["data"]) == audio  # the kept recording, as one piece
-    assert events[0]["whole"] is True
-    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
-    fresh = json.dumps({"chat": "e" * 32, "turn": 0, "stream": True}).encode()
-    events = [
-        json.loads(line) for line in _call(origin, "POST", "/api/speak", fresh)[2].splitlines()
-    ]
-    assert [(event["type"], "whole" in event) for event in events] == [
-        ("audio", False),
-        ("audio", False),
-        ("done", False),
-    ]
-    for wrong in (
-        {"chat": "c" * 32, "turn": 1},
-        {"chat": "d" * 32, "turn": 0},
-        {"chat": "c" * 32, "turn": True},
-    ):
-        assert _call(origin, "POST", "/api/speak", json.dumps(wrong).encode())[0] == 404
-
-
-def test_a_kept_reply_is_sent_as_opus_to_a_page_that_plays_it(
-    site: tuple[Server, str], stub_program: Callable[..., Path]
-) -> None:
-    server, origin = site
-    _consent(origin)
-    stub_program("ffmpeg", script="printf 'OggS opus'")
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chats.add("c" * 32, "Sum", "What is 2 + 2?", "Four.", 1)
-    chats.add("e" * 32, "Two", "Say two things.", "One thing. Another thing.", 2)
-    assert (
-        _call(origin, "POST", "/api/speak", json.dumps({"chat": "c" * 32, "turn": 0}).encode())[0]
-        == 200
-    )  # now kept
-
-    def played(chat: str, audio: object) -> list[dict[str, object]]:
-        body = json.dumps({"chat": chat, "turn": 0, "stream": True, "audio": audio}).encode()
-        status, _, raw = _call(origin, "POST", "/api/speak", body)
-        assert status == 200
-        return [event for event in map(json.loads, raw.splitlines()) if event["type"] == "audio"]
-
-    (kept,) = played("c" * 32, "opus")
-    assert (kept["mime"], kept["whole"]) == ("audio/ogg; codecs=opus", True)
-    assert base64.b64decode(str(kept["data"])) == b"OggS opus"
-    spoken = played("e" * 32, "opus")  # not kept: spoken piece by piece, each one as Opus
-    assert [event["mime"] for event in spoken] == ["audio/ogg; codecs=opus"] * 2
-    assert played("c" * 32, "wav")[0]["mime"] == "audio/wav"
-    for wrong in ("mp3", 1, True, [], {}, ["opus"]):  # never a crash on a value that cannot hash
-        body = json.dumps({"chat": "c" * 32, "turn": 0, "stream": True, "audio": wrong}).encode()
-        assert _call(origin, "POST", "/api/speak", body)[0] == 400
-
-
 def test_send_refuses_an_unknown_audio_format(site: tuple[Server, str]) -> None:
     _, origin = site
     _consent(origin)
@@ -449,102 +376,6 @@ def test_a_post_from_another_site_is_refused(site: tuple[Server, str]) -> None:
         )
     assert response.status_code == 403
     assert _call(origin, "GET", "/api/chats")[0] == 403
-
-
-def test_diagnostics_show_each_service_but_no_model_name_or_path(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    status, _, body = _call(origin, "GET", "/api/diagnostics")
-    assert status == 200
-    report = json.loads(body)
-    assert [(row["id"], row["state"]) for row in report["services"]] == [
-        ("web", "available"),
-        ("model", "available"),
-        ("hearing", "available"),
-        ("voice", "available"),
-        ("wake", "unavailable"),
-    ]
-    assert set(report) == {"version", "services", "recorded", "hardware", "terms"}
-    assert "fixture-model" not in body.decode()
-    assert report["recorded"] == {"transcripts": True, "speech": True, "images": False}
-    assert str(server.site.root) not in body.decode()
-
-
-def test_a_reply_streams_its_place_in_line_while_another_profile_runs(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    _consent(origin)
-    service = server.site.chat
-    body = json.dumps({"message": "Hello", "request": "e" * 32}).encode()
-    lines: list[str] = []
-    heard = threading.Event()
-
-    def send() -> None:
-        headers = {"Origin": origin, "Content-Type": "application/json"}
-        with (
-            httpx.Client(base_url=origin, timeout=10, trust_env=False) as client,
-            client.stream("POST", "/api/send", content=body, headers=headers) as response,
-        ):
-            for line in response.iter_lines():
-                lines.append(line)
-                heard.set()
-
-    with service.claim("someone-else", "x", threading.Event()):
-        thread = threading.Thread(target=send)
-        thread.start()
-        # Held until the page has its first line: let go as soon as the server counts the
-        # request in line, the run could start before the place was written (a flaky test).
-        assert heard.wait(10)
-    thread.join(10)
-    events = [json.loads(line) for line in lines if line]
-    assert events[0] == {"type": "queued", "seq": 1, "place": 1}
-    assert events[-1]["type"] == "done"
-
-
-def test_a_page_hosted_apart_may_call_the_backend_and_nothing_else_may(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    page = "https://chat.example.com"
-    server.site = replace(server.site, page=page)
-    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        preflight = client.options(
-            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
-        )
-        assert preflight.status_code == 204
-        assert preflight.headers["Access-Control-Allow-Origin"] == page
-        assert preflight.headers["Access-Control-Allow-Credentials"] == "true"
-        other = client.options(
-            "/api/send",
-            headers={
-                "Origin": "https://elsewhere.example",
-                "Access-Control-Request-Method": "POST",
-            },
-        )
-        assert other.status_code == 403
-        accepted = client.post(
-            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
-        )
-        assert accepted.status_code == 200
-        assert accepted.headers["Access-Control-Allow-Origin"] == page
-        me = client.get("/api/me", headers={"Origin": "https://elsewhere.example"})
-        assert "Access-Control-Allow-Origin" not in me.headers
-
-
-def test_anyone_may_see_whether_jarvis_can_answer_but_nothing_more(
-    site: tuple[Server, str],
-) -> None:
-    _, origin = site
-    status, _, body = _call(origin, "GET", "/api/status")
-    assert status == 200
-    report = json.loads(body)
-    assert report["online"] is True
-    assert report["model"] == {"reachable": True, "state": "loaded"}
-    assert set(report["line"]) == {"slots", "running", "waiting"}
-    assert isinstance(report["ui_build"], str)
-    assert len(report["ui_build"]) == 8
-    assert "fixture-model" not in body.decode()
 
 
 def test_the_static_site_names_the_wake_word_files_by_their_hash(tmp_path: Path) -> None:
@@ -763,8 +594,7 @@ def discord_site(tmp_path: Path) -> Iterator[tuple[Server, str, dict[str, str]]]
     )
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     yield (
         server,
         origin,
@@ -897,8 +727,8 @@ def test_web_turn_uses_the_authenticated_audience_not_the_request_body(
 
 @pytest.fixture
 def google_site(
-    discord_site: tuple[Server, str, dict[str, str]],
-) -> tuple[Server, str, dict[str, str], dict[str, object]]:
+    discord_site: tuple[Server, str, dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Server, str, dict[str, str], dict[str, object]]]:
     server, origin, discord = discord_site
     auth = server.site.auth
     assert auth is not None
@@ -915,7 +745,7 @@ def google_site(
     }
 
     def google_token(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://oauth2.googleapis.com/token"
+        assert request.url.path == "/token"
         body = parse_qs(request.content.decode())
         assert body["redirect_uri"] == [origin + GoogleAuth.callback]
         assert body["client_id"] == [claims["aud"]]
@@ -930,10 +760,12 @@ def google_site(
         "fixture",
         origin + GoogleAuth.callback,
         auth.store,
-        httpx.MockTransport(google_token),
     )
-    server.site = replace(server.site, google=google, page="https://chat.example")
-    return server, origin, discord, claims
+    with Answers(httpx.MockTransport(google_token)) as provider:
+        monkeypatch.setattr(GoogleAuth, "exchange_url", f"{provider.address}/token")
+        server.site = replace(server.site, google=google, page="https://chat.example")
+        yield server, origin, discord, claims
+        provider.shutdown()
 
 
 def _google_params(location: str, claims: dict[str, object]) -> dict[str, str]:
@@ -949,73 +781,6 @@ def _google_params(location: str, claims: dict[str, object]) -> dict[str, str]:
 def _google_sign_in(client: httpx.Client, claims: dict[str, object]) -> httpx.Response:
     start = client.get("/auth/google/start")
     return client.get(GoogleAuth.callback, params=_google_params(start.headers["location"], claims))
-
-
-def test_a_browser_stays_signed_in_until_it_is_unused_for_fourteen_days(
-    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
-
-    server, origin, _, claims = google_site
-    auth = server.site.auth
-    assert auth is not None
-    auth.store.allow("tester@example.com", permitted=True)
-    issued_at = int(time.time())
-    now = issued_at
-    monkeypatch.setattr(web_auth, "_now", lambda: now)
-    with httpx.Client(base_url=origin, trust_env=False) as client:
-        signed_in = _google_sign_in(client, claims)
-        assert signed_in.status_code == 303
-        session = next(
-            value
-            for value in signed_in.headers.get_list("set-cookie")
-            if value.startswith("jarvis-chat=")
-        )
-        # The server counts the days. The browser keeps the cookie for as long as browsers do.
-        assert "; Max-Age=34560000;" in session
-        fortnight = 1_209_600
-        for _ in range(4):
-            now += fortnight - 1
-            assert client.get("/api/me").json()["name"] == "Alice"
-        now += fortnight
-        assert client.get("/api/me").json()["name"] is None
-
-
-@pytest.mark.parametrize(
-    ("agent", "days"),
-    [("Version/19.0 Safari/605.1.15", [394, 395, 396, 397, 398]), ("Firefox/140.0", range(1, 399))],
-    ids=["safari", "firefox"],
-)
-def test_a_cookie_a_browser_may_soon_drop_is_given_again(
-    google_site: tuple[Server, str, dict[str, str], dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-    agent: str,
-    days: Sequence[int],
-) -> None:
-    """Safari keeps one from a background request for a week only: not before the long one ends."""
-    from jarvis_host.webchat import auth as web_auth  # ruff: ignore[import-outside-top-level]
-
-    server, origin, _, claims = google_site
-    assert server.site.auth is not None
-    server.site.auth.store.allow("tester@example.com", permitted=True)
-    day, now = 86_400, int(time.time())
-    issued_at = now
-    monkeypatch.setattr(web_auth, "_now", lambda: now)
-    with httpx.Client(base_url=origin, trust_env=False, headers={"User-Agent": agent}) as client:
-        _google_sign_in(client, claims)
-        token = client.cookies["jarvis-chat"]
-        given: list[int] = []
-        while now < issued_at + 398 * day:
-            now += day
-            reply = client.get("/api/me")
-            assert reply.json()["name"] == "Alice"
-            if again := reply.headers.get("set-cookie"):
-                assert again.startswith(f"jarvis-chat={token}; Path=/; Max-Age=34560000; HttpOnly")
-                given.append((now - issued_at) // day)
-        assert given == list(days)
-        assert "set-cookie" not in client.get("/api/me").headers
-        assert "set-cookie" not in httpx.get(f"{origin}/api/me", trust_env=False).headers
 
 
 def test_google_sign_in_requires_approval_and_keeps_unrelated_profile_separate(
@@ -1145,53 +910,6 @@ def test_link_with_a_different_email_requires_an_enabled_source_session(
             assert client.get("/api/me").json()["subject"] == me["subject"]
 
 
-def test_logout_cancels_only_its_own_session_request(
-    discord_site: tuple[Server, str, dict[str, str]],
-) -> None:
-    import hashlib  # ruff: ignore[import-outside-top-level]
-
-    from jarvis_host.webchat.auth import SESSION_COOKIE  # ruff: ignore[import-outside-top-level]
-
-    server, origin, ids = discord_site
-    service = server.site.chat
-    stop_a, stop_b = threading.Event(), threading.Event()
-
-    def queue_session(profile: str, tok: str, stop_ev: threading.Event, req: str) -> None:
-        try:
-            digest = hashlib.sha256(tok.encode()).hexdigest()
-            with service.claim(profile, req, stop_ev, session=digest):
-                pass
-        except ChatStoppedError:
-            pass
-
-    with service.claim("other", "r0", threading.Event()):
-        t_a = threading.Thread(
-            target=queue_session, args=(ids["alice_profile"], ids["alice_tok"], stop_a, "ra")
-        )
-        t_b = threading.Thread(
-            target=queue_session, args=(ids["bob_profile"], ids["bob_tok"], stop_b, "rb")
-        )
-        t_a.start()
-        t_b.start()
-        while (
-            service.line(ids["alice_profile"])["place"] == 0
-            or service.line(ids["bob_profile"])["place"] == 0
-        ):
-            threading.Event().wait(0.01)
-        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-            logout = client.post(
-                "/auth/logout",
-                json={},
-                headers={"Origin": origin, "Cookie": f"{SESSION_COOKIE}={ids['alice_tok']}"},
-            )
-            assert logout.status_code == 204
-        assert stop_a.is_set()
-        assert not stop_b.is_set()
-        stop_b.set()
-    t_a.join(5)
-    t_b.join(5)
-
-
 def test_me_init_bundles_status_chats_and_active_only_when_admitted(
     discord_site: tuple[Server, str, dict[str, str]],
 ) -> None:
@@ -1267,110 +985,6 @@ def test_sandbox_draft_relay_waits_for_checked_answer_and_turn_index(tmp_path: P
     )
     assert events2[-1][0] == "done"
     assert events2[-1][1]["turn"] == 1
-
-
-def test_streaming_send_disables_proxy_buffering_and_caches_preflight(
-    site: tuple[Server, str],
-) -> None:
-    server, origin = site
-    page = "https://chat.example.com"
-    server.site = replace(server.site, page=page)
-    with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-        preflight = client.options(
-            "/api/send", headers={"Origin": page, "Access-Control-Request-Method": "POST"}
-        )
-        assert preflight.status_code == 204
-        assert preflight.headers["Access-Control-Max-Age"] == "7200"
-        consent = client.post(
-            "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": page}
-        )
-        assert consent.status_code == 200
-        sent = client.post(
-            "/api/send",
-            json={"chat": None, "message": "Hello", "request": "a" * 32},
-            headers={"Origin": page},
-        )
-        assert sent.status_code == 200
-        assert sent.headers["X-Accel-Buffering"] == "no"
-        assert "no-transform" in sent.headers["Cache-Control"]
-        lines = [json.loads(line) for line in sent.text.splitlines() if line]
-        assert lines[-1]["type"] == "done"
-        assert lines[-1]["turn"] == 0
-
-
-def test_send_reports_tps_and_context_window_in_done_and_me(tmp_path: Path) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "id": "fixture-model",
-                            "status": {"value": "loaded"},
-                            "context_length": 32768,
-                        }
-                    ]
-                },
-            )
-        piece = {
-            "choices": [{"delta": {"content": "Ready."}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 120, "completion_tokens": 30},
-            "timings": {"predicted_n": 30, "predicted_ms": 500.0},
-        }
-        return httpx.Response(200, content=f"data: {json.dumps(piece)}\n\ndata: [DONE]\n\n")
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-    )
-    server = Server(0, Site("", tmp_path, ChatService(model, speech=_speech())))
-    origin = f"http://127.0.0.1:{server.server_address[1]}"
-    server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
-            unconsented = client.get("/api/me?init=1").json()
-            assert "context_window" not in unconsented
-            assert (
-                client.post(
-                    "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
-                ).status_code
-                == 200
-            )
-            me = client.get("/api/me?init=1").json()
-            assert me["context_window"] == 32768
-            before = time.time_ns() // 1_000_000
-            sent = client.post(
-                "/api/send",
-                json={"chat": None, "message": "Hello", "request": "b" * 32},
-                headers={"Origin": origin},
-            )
-            assert sent.status_code == 200
-            done = [json.loads(line) for line in sent.text.splitlines() if line][-1]
-            assert done["timings"]["tps"] == pytest.approx(60.0)
-            assert before <= done["sent"] <= time.time_ns() // 1_000_000
-            events = [json.loads(line) for line in sent.text.splitlines() if line]
-            chat = next(e["id"] for e in events if e["type"] == "started")
-            saved = client.get("/api/chat", params={"chat": chat}).json()["messages"][-1]
-            assert saved["sent"] == done["sent"]
-            assert saved["timings"] == {"tps": 60.0, "reply_s": done["timings"]["reply_s"]}
-            replay = Chats(tmp_path / "profiles" / "local" / "chat.sqlite3").committed(
-                chat, "b" * 32
-            )
-            assert replay is not None
-            assert replay["sent"] == saved["sent"]
-            assert replay["timings"] == saved["timings"]
-            assert done["context"] == {"used": 150, "window": 32768, "turns": 1}
-            diag = client.get("/api/diagnostics").json()
-            assert set(diag["hardware"]) == {"cpu", "ram", "gpu"}
-            assert "name" in diag["hardware"]["cpu"]
-            assert "total" in diag["hardware"]["ram"]
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_voice_demos_are_served_as_static_mp3_assets(
@@ -1466,8 +1080,7 @@ def test_workspace_explorer_lists_and_reads_files_and_blocks_symlinks_and_traver
     tmp_path: Path,
 ) -> None:
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             assert client.get("/api/files").status_code == 403
@@ -1516,8 +1129,7 @@ def test_workspace_download_serves_raw_files_and_safe_zips_without_symlinks(
     import zipfile  # ruff: ignore[import-outside-top-level]
 
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             assert (
@@ -1592,8 +1204,7 @@ def test_image_upload_reencodes_attaches_and_enforces_limits(tmp_path: Path) -> 
     server = Server(0, Site("", tmp_path, ChatService(model, vision=True)))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             headers_png = {"Origin": origin, "Content-Type": "image/png"}
@@ -1679,70 +1290,13 @@ def _consented_site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
     server = Server(0, Site("", tmp_path, service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.start()
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         accepted = client.post(
             "/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin}
         )
     assert accepted.status_code == 200
     return server, origin
-
-
-@pytest.mark.parametrize(
-    ("path", "kind", "status"),
-    [
-        ("/api/image", "image/png", b" 408 Request Timeout"),
-        ("/api/transcribe", "audio/wav", b" 408 Request Timeout"),
-        ("/api/send", "application/json", b" 400 Bad Request"),
-    ],
-)
-def test_a_body_sent_a_byte_at_a_time_is_refused_at_its_deadline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, kind: str, status: bytes
-) -> None:
-    monkeypatch.setattr(Handler, "BODY_DEADLINE_S", 1.0)
-    monkeypatch.setattr(Handler, "UPLOAD_DEADLINE_S", 1.0)
-    server, origin = _consented_site(tmp_path, ChatService(_model(), speech=_speech(), vision=True))
-    try:
-        port = server.server_address[1]
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
-            sock.sendall(
-                f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\n"
-                f"Content-Type: {kind}\r\nContent-Length: 1000\r\n\r\n".encode()
-            )
-            began = time.monotonic()
-            sock.settimeout(0.3)
-            answer = b""
-            while time.monotonic() - began < 10 and not answer:
-                try:
-                    answer = sock.recv(4096)
-                except TimeoutError:
-                    with contextlib.suppress(OSError):
-                        sock.sendall(b"x")
-            took = time.monotonic() - began
-        assert answer.split(b"\r\n", 1)[0].endswith(status)
-        assert took < 3.0
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-def test_an_upload_waits_for_no_body_while_its_profile_is_busy(tmp_path: Path) -> None:
-    service = ChatService(_model(), vision=True)
-    server, origin = _consented_site(tmp_path, service)
-    try:
-        with (
-            service.images.admit("local"),
-            httpx.Client(base_url=origin, timeout=5, trust_env=False) as client,
-        ):
-            busy = client.post(
-                "/api/image",
-                content=b"\0" * 1000,
-                headers={"Origin": origin, "Content-Type": "image/png"},
-            )
-        assert busy.status_code == 429
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _failing_model(content: str | None) -> StrataModel:
@@ -2073,8 +1627,7 @@ def test_a_large_download_reaches_a_slow_reader_whole(
     server, origin = _workspace_fixture(tmp_path)
     big = os.urandom(24 * 1024 * 1024)
     (tmp_path / "ws" / "big.bin").write_bytes(big)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             consent = {"version": TERMS_VERSION}
@@ -2103,8 +1656,7 @@ def test_a_whole_workspace_downloads_however_many_files_it_holds(tmp_path: Path)
         (many / f"{number}.txt").write_text(str(number), encoding="utf-8")
     big = os.urandom(1024 * 1024) * 52
     (tmp_path / "ws" / "big.bin").write_bytes(big)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=30, trust_env=False) as client:
             consent = {"version": TERMS_VERSION}
@@ -2233,29 +1785,6 @@ def test_two_pictures_without_words_are_asked_about_together(tmp_path: Path) -> 
     )
     content = cast("list[dict[str, object]]", seen[-1]["messages"])[-1]["content"]
     assert cast("list[dict[str, str]]", content)[0]["text"] == "What is in these pictures?"
-
-
-def test_an_upload_that_cannot_be_kept_is_answered(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def full(*_args: object) -> dict[str, object]:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(WebImages, "store_pending", full)
-    server, origin = _consented_site(tmp_path, ChatService(_model(), vision=True))
-    try:
-        with httpx.Client(base_url=origin, timeout=5, trust_env=False) as client:
-            answer = client.post(
-                "/api/image",
-                content=_png_bytes(),
-                headers={"Origin": origin, "Content-Type": "image/png"},
-            )
-        assert answer.status_code == 500
-        assert answer.json()["error"] == "Jarvis couldn't keep that image. Try again."
-        assert str(tmp_path) not in answer.text
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_a_deleted_chat_leaves_the_list_and_keeps_its_transcript(tmp_path: Path) -> None:
@@ -2553,8 +2082,7 @@ def test_the_voice_choices_say_what_each_voice_is(tmp_path: Path) -> None:
 def test_workspace_rename_requires_consent_same_origin_and_an_idle_profile(tmp_path: Path) -> None:
     server, origin = _workspace_fixture(tmp_path)
     root = tmp_path / "ws"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     body = {"path": "sub/app.py", "name": "cafe\u0301.py", "revision": "0" * 64}
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
@@ -2607,8 +2135,7 @@ def test_workspace_rename_never_overwrites_or_follows_links(tmp_path: Path) -> N
     (root / "alias").hardlink_to(root / "notes.txt")
     (root / "unshared.md").write_text("owned\n", encoding="utf-8")
     (root / "cafe\u0301.md").write_text("keep\n", encoding="utf-8")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
             headers = {"Origin": origin}
@@ -2662,8 +2189,7 @@ def test_workspace_save_checks_revision_size_origin_and_refuses_links(tmp_path: 
     server, origin = _workspace_fixture(tmp_path)
     root = tmp_path / "ws"
     (root / "alias").hardlink_to(root / "notes.txt")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     save = "/api/files/save"
     headers = {"Origin": origin}
     try:
@@ -3101,8 +2627,7 @@ def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, obje
     port = server.server_address[1]
     origin = f"http://127.0.0.1:{port}"
     server.site = replace(server.site, origin=origin)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     try:
         _consent(origin)
         body = json.dumps({"message": "Hi", "request": "f" * 32, "speak": True, **options}).encode()
@@ -3113,66 +2638,10 @@ def _send_spoken(tmp_path: Path, **options: object) -> tuple[list[dict[str, obje
     finally:
         server.shutdown()
         server.server_close()
-        thread.join(5)
-
-
-def test_send_streams_tts_audio_chunks_as_sentences_arrive(tmp_path: Path) -> None:
-    audio_events, spoken_pieces = _send_spoken(tmp_path)
-
-    assert [e["seq"] for e in audio_events] == [0, 1]
-    assert spoken_pieces == ["First sentence here.", "Second sentence follows."]
 
 
 # A stand-in for FFmpeg encoding Opus: what it writes to standard output is the encoded audio.
 _OPUS_FFMPEG = "printf 'OggS opus'"
-
-
-def test_a_page_that_plays_opus_hears_the_reply_spoken_as_opus(
-    tmp_path: Path, stub_program: Callable[..., Path]
-) -> None:
-    # The page plays reply speech as it streams; WAV is many times the size of the words, and on a
-    # slow link it fell behind and held the reply's text back with it.
-    stub_program("ffmpeg", script=_OPUS_FFMPEG)
-
-    audio_events, _ = _send_spoken(tmp_path, audio="opus")
-
-    assert [e["mime"] for e in audio_events] == ["audio/ogg; codecs=opus"] * 2
-    assert {base64.b64decode(str(e["data"])) for e in audio_events} == {b"OggS opus"}
-
-
-def test_a_page_that_plays_no_opus_hears_wav_and_so_does_one_without_ffmpeg(
-    tmp_path: Path, stub_program: Callable[..., Path]
-) -> None:
-    audio_events, _ = _send_spoken(tmp_path / "no-opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
-
-    audio_events, _ = _send_spoken(tmp_path / "no-ffmpeg", audio="opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2  # nothing to encode with
-
-    stub_program("ffmpeg", code=1)
-    audio_events, _ = _send_spoken(tmp_path / "failed", audio="opus")
-    assert [e["mime"] for e in audio_events] == ["audio/wav"] * 2
-
-
-def test_the_page_that_sends_a_request_hears_audio_spoken_before_it_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The run may speak before the request's page starts reading its events: on a busy machine,
-    # or with a fast model. Audio is never kept for later, so the page must follow from the start.
-    start_run = ChatService.start_run
-
-    def run_to_its_end(service: ChatService, *args: object, **kwargs: object) -> Run:
-        run = start_run(service, *args, **kwargs)  # ty: ignore[invalid-argument-type]
-        until = time.monotonic() + 10
-        while not run.closed and time.monotonic() < until:
-            time.sleep(0.01)
-        return run
-
-    monkeypatch.setattr(ChatService, "start_run", run_to_its_end)
-
-    audio_events, _ = _send_spoken(tmp_path)
-
-    assert [e["seq"] for e in audio_events] == [0, 1]
 
 
 def test_stream_speaker_speaks_a_new_answer_from_its_start_and_keeps_only_it(
@@ -3799,8 +3268,7 @@ def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite
     tmp_path: Path,
 ) -> None:
     server, origin = _workspace_fixture(tmp_path)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    server.start()
     headers = {"Origin": origin}
     path = "forms/test.pdf"
     data = b"%PDF-1.4" + bytes(256 * 1024)
@@ -3822,21 +3290,6 @@ def test_workspace_browser_upload_preserves_document_bytes_and_refuses_overwrite
     finally:
         server.shutdown()
         server.server_close()
-
-
-def test_speech_uses_request_after_the_oldest_turn_is_evicted(site: tuple[Server, str]) -> None:
-    server, origin = site
-    _consent(origin)
-    chats = Chats(server.site.root / "profiles" / "local" / "chat.sqlite3")
-    chat = "c" * 32
-    for i in range(101):
-        chats.add(chat, "title", "question", f"answer {i}", i + 1, request=f"{i:032x}")
-    for i, status in ((99, 200), (0, 404)):
-        body = json.dumps({"chat": chat, "turn": 99, "request": f"{i:032x}"}).encode()
-        code, _, audio = _call(origin, "POST", "/api/speak", body)
-        assert code == status
-        if code == 200:
-            assert audio.endswith(b"|answer 99")
 
 
 def test_reply_measurements_are_private_to_the_turn_and_removed_on_delete(tmp_path: Path) -> None:

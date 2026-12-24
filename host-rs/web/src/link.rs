@@ -1,18 +1,16 @@
 //! The private socket to the Python server, a pair neither end has a name for.
 //!
-//! Each message is one packet. The first comes from the Python server: JSON (`Hello`), with the
-//! sockets to serve. This program says it is ready, then sends questions with a number. The answer is
-//! that number, a space and JSON. A packet with one socket and an ID is a whole request, which only
-//! `api::Halt::HandOn` still gives away. Some questions come with a socket instead (`Link::hold`, `follow`, `talk`),
-//! and so does each that the Python server asks (`runs::asked`).
-//! When either end goes, the other reads the end of the socket.
+//! Each message is one packet. The first comes from the Python server, once it can answer. This
+//! program sends questions with a number. The answer is that number, a space and JSON. Some questions
+//! come with a socket instead (`Link::hold`, `follow`, `talk`), and so does each that the Python
+//! server asks (`runs::asked`). When either end goes, the other reads the end of the socket.
 
 use std::{
     collections::HashMap,
     io::{self, IoSliceMut, Read as _},
     mem::MaybeUninit,
     net::Shutdown,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::OwnedFd,
     os::unix::net::UnixStream as StdUnixStream,
     path::PathBuf,
     process::{Child, Command, Stdio},
@@ -47,16 +45,14 @@ use crate::{
 };
 
 /// Both ends must speak the same one: raise it in `contracts/doctor.json`, too.
-pub const PROTOCOL: u32 = 22;
-const READY: &[u8] = b"ready";
-const REQUEST: &[u8] = b"request";
+pub const PROTOCOL: u32 = 23;
 /// The Python server bounds each of its own waits well below this.
 const LONGEST_ANSWER: Duration = Duration::from_secs(30);
 /// For Python to load all it needs.
 const LONGEST_START: Duration = Duration::from_secs(90);
 const LARGEST_PACKET: usize = 256 * 1024;
 
-/// What the Python server says once, before anything else.
+/// What this program knows before it serves (`jarvis_serving`).
 #[derive(Deserialize)]
 pub struct Hello {
     /// The `Host` values the site answers to, each with the origin it belongs to.
@@ -69,10 +65,8 @@ pub struct Hello {
     pub assets: HashMap<String, (PathBuf, String)>,
     /// The most connections at once over plain HTTP.
     pub connections: usize,
-    /// The most bytes a request that only Python answers may send over HTTP/2 or HTTP/3.
-    pub largest_body: usize,
     pub tls: Option<Certificate>,
-    /// The least severe lines to log, as Python logs.
+    /// The least severe lines to log.
     pub log_level: String,
     /// Always told. `Door` takes it.
     pub accounts: Option<Accounts>,
@@ -118,14 +112,12 @@ pub struct Accounts {
     pub certificates: PathBuf,
     /// What the providers are told is asking.
     pub user_agent: String,
-    /// The model server. Without it the Python server asks it.
-    pub model: Option<server::Told>,
+    /// The model server.
+    pub model: server::Told,
     /// What the owner set for the look-ups of computers.
     pub research: research::Told,
     /// Without it nobody can link Spotify.
     pub spotify: Option<spotify::Told>,
-    /// The owner's setting leaves Spotify to the Python server.
-    pub spotify_in_python: bool,
     /// Without it nothing is spoken or heard here.
     pub speech: Option<speech::Told>,
 }
@@ -141,8 +133,6 @@ pub struct Provider {
     pub cookie: String,
     pub exchange_url: String,
     pub user_url: String,
-    /// Whether this program asks the provider who someone is. If not, the Python server does.
-    pub exchange: bool,
 }
 
 #[derive(Deserialize)]
@@ -260,26 +250,6 @@ impl Link {
         Ok(())
     }
 
-    /// Takes the socket given as standard input, and what the Python server says first.
-    pub async fn open(stdin: impl AsFd) -> anyhow::Result<(Self, Hello, Vec<OwnedFd>)> {
-        let socket = stdin.as_fd().try_clone_to_owned()?;
-        rustix::net::sockopt::socket_type(&socket)
-            .ok()
-            .filter(|kind| *kind == rustix::net::SocketType::SEQPACKET)
-            .context("jarvisctl starts this program, with a socket to it")?;
-        let socket = StdUnixStream::from(socket);
-        socket.set_nonblocking(true)?;
-        let link = Self::over(UnixStream::from_std(socket)?);
-        let (said, sockets) = link.receive().await?;
-        let spoken: Spoken = serde_json::from_slice(&said).context("unreadable first message")?;
-        anyhow::ensure!(
-            spoken.protocol == PROTOCOL,
-            "Jarvis speaks another protocol, so build this program again"
-        );
-        let hello = serde_json::from_slice(&said).context("unreadable first message")?;
-        Ok((link, hello, sockets))
-    }
-
     fn over(socket: UnixStream) -> Self {
         Self {
             socket,
@@ -293,25 +263,18 @@ impl Link {
     /// A pair of ends, for a test in the place of the Python server.
     #[cfg(test)]
     pub fn pair() -> (Self, Self) {
+        let (ours, theirs) = Self::to_test();
+        (ours, Self::over(UnixStream::from_std(theirs).unwrap()))
+    }
+
+    /// A socket to a test in the place of the Python server, and its end of it, which does not wait.
+    #[cfg(test)]
+    pub fn to_test() -> (Self, StdUnixStream) {
         use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
         let flags = SocketFlags::CLOEXEC | SocketFlags::NONBLOCK;
         let ends = socketpair(AddressFamily::UNIX, SocketType::SEQPACKET, flags, None).unwrap();
-        let end = |end| Self::over(UnixStream::from_std(StdUnixStream::from(end)).unwrap());
-        (end(ends.0), end(ends.1))
-    }
-
-    pub async fn ready(&self) -> io::Result<()> {
-        self.send(READY, None).await
-    }
-
-    /// Gives the Python server one end of a new socket, as if a client had connected to it, and the
-    /// ID the request has in the logs.
-    pub async fn hand_on(&self, id: &str) -> io::Result<UnixStream> {
-        let (ours, theirs) = StdUnixStream::pair()?;
-        ours.set_nonblocking(true)?;
-        self.send(&[REQUEST, b" ", id.as_bytes()].concat(), Some(&theirs))
-            .await?;
-        UnixStream::from_std(ours)
+        let ours = UnixStream::from_std(ends.0.into()).unwrap();
+        (Self::over(ours), ends.1.into())
     }
 
     /// The answer to a question as JSON, or `None` when the Python server could not tell it.

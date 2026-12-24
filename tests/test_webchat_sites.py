@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import threading
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -12,6 +11,7 @@ from typing import TYPE_CHECKING, cast, override
 
 import httpx
 import pytest
+from front_server import Server
 
 from jarvis import config_testers
 from jarvis.config import ModelConfig
@@ -33,7 +33,7 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.preview import persona_prompt
 from jarvis_host.webchat.run_control import chat_detail
 from jarvis_host.webchat.sandbox import Sandbox
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.site_build import collect, fingerprint
 from jarvis_host.webchat.site_store import SITE_ID, SiteError, SiteStore
 from jarvis_host.webchat.store import Chats
@@ -159,10 +159,14 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
             site,
             origin=origin,
             auth=FakeDiscord("2000", "fixture", f"{origin}/auth/callback", store),
-            google=FakeGoogle("2001", "fixture", f"{origin}/auth/google/callback", store),
+            google=FakeGoogle(
+                "2001.apps.googleusercontent.com",
+                "fixture",
+                f"{origin}/auth/google/callback",
+                store,
+            ),
         )
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield SitesServer(
                 origin=origin,
@@ -174,7 +178,6 @@ def _running(tmp_path: Path) -> Generator[SitesServer]:
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_site_store_crud_and_views(tmp_path: Path) -> None:
@@ -646,27 +649,6 @@ def test_tool_free_preview_does_not_include_tool_instructions(tmp_path: Path) ->
     prompt = persona_prompt(tmp_path)
     assert "[[" not in prompt
     assert "{artifact_rule}" not in prompt
-
-
-def test_actual_serving_failure_rolls_back_before_readers_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with _running(tmp_path) as srv, srv.page(srv.owner_cookie) as client:
-        account = srv.store.session(srv.owner_cookie)
-        assert account
-        folder = srv.workspaces.mount(account.profile) / "demo"
-        folder.mkdir()
-        (folder / "index.html").write_text("working")
-        row = client.post("/api/sites/create", json={"path": "demo"}).json()["site"]
-        (folder / "index.html").write_text("not served")
-        with monkeypatch.context() as patch:
-            patch.setattr(site_api, "public_get", lambda *_args, **_opts: None)
-            result = client.post(
-                "/api/sites/update", json={"id": row["id"], "action": "release", "revision": 1}
-            )
-            assert result.is_error
-        assert client.get(row["url"]).text == "working"
-        assert site_api.inventory(srv.site, account.profile)[0]["revision"] == 1
 
 
 def test_frozen_site_keeps_inventory_if_the_account_storage_limit_is_reached(

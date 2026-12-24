@@ -3,7 +3,6 @@
 import hashlib
 import shutil
 import sqlite3
-import threading
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -11,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from front_server import Server
 
 from jarvis import config
 from jarvis.config import ModelConfig
@@ -21,8 +21,7 @@ from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Ide
 from jarvis_host.webchat.browsers import browser_of
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import DeviceStore, Tokens
-from jarvis_host.webchat.queue import Queues
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.usage import PAUSED, Spent, UsageStore
 
@@ -90,15 +89,13 @@ def _running(tmp_path: Path) -> Generator[Running]:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield Running(
                 origin, srv.site, owner.profile, tester.profile, *cookies, computer=computer
             )
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def test_an_account_sees_its_own_tier_and_bars(running: Running) -> None:
@@ -351,25 +348,6 @@ def test_signing_out_another_browser_ends_only_that_session(running: Running) ->
         assert chosen not in [d["id"] for d in left]
         assert other.get("/api/chats").status_code == 401
         assert page.get("/api/chats").status_code == 200
-
-
-def test_a_browser_is_signed_out_before_its_messages_are_dropped(
-    running: Running, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Closed last, it could queue a message after the drop, and that would still be sent."""
-    phone = _second_browser(running, TESTER)
-    still_in: list[int] = []
-
-    def drop(*_args: object) -> None:
-        with running.page(phone) as other:
-            still_in.append(other.get("/api/chats").status_code)
-
-    monkeypatch.setattr(Queues, "drop_session", drop)
-    with running.page(running.tester_cookie) as page:
-        devices = page.get("/api/devices").json()["devices"]
-        chosen = next(d["id"] for d in devices if d["kind"] == "browser" and not d["current"])
-        assert page.post("/api/devices/revoke", json={"id": chosen}).status_code == 200
-    assert still_in == [401]
 
 
 @pytest.mark.usefixtures("ready")

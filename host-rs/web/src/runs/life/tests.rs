@@ -67,6 +67,11 @@ impl State {
     }
 
     fn serve(&self) -> Serves {
+        self.serve_to(false)
+    }
+
+    /// Serves a site with accounts, or the one of this computer alone, which has none.
+    fn serve_to(&self, is_local: bool) -> Serves {
         let db = |name| Db::new(self.0.0.join(name), Duration::from_secs(5));
         let tier = json!({"five_hours": null, "week": null});
         let limits = json!({
@@ -77,7 +82,7 @@ impl State {
             serde_json::from_value(json!({"email": "", "discord_id": ""})).unwrap();
         let stores = Stores {
             access: Arc::new(Access {
-                is_local: false,
+                is_local,
                 db: db("access"),
                 patterns: patterns.try_into().unwrap(),
             }),
@@ -257,6 +262,24 @@ async fn a_request_is_kept_while_it_runs_and_the_next_one_follows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_page_is_told_its_place_in_the_line_first() {
+    let state = State::new();
+    let mut now = state.serve();
+    now.start(message("one", "1", CHAT)).await;
+    let first = now.work().await;
+    let Ok((_, page)) = now.life.start(message("two", "2", CHAT)).await else {
+        panic!("it starts");
+    };
+    let mut told = page.stream(false, || std::future::ready(Some(true)), ());
+    let said = timeout(SOON, told.recv()).await.unwrap().unwrap();
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(said, json!({"type": "queued", "seq": 1, "place": 1}));
+    first.ends("done").await;
+    now.work().await.ends("done").await;
+    now.is_free("two").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_message_whose_worker_dies_waits_first_and_is_held() {
     let state = State::new();
     let mut now = state.serve();
@@ -321,8 +344,14 @@ async fn what_a_restart_sets_aside_goes_on_once() {
     worker.ends("stopped").await;
     assert_eq!(timeout(SOON, drained).await.unwrap().unwrap(), 2);
     first.asks_for_nothing();
-    let late = first.life.start(message("one", "3", CHAT)).await;
+    let queues = &first.life.queues;
+    let item = waiting("Waits");
+    queues.add("one", OTHER, item, Place::Last).unwrap();
+    queues.hold("one", OTHER, true);
+    let late = first.life.start(message("one", "3", OTHER)).await;
     assert!(matches!(late, Err(NotStarted::Refused(Refused::Draining))));
+    // What is refused lets no queue go.
+    assert_eq!(queues.view("one", OTHER)["held"], true);
     let is_kept = |name: &String| name.ends_with(".json");
     for profile in ["one", "two"] {
         assert_eq!(state.kept(profile).iter().filter(|n| is_kept(n)).count(), 1);
@@ -690,6 +719,21 @@ async fn a_message_that_waited_is_worked_on_only_for_who_is_signed_in() {
     assert_eq!(run.ended().0, Some("error"));
     now.asks_for_nothing();
     assert_eq!(now.life.queues.view("one", CHAT)["held"], true);
+}
+
+/// No browser signs in there, so a message that waits has none to its name.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_that_waited_is_worked_on_where_nobody_signs_in() {
+    let state = State::new();
+    let mut now = state.serve_to(true);
+    let item = Queued::new("Queued".to_owned()).unwrap();
+    let queues = &now.life.queues;
+    queues.add("local", CHAT, item, Place::Last).unwrap();
+    assert!(now.life.start_next("local", None).await.is_some());
+    let worker = now.work().await;
+    assert_eq!(worker.words(), "Queued");
+    worker.ends("done").await;
+    now.is_free("local").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -10,31 +10,29 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from front_program import needs_program
+from front_server import log_text, needs_program
 from front_sides import (
     SITE,
     TESTER,
     Side,
     alike,
     alike_lines,
-    both,
     get,
     kept_files,
     post,
     serving,
     told,
 )
+from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import wait_until
 
-from jarvis import logfiles
 from jarvis_host.webchat import site_api
 
 if TYPE_CHECKING:
-    from collections import Counter
     from collections.abc import Generator
 
-    from front_sides import Line, Step
+    from front_sides import Step
 
 pytestmark = needs_program
 LIST, UPDATE, DELETE = "/api/sites", "/api/sites/update", "/api/sites/delete"
@@ -80,35 +78,25 @@ def _seed(side: Side) -> None:
 
 
 @dataclass
-class Pair:
-    """Both servers with the same sites, the Python one first."""
+class Sites:
+    """A server with sites."""
 
-    sides: tuple[Side, Side]
-    answered: int = 0
+    side: Side
 
     def same(self, name: str, step: Step) -> str:
-        """Send a step to both, and return the Rust side's answer once the two are the same."""
-        before = len(self.sides[1].handed_on)
-        replies = [side.send(step(side)) for side in self.sides]
-        for reply in replies:
-            head, _, sent = reply.partition(b"\r\n\r\n")
-            assert f"\r\nContent-Length: {len(sent)}".encode() in head, name
-        plain = [
-            _apart(reply.decode("latin-1"), side)
-            for reply, side in zip(replies, self.sides, strict=True)
-        ]
-        assert plain[1] == plain[0], name
-        kept = [
-            {
-                file: _apart(words, side)
-                for file, words in kept_files(side.site.root).items()
-                if file.startswith(("sites", "usage"))
-            }
-            for side in self.sides
-        ]
-        assert kept[1] == kept[0], name
-        self.answered += len(self.sides[1].handed_on) == before
-        return replies[1].decode("latin-1")
+        """Send a step, hold the answer and what is kept to what they were, and return it."""
+        side = self.side
+        reply = side.send(step(side))
+        head, _, sent = reply.partition(b"\r\n\r\n")
+        assert f"\r\nContent-Length: {len(sent)}".encode() in head, name
+        held(name, _apart(reply.decode("latin-1"), side))
+        kept = {
+            file: _apart(words, side)
+            for file, words in kept_files(side.site.root).items()
+            if file.startswith(("sites", "usage"))
+        }
+        held(f"{name}, kept", kept, since="kept")
+        return reply.decode("latin-1")
 
 
 def _apart(words: str, side: Side) -> str:
@@ -123,34 +111,30 @@ def _apart(words: str, side: Side) -> str:
 
 
 @pytest.fixture
-def pair(tmp_path: Path) -> Generator[Pair]:
-    with both(tmp_path) as sides:
-        for side in sides:
-            for who in ("tester", "owner"):
-                sign_in(side, who)
-            _seed(side)
-        sides[1].handed_on.clear()
-        yield Pair(sides)
+def sites(tmp_path: Path) -> Generator[Sites]:
+    with serving(tmp_path / "site") as side:
+        for who in ("tester", "owner"):
+            sign_in(side, who)
+        _seed(side)
+        yield Sites(side)
 
 
 def body(reply: str) -> dict[str, Any]:
     return json.loads(reply.partition("\r\n\r\n")[2])
 
 
-def test_an_owner_sees_their_own_sites_alone(pair: Pair) -> None:
-    mine = body(pair.same("mine", get(LIST, "tester")))
+def test_an_owner_sees_their_own_sites_alone(sites: Sites) -> None:
+    mine = body(sites.same("mine", get(LIST, "tester")))
     assert [site["path"] for site in mine["sites"]] == ["public", "private", "over", "bare"]
     assert mine["download"]["remaining"] > 0
     assert [site["live"] for site in mine["sites"]] == [True, True, False, False]
-    assert body(pair.same("the owner's", get(LIST, "owner")))["download"]["remaining"] is None
-    assert body(pair.same("none", get(LIST, "discord")))["sites"] == []
-    assert " 401 " in pair.same("nobody", get(LIST))
-    assert " 403 " in pair.same("without the terms", get(LIST, "second"))
-    computer = body(pair.same("a computer", ask("/gateway/v1/sites")))
+    assert body(sites.same("the owner's", get(LIST, "owner")))["download"]["remaining"] is None
+    assert body(sites.same("none", get(LIST, "discord")))["sites"] == []
+    assert " 401 " in sites.same("nobody", get(LIST))
+    assert " 403 " in sites.same("without the terms", get(LIST, "second"))
+    computer = body(sites.same("a computer", ask("/gateway/v1/sites")))
     assert computer["sites"][0]["url"].startswith(f"{SITE}/sites/")
-    assert " 401 " in pair.same("no computer", ask("/gateway/v1/sites", bearer="Bearer x"))
-    assert pair.sides[1].handed_on == []
-    assert pair.answered == 7
+    assert " 401 " in sites.same("no computer", ask("/gateway/v1/sites", bearer="Bearer x"))
 
 
 CHANGES: dict[str, tuple[int, dict[str, object]]] = {
@@ -202,18 +186,15 @@ CHANGES: dict[str, tuple[int, dict[str, object]]] = {
 
 
 @pytest.mark.parametrize("asks", ["page", "computer"])
-def test_a_change_does_the_same(pair: Pair, asks: str) -> None:
-    before = [_state(side) for side in pair.sides]
+def test_a_change_does_the_same(sites: Sites, asks: str) -> None:
+    before = _state(sites.side)
     for name, (status, change) in CHANGES.items():
         step = post(UPDATE, change, "tester")
         if asks == "computer":
             step = _from_computer("/gateway/v1/sites/update", change)
-        assert f" {status} " in pair.same(name, step), name
-        for side, rows in zip(pair.sides, before, strict=True):
-            _restore(side, rows)
-    assert " 401 " in pair.same("nobody", post(UPDATE, {"id": "$public"}))
-    assert pair.sides[1].handed_on == []
-    assert pair.answered == len(CHANGES) + 1
+        assert f" {status} " in sites.same(name, step), name
+        _restore(sites.side, before)
+    assert " 401 " in sites.same("nobody", post(UPDATE, {"id": "$public"}))
 
 
 def _from_computer(path: str, change: dict[str, object]) -> Step:
@@ -246,27 +227,26 @@ def _restore(side: Side, rows: Rows) -> None:
             db.executemany(f"INSERT INTO {table} VALUES ({marks})", kept)  # ruff: ignore[suspicious-sql-string-construction] - a table's own name
 
 
-def test_a_page_too_large_for_the_hour_is_not_put_online(pair: Pair) -> None:
-    for side in pair.sides:
-        limit = side.site.usage_store().limits.download_bytes_per_hour
-        side.site.usage_store().record_transfer(side.kept["tester profile"], "download", limit - 20)
+def test_a_page_too_large_for_the_hour_is_not_put_online(sites: Sites) -> None:
+    side = sites.side
+    limit = side.site.usage_store().limits.download_bytes_per_hour
+    side.site.usage_store().record_transfer(side.kept["tester profile"], "download", limit - 20)
     for name, change in {
         "published": {"id": "$private", "visibility": "public"},
         "resumed": {"id": "$over", "action": "resume"},
     }.items():
-        pair.same(name, post(UPDATE, change, "tester"))
-    assert " 429 " in pair.same(
+        sites.same(name, post(UPDATE, change, "tester"))
+    assert " 429 " in sites.same(
         "back", post(UPDATE, {"id": "$public", "action": "resume"}, "tester")
     )
-    assert " 200 " in pair.same("a title", post(UPDATE, {"id": "$public", "title": "T"}, "tester"))
-    assert " 200 " in pair.same("one that fits", get("/sites/{private}/", "tester"))
-    refused = pair.same("no more", get("/sites/{public}/"))
+    assert " 200 " in sites.same("a title", post(UPDATE, {"id": "$public", "title": "T"}, "tester"))
+    assert " 200 " in sites.same("one that fits", get("/sites/{private}/", "tester"))
+    refused = sites.same("no more", get("/sites/{public}/"))
     assert " 429 " in refused
     assert "Retry-After: " in refused
-    assert pair.answered == 6
 
 
-def test_a_site_that_is_stopped_is_gone_with_its_files(pair: Pair) -> None:
+def test_a_site_that_is_stopped_is_gone_with_its_files(sites: Sites) -> None:
     for name, status, sent in (
         ("another revision", 409, {"id": "$public", "revision": 1}),
         ("someone else's", 404, {"id": "$owners"}),
@@ -275,14 +255,13 @@ def test_a_site_that_is_stopped_is_gone_with_its_files(pair: Pair) -> None:
         ("again", 404, {"id": "$public"}),
         ("any revision", 200, {"id": "$private"}),
     ):
-        assert f" {status} " in pair.same(name, post(DELETE, sent, "tester")), name
+        assert f" {status} " in sites.same(name, post(DELETE, sent, "tester")), name
     gone = _from_computer("/gateway/v1/sites/delete", {"id": "$bare"})
-    assert body(pair.same("from a computer", gone)) == {"deleted": True}
-    assert " 404 " in pair.same("its page", get("/sites/{public}/"))
-    with closing(sqlite3.connect(pair.sides[1].site.site_store().db_path)) as db:
+    assert body(sites.same("from a computer", gone)) == {"deleted": True}
+    assert " 404 " in sites.same("its page", get("/sites/{public}/"))
+    with closing(sqlite3.connect(sites.side.site.site_store().db_path)) as db:
         left = {site for (site,) in db.execute("SELECT site_id FROM asset")}
-    assert left == {pair.sides[1].kept[name] for name in ("over", "owners", "revoked")}
-    assert pair.answered == 8
+    assert left == {sites.side.kept[name] for name in ("over", "owners", "revoked")}
 
 
 @pytest.mark.parametrize("releases", [True, False])
@@ -291,21 +270,18 @@ def test_a_site_is_put_online_only_while_releases_are_on(
 ) -> None:
     if not releases:
         monkeypatch.setenv("JARVIS_DISABLE_SITE_RELEASES", "1")
-    with both(tmp_path) as sides:
-        for side in sides:
-            _seed(side)
-        sides[1].handed_on.clear()
-        pair = Pair(sides)
+    with serving(tmp_path / "site") as side:
+        _seed(side)
+        sites = Sites(side)
         said = site_api.SAID
         for name, change, words in (
             ("resumed", {"id": "$over", "action": "resume"}, "disabled"),
             ("published", {"id": "$private", "visibility": "public"}, "unreleased"),
         ):
-            reply = pair.same(name, post(UPDATE, change, "tester"))
+            reply = sites.same(name, post(UPDATE, change, "tester"))
             assert (said[words] in reply) is not releases, name
-        pair.same("released", post(UPDATE, {"id": "$public", "action": "release"}, "tester"))
-        pair.same("made", post("/api/sites/create", {"path": "public"}, "tester"))
-        assert sides[1].handed_on == []
+        sites.same("released", post(UPDATE, {"id": "$public", "action": "release"}, "tester"))
+        sites.same("made", post("/api/sites/create", {"path": "public"}, "tester"))
 
 
 VISITS: dict[str, tuple[int, str, str]] = {
@@ -338,64 +314,56 @@ VISITS: dict[str, tuple[int, str, str]] = {
 }
 
 
-def test_visitors_see_the_same(pair: Pair) -> None:
+def test_visitors_see_the_same(sites: Sites) -> None:
     for name, (status, path, who) in VISITS.items():
-        assert f" {status} " in pair.same(name, get(path, who)), name
-    assert pair.sides[1].handed_on == []
-    assert pair.answered == len(VISITS)
-    page = pair.same("a page again", get("/sites/{public}/", extra="Origin: https://a.example\r\n"))
+        assert f" {status} " in sites.same(name, get(path, who)), name
+    page = sites.same(
+        "a page again", get("/sites/{public}/", extra="Origin: https://a.example\r\n")
+    )
     assert page.count("Content-Security-Policy: ") == 1
     assert "sandbox allow-scripts" in page
     assert "allow-same-origin" not in page
-    views = body(pair.same("the count", get(LIST, "tester")))["sites"]
+    views = body(sites.same("the count", get(LIST, "tester")))["sites"]
     assert [site["views_today"] for site in views] == [6, 1, 0, 0]
 
 
-def test_the_types_of_files_are_the_same(pair: Pair) -> None:
+def test_the_types_of_files_are_the_same(sites: Sites) -> None:
     names = {f"f{end}": b"x" for end in (*site_api.CONTENT_TYPES, ".unknown", "")}
-    for side in pair.sides:
-        side.site.site_store().update(side.kept["public"], files=FILES | names)
+    side = sites.side
+    side.site.site_store().update(side.kept["public"], files=FILES | names)
     for name in names:
-        pair.same(name, get("/sites/{public}/" + name))
-    assert pair.answered == len(names)
+        sites.same(name, get("/sites/{public}/" + name))
 
 
-def test_a_link_is_never_logged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
+def test_a_link_is_never_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level("DEBUG")
-    lines: list[Counter[Line]] = []
-    for rust in (False, True):
-        caplog.clear()
-        with serving(tmp_path / str(rust), rust=rust) as side:
-            _seed(side)
-            side.send(get("/sites/{private}/", "tester")(side))
-            side.send(get("/sites/{public}/none")(side))
-            assert wait_until(lambda: len(told(caplog)) >= 2, 5)
-            lines.append(alike_lines(side, caplog))
-            assert side.kept["private"] not in caplog.text
-            assert side.kept["public"] not in caplog.text
-    assert lines[1] == lines[0]
-    assert {dict(line)["route"] for line in lines[0]} == {"/sites/*"}
+    with serving(tmp_path) as side:
+        _seed(side)
+        side.send(get("/sites/{private}/", "tester")(side))
+        side.send(get("/sites/{public}/none")(side))
+        assert wait_until(lambda: len(told()) >= 2, 5)
+        lines = alike_lines(side)
+        assert side.kept["private"] not in log_text()
+        assert side.kept["public"] not in log_text()
+    held("lines", lines)
+    assert {dict(line)["route"] for line in lines} == {"/sites/*"}
 
 
-def test_visitors_who_take_nothing_share_one_copy(pair: Pair) -> None:
-    side = pair.sides[1]
-    assert side.front
+def test_visitors_who_take_nothing_share_one_copy(sites: Sites) -> None:
+    side = sites.side
     large = b"x" * (8 << 20)
     side.site.site_store().update(
         side.kept["owners"], files={"index.html": PAGE, "large.pdf": large}
     )
-    pid = side.front.pid
+    pid = side.server.pid
 
-    def held() -> int:
+    def memory() -> int:
         words = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
         found = re.search(r"VmRSS:\s+(\d+) kB", words)
         assert found
         return int(found[1]) << 10
 
-    before = held()
+    before = memory()
     visitors = [socket.create_connection(("127.0.0.1", side.port), timeout=8) for _ in range(24)]
     try:
         for visitor in visitors[1:]:  # the first one reads all of it at the end
@@ -404,7 +372,7 @@ def test_visitors_who_take_nothing_share_one_copy(pair: Pair) -> None:
             visitor.sendall(get("/sites/{owners}/large.pdf")(side).encode())
         for visitor in visitors:
             assert visitor.recv(12) == b"HTTP/1.1 200"
-        grown = held() - before
+        grown = memory() - before
         assert grown < 6 * len(large), f"{grown >> 20} MiB for {len(visitors)} visitors"
         first = visitors[0]
         got = b""
@@ -419,10 +387,10 @@ def test_visitors_who_take_nothing_share_one_copy(pair: Pair) -> None:
 
 @pytest.mark.parametrize("how", ["deleted", "private", "revoked", "over", "another release"])
 def test_what_is_still_being_sent_to_someone_is_gone_for_everyone_else(
-    pair: Pair, how: str
+    sites: Sites, how: str
 ) -> None:
     """Its bytes are in memory then, and no later visitor may get them."""
-    side = pair.sides[1]
+    side = sites.side
     page = b"the first" + b"x" * (8 << 20)
     side.site.site_store().update(side.kept["public"], files={"index.html": page})
     seen = get("/sites/{public}/")(side)
@@ -448,8 +416,8 @@ def test_what_is_still_being_sent_to_someone_is_gone_for_everyone_else(
     assert b"the first" not in reply
 
 
-def test_a_revoked_accounts_sites_go_dark(pair: Pair) -> None:
-    assert " 200 " in pair.same("before", get("/sites/{public}/"))
-    for side in pair.sides:
-        side.store.revoke_entry("google", TESTER)
-    assert " 404 " in pair.same("after", get("/sites/{public}/"))
+def test_a_revoked_accounts_sites_go_dark(sites: Sites) -> None:
+    assert " 200 " in sites.same("before", get("/sites/{public}/"))
+    side = sites.side
+    side.store.revoke_entry("google", TESTER)
+    assert " 404 " in sites.same("after", get("/sites/{public}/"))

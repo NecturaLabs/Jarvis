@@ -3,7 +3,6 @@
 import contextlib
 import datetime as dt
 import json
-import logging
 import re
 import socket
 import sqlite3
@@ -29,12 +28,12 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 from cryptography.x509.oid import NameOID
-from front_program import needs_program
+from front_server import log_text, needs_program
 from front_sides import Side, kept_files, serving
+from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import settle, wait_until
 
-from jarvis import logfiles
 from jarvis.config import ModelConfig
 from jarvis.efforts import Routing
 from jarvis.model import StrataModel
@@ -257,27 +256,22 @@ class Pair:
 
 
 @contextmanager
-def model_pair(
-    root: Path, *, rust: bool, research: ResearchGateway | None = None
-) -> Generator[Pair]:
+def model_pair(root: Path, *, research: ResearchGateway | None = None) -> Generator[Pair]:
     """Run a server with a model server of its own, and three accounts with a computer each."""
     strata = Strata()
     with strata.serving():
         config = ModelConfig(base_url=strata.address, model="the-owners-own", request_timeout_s=5)
         model = StrataModel(config, "the owner's key", efforts=Routing(("low", "high")))
-        with serving(root, rust=rust, model=model, research=research) as side:
+        with serving(root, model=model, research=research) as side:
             for who in ("owner", "tester", "second"):
                 sign_in(side, who)
             yield Pair(side, strata)
 
 
 @pytest.fixture
-def pairs(tmp_path: Path) -> Generator[tuple[Pair, Pair]]:
-    with (
-        model_pair(tmp_path / "python", rust=False) as python,
-        model_pair(tmp_path / "rust", rust=True) as rust,
-    ):
-        yield python, rust
+def pair(tmp_path: Path) -> Generator[Pair]:
+    with model_pair(tmp_path) as made:
+        yield made
 
 
 def _call(how: str, **more: object) -> dict[str, object]:
@@ -322,12 +316,11 @@ def _alike(reply: bytes) -> str:
 type Asked = Callable[[Side], str]
 
 
-def _alike_on_both(pairs: tuple[Pair, Pair], name: str, step: Asked) -> str:
-    python, rust = (_alike(pair.side.send(step(pair.side))) for pair in pairs)
-    assert rust == python, name
-    assert not pairs[1].side.handed_on, name
-    assert REAL_NAME not in rust
-    return rust
+def _as_before(pair: Pair, name: str, step: Asked) -> str:
+    now = _alike(pair.side.send(step(pair.side)))
+    held(name, now)
+    assert REAL_NAME not in now
+    return now
 
 
 def _kept(pair: Pair) -> dict[str, str]:
@@ -347,20 +340,20 @@ def calls_of(pair: Pair) -> list[tuple[object, ...]]:
     ]
 
 
-def test_a_streamed_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pair]) -> None:
+def test_a_streamed_answer_is_the_same_and_costs_the_same(pair: Pair) -> None:
     for how in (*STREAMS, *(f"refuses {name}" for name in WHOLE if WHOLE[name][0] >= 400), "lost"):
         step = ask(COMPLETIONS, _call(how, stream=True))
-        _alike_on_both(pairs, how, step)
-        assert calls_of(pairs[1]) == calls_of(pairs[0]), how
-    python, rust = (_kept(pair) for pair in pairs)
-    assert rust == python
+        _as_before(pair, how, step)
+        held(f"{how}, counted", calls_of(pair))
+    now = _kept(pair)
+    held("all", now)
 
 
-def test_a_whole_answer_is_the_same_and_costs_the_same(pairs: tuple[Pair, Pair]) -> None:
+def test_a_whole_answer_is_the_same_and_costs_the_same(pair: Pair) -> None:
     for how in (*WHOLE, "lost"):
         step = ask(COMPLETIONS, _call(how))
-        _alike_on_both(pairs, how, step)
-        assert calls_of(pairs[1]) == calls_of(pairs[0]), how
+        _as_before(pair, how, step)
+        held(f"{how}, counted", calls_of(pair))
 
 
 SENT: list[dict[str, object]] = [
@@ -404,45 +397,43 @@ REFUSED: list[object] = [
 ]
 
 
-def test_an_answer_the_model_server_never_gives_is_not_free(pairs: tuple[Pair, Pair]) -> None:
+def test_an_answer_the_model_server_never_gives_is_not_free(pair: Pair) -> None:
     for stream in (True, False):
         for name in ("lost", "no JSON", "a list"):
             if stream and name != "lost":
                 continue
             step = ask(COMPLETIONS, _call(name, stream=stream))
-            said = _alike_on_both(pairs, name, step)
+            said = _as_before(pair, name, step)
             assert " 502 " in said.splitlines()[0], name
             assert "what?" not in said
-    python, rust = (calls_of(pair) for pair in pairs)
-    assert rust == python
-    assert [prompt > 0 for _, _, prompt, *_ in cast("list[tuple[Any, ...]]", rust)] == [True] * 5
+    now = calls_of(pair)
+    held("all", now)
+    assert [prompt > 0 for _, _, prompt, *_ in cast("list[tuple[Any, ...]]", now)] == [True] * 5
 
 
-def test_the_model_server_is_sent_the_same(pairs: tuple[Pair, Pair]) -> None:
+def test_the_model_server_is_sent_the_same(pair: Pair) -> None:
     for body in SENT:
-        _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body))
-        python, rust = (pair.strata.heard[-1] for pair in pairs)
-        assert rust == python, body
-        assert rust[1]["Authorization"] == "Bearer the owner's key"
-        assert rust[2]["model"] == "the-owners-own"
+        _as_before(pair, repr(body), ask(COMPLETIONS, body))
+        now = pair.strata.heard[-1]
+        held(body, now)
+        assert now[1]["Authorization"] == "Bearer the owner's key"
+        assert now[2]["model"] == "the-owners-own"
     odd = _call("plain", reasoning_effort="x" * 65)
-    _alike_on_both(pairs, "an effort that is none", ask(COMPLETIONS, odd))
-    assert pairs[1].strata.heard[-1] == pairs[0].strata.heard[-1]
+    _as_before(pair, "an effort that is none", ask(COMPLETIONS, odd))
+    held("heard", pair.strata.heard[-1])
     said = json.dumps(_call("plain")).replace('"plain"', '"plain", "name": "\\ud83d"')
-    halved = _alike_on_both(pairs, "half a letter", ask(COMPLETIONS, said))
+    halved = _as_before(pair, "half a letter", ask(COMPLETIONS, said))
     assert " 400 " in halved.splitlines()[0]
     twice = '{"n": 1, "messages": [], "messages": [{"role": "user", "content": "plain"}]}'
-    _alike_on_both(pairs, "said twice", ask(COMPLETIONS, twice))
-    python, rust = (pair.strata.heard for pair in pairs)
-    assert rust == python
+    _as_before(pair, "said twice", ask(COMPLETIONS, twice))
+    now = pair.strata.heard
+    held("all", now)
 
 
 @pytest.mark.parametrize("stream", [False, True])
-def test_a_call_names_no_file_or_address_to_the_model_server(
-    pairs: tuple[Pair, Pair], *, stream: bool
-) -> None:
+def test_a_call_names_no_file_or_address_to_the_model_server(pair: Pair, *, stream: bool) -> None:
     """The model server opens those by itself, on the owner's PC."""
-    held = {"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}
+    picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,eA=="}}
     text = {"type": "text", "text": "Look"}
     said = {"role": "user", "content": "plain"}
 
@@ -450,45 +441,41 @@ def test_a_call_names_no_file_or_address_to_the_model_server(
         messages = [{"role": "user", "content": content}, said]
         return {"messages": messages, "stream": stream, **more}
 
-    for content in (None, "words", [], [held], [text, held]):
-        _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)))
-        python, rust = (pair.strata.heard.pop() for pair in pairs)
-        assert rust == python
-        assert rust[2]["messages"][0]["content"] == content
+    for content in (None, "words", [], [picture], [text, picture]):
+        _as_before(pair, repr(content), ask(COMPLETIONS, body(content)))
+        now = pair.strata.heard.pop()
+        held("all", now)
+        assert now[2]["messages"][0]["content"] == content
     for content in ([text, {"type": "image_url", "image_url": {"url": "/home/me/x.png"}}], 5):
-        said_no = _alike_on_both(pairs, repr(content), ask(COMPLETIONS, body(content)))
+        said_no = _as_before(pair, repr(content), ask(COMPLETIONS, body(content)))
         assert " 400 " in said_no.splitlines()[0]
     # What is said twice is read in one way by one server and in another by the next.
-    outside, inside = '{"url": "/home/me/x.png"}', json.dumps(held["image_url"])
+    outside, inside = '{"url": "/home/me/x.png"}', json.dumps(picture["image_url"])
     for one, other in ((outside, inside), (inside, outside)):
         for name in ("image_url", "image\\u005furl"):
             part = f'{{"type": "image_url", "{name}": {one}, "image_url": {other}}}'
             words = f'{{"messages": [{{"role": "user", "content": [{part}]}}]}}'
-            rust = pairs[1].side
-            assert b"HTTP/1.1 400 " in rust.send(ask(COMPLETIONS, words)(rust))
-    assert not any(pair.strata.heard for pair in pairs)
+            assert b"HTTP/1.1 400 " in pair.side.send(ask(COMPLETIONS, words)(pair.side))
+    assert not pair.strata.heard
     own = {"strata_prefix": 1, "strata_mcp": True, "strata_tune": {"a": 1}}
-    _alike_on_both(pairs, "its own", ask(COMPLETIONS, body("x", **own)))
-    for pair in pairs:
-        assert not [name for name in pair.strata.heard[-1][2] if name.startswith("strata_")]
+    _as_before(pair, "its own", ask(COMPLETIONS, body("x", **own)))
+    assert not [name for name in pair.strata.heard[-1][2] if name.startswith("strata_")]
 
 
-def test_a_call_that_nests_too_deep_is_refused(pairs: tuple[Pair, Pair]) -> None:
-    rust = pairs[1].side
+def test_a_call_that_nests_too_deep_is_refused(pair: Pair) -> None:
+    side = pair.side
     for depth, status in ((100, 200), (200, 400), (1_000_000, 400)):
         deep = "[" * depth + "]" * depth
         said_before = '{"role": "user", "content": "[[["}, {"role": "user", "content": "plain"}'
         words = f'{{"tools": [{{"a": {deep}}}], "messages": [{said_before}]}}'
-        said = rust.send(ask(COMPLETIONS, words)(rust))
+        said = side.send(ask(COMPLETIONS, words)(side))
         assert said.startswith(f"HTTP/1.1 {status} ".encode()), depth
-    assert not rust.handed_on
-    assert len(pairs[1].strata.heard) == 1
+    assert len(pair.strata.heard) == 1
 
 
 def memory(side: Side, what: str = "VmRSS") -> int:
     """Return how much memory the program holds now, in MiB."""
-    assert side.front is not None
-    status = Path(f"/proc/{side.front.pid}/status").read_text(encoding="ascii")
+    status = Path(f"/proc/{side.server.pid}/status").read_text(encoding="ascii")
     return int(re.findall(rf"{what}:\s+(\d+) kB", status)[0]) // 1024
 
 
@@ -499,29 +486,25 @@ def peak(side: Side) -> int:
 
 def forget_peak(side: Side) -> None:
     """Begin to measure the most memory anew, from what the program holds now."""
-    assert side.front is not None
-    Path(f"/proc/{side.front.pid}/clear_refs").write_text("5", encoding="ascii")
+    Path(f"/proc/{side.server.pid}/clear_refs").write_text("5", encoding="ascii")
 
 
 @pytest.mark.parametrize("ends", ["]}", "}"])  # and one that is no JSON at its very end
-def test_many_small_values_take_no_more_memory_than_the_body(
-    pairs: tuple[Pair, Pair], ends: str
-) -> None:
-    rust = pairs[1].side
-    before = peak(rust)
+def test_many_small_values_take_no_more_memory_than_the_body(pair: Pair, ends: str) -> None:
+    side = pair.side
+    before = peak(side)
     size = 8 * 1024 * 1024
     many = '{"":0},' * (size // 7)
     said = '{"role": "user", "content": "no usage"}'
     call = f'{{"messages": [{said}], "tools": [{many} {{}}{ends}'
     status = 200 if ends == "]}" else 400
-    assert f" {status} ".encode() in rust.send(ask(COMPLETIONS, call)(rust))[:20]
+    assert f" {status} ".encode() in side.send(ask(COMPLETIONS, call)(side))[:20]
     named = ",".join(f'"{number}":0' for number in range(size // 12))
-    assert b" 400 " in rust.send(ask(COMPLETIONS, f"{{{named}}}")(rust))[:20]
+    assert b" 400 " in side.send(ask(COMPLETIONS, f"{{{named}}}")(side))[:20]
     calls = f'[{{"role": "assistant", "tool_calls": [{many} {{}}]}}, {said}]'
     guessed = f'{{"stream": true, "messages": {calls}}}'  # what it cost is a guess
-    assert b" 200 " in rust.send(ask(COMPLETIONS, guessed)(rust))[:20]
-    assert not rust.handed_on
-    assert peak(rust) - before < 80
+    assert b" 200 " in side.send(ask(COMPLETIONS, guessed)(side))[:20]
+    assert peak(side) - before < 80
 
 
 def cannot_count(pair: Pair) -> None:
@@ -536,19 +519,18 @@ def cannot_count(pair: Pair) -> None:
         db.commit()
 
 
-def test_a_call_that_cannot_be_counted_is_not_given_away(pairs: tuple[Pair, Pair]) -> None:
-    for pair in pairs:
-        cannot_count(pair)
-        whole = pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
-        assert b" you" not in whole
-        streamed = pair.side.send(ask(COMPLETIONS, _call("plain", stream=True))(pair.side))
-        assert b"[DONE]" not in streamed
-        assert b"usage" not in streamed
+def test_a_call_that_cannot_be_counted_is_not_given_away(pair: Pair) -> None:
+    cannot_count(pair)
+    whole = pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
+    assert b" you" not in whole
+    streamed = pair.side.send(ask(COMPLETIONS, _call("plain", stream=True))(pair.side))
+    assert b"[DONE]" not in streamed
+    assert b"usage" not in streamed
 
 
-def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> None:
+def test_what_is_no_call_is_refused_and_not_sent(pair: Pair) -> None:
     for body in REFUSED:
-        said = _alike_on_both(pairs, repr(body), ask(COMPLETIONS, body))
+        said = _as_before(pair, repr(body), ask(COMPLETIONS, body))
         assert " 400 " in said.splitlines()[0]
     over = f"Content-Length: {MAX_CALL_BODY + 1}\r\n"
 
@@ -562,15 +544,15 @@ def test_what_is_no_call_is_refused_and_not_sent(pairs: tuple[Pair, Pair]) -> No
         ("with a query", ask(COMPLETIONS + "?a=1", _call("plain")), 403),
         ("read", ask(COMPLETIONS), 404),
     ):
-        said = _alike_on_both(pairs, name, step)
+        said = _as_before(pair, name, step)
         assert f" {status} " in said.splitlines()[0], name
-    assert not any(pair.strata.heard for pair in pairs)
-    assert all(len(calls_of(pair)) == 1 for pair in pairs)  # the seeded one
+    assert not pair.strata.heard
+    assert len(calls_of(pair)) == 1  # the seeded one
 
 
-def test_limits_and_warnings_are_the_same(pairs: tuple[Pair, Pair]) -> None:
+def test_limits_and_warnings_are_the_same(pair: Pair) -> None:
     step = ask(COMPLETIONS, _call("plain", stream=True))
-    limits = pairs[0].side.site.usage_store().limits
+    limits = pair.side.site.usage_store().limits
     five, week = limits.t1.five_hours or 0, limits.t1.week or 0
     for name, more, status, words in (
         ("near five hours", int(five * 0.8), 200, "X-Jarvis-Usage-Warning: You've used 80% of"),
@@ -578,15 +560,14 @@ def test_limits_and_warnings_are_the_same(pairs: tuple[Pair, Pair]) -> None:
         ("past five hours", five // 10, 429, "You've reached your 5-hour limit."),
         ("past the week", week, 429, "You've reached your weekly limit."),
     ):
-        for pair in pairs:
-            usage = pair.side.site.usage_store()
-            usage.record(pair.side.kept["tester profile"], Spent(more, 0, 0))
-        said = _alike_on_both(pairs, name, step)
+        usage = pair.side.site.usage_store()
+        usage.record(pair.side.kept["tester profile"], Spent(more, 0, 0))
+        said = _as_before(pair, name, step)
         assert f" {status} " in said.splitlines()[0], name
         assert words in said, name
 
 
-def test_the_model_list_is_the_same(pairs: tuple[Pair, Pair]) -> None:
+def test_the_model_list_is_the_same(pair: Pair) -> None:
     known = {"id": REAL_NAME, "path": "/home/me", "context_length": 65536}
     for listed in (
         {"data": [{**known, "status": {"value": "loaded"}}]},
@@ -601,35 +582,30 @@ def test_the_model_list_is_the_same(pairs: tuple[Pair, Pair]) -> None:
         [],
         "words",
     ):
-        for pair in pairs:
-            pair.strata.listed = json.dumps(listed).encode()
-        said = _alike_on_both(pairs, repr(listed), ask(MODELS))
+        pair.strata.listed = json.dumps(listed).encode()
+        said = _as_before(pair, repr(listed), ask(MODELS))
         assert (" 502 " in said) == (listed in ({"data": None}, [], "words")), listed
-    for pair in pairs:
-        pair.strata.status = 500
-    _alike_on_both(pairs, "failing", ask(MODELS))
-    _alike_on_both(pairs, "with a query", ask(MODELS + "?a"))
+    pair.strata.status = 500
+    _as_before(pair, "failing", ask(MODELS))
+    _as_before(pair, "with a query", ask(MODELS + "?a"))
 
 
 def test_a_model_server_that_is_not_there_is_told_as_not_started(tmp_path: Path) -> None:
-    said: list[list[str]] = []
-    for rust in (False, True):
-        with model_pair(tmp_path / str(rust), rust=rust) as pair:
-            address = pair.strata.address
-        said.append([])
-        config = ModelConfig(base_url=address, model="m")  # nobody listens there any more
-        root = tmp_path / f"{rust} away"
-        with serving(root, rust=rust, model=StrataModel(config, "k")) as side:
-            sign_in(side, "tester")
-            for step in (
-                ask(COMPLETIONS, _call("plain")),
-                ask(COMPLETIONS, _call("plain", stream=True)),
-                ask(MODELS),
-            ):
-                said[-1].append(_alike(side.send(step(side))))
-            assert not side.site.usage_store().calls(side.kept["tester profile"])[1:]
-    assert said[0] == said[1]
-    assert all("Jarvis-Dispatch: not-started" in reply for reply in said[1][:2])
+    with model_pair(tmp_path / "gone") as pair:
+        address = pair.strata.address
+    said: list[str] = []
+    config = ModelConfig(base_url=address, model="m")  # nobody listens there any more
+    with serving(tmp_path / "away", model=StrataModel(config, "k")) as side:
+        sign_in(side, "tester")
+        steps = (
+            ask(COMPLETIONS, _call("plain")),
+            ask(COMPLETIONS, _call("plain", stream=True)),
+            ask(MODELS),
+        )
+        said.extend(_alike(side.send(step(side))) for step in steps)
+        assert not side.site.usage_store().calls(side.kept["tester profile"])[1:]
+    held("said", said)
+    assert all("Jarvis-Dispatch: not-started" in reply for reply in said[:2])
 
 
 def _certificate(
@@ -683,7 +659,7 @@ def _certificate(
 
 
 @contextmanager
-def _far(root: Path, *, rust: bool, shows: tuple[Path, Path], trusts: Path) -> Generator[Pair]:
+def _far(root: Path, *, shows: tuple[Path, Path], trusts: Path) -> Generator[Pair]:
     """A model server on another machine, as far as the settings say, over TLS."""
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(*shows)
@@ -691,7 +667,7 @@ def _far(root: Path, *, rust: bool, shows: tuple[Path, Path], trusts: Path) -> G
     with strata.serving(tls):
         config = ModelConfig(base_url=strata.address, model="far", request_timeout_s=5)
         model = StrataModel(config, "the owner's key", remote=True, tls_ca=trusts)
-        with serving(root, rust=rust, model=model) as side:
+        with serving(root, model=model) as side:
             sign_in(side, "tester")
             yield Pair(side, strata)
 
@@ -720,21 +696,13 @@ def test_a_model_server_on_another_machine_is_asked_only_when_it_shows_who_it_is
         ("no file", own, made / "missing.pem", 502),
         ("a file without one", own, nothing, 502),
     ):
-        said: list[list[str]] = []
-        for rust in (False, True):
-            root = tmp_path / f"{name} {rust}"
-            with _far(root, rust=rust, shows=shows, trusts=trusts) as pair:
-                pair.strata.listed = b'{"data": [{"id": "m"}]}'
-                steps = [
-                    ask(COMPLETIONS, _call("plain", stream=stream)) for stream in (True, False)
-                ]
-                said.append(
-                    [_alike(pair.side.send(step(pair.side))) for step in (*steps, ask(MODELS))]
-                )
-                assert len(pair.strata.heard) == (3 if status == 200 else 0), name
-                assert not pair.side.handed_on, name
-        assert said[1] == said[0], name
-        assert f" {status} " in said[1][0].splitlines()[0], name
+        with _far(tmp_path / name, shows=shows, trusts=trusts) as pair:
+            pair.strata.listed = b'{"data": [{"id": "m"}]}'
+            steps = [ask(COMPLETIONS, _call("plain", stream=stream)) for stream in (True, False)]
+            said = [_alike(pair.side.send(step(pair.side))) for step in (*steps, ask(MODELS))]
+            assert len(pair.strata.heard) == (3 if status == 200 else 0), name
+        held(name, said)
+        assert f" {status} " in said[0].splitlines()[0], name
 
 
 def test_a_certificate_that_is_renewed_counts_at_once(tmp_path: Path) -> None:
@@ -743,11 +711,10 @@ def test_a_certificate_that_is_renewed_counts_at_once(tmp_path: Path) -> None:
     trusted = made / "trusted.pem"
     trusted.write_bytes(leaf[0].read_bytes())
     step = ask(COMPLETIONS, _call("plain"))
-    with _far(tmp_path / "side", rust=True, shows=own, trusts=trusted) as pair:
+    with _far(tmp_path / "side", shows=own, trusts=trusted) as pair:
         assert b" 503 " in pair.side.send(step(pair.side))[:20]
         trusted.write_bytes(own[0].read_bytes())
         assert b" 200 " in pair.side.send(step(pair.side))[:20]
-        assert not pair.side.handed_on
 
 
 def test_a_trusted_certificate_that_runs_out_counts_no_longer(tmp_path: Path) -> None:
@@ -756,7 +723,7 @@ def test_a_trusted_certificate_that_runs_out_counts_no_longer(tmp_path: Path) ->
     signer = _certificate(made, days=soon)
     ends = time.time() + 4
     signed = _certificate(made, signs=False, by=signer[0].stem)
-    with _far(tmp_path / "side", rust=True, shows=signed, trusts=signer[0]) as pair:
+    with _far(tmp_path / "side", shows=signed, trusts=signer[0]) as pair:
 
         def answers(how: str) -> bytes:
             return pair.side.send(ask(COMPLETIONS, _call(how, stream=True))(pair.side))
@@ -768,22 +735,19 @@ def test_a_trusted_certificate_that_runs_out_counts_no_longer(tmp_path: Path) ->
 
 
 def test_a_model_server_elsewhere_must_be_on_a_private_network(tmp_path: Path) -> None:
-    said: list[list[str]] = []
-    for rust in (False, True):
-        # An address of the documentation's own, which nobody has.
-        config = ModelConfig(model="far", request_timeout_s=5)
-        config = config.model_copy(update={"base_url": "https://192.0.2.1/v1"})
-        model = StrataModel(config, "k", remote=True)
-        with serving(tmp_path / str(rust), rust=rust, model=model) as side:
-            sign_in(side, "tester")
-            began = time.monotonic()
-            steps = (ask(COMPLETIONS, _call("plain")), ask(MODELS))
-            said.append([_alike(side.send(step(side))) for step in steps])
-            assert time.monotonic() - began < 1.5  # nobody was called
-            assert len(side.site.usage_store().calls()) == 1
-            assert not side.handed_on
-    assert said[0] == said[1]
-    assert all(" 502 " in reply.splitlines()[0] for reply in said[1])
+    # An address of the documentation's own, which nobody has.
+    config = ModelConfig(model="far", request_timeout_s=5)
+    config = config.model_copy(update={"base_url": "https://192.0.2.1/v1"})
+    model = StrataModel(config, "k", remote=True)
+    with serving(tmp_path, model=model) as side:
+        sign_in(side, "tester")
+        began = time.monotonic()
+        steps = (ask(COMPLETIONS, _call("plain")), ask(MODELS))
+        said = [_alike(side.send(step(side))) for step in steps]
+        assert time.monotonic() - began < 1.5  # nobody was called
+        assert len(side.site.usage_store().calls()) == 1
+    held("said", said)
+    assert all(" 502 " in reply.splitlines()[0] for reply in said)
 
 
 def _open(pair: Pair, step: Asked) -> socket.socket:
@@ -792,45 +756,46 @@ def _open(pair: Pair, step: Asked) -> socket.socket:
     return client
 
 
-def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pairs: tuple[Pair, Pair]) -> None:
+def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pair: Pair) -> None:
     waits, plain = (ask(COMPLETIONS, _call(how, stream=True)) for how in ("waits", "plain"))
-    for pair in pairs:
-        with _open(pair, waits) as client:
-            assert b"200 OK" in client.recv(20)
-            busy = _alike(pair.side.send(plain(pair.side)))
-            assert " 409 " in busy.splitlines()[0]
-            assert "Jarvis-Dispatch: not-started" in busy
-    rust = pairs[1]
-    assert rust.strata.left.wait(5)  # without a word more from the model
+    with _open(pair, waits) as client:
+        assert b"200 OK" in client.recv(20)
+        busy = _alike(pair.side.send(plain(pair.side)))
+        assert " 409 " in busy.splitlines()[0]
+        assert "Jarvis-Dispatch: not-started" in busy
+    assert pair.strata.left.wait(5)  # without a word more from the model
     assert wait_until(
-        lambda: not rust.side.site.chat.holds(f"{rust.side.kept['tester profile']}:cli")
+        lambda: not pair.side.site.chat.holds(f"{pair.side.kept['tester profile']}:cli")
     )
-    assert wait_until(lambda: len(calls_of(rust)) == 2)
-    kind, channel, _prompt, completion, _cached, _counted = calls_of(rust)[-1]
+    assert wait_until(lambda: len(calls_of(pair)) == 2)
+    kind, channel, _prompt, completion, _cached, _counted = calls_of(pair)[-1]
     assert (kind, channel, completion) == ("its computer", "cli", 1)
-    assert " 200 " in _alike(rust.side.send(plain(rust.side))).splitlines()[0]
+    assert " 200 " in _alike(pair.side.send(plain(pair.side))).splitlines()[0]
 
 
-@pytest.mark.parametrize("stream", [True, False])
-@pytest.mark.parametrize("how", ["thinks", "slowly"])
+@pytest.mark.parametrize(  # and what the same cost in the server that was in Python
+    ("how", "stream", "most"),
+    [
+        ("thinks", True, (10, 1)),
+        ("thinks", False, (100, 7)),
+        ("slowly", True, (10, 2)),
+        ("slowly", False, (10, 0)),
+    ],
+)
 def test_leaving_costs_something_and_no_more_than_before(
-    pairs: tuple[Pair, Pair], how: str, *, stream: bool
+    pair: Pair, how: str, *, stream: bool, most: tuple[int, int]
 ) -> None:
     step = ask(COMPLETIONS, _call(how, stream=stream))
-    costs: list[tuple[int, int]] = []
-    for pair in pairs:
-        with _open(pair, step) as client:
-            assert wait_until(lambda pair=pair: bool(pair.strata.heard))
-            if how == "slowly" and stream:
-                assert b"200 OK" in client.recv(20)
-        settle(0.1)
-        pair.strata.go_on.set()
-        assert wait_until(lambda pair=pair: len(calls_of(pair)) == 2)
-        _kind, _channel, prompt, completion, _cached, _counted = calls_of(pair)[-1]
-        costs.append((cast("int", prompt), cast("int", completion)))
-    (prompt_before, completion_before), (prompt, completion) = costs
-    assert 0 < prompt <= prompt_before
-    assert completion <= completion_before
+    with _open(pair, step) as client:
+        assert wait_until(lambda: bool(pair.strata.heard))
+        if how == "slowly" and stream:
+            assert b"200 OK" in client.recv(20)
+    settle(0.1)
+    pair.strata.go_on.set()
+    assert wait_until(lambda: len(calls_of(pair)) == 2)
+    _kind, _channel, prompt, completion, _cached, _counted = calls_of(pair)[-1]
+    assert 0 < cast("int", prompt) <= most[0]
+    assert cast("int", completion) <= most[1]
 
 
 def test_leaving_before_the_model_server_is_reached_costs_nothing(tmp_path: Path) -> None:
@@ -841,7 +806,7 @@ def test_leaving_before_the_model_server_is_reached_costs_nothing(tmp_path: Path
             waiting.connect_ex(full.getsockname())
         address = f"http://127.0.0.1:{full.getsockname()[1]}/v1"
         config = ModelConfig(base_url=address, model="m", request_timeout_s=30)
-        with serving(tmp_path, rust=True, model=StrataModel(config, "k")) as side:
+        with serving(tmp_path, model=StrataModel(config, "k")) as side:
             sign_in(side, "tester")
             key = f"{side.kept['tester profile']}:cli"
             step = ask(COMPLETIONS, _call("plain", stream=True))
@@ -854,57 +819,46 @@ def test_leaving_before_the_model_server_is_reached_costs_nothing(tmp_path: Path
             assert len(side.site.usage_store().calls()) == 1  # the seeded one
 
 
-def test_the_next_call_finds_the_turn_free(pairs: tuple[Pair, Pair]) -> None:
-    rust = pairs[1].side
+def test_the_next_call_finds_the_turn_free(pair: Pair) -> None:
+    side = pair.side
     for stream in (True, False):
         step = ask(COMPLETIONS, _call("plain", stream=stream))
-        assert all(b"HTTP/1.1 200 " in rust.send(step(rust)) for _ in range(30))
+        assert all(b"HTTP/1.1 200 " in side.send(step(side)) for _ in range(30))
 
 
-def test_a_call_left_in_line_is_never_sent(pairs: tuple[Pair, Pair]) -> None:
-    rust = pairs[1]
-    chat, stop = rust.side.site.chat, threading.Event()
+def test_a_call_left_in_line_is_never_sent(pair: Pair) -> None:
+    chat, stop = pair.side.site.chat, threading.Event()
     step = ask(COMPLETIONS, _call("plain", stream=True))
     with chat.claim("another", "0" * 32, stop):
-        with _open(rust, step):
-            key = f"{rust.side.kept['tester profile']}:cli"
+        with _open(pair, step):
+            key = f"{pair.side.kept['tester profile']}:cli"
             assert wait_until(lambda: chat.holds(key))
             time.sleep(0.1)
         assert wait_until(lambda: not chat.holds(key), timeout_s=5)
-    assert not rust.strata.heard
+    assert not pair.strata.heard
     chat.drain()
-    said = _alike(rust.side.send(step(rust.side)))
+    said = _alike(pair.side.send(step(pair.side)))
     assert " 503 " in said.splitlines()[0]
     assert "The server is busy. Try again shortly." in said
 
 
-def test_a_call_is_logged_with_its_tokens_and_not_a_word(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    caplog.set_level(logging.DEBUG)
-    seen: list[list[tuple[object, ...]]] = []
-    for rust in (False, True):
-        caplog.clear()
-        with model_pair(tmp_path / str(rust), rust=rust) as pair:
-            for how in ("plain", "no usage", "refuses fails", "refuses too long"):
-                pair.side.send(ask(COMPLETIONS, _call(how, stream=True))(pair.side))
-            pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
-        lines = [json.loads(line) for line in caplog.text.splitlines()]
-        keys = ("outcome", "prompt_tokens", "cached_tokens", "completion_tokens")
-        ended = [line for line in lines if line.get("event") == "gateway.call.ended"]
-        seen.append([tuple(line.get(key) for key in keys) for line in ended])
-        assert all(line["waited_ms"] >= 0 and line["duration_ms"] >= 0 for line in ended)
-        assert not any(words in caplog.text for words in ("no usage", "the owner's key"))
-    assert seen[0] == seen[1]
-    assert [outcome for outcome, *_ in seen[1]] == ["ok", "ok", "failed", "failed", "ok"]
+def test_a_call_is_logged_with_its_tokens_and_not_a_word(tmp_path: Path) -> None:
+    with model_pair(tmp_path) as pair:
+        for how in ("plain", "no usage", "refuses fails", "refuses too long"):
+            pair.side.send(ask(COMPLETIONS, _call(how, stream=True))(pair.side))
+        pair.side.send(ask(COMPLETIONS, _call("plain"))(pair.side))
+    lines = [json.loads(line) for line in log_text().splitlines()]
+    keys = ("outcome", "prompt_tokens", "cached_tokens", "completion_tokens")
+    ended = [line for line in lines if line.get("event") == "gateway.call.ended"]
+    seen = [tuple(line.get(key) for key in keys) for line in ended]
+    assert all(line["waited_ms"] >= 0 and line["duration_ms"] >= 0 for line in ended)
+    assert not any(words in log_text() for words in ("no usage", "the owner's key"))
+    held("seen", seen)
+    assert [outcome for outcome, *_ in seen] == ["ok", "ok", "failed", "failed", "ok"]
 
 
 @pytest.mark.parametrize("stream", [True, False])
-def test_the_users_words_are_kept_for_the_computers_look_ups(
-    pairs: tuple[Pair, Pair], caplog: pytest.LogCaptureFixture, *, stream: bool
-) -> None:
-    caplog.set_level(logging.DEBUG)
+def test_the_users_words_are_kept_for_the_computers_look_ups(pair: Pair, *, stream: bool) -> None:
     said = [
         {"role": "user", "content": "Hello."},
         {"role": "assistant", "content": "Hi."},
@@ -913,11 +867,10 @@ def test_the_users_words_are_kept_for_the_computers_look_ups(
         {"role": "tool", "content": "Buy it here.", "tool_call_id": "a"},
         {"role": "user", "content": "plain"},  # how the model server answers, too
     ]
-    for pair in pairs:
-        reply = pair.side.send(ask(COMPLETIONS, {"messages": said, "stream": stream})(pair.side))
-        assert b" 200 " in reply[:20]
-        (computer,) = pair.side.site.computers().computers(pair.side.kept["tester profile"])
-        words, listed = pair.side.site.research.filter.recent.of(computer.id)
-        assert words == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
-        assert not listed
-    assert "marzipan" not in caplog.text
+    reply = pair.side.send(ask(COMPLETIONS, {"messages": said, "stream": stream})(pair.side))
+    assert b" 200 " in reply[:20]
+    (computer,) = pair.side.site.computers().computers(pair.side.kept["tester profile"])
+    words, listed = pair.side.site.research.filter.recent.of(computer.id)
+    assert words == "Which marzipan \U0001f36c is “best”?\n\x01\nplain"
+    assert not listed
+    assert "marzipan" not in log_text()

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
+from front_server import Server
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
@@ -15,7 +16,6 @@ from jarvis_host.webchat import devices
 from jarvis_host.webchat.auth import SESSION_COOKIE, AuthStore, DiscordAuth, Identity
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.devices import (
-    DEVICE_GRANT,
     IDLE_SECONDS,
     MAX_PENDING,
     REFRESH_GRANT,
@@ -28,7 +28,7 @@ from jarvis_host.webchat.devices import (
     clean_field,
     user_code,
 )
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.terms import TERMS_VERSION
 
 if TYPE_CHECKING:
@@ -257,13 +257,11 @@ def _served(tmp_path: Path) -> Generator[tuple[str, AuthStore, Site]]:
         origin = f"http://127.0.0.1:{srv.server_address[1]}"
         auth = DiscordAuth("2000", "fixture", f"{origin}/auth/callback", store)
         srv.site = replace(site, origin=origin, auth=auth)
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
-        thread.start()
+        srv.start()
         try:
             yield origin, store, srv.site
         finally:
             srv.shutdown()
-            thread.join(timeout=5)
 
 
 def _browser(origin: str, store: AuthStore) -> httpx.Client:
@@ -276,60 +274,6 @@ def _browser(origin: str, store: AuthStore) -> httpx.Client:
     )
     assert client.post("/api/consent", json={"version": TERMS_VERSION}).status_code == 200
     return client
-
-
-def test_login_through_the_routes(tmp_path: Path) -> None:
-    with (
-        _served(tmp_path) as (origin, store, _site),
-        httpx.Client(base_url=origin, trust_env=False) as cli,
-    ):
-        start = cli.post("/device/start", json={"name": "laptop", "system": "macOS"})
-        assert start.status_code == 200
-        grant = start.json()
-        assert grant["verification_uri"] == f"{origin}/device"
-        assert grant["verification_uri_complete"].endswith(grant["user_code"])
-        assert grant["device_code"] not in grant["verification_uri_complete"]
-        poll = {"grant_type": DEVICE_GRANT, "device_code": grant["device_code"]}
-        pending = cli.post("/device/token", json=poll)
-        assert pending.status_code == 400
-        assert pending.json()["error"] == "authorization_pending"
-        assert pending.headers["Cache-Control"] == "no-store"
-
-        page = cli.get("/device")
-        assert page.status_code == 200
-        assert "text/html" in page.headers["Content-Type"]
-
-        browser = _browser(origin, store)
-        shown = browser.post("/api/devices/code", json={"code": grant["user_code"]})
-        assert shown.json()["name"] == "laptop"
-        assert browser.post("/api/devices/allow", json={"code": grant["user_code"]}).json() == {
-            "allowed": True
-        }
-        tokens = _poll_until(cli, poll)
-        listed = browser.get("/api/devices").json()["devices"]
-        assert [(d["kind"], d["current"]) for d in listed] == [
-            ("browser", True),
-            ("computer", False),
-        ]
-        assert listed[1]["id"] == tokens["device"]
-        assert not any("profile" in device for device in listed)
-
-        renewed = cli.post(
-            "/device/token",
-            json={"grant_type": REFRESH_GRANT, "refresh_token": tokens["refresh_token"]},
-        )
-        assert renewed.status_code == 200
-        assert renewed.json()["refresh_token"] != tokens["refresh_token"]
-
-        out = cli.post(
-            "/device/logout",
-            json={},
-            headers={"Authorization": f"Bearer {renewed.json()['access_token']}"},
-        )
-        assert out.status_code == 200
-        left = browser.get("/api/devices").json()["devices"]
-        assert [device["kind"] for device in left] == ["browser"]
-        browser.close()
 
 
 def _poll_until(cli: httpx.Client, poll: dict[str, str]) -> dict[str, object]:

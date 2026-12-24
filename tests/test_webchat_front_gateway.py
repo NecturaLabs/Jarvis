@@ -2,7 +2,6 @@
 
 import contextlib
 import json
-import logging
 import re
 import select
 import socket
@@ -11,7 +10,6 @@ import ssl
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, Unpack
 
@@ -23,7 +21,7 @@ from front_files import (
     NAVIGATE,
     OLD,
     READ,
-    alike_on_both,
+    alike_as_before,
     below,
     files_of,
     in_base64,
@@ -32,31 +30,26 @@ from front_files import (
     seed,
     words,
 )
-from front_program import needs_program, program
-from front_sides import Side, Step, alike, both, get, kept_files, post, serving
+from front_server import Server, certificate, log_text, needs_program
+from front_sides import Side, Step, alike, get, kept_files, post, serving
+from frozen import held
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import ResponseReceived
 from waiting import settle, wait_until
 
-from jarvis import contract, logfiles
+from jarvis import contract
 from jarvis.config import ModelConfig
 from jarvis.files import alone_in, write_atomic_bytes
 from jarvis.model import StrataModel
-from jarvis_host.reports import BuiltReports
-from jarvis_host.toolprogram import CRASHES, ToolProgram
 from jarvis_host.webchat import (
-    artifact_api,
-    front,
     gateway_workspace,
     maintenance,
     workspace_api,
 )
 from jarvis_host.webchat.devices import Tokens
 from jarvis_host.webchat.gateway import COMPLETIONS
-from jarvis_host.webchat.server import Server
 from jarvis_host.webchat.terms import TERMS_VERSION
-from jarvis_host.webchat.transport import ensure_self_signed_cert
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import MAX_UPLOAD_BYTES, file_revision
 
@@ -81,29 +74,14 @@ def sign_in(side: Side, who: str) -> None:
 
 
 @pytest.fixture
-def sides(tmp_path: Path) -> Generator[tuple[Side, Side]]:
-    with both(tmp_path) as servers:
-        for side, name in zip(servers, ("python files", "rust files"), strict=True):
-            lend(side, tmp_path / name)
-            seed(files_of(side))
-            (files_of(side, "owner") / "notes.txt").write_bytes(b"the owner's")
-            for who in WHO:
-                sign_in(side, who)
-        yield servers
-
-
-@pytest.fixture
-def handed_on(monkeypatch: pytest.MonkeyPatch) -> list[bytes]:
-    """The start of each request the Python server gets."""
-    seen: list[bytes] = []
-    take = Server.process_request
-
-    def counted(self: Server, request: socket.socket, address: tuple[str, int]) -> None:
-        seen.append(request.recv(200, socket.MSG_PEEK))
-        take(self, request, address)
-
-    monkeypatch.setattr(Server, "process_request", counted)
-    return seen
+def side(tmp_path: Path) -> Generator[Side]:
+    with serving(tmp_path / "site") as side:
+        lend(side, tmp_path / "files")
+        seed(files_of(side))
+        (files_of(side, "owner") / "notes.txt").write_bytes(b"the owner's")
+        for who in WHO:
+            sign_in(side, who)
+        yield side
 
 
 def _kept(side: Side) -> dict[str, str]:
@@ -267,29 +245,28 @@ CHANGES: list[tuple[str, Step]] = [
 PLACES = (USAGE, WORKSPACE + "files", WORKSPACE + "download?path=notes.txt")
 
 
-def test_a_computer_sees_the_same_files_and_use(sides: tuple[Side, Side]) -> None:
+def test_a_computer_sees_the_same_files_and_use(side: Side) -> None:
     for name, step in LOOKS:
-        alike_on_both(sides, name, step)
-    python, rust = (_kept(side) for side in sides)
-    assert rust == python
+        alike_as_before(side, name, step)
+    now = _kept(side)
+    held("all", now)
 
 
-def test_a_computer_is_told_of_a_name_that_is_no_text(sides: tuple[Side, Side]) -> None:
-    python, rust = (words(side, ask(WORKSPACE + "files?path=odd")) for side in sides)
-    assert "\\udcff.txt" in python
-    assert rust == python.replace("\\udcff", "\\ufffd")
+def test_a_computer_is_told_of_a_name_that_is_no_text(side: Side) -> None:
+    now = words(side, ask(WORKSPACE + "files?path=odd"))
+    assert "\\ufffd.txt" in now
+    held("all", now)
 
 
-def test_a_computer_makes_the_same_changes(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        for name in ("delete.txt", "delete-if-current.txt"):
-            (files_of(side) / name).write_bytes(FILES["gone.txt"])
+def test_a_computer_makes_the_same_changes(side: Side) -> None:
+    for name in ("delete.txt", "delete-if-current.txt"):
+        (files_of(side) / name).write_bytes(FILES["gone.txt"])
     for name, step in CHANGES:
-        alike_on_both(sides, name, step)
-        assert below(files_of(sides[1])) == below(files_of(sides[0])), name
-    python, rust = (_kept(side) for side in sides)
-    assert rust == python
-    transfers = rust["usage.sqlite3 transfer"]
+        alike_as_before(side, name, step)
+        held(f"{name}, files", below(files_of(side)), since="files")
+    now = _kept(side)
+    held("all", now)
+    transfers = now["usage.sqlite3 transfer"]
     assert "'cli')" in transfers
     assert "'web')" not in transfers
 
@@ -358,24 +335,23 @@ needs_reports = pytest.mark.skipif(
 
 
 @needs_reports
-def test_a_computer_makes_the_same_reports(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        page = files_of(side) / OLD_PAGE
-        page.parent.mkdir(parents=True, exist_ok=True)
-        page.write_text("<p>Made before</p>")
-        note = files_of(side) / NOTE
-        note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text("<script>1</script>")
+def test_a_computer_makes_the_same_reports(side: Side) -> None:
+    page = files_of(side) / OLD_PAGE
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("<p>Made before</p>")
+    note = files_of(side) / NOTE
+    note.parent.mkdir(parents=True, exist_ok=True)
+    note.write_text("<script>1</script>")
     for name, step in REPORTS:
-        answer = alike_on_both(sides, name, step)
+        answer = alike_as_before(side, name, step)
         assert not (name.startswith("no page") and "200 OK" in answer), name
         if "old client" in name:
             assert "Tell the user to run jarvis update" in answer, name
         assert not (name.startswith("a ") and "200 OK" not in answer), name
-    pages = [(files_of(side) / TIDES).read_text() for side in sides]
-    assert pages[0] == pages[1]
-    assert "Checked" in pages[0]
-    kept = {path.name for path in (files_of(sides[1]) / "artifacts").rglob("b*")}
+    pages = (files_of(side) / TIDES).read_text()
+    held("pages", pages)
+    assert "Checked" in pages
+    kept = {path.name for path in (files_of(side) / "artifacts").rglob("b*")}
     assert kept == {"b2.html", "b2.md"}
 
 
@@ -388,7 +364,7 @@ def _report(size: int) -> dict[str, object]:
 
 @needs_reports
 def test_a_large_report_is_taken_and_one_that_is_too_long_told_so(
-    sides: tuple[Side, Side],
+    side: Side,
 ) -> None:
     most: int = contract.LIMITS["report"]["all_bytes"]
     create, update = {"path": TIDES}, {"path": TIDES, "revision": "NOW"}
@@ -414,22 +390,21 @@ def test_a_large_report_is_taken_and_one_that_is_too_long_told_so(
             400,
         ),
     ):
-        said = alike_on_both(sides, name, step)
+        said = alike_as_before(side, name, step)
         assert f" {status} " in said.splitlines()[0], name
         assert (f"longer than {most} bytes. Shorten it" in said) == name.startswith("too long"), (
             name
         )
-    pages = [(files_of(side) / TIDES).read_text() for side in sides]
-    assert pages[0] == pages[1]
-    assert pages[0].count("word") > 90_000 // 5
+    pages = (files_of(side) / TIDES).read_text()
+    held("pages", pages)
+    assert pages.count("word") > 90_000 // 5
 
 
 @needs_reports
 def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
-    sides: tuple[Side, Side],
+    side: Side,
 ) -> None:
-    for side in sides:
-        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
     # The builder would refuse it: another answer shows that it was not asked.
     wrong = {"path": TIDES, "report": {"titel": "x"}}
     now = {**wrong, "revision": "NOW"}
@@ -442,27 +417,25 @@ def test_no_page_is_built_for_a_change_that_is_refused_in_any_case(
     ]
     form = "do not have the form of the tool"
     for change, body, status in refused:
-        said = alike_on_both(sides, str(body), _change(change, body))
+        said = alike_as_before(side, body, _change(change, body))
         assert f" {status} " in said.splitlines()[0], body
         assert form not in said
     for change, body in (("create", wrong), ("update", now)):
-        assert form in alike_on_both(sides, change, _change(change, body))
-    for side in sides:
-        usage, profile = side.site.usage_store(), side.kept["tester profile"]
-        usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour)
+        assert form in alike_as_before(side, change, _change(change, body))
+    usage, profile = side.site.usage_store(), side.kept["tester profile"]
+    usage.record_transfer(profile, "upload", usage.limits.upload_bytes_per_hour)
     for change, body in (("create", wrong), ("update", now)):
-        said = alike_on_both(sides, f"{change}, no more", _change(change, body))
+        said = alike_as_before(side, f"{change}, no more", _change(change, body))
         assert " 429 " in said.splitlines()[0]
 
 
 @needs_reports
-def test_a_page_is_one_however_its_path_is_written(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
-        note = files_of(side) / NOTE
-        note.parent.mkdir(parents=True)
-        note.write_text("<p>x")
-    before = [(files_of(side) / TIDES).read_text() for side in sides]
+def test_a_page_is_one_however_its_path_is_written(side: Side) -> None:
+    assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    note = files_of(side) / NOTE
+    note.parent.mkdir(parents=True)
+    note.write_text("<p>x")
+    before = (files_of(side) / TIDES).read_text()
     page = {"content": "<p>x"}
     for end in ("/", "//", "///"):
         for change, body in (
@@ -473,23 +446,22 @@ def test_a_page_is_one_however_its_path_is_written(sides: tuple[Side, Side]) -> 
             ("update", {"path": TIDES + end, "revision": "NOW"}),
         ):
             step = _change(change, {**page, **body})
-            said = alike_on_both(sides, f"{change} {body}", step)
+            said = alike_as_before(side, f"{change} {body}", step)
             assert " 400 " in said.splitlines()[0], body
             assert "too old for reports and plans" in said, body
         named = _change("rename", {"path": NOTE + end, "name": "b.html", "revision": "NOW"})
-        assert "can only be a report or plan" in alike_on_both(sides, end, named)
+        assert "can only be a report or plan" in alike_as_before(side, end, named)
     # No file can be saved at these: they are told what any other is.
     for path in ("artifacts/" + "d/" * 40 + "x.html", f"artifacts/{'x' * 5000}.html"):
-        said = alike_on_both(sides, path[:20], _change("create", {**page, "path": path}))
+        said = alike_as_before(side, path[:20], _change("create", {**page, "path": path}))
         assert contract.TEXTS["files"]["create_invalid"] in said
-    for side in sides:
-        assert not {path.name for path in files_of(side).rglob("*")} & {
-            "x.html",
-            "x.HTML",
-            "x.htm",
-            "b.html",
-        }
-    assert [(files_of(side) / TIDES).read_text() for side in sides] == before
+    assert not {path.name for path in files_of(side).rglob("*")} & {
+        "x.html",
+        "x.HTML",
+        "x.htm",
+        "b.html",
+    }
+    assert (files_of(side) / TIDES).read_text() == before
 
 
 def _downloaded(side: Side) -> int:
@@ -509,78 +481,70 @@ def _downloaded(side: Side) -> int:
         ("delete-if-current", {}),
     ],
 )
-def test_a_change_waits_for_the_one_before(
-    sides: tuple[Side, Side], path: str, body: dict[str, object]
-) -> None:
+def test_a_change_waits_for_the_one_before(side: Side, path: str, body: dict[str, object]) -> None:
     change = _change(path, {"path": "edit.txt", "revision": "NOW", **body})
-    for side in sides:
-        file = files_of(side) / "edit.txt"
-        with ThreadPoolExecutor(1) as pool:
-            with alone_in(file.parent):  # as a tool that is at work there
-                late = pool.submit(words, side, change)
-                assert not wait([late], 0.5).done
-                write_atomic_bytes(file, b"the first change")
-            assert " 409 " in late.result(10).splitlines()[0]
-        assert file.read_bytes() == b"the first change"
-        assert not (file.parent / "moved.txt").exists()
+    file = files_of(side) / "edit.txt"
+    with ThreadPoolExecutor(1) as pool:
+        with alone_in(file.parent):  # as a tool that is at work there
+            late = pool.submit(words, side, change)
+            assert not wait([late], 0.5).done
+            write_atomic_bytes(file, b"the first change")
+        assert " 409 " in late.result(10).splitlines()[0]
+    assert file.read_bytes() == b"the first change"
+    assert not (file.parent / "moved.txt").exists()
 
 
-def test_a_folder_that_stays_held_is_said_to_be_busy(sides: tuple[Side, Side]) -> None:
+def test_a_folder_that_stays_held_is_said_to_be_busy(side: Side) -> None:
     change = _change("update", {"path": "edit.txt", "revision": "NOW", "content": "mine"})
-    folders = [files_of(side) for side in sides]
-    before = [(folder / "edit.txt").read_bytes() for folder in folders]
-    with alone_in(folders[0]), alone_in(folders[1]), ThreadPoolExecutor(2) as pool:
-        said = list(pool.map(words, sides, [change, change]))
-    for answer in said:
-        assert " 409 " in answer.splitlines()[0]
-        assert contract.TEXTS["files"]["busy"] in answer
-    assert [(folder / "edit.txt").read_bytes() for folder in folders] == before
+    folder = files_of(side)
+    before = (folder / "edit.txt").read_bytes()
+    with alone_in(folder):
+        answer = words(side, change)
+    assert " 409 " in answer.splitlines()[0]
+    assert contract.TEXTS["files"]["busy"] in answer
+    assert (folder / "edit.txt").read_bytes() == before
 
 
-def test_a_whole_folder_is_deleted_after_the_change_in_it(sides: tuple[Side, Side]) -> None:
+def test_a_whole_folder_is_deleted_after_the_change_in_it(side: Side) -> None:
     delete = _change("delete", {"path": "Sub", "recursive": True})
-    for side in sides:
-        folder = files_of(side) / "Sub"
-        with ThreadPoolExecutor(1) as pool:
-            with alone_in(folder / "deeper"):
-                late = pool.submit(words, side, delete)
-                assert not wait([late], 0.5).done
-            assert " 200 " in late.result(10).splitlines()[0]
-        assert not folder.exists()
+    folder = files_of(side) / "Sub"
+    with ThreadPoolExecutor(1) as pool:
+        with alone_in(folder / "deeper"):
+            late = pool.submit(words, side, delete)
+            assert not wait([late], 0.5).done
+        assert " 200 " in late.result(10).splitlines()[0]
+    assert not folder.exists()
 
 
 @needs_reports
-def test_what_a_report_was_made_from_counts_before_it_is_sent(sides: tuple[Side, Side]) -> None:
+def test_what_a_report_was_made_from_counts_before_it_is_sent(side: Side) -> None:
     read = ask(f"{WORKSPACE}file?path={TIDES}")
-    for side in sides:
-        made = _change("create", {"path": TIDES, "report": {**_report(70_000), "status": "Größe"}})
-        assert " 200 " in words(side, made)
-    alike_on_both(sides, "read it", read)
-    assert _downloaded(sides[0]) == _downloaded(sides[1])
-    before = _downloaded(sides[0])
-    file = json.loads(sides[0].send(read(sides[0])).partition(b"\r\n\r\n")[2])
+    made = _change("create", {"path": TIDES, "report": {**_report(70_000), "status": "Größe"}})
+    assert " 200 " in words(side, made)
+    alike_as_before(side, "read it", read)
+    held("downloaded", _downloaded(side))
+    before = _downloaded(side)
+    file = json.loads(side.send(read(side)).partition(b"\r\n\r\n")[2])
     report = json.dumps(file["report"], ensure_ascii=False, separators=(",", ":"))
     size = len(file["content"].encode()) + len(report.encode())
     assert len(report) > 70_000
-    assert _downloaded(sides[0]) - before == before == size
-    for side in sides:
-        usage, profile = side.site.usage_store(), side.kept["tester profile"]
-        most = usage.limits.download_bytes_per_hour
-        usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
-    full = [_downloaded(side) for side in sides]
-    said = alike_on_both(sides, "one byte too many", read)
+    assert _downloaded(side) - before == before == size
+    usage, profile = side.site.usage_store(), side.kept["tester profile"]
+    most = usage.limits.download_bytes_per_hour
+    usage.record_transfer(profile, "download", most - _downloaded(side) - size + 1)
+    full = _downloaded(side)
+    said = alike_as_before(side, "one byte too many", read)
     assert " 429 " in said.splitlines()[0]
     assert "word word" not in said
-    assert [_downloaded(side) for side in sides] == full  # nothing was sent, so nothing counts
+    assert _downloaded(side) == full  # nothing was sent, so nothing counts
 
 
 @needs_reports
-def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Side]) -> None:
+def test_a_report_is_read_from_the_text_of_its_page_alone(side: Side) -> None:
     read = ask(f"{WORKSPACE}file?path={TIDES}")
-    for side in sides:
-        assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
-    page = (files_of(sides[0]) / TIDES).read_text()
-    assert '"report"' in alike_on_both(sides, "as it was", read)
+    assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    page = (files_of(side) / TIDES).read_text()
+    assert '"report"' in alike_as_before(side, "as it was", read)
     ours = rust_reports.shown(page)
 
     def forged(mark: str) -> bytes:
@@ -588,38 +552,35 @@ def test_a_report_is_read_from_the_text_of_its_page_alone(sides: tuple[Side, Sid
 
     bad = forged("\ufffd").replace("\ufffd".encode(), b"\xff")
     for name, content in (("binary", forged("\0")), ("no text", bad)):
-        for side in sides:
-            (files_of(side) / TIDES).write_bytes(content)
-        said = alike_on_both(sides, name, read)
+        (files_of(side) / TIDES).write_bytes(content)
+        said = alike_as_before(side, name, read)
         assert " 200 " in said.splitlines()[0], name
         assert '"report"' not in said, name
     change = _change("update", {"path": TIDES, "report": CHECKED, "revision": "NOW"})
-    said = alike_on_both(sides, "change it", change)
+    said = alike_as_before(side, "change it", change)
     assert " 404 " in said.splitlines()[0]
-    assert {(files_of(side) / TIDES).read_bytes() for side in sides} == {bad}
+    assert (files_of(side) / TIDES).read_bytes() == bad
 
 
 @needs_reports
-def test_a_file_behind_a_link_is_none_whatever_is_there(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        elsewhere = files_of(side, "owner") / "elsewhere"
-        elsewhere.mkdir()
-        (elsewhere / "there.html").write_text("a secret")
-        (files_of(side) / "artifacts").mkdir(exist_ok=True)
-        (files_of(side) / "artifacts/research").symlink_to(elsewhere)
+def test_a_file_behind_a_link_is_none_whatever_is_there(side: Side) -> None:
+    elsewhere = files_of(side, "owner") / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "there.html").write_text("a secret")
+    (files_of(side) / "artifacts").mkdir(exist_ok=True)
+    (files_of(side) / "artifacts/research").symlink_to(elsewhere)
     answers = set()
     for name in ("there", "nowhere"):
         body = {"path": f"artifacts/research/{name}.html", "report": CHECKED, "revision": OLD}
-        said = alike_on_both(sides, name, _change("update", body))
+        said = alike_as_before(side, name, _change("update", body))
         assert " 404 " in said.splitlines()[0], name
         answers.add(said)
     assert len(answers) == 1
 
 
 @pytest.mark.parametrize("size", [100, 70_000])
-def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: int) -> None:
-    for side in sides:
-        (files_of(side) / "long.txt").write_text("a" * 100_000)
+def test_a_part_never_replaces_the_whole_file(side: Side, size: int) -> None:
+    (files_of(side) / "long.txt").write_text("a" * 100_000)
     body = {"path": "long.txt", "content": "b" * size, "revision": "NOW", "complete": False}
 
     def save(side: Side) -> str:
@@ -627,110 +588,87 @@ def test_a_part_never_replaces_the_whole_file(sides: tuple[Side, Side], size: in
         return post("/api/files/save", {**body, "revision": now}, "tester")(side)
 
     for name, step in (("computer", _change("update", body)), ("page", save)):
-        said = alike_on_both(sides, name, step)
+        said = alike_as_before(side, name, step)
         assert " 409 " in said.splitlines()[0], name
         assert "incomplete_read" in said, name
-    for side in sides:
-        assert (files_of(side) / "long.txt").read_text() == "a" * 100_000
+    assert (files_of(side) / "long.txt").read_text() == "a" * 100_000
 
 
 @pytest.mark.parametrize("encoding", [{}, [], ["utf-8"], None, 1, "latin-1"])
-def test_an_encoding_that_is_none_is_told_so(sides: tuple[Side, Side], encoding: object) -> None:
+def test_an_encoding_that_is_none_is_told_so(side: Side, encoding: object) -> None:
     body = {"path": "a.txt", "content": "x", "encoding": encoding}
-    said = alike_on_both(sides, str(encoding), _change("create", body))
+    said = alike_as_before(side, str(encoding), _change("create", body))
     assert " 400 " in said.splitlines()[0]
     assert contract.TEXTS["files"]["content"] in said
 
 
 @needs_reports
-def test_the_encoding_beside_a_report_is_not_that_of_its_page(sides: tuple[Side, Side]) -> None:
+def test_the_encoding_beside_a_report_is_not_that_of_its_page(side: Side) -> None:
     more = {"path": TIDES, "encoding": "base64"}
     for change, body in (
         ("create", {**more, "report": REPORT}),
         ("update", {**more, "report": CHECKED, "revision": "NOW"}),
     ):
-        said = alike_on_both(sides, change, _change(change, body))
+        said = alike_as_before(side, change, _change(change, body))
         assert " 200 " in said.splitlines()[0], change
-    for side in sides:
-        assert "Checked" in (files_of(side) / TIDES).read_text()
+    assert "Checked" in (files_of(side) / TIDES).read_text()
 
 
 @needs_reports
 @pytest.mark.parametrize("bad", ["NaN", "1e400", "9" * 400, "[" * 200 + "]" * 200, r'"\ud800"'])
-def test_a_report_nobody_can_read_leaves_the_builder_to_others(
-    sides: tuple[Side, Side], bad: str
-) -> None:
-    used = ToolProgram(Path(rust_reports.PROGRAM))
-    with contextlib.closing(used), pytest.MonkeyPatch.context() as patched:
-        patched.setattr(artifact_api, "builder", lambda: BuiltReports(lambda: used))
-        good = _change("create", {"path": TIDES, "report": REPORT})
-        assert " 200 " in words(sides[0], good)
-        first = used.pid
-        body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
-        step = ask(WORKSPACE + "create", body.replace('"BAD"', bad))
-        for _ in range(CRASHES + 1):
-            # Python's reader takes these; the program's does not, so it refuses the whole request
-            # before the builder hears of it.
-            python = words(sides[0], step)
-            rust = words(sides[1], step)
-            assert " 400 " in python.splitlines()[0]
-            assert "The report was not saved." in python
-            assert " 400 " in rust.splitlines()[0]
-            assert '{"error": "Invalid request."}' in rust
-        for side in sides:
-            other = _change("create", {"path": NOTE + ".html", "report": REPORT}, who="owner")
-            assert " 200 " in words(side, other)
-        assert used.pid == first
+def test_a_report_nobody_can_read_is_refused_and_the_next_is_built(side: Side, bad: str) -> None:
+    body = json.dumps({"path": OLD_PAGE, "report": {**REPORT, "status": "BAD"}})
+    said = words(side, ask(WORKSPACE + "create", body.replace('"BAD"', bad)))
+    assert " 400 " in said.splitlines()[0]
+    assert '{"error": "Invalid request."}' in said
+    other = _change("create", {"path": NOTE + ".html", "report": REPORT}, who="owner")
+    assert " 200 " in words(side, other)
 
 
-def test_who_is_let_in_is_the_same(sides: tuple[Side, Side]) -> None:
+def test_who_is_let_in_is_the_same(side: Side) -> None:
     def everywhere(name: str, status: int, **more: Unpack[More]) -> None:
         for path in PLACES:
-            said = alike_on_both(sides, f"{name}: {path}", ask(path, **more))
+            said = alike_as_before(side, f"{name}: {path}", ask(path, **more))
             assert f" {status} " in said.splitlines()[0], (name, path)
         step = _change("create", {"path": f"by {name}", "content": "x"}, **more)
-        said = alike_on_both(sides, name, step)
+        said = alike_as_before(side, name, step)
         assert f" {status} " in said.splitlines()[0], name
 
     for bearer in ("Bearer wrong", "bearer x", "Basic eDp5", "Bearer", "Bearer  wrong"):
         everywhere(f"sent {bearer!r}", 401, bearer=bearer)
-    nothing = alike_on_both(sides, "nothing", ask(USAGE, bearer="Bearer "))
+    nothing = alike_as_before(side, "nothing", ask(USAGE, bearer="Bearer "))
     assert " 401 " in nothing.splitlines()[0]
     twice = f"Authorization: Bearer {'x' * 43}\r\n"
     everywhere("sent two", 401, extra=twice)
-    alike_on_both(sides, "a cookie", get(USAGE, "tester"))
+    alike_as_before(side, "a cookie", get(USAGE, "tester"))
     everywhere("before the terms", 403, who="second")
     for path in PLACES:  # a refusal does not take the place of a page, but for the model's use
         step = ask(path, bearer="Bearer wrong", extra=NAVIGATE)
-        said = alike_on_both(sides, f"a page: {path}", step)
+        said = alike_as_before(side, f"a page: {path}", step)
         assert (" 401 " if path == USAGE else " 204 ") in said.splitlines()[0]
-    for side in sides:
-        side.site.usage_store().pause(side.kept["tester profile"], paused=True, actor="a test")
+    side.site.usage_store().pause(side.kept["tester profile"], paused=True, actor="a test")
     everywhere("paused", 403)
-    for side in sides:
-        maintenance.switch(side.site.root, closed=True)
+    maintenance.switch(side.site.root, closed=True)
     everywhere("closed", 503)
     everywhere("closed for its owner", 200, who="owner")
-    python, rust = (_kept(side) for side in sides)
-    assert rust == python
+    now = _kept(side)
+    held("all", now)
 
 
 def test_a_revoked_account_is_told_once_and_its_computer_signed_out(
-    sides: tuple[Side, Side],
+    side: Side,
 ) -> None:
-    first = alike_on_both(sides, "the first", ask(USAGE, who="gone"))
+    first = alike_as_before(side, "the first", ask(USAGE, who="gone"))
     assert "This account no longer has access." in first
-    then = alike_on_both(sides, "then", ask(USAGE, who="gone"))
+    then = alike_as_before(side, "then", ask(USAGE, who="gone"))
     assert "Sign in again with jarvis login." in then
-    for side in sides:
-        assert not side.site.computers().computers(side.kept["gone profile"])
+    assert not side.site.computers().computers(side.kept["gone profile"])
 
 
-def test_an_old_token_and_an_idle_computer_are_no_sign_in(sides: tuple[Side, Side]) -> None:
+def test_an_old_token_and_an_idle_computer_are_no_sign_in(side: Side) -> None:
     def everyone(statement: str) -> None:
-        for side in sides:
-            with closing(sqlite3.connect(side.site.computers().file, timeout=5)) as db, db:
-                db.execute(statement)
+        with closing(sqlite3.connect(side.site.computers().file, timeout=5)) as db, db:
+            db.execute(statement)
 
     everyone("UPDATE computer SET seen = seen - 100")
     for name, statement, status in (
@@ -742,19 +680,18 @@ def test_an_old_token_and_an_idle_computer_are_no_sign_in(sides: tuple[Side, Sid
         ("not renewed", "UPDATE computer SET refresh_expires = 5", 401),
     ):
         everyone(statement)
-        said = alike_on_both(sides, name, ask(USAGE))
+        said = alike_as_before(side, name, ask(USAGE))
         assert f" {status} " in said.splitlines()[0], name
-    python, rust = (_kept(side) for side in sides)
-    assert rust == python
+    now = _kept(side)
+    held("all", now)
 
 
-def test_the_hours_limit_is_one_for_the_page_and_the_computers(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        usage, profile = side.site.usage_store(), side.kept["tester profile"]
-        most = usage.limits.upload_bytes_per_hour
-        usage.record_transfer(profile, "upload", most - 5010, source="web")
-        most = usage.limits.download_bytes_per_hour
-        usage.record_transfer(profile, "download", most - 10, source="web")
+def test_the_hours_limit_is_one_for_the_page_and_the_computers(side: Side) -> None:
+    usage, profile = side.site.usage_store(), side.kept["tester profile"]
+    most = usage.limits.upload_bytes_per_hour
+    usage.record_transfer(profile, "upload", most - 5010, source="web")
+    most = usage.limits.download_bytes_per_hour
+    usage.record_transfer(profile, "download", most - 10, source="web")
     for name, step, status in (
         ("the last that fits", _change("create", {"path": "a", "content": "x" * 10}), 200),
         ("one more", _change("create", {"path": "b", "content": "x"}), 429),
@@ -763,15 +700,15 @@ def test_the_hours_limit_is_one_for_the_page_and_the_computers(sides: tuple[Side
         ("a file", ask(WORKSPACE + "download?path=notes.txt"), 429),
         ("a preview", ask(WORKSPACE + "file?path=notes.txt"), 429),
     ):
-        said = alike_on_both(sides, name, step)
+        said = alike_as_before(side, name, step)
         assert f" {status} " in said.splitlines()[0], name
 
 
-def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, Side]) -> None:
+def test_a_file_larger_than_any_is_refused_before_it_counts(side: Side) -> None:
     content = "x" * (MAX_UPLOAD_BYTES + 1)
     for path in ("create", "update"):
         step = _change(path, {"path": "notes.txt", "content": content})
-        said = alike_on_both(sides, path, step)
+        said = alike_as_before(side, path, step)
         assert " 413 " in said.splitlines()[0]
     over = f"Content-Length: {gateway_workspace.MAX_BODY + 1}\r\n"
     step = _change("create", {})
@@ -779,9 +716,8 @@ def test_a_file_larger_than_any_is_refused_before_it_counts(sides: tuple[Side, S
     def longer(side: Side) -> str:
         return re.sub(r"Content-Length: \d+\r\n", over, step(side))
 
-    assert " 400 " in alike_on_both(sides, "a longer body", longer)
-    for side in sides:
-        (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
+    assert " 400 " in alike_as_before(side, "a longer body", longer)
+    (_seeded,) = side.site.usage_store().transfers(side.kept["tester profile"])
 
 
 def _started(side: Side, step: Step, size: int, *, sends: int = 1) -> socket.socket:
@@ -802,7 +738,7 @@ def _reply(client: socket.socket) -> bytes:
 
 
 def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+    with serving(tmp_path / "state") as side, contextlib.ExitStack() as opened:
         lend(side, tmp_path / "files")
         for who in WHO:
             sign_in(side, who)
@@ -834,27 +770,25 @@ def test_few_large_bodies_are_held_at_once(tmp_path: Path) -> None:
         for name in ("a", "b"):  # a small one needs none
             step = ask(WORKSPACE + "create", {"path": name, "content": "x"})
             assert " 200 " in words(side, step)
-        assert not side.handed_on
         opened.close()
         step = ask(WORKSPACE + "update", {"path": "a", "content": "x" * (60 * MIB)})
         assert wait_until(lambda: " 413 " in words(side, step))  # read whole, and then too large
 
 
 @contextlib.contextmanager
-def streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, int]]:
+def streams(side: Side, tls: Path) -> Generator[tuple[H2Connection, ssl.SSLSocket, Server]]:
     """Serve what `side` keeps over HTTPS, and connect to it with HTTP/2."""
-    cert, key = ensure_self_signed_cert(tls)
-    with front.serve_https(program(), 0, replace(side.site, origin=""), cert, key) as running:
-        threading.Thread(target=running.serve_forever, daemon=True).start()
+    cert, key = certificate(tls)
+    with Server(0, side.site, tls=(cert, key), knows=side.server.knows) as running:
+        running.start()
         with another(tls, running.port) as (connection, client):
-            yield connection, client, running.port
-        running.shutdown()
+            yield connection, client, running
 
 
 @contextlib.contextmanager
 def another(tls: Path, port: int) -> Generator[tuple[H2Connection, ssl.SSLSocket]]:
     """Connect once more to the server on `port` whose certificate is in `tls`."""
-    context = ssl.create_default_context(cafile=str(ensure_self_signed_cert(tls)[0]))
+    context = ssl.create_default_context(cafile=str(certificate(tls)[0]))
     context.set_alpn_protocols(["h2"])
     raw = socket.create_connection(("127.0.0.1", port), timeout=8)
     with context.wrap_socket(raw, server_hostname="127.0.0.1") as client:
@@ -878,19 +812,17 @@ def _call_head(side: Side, port: int, size: int) -> list[tuple[str, str]]:
 @pytest.fixture
 def kept(tmp_path: Path) -> Side:
     """What a server left that is over: accounts and a computer, for one that asks a real model."""
-    with serving(tmp_path / "state", rust=False) as side:
+    with serving(tmp_path / "state") as side:
         sign_in(side, "tester")
     config = ModelConfig(base_url="http://127.0.0.1:9/v1", model="m")
     side.site.chat.model = StrataModel(config, "k")
     return side
 
 
-def test_the_streams_of_a_connection_hold_one_large_call(
-    tmp_path: Path, kept: Side, handed_on: list[bytes]
-) -> None:
-    with streams(kept, tmp_path / "tls") as (connection, client, port):
+def test_the_streams_of_a_connection_hold_one_large_call(tmp_path: Path, kept: Side) -> None:
+    with streams(kept, tmp_path / "tls") as (connection, client, server):
         for stream in (1, 3):
-            connection.send_headers(stream, _call_head(kept, port, 24 * MIB))
+            connection.send_headers(stream, _call_head(kept, server.port, 24 * MIB))
             connection.send_data(stream, b"{")
         client.sendall(connection.data_to_send())
         said: list[bytes] = []
@@ -901,20 +833,17 @@ def test_the_streams_of_a_connection_hold_one_large_call(
                 if isinstance(event, ResponseReceived)
             )
         assert said == [b"503"]
-        assert not handed_on
 
 
-def test_a_stream_that_is_reset_leaves_the_line(
-    tmp_path: Path, kept: Side, handed_on: list[bytes]
-) -> None:
+def test_a_stream_that_is_reset_leaves_the_line(tmp_path: Path, kept: Side) -> None:
     chat, key = kept.site.chat, f"{kept.kept['tester profile']}:cli"
     body = json.dumps({"stream": True, "messages": [{"role": "user", "content": "x"}]}).encode()
     before = kept.site.usage_store().calls()
     with (
-        streams(kept, tmp_path / "tls") as (connection, client, port),
+        streams(kept, tmp_path / "tls") as (connection, client, server),
         chat.claim("another", "0" * 32, threading.Event()),
     ):
-        connection.send_headers(1, _call_head(kept, port, len(body)))
+        connection.send_headers(1, _call_head(kept, server.port, len(body)))
         connection.send_data(1, body, end_stream=True)
         client.sendall(connection.data_to_send())
         assert wait_until(lambda: chat.holds(key))
@@ -922,15 +851,13 @@ def test_a_stream_that_is_reset_leaves_the_line(
         client.sendall(connection.data_to_send())
         assert wait_until(lambda: not chat.holds(key))
     assert kept.site.usage_store().calls() == before
-    assert not handed_on
 
 
 def test_a_body_of_many_small_values_takes_no_more_memory_than_itself(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=True) as side:
+    with serving(tmp_path / "state") as side:
         lend(side, tmp_path / "files")
         sign_in(side, "tester")
-        assert side.front is not None
-        status = Path(f"/proc/{side.front.pid}/status")
+        status = Path(f"/proc/{side.server.pid}/status")
 
         def peak() -> int:
             found = re.findall(r"VmHWM:\s+(\d+) kB", status.read_text(encoding="ascii"))
@@ -943,13 +870,12 @@ def test_a_body_of_many_small_values_takes_no_more_memory_than_itself(tmp_path: 
         assert " 200 " in words(side, ask(create, body + "}"))
         assert " 400 " in words(side, ask(create, body))
         assert (files_of(side) / "a").read_text(encoding="utf-8") == "x"
-        assert not side.handed_on
         assert peak() - before < 150
 
 
 def test_bodies_that_only_say_they_are_large_keep_nobody_out(tmp_path: Path) -> None:
     call = {"messages": [{"role": "user", "content": "x" * 100_000}]}
-    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+    with serving(tmp_path / "state") as side, contextlib.ExitStack() as opened:
         lend(side, tmp_path / "files")
         for who in WHO:
             sign_in(side, who)
@@ -966,72 +892,57 @@ def test_bodies_that_only_say_they_are_large_keep_nobody_out(tmp_path: Path) -> 
             assert b" 200 " in side.send(step(side))[:20]
 
 
-def test_nothing_changes_while_a_request_of_the_account_runs(sides: tuple[Side, Side]) -> None:
+def test_nothing_changes_while_a_request_of_the_account_runs(side: Side) -> None:
     bodies: dict[str, dict[str, object]] = {
         "create": {"path": "a", "content": "x"},
         "update": {"path": "edit.txt", "content": "x"},
         "rename": {"path": "move.txt", "name": "x", "revision": "NOW"},
         "delete": {"path": "gone.txt"},
     }
-    python, rust = sides
-    with (
-        python.site.chat.workspace_change(python.kept["tester profile"]),
-        rust.site.chat.workspace_change(rust.kept["tester profile"]),
-    ):
+    with side.site.chat.workspace_change(side.kept["tester profile"]):
         for path, body in bodies.items():
-            said = alike_on_both(sides, path, _change(path, body))
+            said = alike_as_before(side, path, _change(path, body))
             assert " 409 " in said.splitlines()[0]
-    for side in sides:  # and the page's large download is one of the computers' too
-        assert workspace_api.LARGE.take(side.kept["tester profile"])
-        with (files_of(side) / "huge").open("wb") as file:
-            file.truncate(workspace_api.MAX_DOWNLOAD_BYTES + 1)
-        try:
-            assert " 429 " in words(side, ask(WORKSPACE + "download?path=huge"))
-        finally:
-            workspace_api.LARGE.free(side.kept["tester profile"])
+    with (files_of(side) / "huge").open("wb") as file:
+        file.truncate(workspace_api.MAX_DOWNLOAD_BYTES + 1)
+    download = ask(WORKSPACE + "download?path=huge")
+    with socket.create_connection(("127.0.0.1", side.port), timeout=8) as client:
+        client.sendall(download(side).encode())
+        assert b" 200 " in client.recv(100)
+        assert " 429 " in words(side, download)
 
 
-def test_a_refusal_is_logged_by_its_code_and_the_account_alone(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(caplog.handler, "formatter", logfiles.JsonFormatter("web"))
-    caplog.set_level(logging.DEBUG)
-    seen: list[list[tuple[object, ...]]] = []
-    for rust in (False, True):
-        caplog.clear()
-        with serving(tmp_path / str(rust), rust=rust) as side:
-            lend(side, tmp_path / f"files {rust}")
-            for who in WHO:
-                sign_in(side, who)
-            for step in (
-                ask(USAGE, bearer="Bearer wrong"),
-                ask(USAGE, who="second"),
-                ask(WORKSPACE + "files", who="gone"),
-                ask(WORKSPACE + "files"),
-            ):
-                side.send(step(side))
-        names = {who: name for name, who in side.kept.items() if name.endswith("profile")}
-        lines = [json.loads(line) for line in caplog.text.splitlines()]
-        kept = [line for line in lines if line.get("event") == "web.refused"]
-        seen.append(
-            [
-                (
-                    *(line[name] for name in ("what", "reason", "outcome", "level")),
-                    names.get(line.get("account", "")),
-                )
-                for line in kept
-            ]
+def test_a_refusal_is_logged_by_its_code_and_the_account_alone(tmp_path: Path) -> None:
+    with serving(tmp_path / "site") as side:
+        lend(side, tmp_path / "files")
+        for who in WHO:
+            sign_in(side, who)
+        for step in (
+            ask(USAGE, bearer="Bearer wrong"),
+            ask(USAGE, who="second"),
+            ask(WORKSPACE + "files", who="gone"),
+            ask(WORKSPACE + "files"),
+        ):
+            side.send(step(side))
+    names = {who: name for name, who in side.kept.items() if name.endswith("profile")}
+    lines = [json.loads(line) for line in log_text().splitlines()]
+    kept = [line for line in lines if line.get("event") == "web.refused"]
+    seen = [
+        (
+            *(line[name] for name in ("what", "reason", "outcome", "level")),
+            names.get(line.get("account", "")),
         )
-        assert all(re.fullmatch(r"[0-9a-f]{8,32}", line["request"]) for line in kept)
-        assert not any(token in caplog.text for token in side.kept.values() if len(token) == 43)
-    assert seen[0] == seen[1]
-    assert [why for _, why, *_ in seen[1]] == ["invalid_token", "terms", "invalid_token"]
+        for line in kept
+    ]
+    assert all(re.fullmatch(r"[0-9a-f]{8,32}", line["request"]) for line in kept)
+    assert not any(token in log_text() for token in side.kept.values() if len(token) == 43)
+    held("seen", seen)
+    assert [why for _, why, *_ in seen] == ["invalid_token", "terms", "invalid_token"]
 
 
-def test_use_of_the_model_is_told_with_its_windows(sides: tuple[Side, Side]) -> None:
-    for side in sides:
-        side.site.usage_store().record(side.kept["second profile"], Spent(5, 5, 0))
-    said = alike_on_both(sides, "use", ask(USAGE))
+def test_use_of_the_model_is_told_with_its_windows(side: Side) -> None:
+    side.site.usage_store().record(side.kept["second profile"], Spent(5, 5, 0))
+    said = alike_as_before(side, "use", ask(USAGE))
     head, _, body = said.partition("\r\n\r\n")
     assert '"warn_at": ' in body
     assert "Content-Security-Policy" not in head
@@ -1039,7 +950,7 @@ def test_use_of_the_model_is_told_with_its_windows(sides: tuple[Side, Side]) -> 
 
 
 def test_a_large_artifact_needs_a_place_too(tmp_path: Path) -> None:
-    with serving(tmp_path / "state", rust=True) as side, contextlib.ExitStack() as opened:
+    with serving(tmp_path / "state") as side, contextlib.ExitStack() as opened:
         lend(side, tmp_path / "files")
         sign_in(side, "tester")
         steps = (  # the files alone leave 50,000 bytes

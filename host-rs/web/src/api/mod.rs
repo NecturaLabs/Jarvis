@@ -185,33 +185,27 @@ const CREATE: &str = "/api/files/create";
 /// What is said of an address that is not there.
 pub const NOWHERE: &str = "Page not found.";
 
-/// Why there is no answer.
+/// Why there is no answer: it failed. The connection ends then, as nobody can say how far it came.
 #[derive(Debug)]
-pub enum Halt {
-    /// The Python server does this, by a setting (`tools.spotify`) or for a test that stands in for the
-    /// model or for who signs people in. Nothing else is left to it.
-    HandOn,
-    /// It failed. The connection ends without an answer: nobody can say how far it came.
-    Broken(anyhow::Error),
-}
+pub struct Halt(pub anyhow::Error);
 
 impl From<anyhow::Error> for Halt {
     fn from(error: anyhow::Error) -> Self {
-        Self::Broken(error)
+        Self(error)
     }
 }
 
 impl From<JoinError> for Halt {
     fn from(_: JoinError) -> Self {
         // What a panic says may hold part of a request: its place is in the log already.
-        Self::Broken(anyhow::anyhow!("it panicked"))
+        Self(anyhow::anyhow!("it panicked"))
     }
 }
 
 impl Halt {
     /// A request came here that is another part's to answer.
     fn misplaced() -> Self {
-        Self::Broken(anyhow::anyhow!("another part of the server answers this"))
+        Self(anyhow::anyhow!("another part of the server answers this"))
     }
 }
 
@@ -546,12 +540,11 @@ pub struct Api {
     /// What the site's own pages may load.
     policy: String,
     link: Arc<Link>,
-    /// Where model calls go. Without it the Python server answers them.
-    model: Option<Arc<Model>>,
+    /// Where model calls go.
+    model: Arc<Model>,
     look_ups: gateway::research::LookUps,
     /// Spotify for the accounts that link it, when the site offers that.
     music: Option<spotify::Music>,
-    music_in_python: bool,
     under_way: Semaphore,
     places: places::Places,
     /// The model with which clients find speech, once it was read.
@@ -645,13 +638,8 @@ impl Api {
             page,
             policy,
             link,
-            model: accounts
-                .model
-                .map(TryInto::try_into)
-                .transpose()?
-                .map(Arc::new),
+            model: Arc::new(accounts.model.try_into()?),
             look_ups: gateway::research::LookUps::new(accounts.research),
-            music_in_python: accounts.spotify_in_python,
             music: accounts
                 .spotify
                 .map(|told| spotify::Music::new(told, roots))
@@ -773,7 +761,7 @@ impl Api {
         let (answer, account) = self.answer_of_part(wanted, body, request).await;
         let answer = match answer {
             // Its chats are not opened, whoever put something else in their place.
-            Err(Halt::Broken(why)) if why.is::<Refused>() => {
+            Err(Halt(why)) if why.is::<Refused>() => {
                 let words = "Your chats could not be read.";
                 Ok(Said::error(StatusCode::INTERNAL_SERVER_ERROR, words))
             }
@@ -815,7 +803,7 @@ impl Api {
         done.await
             // What a panic says may hold part of a request: its place is in the log already.
             .unwrap_or_else(|_| {
-                let panicked = Halt::Broken(anyhow::anyhow!("it panicked"));
+                let panicked = Halt(anyhow::anyhow!("it panicked"));
                 (Err(panicked), String::new())
             })
     }

@@ -8,12 +8,13 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+from front_server import Server
 from webchat_answer import answer
 
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
-from jarvis_host.webchat.server import Server, Site
+from jarvis_host.webchat.server import Site
 from jarvis_host.webchat.steering import MAX_STEERS, Steering
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
@@ -105,7 +106,7 @@ def _site(tmp_path: Path, service: ChatService) -> tuple[Server, str]:
     server = Server(0, Site("", tmp_path, service))
     origin = f"http://127.0.0.1:{server.server_address[1]}"
     server.site = replace(server.site, origin=origin, loopback=origin)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.start()
     with httpx.Client(base_url=origin, timeout=10, trust_env=False) as client:
         client.post("/api/consent", json={"version": TERMS_VERSION}, headers={"Origin": origin})
     return server, origin

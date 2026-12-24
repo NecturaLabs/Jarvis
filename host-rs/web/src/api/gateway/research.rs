@@ -255,7 +255,7 @@ struct Line {
 
 impl Line {
     async fn answer(&self, question: Value) -> anyhow::Result<Value> {
-        let model = self.api.model.as_ref().context("no model")?;
+        let model = &self.api.model;
         // Look-ups of an account come side by side.
         let place = format!("{}:filter:{}", self.account, hex(&random::<16>()?));
         let asked = runs::Asked {
@@ -323,10 +323,6 @@ impl Api {
             Ok(Err((said, account))) => return (Ok(said), account),
             Err(halt) => return (Err(halt), String::new()),
         };
-        if self.model.is_none() {
-            // A test stands in for the model, in Python.
-            return (Err(Halt::HandOn), caller.computer.profile);
-        }
         let asker = Asker {
             bearer: &call.bearer,
             request,

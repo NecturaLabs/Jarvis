@@ -357,8 +357,6 @@ impl Api {
         drop(body); // what goes on is a copy, and its place is free for another
         let call = match read {
             Err(_) | Ok(None) => return (Ok(no_call(&caller)), account),
-            // A test stands in for the model, in Python.
-            Ok(Some(_)) if self.model.is_none() => return (Err(Halt::HandOn), account),
             Ok(Some(call)) => call,
         };
         let (first, said) = oneshot::channel();
@@ -373,7 +371,7 @@ impl Api {
         // On its own, so that what it cost is counted when the computer leaves.
         tokio::spawn(async move { api.complete(&caller, &call, warned, &mut out).await });
         let said = said.await;
-        let answer = said.map_err(|_| Halt::Broken(anyhow::anyhow!("the call has no answer")));
+        let answer = said.map_err(|_| Halt(anyhow::anyhow!("the call has no answer")));
         (answer, account)
     }
 
@@ -459,14 +457,13 @@ impl Api {
             turn = self.turn_of(&caller.computer, call) => turn,
             () = out.gone() => return told.write(caller), // nothing was sent on
         };
-        let model = self.model.as_ref();
-        let (name, effort, turn) = match (turn, model) {
-            (Ok((said, turn)), Some(_)) if said["model"].is_string() => {
+        let (name, effort, turn) = match turn {
+            Ok((said, turn)) if said["model"].is_string() => {
                 let words = |name: &str| said[name].as_str().map(str::to_owned);
                 let effort = words("effort").or_else(|| call.effort.clone());
                 (words("model").unwrap_or_default(), effort, turn)
             }
-            (refused, _) => {
+            refused => {
                 let is_running = matches!(refused, Err(true));
                 told.outcome = Outcome::Refused;
                 // One that waited for nothing has only its refusal in the log.
@@ -477,13 +474,14 @@ impl Api {
             }
         };
         told.waited = Some(told.came.elapsed());
-        let Some(model) = model else { return };
         let extra: Vec<_> = warned
             .map(|warned| ("X-Jarvis-Usage-Warning", warned))
             .into_iter()
             .collect();
         let sent = call.to(&name, effort.as_deref());
-        let ended = self.forward(model, caller, call, sent, extra, out).await;
+        let ended = self
+            .forward(&self.model, caller, call, sent, extra, out)
+            .await;
         // The computer's next call may come as soon as it has all of this one.
         drop(turn);
         match ended {

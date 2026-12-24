@@ -13,33 +13,27 @@ import os
 import sqlite3
 import subprocess
 import sys
-import threading
 import time
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
-import httpx
 import pytest
 
 from jarvis.audit import AuditLog
 from jarvis.config import (
     AudioConfig,
     Config,
-    ModelConfig,
     PersonaConfig,
     PrivacyConfig,
     ToolsConfig,
     save,
 )
 from jarvis.longterm.store import MemoryStore, StoreError
-from jarvis.model import StrataModel
 from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
 from jarvis_host.notes import NotesStore
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.webchat import memories
 from jarvis_host.webchat.auth import AuthStore
-from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions
 from jarvis_host.webchat.preview import persona_prompt
 from jarvis_host.webchat.profile import (
@@ -50,10 +44,8 @@ from jarvis_host.webchat.profile import (
     spotify_path,
 )
 from jarvis_host.webchat.runs import state_folder, transcript_folder
-from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.speech import Speech, forget_unsent, speech_folder, wav_bytes
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.webprefs import change as change_page
 from jarvis_host.webchat.webprefs import read as read_page
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -313,43 +305,6 @@ def test_another_log_in_place_of_an_older_audit_log_is_not_copied(place: Place) 
     kept = [item for item in place.mine.rglob("audit*") if not item.is_symlink()]
     assert kept
     assert not any(b"theirs alone" in item.read_bytes() for item in kept)
-    place.untouched()
-
-
-@pytest.mark.parametrize(
-    ("part", "ask", "status"),
-    [
-        ("config/jarvis/config.toml", "GET /api/profile", 409),
-        ("config", "GET /api/profile", 409),
-        ("chat.sqlite3", "GET /api/chats", 500),
-        ("chat.sqlite3", "POST /api/chats/rename", 500),
-    ],
-)
-def test_a_refused_file_is_told_to_the_page(
-    tmp_path: Path, part: str, ask: str, status: int
-) -> None:
-    place = Place(tmp_path)
-    mine = place.profiles / "local"  # whose it is where nobody signs in
-    place.mine.rename(mine)
-    place.mine = mine
-    place.link(part)
-    server = Server(0, Site("", tmp_path, ChatService(StrataModel(ModelConfig(), "k"))))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    method, _, path = ask.partition(" ")
-    origin = f"http://127.0.0.1:{server.server_address[1]}"
-    server.site = replace(server.site, origin=origin, loopback=origin)
-    server.site.terms().accept("local", TERMS_VERSION)
-    body = {"chat": CHAT, "title": "New"} if method == "POST" else None
-    try:
-        reply = httpx.request(method, origin + path, headers={"Origin": origin}, json=body)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(5)
-    assert reply.status_code == status, reply.text
-    assert "error" in reply.json()
-    assert str(tmp_path) not in reply.text
     place.untouched()
 
 
