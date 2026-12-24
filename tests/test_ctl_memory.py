@@ -5,25 +5,30 @@ Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis
 
 import io
 import json
-import logging
 import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
+from ctl_cases import by_python
+from recorded_answers import recorded
 
-from jarvis import config, config_migrate, contract, paths
+from jarvis import config, contract, paths
 from jarvis.longterm.store import MemoryStore
 from jarvis.secretfile import write_private
-from jarvis_host.cli import start
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from recorded_answers import Recorded
+
+__all__ = ["recorded"]
 
 NAMED = os.environ.get("JARVIS_CTL_PROGRAM", "")
 pytestmark = [
@@ -57,7 +62,7 @@ def environment(tmp_path: Path) -> Path:
 
 
 @pytest.fixture(params=["folder", "link"])
-def state(request: pytest.FixtureRequest) -> Path:
+def state(request: pytest.FixtureRequest, recorded: Recorded) -> Path:
     """The host's own state folder, with memories of several ages.
 
     Each test runs a second time with the user's state on another drive, which a link leads to.
@@ -73,6 +78,10 @@ def state(request: pytest.FixtureRequest) -> Path:
         above.symlink_to(drive)
     for text, topics, outside, days in MEMORIES:
         at = time.time() - days * DAY_S
+        told = datetime.fromtimestamp(at, UTC)
+        recorded.hide(told.isoformat(timespec="seconds"), f"{days} days ago")
+        for shown in (told, told.astimezone()):  # it can be another day here
+            recorded.hide(f"{shown:%Y-%m-%d}", f"{days} days ago, shown")
         MemoryStore(paths.memory_file(), clock=lambda at=at: at).save(
             text, topics=topics, outside=outside, separate=True
         )
@@ -95,9 +104,13 @@ def _left(out: str, err: str, code: int, state: Path) -> Left:
     file = state / "memory.sqlite"
     if file.is_file() and file.read_bytes()[:6] == b"SQLite":
         db = sqlite3.connect(f"file:{file}?mode=ro", uri=True)
-        rows = db.execute(
-            "SELECT id, text, topics, round(saved), outside, recalled, revision FROM memories"
-        ).fetchall()
+        now = time.time()
+        rows = [
+            (*row, round((now - saved) / DAY_S, 2))
+            for saved, *row in db.execute(
+                "SELECT saved, id, text, topics, outside, recalled, revision FROM memories"
+            )
+        ]
         db.close()
     log = state / "audit.jsonl"
     events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
@@ -124,28 +137,30 @@ def _rust(environment: Path, words: list[str], typed: str, **env: str) -> tuple[
     return done.stdout, done.stderr, done.returncode
 
 
+def _python(state: Path, words: tuple[str, ...], typed: str) -> Left:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("sys.stdin", io.StringIO(typed))
+        code, out, err = by_python("memory", *words)
+    return _left(out, err, code, state)
+
+
 @pytest.fixture
-def same(
-    environment: Path,
-    state: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> Callable[..., Left]:
-    """Ask both on copies of the same folder, and return what they agree on."""
+def same(environment: Path, state: Path, tmp_path: Path, recorded: Recorded) -> Callable[..., Left]:
+    """Ask the program, and return what it does, which is what is kept of Python."""
 
     def ask(*words: str, typed: str = "") -> Left:
-        before = tmp_path / "before"
-        shutil.copytree(state, before, symlinks=True)
+        def python() -> Left:
+            before = tmp_path / "before"
+            shutil.copytree(state, before, symlinks=True)
+            left = _python(state, words, typed)
+            shutil.rmtree(state)
+            shutil.copytree(before, state, symlinks=True)
+            shutil.rmtree(before)
+            return left
+
+        told = recorded.python(python)
         rust = _left(*_rust(environment, list(words), typed), state)
-        shutil.rmtree(state)
-        shutil.copytree(before, state, symlinks=True)
-        monkeypatch.setattr("sys.stdin", io.StringIO(typed))
-        capsys.readouterr()
-        code = start.main(["memory", *words])
-        said = capsys.readouterr()
-        assert rust == _left(said.out, said.err, code, state), words
-        shutil.rmtree(before)
+        assert recorded.plain(rust) == told, words
         return rust
 
     return ask
@@ -277,16 +292,12 @@ def test_memories_are_corrected_as_in_python(
 )
 def test_settings_no_longer_read_are_named_when_a_change_needs_them(
     same: Callable[..., Left],
-    monkeypatch: pytest.MonkeyPatch,
     words: list[str],
     is_told: bool,
     agent: tuple[str, ...],
 ) -> None:
     settings = "schema_version = 1\n[model]\nmax_tokens = 5\n"
     (paths.config_dir() / "config.toml").write_text(settings, encoding="utf-8")
-    # As in a process of its own: it said none of it before, and no one but it collects the log.
-    monkeypatch.setattr(config_migrate, "_WARNED", set[str]())
-    monkeypatch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
 
     done = same(*words, *agent)
 
@@ -335,17 +346,15 @@ def test_a_file_that_cannot_be_used_is_told_as_in_python(
 
 @pytest.mark.parametrize("words", [[], ["forget", "1", "--yes"], ["correct", "1", "New words."]])
 def test_a_file_that_stays_locked_is_told_as_in_python(
-    environment: Path, state: Path, capsys: pytest.CaptureFixture[str], words: list[str]
+    environment: Path, state: Path, recorded: Recorded, words: list[str]
 ) -> None:
     """The other program may be Jarvis itself, in either language: SQLite's lock is one for both."""
     db = sqlite3.connect(state / "memory.sqlite", isolation_level=None)
     db.execute("BEGIN EXCLUSIVE")
-    rust = _rust(environment, words, "")
-    code = start.main(["memory", *words])
-    said = capsys.readouterr()
+    out, err, code = _rust(environment, words, "")
+    recorded.same((code, out, err), lambda: by_python("memory", *words))
     db.execute("ROLLBACK")
     db.close()
-    assert rust == (said.out, said.err, code)
     assert code == 1
     assert _rust(environment, words, "")[2] == 0  # and once it is free, it works
 
