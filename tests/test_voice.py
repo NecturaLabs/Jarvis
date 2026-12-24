@@ -6337,25 +6337,6 @@ def test_speech_that_will_be_dropped_from_the_follow_up_window_is_not_transcribe
     assert len(lengths) == 1  # only the first request was transcribed
 
 
-def test_a_yes_or_no_answer_waits_for_an_early_run_still_going() -> None:
-    release = threading.Event()
-    done: list[str] = []
-
-    def transcribe(_samples: NDArray[np.int16]) -> str:
-        release.wait(WAIT_S)
-        done.append("early")
-        return "never taken"
-
-    early = voice.EarlyTranscript(transcribe)
-    early.begin(0.0)
-    early.pause(np.concatenate([SPEECH] * 3), 0.3)
-    threading.Timer(0.05, release.set).start()
-
-    early.wait_out()
-
-    assert done == ["early"]
-
-
 # The failed cue: one low falling pair when a spoken request fails (the model errors, the agent
 # raises, the words cannot be made out), only for the owner's own request (#91, V-01).
 def _model_error(_text: str, hooks: Hooks, _origin: Origin) -> str:

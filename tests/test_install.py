@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -321,6 +322,33 @@ def test_a_browser_with_its_chrome_is_left_as_it_is(tmp_path: Path, install: Ins
     done = install("--non-interactive", "--run-config", str(run))
     assert done.returncode == 0, done.stderr
     assert "agent-browser install" not in (tmp_path / "calls").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("where", "found"),
+    [("", 1), ("bin/chromium", 0), (".agent-browser/browsers/chrome-150.0/chrome", 0)],
+    ids=["none", "on-path", "its-own"],
+)
+def test_the_installer_asks_this_python_for_the_chrome(
+    tmp_path: Path, where: str, found: int
+) -> None:
+    """The other tests answer for Python, and would not see that its part is gone."""
+    lines = _INSTALL.read_text(encoding="utf-8").splitlines()
+    (line,) = (line for line in lines if line.startswith("  local chrome_found="))
+    if where:
+        (tmp_path / where).parent.mkdir(parents=True)
+        (tmp_path / where).touch(0o755)
+    home = {"HOME": str(tmp_path), "PATH": str(tmp_path / "bin")}
+
+    done = subprocess.run(
+        [sys.executable, "-c", line.split("'")[1]],
+        env=home,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (done.returncode, done.stderr) == (found, "")
 
 
 def test_pipe_without_tty_explains_missing_answer(tmp_path: Path, install: Install) -> None:

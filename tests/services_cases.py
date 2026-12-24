@@ -93,7 +93,6 @@ def answer(home: Path, monkeypatch: pytest.MonkeyPatch, case: Case, runs: dict[s
     lay_out(home, case, runs)
     config = modes.effective(settings(home, case), case.get("mode", "normal"))
     says = {
-        "name": services.model_name(config),
         "title": services.model_title(config),
         "pictures": services.reads_pictures(config),
     }

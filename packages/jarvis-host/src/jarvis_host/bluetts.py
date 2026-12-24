@@ -35,18 +35,6 @@ PEAK_LIMIT = 0.95
 DEFAULT_STEPS = 8
 DEFAULT_CFG = 4.0
 
-# Files expected inside `<data_dir>/voices/bluetts/`.
-MODEL_FILES: tuple[str, ...] = (
-    "duration_predictor_style.onnx",
-    "text_encoder.onnx",
-    "vector_estimator.int8.onnx",
-    "vocoder.onnx",
-    "stats.npz",
-    "uncond.npz",
-    "vocab.json",
-    "tts.json",
-    "renikud_int8.onnx",
-)
 
 _HEBREW = re.compile(r"[\u0590-\u05ff]")
 _LANG_SWITCH = re.compile(r"\([^)]+\)")

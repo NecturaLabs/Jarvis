@@ -19,13 +19,13 @@ tell a quiet Jarvis from one that stopped answering. A subscriber that cannot ke
 its oldest lines (a `{"dropped": n}` line says how many) and never slows the voice loop; at most
 `MAX_SUBSCRIBERS` stream at once. The same same-user rule as every request applies.
 
-`play_song` is the one request that names a file: the chat window renders a song into the songs
+`play_song` is the one request that names a file: a front end renders a song into the songs
 folder of Jarvis's state folder (`jarvis_host.sing.handover`) and asks the voice service to play it
 (`{"command": "play_song", "path": "...", "stops": N}`), so one process plays all the audio and
 the wake word, `jarvisctl hush` and a pause stop the song as they stop a reply. The service reads
 only a file of that folder it can check (`handover.take`), removes it and queues the song for the
-voice loop; the reply says how often the singing was stopped (`stops`), which the chat sends with
-its next verse so a request the owner stopped is refused it. The same same-user rule applies.
+voice loop; the reply says how often the singing was stopped (`stops`), which the front end sends
+with its next verse so a request the owner stopped is refused it. The same same-user rule applies.
 
 `mute_mic`, `unmute_mic`, `mute_pc` and `unmute_pc` are the owner's mutes (`jarvis_host.mutes`):
 each
@@ -45,22 +45,20 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from jarvis import contract, paths, statusbell
 from jarvis.jsonutil import obj
-from jarvis.operations import OperationError, OperationStoppedError
 from jarvis.paths import runtime_dir
 from jarvis_host import announce, modes
 from jarvis_host.mutes import Input, MuteError, Mutes
 from jarvis_host.sing import handover
-from jarvis_host.unixsocket import listen, lock_path, peer_credentials
+from jarvis_host.unixsocket import listen, peer_credentials
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
+    from pathlib import Path
 
-    from jarvis.operations import Sound
 
 log = logging.getLogger(__name__)
 
@@ -460,40 +458,6 @@ class Controls:
         return {"paused": False, "changed": changed}
 
 
-_PROC = Path("/proc")
-LOCK_FIELDS = 6  # in a line of /proc/locks that names a lock: through the device and inode
-
-
-def serving_pid(path: Path | None = None, *, proc: Path = _PROC) -> int | None:
-    """Return the PID of the process serving the control socket, or None when none does.
-
-    The serving process holds an `flock` on the socket's lock file (`ControlServer.start`); the
-    kernel lists the holder in `/proc/locks`, so a program that process started cannot pass for it.
-    """
-    try:
-        info = lock_path(path or socket_path()).stat()
-        listed = (proc / "locks").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    for line in listed:
-        parts = line.split()  # "3: FLOCK  ADVISORY  WRITE 4242 fd:01:7890 0 EOF"
-        if (
-            len(parts) < LOCK_FIELDS or parts[1] != "FLOCK"
-        ):  # a waiter's line has "->" in that place
-            continue
-        try:
-            major, minor, inode = parts[5].split(":")
-            if (int(major, 16), int(minor, 16), int(inode)) == (
-                os.major(info.st_dev),
-                os.minor(info.st_dev),
-                info.st_ino,
-            ):
-                return int(parts[4])
-        except ValueError:
-            continue
-    return None
-
-
 def _read_line(conn: socket.socket) -> bytes | None:
     """Read one request line within `TIMEOUT_S` in all, not per read.
 
@@ -827,64 +791,6 @@ def send(command: str, path: Path | None = None, timeout: float = 10.0) -> dict[
     A Jarvis that is running but does not answer in time gets an `ok: false` reply.
     """
     return _exchange({"command": command}, path, timeout)
-
-
-def song_stops(path: Path | None = None, timeout: float = 1.0) -> int | None:
-    """Return how often the running Jarvis stopped the singing, or None when it says nothing.
-
-    A chat reads it when a request begins, so a hush while its first verse is made is seen.
-    """
-    reply = _exchange({"command": "status"}, path, timeout)
-    count = None if reply is None else reply.get("song_stops")
-    return count if isinstance(count, int) and not isinstance(count, bool) else None
-
-
-def play_song(
-    sound: Sound, stops: int | None = None, *, path: Path | None = None, timeout: float = 10.0
-) -> dict[str, Any] | None:
-    """Hand `sound` to the running Jarvis to play; return its reply, or None when none is running.
-
-    The song is written as a private file in the songs folder (`handover.write`, which refuses a
-    sound the service would, and may raise `OSError`) and the service is asked to play it. It
-    removes the file itself once it reads it; a reply that is not a yes has it removed here too.
-    `stops` is the count the last reply gave this request.
-    """
-    file = handover.write(sound)
-    request: dict[str, object] = {"command": PLAY_SONG, "path": str(file)}
-    if stops is not None:
-        request["stops"] = stops
-    reply = _exchange(request, path, timeout)
-    if reply is None or reply.get("ok") is not True:
-        file.unlink(missing_ok=True)  # not taken: the service never read it, or already removed it
-    return reply
-
-
-def hand_over_song(sound: Sound, stops: int | None = None) -> int:
-    """Have the running Jarvis play `sound`; return the count to send with this request's next song.
-
-    The chat's way of singing: the voice service plays the song, so one process plays all the
-    audio. `stops` is the count its last answer gave, so a request the owner stopped (hush, a
-    pause, speech over the song) is refused its next verse.
-
-    Raises:
-        OperationStoppedError: the owner stopped the singing.
-        OperationError: no voice service runs, or it did not take the song.
-    """
-    try:
-        reply = play_song(sound, stops)
-    except (handover.SongRefusedError, OSError) as exc:
-        msg = f"the song could not be handed to the voice service: {exc}"
-        raise OperationError(msg) from exc
-    if reply is None:
-        msg = "the voice service is not running, and only it can sing: singing needs the voice"
-        raise OperationError(msg)
-    if reply.get("ok") is not True:
-        why = str(reply.get("error") or "the voice service did not take the song")
-        if reply.get("stopped") is True:
-            raise OperationStoppedError(why)
-        raise OperationError(why)
-    now = reply.get("stops")
-    return now if isinstance(now, int) and not isinstance(now, bool) else 0
 
 
 def _exchange(

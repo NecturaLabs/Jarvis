@@ -5,12 +5,16 @@ before it asks anybody (`cli-rs/outgoing`, ADR 0009 as amended on 2026-12-08): n
 outside text no contact, no detail of the user and no quote of a kept memory. This side tells it
 whether there was any (`after_outside`).
 
-An address the model names is checked here too (`Addresses`), before the browser or a tool that
-opens or downloads one reaches it. It may carry no secret, unless that very address was given:
-it stood in the user's own words, in a search's results, in a page or preview, in a file or in what
-a command printed in this conversation (`Given`). Such a one tells a site only what it knows. One
-with anything added to it is the model's own. An address on this PC is never refused. That no
-address holds the user's personal details is an instruction to the model, and no check.
+An address the model names is checked there too, before the browser or a tool that opens or
+downloads one reaches it (`WebOps.admit`). It may carry no secret, unless that very address was
+given: it stood in the user's own words, in a search's results, in a page or preview, in a file or
+in what a command printed in this conversation. This side keeps what was given (`Addresses`,
+`Given`) and tells the program. Such an address tells a site only what it knows. One with anything
+added to it is the model's own. An address on this PC is never refused. That no address holds the
+user's personal details is an instruction to the model, and no check.
+
+What the audit log and the model's lines may not show of an address or a search is found here
+(`hides`, `masked`).
 
 Never a list of phrasings: the content is checked, not how it was asked.
 """
@@ -29,7 +33,7 @@ from jarvis import contract
 from jarvis.failures import MAX_AUDIT_TEXT
 from jarvis.grounding import MAX_KEPT
 from jarvis.longterm.store import looks_secret, luhn
-from jarvis.operations import OperationRefusedError, current_request
+from jarvis.operations import current_request
 from jarvis.redact import redact
 from jarvis.web.page import canonical, is_one_word
 
@@ -41,8 +45,6 @@ if TYPE_CHECKING:
 
 _RULES: Final = contract.WEB["outgoing"]  # as `cli-rs/outgoing` has them
 _SAID: Final[dict[str, str]] = _RULES["said"]
-_KEY_LIKE = _SAID["secret"]
-_TOO_LONG = _SAID["long"]
 # Characters of the longest text that is looked at, as `_shown` has it.
 MAX_SHOWN: Final[int] = _RULES["shown_characters"]
 
@@ -142,12 +144,6 @@ _WRITTEN = re.compile(
 )
 _SCHEME = re.compile(r"https?://", re.IGNORECASE)
 _DROPPED_BY_BROWSERS = re.compile(r"[\t\r\n]")
-# On this PC, however a browser or `urlsplit` reads it: a name and a password may stand before it.
-_ON_THIS_PC = re.compile(
-    r"https?://(?:[^/?#@\\\s]*@)?(?:(?:[a-z0-9-]+\.)*localhost|127(?:\.[0-9]{1,3}){3}|\[::1\])"
-    r"(?::[0-9]+)?(?=[/?#]|$)",
-    re.IGNORECASE,
-)
 _WORD = re.compile(r"[0-9A-Za-z]+")
 # A part of a path that is a commit or a checksum, and nothing else.
 _CHECKSUM = re.compile(r"(?i)(?<=[^/]/)(?:[0-9a-f]{40}|[0-9a-f]{64})(?=/|$)")
@@ -332,21 +328,6 @@ class Given:
         return hashlib.sha256(spelled).hexdigest()[:32]
 
 
-def spelled(address: str) -> str:
-    """Return a given address in its one spelling, so that how it was written tells nothing.
-
-    A slash at the end of the path stays: it may be another page.
-    """
-    one = canonical(address, fragment=True)
-    try:
-        asked, parts = urlsplit(address), urlsplit(one)
-    except ValueError:  # nothing opens it
-        return one
-    if not asked.path.endswith("/") or parts.path.endswith("/"):
-        return one
-    return parts._replace(path=f"{parts.path}/").geturl()
-
-
 @dataclass(frozen=True, slots=True)
 class _Carried:
     """What an address carries, decoded: `whole`, and its `values` with no parameter's name."""
@@ -523,27 +504,6 @@ def masked(text: str) -> str:
     return _WRITTEN.sub(lambda found: _NOT_KEPT if _exposes(found[0]) else found[0], text)
 
 
-def on_this_pc(address: str) -> bool:
-    """Whether an address leads to this PC, however a browser reads it."""
-    return _ON_THIS_PC.match(_DROPPED_BY_BROWSERS.sub("", address)) is not None
-
-
-def address_refusal(address: str) -> str:
-    """Return why an address nobody gave may not be opened, or "" when it may.
-
-    It holds a secret, or is too long to be checked for one. On this PC neither counts: a site
-    under test may be asked with a token, and nobody else is told.
-    """
-    if on_this_pc(address):
-        return ""
-    if len(address) > _MOST_WRITTEN:
-        return _TOO_LONG
-    carried = _carried(address)
-    if any(map(_long, carried)):
-        return _TOO_LONG
-    return _KEY_LIKE if any(map(_secret, carried)) else ""
-
-
 def own_words() -> str:
     """Return the user's own words of the request at hand: a scheduled one has the model's."""
     request = current_request()
@@ -551,7 +511,7 @@ def own_words() -> str:
 
 
 class Addresses:
-    """Checks the addresses the model names in one conversation, whose look-ups `found` keeps."""
+    """Keeps which addresses one conversation gave, in `found`, for the check of those opened."""
 
     def __init__(self, found: Found) -> None:
         """Take what was given from `found`, and keep there what is."""
@@ -585,21 +545,6 @@ class Addresses:
             return
         given.add(address)
         given.read(*texts)
-
-    def why(self, address: str) -> str:
-        """Return why `address` may not be opened, or "" when it may."""
-        self.listen()
-        return "" if self._found.was_given(address) else address_refusal(address)
-
-    def check(self, address: str) -> str:
-        """Return the address to open for `address`: a given one in its one spelling (`spelled`).
-
-        Raises:
-            OperationRefusedError: it holds a secret, and nobody gave it.
-        """
-        if why := self.why(address):
-            raise OperationRefusedError(_SAID["opened"].format(why=why))
-        return spelled(address) if self._found.was_given(address) else address
 
     @staticmethod
     def withheld(op: Operation) -> Operation:

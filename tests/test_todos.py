@@ -9,7 +9,7 @@ from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
-from jarvis.todos import MAX_ITEMS, Status, Todo, TodoList, operation, progress
+from jarvis.todos import Status, Todo, TodoList, operation, progress
 from jarvis_host.app import (
     channel_limits,
     channel_registry,
@@ -71,12 +71,12 @@ def test_an_empty_list_clears_it() -> None:
 
 def test_the_most_it_takes_is_twenty_tasks() -> None:
     todos = TodoList()
-    _call(todos, _rows(*[(f"Task {n}", "pending") for n in range(MAX_ITEMS)]))
-    assert len(todos.items) == MAX_ITEMS
+    _call(todos, _rows(*[(f"Task {n}", "pending") for n in range(20)]))
+    assert len(todos.items) == 20
 
     with pytest.raises(ArgumentError):
-        _call(todos, _rows(*[(f"Task {n}", "pending") for n in range(MAX_ITEMS + 1)]))
-    assert len(todos.items) == MAX_ITEMS
+        _call(todos, _rows(*[(f"Task {n}", "pending") for n in range(21)]))
+    assert len(todos.items) == 20
 
 
 def test_only_one_task_may_be_in_progress_and_the_list_stays_as_it_was() -> None:

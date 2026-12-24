@@ -48,13 +48,13 @@ def test_every_file_is_read_and_defines_an_operation_once() -> None:
         for file in files
         for name in json.loads((FOLDER / f"{file}.json").read_text(encoding="utf-8"))["operations"]
     ]
-    assert sorted(names) == sorted(set(names)) == sorted(operationdata.NAMES)
+    assert sorted(names) == sorted(set(names)) == sorted(operationdata.DEFINED)
     assert len(names) > 90
 
 
 def test_no_operation_of_the_contract_suggests_a_second_agent() -> None:
     """The scan of `test_product_rules.py` reads the code; these names are in the contract."""
-    for name in operationdata.NAMES:
+    for name in operationdata.DEFINED:
         tool = name.partition("@")[0]
         assert re.fullmatch(r"[a-z]+(?:_[a-z]+)*", tool)
         assert scan_operation_names("jarvis/x.py", f"Operation({tool!r}, 'd', {{}}, run)") == []
@@ -63,11 +63,11 @@ def test_no_operation_of_the_contract_suggests_a_second_agent() -> None:
 def test_every_operation_is_built_from_the_contract_and_none_is_left_over() -> None:
     code = "\n".join(file.read_text(encoding="utf-8") for file in CODE.glob("*/src/**/*.py"))
     assert not re.search(r"(?<![\w.])Operation\((?!\))", code.replace("class Operation", ""))
-    quoted = {name for name in operationdata.NAMES if f'"{name}"' in code}
-    assert set(operationdata.NAMES) == quoted
+    quoted = {name for name in operationdata.DEFINED if f'"{name}"' in code}
+    assert set(operationdata.DEFINED) == quoted
 
 
-@pytest.mark.parametrize("name", operationdata.NAMES)
+@pytest.mark.parametrize("name", operationdata.DEFINED)
 def test_a_definition_says_what_the_model_and_the_checks_need(name: str) -> None:
     said = operationdata.definition(name)
     fields = set(Operation.__dataclass_fields__) - {"name", "run"}

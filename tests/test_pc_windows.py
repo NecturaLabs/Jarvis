@@ -946,7 +946,7 @@ def test_a_listing_forgets_the_windows_a_call_opened_that_are_gone() -> None:
     with request_scope(foreign=False):
         seen(ops)
 
-    assert not spawns.opened_window(gone)
+    assert gone not in spawns.opened()
 
 
 def test_a_window_a_call_opened_is_forgotten_though_the_screens_cannot_be_read() -> None:
@@ -959,7 +959,7 @@ def test_a_window_a_call_opened_is_forgotten_though_the_screens_cannot_be_read()
     with request_scope(foreign=False), pytest.raises(OperationError, match="screens"):
         ops.list_windows({})
 
-    assert not spawns.opened_window(calls.identity)
+    assert calls.identity not in spawns.opened()
     # The owner's own window at the same address, of the same program, is not the call's to close.
     desktop.open, desktop.screens_readable = [calls], True
     with request_scope(foreign=True, delegated=True):

@@ -76,11 +76,6 @@ class CallerSpawns:
             if start is not None and start >= since:
                 self._pids[window.pid] = start
 
-    def opened_window(self, window: WindowId) -> bool:
-        """Whether a request heard in PC audio opened this very window."""
-        with self._lock:
-            return window in self._windows
-
     def opened(self) -> list[WindowId]:
         """Return every window that requests heard in PC audio opened and that is not forgotten."""
         with self._lock:

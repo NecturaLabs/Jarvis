@@ -16,7 +16,6 @@ from jarvis import __version__, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import (
-    CHAT_MEMORY_FLOOR,
     AgentConfig,
     AudioConfig,
     BoundariesConfig,
@@ -86,6 +85,10 @@ __all__ = ["kept_program"]  # it works beside every test here
 
 PYTHON = AgentConfig(engine="python")  # the engine is no part of what these tests are about
 GATE = ToolsConfig(gate="python")  # without its program the gate in Rust refuses every call
+
+
+# The least room the chat's defaults leave the remembered conversation (`chat.memory_tokens` unset).
+CHAT_MEMORY_FLOOR = 5000
 
 
 def test_speech_hint_comes_from_the_name_and_the_library() -> None:

@@ -12,7 +12,7 @@ import math
 import re
 import time
 import traceback
-from typing import TYPE_CHECKING, Final, Protocol, override
+from typing import TYPE_CHECKING, Final, override
 
 from jarvis import contract
 
@@ -39,12 +39,6 @@ CODE: Final = re.compile(contract.LOGS["patterns"]["code"])
 NOT_A_CODE: Final = "not-a-code"  # in place of a value that could be somebody's words
 _OURS: Final = frozenset({"jarvis", "jarvis_host", "program", "__main__"})
 _CAUSES = 5  # how many exceptions behind one are told
-
-
-class Wordless(Protocol):
-    """An exception whose message holds nobody's words, so the logs may repeat it."""
-
-    wordless: bool
 
 
 def code(value: object) -> Value:
@@ -79,7 +73,7 @@ def ms_since(began: float) -> int:
 def kind(exc: BaseException) -> str:
     """Return what `exc` is without its message: `ModelError`, `OSError ENOSPC`, `... 503`.
 
-    An exception that says its message is `Wordless` keeps it.
+    An exception whose class has `wordless = True` keeps it: its message holds nobody's words.
     """
     name = type(exc).__name__
     if getattr(exc, "wordless", False) is True:

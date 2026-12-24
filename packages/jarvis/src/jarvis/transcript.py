@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, Final, Protocol, cast
 
-from jarvis import contract, paths
+from jarvis import contract
 from jarvis.files import write_atomic_bytes
 from jarvis.jsonutil import obj, objs, unbroken_json
 from jarvis.operations import (
@@ -753,15 +753,6 @@ class TranscriptSearch:
         self._others = tuple(others)
         self._sources = ((label, folder), *self._others)
         self._current: Callable[[], str] = lambda: ""
-
-    @classmethod
-    def here(cls) -> TranscriptSearch:
-        """Return the search for the profile in use (ADR 0043).
-
-        The sandbox reads only its own sessions; live reads its own and the sandbox's, each marked.
-        """
-        (label, folder), *others = paths.transcript_folders()
-        return cls(folder, label, others)
 
     def attach(self, current: Callable[[], str]) -> None:
         """Leave out the session `current` names (the agent's own, once it is made)."""

@@ -1580,7 +1580,7 @@ def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: Fake
         with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
             _bind(ops, 4242)
 
-    assert spawns.opened_window(WindowId("0xaa", "aa", "orbit", 4242))  # its window is the call's
+    assert WindowId("0xaa", "aa", "orbit", 4242) in spawns.opened()  # its window is the call's
 
 
 # What a stop asked for in PC audio is judged by: the processes, Hyprland's windows and the windows

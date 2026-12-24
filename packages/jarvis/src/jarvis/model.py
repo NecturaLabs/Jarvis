@@ -217,13 +217,6 @@ class ModelStatus:
     pictures: bool | None = None
     issue: str = ""
 
-    def report(self, name: str, label: str = "remote model server") -> str:
-        """Describe the probe without exposing the URL, key or a response body."""
-        if not self.reachable:
-            return f"{label} {self.issue or 'unreachable'} ({self.latency_ms} ms)"
-        state = self.state or "state unknown"
-        return f"{label} reachable, {self.name or name} ({state}, {self.latency_ms} ms)"
-
 
 def _model_status(listed: object, latency_ms: int) -> ModelStatus:
     if listed == []:

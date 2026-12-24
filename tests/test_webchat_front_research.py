@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from ctl_cases import keep_file
 from front_program import needs_program
 from front_sides import alike_lines
 from looked_up import needs_program as needs_relayed
@@ -255,7 +256,7 @@ def test_the_judge_says_nothing_for_the_user(two: Two) -> None:
 
 def test_the_owners_switch_holds_from_the_next_look_up(two: Two) -> None:
     for on in (True, False, True):
-        filterswitch.switch("violence", on=on)
+        keep_file(filterswitch.file(), json.dumps({"violence": on}))
         assert " 200 " in two.same(SEARCH, {"query": "herons"})
         rules = two.webs[1].judged[-1]["messages"][0]["content"]
         assert ("\nviolence\n" in rules) == on

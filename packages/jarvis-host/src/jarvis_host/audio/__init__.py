@@ -27,12 +27,10 @@ from jarvis_host.audio.graph import audio_playing_elsewhere as audio_playing_els
 from jarvis_host.audio.graph import capture_source_serials as capture_source_serials
 from jarvis_host.audio.graph import capture_sources as capture_sources
 from jarvis_host.audio.graph import codecs_decoder as codecs_decoder
-from jarvis_host.audio.graph import match_app_streams as match_app_streams
 from jarvis_host.audio.graph import others_playing as others_playing
 from jarvis_host.audio.graph import playing_app_streams as playing_app_streams
 from jarvis_host.audio.graph import pw_dump as pw_dump
 from jarvis_host.audio.graph import pw_record_command as pw_record_command
-from jarvis_host.audio.graph import source_found as source_found
 from jarvis_host.audio.mic import MIC_STALL_S as MIC_STALL_S
 from jarvis_host.audio.mic import READER_JOIN_S as READER_JOIN_S
 from jarvis_host.audio.mic import REOPEN_FIRST_S as REOPEN_FIRST_S
@@ -89,7 +87,6 @@ from jarvis_host.audio.stt import VoxtypeWatch as VoxtypeWatch
 from jarvis_host.audio.stt import foreign_language as foreign_language
 from jarvis_host.audio.stt import foreign_script as foreign_script
 from jarvis_host.audio.stt import gguf_architecture as gguf_architecture
-from jarvis_host.audio.stt import installed_models as installed_models
 from jarvis_host.audio.stt import is_phantom as is_phantom
 from jarvis_host.audio.stt import lock_state as lock_state
 from jarvis_host.audio.stt import model_in_settings as model_in_settings

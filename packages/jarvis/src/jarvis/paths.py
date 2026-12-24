@@ -24,11 +24,6 @@ APPS = (USER_APP, HOST_APP)
 _app = [USER_APP]
 
 
-def app_name() -> str:
-    """Return the active storage namespace (`jarvis` or `jarvis-host`)."""
-    return _app[0]
-
-
 def select_app(name: str) -> None:
     """Select the active storage namespace for this process (`jarvis` or `jarvis-host`).
 

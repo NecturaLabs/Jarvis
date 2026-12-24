@@ -20,7 +20,8 @@ CASES: dict[str, Any] = json.loads(
 def test_a_case_is_answered_as_recorded(
     case: services_cases.Case, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert services_cases.answer(tmp_path, monkeypatch, case, CASES["runs"]) == case["gives"]
+    said = {key: value for key, value in case["gives"].items() if key != "name"}  # Rust's alone
+    assert services_cases.answer(tmp_path, monkeypatch, case, CASES["runs"]) == said
 
 
 def test_every_unit_and_question_has_a_case() -> None:

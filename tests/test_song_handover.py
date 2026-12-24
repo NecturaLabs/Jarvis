@@ -3,15 +3,14 @@
 import errno
 import json
 import os
-import stat
 import struct
 import time
-import wave
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import open_files
 import pytest
+import song_files
 
 from jarvis.operations import Lyric, Sound
 from jarvis_host.sing import handover
@@ -24,89 +23,17 @@ PCM = b"\x01\x00\x02\x00" * 6000  # 12000 samples: half a second at 24 kHz
 SONG = Sound(PCM, 24000, (Lyric(0.0, 0.25, "la"), Lyric(0.25, 0.5, "la")), 1)
 
 
-def _chunk(ident: bytes, body: bytes) -> bytes:
-    return ident + struct.pack("<I", len(body)) + body + (b"\0" if len(body) % 2 else b"")
-
-
-def _wav(
-    pcm: bytes = PCM,
-    *,
-    rate: int = 24000,
-    channels: int = 1,
-    bits: int = 16,
-    meta: bytes | None = b'{"times": 1, "lyrics": []}',
-) -> bytes:
-    """Return a WAV the way `encode` builds one, with any field changed for a test."""
-    fmt = struct.pack("<HHIIHH", 1, channels, rate, rate * 2, 2, bits)
-    body = b"WAVE" + _chunk(b"fmt ", fmt) + _chunk(b"data", pcm)
-    if meta is not None:
-        body += _chunk(handover.LYRICS_CHUNK, meta)
-    return b"RIFF" + struct.pack("<I", len(body)) + body
-
-
-def _folder() -> Path:
-    folder = handover.songs_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    folder.chmod(0o700)
-    return folder
-
-
-def _put(data: bytes, name: str = "song-0123456789abcdef.wav", mode: int = 0o600) -> Path:
-    path = _folder() / name
-    path.write_bytes(data)
-    path.chmod(mode)
-    return path
-
-
-# --- the file the chat writes ----------------------------------------------------------------
-
-
-def test_a_song_survives_the_trip_through_a_file() -> None:
-    path = handover.write(replace(SONG, times=3))
-
-    assert handover.take(str(path)) == replace(SONG, times=3)
-
-
-def test_the_chat_writes_a_private_file_in_a_private_folder() -> None:
-    path = handover.write(SONG)
-
-    assert path.parent == handover.songs_dir()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
-    assert path.stat().st_uid == os.getuid()
-    assert handover.NAME.fullmatch(path.name)
-
-
-def test_two_songs_never_share_a_file() -> None:
-    assert handover.write(SONG) != handover.write(SONG)
-
-
-def test_the_chat_does_not_write_a_song_the_service_would_refuse() -> None:
-    with pytest.raises(SongRefusedError):
-        handover.write(replace(SONG, rate=100_000))
-    with pytest.raises(SongRefusedError):
-        handover.write(replace(SONG, pcm=b""))
-
-    assert not list(handover.songs_dir().glob("*"))
-
-
-def test_a_song_file_is_a_plain_wav_other_readers_can_play() -> None:
-    path = handover.write(SONG)
-
-    with wave.open(str(path), "rb") as reader:
-        assert (reader.getnchannels(), reader.getsampwidth(), reader.getframerate()) == (
-            1,
-            2,
-            24000,
-        )
-        assert reader.readframes(reader.getnframes()) == PCM
-
-
 # --- what the service takes ------------------------------------------------------------------
 
 
+def test_a_song_is_read_whole_from_its_file() -> None:
+    song = replace(SONG, times=3)
+
+    assert handover.take(str(song_files.write(song))) == song
+
+
 def test_the_file_is_removed_once_it_was_read() -> None:
-    path = handover.write(SONG)
+    path = song_files.write(SONG)
 
     handover.take(str(path))
 
@@ -116,21 +43,21 @@ def test_the_file_is_removed_once_it_was_read() -> None:
 def test_the_longest_word_and_a_word_to_the_end_of_the_song_are_taken() -> None:
     song = Sound(PCM, 24000, (Lyric(0.0, 0.5, "a" * handover.MAX_WORD_CHARS),), 1)
 
-    assert handover.take(str(handover.write(song))) == song
+    assert handover.take(str(song_files.write(song))) == song
 
 
 def test_a_word_a_little_past_the_end_of_the_song_is_taken() -> None:
     # What a singer renders may differ from the score by a fraction of a second.
     song = Sound(PCM, 24000, (Lyric(0.0, 0.5 + handover.LYRIC_SLACK_S / 2, "la"),), 1)
 
-    assert handover.take(str(handover.write(song))) == song
+    assert handover.take(str(song_files.write(song))) == song
 
 
 def test_the_words_of_a_song_played_many_times_are_timed_within_one_pass() -> None:
     # The sound is one pass and the words are its words: the passes play the same sound again.
     pass_end = json.dumps({"times": 3, "lyrics": [[0, 0.5, "la"]]}).encode()
 
-    assert handover.take(str(_put(_wav(meta=pass_end)))).times == 3
+    assert handover.take(str(song_files.put(song_files.wav(PCM, meta=pass_end)))).times == 3
 
 
 def test_a_word_timed_past_one_pass_of_a_song_played_many_times_is_refused() -> None:
@@ -138,30 +65,11 @@ def test_a_word_timed_past_one_pass_of_a_song_played_many_times_is_refused() -> 
     later = json.dumps({"times": 3, "lyrics": [[0, 1.0, "la"]]}).encode()
 
     with pytest.raises(SongRefusedError):
-        handover.take(str(_put(_wav(meta=later))))
-
-
-def test_the_chat_closes_the_file_it_could_not_make_private(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    real = os.fchmod
-
-    def refuse_the_file(fd: int, mode: int) -> None:
-        if mode == 0o600:
-            raise OSError(errno.EPERM, "not permitted")
-        real(fd, mode)
-
-    monkeypatch.setattr(handover.os, "fchmod", refuse_the_file)
-
-    with pytest.raises(OSError, match="not permitted"):
-        handover.write(SONG)
-
-    assert open_files.within(handover.songs_dir()) == []
-    assert not list(handover.songs_dir().glob("*"))  # and no file is left behind
+        handover.take(str(song_files.put(song_files.wav(PCM, meta=later))))
 
 
 def test_a_song_without_words_plays_once_with_none() -> None:
-    path = _put(_wav(meta=None))
+    path = song_files.put(song_files.wav(PCM, meta=None))
 
     assert handover.take(str(path)) == Sound(PCM, 24000, (), 1)
 
@@ -171,7 +79,7 @@ def test_a_path_outside_the_songs_folder_is_refused_and_nothing_is_touched(
     tmp_path: Path, where: str
 ) -> None:
     elsewhere = tmp_path / "song-0123456789abcdef.wav"
-    elsewhere.write_bytes(_wav())
+    elsewhere.write_bytes(song_files.wav(PCM))
     elsewhere.chmod(0o600)
     asked = {
         "elsewhere": str(elsewhere),
@@ -189,15 +97,15 @@ def test_a_path_that_climbs_out_of_the_folder_is_refused_and_the_file_it_reaches
     tmp_path: Path,
 ) -> None:
     victim = tmp_path / "song-0123456789abcdef.wav"
-    victim.write_bytes(_wav())
+    victim.write_bytes(song_files.wav(PCM))
     victim.chmod(0o600)
-    inside = _folder() / "sub"
+    inside = song_files.folder() / "sub"
     inside.mkdir()
 
     for tricky in (
-        f"{_folder()}/../{os.path.relpath(victim, _folder().parent)}",
+        f"{song_files.folder()}/../{os.path.relpath(victim, song_files.folder().parent)}",
         f"{inside}/../song-0123456789abcdef.wav",
-        f"{_folder()}/sub/song-0123456789abcdef.wav",
+        f"{song_files.folder()}/sub/song-0123456789abcdef.wav",
     ):
         with pytest.raises(SongRefusedError, match="not a song file Jarvis made"):
             handover.take(tricky)
@@ -216,7 +124,7 @@ def test_a_path_that_climbs_out_of_the_folder_is_refused_and_the_file_it_reaches
     ],
 )
 def test_only_a_name_the_chat_writes_is_taken(name: str) -> None:
-    path = _put(_wav(), name)
+    path = song_files.put(song_files.wav(PCM), name)
 
     with pytest.raises(SongRefusedError, match="not a song file Jarvis made"):
         handover.take(str(path))
@@ -226,9 +134,9 @@ def test_only_a_name_the_chat_writes_is_taken(name: str) -> None:
 
 def test_a_link_in_the_folder_is_refused_and_what_it_points_at_stays(tmp_path: Path) -> None:
     target = tmp_path / "secret.wav"
-    target.write_bytes(_wav())
+    target.write_bytes(song_files.wav(PCM))
     target.chmod(0o600)
-    link = _folder() / "song-0123456789abcdef.wav"
+    link = song_files.folder() / "song-0123456789abcdef.wav"
     link.symlink_to(target)
 
     with pytest.raises(SongRefusedError):
@@ -239,7 +147,7 @@ def test_a_link_in_the_folder_is_refused_and_what_it_points_at_stays(tmp_path: P
 
 
 def test_a_file_with_a_second_link_is_refused(tmp_path: Path) -> None:
-    path = _put(_wav())
+    path = song_files.put(song_files.wav(PCM))
     os.link(path, tmp_path / "other-name")
 
     with pytest.raises(SongRefusedError, match="not a private file"):
@@ -251,7 +159,7 @@ def test_a_file_with_a_second_link_is_refused(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("mode", [0o644, 0o660, 0o604])
 def test_a_file_others_can_read_or_write_is_refused_and_removed(mode: int) -> None:
-    path = _put(_wav(), mode=mode)
+    path = song_files.put(song_files.wav(PCM), mode=mode)
 
     with pytest.raises(SongRefusedError, match="not a private file"):
         handover.take(str(path))
@@ -260,7 +168,7 @@ def test_a_file_others_can_read_or_write_is_refused_and_removed(mode: int) -> No
 
 
 def test_a_folder_others_can_enter_is_refused() -> None:
-    path = _put(_wav())
+    path = song_files.put(song_files.wav(PCM))
     path.parent.chmod(0o755)
 
     with pytest.raises(SongRefusedError, match="not a private folder"):
@@ -272,7 +180,7 @@ def test_a_folder_others_can_enter_is_refused() -> None:
 def test_a_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
     real = tmp_path / "elsewhere"
     real.mkdir(mode=0o700)
-    (real / "song-0123456789abcdef.wav").write_bytes(_wav())
+    (real / "song-0123456789abcdef.wav").write_bytes(song_files.wav(PCM))
     folder = handover.songs_dir()
     folder.parent.mkdir(parents=True, exist_ok=True)
     folder.symlink_to(real)
@@ -284,14 +192,14 @@ def test_a_folder_that_is_a_link_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_missing_file_is_refused() -> None:
-    _folder()
+    song_files.folder()
 
     with pytest.raises(SongRefusedError, match="cannot be opened"):
         handover.take(str(handover.songs_dir() / "song-0123456789abcdef.wav"))
 
 
 def test_a_file_that_is_not_a_regular_file_is_refused_without_waiting_on_it() -> None:
-    fifo = _folder() / "song-0123456789abcdef.wav"
+    fifo = song_files.folder() / "song-0123456789abcdef.wav"
     os.mkfifo(fifo, 0o600)
 
     with pytest.raises(SongRefusedError, match="not a regular file"):
@@ -301,7 +209,7 @@ def test_a_file_that_is_not_a_regular_file_is_refused_without_waiting_on_it() ->
 
 
 def test_a_folder_named_like_a_song_is_refused_removed_and_leaks_no_descriptor() -> None:
-    folder = _folder()
+    folder = song_files.folder()
     for _ in range(50):
         (folder / "song-0123456789abcdef.wav").mkdir()
         with pytest.raises(SongRefusedError, match="not a regular file"):
@@ -314,7 +222,7 @@ def test_a_file_over_the_size_cap_is_refused_and_removed_unread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(handover, "MAX_BYTES", 1000)
-    path = _put(_wav())
+    path = song_files.put(song_files.wav(PCM))
 
     with pytest.raises(SongRefusedError, match="too big"):
         handover.take(str(path))
@@ -328,16 +236,16 @@ def test_a_file_over_the_size_cap_is_refused_and_removed_unread(
         (b"", "not a WAV"),
         (b"RIFF" + b"\x00" * 100, "not a WAV"),
         (b"not a wav at all, though it is long enough to be read", "not a WAV"),
-        (_wav(channels=2), "16-bit mono PCM"),
-        (_wav(bits=8), "16-bit mono PCM"),
-        (_wav(rate=4000), "16-bit mono PCM"),
-        (_wav(rate=96000), "16-bit mono PCM"),
-        (_wav(b""), "empty or cut short"),
-        (_wav(b"\x01\x00" * 24000 * 40), "too long"),
+        (song_files.wav(PCM, channels=2), "16-bit mono PCM"),
+        (song_files.wav(PCM, bits=8), "16-bit mono PCM"),
+        (song_files.wav(PCM, rate=4000), "16-bit mono PCM"),
+        (song_files.wav(PCM, rate=96000), "16-bit mono PCM"),
+        (song_files.wav(b""), "empty or cut short"),
+        (song_files.wav(b"\x01\x00" * 24000 * 40), "too long"),
     ],
 )
 def test_a_file_that_is_not_a_song_is_refused_and_removed(data: bytes, why: str) -> None:
-    path = _put(data)
+    path = song_files.put(data)
 
     with pytest.raises(SongRefusedError, match=why):
         handover.take(str(path))
@@ -346,11 +254,11 @@ def test_a_file_that_is_not_a_song_is_refused_and_removed(data: bytes, why: str)
 
 
 def test_a_wav_that_claims_more_than_it_holds_is_refused() -> None:
-    whole = _wav()
+    whole = song_files.wav(PCM)
     data_at = whole.index(b"data")
     # The data chunk says it is twice as long as the file: a cut-short or lying header.
     lying = whole[: data_at + 4] + struct.pack("<I", 2 * len(PCM)) + whole[data_at + 8 :]
-    path = _put(lying)
+    path = song_files.put(lying)
 
     with pytest.raises(SongRefusedError):
         handover.take(str(path))
@@ -362,7 +270,7 @@ def test_a_song_played_many_times_may_not_pass_the_loop_limit() -> None:
     meta = json.dumps({"times": 50, "lyrics": []}).encode()
     long_pass = b"\x01\x00" * 24000 * 20  # 20 s a pass, 50 passes: 1000 s
 
-    path = _put(_wav(long_pass, meta=meta))
+    path = song_files.put(song_files.wav(long_pass, meta=meta))
 
     with pytest.raises(SongRefusedError, match="too long"):
         handover.take(str(path))
@@ -391,7 +299,7 @@ def test_a_song_played_many_times_may_not_pass_the_loop_limit() -> None:
     ],
 )
 def test_words_that_are_not_in_the_form_the_chat_writes_are_refused(meta: bytes) -> None:
-    path = _put(_wav(meta=meta))
+    path = song_files.put(song_files.wav(PCM, meta=meta))
 
     with pytest.raises(SongRefusedError):
         handover.take(str(path))
@@ -400,10 +308,10 @@ def test_words_that_are_not_in_the_form_the_chat_writes_are_refused(meta: bytes)
 
 
 def test_a_words_chunk_that_runs_past_the_file_is_refused() -> None:
-    whole = _wav()
+    whole = song_files.wav(PCM)
     at = whole.index(handover.LYRICS_CHUNK)
     cut = whole[: at + 4] + struct.pack("<I", 500) + whole[at + 8 :]
-    path = _put(cut)
+    path = song_files.put(cut)
 
     with pytest.raises(SongRefusedError):
         handover.take(str(path))
@@ -411,7 +319,7 @@ def test_a_words_chunk_that_runs_past_the_file_is_refused() -> None:
 
 def test_a_words_chunk_past_the_cap_is_refused() -> None:
     meta = json.dumps({"times": 1, "lyrics": [], "pad": "x" * 40000}).encode()
-    path = _put(_wav(meta=meta))
+    path = song_files.put(song_files.wav(PCM, meta=meta))
 
     with pytest.raises(SongRefusedError, match="too long"):
         handover.take(str(path))
@@ -419,7 +327,9 @@ def test_a_words_chunk_past_the_cap_is_refused() -> None:
 
 def test_a_chunk_that_claims_more_bytes_than_the_file_holds_is_refused() -> None:
     # Python's `wave` raises a bare RuntimeError for this: it must still be a refusal.
-    path = _put(b"RIFF" + struct.pack("<I", 20) + b"WAVE" + b"junk" + struct.pack("<I", 100))
+    path = song_files.put(
+        b"RIFF" + struct.pack("<I", 20) + b"WAVE" + b"junk" + struct.pack("<I", 100)
+    )
 
     with pytest.raises(SongRefusedError, match="not a WAV"):
         handover.take(str(path))
@@ -451,7 +361,7 @@ def _words_meta(start: bytes, end: bytes, text: bytes = b'"la"') -> bytes:
     ],
 )
 def test_words_a_singer_could_not_have_written_are_refused(meta: bytes) -> None:
-    path = _put(_wav(meta=meta))
+    path = song_files.put(song_files.wav(PCM, meta=meta))
 
     with pytest.raises(SongRefusedError, match="not in the form"):
         handover.take(str(path))
@@ -460,9 +370,9 @@ def test_words_a_singer_could_not_have_written_are_refused(meta: bytes) -> None:
 
 
 def test_old_song_files_left_in_the_folder_are_swept_and_nothing_else() -> None:
-    old = _put(_wav(), "song-0123456789abcdef.wav")
-    fresh = _put(_wav(), "song-fedcba9876543210.wav")
-    other = _put(b"mine", "notes.txt")
+    old = song_files.put(song_files.wav(PCM), "song-0123456789abcdef.wav")
+    fresh = song_files.put(song_files.wav(PCM), "song-fedcba9876543210.wav")
+    other = song_files.put(b"mine", "notes.txt")
     long_ago = time.time() - 3600
     os.utime(old, (long_ago, long_ago))
     os.utime(other, (long_ago, long_ago))
@@ -485,7 +395,7 @@ def _aged(path: Path) -> None:
 
 def test_sweeping_counts_what_it_removed_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
     for name in ("song-0123456789abcdef.wav", "song-fedcba9876543210.wav"):
-        _aged(_put(_wav(), name))
+        _aged(song_files.put(song_files.wav(PCM), name))
 
     with caplog.at_level("INFO", logger=handover.log.name):
         assert handover.sweep() == 2
@@ -494,7 +404,7 @@ def test_sweeping_counts_what_it_removed_and_says_so(caplog: pytest.LogCaptureFi
 
 
 def test_sweeping_nothing_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
-    _folder()
+    song_files.folder()
 
     with caplog.at_level("INFO", logger=handover.log.name):
         assert handover.sweep() == 0
@@ -505,7 +415,7 @@ def test_sweeping_nothing_is_not_logged(caplog: pytest.LogCaptureFixture) -> Non
 def test_a_link_left_in_the_folder_is_swept_and_what_it_points_at_stays(tmp_path: Path) -> None:
     target = tmp_path / "keep.txt"
     target.write_bytes(b"mine")
-    link = _folder() / "song-0123456789abcdef.wav"
+    link = song_files.folder() / "song-0123456789abcdef.wav"
     link.symlink_to(target)
     _aged(link)
 
@@ -516,7 +426,7 @@ def test_a_link_left_in_the_folder_is_swept_and_what_it_points_at_stays(tmp_path
 
 
 def test_an_empty_folder_made_to_look_like_a_song_is_swept() -> None:
-    fake = _folder() / "song-0123456789abcdef.wav"
+    fake = song_files.folder() / "song-0123456789abcdef.wav"
     fake.mkdir()
     _aged(fake)
 
@@ -526,7 +436,7 @@ def test_an_empty_folder_made_to_look_like_a_song_is_swept() -> None:
 
 
 def test_what_cannot_be_removed_is_not_counted() -> None:
-    fake = _folder() / "song-0123456789abcdef.wav"
+    fake = song_files.folder() / "song-0123456789abcdef.wav"
     fake.mkdir()
     (fake / "inside").write_bytes(b"x")  # a folder that is not empty cannot be removed
     _aged(fake)
@@ -539,7 +449,7 @@ def test_what_cannot_be_removed_is_not_counted() -> None:
 def test_a_folder_that_cannot_be_listed_does_not_stop_the_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _folder()
+    song_files.folder()
 
     def broken(*_args: object, **_kwargs: object) -> list[str]:
         raise OSError(errno.EIO, "input/output error")
@@ -552,7 +462,7 @@ def test_a_folder_that_cannot_be_listed_does_not_stop_the_service(
 def test_a_folder_that_cannot_be_checked_does_not_stop_the_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _folder()
+    song_files.folder()
 
     def broken(_fd: int) -> None:
         raise OSError(errno.EIO, "input/output error")

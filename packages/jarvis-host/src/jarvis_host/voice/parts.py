@@ -1,6 +1,5 @@
 """The voice loop's protocols and records: what it is given and what it passes around."""
 
-import logging
 import math
 import threading
 from dataclasses import dataclass, field
@@ -17,9 +16,6 @@ if TYPE_CHECKING:
     from jarvis.agent import Steer
     from jarvis_host.voicelibrary import Recording
     from jarvis_host.wakeclips import WakeEnd
-
-
-log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)

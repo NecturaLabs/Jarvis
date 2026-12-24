@@ -604,11 +604,6 @@ class Sound:
     lyrics: tuple[Lyric, ...] = ()
     times: int = 1
 
-    @property
-    def words(self) -> str:
-        """The words it says, in order."""
-        return " ".join(lyric.text for lyric in self.lyrics)
-
 
 @dataclass(frozen=True, slots=True)
 class Result:

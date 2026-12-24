@@ -1,11 +1,11 @@
 """Handing a song from the chat window to the voice service (ADR 0018, amended 2026-12-03).
 
-The chat renders the song and writes it as a WAV into `songs/` in Jarvis's state folder (the folder
-0700, the file 0600 and the owner's); the voice service reads it, plays it through the voice loop
-and removes it. One process plays audio, so the wake word, `jarvisctl hush` and a pause stop a
-chat's song as they stop a spoken one. The control socket's `play_song` command
-(`jarvis_host.control`)
-names the file; this module is the file's format, its folder, and the service's waiting songs.
+A front end that rendered a song writes it as a WAV into `songs/` in Jarvis's state folder (the
+folder 0700, the file 0600 and the owner's); the voice service reads it, plays it through the voice
+loop and removes it. One process plays audio, so the wake word, `jarvisctl hush` and a pause stop
+such a song as they stop a spoken one. The control socket's `play_song` command
+(`jarvis_host.control`) names the file. This module is the service's side: it reads the file's
+format, keeps the folder and holds the waiting songs. No front end of today sends a song.
 
 The WAV is 16-bit mono PCM. After its data it carries one more chunk, `jlyr`: the words with
 the seconds each is sung in, and how many times the song plays, which the speaker's check for its
@@ -18,14 +18,12 @@ and a WAV it can read within the song limits. The file is removed as soon as it 
 or not, so nothing is left to remove once the song has played.
 """
 
-import contextlib
 import io
 import json
 import logging
 import math
 import os
 import re
-import secrets
 import stat
 import struct
 import threading
@@ -94,27 +92,6 @@ def songs_dir() -> Path:
     return paths.state_dir() / FOLDER
 
 
-def _chunk(ident: bytes, body: bytes) -> bytes:
-    return ident + struct.pack("<I", len(body)) + body + (b"\0" if len(body) % 2 else b"")
-
-
-def encode(sound: Sound) -> bytes:
-    """Return `sound` as a WAV: 16-bit mono PCM, then the words and repeat count in a `jlyr` chunk.
-
-    It is checked with `decode` before it is returned, so a sound the service would refuse is
-    refused here (`SongRefusedError`).
-    """
-    meta = json.dumps(
-        {"times": sound.times, "lyrics": [[a, b, text] for a, b, text in sound.lyrics]}
-    ).encode()
-    pcm = sound.pcm[: len(sound.pcm) - len(sound.pcm) % 2]
-    fmt = struct.pack("<HHIIHH", 1, 1, sound.rate, sound.rate * 2, 2, 16)
-    body = b"WAVE" + _chunk(b"fmt ", fmt) + _chunk(b"data", pcm) + _chunk(LYRICS_CHUNK, meta)
-    data = b"RIFF" + struct.pack("<I", len(body)) + body
-    decode(data)  # what is written is what the service accepts, or nothing is written
-    return data
-
-
 def _check_folder(fd: int) -> None:
     info = os.fstat(fd)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
@@ -139,52 +116,6 @@ def _open_folder(folder: Path) -> int:
         os.close(fd)
         raise
     return fd
-
-
-def write(sound: Sound, folder: Path | None = None) -> Path:
-    """Write `sound` as a new private file in the songs folder (made 0700 if missing); return it.
-
-    A sound the service would refuse is refused here (`SongRefusedError`, from `encode`).
-
-    Raises:
-        OSError: the folder or file could not be made.
-    """
-    data = encode(sound)
-    folder = folder or songs_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-    dir_fd = os.open(folder, flags)
-    try:
-        if os.fstat(dir_fd).st_uid != os.getuid():
-            msg = f"{folder} is not a folder of this user"
-            raise OSError(msg)
-        os.fchmod(dir_fd, 0o700)
-        for _ in range(8):
-            name = f"song-{secrets.token_hex(8)}.wav"
-            try:
-                fd = os.open(
-                    name,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
-                    0o600,
-                    dir_fd=dir_fd,
-                )
-            except FileExistsError:
-                continue
-            break
-        else:
-            msg = "no free name for the song file"
-            raise OSError(msg)
-        try:
-            with os.fdopen(fd, "wb") as out:  # owns `fd` from here: it is closed whatever happens
-                os.fchmod(out.fileno(), 0o600)
-                out.write(data)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                os.unlink(name, dir_fd=dir_fd)
-            raise
-        return folder / name
-    finally:
-        os.close(dir_fd)
 
 
 def _checked(fd: int) -> None:

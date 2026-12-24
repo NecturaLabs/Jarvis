@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from looked_up import ops_on, web_programs
+from looked_up import Asked, ops_on, web_programs
 from test_agent import Clock, ScriptedModel
 from test_browser_ops import PREVIEW, Previews, Setup
 from test_web_browser import PAGE_REFS, Page
@@ -84,7 +84,7 @@ class Net:
         self,
         found: Found | None = None,
         memories: Callable[[str], list[str]] = lambda _text: [],
-    ) -> WebOps:
+    ) -> Asked:
         """The web tools over this web."""
         client = httpx.Client(transport=httpx.MockTransport(self))
         return ops_on(client, Config(owner=OWNER), found=found, memories=memories)
@@ -276,11 +276,11 @@ def test_after_text_of_the_web_only_the_owner_and_the_web_give_an_address(
 ) -> None:
     # A page could have the model write an address into a file and read it back.
     setup, previews, ops = _with_preview(tmp_path)
-    addresses = setup.web.addresses
+    addresses, given = setup.web.addresses, setup.web.found.given
     previews.fake.page.text = f"Sign in at {MADE_UP} now." if gives == "preview" else "Sign in."
     with request_scope(foreign=False):
         assert ops.open({"url": "https://birds.example/"}).ok
-        assert addresses.why(MADE_UP)
+        assert MADE_UP not in given
         if gives == "file":
             addresses.gave(f"See {MADE_UP}")
         elif gives == "preview":
@@ -289,7 +289,7 @@ def test_after_text_of_the_web_only_the_owner_and_the_web_give_an_address(
             addresses.heard(f"Open {MADE_UP}")
         else:
             addresses.shown("https://birds.example/", f"See {MADE_UP}")
-        assert bool(addresses.why(MADE_UP)) is (gives not in {"owner", "page"})
+        assert (MADE_UP in given) is (gives in {"owner", "page"})
 
 
 def test_a_new_conversation_has_no_text_of_the_web() -> None:
@@ -523,8 +523,8 @@ def test_where_a_site_sent_the_browser_on_is_the_sites_own(tmp_path: Path) -> No
     setup = _browser(tmp_path, Page(url=SIGNED, refs=dict(PAGE_REFS)))
     setup.web.addresses.shown(SIGNED)
     with request_scope(foreign=False):
-        assert not setup.web.addresses.why(SIGNED)
-        assert setup.web.addresses.why(f"{SIGNED}&more=1")
+        assert SIGNED in setup.web.found.given
+        assert f"{SIGNED}&more=1" not in setup.web.found.given
 
 
 def _prints(name: str, text: str, origin: Origin) -> Operation:
@@ -574,23 +574,6 @@ def test_a_given_address_is_sent_in_its_one_spelling() -> None:
         url="https://BIRDS.example:443/a/b//?x=~",
     ).ok
     assert net.sent == [SIGNED.replace("report", "report/"), "https://birds.example/a/b/?x=~"]
-
-
-@pytest.mark.parametrize(
-    ("written", "sent"),
-    [
-        ("https://BIRDS.example:443/a/b//?x=~", "https://birds.example/a/b/?x=~"),
-        ("https://birds.example/%72ep%6frt/?a=%2f", "https://birds.example/report/?a=%2F"),
-        ("https://birds.example", "https://birds.example/"),
-        ("https://birds.example/a#b", "https://birds.example/a#b"),
-        ("https://me@birds.example/%72", "https://me@birds.example/%72"),
-        # Not to be told apart, so nothing opens it. It stays as it is.
-        ("http://127.0.0.1:80\N{ACCOUNT OF}", "http://127.0.0.1:80\N{ACCOUNT OF}"),
-    ],
-)
-def test_the_one_spelling_is_the_one_of_cli_rs_too(written: str, sent: str) -> None:
-    # `cli-rs/outgoing/tests/cases.rs` has the same list.
-    assert outgoing.spelled(written) == sent
 
 
 # --- what gives an address --------------------------------------------------------------------
@@ -677,14 +660,14 @@ NESTED = ("%" + "25" * 900, "%2" + "%3" * 900 + "%35")
 @pytest.mark.parametrize("nested", ["%" + "25" * 23_000, "%2" + "%3" * 23_000 + "%35"])
 def test_codes_in_codes_are_undone_in_one_pass(nested: str) -> None:
     began = time.process_time()
-    assert not outgoing.address_refusal(f"https://birds.example/?{nested}")
+    assert not outgoing.hides(f"https://birds.example/?{nested}", whole=True)
     assert time.process_time() - began < 2
-    assert outgoing.address_refusal(f"https://birds.example/?{nested}67hp_{KEY[4:]}")
+    assert outgoing.hides(f"https://birds.example/?{nested}67hp_{KEY[4:]}", whole=True)
 
 
 def test_an_address_is_too_long_as_it_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(outgoing, "_shown", lambda _text: pytest.fail("it was looked at"))
-    assert "too long" in outgoing.address_refusal("https://birds.example/?" + "\ufdfa" * 48_000)
+    assert outgoing.hides("https://birds.example/?" + "\ufdfa" * 48_000, whole=True)
 
 
 def test_an_address_that_takes_long_to_look_at_is_refused_at_once(tmp_path: Path) -> None:
@@ -712,5 +695,5 @@ def test_an_address_in_many_parts_is_not_read_over_and_over(
 
     monkeypatch.setattr(outgoing, "redact", counted)
     url = f"https://birds.example/?{'A1:' * 1250}"
-    assert not outgoing.address_refusal(url)
+    assert not outgoing.hides(url, whole=True)
     assert sum(read) < 20 * len(url)

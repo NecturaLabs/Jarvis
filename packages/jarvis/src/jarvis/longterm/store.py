@@ -1067,15 +1067,6 @@ class MemoryStore:
             self.drop_copy()
         return gone
 
-    def clear(self) -> int:
-        """Delete every memory and return how many there were."""
-        with self._open(write=True) as db:
-            assert db is not None  # ruff: ignore[assert] - a write always has the file
-            count = self._count(db)
-            db.execute("DELETE FROM memories")
-            self.drop_copy()
-        return count
-
     # --- finding ----------------------------------------------------------------------------
 
     def count(self) -> int:

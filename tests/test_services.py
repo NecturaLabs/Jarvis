@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
-from strata_fixture import engine_run_config, install_engine
+from strata_fixture import engine_run_config, install_engine, touch
 
 from jarvis.config import Config, StrataConfig
 from jarvis_host import services
@@ -39,9 +39,10 @@ def _config(tmp_path: Path, *, engine: bool = True, **strata: object) -> Config:
 def test_the_model_name_and_reader_come_from_the_run_config(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
 
-    assert services.model_name(cfg) == "flash-q4"
+    assert services.read_run_config(cfg).name == "flash-q4"
     assert services.reads_pictures(cfg)
-    assert "run_config is not set" in services.model_name(_config(tmp_path, run_config=Path()))
+    with pytest.raises(services.StrataSetupError, match="run_config is not set"):
+        services.read_run_config(_config(tmp_path, run_config=Path()))
 
 
 @pytest.mark.parametrize(
@@ -76,7 +77,7 @@ def test_pictures_stay_on_while_the_models_drive_is_not_mounted(tmp_path: Path) 
     (tmp_path / "models" / "mmproj.gguf").unlink()
 
     assert services.reads_pictures(cfg)
-    assert services.model_name(cfg) == "flash-q4"
+    assert services.read_run_config(cfg).name == "flash-q4"
 
 
 @pytest.mark.parametrize(
@@ -117,7 +118,6 @@ def test_a_model_without_a_usable_run_config_has_no_title(
     cfg = _config(tmp_path, run_config=run)
 
     assert services.model_title(cfg) is None
-    assert services.model_name(cfg).startswith("no model (")
 
 
 def _named(tmp_path: Path, name: object) -> Config:
@@ -131,7 +131,7 @@ def _named(tmp_path: Path, name: object) -> Config:
 def test_a_models_name_is_one_line_with_no_control_characters(tmp_path: Path) -> None:
     cfg = _named(tmp_path, "flash\x1b]0;x\x07\r\nnext-iq2_xs")
 
-    assert services.model_name(cfg) == "flash ]0;x next-iq2_xs"
+    assert services.read_run_config(cfg).name == "flash ]0;x next-iq2_xs"
     assert services.model_title(cfg) == "Flash ]0;x Next"
 
 
@@ -150,3 +150,100 @@ def test_an_overlong_title_is_cut_with_an_ellipsis(tmp_path: Path) -> None:
 
 def test_the_speed_projection_is_on_by_default() -> None:
     assert StrataConfig().speed_projection is True
+
+
+OLD = "0.1.66-linux-x86_64-hip-rx7900"  # an engine an update has removed since
+
+
+def _updated(tmp_path: Path, *named: str) -> tuple[Config, tuple[str, ...]]:
+    """Return the config after an update of Strata, and what its run config's arguments became.
+
+    `named` are the arguments, with `{at}` for the folder of Strata's components.
+    """
+    root = tmp_path / "components" / "strata" / "components"
+    touch(root / "control" / "0.1.70" / "data" / "v.gguf")
+    for version in ("0.1.69", "0.1.100"):
+        touch(root / "engine" / f"{version}-linux-x86_64-hip-rx7900" / "strata-vision")
+    touch(root / "engine" / "0.1.200-linux-x86_64-cpu" / "strata-vision")
+    touch(root / "shapes" / "inkling2" / "engine" / "0.1.70-linux-x86_64-hip-rx7900" / "lib.so")
+    active = touch(root / "control" / "active.json")
+    active.write_text(json.dumps({"folder": "0.1.70"}), encoding="utf-8")
+    run = touch(tmp_path / "strata.json")
+    args = [arg.format(at=root) for arg in named]
+    run.write_text(json.dumps({"exe": "component:strata-engine", "args": args}), encoding="utf-8")
+    config = _config(tmp_path, run_config=run)
+    moved = services.read_run_config(config).args
+    return config, tuple(arg.replace(str(root), "{at}") for arg in moved)
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("{at}/control/0.1.66/data/v.gguf", "{at}/control/0.1.70/data/v.gguf"),
+        (
+            f"{{at}}/engine/{OLD}/strata-vision",  # the same build, by number and not by letter
+            "{at}/engine/0.1.100-linux-x86_64-hip-rx7900/strata-vision",
+        ),
+        (
+            f"{{at}}/shapes/inkling2/engine/{OLD}/lib.so",
+            "{at}/shapes/inkling2/engine/0.1.70-linux-x86_64-hip-rx7900/lib.so",
+        ),
+        (  # Strata's setup writes a vector with its scale
+            "{at}/control/0.1.66/data/v.gguf:1.0,{at}/control/0.1.66/data/v.gguf:-0.5",
+            "{at}/control/0.1.70/data/v.gguf:1.0,{at}/control/0.1.70/data/v.gguf:-0.5",
+        ),
+    ],
+)
+def test_a_path_into_a_removed_version_is_read_as_the_one_in_use(
+    tmp_path: Path, written: str, read: str
+) -> None:
+    assert _updated(tmp_path, "--file", written)[1] == ("--file", read)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "{at}/control/0.1.66/data/not-in-the-new-one.bin",
+        "{at}/control/0.1.66/data/v.gguf:x",
+        "{at}/engine/0.1.69-linux-x86_64-hip-rx7900/strata-vision",  # still there
+        "{at}/engine/0.1.66/strata-vision",  # of no build
+        "{at}/engine/0.1.66-another-build/strata-vision",
+        "{at}/engine",
+        "{at}/models/0.1.66/data/v.gguf",
+        "/elsewhere/control/0.1.66/data/v.gguf",
+    ],
+)
+def test_a_path_nothing_stands_in_for_is_read_as_it_was_written(
+    tmp_path: Path, written: str
+) -> None:
+    assert _updated(tmp_path, written)[1] == (written,)
+
+
+@pytest.mark.parametrize("active", ["", "[]", '{"folder": 7}', '{"folder": "../0.1.70"}'])
+def test_without_a_known_control_a_path_into_a_removed_one_stays(
+    tmp_path: Path, active: str
+) -> None:
+    config, _ = _updated(tmp_path, "{at}/control/0.1.66/data/v.gguf")
+    root = services.strata_components(config)
+    (root / "control" / "active.json").write_text(active, encoding="utf-8")
+
+    assert services.read_run_config(config).args == (f"{root}/control/0.1.66/data/v.gguf",)
+
+
+@pytest.mark.parametrize(
+    ("args", "why"),
+    [
+        (["--host", "0.0.0.0"], "--host"),  # ruff: ignore[hardcoded-bind-all-interfaces]
+        (["--port=9"], "--port"),
+        (["--native", "models/q4.gguf"], "models/q4.gguf"),
+        ("--native", "run config"),
+    ],
+)
+def test_a_run_config_that_would_not_mean_the_same_everywhere_is_refused(
+    tmp_path: Path, args: object, why: str
+) -> None:
+    run = tmp_path / "strata.json"
+    run.write_text(json.dumps({"exe": "component:strata-engine", "args": args}), encoding="utf-8")
+
+    with pytest.raises(services.StrataSetupError, match=why):
+        services.read_run_config(_config(tmp_path, run_config=run))

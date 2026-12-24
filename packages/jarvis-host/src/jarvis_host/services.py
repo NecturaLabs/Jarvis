@@ -305,22 +305,12 @@ def reads_pictures(config: Config) -> bool:
         return False
 
 
-def model_name(config: Config) -> str:
-    """Return the served model's name, or what is wrong with its run config."""
-    if config.strata.mode == "remote":
-        return config.model.model
-    try:
-        return read_run_config(config).name or "unnamed model"
-    except StrataSetupError as exc:
-        return f"no model ({exc})"
-
-
 def model_title(config: Config) -> str | None:
     """Return the served model's name as a model list shows it, short enough not to be cut off.
 
     The quantisation tag goes and each word is capitalised (`some-model-iq2_xs` is `Some Model`);
     past `_TITLE_CHARS` the name ends in an ellipsis. A model with no name is "Unnamed model".
-    None when the run config cannot be used (`model_name` says why).
+    None when the run config cannot be used.
     """
     if config.strata.mode == "remote":
         name = _one_line(config.model.model)

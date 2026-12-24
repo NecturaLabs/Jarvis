@@ -68,7 +68,7 @@ def test_the_programs_list_is_the_one_the_other_window_tools_take(program: Make)
 
     assert (result.text, result.note) == (FOUND["text"], FOUND["note"])
     assert (window.address, window.app, window.focused) == ("0xa1", "kitty", True)
-    assert not spawns.opened_window(WindowId("0xb1", "", "gone", 1))  # it is no longer open
+    assert WindowId("0xb1", "", "gone", 1) not in spawns.opened()  # it is no longer open
     (call,) = script.told[1:]
     assert (call["name"], call["args"]) == ("pc_windows", {"workspace": "2"})
     assert call["setting"] == {"socket": "/run/hypr/a/.socket.sock"}
@@ -86,8 +86,8 @@ def test_a_window_a_call_opened_is_forgotten_though_the_program_cannot_read_the_
     with request_scope(foreign=False), pytest.raises(OperationError, match=r"No screens\."):
         WindowOps(script.link, spawns=spawns).list_windows({})
 
-    assert not spawns.opened_window(gone)
-    assert spawns.opened_window(still)
+    assert gone not in spawns.opened()
+    assert still in spawns.opened()
 
 
 def test_a_row_that_was_cut_is_not_taken_from_the_programs_list_either(program: Make) -> None:
