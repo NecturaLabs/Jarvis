@@ -8,12 +8,13 @@ steer stops the answer being written or played, and the model decides what the r
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from rust_agent import Agent, Limits
 from scripted_model import call as _call
 from scripted_model import say as _say
 from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
-from jarvis.agent import Agent, Hooks, Limits, Steer
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks, Steer
 from jarvis.operations import Operation, Registry, Result, current_request
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation

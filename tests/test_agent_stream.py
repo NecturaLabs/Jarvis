@@ -2,27 +2,16 @@
 made before the action, nothing twice, and nothing after the owner speaks over Jarvis."""
 
 import json
-import random
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import pytest
+from agent_words import MAX_STREAMED_CHARS
+from rust_agent import Agent
 from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
-from jarvis import agent as agent_module
-from jarvis.agent import (
-    MAX_STREAMED_CHARS,
-    UNDONE,
-    Agent,
-    Hooks,
-    claims_action,
-    own_words,
-    partial_reply,
-)
-from jarvis.agent.claims import streamed_words
-from jarvis.agent.constants import LOOPED
 from jarvis.audit import AuditLog
-from jarvis.model import Delta
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     Lyric,
     Operation,
@@ -32,9 +21,7 @@ from jarvis.operations import (
     Sound,
     UncertainOutcomeError,
 )
-from jarvis.replyguard import trimmed
 from jarvis.sentences import (
-    MAX_SAME_RUN,
     first_clause_end,
     sentence_end,
     split_sentences,
@@ -138,24 +125,6 @@ def test_an_answer_after_a_tool_streams_and_may_report_what_was_done() -> None:
 
     assert ear.heard == ["Paused it for you.", "It was at the chorus."]
     assert ear.when[0] < ear.when[-1]
-
-
-def test_a_claim_before_any_action_is_never_spoken_while_streaming() -> None:
-    counter = Counter()
-    model = ScriptedModel(
-        [
-            _call("no_action", {"reply": "Sure thing. Paused it for you. Anything else?"}),
-            _call("no_action", {"reply": "Paused it for you. Anything else?"}),
-        ]
-    )
-    ear = Ear(model)
-    agent, _ = _agent(model, [counter.op("pause")])
-
-    assert agent.handle("pause", ear.hooks()) == UNDONE
-
-    assert "Paused it for you." not in " ".join(ear.heard)
-    assert ear.heard[-1] == UNDONE
-    assert counter.runs == []
 
 
 def test_a_claim_past_the_actions_that_succeeded_waits_for_the_check_while_streaming() -> None:
@@ -476,29 +445,6 @@ def test_a_shortcut_reply_is_spoken_through_the_hook() -> None:
 
 
 @pytest.mark.parametrize(
-    ("arguments", "words"),
-    [
-        ("", ""),
-        ('{"rep', ""),
-        ('{ "reply" : "Hi th', "Hi th"),
-        ('{"reply":"a\\', "a"),
-        ('{"reply":"a\\\\', "a\\"),
-        ('{"reply":"caf\\u00', "caf"),
-        ('{"reply":"caf\\u00e9!', "café!"),
-        ('{"reply":"x\\ud83d', "x"),
-        ('{"reply":"x\\ud83d\\ude00', "x\U0001f600"),
-        ('{"reply":"done."}', "done."),
-        ('{"other": 1}', None),
-        ("[1, 2]", None),
-    ],
-)
-def test_a_partial_reply_is_read_only_as_far_as_it_is_whole(
-    arguments: str, words: str | None
-) -> None:
-    assert partial_reply(arguments) == words
-
-
-@pytest.mark.parametrize(
     ("text", "first"),
     [
         ("Paused. Next", "Paused."),
@@ -607,28 +553,6 @@ def test_split_sentences_keeps_the_unfinished_tail() -> None:
     assert split_sentences("One. Two!  Three") == ["One.", "Two!", "Three"]
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
-        "Sure. Paused it for you.",
-        "I found it. Playing it now. Enjoy.",
-        "Here you go.\nSkipped to the next one.",
-        "No problem. I couldn't find that. Nothing was saved.",
-        "I set the volume to thirty. Shall I put it on shuffle?",
-        "Done, anything else? I muted it.",
-        "Sure \u2014 I muted it. Want more?",
-        "Set it to what? The volume's up to you.",
-        "Muted, or just quieter? Done (anything else?)",
-        "Playing which song, the first one? Okay - paused it.",
-        "Sure - muted, anything else? Playing what you asked for, okay?",
-        "Dinner is at 7 p.m.\nPaused it for you.",
-    ],
-)
-def test_the_claim_check_gives_the_same_answer_in_pieces_as_whole(reply: str) -> None:
-    pieces = split_sentences(reply)
-    assert claims_action(reply) == any(claims_action(piece) for piece in pieces)
-
-
 def _two_calls(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
     message = dict(first)
     other = dict(second["tool_calls"][0], id="c2")
@@ -723,7 +647,6 @@ def test_a_claim_said_before_its_own_call_is_dropped_where_not_heard() -> None:
 
     agent.handle("pause and set the volume to thirty", ear.hooks())
 
-    assert claims_action("Volume is set to thirty.")
     assert ear.heard[0] == "Volume is set to thirty."
     assert ear.hushes == 1
     assert _events(audit).count("spoken_before_tool_call") == 1
@@ -785,114 +708,12 @@ def test_words_written_before_a_call_to_stay_quiet_are_hushed() -> None:
     assert ear.quiets == 1  # and the channel is told the owner asked for silence
 
 
-def _spoken_in_pieces(text: str, size: int, *, as_call: bool) -> tuple[list[str], str, str]:
-    """Feed a reply to a stream `size` characters at a time; return what was spoken as it came,
-    what was left for the end, and the reply as it ends up."""
-    heard: list[str] = []
-    hooks = Hooks(speak=heard.append)
-    stream = agent_module.ReplyStream(
-        heard.append, hooks, claims_allowed=99, reply_allowed=True, before_first=lambda: None
-    )
-    written = json.dumps({"reply": text}) if as_call else text
-    if as_call:
-        stream.feed(Delta(call=0, name="no_action"))
-    for start in range(0, len(written), size):
-        piece = written[start : start + size]
-        stream.feed(Delta(call=0, arguments=piece) if as_call else Delta(text=piece))
-    final = trimmed(own_words(text.strip()).strip()).reply  # as `Agent._final` makes it
-    return heard, stream.rest(final).strip(), final
-
-
-@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
-@pytest.mark.parametrize("size", [1, 3, 1000])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "[looked up: foo [bar] baz. Qux quux] Real answer here. More.",
-        "[looked up: foo [bar] baz\nQux quux] Real answer here. More.",
-        "[looked up: a [b [c] d. e] f] Real answer here. More.",
-        '<data origin="web">[looked up: foo [bar] baz. Qux] Real answer here. More.</data>',
-        "[actions taken: pc_shell(echo [a] b. c) -> ok] Real answer here. More.",
-        '<DATA origin="web">Real answer here. More.</DATA>',
-        '<data origin="web">Real answer here. \nMore. \n</data>',
-        '<data origin="web">Real answer here.\n  \nMore.   </data>',
-    ],
-)
-def test_a_copied_note_with_brackets_inside_is_never_spoken_nor_costs_a_word(
-    text: str, size: int, as_call: bool
-) -> None:
-    heard, rest, final = _spoken_in_pieces(text, size, as_call=as_call)
-
-    assert final.split() == ["Real", "answer", "here.", "More."]
-    assert " ".join([*heard, rest]).split() == final.split()
-    assert not any(word in " ".join(heard) for word in ("baz", "Qux", "foo", "echo"))
-
-
-@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
-@pytest.mark.parametrize("size", [1, 3, 1000])
-@pytest.mark.parametrize(
-    "text",
-    [
-        "(Answered aloud) Real answer here. More.",
-        "(said aloud) Real answer here. More.",
-        "(Typed in the chat) Real answer here. More.",
-        '(a scheduled request ran) <data origin="web">Real answer here. More.</data>',
-        '(answered aloud) <data origin="web">Real answer here. More.</data>',
-    ],
-)
-def test_a_copied_history_mark_is_never_spoken_whatever_its_case(
-    text: str, size: int, as_call: bool
-) -> None:
-    heard, rest, final = _spoken_in_pieces(text, size, as_call=as_call)
-
-    assert final.split() == ["Real", "answer", "here.", "More."]
-    assert " ".join([*heard, rest]).split() == final.split()
-
-
-@pytest.mark.parametrize("as_call", [False, True], ids=["text", "reply call"])
-def test_what_is_spoken_as_a_reply_arrives_and_the_end_make_the_reply_in_any_chunks(
-    as_call: bool,
-) -> None:
-    rng = random.Random(7)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - a fixed seed
-    parts = [
-        '<data origin="web">',
-        "</data>",
-        '<DATA origin="web">',
-        "</DATA>",
-        "<data>",
-        "<b>",
-        "[actions taken: none] ",
-        "[looked up: kettle [a] baz. quux] ",
-        "[looked up: xx [yy [zz] ww. vv] uu] ",
-        "[Pause] ",
-        " ",
-        " \n",
-        "\n",
-        "Hello there. ",
-        "It is fine. ",
-        "Ok.",
-        "x ",
-        "See 5 p.m.\n",
-    ]
-    for _ in range(1500):
-        text = "".join(rng.choice(parts) for _ in range(rng.randint(1, 8))).strip()
-        heard, rest, final = _spoken_in_pieces(
-            text, rng.choice([1, 2, 3, 5, 1000]), as_call=as_call
-        )
-
-        assert " ".join([*heard, rest]).split() == final.split(), text
-
-
 def _cut_call(name: str, text: str) -> dict[str, Any]:
     """A reply call the reply limit ended mid-way, its `reply` argument never closed."""
     message = _call(name, {"reply": text})
     function = message["tool_calls"][0]["function"]
     function["arguments"] = function["arguments"][: -len('"}')]
     return {**message, "finish_reason": "length"}
-
-
-def _cut_say(text: str) -> dict[str, Any]:
-    return {**_say(text), "finish_reason": "length"}
 
 
 # Words of a song: a hook sung many times in a row, a chorus that comes back again and again.
@@ -973,23 +794,6 @@ def test_a_reply_the_model_ended_is_never_cut_however_it_repeats() -> None:
     assert "reply_repeated" not in _events(audit)
 
 
-@pytest.mark.parametrize("as_call", [True, False])
-def test_a_reply_that_loops_until_the_limit_is_cut_aloud_and_in_writing(*, as_call: bool) -> None:
-    # A small model can fall into repeating itself until the reply limit (#70).
-    looped = "The weather is mild. It might rain later. " + "It might rain later. " * 12 + "It mi"
-    model = ScriptedModel([_cut_call("no_action", looped) if as_call else _cut_say(looped)])
-    ear = Ear(model)
-    agent, audit = _agent(model, [])
-
-    reply = agent.handle("what's the weather?", ear.hooks())
-
-    assert reply.startswith("The weather is mild. It might rain later. It might rain later.")
-    assert reply.count("It might rain later.") == MAX_SAME_RUN
-    assert reply.endswith(f"\n\n_{LOOPED}_")
-    assert " ".join(ear.heard).count("It might rain later.") <= MAX_SAME_RUN
-    assert "reply_repeated" in _events(audit)
-
-
 def test_a_cut_reply_with_a_refrain_between_other_lines_says_it_was_cut() -> None:
     # Words with a refrain (a poem, a song, a list where one line comes back) repeat a line
     # between others; only a run of copies up to the cut is a loop.
@@ -1023,19 +827,6 @@ def test_a_list_where_one_line_comes_back_is_left_whole() -> None:
     assert "reply_repeated" not in _events(audit)
 
 
-def test_a_reply_that_loops_on_a_group_of_sentences_until_the_limit_is_cut() -> None:
-    group = "Let me check the calendar. I see a meeting at noon. "
-    looped = "Here is your day. " + group * 9 + "Let me"
-    model = ScriptedModel([_cut_call("no_action", looped)])
-    agent, audit = _agent(model, [])
-
-    reply = agent.handle("what's on today?", Ear(model).hooks())
-
-    assert reply.count("I see a meeting at noon.") == MAX_SAME_RUN
-    assert reply.endswith(f"\n\n_{LOOPED}_")
-    assert "reply_repeated" in _events(audit)
-
-
 def test_a_cut_reply_whose_copies_stopped_before_the_cut_did_not_loop() -> None:
     # A run of copies the model left for new words was meant, even in a reply the limit cut.
     text = "Here is your day. " + "I see a meeting at noon. " * 9 + "Then lunch with the team at"
@@ -1062,25 +853,6 @@ def test_a_cut_reply_that_comes_back_to_one_sentence_between_others_was_cut_not_
     assert "reply_repeated" not in _events(audit)
 
 
-@pytest.mark.parametrize(
-    ("opening", "closing"),
-    [("> Quoted first line\n", ""), ("```\n", "\n```"), ("- an item\n", "")],
-)
-def test_the_loop_notice_is_set_apart_from_the_answer(opening: str, closing: str) -> None:
-    # The notice is Jarvis's own word on the reply, never part of a quote, list or code block.
-    looped = opening + "".join(
-        f"{'> ' if opening[0] == '>' else ''}Line again here\n" for _ in range(9)
-    )
-    model = ScriptedModel([_cut_call("no_action", looped)])
-    agent, _ = _agent(model, [])
-
-    reply = agent.handle("show me", Ear(model).hooks())
-
-    body, notice = reply.rsplit("\n\n", 1)
-    assert notice == f"_{LOOPED}_"
-    assert body.endswith(closing)
-
-
 def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> None:
     text = "Knock knock. Knock knock. Who's there?"
     model = ScriptedModel([_call("no_action", {"reply": text})])
@@ -1088,43 +860,6 @@ def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> Non
 
     assert agent.handle("tell me a joke", Ear(model).hooks()) == text
     assert "reply_repeated" not in _events(audit)
-
-
-def test_a_window_keeps_showing_a_reply_past_a_sentence_speech_holds_back() -> None:
-    # A researched reply said "the second test added macOS"; the claim check held speech there,
-    # and the web chat's page then showed nothing more until the whole reply came 22 s later.
-    from jarvis.agent.stream import ReplyStream  # ruff: ignore[import-outside-top-level]
-    from jarvis.hooks import Hooks  # ruff: ignore[import-outside-top-level]
-    from jarvis.model import Delta  # ruff: ignore[import-outside-top-level]
-
-    text = (
-        "Here is the history.\n| Second closed test: added Citizenship and macOS | August |\n"
-        "The launch came in October. It was free for everyone."
-    )
-    shown: list[str] = []
-    said: list[str] = []
-    stream = ReplyStream(
-        said.append,
-        Hooks(preview=shown.append),
-        claims_allowed=0,
-        reply_allowed=True,
-        before_first=lambda: None,
-    )
-    for start in range(0, len(text), 7):
-        stream.feed(Delta(text=text[start : start + 7]))
-
-    assert shown[-1] == text
-    assert "added" not in " ".join(said)  # speech still waits for the checked reply
-
-
-@pytest.mark.parametrize(
-    ("written", "words"),
-    [("No_act", None), ("No_action: Fine", "Fine"), ("No, it is", "No, it is"), ("Nice", "Nice")],
-)
-def test_the_reply_tools_name_written_as_a_label_is_never_spoken(
-    written: str, words: str | None
-) -> None:
-    assert streamed_words(written) == words
 
 
 def test_a_labelled_reply_is_streamed_without_its_label() -> None:

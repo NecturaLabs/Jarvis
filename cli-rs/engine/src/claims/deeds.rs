@@ -143,7 +143,12 @@ fn clause_deeds(words: &str, dash: bool, bare: bool) -> usize {
         r"(?i)\b(?:and|so|then|but)(?: then)? (?:patched|fixed|edited|updated|verified|tested|installed|renamed)\b"
     );
     let first_person = pattern!(r"(?i)\b(?:i|we|i've|we've|i'm|we're)\b").is_match(words);
-    let joined = joined_subject.is_match(words) || (first_person && joined_bare.is_match(words));
+    // "Found the typo and fixed it": a report leaves its "I" out.
+    let reports = pattern!(&format!(
+        r"(?i)^{LEAD}(?:found|read|checked|spotted|traced|reproduced|looked)\b"
+    ));
+    let joined = joined_subject.is_match(words)
+        || ((first_person || reports.is_match(words)) && joined_bare.is_match(words));
     if !(opens || joined) || describes_prior_work(words) {
         return 0;
     }

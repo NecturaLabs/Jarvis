@@ -10,10 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kept_tools import MemoryOps, MemoryStore, kept_program
+from rust_agent import Agent
 from scripted_model import Clock, ScriptedModel, call, say
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Notice, Registry
 from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation

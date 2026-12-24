@@ -747,4 +747,27 @@ mod tests {
         assert!(shortened.contains("</data>"));
         assert!(shortened.contains("Complete."));
     }
+
+    /// Also when it is shortened once more, for a summary or for less room.
+    #[test]
+    fn a_shorter_result_keeps_both_ends_and_its_note_outside_the_data() {
+        for note in [
+            "",
+            "Exit code 1",
+            &format!("{} Exit code 1", "n".repeat(800)),
+        ] {
+            let page = format!("first {}last", "x".repeat(1800));
+            let mut text = format!("<data origin=\"web\">{page}</data>{note}");
+            for limit in [SUMMARY_RESULT_CHARS, 400, 300] {
+                text = short_result(&text, limit);
+                assert!(text.chars().count() <= limit, "{text}");
+                assert!(text.starts_with("<data origin=\"web\">first x"), "{text}");
+                let (_, outside) = text.split_once("last</data>").unwrap();
+                assert!(
+                    note.is_empty() || outside.ends_with("Exit code 1"),
+                    "{text}"
+                );
+            }
+        }
+    }
 }

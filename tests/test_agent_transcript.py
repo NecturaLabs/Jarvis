@@ -7,12 +7,14 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from agent_words import PICTURES_OFF
 from kept_tools import TranscriptSearch, kept_program
+from rust_agent import Agent, Limits
 from scripted_model import ScriptedModel, call, say
 from test_agent import Clock, Counter
 
-from jarvis.agent import PICTURES_OFF, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import Registry
 from jarvis.pictures import Picture
 from jarvis.policy import Origin

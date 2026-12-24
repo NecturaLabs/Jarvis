@@ -15,6 +15,8 @@ pub struct World {
     /// Every request for the model, and every tool call that reached the program.
     pub asked: RefCell<Vec<Value>>,
     pub ran: RefCell<Vec<(String, Value)>>,
+    /// Every request for a summary that `Fake::notes` answered.
+    pub noted: RefCell<Vec<Value>>,
     pub saved: RefCell<Vec<Value>>,
     /// Each checkpoint, with how many replies and tool calls came before it.
     pub kept: RefCell<Vec<(usize, usize, Value)>>,
@@ -132,6 +134,7 @@ impl Model for Fake {
                 .as_str()
                 .is_some_and(|text| text.starts_with("Write the notes"))
         {
+            self.world.noted.borrow_mut().push(body);
             return Ok(notes.clone());
         }
         self.world.asked.borrow_mut().push(body);

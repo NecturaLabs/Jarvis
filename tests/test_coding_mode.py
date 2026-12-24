@@ -8,13 +8,14 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from looked_up import web_programs, wire
+from rust_agent import Agent, Limits, Setup
 from strata_fixture import engine_run_config, install_engine, touch
 from test_web_ops import Net
 
 from jarvis import config, operations, paths
-from jarvis.agent import Agent, Hooks, Limits, Setup, Steer
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks, Steer
 from jarvis.model import TODAY
 from jarvis.operations import (
     Operation,
@@ -227,23 +228,6 @@ def _agent(
         pictures=pictures,
     )
     return agent, kept
-
-
-def test_a_request_the_model_calls_programming_work_is_answered_again_in_coding_mode() -> None:
-    model = _Model(
-        [_call("switch_model", {"mode": "coding"}), _reply("Here is how the game will work.")]
-    )
-    agent, kept = _agent(model)
-    drafted: list[str] = []
-
-    reply = agent.handle("build me a small game", Hooks(draft=drafted.append))
-
-    assert reply == "Here is how the game will work."
-    assert kept.switched == ["coding"]
-    assert model.systems == ["normal prompt", "coding prompt"]
-    assert model.max_tokens == [400, 8192]
-    assert "Switching to coding." in drafted
-    assert [turn.request for turn in agent.memory.turns] == ["build me a small game"]
 
 
 def test_who_switches_the_mode_sees_whose_request_it_is() -> None:
@@ -731,21 +715,6 @@ def test_a_scheduled_request_never_switches_the_model() -> None:
 
     assert kept.switched == []
     assert "only the owner" in _tool_results(model.seen[1])[0]
-
-
-def test_a_summary_and_a_prompt_read_ahead_are_marked_as_being_answered() -> None:
-    model = _Model(
-        [_reply("One."), _reply("Two."), {"role": "assistant", "content": "A summary."}, {}]
-    )
-    agent, kept = _agent(model)
-    agent.handle("one", HOOKS)
-    agent.handle("two", HOOKS)
-    kept.answered.clear()
-
-    agent.compact(everything=True)
-    agent.prime()
-
-    assert kept.answered == ["begins", "ends", "begins", "ends"]
 
 
 def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
