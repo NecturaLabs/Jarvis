@@ -588,7 +588,7 @@ def test_each_question_has_its_answer_on_its_own_socket(caplog: pytest.LogCaptur
     serving.join(10)
     theirs.close()
     assert not serving.is_alive()
-    assert "RuntimeError" in caplog.text
+    assert "RuntimeError at test_reader.py:" in caplog.text
     assert "words of a page" not in caplog.text
     assert "marzipan" not in caplog.text
 

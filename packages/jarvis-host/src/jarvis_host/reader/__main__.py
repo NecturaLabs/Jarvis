@@ -63,8 +63,7 @@ def look_up(ups: LookUps, question: dict[str, Any], held: socket.socket) -> None
         except wire.WireError, OperationStoppedError:
             pass  # the program is gone, or no longer wants it
         except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - its words may repeat what was asked
-            kind = type(exc).__name__
-            LOG.error("A look-up broke off: %s", kind)  # ruff: ignore[logging-error-instead-of-exception] - as above
+            LOG.error("A look-up broke off: %s", questions.raised(exc))  # ruff: ignore[logging-error-instead-of-exception] - as above
         finally:
             line.close()
 

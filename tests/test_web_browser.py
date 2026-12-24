@@ -160,13 +160,13 @@ class FakeAgentBrowser:
                     {"command": command, "success": False, "error": self.error, "result": None}
                 )
                 break
-            result = self._result(command)
+            result = self.result_of(command)
             if command[0] in self.on:  # after the command: what the page did of its own
                 self.on[command[0]](command)
             rows.append({"command": command, "success": True, "error": None, "result": result})
         return json.dumps(rows)
 
-    def _result(self, command: list[str]) -> dict[str, Any]:  # ruff: ignore[too-many-return-statements] - one answer for each command
+    def result_of(self, command: list[str]) -> dict[str, Any]:  # ruff: ignore[too-many-return-statements] - one answer for each command
         page = self.page
         if command[0] == "open":
             page.url = command[1]
