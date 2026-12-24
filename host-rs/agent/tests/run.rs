@@ -343,18 +343,32 @@ fn a_front_gets_the_first_clause_while_the_sentence_is_written() {
     assert_eq!(after.finish()["reply"], words);
 }
 
-/// A call takes only so long a reply. One that is longer is an answer all the same.
+/// The engine's own call takes 4000 characters, and that of the channel more. What fits the second is an
+/// answer. What is longer still is asked for again.
 #[test]
 fn a_reply_that_is_longer_than_its_call_takes_is_no_mistake() {
-    let words = (1..400).map(|n| format!("Row {n} has a boat."));
-    let words = words.collect::<Vec<_>>().join(" ");
+    let rows = |count: usize| {
+        let rows = (1..=count).map(|n| format!("Row {n} has a boat."));
+        rows.collect::<Vec<_>>().join(" ")
+    };
+    let words = rows(390);
     let after = Ask::default().run(vec![replies(&words)], nothing);
     let tools = after.asked[0]["tools"].as_array().unwrap().iter();
     let mut reply = tools.filter(|tool| tool["function"]["name"] == "no_action");
     let takes = &reply.next().unwrap()["function"]["parameters"]["properties"]["reply"];
-    assert!((words.len() as u64) > takes["maxLength"].as_u64().unwrap());
+    let most = usize::try_from(takes["maxLength"].as_u64().unwrap()).unwrap();
+    assert!((4001..=most).contains(&words.len()), "{}", words.len());
     assert_eq!(after.finish()["reply"], *words);
     assert_eq!(after.events(), ["model_call"]);
+    let longer = rows(500);
+    assert!(longer.len() > most);
+    let after = Ask::default().run(vec![replies(&longer), replies("Many boats.")], nothing);
+    assert_eq!(after.finish()["reply"], "Many boats.");
+    let drafts = after
+        .said
+        .iter()
+        .filter_map(|line| line.strip_prefix("draft "));
+    assert!(drafts.map(str::len).max() <= Some(most));
 }
 
 #[test]
