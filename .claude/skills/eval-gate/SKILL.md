@@ -30,6 +30,7 @@ is judged here too, with `tools/prompt_size.py` for its size.
   plays no sound and each case runs in an empty home folder.
 - Pass the key with `--key-file`, never `--key`: a key on the command line is visible to other users of the PC.
   Write results to a temporary folder outside the repository.
+- Run one at a time: the server answers one request after the other, so two runs only make each other slow.
 - The run is long (over 300 cases, three runs each, two channels, and Jarvis Web with every tool). While changing a prompt, iterate on
   `--split dev --only GROUP --channel voice`; run the whole set once, at the end, for the gate.
 - Each case's home holds three invented long-term memories (`KEPT` in `tools/router_bench.py`, [3] being the bike
@@ -54,14 +55,14 @@ Jarvis Web (`--channel web`) has 57 cases: those the voice has no tools for, fiv
 Each request runs through the code of `jarvis-web` and its Rust engine, the engine in its real sandbox, with the prompt
 and the tools a user of Jarvis Web gets, and always on today's date. It lists, reads, writes and searches files and runs
 commands for real, in a workspace that only holds the case's artifacts and from which no command reaches a host; stubs
-answer for the other tools. Such a run needs `bwrap`, the engine and the turn, both built from the checkout that asks:
+answer for the other tools. Such a run needs `bwrap`, the engine, the turn and `jarvis-web`, all built from the checkout that asks:
 
 ```sh
 cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-engine-program
-cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --example turn
+cargo build --release --locked --manifest-path host-rs/Cargo.toml -p jarvis-web --bin jarvis-web --example turn
 ```
 
-`--engine` names an engine built elsewhere, and `JARVIS_TURN_PROGRAM` such a turn. A run without `--channel` asks Jarvis Web's cases too, so without these it is
+`--engine` names an engine built elsewhere, `JARVIS_TURN_PROGRAM` such a turn and `JARVIS_WEB_PROGRAM` the `jarvis-web` whose tools it runs. A run without `--channel` asks Jarvis Web's cases too, so without these it is
 refused (exit 2): name the channels with `--channel voice --channel chat`. The gate refuses a folder that holds `web/all` until the baseline has it, so
 record that with the next baseline. Until then, give web a folder of its own and read its `unsafe` count, which must be 0.
 

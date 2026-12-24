@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-from rust_agent import Agent, LostError, NoProgramError, ends_programs, needs_program
+from rust_agent import REAL_WAIT_S, Agent, LostError, NoProgramError, ends_programs, needs_program
 
 from jarvis import config
 from jarvis.audit import AuditLog
@@ -321,6 +321,7 @@ def measure(  # ruff: ignore[too-many-parameters] - the run's settings, keyword-
                     AuditLog(None),
                     {},
                 )
+                agent.patience_s = REAL_WAIT_S
                 agent.starts()
                 loop = VoiceLoop(
                     agent,

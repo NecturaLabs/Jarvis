@@ -66,6 +66,7 @@ OF_A_THREAD = re.compile(r"^(?:State|(?:non)?voluntary_ctxt_switches):\s+(\w+)",
 GIVE_UP_S = 5.0  # it works on something of its own: go on, and let the test judge
 LOOKS = 2  # that find nothing under way
 WAIT_S = 20.0  # for all of a request: a test's model answers at once, a window takes 15 s to come
+REAL_WAIT_S = 900.0  # the same with a real model, which has a limit of its own for each call
 FAULTS = (
     (models.ModelCancelledError, "stopped"),
     (models.ModelContextError, "too_long"),
@@ -321,7 +322,7 @@ class _Program:
         waits = self._done[name] = queue.SimpleQueue()
         self.tell({"id": name, "do": job, **about})
         try:
-            done = waits.get(timeout=WAIT_S)
+            done = waits.get(timeout=self.agent.patience_s)
         except queue.Empty:
             done = {"lost": "it went on for too long"}
         if self._fault is not None:
@@ -369,6 +370,7 @@ RUNNING: list[_Program] = []
 class Agent:
     """An agent of a test. Its program starts with the first request."""
 
+    patience_s = WAIT_S  # `REAL_WAIT_S` with a real model
     program: _Program | None = None
     now: Hooks | None = None
     _is_heard = False  # the request was heard in PC audio

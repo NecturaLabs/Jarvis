@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import threading
+import time
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, tzinfo
 from typing import TYPE_CHECKING, Any, cast, override
@@ -26,7 +27,7 @@ from agent_words import (
     STOPPED_AFTER_LOOKING,
     WATCH_CHECK_S,
 )
-from rust_agent import Agent, Limits
+from rust_agent import Agent, Limits, LostError
 from sums import operations as calc_operations
 from test_sing_score import rows
 from worked_files import FileOps, kept_program
@@ -1783,6 +1784,18 @@ def test_an_unexpected_failure_never_shows_its_text_to_the_model(changes: bool, 
     assert "abc123" not in model.seen[1][-1]["content"]
     failed = next(e for e in audit.events if e["event"] == event)
     assert failed["error"] == "RuntimeError"
+
+
+def test_a_benchmark_may_wait_longer_for_a_model_than_a_test_does() -> None:
+    model = ScriptedModel(
+        [_say("Good morning."), _say("Good morning.")], during=lambda: time.sleep(0.3)
+    )
+    agent, _ = _agent(model, [])
+    agent.patience_s = 5
+    assert agent.handle("good morning", NO_HOOKS) == "Good morning."
+    agent.patience_s = 0.05
+    with pytest.raises(LostError, match="too long"):
+        agent.handle("good morning", NO_HOOKS)
 
 
 def test_calls_written_together_are_judged_before_any_of_their_results() -> None:

@@ -64,7 +64,7 @@ from uuid import uuid4
 import turn_line
 from agent_words import LOST, LOST_AFTER, MAINTENANCE, NO_ENGINE, TOO_LONG
 from first_audio import TOO_MANY, percentile
-from rust_agent import Agent, LostError, NoProgramError, ends_programs, needs_program
+from rust_agent import REAL_WAIT_S, Agent, LostError, NoProgramError, ends_programs, needs_program
 from web_turn import OWN_TOOLS, web_turn
 
 from jarvis import config, efforts, paths, replyguard
@@ -1583,6 +1583,7 @@ def make_session(  # ruff: ignore[too-many-parameters] - the case's agent: its m
     audit = AuditLog(None)
     prompt = app.system_prompt(cfg, written, registry=registry)
     agent = Agent(probe, registry, prompt, audit, {}, limits=limits)
+    agent.patience_s = REAL_WAIT_S
     agent.starts()
     return Session(agent, registry, probe, ran, audit, channel, clock)
 

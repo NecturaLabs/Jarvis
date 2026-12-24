@@ -43,7 +43,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from agent_words import CUT_SHORT, LOST, LOST_AFTER, NO_ANSWER, NO_ENGINE, TOO_LONG
-from rust_agent import Agent, LostError, NoProgramError, ends_programs, needs_program
+from rust_agent import REAL_WAIT_S, Agent, LostError, NoProgramError, ends_programs, needs_program
 
 from jarvis import config
 from jarvis.audit import AuditLog
@@ -246,6 +246,7 @@ def measure(
                 raise UnavailableError(msg)
             audit = AuditLog(None)
             agent = _agent(model, cfg, audit, clock)
+            agent.patience_s = REAL_WAIT_S
             agent.starts()
             samples.append(time_request(agent, prompt, clock, audit))
             ends_programs()
