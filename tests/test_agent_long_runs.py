@@ -787,21 +787,6 @@ def test_a_summary_of_the_owners_own_work_is_not_marked_as_outside_text() -> Non
 # --- the hooks of Contract A --------------------------------------------------------------------
 
 
-def test_the_context_is_told_after_every_model_call_and_every_tool_result() -> None:
-    bench, worker = Bench(), Worker(_reads(3), usage=True)
-    told: list[dict[str, int | bool]] = []
-    agent, _ = _agent(worker, bench, _long(context_tokens=50_000))
-
-    agent.handle("go", Hooks(context=told.append))
-
-    assert [t["estimated"] for t in told] == [False, True, False, True, False, True, False]
-    calls = [t for t in told if not t["estimated"]]
-    assert [c["used"] for c in calls] == [1010, 2010, 3010, 4010]  # prompt + its own output
-    assert all(t["window"] == 50_000 for t in told)
-    results = [t for t in told if t["estimated"]]
-    assert all(r["used"] > 1010 for r in results)
-
-
 def test_a_failing_context_hook_never_ends_the_run() -> None:
     bench, worker = Bench(), Worker(_reads(3))
 

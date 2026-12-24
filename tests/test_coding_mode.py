@@ -299,25 +299,6 @@ def test_the_owner_hears_the_switch_when_the_request_was_spoken() -> None:
     assert spoken == ["Switching to coding.", "Which pages?"]
 
 
-def test_a_switch_that_cannot_be_made_lets_the_request_go_on_in_its_mode() -> None:
-    ran: list[str] = []
-    model = _Model(
-        [
-            _call("switch_model", {"mode": "coding"}),
-            _call("write_note"),
-            _reply("Written here; the coding model's file is missing."),
-        ]
-    )
-    agent, kept = _agent(model, [_write(ran)], refuse="The coding model's file is missing.")
-
-    reply = agent.handle("build me a site", HOOKS)
-
-    assert reply == "Written here; the coding model's file is missing."
-    assert "The coding model's file is missing." in _tool_results(model.seen[1])[0]
-    assert ran == ["write"]
-    assert (kept.mode, model.systems) == ("normal", ["normal prompt"] * 3)
-
-
 def test_a_switch_written_beside_other_calls_runs_none_of_them() -> None:
     ran: list[str] = []
     model = _Model(
@@ -391,19 +372,6 @@ def test_no_switch_to_a_model_that_cannot_see_the_request_s_picture() -> None:
     assert reply == "It shows a cat."
     assert kept.switched == []
     assert "cannot see the picture" in _tool_results(model.seen[1])[0]
-
-
-def test_words_typed_before_a_switch_are_in_the_request_answered_again() -> None:
-    typed = iter([["make it blue"]])
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Blue it is.")])
-    agent, _ = _agent(model)
-
-    agent.handle("build me a site", Hooks(steer=lambda: next(typed, list[str]())))
-
-    again = [str(m["content"]) for m in model.seen[1] if m["role"] == "user"]
-    assert again[0] == "build me a site"
-    assert again[1].endswith("make it blue")
-    assert model.systems[1] == "coding prompt"
 
 
 def test_a_request_answered_again_has_the_time_of_its_new_mode() -> None:

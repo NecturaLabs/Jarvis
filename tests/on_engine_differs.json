@@ -14,29 +14,6 @@
     ]
   },
   {
-    "why": "Only the page of Jarvis Web shows words before a sentence is whole. Its requests take another road.",
-    "covered_by": [
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_growing_draft_is_sent_as_changes",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_shows_only_what_the_checks_let_through",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_draft_never_shows_a_call_that_is_written_as_text"
-    ],
-    "tests": [
-      "test_agent_stream.py::test_a_window_preview_gets_the_words_as_the_model_writes_them",
-      "test_agent_stream.py::test_a_window_preview_moves_on_to_the_answer_after_a_tool_call",
-      "test_agent_stream.py::test_a_window_preview_never_shows_a_call_written_as_text"
-    ]
-  },
-  {
-    "why": "The test's model says the owner's words from a streamed piece, and it shows them by `preview`, which only Jarvis Web does. So they never come here.",
-    "covered_by": [
-      "cli-rs/process/tests/process.rs::words_that_come_while_a_call_is_prepared_come_before_it",
-      "host-rs/agent/tests/run.rs::a_call_that_words_came_before_does_not_run"
-    ],
-    "tests": [
-      "test_agent_steer.py::test_a_typed_steer_still_holds_back_a_real_call_not_yet_run"
-    ]
-  },
-  {
     "why": "The test moves a clock of its own, and the engine counts real time.",
     "covered_by": [
       "host-rs/agent/tests/clock.rs::a_request_that_has_no_time_left_says_so",
@@ -63,84 +40,6 @@
     ]
   },
   {
-    "why": "The engine takes in words typed before the model answers at once, so the request begins again with them known.",
-    "covered_by": [
-      "host-rs/agent/tests/request.rs::words_added_before_a_change_of_mode_are_in_the_request_that_begins_again"
-    ],
-    "tests": [
-      "test_coding_mode.py::test_words_typed_before_a_switch_are_in_the_request_answered_again"
-    ]
-  },
-  {
-    "why": "The plugin takes a message of several parts apart, which the tests look at one by one. The model reads the same bytes from both.",
-    "covered_by": [
-      "host-rs/agent/tests/request.rs::words_that_were_added_are_remembered_with_their_request",
-      "host-rs/agent/tests/request.rs::a_memory_that_bears_on_a_request_follows_its_words",
-      "cli-rs/process/tests/process.rs::what_stands_beside_the_words_follows_them_also_with_a_picture"
-    ],
-    "tests": [
-      "test_agent.py::test_words_the_owner_adds_while_it_works_are_remembered_with_the_request",
-      "test_agent_recall.py::test_a_memory_that_bears_on_the_owners_request_follows_its_words",
-      "test_agent_recall.py::test_with_a_picture_the_memory_follows_the_words_in_the_text_part",
-      "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[voice]",
-      "test_app.py::test_the_built_agent_recalls_what_bears_on_the_owners_request[ask]"
-    ]
-  },
-  {
-    "why": "The test asks for the same object, and the engine sends an equal one.",
-    "covered_by": [
-      "host-rs/agent/tests/request.rs::every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not"
-    ],
-    "tests": [
-      "test_agent.py::test_every_request_call_thinks_as_the_limits_say_and_a_summary_does_not"
-    ]
-  },
-  {
-    "why": "The test's tools have digits in their names, which the engine does not take. No tool of Jarvis has one.",
-    "covered_by": [
-      "cli-rs/process/tests/process.rs::more_look_ups_than_may_run_at_once_wait_for_the_first_ones",
-      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
-    ],
-    "tests": [
-      "test_agent_parallel.py::test_no_more_look_ups_run_at_once_than_the_cap"
-    ]
-  },
-  {
-    "why": "The audit has each result when it is there. The model reads them in the order of its calls.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::results_are_read_in_the_order_of_the_calls_whichever_ends_first",
-      "cli-rs/process/tests/process.rs::look_ups_side_by_side_all_begin_before_one_ends"
-    ],
-    "tests": [
-      "test_agent_parallel.py::test_results_keep_the_order_of_the_calls_whichever_finishes_first"
-    ]
-  },
-  {
-    "why": "The engine refuses such a call first, in its own words. The audit has one event for it.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_call_that_the_engine_refuses_is_in_the_log_as_what_it_is",
-      "host-rs/agent/tests/run.rs::arguments_that_are_no_valid_object_never_run",
-      "host-rs/agent/tests/run.rs::a_call_with_a_wrong_argument_is_told_which_ones_its_tool_takes",
-      "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
-      "cli-rs/process/tests/process.rs::a_tool_that_was_not_offered_does_not_run",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
-    ],
-    "tests": [
-      "test_agent.py::test_arguments_that_are_not_a_valid_object_never_run[deeply nested]",
-      "test_agent_parallel.py::test_a_call_with_a_wrong_argument_is_shown_as_written_and_names_what_it_takes"
-    ]
-  },
-  {
-    "why": "After a refused step the engine asks once more before it lets a deed stand, unless the request has a language.",
-    "covered_by": [
-      "host-rs/agent/tests/request.rs::a_request_whose_change_of_mode_failed_goes_on_and_acts_in_its_own",
-      "host-rs/agent/tests/run.rs::a_mode_that_cannot_be_switched_to_is_told_and_the_request_goes_on"
-    ],
-    "tests": [
-      "test_coding_mode.py::test_a_switch_that_cannot_be_made_lets_the_request_go_on_in_its_mode"
-    ]
-  },
-  {
     "why": "The engine answers a call that the length limit cut with a note, not a result, and runs none of that message's calls.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::an_answer_that_was_cut_runs_none_of_its_calls",
@@ -155,19 +54,6 @@
       "test_agent.py::test_a_screenshot_before_a_cut_call_reaches_the_model_after_that_messages_results",
       "test_coding_mode.py::test_a_switch_in_a_reply_the_length_limit_cut_is_not_made",
       "test_coding_mode.py::test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made"
-    ]
-  },
-  {
-    "why": "A copy of a call in one message is refused as a repeat, not dropped. The call runs once in both.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_call_that_was_refused_twice_in_one_message_is_a_repeat_in_the_next",
-      "cli-rs/process/tests/process.rs::copies_of_a_call_that_differ_only_in_their_line_run_once",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
-    ],
-    "tests": [
-      "test_agent.py::test_a_call_refused_twice_in_one_message_is_a_repeat_in_the_next",
-      "test_agent.py::test_identical_calls_in_one_reply_run_once_and_the_turn_goes_on",
-      "test_narration.py::test_copies_of_a_call_that_differ_only_in_their_line_run_once"
     ]
   },
   {
@@ -214,21 +100,6 @@
       "test_agent.py::test_a_wordless_answer_after_an_uncertain_outcome_does_not_say_done",
       "test_agent.py::test_a_wordless_reply_call_after_an_action_that_ran_but_failed_is_not_done_either",
       "test_agent.py::test_an_action_that_ran_but_did_not_finish_is_never_answered_done"
-    ]
-  },
-  {
-    "why": "The engine keeps the list of tasks and writes the reminder of open ones. Showing it is no tool call for the audit.",
-    "covered_by": [
-      "cli-rs/process/tests/process.rs::a_reply_with_open_tasks_goes_back_after_new_work_and_stands_when_it_comes_again",
-      "cli-rs/process/tests/process.rs::a_list_of_tasks_stays_with_the_chat_and_through_a_summary",
-      "cli-rs/engine/src/agent/plan_tests.rs::unfinished_work_reminds_once_for_plain_and_explicit_answers",
-      "cli-rs/engine/src/agent/plan_tests.rs::plan_replaces_normalized_tasks_and_clears_without_granting_access"
-    ],
-    "tests": [
-      "test_agent.py::test_a_reply_call_with_tasks_open_sends_the_model_back_once",
-      "test_agent.py::test_words_again_right_after_being_sent_back_stand_as_the_reply",
-      "test_agent.py::test_words_alone_with_tasks_open_send_the_model_back_to_its_tasks",
-      "test_todos.py::test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compacting"
     ]
   },
   {
@@ -308,48 +179,6 @@
     ]
   },
   {
-    "why": "A front end hears once more how full the window is, after the last answer.",
-    "covered_by": [
-      "cli-rs/process/tests/process.rs::how_full_the_window_is_comes_with_every_answer_of_the_model"
-    ],
-    "tests": [
-      "test_agent_long_runs.py::test_the_context_is_told_after_every_model_call_and_every_tool_result"
-    ]
-  },
-  {
-    "why": "The message with the pictures of a result has the engine's words, and the names stand with the result.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::pictures_of_a_result_come_in_order_with_names_that_break_no_note",
-      "host-rs/agent/tests/run.rs::a_quote_in_the_name_of_a_picture_ends_no_name",
-      "host-rs/agent/tests/run.rs::a_picture_that_the_model_sees_is_read_from_outside"
-    ],
-    "tests": [
-      "test_agent.py::test_a_picture_name_cannot_break_out_of_the_note_that_names_it",
-      "test_agent.py::test_a_screenshot_the_model_took_reaches_it_in_the_next_message_after_the_result",
-      "test_agent.py::test_a_shared_picture_name_cannot_break_out_of_the_note_that_names_it",
-      "test_agent.py::test_several_pictures_one_call_brought_reach_the_model_in_order"
-    ]
-  },
-  {
-    "why": "The engine sends no body without a message, so reading ahead ends in one. Nothing remembers it.",
-    "covered_by": [
-      "cli-rs/process/tests/process.rs::reading_ahead_asks_for_what_the_next_request_begins_with"
-    ],
-    "tests": [
-      "test_agent.py::test_the_first_request_reads_ahead_only_the_prompt_it_starts_with"
-    ]
-  },
-  {
-    "why": "What was said in the call follows the owner's words instead of coming before them.",
-    "covered_by": [
-      "host-rs/agent/tests/request.rs::what_a_call_was_answered_last_is_outside_text_for_the_users_next_request_alone",
-      "host-rs/agent/tests/request.rs::a_call_and_the_user_have_conversations_of_their_own"
-    ],
-    "tests": [
-      "test_agent.py::test_the_owners_request_right_after_a_call_sees_its_last_exchange_as_heard_text"
-    ]
-  },
-  {
     "why": "The audit says that an answer lost a stock opener or offer, not its words. The answer is the same.",
     "covered_by": [
       "cli-rs/engine/src/openers.rs::an_answer_loses_only_its_stock_edges",
@@ -359,46 +188,6 @@
       "test_agent.py::test_the_reply_given_and_remembered_is_the_guarded_one",
       "test_register_bench.py::test_a_run_checks_each_reply_and_reads_what_the_guard_dropped",
       "test_register_bench.py::test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table"
-    ]
-  },
-  {
-    "why": "The engine takes every `<data>` tag out of an answer, also where the answer is about such tags.",
-    "covered_by": [
-      "cli-rs/engine/src/claims/tests.rs::a_copied_wrapper_around_a_source_never_reaches_the_reader"
-    ],
-    "tests": [
-      "test_agent.py::test_a_data_tag_inside_a_reply_stays"
-    ]
-  },
-  {
-    "why": "The reminder after a call written as text is the engine's. Neither says the text.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_call_that_is_written_as_text_is_not_shown_and_the_model_is_asked_again",
-      "host-rs/agent/tests/run.rs::marks_of_the_history_that_the_model_copied_are_not_shown",
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
-    ],
-    "tests": [
-      "test_agent_stream.py::test_a_tool_call_written_as_text_is_never_spoken_and_the_model_is_asked_again",
-      "test_agent_stream.py::test_an_answered_mark_the_model_copied_is_never_spoken_nor_shown"
-    ]
-  },
-  {
-    "why": "A window gets whole sentences, each once it was checked. The voice still begins with the first clause.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_front_gets_the_first_clause_while_the_sentence_is_written",
-      "cli-rs/engine/src/agent/speech_tests.rs::what_is_said_makes_the_answer_in_parts_of_any_size"
-    ],
-    "tests": [
-      "test_agent_stream.py::test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written"
-    ]
-  },
-  {
-    "why": "The engine takes a reply call of up to its own length, whatever the channel's is.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::a_reply_that_is_longer_than_its_call_takes_is_no_mistake"
-    ],
-    "tests": [
-      "test_agent_stream.py::test_the_stream_stops_at_the_reply_cap_of_the_registered_no_action"
     ]
   },
   {

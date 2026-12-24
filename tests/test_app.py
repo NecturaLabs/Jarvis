@@ -41,7 +41,7 @@ from jarvis.policy import Origin
 from jarvis.sentences import MAX_SPOKEN_CHARS
 from jarvis.transcript import Transcript
 from jarvis_host import app as app_module
-from jarvis_host import control, memoryprogram, modes
+from jarvis_host import control, modes
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
     MAX_HINT_CHARS,
@@ -1308,26 +1308,6 @@ def test_the_built_agent_keeps_a_fact_in_the_state_folders_long_term_memory(
     assert paths.memory_file().parent == paths.state_dir()
     listed = str(model.seen[-1][-1]["content"])
     assert f'<data origin="saved_memory">- [1] {time.strftime("%Y-%m-%d")}: {fact}</data>' in listed
-
-
-@pytest.mark.usefixtures("with_tools")
-@pytest.mark.parametrize("via", [VOICE_VIA, "ask"])
-def test_the_built_agent_recalls_what_bears_on_the_owners_request(
-    monkeypatch: pytest.MonkeyPatch, via: str
-) -> None:
-    make_key()
-    monkeypatch.setattr(memoryprogram, "RECALL_S", 10.0)  # a busy computer is not what this tests
-    fact = "The owner's dentist is Dr. Okafor."
-    MemoryStore(paths.memory_file()).save(fact)
-    jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
-    model = ScriptedModel([say("Dr. Okafor.")])
-    monkeypatch.setattr(jarvis.agent, "_model", model)
-
-    jarvis.agent.handle("who is my dentist", Hooks())
-
-    asked = str(model.seen[0][-1]["content"])
-    assert asked.startswith("who is my dentist")
-    assert f"{fact}</data>" in asked
 
 
 def test_with_memory_search_switched_off_the_built_agent_recalls_nothing(

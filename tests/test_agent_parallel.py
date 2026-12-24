@@ -146,28 +146,6 @@ def test_two_look_ups_of_one_message_run_side_by_side() -> None:
     assert "b found y" in tools[1]["content"]
 
 
-def test_results_keep_the_order_of_the_calls_whichever_finishes_first() -> None:
-    board = Board()
-    second_done = threading.Event()
-    model = ScriptedModel([_message(("slow", {"q": "1"}), ("quick", {"q": "2"})), _say("Done.")])
-    ops = [
-        _lookup(board, "slow", wait_for=second_done),
-        _lookup(board, "quick", then=second_done),
-    ]
-    agent, audit = _agent(model, ops)
-
-    agent.handle("look both up", NO_HOOKS)
-
-    assert board.log.index("end quick") < board.log.index("end slow")
-    tools = _tool_messages(model)
-    assert [m["tool_call_id"] for m in tools] == ["c0", "c1"]
-    assert "slow found 1" in tools[0]["content"]
-    assert "quick found 2" in tools[1]["content"]
-    # The audit log reads in the order of the calls too, not the order they finished in.
-    results = [e["op"] for e in audit.events if e["event"] == "tool_result"]
-    assert results == ["slow", "quick"]
-
-
 def test_every_call_is_decided_and_audited_before_any_look_up_runs() -> None:
     board = Board()
     model = ScriptedModel([_message(("a", {"q": "1"}), ("b", {"q": "2"})), _say("Done.")])
@@ -276,29 +254,6 @@ def test_an_operation_that_acts_cannot_claim_to_run_beside_others() -> None:
             lambda _a: Result(""),
             concurrent=True,
         )
-
-
-def test_no_more_look_ups_run_at_once_than_the_cap() -> None:
-    board = Board()
-    go = threading.Event()
-    names = [f"l{n}" for n in range(MAX_SIDE_BY_SIDE + 2)]
-    model = ScriptedModel([_message(*((n, {"q": n}) for n in names)), _say("Done.")])
-    agent, _ = _agent(model, [_lookup(board, n, wait_for=go) for n in names])
-
-    def release() -> None:
-        # Let them go only once the cap is reached and any look-up over it had time to start.
-        while board.running < MAX_SIDE_BY_SIDE:
-            threading.Event().wait(0.01)
-        threading.Event().wait(0.2)
-        go.set()
-
-    helper = threading.Thread(target=release, daemon=True)
-    helper.start()
-    agent.handle("look them all up", NO_HOOKS)
-    helper.join(WAIT_S)
-
-    assert board.most == MAX_SIDE_BY_SIDE
-    assert len([line for line in board.log if line.startswith("end")]) == len(names)
 
 
 def test_a_look_up_that_crashes_is_reported_as_an_internal_error() -> None:
@@ -451,23 +406,6 @@ def test_a_call_run_on_its_own_is_told_with_its_time() -> None:
     (ran,) = [call for call in shown if call.text is not None]
     assert ran.seconds is not None
     assert ran.seconds >= 0
-
-
-def test_a_call_with_a_wrong_argument_is_shown_as_written_and_names_what_it_takes() -> None:
-    # The web chat showed three bare "Fetch: Not run" rows when the model wrote `path` for a page
-    # reader's `url` (2026-12-09): the call is shown as written, the reason names the arguments.
-    board = Board()
-    model = ScriptedModel(
-        [_message(("a", {"path": "x"})), _message(("a", {"q": "x"})), _say("Ok.")]
-    )
-    agent, audit = _agent(model, [_lookup(board, "a")])
-    shown: list[CallShown] = []
-
-    agent.handle("look it up", Hooks(call_shown=shown.append))
-
-    assert (shown[0].op, dict(shown[0].args), shown[0].digest) == ("a", {"path": "x"}, "")
-    rejected = [e for e in audit.events if e["event"] == "tool_rejected"]
-    assert rejected[0]["reason"] == "unknown argument 'path' (its arguments: 'q')"
 
 
 def _kept_lookup(board: Board, name: str) -> Operation:

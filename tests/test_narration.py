@@ -230,27 +230,6 @@ def test_the_line_never_reaches_the_audit_args_the_repeat_check_or_the_look_ups(
     assert "Looking" not in turn.looked
 
 
-def test_copies_of_a_call_that_differ_only_in_their_line_run_once() -> None:
-    log = Log()
-    runs: list[dict[str, Any]] = []
-    model = ScriptedModel(
-        [
-            _calls(
-                ("search", {"q": "kettles", PROGRESS: "Looking."}),
-                ("search", {"q": "kettles", PROGRESS: "Looking again."}),
-            ),
-            _say("Done."),
-        ]
-    )
-    agent, audit = _agent(model, [_lookup(log, runs=runs)])
-
-    agent.handle("kettles", log.hooks())
-
-    assert runs == [{"q": "kettles"}]
-    assert not _events(audit, "tool_repeated")  # dropped as a copy, not refused as a repeat
-    assert [line for kind, line in log.events if kind == "said"] == ["Looking."]
-
-
 def test_only_the_first_line_of_a_message_is_said() -> None:
     log = Log()
     model = ScriptedModel(
