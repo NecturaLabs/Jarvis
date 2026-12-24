@@ -1346,27 +1346,6 @@ def test_setup_goes_on_when_only_the_other_modes_expert_profile_cannot_start(
     assert (services.unit_dir() / services.STRATA_UNIT).is_file()
 
 
-def test_the_update_health_step_starts_each_modes_expert_profile(
-    home: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _stub_subprocess(monkeypatch)
-    seed = home / "routing.bin"
-    seed.write_bytes(b"routing")
-    run, coder = _coder_with_expert_profile(home, str(seed))
-    strata = config.StrataConfig(run_config=run, coding_run_config=coder, vram_reserve_mib=12000)
-    python = config.AgentConfig(engine="python")  # no engine is needed then
-    config.save(config.Config(strata=strata, agent=python))
-
-    def coding_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:
-        return cli_doctor._coding_checks(cfg), []  # the part under test
-
-    monkeypatch.setattr(cli_doctor, "essential_checks", coding_checks)
-    monkeypatch.chdir(home)  # a checkout without Rust programs
-    monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-
-    assert cli.finish_update() == 0
-
-
 def test_setup_with_enable_clears_a_failed_state_before_starting_the_units(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

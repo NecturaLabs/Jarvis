@@ -328,6 +328,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
+  programs of its own goes back and says what to run: `git pull` and then `bash install.sh` in the checkout.
 - SearXNG runs the image of 23 December 2026 (2026.12.23-83df62b08).
 - The Rust program of `jarvisctl` answers every command itself. It starts Python only for the voice (`run`, `speech`,
   `say`, `speech-test`), for `-p`, and for `webchat serve` with `start = "python"` under `[webchat]`. A mistake on the

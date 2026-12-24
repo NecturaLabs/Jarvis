@@ -18,6 +18,7 @@ import os
 import shlex
 import socket
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from types import MappingProxyType
@@ -162,6 +163,22 @@ def never_started(environment: Path) -> tuple[str, str]:
         why = _said("program_open", places=", ".join(shared))
         return why, _said("program_open_fix", command=command)
     return "", ""
+
+
+def finish_update() -> int:
+    """Have the Rust program of this checkout take a step of the update that an older Jarvis makes.
+
+    One from before `jarvis-ctl finish` asks this Python: `python -c "from jarvis_host.cli import
+    finish_update; ..."`. This goes one release after 1.0, when no such Jarvis updates any more.
+    """
+    environment = Path(sys.prefix)
+    program = environment.parent / "host-rs" / "target" / "release" / "jarvis-ctl"
+    if not is_whole(program):
+        why: str = contract.UPDATES["said"]["not_finished"]
+        about = why.format(program=program, checkout=environment.parent)
+        print(f"jarvis: {about}", file=sys.stderr)
+        return 1
+    return subprocess.run([program, "finish", environment, *sys.argv[1:]], check=False).returncode
 
 
 def as_it_is(path: Path) -> tuple[int, ...]:

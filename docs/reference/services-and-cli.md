@@ -56,8 +56,8 @@ program (`host-rs/ctl/src/setup.rs`, `spotify.rs`) leaves them to Python. Their 
 
 ### `cli/doctor.py`
 
-**Owns.** The checks of `jarvisctl update`'s health step and its program launcher; `jarvisctl doctor` where the Rust program
-(`host-rs/ctl/src/doctor/`) does not start. The words of both are in `contracts/doctor.json`.
+**Owns.** The program launcher of `jarvisctl update`, and `jarvisctl doctor` where the Rust program (`host-rs/ctl/src/doctor/`)
+does not start. The words of both are in `contracts/doctor.json`.
 
 **Must not.** Load the model or generate tokens.
 
@@ -166,7 +166,7 @@ The output omits prompts, answers and tool arguments.
 
 ### `update.py`
 
-**Owns.** `jarvisctl update` where the Rust program (`host-rs/ctl/src/update.rs`) does not start or leaves it to Python, and for both the steps that the new version takes itself (`finish_update`). Fetch one tracked branch and plan or apply a fast-forward. A separate process in the updated environment regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
+**Owns.** `jarvisctl update` where the Rust program (`host-rs/ctl/src/update.rs`) does not start. The steps that the new version takes itself are `jarvis-ctl finish` for both. Fetch one tracked branch and plan or apply a fast-forward. The updated program regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
 
 **Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), write over a unit that Jarvis did not write, or change anything before the new version's Rust programs are ready.
 

@@ -16,7 +16,6 @@ if TYPE_CHECKING:
     from jarvis_host.cli.common import wake_files as wake_files
     from jarvis_host.cli.doctor import FETCH_MODELS as FETCH_MODELS
     from jarvis_host.cli.doctor import doctor_report as doctor_report
-    from jarvis_host.cli.doctor import finish_update as finish_update
     from jarvis_host.cli.doctor import launch_for_plugins as launch_for_plugins
     from jarvis_host.cli.doctor import launch_for_update as launch_for_update
     from jarvis_host.cli.doctor import persona_notes as persona_notes
@@ -32,6 +31,7 @@ if TYPE_CHECKING:
     from jarvis_host.cli.status import switch_model as switch_model
     from jarvis_host.cli.units import SYSTEMCTL_S as SYSTEMCTL_S
     from jarvis_host.cli.units import StrataUnits as StrataUnits
+    from jarvis_host.hostprogram import finish_update as finish_update
     from jarvis_host.logsetup import QUIET_LIBRARIES as QUIET_LIBRARIES
     from jarvis_host.logsetup import setup_logging as setup_logging
 else:
@@ -50,7 +50,7 @@ else:
         "build_parser": "jarvis_host.cli.parser",
         "cmd_run": "jarvis_host.cli.run",
         "doctor_report": "jarvis_host.cli.doctor",
-        "finish_update": "jarvis_host.cli.doctor",
+        "finish_update": "jarvis_host.hostprogram",
         "launch_for_plugins": "jarvis_host.cli.doctor",
         "launch_for_update": "jarvis_host.cli.doctor",
         "livekit_wake": "jarvis_host.cli.run",

@@ -8,6 +8,7 @@ mod change;
 mod control;
 mod doctor;
 mod door;
+mod finish;
 mod forget;
 mod help;
 mod journal;
@@ -59,6 +60,11 @@ fn main() -> ExitCode {
         && first == "command"
     {
         return door::open(Path::new(environment), words);
+    }
+    if let [first, environment, words @ ..] = &args[..]
+        && first == "finish"
+    {
+        return finish::answer(Path::new(environment), words);
     }
     if args == ["settings", "check"] {
         return check_settings();

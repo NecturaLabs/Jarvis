@@ -204,6 +204,12 @@ impl Looked {
         state.is_ok_and(|state| state != Some("failed"))
     }
 
+    /// The state of its model. `None` when it is not there.
+    pub fn state(&self) -> Option<String> {
+        let seen = self.found.as_ref().ok()?;
+        Some(seen.state.clone().unwrap_or_else(|| "unknown".into()))
+    }
+
     /// The size of the context it says it has.
     pub fn context(&self) -> Option<u64> {
         self.found.as_ref().ok()?.context

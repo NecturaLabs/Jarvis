@@ -25,7 +25,7 @@ use std::{
 
 use jarvis_program::pyjson::is_printable;
 use jarvis_services::{Mode, Place, Role, Strata, builds, plugins::Downloads, systemd::Systemd};
-use jarvis_settings::{Migration, folders::pure};
+use jarvis_settings::{Migration, Settings, folders::pure};
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
@@ -40,6 +40,7 @@ use crate::{
     journal::is_coloured,
     line::Asked,
 };
+pub use children::Mine;
 
 /// How long most parts may take. Each program that one asks has a shorter limit.
 const MOST: Duration = Duration::from_secs(30);
@@ -158,6 +159,40 @@ struct Report {
     verified: Vec<String>,
 }
 
+impl Known {
+    fn of(place: Place, settings: Settings) -> Option<Self> {
+        let environment = Path::new(&place.python).ancestors().nth(2)?.to_owned();
+        Some(Self {
+            strata: Strata::of(&settings.values, Mode::Normal),
+            values: settings.values,
+            migration: settings.migration,
+            home: place.home().to_owned(),
+            checkout: environment.parent().unwrap_or(&environment).to_owned(),
+            environment,
+            place,
+        })
+    }
+}
+
+/// The lines about what is wrong with this computer for the services of a new version, before they
+/// start: a file, a program or a device. Nothing is asked that runs, or that is elsewhere. What it
+/// starts is for the [`Mine`] of the caller to end.
+pub fn before_a_start(place: Place, settings: Settings) -> Vec<String> {
+    let Some(known) = Known::of(place, settings).map(Arc::new) else {
+        return vec![Undone::fault().why];
+    };
+    let wants = Wants {
+        essential: true,
+        quick: true,
+        wait: false,
+        no_service: true,
+    };
+    let mut report = Report::before_a_start(&known, wants).printable();
+    report.found.checks.retain(|check| !check.ok);
+    let checks = report.found.checks.iter();
+    checks.map(|check| check.line(is_coloured())).collect()
+}
+
 /// The answer.
 pub fn answer(asked: &Asked, agent: bool, place: Place) -> Done {
     let wants = Wants {
@@ -170,19 +205,8 @@ pub fn answer(asked: &Asked, agent: bool, place: Place) -> Done {
     let read = place.settings().map_err(|why| Undone::wrong(&why.0))?;
     let retired = read.migration.retired.iter();
     let errors: Vec<_> = retired.map(|note| format!("config: {note}")).collect();
-    let environment = Path::new(&place.python).ancestors().nth(2);
-    let environment = environment.ok_or_else(Undone::fault)?.to_owned();
-    let checkout = environment.parent().unwrap_or(&environment).to_owned();
-    let known = Known {
-        strata: Strata::of(&read.values, Mode::Normal),
-        values: read.values,
-        migration: read.migration,
-        home: place.home().to_owned(),
-        checkout,
-        environment,
-        place,
-    };
-    let children = children::Mine::from_now_on();
+    let known = Known::of(place, read).ok_or_else(Undone::fault)?;
+    let children = Mine::from_now_on();
     let report = Report::of(&Arc::new(known), wants).printable();
     drop(children);
     let code = u8::from(report.found.checks.iter().any(|check| !check.ok));
@@ -284,6 +308,34 @@ impl Report {
         report
     }
 
+    /// Looks at what the services need of this computer.
+    fn before_a_start(known: &Arc<Known>, wants: Wants) -> Self {
+        let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
+        let settings = part("settings", server::settings);
+        let model = (known.strata.mode != Role::Remote).then(|| part("model", server::model));
+        let here = (known.strata.mode != Role::Backend).then(|| {
+            let wake = look(known, "wake", python::MOST + MOST, python::ask);
+            (
+                wake,
+                part("programs", programs::engines),
+                Needs::look(known, wants),
+            )
+        });
+        let mut report = Self::default();
+        let found = &mut report.found;
+        found.add(settings.part());
+        found.add(model.map(Looks::part).unwrap_or_default());
+        if let Some((wake, engines, needs)) = here {
+            found.add(wake.told().map_or_else(Part::from, |told| told.wake));
+            found.add(engines.part());
+            let (first, _) = needs.told();
+            found.add(first.voices);
+            found.add(first.speech_model);
+            found.add(first.rest);
+        }
+        report
+    }
+
     /// The same without what a terminal would act on. A server, a program or the name of a file may
     /// hold such letters, and a line end, after which it could tell of a check of its own.
     fn printable(mut self) -> Self {
@@ -300,14 +352,8 @@ impl Report {
     /// The lines for people: the checks with their fixes, the notes, and how many failed.
     fn lines(&self, coloured: bool) -> String {
         let status = |word, colour| marked(word, colour, coloured);
-        let mut lines = Vec::new();
-        for Check { ok, what, fix } in &self.found.checks {
-            lines.push(match ok {
-                true => format!("{} {what}", status("ok", "32")),
-                false if fix.is_empty() => format!("{} {what}", status("FAIL", "1;31")),
-                false => format!("{} {what}  -> {fix}", status("FAIL", "1;31")),
-            });
-        }
+        let checks = self.found.checks.iter();
+        let mut lines: Vec<_> = checks.map(|check| check.line(coloured)).collect();
         let verified = self.verified.iter();
         lines.extend(verified.map(|file| format!("{} {file}", status("ok", "32"))));
         let notes = self.notes();
@@ -369,16 +415,21 @@ impl Report {
 
 /// The parts of a computer that Jarvis itself runs on.
 struct Client {
+    needs: Needs,
+    speech: [Looks<Part>; 2],
+    spotify: Looks<Part>,
+    server: Option<Looks<Part>>,
+    around: Looks<Part>,
+}
+
+/// The files, programs and devices of such a computer.
+struct Needs {
     voices: Looks<Part>,
     speech_model: Looks<Part>,
     /// The workspace, the programs.
     before_sing: [Looks<Part>; 2],
     /// The microphone, the Azure wake word, the lock screen.
     after_sing: [Looks<Part>; 3],
-    speech: [Looks<Part>; 2],
-    spotify: Looks<Part>,
-    server: Option<Looks<Part>>,
-    around: Looks<Part>,
     read: mpsc::Receiver<models::Read>,
     progress: Progress,
 }
@@ -401,24 +452,9 @@ struct Rest {
 impl Client {
     fn look(known: &Arc<Known>, wants: Wants) -> Self {
         let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
-        let progress = Progress::new();
-        let reading = progress.clone();
-        let read = look(known, "voices", MOST, move |known| {
-            models::read(known, wants.quick, reading)
-        });
         let asks_server = known.strata.mode == Role::Local && !wants.no_service;
         Self {
-            voices: part("voices", sound::voices),
-            speech_model: part("speech_model", sound::speech_model),
-            before_sing: [
-                part("workspace", around::workspace),
-                part("tools", sound::tools),
-            ],
-            after_sing: [
-                part("source", sound::source),
-                look(known, "azure", MOST * 2, sound::azure),
-                part("lock", sound::lock),
-            ],
+            needs: Needs::look(known, wants),
             speech: [
                 look(known, "speech_server", MOST, move |known| {
                     sound::speech_server(known, wants.essential)
@@ -436,36 +472,65 @@ impl Client {
                 })
             }),
             around: part("around", around::around),
+        }
+    }
+
+    fn told(self) -> (First, Rest) {
+        let (first, read) = self.needs.told();
+        let rest = Rest {
+            speech: all(self.speech),
+            spotify: self.spotify.part(),
+            server: all(self.server),
+            around: self.around.part(),
+            read,
+        };
+        (first, rest)
+    }
+}
+
+/// What these parts found, one after the other.
+fn all(parts: impl IntoIterator<Item = Looks<Part>>) -> Part {
+    let mut whole = Part::default();
+    parts.into_iter().for_each(|part| whole.add(part.part()));
+    whole
+}
+
+impl Needs {
+    fn look(known: &Arc<Known>, wants: Wants) -> Self {
+        let part = |name, does: fn(&Known) -> Part| look(known, name, MOST, does);
+        let progress = Progress::new();
+        let reading = progress.clone();
+        let read = look(known, "voices", MOST, move |known| {
+            models::read(known, wants.quick, reading)
+        });
+        Self {
+            voices: part("voices", sound::voices),
+            speech_model: part("speech_model", sound::speech_model),
+            before_sing: [
+                part("workspace", around::workspace),
+                part("tools", sound::tools),
+            ],
+            after_sing: [
+                part("source", sound::source),
+                look(known, "azure", MOST * 2, sound::azure),
+                part("lock", sound::lock),
+            ],
             read: read.comes,
             progress,
         }
     }
 
-    fn told(self) -> (First, Rest) {
-        let all = |parts: Vec<Looks<Part>>| {
-            let mut whole = Part::default();
-            for part in parts {
-                whole.add(part.part());
-            }
-            whole
-        };
+    fn told(self) -> (First, models::Read) {
         let mut read = self.files();
-        let mut rest = all(self.before_sing.into());
+        let mut rest = all(self.before_sing);
         rest.add(std::mem::take(&mut read.sing));
-        rest.add(all(self.after_sing.into()));
+        rest.add(all(self.after_sing));
         let first = First {
             voices: self.voices.part(),
             speech_model: self.speech_model.part(),
             rest,
         };
-        let rest = Rest {
-            speech: all(self.speech.into()),
-            spotify: self.spotify.part(),
-            server: all(self.server.into_iter().collect()),
-            around: self.around.part(),
-            read,
-        };
-        (first, rest)
+        (first, read)
     }
 
     /// Waits for the model files as long as something comes of their drive.

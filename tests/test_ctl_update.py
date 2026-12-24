@@ -69,7 +69,6 @@ def _of_the_checkout(root: Path) -> list[Path]:
     sources = [ROOT / "contracts", ROOT / "cli-rs"]
     sources += [path for path in (ROOT / "host-rs").iterdir() if path.name != "target"]
     added = [root / path.relative_to(ROOT) for path in sources]
-    (root / "host-rs").mkdir()
     for link, source in zip(added, sources, strict=True):
         link.symlink_to(source)
     if (root / ".git/info").is_dir():  # one case has no checkout
@@ -99,8 +98,8 @@ def _program(
     finally:
         for link in added:
             shutil.rmtree(link) if link.is_dir() and not link.is_symlink() else link.unlink()
-    assert list((checkout / "host-rs").rglob("*")) == []
-    (checkout / "host-rs").rmdir()
+    built = {path.name for path in (checkout / "host-rs").rglob("*")}
+    assert built == {"target", "release", "jarvis-ctl"}  # the stand-in for the updated Jarvis
     assert "panicked" not in done.stderr
     return done
 
@@ -259,21 +258,21 @@ echo >>"{home}/moves"
 read -r _ _ _ program _ </proc/$PPID/stat
 kill -9 "$program"
 """
-FAILS = {"python health.1": "exit 1"}
+FAILS = {"jarvis-ctl health.1": "exit 1"}
 STRATA: Case = next(c for c in RECORDED["own-updates"]["cases"] if c["about"] == "Strata is behind")
 KILLED: dict[str, dict[str, Any]] = {
     "the stop of the voice": {"verb": "stop"},
     "the move, before it": {"branch": ("prepared", 1)},
     "the move, after it": {"branch": ("committed", 1)},
     "the environment": {"at": {"uv sync --locked.1": KILLS}},
-    "the health": {"at": {"python health.1": KILLS}},
+    "the health": {"at": {"jarvis-ctl health.1": KILLS}},
     "the start of the voice": {"verb": "start"},
-    "the services answer": {"at": {"python ready strata voice.1": KILLS}},
-    "the programs": {"at": {"python programs.1": KILLS}, "done": True},
+    "the services answer": {"at": {"jarvis-ctl ready strata voice.1": KILLS}},
+    "the programs": {"at": {"jarvis-ctl programs.1": KILLS}, "done": True},
     "the way back": {"at": FAILS, "branch": ("committed", 2)},
     "the environment on the way back": {"at": FAILS | {"uv sync --locked.2": KILLS}},
     "the start on the way back": {"at": FAILS, "verb": "start"},
-    "the answer on the way back": {"at": FAILS | {"python ready strata voice.1": KILLS}},
+    "the answer on the way back": {"at": FAILS | {"jarvis-ctl ready strata voice.1": KILLS}},
     "the stop for Strata": {"verb": "stop", "strata": True},
     "the update of Strata": {"at": {"strata update --yes.1": KILLS}, "strata": True},
     "the start after Strata": {"verb": "start", "strata": True},
@@ -379,11 +378,11 @@ def test_one_that_cannot_be_finished_goes_back(
 ) -> None:
     """The files of the services go back too, which the update that was killed had written."""
     unit = "config/systemd/user/jarvis.service"
-    at = {"at": {"python health.1": f'echo newer >"${{here}}/{unit}"; {KILLS}'}}
+    at = {"at": {"jarvis-ctl health.1": f'echo newer >"${{here}}/{unit}"; {KILLS}'}}
 
     def then(killed: _Killed) -> list[Case]:
         written = (killed.home / unit).read_text(encoding="utf-8")
-        services_cases.write(killed.home, "at/python_health.2", "exit 1")
+        services_cases.write(killed.home, "at/jarvis-ctl_health.2", "exit 1")
         done = killed.runs("update", "--apply")
         return [{"written": written}, done, killed.found()]
 

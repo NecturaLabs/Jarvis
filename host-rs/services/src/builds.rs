@@ -600,6 +600,23 @@ pub fn in_use(root: &Path) -> Option<String> {
     build.is_in(&release(root)).then_some(build.digest)
 }
 
+/// Whether the programs that `root` runs are whole and of the sources it has now. A version from
+/// before there was a list of them needs none.
+///
+/// # Errors
+///
+/// The sources cannot be read.
+pub fn is_current(root: &Path) -> io::Result<bool> {
+    if !root.join(HOST.name()).is_file() {
+        return Ok(true);
+    }
+    let build = Build {
+        names: build::programs(root, &HOST)?,
+        digest: build::digest(root, &HOST)?,
+    };
+    Ok(build.is_in(&release(root)))
+}
+
 /// Keeps the build that `root` runs, for the way back, and returns its digest. Called while the
 /// checkout still is the one that build belongs to.
 ///

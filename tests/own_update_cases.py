@@ -51,7 +51,8 @@ def lay_out(home: Path, case: Case, runs: dict[str, Case]) -> None:
     services_cases.write(home, "meminfo", f"MemTotal: 1 kB\nMemAvailable: {free} kB\n")
     _program(home, "bin/systemctl", "systemctl.sh")
     _program(home, "bin/uv", "updated.sh")
-    _program(home, "jarvis/.venv/bin/python", "updated.sh")
+    services_cases.write(home, "jarvis/.venv/bin/", "")
+    _program(home, "jarvis/host-rs/target/release/jarvis-ctl", "updated.sh")
     _program(home, "strata-home/terminal/current/bin/strata", "strata.sh")
     (home / "bin/git").symlink_to(GIT)
     for call, does in case.get("at", {}).items():
