@@ -1249,6 +1249,39 @@ fn a_call_and_the_user_have_conversations_of_their_own() {
     assert_eq!(asked, [own, heard, heard, own, own]);
 }
 
+#[test]
+fn every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not() {
+    let thinks = SETTINGS.replace(
+        "[agent]\n",
+        "[agent]\nthinking = \"low\"\nthinking_tokens = 192\nmemory_tokens = 700\n",
+    );
+    let home = Home::new(&thinks);
+    let long = "The kettle is on the stove. ".repeat(40);
+    let notes = "They talked about kettles and where each of them stands.";
+    let answers: Vec<Answers> = vec![
+        replies(&long),
+        replies(&long),
+        replies(&long),
+        Box::new(move |_, _| Ok(answer(json!({"content": notes}), "stop"))),
+        replies("On the stove."),
+    ];
+    voice(&home, tools, answers, |jarvis, talk, model| {
+        for _ in 0..4 {
+            let wish = Wish::of("Where is it?");
+            jarvis
+                .answer(talk, &wish, &Quiet, &Stop::default())
+                .unwrap();
+        }
+        let asked = model.asked.lock().unwrap();
+        let thinks = asked.iter().map(|body| {
+            let effort = body["reasoning_effort"].as_str();
+            (effort, body["reasoning_budget_tokens"].as_u64())
+        });
+        let (low, none) = ((Some("low"), Some(192)), (None, None));
+        assert_eq!(thinks.collect::<Vec<_>>(), [low, low, low, none, low]);
+    });
+}
+
 /// Tools that must be left alone: the mode of their conversation does not change.
 struct Stay;
 

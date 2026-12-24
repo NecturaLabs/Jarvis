@@ -82,7 +82,7 @@
   {
     "why": "The test asks for the same object, and the engine sends an equal one.",
     "covered_by": [
-      "tests/test_engineagent_wire.py::test_an_effort_has_the_tokens_the_settings_give_it"
+      "host-rs/agent/tests/request.rs::every_question_thinks_as_the_settings_say_and_that_for_a_summary_does_not"
     ],
     "tests": [
       "test_agent.py::test_every_request_call_thinks_as_the_limits_say_and_a_summary_does_not"
