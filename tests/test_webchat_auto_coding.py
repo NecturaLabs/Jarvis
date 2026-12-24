@@ -6,19 +6,13 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 import web_turn
-from test_web_browser import FakeAgentBrowser, FakeProxy, Page, Timers
 from webchat_answer import answer
 
 from jarvis import config, paths
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelError, StrataModel
-from jarvis.operations import (
-    OperationError,
-)
 from jarvis_host.notes import NotesStore
-from jarvis_host.web.browser import Browser
-from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.webchat import sandbox, wire
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import Chats
@@ -1557,44 +1551,6 @@ def test_listing_sites_keeps_the_same_command_policy(
             sites=[{"title": "Demo", "id": "a" * 32, "path": "demo"}],
         )
     assert (tmp_path / "installed").read_text() == "ci\nci\n"
-
-
-def test_expired_preview_reopens_for_observation_but_never_replays_an_action(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    origin = "http://127.0.0.1:34444"
-    opened: list[str] = []
-    timer = Timers()
-
-    def start(folder: str) -> tuple[Browser, str]:
-        opened.append(folder)
-        session = Browser(
-            "/bin/browser",
-            tmp_path / "preview",
-            idle_close_s=60,
-            run=FakeAgentBrowser(Page(url=origin + "/", text="Example")),
-            proxy=FakeProxy,
-            timer=timer,
-            origin=origin,
-            preview_build=lambda: "a" * 64,
-        )
-        monkeypatch.setattr(
-            session, "observe", lambda: {"status": 200, "width": 390, "height": 844}
-        )
-        return session, origin + "/"
-
-    web, _ = start("web")
-    tools = BrowserOps(web, str, page_chars=4000, preview=start, act_preview_only=True)
-    try:
-        assert tools.preview({"path": "demo"}).ok
-        timer.fire()
-        with pytest.raises(OperationError):
-            tools.bind({"element": "1"})
-        assert opened == ["web", "demo"]
-        assert tools.bind({"action": "observe"})["page"] == origin + "/"
-        assert opened == ["web", "demo", "demo"]
-    finally:
-        tools.reset()
 
 
 def test_web_routes_security_work_to_a_shipped_skill(

@@ -235,6 +235,35 @@ fn a_preview_that_closed_by_itself_is_opened_again_for_a_look() {
 }
 
 #[test]
+fn an_input_whose_result_cannot_be_checked_is_uncertain() {
+    let web = Web::new();
+    web.preview("blind");
+    let wheel = json!({"action": "wheel", "dy": 4});
+    let lost = web.act(&wheel).unwrap_err();
+    assert_eq!(
+        (lost.how, &*lost.why),
+        (
+            How::Uncertain,
+            "The input was sent but the result could not be checked."
+        )
+    );
+    // The preview is closed, and nothing is sent again.
+    assert_eq!(web.act(&wheel).unwrap_err().how, How::Refused);
+}
+
+#[test]
+fn what_is_measured_of_a_preview_does_not_say_a_password() {
+    let web = Web::new();
+    let password = "correct-horse";
+    let field = reference(&web.preview("site"), "Secret");
+    let typed = web
+        .act(&json!({"element": field, "text": password}))
+        .unwrap();
+    assert!(typed.text.contains("INPUT [password]"), "{}", typed.text);
+    assert!(!format!("{typed:?}").contains(password));
+}
+
+#[test]
 fn a_preview_with_a_part_missing_is_told_and_closed() {
     let web = Web::new();
     let page = web.preview("half");

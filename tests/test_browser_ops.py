@@ -23,7 +23,6 @@ from jarvis.config import Config
 from jarvis.operations import (
     ArgumentError,
     OperationError,
-    OperationRefusedError,
     Registry,
     UncertainOutcomeError,
     request_scope,
@@ -33,8 +32,7 @@ from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.web import page as page_module
 from jarvis_host.app import no_action_operation, preview_page
-from jarvis_host.web import inspection
-from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserTimeoutError, View
+from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserError, BrowserTimeoutError, View
 from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
 
 if TYPE_CHECKING:
@@ -727,187 +725,8 @@ def test_a_folder_named_with_a_hash_is_a_path_and_not_a_page_hash() -> None:
     )
 
 
-def test_act_preview_only_omits_act_without_preview_and_refuses_public_web(tmp_path: Path) -> None:
-    web_fake = FakeAgentBrowser(Page(refs=dict(PAGE_REFS)))
-    web_browser = Browser(
-        "/usr/bin/agent-browser",
-        tmp_path / "web",
-        idle_close_s=60,
-        run=web_fake,
-        proxy=FakeProxy,
-        timer=Timers(),
-    )
-    read_only = BrowserOps(web_browser, lambda url: url, page_chars=2000, act_preview_only=True)
-    assert "browser_act" not in {op.name for op in read_only.operations()}
-
-    preview_fake = FakeAgentBrowser(Page(url=f"{PREVIEW}/index.html", refs=dict(PAGE_REFS)))
-    preview_browser = Browser(
-        "/usr/bin/agent-browser",
-        tmp_path / "preview",
-        idle_close_s=60,
-        run=preview_fake,
-        proxy=FakeProxy,
-        timer=Timers(),
-        origin=PREVIEW,
-    )
-    coding = BrowserOps(
-        web_browser,
-        lambda url: url,
-        page_chars=2000,
-        preview=lambda _path: (preview_browser, f"{PREVIEW}/index.html"),
-        act_preview_only=True,
-    )
-    assert "browser_act" in {op.name for op in coding.operations()}
-
-    coding.open({"url": "https://site.example/page"})
-    with pytest.raises(OperationRefusedError, match="browser_preview"):
-        coding.bind({"element": "e1"})
-    with pytest.raises(OperationRefusedError, match="browser_preview"):
-        coding.act(
-            {"element": "e1", "role": "button", "name": "Buy", "page": "https://site.example/page"}
-        )
-
-    coding.preview({"path": "/workspace/index.html"})
-    bound = coding.bind({"element": "e1"})
-    coding.act(bound)
-    assert any(cmd[0] == "click" for cmd in preview_fake.commands())
-
-    # Switching back to a public URL ends preview and refuses browser_act again.
-    coding.open({"url": "https://site.example/page"})
-    with pytest.raises(OperationRefusedError, match="browser_preview"):
-        coding.bind({"element": "e1"})
-
-
-def test_extended_actions_are_preview_only_and_bound_to_the_current_view(tmp_path: Path) -> None:
-    fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
-    session = Browser(
-        "/bin/browser",
-        tmp_path,
-        idle_close_s=60,
-        run=fake,
-        proxy=FakeProxy,
-        timer=Timers(),
-        origin=PREVIEW,
-    )
-    ops = BrowserOps(
-        session,
-        lambda url: url,
-        page_chars=2000,
-        act_preview_only=True,
-        preview=lambda _: (session, PREVIEW + "/"),
-    )
-    op = next(o for o in ops.operations() if o.name == "browser_act")
-    key = validate_args(op, {"action": "key", "key": "PageDown"})
-    with pytest.raises(OperationRefusedError):
-        ops.bind(key)
-    ops.preview({"path": "."})
-    stale = ops.bind(key)
-    for args in (
-        key,
-        {"action": "wheel", "dx": 5, "dy": -150},
-        {"action": "resize", "width": 390, "height": 844},
-        {"action": "reload"},
-    ):
-        assert ops.act(ops.bind(validate_args(op, args))).origin == Origin.WEB
-    assert ["mouse", "wheel", "-150", "5"] in fake.commands()
-    assert ["set", "viewport", "390", "844"] in fake.commands()
-    assert ["press", "PageDown"] in fake.commands()
-    with pytest.raises(OperationError):
-        ops.act(stale)
-    for invalid in (
-        {"action": "eval"},
-        {"action": "key", "key": "Control+l"},
-        {"action": "resize", "width": 50000},
-        {"action": "wheel", "dx": -99999},
-    ):
-        with pytest.raises(ArgumentError):
-            validate_args(op, invalid)
-    ops.reset()
-
-
-def test_a_reopened_cloud_preview_rejects_the_previous_ref(tmp_path: Path) -> None:
-    def fresh(_path: str) -> tuple[Browser, str]:
-        fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
-        return Browser(
-            "/bin/browser",
-            tmp_path,
-            idle_close_s=60,
-            run=fake,
-            proxy=FakeProxy,
-            timer=Timers(),
-            origin=PREVIEW,
-        ), PREVIEW + "/"
-
-    web, _url = fresh("web")
-    ops = BrowserOps(web, lambda url: url, page_chars=3000, act_preview_only=True, preview=fresh)
-    first = ops.preview({"path": "one"})
-    assert "[e1]" in first.text
-    second = ops.preview({"path": "two"})
-    assert "[e1]" not in second.text
-    with pytest.raises(OperationError):
-        ops.bind({"element": "e1"})
-    ops.reset()
-
-
-def test_a_failed_observation_after_input_is_uncertain(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
-    session = Browser(
-        "/bin/browser",
-        tmp_path,
-        idle_close_s=60,
-        run=fake,
-        proxy=FakeProxy,
-        timer=Timers(),
-        origin=PREVIEW,
-    )
-    ops = BrowserOps(
-        session,
-        lambda url: url,
-        page_chars=2000,
-        act_preview_only=True,
-        preview=lambda _: (session, PREVIEW + "/"),
-    )
-    ops.preview({"path": "."})
-    session.preview_build = lambda: "a" * 64
-    first = True
-
-    def observe() -> dict[str, object]:
-        nonlocal first
-        if not first:
-            raise BrowserTimeoutError("timed out")
-        first = False
-        return {"status": 200}
-
-    monkeypatch.setattr(session, "observe", observe)
-    try:
-        with pytest.raises(UncertainOutcomeError):
-            ops.act(ops.bind({"action": "key", "key": "PageDown"}))
-    finally:
-        ops.reset()
-
-
-def test_preview_focus_requires_element_identity_not_accessible_text() -> None:
-    page = {
-        "status": 200,
-        "x": 0,
-        "y": 0,
-        "width": 360,
-        "height": 480,
-        "pageWidth": 360,
-        "pageHeight": 1200,
-        "inner": -1,
-        "focus": "BUTTON Save",
-        "focusId": "one",
-    }
-    assert not inspection.compare(page, {**page, "focusId": "two"}, "focus_kept")
-    assert inspection.compare(page, {**page, "focus": "BUTTON Saved"}, "focus_kept")
-    assert not inspection.compare(page, {**page, "focusId": None}, "focus_moved")
-
-
 @pytest.mark.parametrize("bad", ["eval", "console", "errors", "nested"])
-def test_malformed_diagnostics_after_key_are_uncertain(
+def test_malformed_diagnostics_after_a_key_are_no_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad: str
 ) -> None:
     fake = FakeAgentBrowser(Page(url=PREVIEW + "/", refs=dict(PAGE_REFS)))
@@ -920,14 +739,7 @@ def test_malformed_diagnostics_after_key_are_uncertain(
         timer=Timers(),
         origin=PREVIEW,
     )
-    ops = BrowserOps(
-        session,
-        lambda url: url,
-        page_chars=2000,
-        act_preview_only=True,
-        preview=lambda _: (session, PREVIEW + "/"),
-    )
-    ops.preview({"path": "."})
+    view = session.open(PREVIEW + "/")
     session.preview_build = lambda: "a" * 64
     original = fake.__class__.__call__
 
@@ -953,34 +765,11 @@ def test_malformed_diagnostics_after_key_are_uncertain(
 
     monkeypatch.setattr(FakeAgentBrowser, "__call__", malformed)
     try:
-        with pytest.raises(UncertainOutcomeError):
-            ops.act(ops.bind({"action": "key", "key": "Tab"}))
+        session.preview_action([["press", "Tab"]], view.url)
+        with pytest.raises(BrowserError):
+            session.observe()
     finally:
-        ops.reset()
-
-
-def test_web_browser_withholds_challenged_page_including_continuations(tmp_path: Path) -> None:
-    setup = Setup(
-        tmp_path, Page(title="Just a moment...", text="Verifying you are human."), chat=True
-    )
-    setup.web.check_sources = True
-    ops = BrowserOps(
-        setup.browser,
-        setup.web.admit,
-        page_chars=2800,
-        shown=setup.shown,
-        check_page=setup.web.check_page,
-    )
-    for args in ({"url": URL}, {"part": 2}, {"url": URL + "#again"}):
-        with pytest.raises(OperationError, match="browser challenge"):
-            ops.open(args)
-    assert len([c for c in setup.fake.commands() if c[0] == "open"]) == 1
-    with pytest.raises(OperationError, match="browser challenge"):
-        ops.screenshot({})
-    with pytest.raises(OperationError, match="browser challenge"):
-        ops.open({"link": "e1"})
-    assert not any(c[0] == "screenshot" for c in setup.fake.commands())
-    assert not list((tmp_path / "shown").glob("*"))
+        session.close()
 
 
 def test_empty_browser_address_cannot_turn_a_challenge_into_a_source(tmp_path: Path) -> None:

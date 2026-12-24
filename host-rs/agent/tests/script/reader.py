@@ -4,8 +4,8 @@
 A page repeats what was typed into it, and one at `/deaf` ends the talk when something is clicked.
 A page that is sent to it is all text without its marks. One at `/still` never opens, and one at
 `/numb` never answers a click. One at `/check` is a verification screen. A preview is scrolled by
-the wheel alone. One of `idle` has closed by itself when it is first looked at, and one of `half`
-misses a part of its page.
+the wheel alone, and one of `blind` cannot be looked at any more after that. One of `idle` has
+closed by itself when it is first looked at, and one of `half` misses a part of its page.
 """
 
 import json
@@ -79,11 +79,14 @@ def view(url: str, typed: str) -> dict[str, Any]:
     }
 
 
-def aside(said: dict[str, Any], url: str | None, path: str, scrolled: int) -> tuple[Any, ...]:
+def aside(
+    said: dict[str, Any], url: str | None, path: str, scrolled: int, typed: str
+) -> tuple[Any, ...]:
     """Return what is told of one thing that shows no page, with its picture."""
     match said["do"]:
-        case "observe":
+        case "observe" if "blind" not in path or not scrolled:
             state = {**SIZES, "y": scrolled, "status": 200, "controls": "a", "errors": []}
+            state["focus"] = f"INPUT {typed}"
             state |= {"failed": ["style.css"]} if "half" in path else {}
             return ({"state": state, "build": "ab" * 32},)
         case "screenshot":
@@ -97,9 +100,13 @@ def aside(said: dict[str, Any], url: str | None, path: str, scrolled: int) -> tu
 
 
 def is_lost(said: dict[str, Any], url: str | None) -> bool:
-    """Return whether the program is wrong about the page or its field."""
+    """Return whether the program is wrong about the page or its field, or gets no answer."""
     is_moved = said["do"] in {"act", "fill"} and said["page"] != url
-    return is_moved or (said["do"] == "fill" and said["password"] != (said["expect"][0] == "e3"))
+    return (
+        is_moved
+        or said["do"] == "observe"
+        or (said["do"] == "fill" and said["password"] != (said["expect"][0] == "e3"))
+    )
 
 
 def wheeled(commands: list[list[str]]) -> int:
@@ -122,7 +129,7 @@ def talk(asked: dict[str, Any], ours: socket.socket) -> None:
         place = said.get("url") or url or ""
         if (said["do"], place.rpartition("/")[2]) in UNANSWERED:
             continue
-        if told := aside(said, url, path, scrolled):
+        if told := aside(said, url, path, scrolled, typed):
             say_whole(lines, *told)
             continue
         if is_lost(said, url):

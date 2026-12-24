@@ -107,10 +107,9 @@ def _open(setup: Setup) -> None:
 
 
 @pytest.mark.parametrize("came", ["model", Origin.FILE, Origin.SHELL, "page"])
-@pytest.mark.parametrize("web", [False, True])
 @pytest.mark.parametrize("kind", ["password", "text"])
 def test_anything_is_typed_into_a_preview_wherever_it_came_from(
-    tmp_path: Path, came: str, kind: str, *, web: bool
+    tmp_path: Path, came: str, kind: str
 ) -> None:
     setup, previews = _setup(tmp_path), Previews(tmp_path)
     page = previews.fake.page
@@ -122,7 +121,6 @@ def test_anything_is_typed_into_a_preview_wherever_it_came_from(
         page_chars=2800,
         addresses=setup.web.addresses,
         preview=previews,
-        act_preview_only=web,
     )
     reads = [_call("read_file", {})] if isinstance(came, Origin) else []
     seeds = Result(f"SEED_PASSWORD={PASSWORD}\n", came if isinstance(came, Origin) else Origin.FILE)
@@ -185,25 +183,6 @@ def test_the_browser_of_a_channel_knows_what_the_owner_wrote(
     with request_scope(foreign=False, words=f"Sign in with {PASSWORD}"):
         ops.act(ops.bind({"element": "e2", "text": PASSWORD}))
     assert _typed(setup)
-
-
-def test_what_is_measured_of_a_preview_does_not_say_the_password(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    previews = Previews(tmp_path)
-    page, session = previews.fake.page, previews.session
-    page.refs, page.attrs = dict(PAGE_REFS), {("e2", "type"): "password"}
-    session.preview_build = lambda: "a" * 64
-    monkeypatch.setattr(session, "observe", lambda: {"status": 200, "focus": f"INPUT {PASSWORD}"})
-    setup = _setup(tmp_path)
-    ops = BrowserOps(
-        setup.browser, setup.web.admit, page_chars=2800, preview=previews, act_preview_only=True
-    )
-    with request_scope(foreign=False):
-        ops.preview({"path": "site"})
-        done = ops.act(ops.bind({"element": "e2", "text": PASSWORD}))
-    assert "INPUT [password]" in done.text
-    assert not _held(repr(done))
 
 
 @pytest.mark.parametrize("way", ["heard", "scheduled", "forgotten"])
