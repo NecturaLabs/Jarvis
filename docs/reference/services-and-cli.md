@@ -274,7 +274,7 @@ style and memory notes can change without shifting that boundary.
 
 ### `activity.py`
 
-**Owns.** What Jarvis is doing, in a few words: the working line while the model writes, in parts (`progress_parts`: what, about how many tokens and how fast) and as one line for `jarvisctl -p` (`progress_label`), and what a tool call is about for the voice and the page (`working_label`, `spoken_working`, `research_topic`). `VOICE_VIA`, the `via` tag of the voice service's audit events.
+**Owns.** What Jarvis is doing, in a few words: the working line while the model writes, in parts (`progress_parts`: what, about how many tokens and how fast) and as one line for `jarvisctl -p` (`progress_label`), and what a tool call is about for the voice and the page (`working_label`, `spoken_working`, `research_topic`).
 
 **Must not.** Write the log.
 

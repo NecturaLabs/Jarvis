@@ -23,7 +23,6 @@ from jarvis.policy import Origin
 from jarvis.secretfile import write_private_json
 from jarvis.shortcuts import Reach
 from jarvis_host import modes, toolprogram
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.media import download
 from jarvis_host.pc.processes import process_ops
 from jarvis_host.pc.watch import ScreenWatch
@@ -31,6 +30,7 @@ from jarvis_host.pc.windows import window_ops
 from jarvis_host.services import reads_pictures
 from jarvis_host.voiceagent import Service, VoiceAgent
 from jarvis_host.voices import VoiceControl
+from jarvis_host.voicesetup import VOICE_VIA
 
 
 class Voice:

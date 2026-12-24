@@ -270,10 +270,13 @@ def test_every_origin_the_matrix_injects_is_produced_by_some_part_of_the_code() 
         for path in SOURCE.rglob("*.py")
         if path.name != "policy.py"
     )
+    shown = (SOURCE.parent / "host-rs/agent/src/calls.rs").read_text(encoding="utf-8")
     for origin, row in ORIGINS.items():
         if row.how in {"tool", "picture", "paste", "heard"}:
             named = re.search(rf"\bOrigin\.{origin.name}\b", text)
-            assert named, f"nothing in src/jarvis produces {origin.name}: is its row still real?"
+            if row.how == "picture":  # which the Rust agent shows the model
+                named = re.search(rf"\bbrought\([^;]*\b{origin.name}\b", shown)
+            assert named, f"nothing produces {origin.name}: is its row still real?"
 
 
 # --- what a page steers, refused in code (ADR 0042) --------------------------------------------

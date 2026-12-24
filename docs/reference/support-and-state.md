@@ -241,7 +241,7 @@ with its own agent, memory, registry and limits (`[agent]` and `[chat]`, `[codin
 and the model are shared on purpose. They never block each other unless the owner's words call for it.
 
 - **A spoken request is the voice agent's own.** It is done directly and spoken. The voice service tags every
-  audit event it writes with `via` `voice` (`activity.VOICE_VIA`).
+  audit event it writes with `via` `voice` (`voicesetup.VOICE_VIA`).
 - **No cutting.** The two share Strata's one slot: a request is never held for its whole run, only each model
   call occupies it, and the order Strata serves waiting calls in has not been measured. A restart of the voice
   service that a setting needs is left as a note the voice

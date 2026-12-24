@@ -25,7 +25,6 @@ from jarvis_host import (
     stratalog,
     voices,
 )
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.cli.common import (
     VAD_MODEL,
     azure_files,
@@ -51,7 +50,7 @@ from jarvis_host.schedule import job_store
 from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT
 from jarvis_host.settingscheck import compare_in_background
 from jarvis_host.sing.handover import SongQueue, sweep
-from jarvis_host.voicesetup import Parts, build, echoes_hint
+from jarvis_host.voicesetup import VOICE_VIA, Parts, build, echoes_hint
 
 if TYPE_CHECKING:
     import argparse

@@ -20,7 +20,6 @@ from jarvis.operations import Operation, Registry
 from jarvis.policy import OpClass
 from jarvis_host import modes as mode_state
 from jarvis_host import privacy, services, toolprogram, voiceagent
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.media import download
 from jarvis_host.modelclient import SetupError, chosen_model
 from jarvis_host.pc import hearing
@@ -43,6 +42,7 @@ if TYPE_CHECKING:
     from jarvis_host.voiceagent import VoiceAgent
     from jarvis_host.voices import VoiceControl
 
+VOICE_VIA = "voice"  # the `via` of every event the voice service's agent writes
 MAX_HINT_NAME_CHARS = 100
 MAX_HINT_CHARS = 800
 MIN_ECHO_WORDS = 4
