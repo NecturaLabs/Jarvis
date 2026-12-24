@@ -329,7 +329,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
-  programs of its own goes back and says what to run: `git pull` and then `bash install.sh` in the checkout.
+  programs of its own goes back and says what to run: `git pull` in the checkout and then its `install.sh`.
+- `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
+  programs to the checkout before it asks them for anything. Where others can write to the folders of the programs, it
+  names each folder and the command that forbids it.
 - `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
   been written by another user. It says which of these it is and what to run, and ends with 127.
 - `python -m jarvis_host.cli` is no longer a second way to run `jarvisctl`: it does only what the Rust program hands it.
