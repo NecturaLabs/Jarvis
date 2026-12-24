@@ -10,7 +10,7 @@ to Jarvis take one (`Reach`): typed words always reach the model.
 import enum
 import re
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING, Any, Final
 
 from jarvis.contract import SHORTCUTS
@@ -71,6 +71,7 @@ def _arguments(said: dict[str, Any], groups: dict[str, str]) -> dict[str, Any]:
     }
 
 
+@cache
 def of(tool: str) -> tuple[Shortcut, ...]:
     """Return the phrasings that mean a tool of Jarvis."""
     return tuple(
