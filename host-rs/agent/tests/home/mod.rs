@@ -94,12 +94,13 @@ impl Home {
             ratio: 1.5,
             ..Before::default()
         };
+        let owner = &setup.values["owner"];
         let asked = Asked {
             request: "a",
             session: None,
             parts: vec![json!({"text": "When is high tide?", "origin": "user"})],
             pictures: Vec::new(),
-            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap()),
+            instructions: setup.instructions(&self.place, "2026-01-02".parse().unwrap(), owner),
             language,
             is_heard: false,
             seconds: 0.2,

@@ -582,14 +582,15 @@ impl Jarvis<'_> {
     }
 
     /// The prompt with all that follows it, as the user's own request begins.
-    pub(crate) fn instructions(&self, talk: &Talk, setup: &Setup) -> String {
-        let earlier = talk.earlier.as_ref().map_or("", |(_, earlier)| earlier);
-        self.instructions_of_any(setup) + earlier
+    pub(crate) fn instructions(&self, talk: &mut Talk, setup: &Setup) -> String {
+        let said = self.instructions_of_any(talk, setup);
+        said + talk.earlier.as_ref().map_or("", |(_, earlier)| earlier)
     }
 
     /// The same without the list of earlier sessions, which is for nobody else.
-    pub(crate) fn instructions_of_any(&self, setup: &Setup) -> String {
-        setup.instructions(self.place, jiff::ZonedDateTime::now().date())
+    pub(crate) fn instructions_of_any(&self, talk: &mut Talk, setup: &Setup) -> String {
+        let owner = talk.owner.now(self.place, &setup.values["owner"]);
+        setup.instructions(self.place, jiff::ZonedDateTime::now().date(), owner)
     }
 }
 
@@ -691,7 +692,7 @@ impl Round<'_> {
         let has_switched = before.is_some();
         let (mut turn, just_before) = self.begun(talk, asked, before, &seen, &rules);
         if turn.request.foreign || turn.request.scheduled {
-            instructions = jarvis.instructions_of_any(setup);
+            instructions = jarvis.instructions_of_any(talk, setup);
         }
         let switch = |to: &str| {
             let to = if to == "coding" {

@@ -68,7 +68,7 @@ impl Jarvis<'_> {
         };
         let question = question(
             &setup,
-            &self.instructions_of_any(&setup),
+            &self.instructions_of_any(talk, &setup),
             picture,
             condition,
         );

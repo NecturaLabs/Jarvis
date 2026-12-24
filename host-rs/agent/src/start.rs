@@ -121,14 +121,14 @@ fn cut(tool: &Operation, reply_tokens: u64) -> String {
 
 impl Setup {
     /// The prompt with the notes that follow it. What changes most comes last, so the server reads
-    /// as little as it can again.
-    pub fn instructions(&self, place: &Place, today: Date) -> String {
+    /// as little as it can again. `owner` is what the settings say of the user now.
+    pub fn instructions(&self, place: &Place, today: Date, owner: &Value) -> String {
         let state = Path::new(&place.state);
         let said = [
             notes::day(today),
             notes::voice(&self.values["audio"]),
             notes::style(&state.join("persona.json")),
-            notes::details(&self.values["owner"]),
+            notes::details(owner),
             notes::remembered(&state.join("notes.json")),
         ];
         self.prompt.clone() + &said.concat()

@@ -26,6 +26,7 @@ use crate::{
     endings,
     gate::Rules,
     limits::Limits,
+    notes::Owner,
     room::for_memory,
     setup::Setup,
     shared::Shared,
@@ -106,6 +107,7 @@ pub struct Talk {
     pub(crate) call: Call,
     /// How Jarvis talked in the last request.
     pub(crate) style: Option<String>,
+    pub(crate) owner: Owner,
     pub live: Live,
 }
 
@@ -137,6 +139,7 @@ impl Talk {
             shared: None,
             call: Call::default(),
             style: None,
+            owner: Owner::default(),
             live: Live::default(),
         }
     }

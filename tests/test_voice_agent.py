@@ -536,6 +536,10 @@ TALKS = {
         [said("Noon."), said("One.")],
         before=_sandbox,
     ),
+    "what the user is called": Talk(
+        [{"words": "Call me Sam."}, {"reads": "prime_if_changed"}, ASKS],
+        [calls(("set_owner_details", {"name": "Sam"})), said("Hi, Sam."), ONE, said("Noon.")],
+    ),
     "about itself, before and after the user spoke": Talk([HEARD, ASKS], [ABOUT, ONE] * 2),
     "about itself, without a transcript": Talk(
         [ASKS], [ABOUT, ONE], "[privacy]\ntranscripts = false\n"
