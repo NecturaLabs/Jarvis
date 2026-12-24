@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
     from jarvis.audit import AuditLog
-    from jarvis.config import AudioConfig, Config
+    from jarvis.config import AudioConfig
     from jarvis.operations import Registry
 
     type Frame = NDArray[np.int16]
@@ -224,15 +224,6 @@ def audio_permission(
         return authority is not None and (enabled is None or enabled()) and authority.allows(at)
 
     return allows
-
-
-def voice_config(config: Config, *, pc_on: bool | None) -> Config:
-    """Overlay the PC input's running state when the voice service supplies it."""
-    if pc_on is None:
-        return config
-    return config.model_copy(
-        update={"audio": config.audio.model_copy(update={"listen_to_pc": pc_on})}
-    )
 
 
 def gate_pc_tools(registry: Registry, enabled: Callable[[], bool] | None) -> Registry:

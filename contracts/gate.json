@@ -92,8 +92,7 @@
     "private": "private text, heard in PC audio",
     "not_grounded": "not grounded in the owner's words",
     "after_outside": "after outside text",
-    "check_failed": "its check failed",
-    "unanswered": "no answer from the gate"
+    "check_failed": "its check failed"
   },
   "refused": {
     "volume": {

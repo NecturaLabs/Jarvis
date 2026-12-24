@@ -132,11 +132,6 @@ impl Decision {
     fn denied(rule: &str, event: &str) -> Self {
         Self::refused(Refusal::new(rule, &[]), event, reason(rule), &[])
     }
-
-    /// Nothing could be decided, so nothing runs.
-    pub fn unanswered() -> Self {
-        Self::denied("unanswered", "tool_rejected")
-    }
 }
 
 /// Decides about a call. `salt` hides the words a call types into a page in its digest, and differs in
