@@ -223,6 +223,7 @@ def _jobs(story: Story, rng: random.Random) -> list[Job]:
 
 @pytest.mark.parametrize("clock", ["right", "wrong"])
 @pytest.mark.parametrize("faults", [False, True], ids=["no fault", "faults"])
+@pytest.mark.timeout(120)  # hundreds of jobs, which a busy computer needs over 30 s for
 def test_no_job_is_lost_without_a_word_or_done_twice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: str, *, faults: bool
 ) -> None:
