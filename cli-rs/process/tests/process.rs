@@ -2359,6 +2359,46 @@ fn every_step_is_told_whole_and_no_secret_in_it() {
     assert_eq!(ask["type"], "tool_call", "{ask}");
 }
 
+/// A front shows how full the window is by the server's own count.
+#[test]
+fn how_full_the_window_is_comes_with_every_answer_of_the_model() {
+    let mut other = Other::new(false);
+    other.hello();
+    let abilities = json!({"channel":"web","outside":"web","steps":true});
+    let start = json!({"tools":tools(&["web_search"], "there"),"abilities":abilities});
+    other.start("r1", "Look up the tide", start);
+    let mut told = vec![];
+    for (step, count) in [1010, 2010, 3010].into_iter().enumerate() {
+        let call = other.next("model_call");
+        let mut choice = json!({"finish_reason":"stop",
+            "message":{"role":"assistant","content":"High at nine."}});
+        if step < 2 {
+            let args = json!({"query":format!("tide {step}")}).to_string();
+            let wanted = json!([{"id":"c1","type":"function",
+                "function":{"name":"web_search","arguments":args}}]);
+            choice = json!({"finish_reason":"tool_calls",
+                "message":{"role":"assistant","content":"","tool_calls":wanted}});
+        }
+        let usage = json!({"prompt_tokens":count - 10,"total_tokens":count});
+        let response = json!({"choices":[choice],"usage":usage});
+        other.answer(&call, "model_result", json!({"response":response}));
+        let line =
+            other.find(|line| line["event"]["type"] == "context" || line["type"] == "finish");
+        told.push((
+            line["event"]["used"].clone(),
+            line["event"]["window"].clone(),
+        ));
+        if step < 2 {
+            let ask = other.next("tool_call");
+            other.answer(&ask, "tool_result", found("High at nine."));
+        }
+    }
+    let of = |used: u64| (json!(used), json!(32768));
+    assert_eq!(told, [of(1010), of(2010), of(3010)]);
+    let rest = other.rest();
+    assert!(rest.iter().all(|line| line["event"]["type"] != "context"));
+}
+
 #[test]
 fn words_of_the_other_side_reach_only_the_model() {
     let mut other = Other::new(false);
