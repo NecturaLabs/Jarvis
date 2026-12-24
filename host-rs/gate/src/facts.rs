@@ -25,6 +25,16 @@ pub struct Facts {
     pub web: Web,
 }
 
+/// A change that may follow a look at what it changes.
+#[derive(Deserialize)]
+pub struct SmallStep {
+    /// Where the text of the look comes from.
+    pub look: String,
+    /// The argument that says how far it goes, and how far it may.
+    pub number: String,
+    pub most: u64,
+}
+
 /// The tools a rule is about, by name.
 #[derive(Deserialize)]
 pub struct Tools {
@@ -32,7 +42,7 @@ pub struct Tools {
     pub heard_reads_bare: Vec<String>,
     pub by_effect: Vec<String>,
     /// Those of them that may follow a look at what they change, and where the text of that is from.
-    pub after_a_look: HashMap<String, String>,
+    pub after_a_look: HashMap<String, SmallStep>,
     pub sandbox_never: Vec<String>,
     pub sandbox_caller_reads: Vec<String>,
     pub sandbox_playback: Vec<String>,

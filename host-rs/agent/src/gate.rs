@@ -152,7 +152,15 @@ impl Rules {
                 Err(failed) => {
                     held = Some(Refused {
                         unbound: Some(failed.how == How::Nudged),
-                        done: self.failed(&failed, asked, group, asked_for, audit).into(),
+                        done: self
+                            .failed(
+                                &failed,
+                                &done_by(&failed, asked, group),
+                                asked,
+                                asked_for,
+                                audit,
+                            )
+                            .into(),
                     });
                 }
             }
@@ -197,11 +205,18 @@ impl Rules {
         match caught(|| group.run(asked)) {
             Ok(done) => (done, true),
             Err(mut failed) => {
-                if failed.how == How::Broken && asked.tool.side_effect {
-                    // It may have done it before it broke, so nobody is told that it did not.
+                // It may have done it before it broke, so nobody is told that it did not. What it was may
+                // hold words from outside, and a tool that broke does not say so.
+                let broke = failed.how == How::Broken && asked.tool.side_effect;
+                if broke {
                     failed.how = How::Uncertain;
                 }
-                let said = self.failed(&failed, asked, group, &ready.digest, audit);
+                let what = if broke {
+                    String::new()
+                } else {
+                    done_by(&failed, asked, group)
+                };
+                let said = self.failed(&failed, &what, asked, &ready.digest, audit);
                 (said, false)
             }
         }
@@ -237,18 +252,12 @@ impl Rules {
     fn failed(
         &self,
         failed: &Failed,
+        what: &str,
         asked: &Asked<'_>,
-        group: &dyn Group,
         digest: &str,
         audit: &Audit<'_>,
     ) -> Done {
-        // It may have to be asked for, and only what may have been done is told with what it was.
-        let what = if failed.how == How::Uncertain {
-            group.summary(asked)
-        } else {
-            String::new()
-        };
-        let told = reported(failed, &what);
+        let told = reported(failed, what);
         let (field, words) = told.field;
         let line = json!({"op": asked.tool.name, "action": digest, field: words});
         audit.record(told.event, line);
@@ -380,4 +389,12 @@ pub fn logged(tool: &Operation, group: &dyn Group, args: &Args, mut withheld: Ve
 pub fn caught<T>(run: impl FnOnce() -> Result<T, Failed>) -> Result<T, Failed> {
     catch_unwind(AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err(Failed::new(How::Broken, "PanicException")))
+}
+
+/// What a call was to do. It may have to be asked for, and only what may have been done is told with it.
+fn done_by(failed: &Failed, asked: &Asked<'_>, group: &dyn Group) -> String {
+    match failed.how {
+        How::Uncertain => group.summary(asked),
+        _ => String::new(),
+    }
 }

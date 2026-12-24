@@ -119,7 +119,8 @@ impl Job {
             every,
             next: entry["next"].as_f64()?,
             // One from before jobs kept these is the user's own.
-            foreign: !matches!(entry.get("foreign"), None | Some(Value::Bool(false))),
+            foreign: !matches!(entry.get("foreign"), None | Some(Value::Bool(false)))
+                || !matches!(entry["outside"], Value::Null | Value::Array(_)),
             outside: origins(outside.filter_map(Value::as_str)),
         })
     }
@@ -192,4 +193,39 @@ pub fn unsure(job: &Job) -> String {
 /// The words that the agent is given for a request that is due.
 pub fn request(job: &Job) -> String {
     due("request", &[("text", &job.text)])
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn marks_that_make_no_sense_are_not_the_users_own() {
+        let whose = |more: Value| {
+            let mut entry = json!({
+                "id": 1, "action": "do", "text": "tea", "repeat": "none", "next": 5.0,
+            });
+            for (name, value) in more.as_object().unwrap() {
+                entry[name] = value.clone();
+            }
+            Job::read(&entry).unwrap().foreign
+        };
+        for own in [
+            json!({}),
+            json!({"foreign": false, "outside": []}),
+            json!({"foreign": false, "outside": ["web"]}),
+        ] {
+            assert!(!whose(own.clone()), "{own}");
+        }
+        for other in [
+            json!({"foreign": 1}),
+            json!({"foreign": null}),
+            json!({"outside": "web"}),
+            json!({"outside": {"web": true}}),
+        ] {
+            assert!(whose(other.clone()), "{other}");
+        }
+    }
 }

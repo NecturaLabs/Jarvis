@@ -338,7 +338,15 @@ impl Api {
             account: &caller.computer.profile,
             computer: &caller.computer.id,
         };
-        let answer = request::within(request, self.looked_up(&asker, name, look_up, body)).await;
+        let looks = request::within(request, self.looked_up(&asker, name, look_up, body));
+        let answer = tokio::select! {
+            answer = looks => answer,
+            () = self.signed_out(&caller.computer) => match self.still_known(&call.bearer, request).await {
+                Ok(Err((said, _))) => Ok(said),
+                Ok(Ok(_)) => Err(anyhow::anyhow!("signed out and in again").into()),
+                Err(halt) => Err(halt),
+            },
+        };
         (answer, caller.computer.profile)
     }
 

@@ -16,8 +16,7 @@
       "spotify_set_volume"
     ],
     "after_a_look": {
-      "spotify_change_volume": "spotify",
-      "spotify_set_volume": "spotify"
+      "spotify_change_volume": {"look": "spotify", "number": "delta", "most": 30}
     },
     "sandbox_never": [
       "spotify_change_volume",

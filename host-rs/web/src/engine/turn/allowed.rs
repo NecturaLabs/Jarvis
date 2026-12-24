@@ -393,7 +393,7 @@ fn is_file(workspace: &Path, path: &str) -> io::Result<bool> {
         return Ok(false);
     };
     for part in parts {
-        folder = folder.folder(part)?;
+        folder = folder.step(part)?;
     }
     Ok(folder.has_file(last))
 }
@@ -483,6 +483,7 @@ mod tests {
         ] {
             assert!(!is(path), "{path}");
         }
+        assert!(!inside.join("none").exists(), "a look makes no folder");
     }
 
     fn edit() -> Object {

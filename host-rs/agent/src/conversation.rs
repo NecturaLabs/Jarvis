@@ -656,7 +656,7 @@ impl Conversation {
             budget,
             turns: turns.map(Exchange::of).collect(),
             summary: text(read.get("summary").unwrap_or(&Value::Null)),
-            // Only a file that says so has a summary of the user's and Jarvis's own words.
+            // One from before files said this is the user's and Jarvis's own words.
             is_summary_outside: !matches!(
                 read.get("summary_outside"),
                 None | Some(Value::Bool(false))
@@ -683,7 +683,8 @@ impl Conversation {
             if let Some(at) = all.turns.iter().position(|turn| turn.mark() == upto) {
                 all.turns.drain(..=at);
                 all.summary = text(&own["summary"]);
-                all.is_summary_outside = own["outside"] == true;
+                all.is_summary_outside =
+                    !matches!(own["outside"], Value::Null | Value::Bool(false));
                 all.is_summary_private = own["private"] == true;
             }
         }

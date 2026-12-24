@@ -392,6 +392,13 @@ impl Life {
         since.get_or_insert_with(Instant::now).elapsed() < UNREAD
     }
 
+    /// Ends once an account may not ask any more.
+    pub async fn revoked(&self, account: &str) {
+        while block_in_place(|| self.approved(account)) {
+            sleep(CHECK).await;
+        }
+    }
+
     /// Lets a request in and starts it. The page that sent it follows from before its first event.
     ///
     /// Not an `async fn`: what starts after a request is started by the task of that one.
@@ -502,13 +509,9 @@ impl Life {
     async fn drive(self: &Arc<Self>, drive: Drive) {
         let (run, stop) = (Arc::clone(&drive.hear.run), drive.ticket.stop.clone());
         let ends_when_revoked = async {
-            loop {
-                sleep(CHECK).await;
-                if !block_in_place(|| self.approved(&run.profile)) {
-                    stop.set();
-                    return std::future::pending::<()>().await;
-                }
-            }
+            self.revoked(&run.profile).await;
+            stop.set();
+            std::future::pending::<()>().await;
         };
         let lives = async {
             if let Some((work, mut hear)) = self.answer(drive).await {
@@ -835,6 +838,7 @@ impl Life {
     /// Ends all of an account that was revoked, the calls of its computers too.
     pub fn stop_account(&self, account: &str) {
         self.line.stop_account(account);
+        self.titles.stop(account, None);
     }
 
     /// Ends the requests of an account: something that they use is gone.
@@ -1122,9 +1126,7 @@ impl Life {
             Err(error) => return Err(error.into()),
         };
         let revoked = async {
-            while block_in_place(|| self.approved(profile)) {
-                sleep(CHECK).await;
-            }
+            self.revoked(profile).await;
             ticket.stop.set();
             std::future::pending::<()>().await;
         };

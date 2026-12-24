@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from ctl_cases import keep_file
 from front_server import log_text, logged, needs_program, reader_of
-from front_sides import alike_lines
+from front_sides import alike_lines, ends_access
 from frozen import held
 from looked_up import needs_program as needs_relayed
 from stand_in_web import LISTED, web_of
@@ -322,15 +322,48 @@ def test_whoever_is_paused_while_it_is_judged_sends_nothing(asked: Asked) -> Non
     assert not web.left
 
 
+@pytest.mark.parametrize("which", ["account", "computer"])
+def test_a_look_up_ends_with_the_access_of_who_asked(asked: Asked, which: str) -> None:
+    side, go = asked.pair.side, threading.Event()
+    asked.web.waits = lambda: go.wait(20)
+    said = list[str]()
+    asks = threading.Thread(target=lambda: said.append(asked.one(SEARCH, {"query": "x"})))
+    asks.start()
+    assert wait_until(lambda: bool(asked.web.left))
+    ends_access(side, which)
+    asks.join(5)  # the page has still not come
+    go.set()
+    assert not asks.is_alive()
+    assert any(f" {status} " in said[0].splitlines()[0] for status in (401, 403))
+
+
+def _who(number: int) -> str:
+    """Return whose computer takes that place: one account has six at most."""
+    return "owner" if number < 6 else "tester"
+
+
+def test_an_account_never_takes_every_place(asked: Asked) -> None:
+    go, threads, said = _many(asked, 6)
+    assert SAID["busy"] in asked.one(SEARCH, {"query": "one more"}, "owner")
+    asks = threading.Thread(target=lambda: said.append(asked.one(SEARCH, {"query": "y"})))
+    asks.start()
+    assert wait_until(lambda: len(asked.web.left) == 7)
+    go.set()
+    for thread in (*threads, asks):
+        thread.join(10)
+    assert len(said) == 7
+    assert all(" 200 " in one for one in said)
+
+
 def _many(asked: Asked, count: int) -> tuple[threading.Event, list[threading.Thread], list[str]]:
     """Have so many searches wait in the reader, until the event is set."""
     go, said = threading.Event(), list[str]()
     asked.web.waits = lambda: go.wait(20)
 
-    def ask_one() -> None:
-        said.append(asked.one(SEARCH, {"query": "x"}, "owner"))
+    def ask_one(number: int) -> None:
+        said.append(asked.one(SEARCH, {"query": "x"}, _who(number)))
 
-    threads = [threading.Thread(target=ask_one) for _ in range(count)]
+    threads = [threading.Thread(target=ask_one, args=(number,)) for number in range(count)]
     for thread in threads:
         thread.start()
     assert wait_until(lambda: len(asked.web.left) == count)
@@ -360,10 +393,12 @@ def test_a_look_up_that_is_judged_has_a_place_too(asked: Asked) -> None:
     web.says = thinks
     said = list[str]()
 
-    def ask_one() -> None:
-        said.append(asked.one(SEARCH, {"query": "x"}))
+    def ask_one(number: int) -> None:
+        who = "tester" if number < 6 else "discord"
+        said.append(asked.one(SEARCH, {"query": "x"}, who))
 
-    threads = [threading.Thread(target=ask_one) for _ in range(8)]
+    sign_in(asked.pair.side, "discord")
+    threads = [threading.Thread(target=ask_one, args=(number,)) for number in range(8)]
     for thread in threads:
         thread.start()
     side = asked.pair.side

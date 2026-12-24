@@ -171,7 +171,7 @@ impl Talk {
         let Conversation { summary, turns, .. } = &self.call.conversation;
         let both = turns
             .iter()
-            .flat_map(|turn| [turn.request.clone(), turn.reply.clone()]);
+            .flat_map(|turn| [&turn.request, &turn.looked, &turn.reply].map(String::clone));
         let all = [summary.clone()].into_iter().chain(both);
         all.filter(|words| !words.is_empty()).collect()
     }

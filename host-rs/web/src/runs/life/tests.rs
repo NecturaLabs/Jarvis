@@ -11,7 +11,7 @@ use tokio::{
 use super::{super::queue::Place, *};
 use crate::{
     runs::{files::Scratch, turn::tests::engine_line},
-    store::{Db, access::Access, usage::Usage},
+    store::{Db, access::Access, nanos, usage::Usage},
 };
 
 const CHAT: &str = "cccccccccccccccccccccccccccccccc";
@@ -1074,4 +1074,40 @@ async fn a_message_replaced_in_the_line_is_kept_later_when_the_python_server_is_
     assert_eq!(run.ended().0, None);
     let names = [format!("{CHAT}.2.json"), format!("{CHAT}.2.stopped")];
     assert!(names.iter().all(|name| state.kept("one").contains(name)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_that_waits_is_never_asked_for_once_the_access_is_gone() {
+    for is_told in [true, false] {
+        let state = State::new();
+        let mut now = state.serve();
+        // Somebody has the only turn, so the name of the chat waits.
+        let asked = line::Asked {
+            profile: "two".to_owned(),
+            ..line::Asked::default()
+        };
+        let Ok(taken) = now.life.line.admit(asked, false).await else {
+            panic!("nobody else is there");
+        };
+        taken.seat(|_| ()).await.unwrap();
+        let title = Title {
+            chat: CHAT.to_owned(),
+            until: nanos() + 60_000_000_000,
+            words: "Words".to_owned(),
+            reply: "A reply".to_owned(),
+        };
+        now.life.name(("one", "1", "browser"), title);
+        if is_told {
+            now.life.stop_account("one");
+        } else {
+            let db = Connection::open(state.0.0.join("access")).unwrap();
+            db.execute("DELETE FROM approved_profile WHERE profile = 'one'", [])
+                .unwrap();
+        }
+        let worker = now.work().await;
+        assert_eq!(worker.asked["do"], "title");
+        assert_eq!(worker.asked["infers"], false, "told of it: {is_told}");
+        now.asks_for_nothing();
+        drop(taken);
+    }
 }

@@ -29,7 +29,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from cryptography.x509.oid import NameOID
 from front_server import log_text, needs_program
-from front_sides import Side, kept_files, serving
+from front_sides import Side, ends_access, kept_files, serving
 from frozen import held
 from test_webchat_front_gateway import ask, sign_in
 from waiting import settle, wait_until
@@ -783,6 +783,16 @@ def test_one_call_at_a_time_and_one_that_is_left_ends_at_once(pair: Pair) -> Non
     kind, channel, _prompt, completion, _cached, _counted = calls_of(pair)[-1]
     assert (kind, channel, completion) == ("its computer", "cli", 1)
     assert " 200 " in _alike(pair.side.send(plain(pair.side))).splitlines()[0]
+
+
+@pytest.mark.parametrize("which", ["account", "computer"])
+def test_a_call_ends_with_the_access_of_who_asked(pair: Pair, which: str) -> None:
+    # Taken away by a command of its own: this server is told of nothing.
+    with _open(pair, ask(COMPLETIONS, _call("waits", stream=True))) as client:
+        assert b"200 OK" in client.recv(20)
+        ends_access(pair.side, which)
+        assert pair.strata.left.wait(5)
+        assert wait_until(lambda: not pair.side.is_busy())
 
 
 @pytest.mark.parametrize(  # and what the same cost in the server that was in Python

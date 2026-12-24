@@ -736,15 +736,17 @@ def test_a_jobs_file_written_before_jobs_kept_their_origin_still_loads(tmp_path:
 @pytest.mark.parametrize(
     ("foreign", "outside", "read"),
     [
-        ("yes", [], (False, ())),
+        ("yes", [], (True, ())),
         (True, ["web", 3, "x" * 100], (True, ("web",))),
-        (1, None, (False, ())),
+        (1, None, (True, ())),
+        (False, None, (False, ())),
+        (False, "web", (True, ())),
     ],
 )
 def test_odd_origin_fields_read_back_safely(
     tmp_path: Path, foreign: object, outside: object, read: tuple[bool, tuple[str, ...]]
 ) -> None:
-    # Only an exact `true` marks a job as heard in PC audio; an outside origin is any short text.
+    # Changed on purpose: a mark that makes no sense is not the owner's own.
     path = tmp_path / "state" / "schedule.json"
     path.parent.mkdir(mode=0o700)
     job: dict[str, Any] = {

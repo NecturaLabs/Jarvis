@@ -21,7 +21,7 @@ use serde_json::{Value, json, value::RawValue};
 use tokio::{
     sync::{mpsc, oneshot},
     task::{block_in_place, spawn_blocking},
-    time::timeout,
+    time::{sleep, timeout},
 };
 
 use super::{NO_CALL, TEXTS, failure, messages::put_messages, words::request_words};
@@ -44,6 +44,8 @@ use crate::{
 pub const BUSY_RETRY: &str = "2";
 /// How long a computer may take nothing of its answer.
 const STALL: Duration = Duration::from_secs(30);
+/// How often it is asked whether a computer is still signed in.
+const LOOKS: Duration = Duration::from_millis(500);
 /// A guess, for a call that ended before the model server said what it cost.
 const LETTERS_A_TOKEN: usize = 4;
 /// What a computer is told the model is called.
@@ -440,6 +442,20 @@ impl Api {
         Ok((told.ok_or(false)?, ticket))
     }
 
+    /// Ends once a computer or its account may not ask any more, however that came about.
+    pub(super) async fn signed_out(&self, computer: &Holder) {
+        let left = async {
+            // Sign-ins that cannot be read now end nothing.
+            while block_in_place(|| self.devices.has(computer)).unwrap_or(true) {
+                sleep(LOOKS).await;
+            }
+        };
+        tokio::select! {
+            () = self.life.revoked(&computer.profile) => {}
+            () = left => {}
+        }
+    }
+
     /// Has the model answer a call, and counts what that cost.
     pub(super) async fn complete(
         self: &Arc<Self>,
@@ -485,6 +501,7 @@ impl Api {
         let ended = tokio::select! {
             ended = self.forward(&self.model, caller, call, sent, extra, out) => Some(ended),
             () = stop.wait() => None,
+            () = self.signed_out(&caller.computer) => None,
         };
         // The computer's next call may come as soon as it has all of this one.
         drop(turn);

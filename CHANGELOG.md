@@ -1570,11 +1570,13 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- Jarvis Web ends every call of an account as soon as its access is taken away. A computer that is signed in has a
-  limit of its own for look-ups, and all that a look-up asks the model counts towards the account's usage.
+- Jarvis Web ends an account's requests, look-ups and calls to the model within a second of its access being taken
+  away, also when `jarvisctl` took it, and those of a computer that is signed out. An account has at most six of the
+  eight look-ups at once, and what a look-up asks the model counts towards the account's usage.
 - Connecting Spotify shows Spotify's own page for the permission each time.
 - "Turn it down" no longer fails now and then because Jarvis looked at what Spotify plays first. Such a look was taken
-  for the source of the change. Text from anywhere else still refuses it.
+  for the source of the change. After one, Spotify's volume may now go up or down by at most 30 points in your own
+  request. Text from anywhere else still refuses it.
 - An answer in Jarvis Web that used no tools ends up to half a second sooner. The server waited for the log of a program
   that it had never started.
 - The first web page of a request is read about 0.3 s sooner: what turns pages into text now starts while the page is

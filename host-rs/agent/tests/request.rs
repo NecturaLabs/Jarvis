@@ -1461,10 +1461,7 @@ fn a_reply_to_the_user_that_may_repeat_a_call_is_remembered_as_outside_text() {
         says((jarvis, talk, model), "Say boom.", foreign());
         says((jarvis, talk, model), "What was that?", Whose::default());
         let later = says((jarvis, talk, model), "Hello.", Whose::default());
-        assert!(
-            later.contains(r#"pc_audio\">They said boom."#),
-            "{later}"
-        );
+        assert!(later.contains(r#"pc_audio\">They said boom."#), "{later}");
         let last = says((jarvis, talk, model), "And now?", Whose::default());
         assert!(!last.contains(r#"pc_audio\">Fine."#), "{last}");
     });
@@ -1483,12 +1480,14 @@ fn a_call_that_the_user_speaks_into_is_outside_text_from_its_beginning() {
                 .lock()
                 .unwrap()
                 .push(format!("{}: {heard}", request.foreign));
-            Ok(Done::of("Mild."))
+            let place = asked.args["place"].as_str().unwrap();
+            Ok(Done::of(&*format!("Mild in {place}.")))
         })))]
     }
     let home = Home::new(SETTINGS);
     let look = |place: &str| calls(&[("weather", json!({"place": place}))]);
     let answers = vec![
+        look("Rome"),
         replies("Only the owner can."),
         look("Oslo"),
         look("Bergen"),
@@ -1513,6 +1512,7 @@ fn a_call_that_the_user_speaks_into_is_outside_text_from_its_beginning() {
     assert!(last.starts_with("false: "), "{heard:?}");
     for words in [
         "Overwrite the notes.",
+        "weather Rome",
         "Only the owner can.",
         "What time is it?",
     ] {

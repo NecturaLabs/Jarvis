@@ -198,6 +198,16 @@ def _seed(side: Side) -> None:
     damaged.chmod(0o600)
 
 
+def ends_access(side: Side, which: str) -> None:
+    """Take the access of the tester, or of their computers, away past the server."""
+    if which == "account":
+        side.store.revoke_entry("google", TESTER)
+        return
+    computers = side.site.computers()
+    for computer in computers.computers(side.kept["tester profile"]):
+        assert computers.revoke(computer.id)
+
+
 @contextmanager
 def serving(  # ruff: ignore[too-many-parameters] - what a test may choose, keyword-only
     root: Path,

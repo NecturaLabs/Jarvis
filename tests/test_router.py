@@ -209,8 +209,8 @@ def test_a_group_with_no_tool_in_this_registry_is_not_in_the_toolbox() -> None:
 # Changed on purpose again (2026-12-23, ADR 0085): the chat prompt no longer calls a standalone HTML
 # page an artifact. And (2026-12-24): both say what `&lt;` and `&gt;` stand for in outside text.
 _PROMPT_SHA256 = {
-    "voice": "f1f66b20b09ae6d60ef8a755b73545e5d1f3e7c46790208da4acd5e7cb00c613",
-    "chat": "32e01af85cdb7d451f9ea67a864e9e88a4999967282892da677f6b3831fb3075",
+    "voice": "7166007ffe1b21d660e98ed37df3ba4c5e64286db76578b2c1b7c55b6375dd4d",
+    "chat": "dfa8b87fd15832fb6e2a243c31f549b594cdd1926b7a05dc9a59f6b79998f6dc",
 }
 
 

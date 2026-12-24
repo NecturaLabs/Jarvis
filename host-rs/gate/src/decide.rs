@@ -329,9 +329,9 @@ fn named_by<'a>(
         .map(String::as_str)
 }
 
-/// Whether a call only sets numbers after a look at the very thing it changes: "turn it down" needs the
-/// volume there is now. No other outside text may be in the request, and that of the look may hold none
-/// of the numbers.
+/// Whether a call goes a small step after a look at the very thing it changes: "turn it down" needs the
+/// volume there is now. The user's own words must have asked, no other outside text may be in the
+/// request, and that of the look may hold none of the numbers.
 fn follows_a_look(call: &Call) -> bool {
     let Call {
         tool,
@@ -339,20 +339,46 @@ fn follows_a_look(call: &Call) -> bool {
         request,
         ..
     } = call;
-    let Some(look) = FACTS.tools.after_a_look.get(&tool.name) else {
+    let Some(step) = FACTS.tools.after_a_look.get(&tool.name) else {
         return false;
     };
-    let mut others = request.outside.iter().filter(|origin| *origin != look);
+    let mut others = request.outside.iter().filter(|at| **at != step.look);
     let is_alone = others.all(|origin| lists(&FACTS.origins.remembered, origin));
-    let numbers: Option<Vec<_>> = args.values().map(Value::as_i64).collect();
+    let asked = !request.scheduled && !request.owner().trim().is_empty();
+    // What steered a request before it began is noted without its text.
+    let is_read = !request.heard.is_empty() && request.heard.iter().all(|at| !at.text.is_empty());
+    let is_small = args
+        .get(&step.number)
+        .and_then(Value::as_i64)
+        .is_some_and(|by| by.unsigned_abs() <= step.most);
+    let mut set = args.iter().chain(call.bound.iter().flatten());
     is_alone
+        && asked
+        && is_read
+        && is_small
         && request.lost.is_empty()
-        && numbers.is_some_and(|numbers| {
-            let mut heard = request.heard.iter();
-            !heard.any(|heard| {
-                let said = amounts(Side::Host, &heard.text);
-                numbers.iter().any(|number| said.contains(number))
-            })
+        && set.all(|(name, value)| {
+            // The volume there is now is what the look is for.
+            let number = value.as_i64().map(i64::unsigned_abs);
+            name == "current"
+                || number.is_some_and(|number| {
+                    let mut heard = request.heard.iter();
+                    !heard.any(|heard| holds(&heard.text, number))
+                })
+        })
+}
+
+/// Whether a text may hold a number, however it is written: the digits are compared, and a digit that
+/// is no ASCII one counts as any.
+fn holds(text: &str, number: u64) -> bool {
+    text.chars().any(|one| one.is_numeric() && !one.is_ascii())
+        || text
+            .split(|one: char| !one.is_ascii_digit())
+            .filter(|digits| !digits.is_empty())
+            .any(|digits| digits.parse() == Ok(number))
+        || i64::try_from(number).is_ok_and(|number| {
+            let said = amounts(Side::Host, text);
+            said.contains(&number) || said.contains(&-number)
         })
 }
 

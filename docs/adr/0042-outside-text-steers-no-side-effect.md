@@ -300,9 +300,10 @@ notes that link to one another.
 answer is outside text, so the change that followed was refused as Spotify's (one or two of six runs of the benchmark's
 two cases for it, before the move to Rust and after it). The owner's rule is that their own words act.
 
-- **Change.** `spotify_change_volume` and `spotify_set_volume` run after outside text when all of it came from Spotify,
-  none of it was dropped for its length, and it holds none of the call's numbers (`after_a_look` in
-  `contracts/gate.json`). Any other outside text in the request refuses them as before, and so does Spotify's for every
-  other call, the PC's own volume and power among them.
-- **Bad, accepted:** a title that asks for another volume without its number ("make this louder") may steer the
-  volume of Spotify in the request that read it. It reaches nothing else.
+- **Change.** `spotify_change_volume` runs after outside text when the request is the owner's own words and no scheduled
+  one, all outside text in it came from Spotify and is there to compare, the change is at most 30 points, and no number
+  of the call or of the level it leads to is in that text, however it is written (`after_a_look` in
+  `contracts/gate.json`). Any other outside text in the request refuses it as before, and so does Spotify's for every
+  other call: `spotify_set_volume` to a level the owner did not say, the PC's own volume and power among them.
+- **Bad, accepted:** a title that asks for another volume without a number in digits ("make this louder") may steer the
+  volume of Spotify by such a step in the request that read it. It reaches nothing else.

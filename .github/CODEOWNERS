@@ -67,7 +67,6 @@
 /packages/jarvis-host/src/jarvis_host/control.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/unixsocket.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/speechproc/            @Nectura
-/packages/jarvis-host/src/jarvis_host/sing/handover.py       @Nectura
 /packages/jarvis-host/src/jarvis_host/services.py            @Nectura
 /packages/jarvis-host/src/jarvis_host/spotify/               @Nectura
 /packages/jarvis-host/src/jarvis_host/reader/                @Nectura

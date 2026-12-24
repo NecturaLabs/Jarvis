@@ -116,7 +116,15 @@ impl Life {
                 return;
             }
             while let Some(job) = life.titles.next() {
-                life.name_one(&job).await;
+                let ends_when_revoked = async {
+                    life.revoked(&job.profile).await;
+                    job.stop.set();
+                    std::future::pending::<()>().await;
+                };
+                tokio::select! {
+                    () = life.name_one(&job) => {}
+                    () = ends_when_revoked => {}
+                }
             }
         });
     }

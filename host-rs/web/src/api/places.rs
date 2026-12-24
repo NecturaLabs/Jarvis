@@ -9,6 +9,8 @@ use std::{
 const MOST: usize = 3;
 /// Pages that follow a request. A person with many tabs has a few on each device.
 const MOST_PAGES: usize = 24;
+/// Look-ups. A client begins four side by side, and one account must not take the places of all.
+const MOST_LOOK_UPS: usize = 6;
 
 /// What takes a place of an account. A disconnect must not wait for a call to end.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,7 +44,11 @@ impl Places {
         let of = (profile.to_owned(), kind);
         let mut taken = self.taken();
         let count = taken.entry(of.clone()).or_default();
-        let most = if kind == Kind::Page { MOST_PAGES } else { MOST };
+        let most = match kind {
+            Kind::Page => MOST_PAGES,
+            Kind::LookUp => MOST_LOOK_UPS,
+            _ => MOST,
+        };
         (*count < most).then(|| {
             *count += 1;
             Place {
