@@ -7,6 +7,7 @@ use std::{
     collections::BTreeSet,
     fs, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    os::unix::fs::PermissionsExt as _,
     os::unix::process::CommandExt as _,
     path::Path,
     process::{Child, Command},
@@ -28,6 +29,7 @@ use jarvis_gate::{Args, Request};
 use jarvis_operations::{Channel, Operation};
 use jarvis_program::log;
 use jarvis_services::Mode;
+use jarvis_speech::Client;
 use jarvis_system::scope::{self, Job, Ran, Runner, Stop, Trouble};
 use jarvis_toolbox::Toolbox;
 use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
@@ -509,6 +511,31 @@ fn spotify_says_in_its_own_words_why_it_could_not() {
     assert_eq!(refused.how, How::Refused);
     assert!(refused.why.contains("change a playlist"), "{}", refused.why);
     assert_eq!(home.wire.0.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn the_library_of_a_login_is_loaded_before_anyone_asks() {
+    let settings = "[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
+    let reached = |settings: &str, has_login: bool, within: Duration| {
+        let home = Tools::new(settings);
+        let place = &home.desk.place;
+        let login = Path::new(&place.state).join("spotify-token.json");
+        let token = json!({"access_token": "a", "refresh_token": "r", "expires_at": 1e11});
+        if has_login {
+            fs::write(&login, token.to_string()).unwrap();
+            fs::set_permissions(&login, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let speech = Client::new("/nonexistent".into(), "tool", Path::new(""), &json!({}));
+        let _warm = groups::Warm::of(&home.desk.values, place, speech, &home.desk.toolbox);
+        let until = Instant::now() + within;
+        while home.wire.0.load(Ordering::Relaxed) == 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        home.wire.0.load(Ordering::Relaxed) > 0
+    };
+    assert!(reached(settings, true, Duration::from_secs(10)));
+    assert!(!reached(settings, false, Duration::from_millis(300)));
+    assert!(!reached("", true, Duration::from_millis(300)));
 }
 
 #[test]

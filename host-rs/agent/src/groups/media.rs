@@ -58,13 +58,16 @@ pub struct Videos {
 }
 
 impl Videos {
-    pub fn new(values: &Map<String, Value>, place: &Place, links: Arc<Links>) -> Self {
-        let models = values["data_dir"].as_str().unwrap_or_default();
-        let socket = runtime(place).join("speech.sock");
+    pub fn new(
+        values: &Map<String, Value>,
+        place: &Place,
+        links: Arc<Links>,
+        speech: Arc<Client>,
+    ) -> Self {
         Self {
             links,
             boundary: pc::boundary(values, place, true),
-            speech: Client::new(socket, "tool", Path::new(models), &values["audio"]),
+            speech,
         }
     }
 

@@ -301,8 +301,7 @@ pub trait Answers: Send + Sync {
         Box::pin(async { false })
     }
 
-    /// How names sound, to compare them with what was heard. None: only their spelling tells. Nothing
-    /// in Rust knows it yet; it will be asked of the speech service.
+    /// How names sound, to compare them with what was heard. None: only their spelling tells.
     fn sounds(&self, names: Vec<String>) -> Later<'_, Vec<Option<String>>> {
         Box::pin(async move { vec![None; names.len()] })
     }
@@ -385,6 +384,11 @@ impl<T: Answers> lookups::Caller for Back<T> {
     fn tell(&self, said: Value) {
         self.0.tell(said);
     }
+}
+
+/// For a call that is part of no request.
+pub(crate) fn beside(answers: impl Answers + 'static) -> Arc<dyn jarvis_toolbox::Caller> {
+    Arc::new(Back(answers))
 }
 
 /// For a call that asks nothing back.

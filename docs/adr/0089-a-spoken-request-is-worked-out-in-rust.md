@@ -95,6 +95,13 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
   program says when it begins and, in one line, how it ended, and the service says that line like a notice.
 - When the program ends with a download under way, the service says that the download failed.
 
+### Spotify
+
+- The program loads the user's library at its start and once in each `library_refresh_s`, so that no request waits for
+  it. Python still loads its own, for the names that help the speech model.
+- A name that was heard wrongly is found by how it sounds. The program asks the speech service for that (ADR 0069), and
+  goes by the spelling alone while that service is gone.
+
 ## Consequences
 
 - Good: one loop, one gate and one set of tools for every front of the PC.

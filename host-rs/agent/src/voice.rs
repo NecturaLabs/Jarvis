@@ -596,6 +596,8 @@ fn answers(
         logs: Some(&|labels| labelled(&labels)),
     };
     let mut talk = jarvis.talk()?;
+    let speech = groups::speech(&settings, &place);
+    let _warm = groups::Warm::of(&settings, &place, speech, toolbox);
     while let Some(job) = next.take().or_else(|| jobs.recv().ok()) {
         talk.live.clone_from(&job.live);
         let wish = match &job.asks {
