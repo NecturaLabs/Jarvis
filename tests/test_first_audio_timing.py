@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from rust_agent import Agent
 from test_agent import Clock, Counter
 
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.model import Delta, Thinking
 from jarvis.operations import Registry
 from jarvis_host.app import no_action_operation

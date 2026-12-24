@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
+    from jarvis.hooks import Hooks
 
 SILENCE = np.zeros(FRAME, dtype=np.int16)
 SPEECH = np.ones(FRAME, dtype=np.int16)

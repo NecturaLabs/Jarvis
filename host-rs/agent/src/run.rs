@@ -1480,12 +1480,12 @@ fn named(tools: &Value) -> Vec<String> {
     names.collect()
 }
 
-/// These tools in Jarvis's own order, which the server read them in before. Where groups are asked
+/// These tools in Jarvis's own order, which the server read them in before. Where groups can be asked
 /// for, the core comes first, so what was there stays the start.
 fn in_order(setup: &Setup, names: &[String]) -> Value {
     let own = setup.tools.iter().filter(|tool| names.contains(&tool.name));
     let mut own: Vec<_> = own.collect();
-    if setup.limits.is_routed {
+    if setup.limits.is_routed && setup.tools.iter().any(|tool| tool.name == "use_tools") {
         let groups = groups(&setup.tools);
         own.sort_by_key(|tool| groups.iter().position(|it| it.tools.contains(&tool.name)));
     }

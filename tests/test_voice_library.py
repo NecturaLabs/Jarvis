@@ -56,7 +56,7 @@ if TYPE_CHECKING:
 
     from numpy.typing import NDArray
 
-    from jarvis.agent import Hooks
+    from jarvis.hooks import Hooks
 
 __all__ = ["detector"]  # a fixture this module uses
 

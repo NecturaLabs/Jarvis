@@ -13,12 +13,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from agent_words import PRIME_WORDS
 from kept_tools import NotesStore, kept_program
+from rust_agent import Agent
 from scripted_model import ScriptedModel, call, say
 
 from jarvis import statefile
-from jarvis.agent import PRIME_WORDS, Agent, Hooks
 from jarvis.audit import AuditLog
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,

@@ -8,15 +8,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 import song_files
+from rust_agent import Agent
 from test_agent import Clock, ScriptedModel
 from test_control import Loop, Mic, Model
 from test_sing_psola import Voice
 from test_sing_score import rows
 
 from jarvis import operationdata
-from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
 from jarvis.config import Config
+from jarvis.hooks import Hooks
 from jarvis.operations import (
     ArgumentError,
     Operation,
