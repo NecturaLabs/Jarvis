@@ -136,3 +136,14 @@ def test_the_line_that_loads_the_services_misses_none(
     monkeypatch.setitem(sys.modules, broken, None)
     with pytest.raises(ImportError, match=broken):
         exec(contract.UPDATES["own"]["loads"], {})  # ruff: ignore[exec] - as Python does with it
+
+
+def test_the_services_that_an_update_loads_are_there() -> None:
+    """A name that is wrong in the list would send every update back."""
+    loads = contract.UPDATES["own"]["loads"]
+
+    done = subprocess.run(
+        [sys.executable, "-P", "-c", loads], capture_output=True, text=True, check=False
+    )
+
+    assert done.returncode == 0, done.stderr
