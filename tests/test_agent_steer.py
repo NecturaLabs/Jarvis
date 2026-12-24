@@ -263,18 +263,6 @@ def test_a_steer_after_the_reply_gets_time_for_the_rest() -> None:
     assert agent.handle("talk", voice.hooks(until_heard=until_heard)) == "The rest."
 
 
-def test_typed_steering_still_joins_as_the_owners_words() -> None:
-    model = ScriptedModel([_say("Yes.")])
-    agent, audit = _agent(model, [])
-
-    typed = iter([["and quickly"]])
-    agent.handle("well?", Hooks(steer=lambda: next(typed, list[str]())))
-
-    steered = [e for e in audit.events if e["event"] == "steered"]
-    assert steered
-    assert steered[0]["origin"] == "owner_speech"
-
-
 def test_steer_is_exported_with_owner_speech_as_its_default_origin() -> None:
     assert Steer("x").origin is Origin.OWNER_SPEECH
     assert not Steer("x").heard

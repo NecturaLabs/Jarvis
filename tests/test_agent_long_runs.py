@@ -21,7 +21,7 @@ from test_model import sent_body
 
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
-from jarvis.memory import STEERED, Turn
+from jarvis.memory import Turn
 from jarvis.model import ModelCancelledError, ModelError
 from jarvis.operations import (
     DEPTH,
@@ -365,24 +365,6 @@ def test_a_cut_argument_stays_a_valid_call_for_the_model() -> None:
 
 def _small(no_progress_calls: int | None = None) -> Limits:
     return _long(context_tokens=8000, no_progress_calls=no_progress_calls)
-
-
-def test_the_owners_steers_survive_every_compaction_word_for_word() -> None:
-    bench, worker = Bench(), Worker(_reads(120))
-    steers = [["use tabs, not spaces"]]
-    taken = {"n": 0}
-
-    def steer() -> list[str]:
-        taken["n"] += 1
-        return steers.pop() if taken["n"] == 5 and steers else []
-
-    agent, audit = _agent(worker, bench, _small())
-
-    agent.handle("build it", Hooks(steer=steer))
-
-    assert len(_events(audit, "request_compacted")) >= 2
-    line = f"{STEERED} use tabs, not spaces"
-    assert _texts(worker.seen[-1]).count(line) == 1
 
 
 def test_a_summary_that_works_on_the_second_try_is_used() -> None:

@@ -3918,31 +3918,6 @@ def test_a_request_handed_over_with_outside_text_has_no_words_of_the_owners() ->
     assert _words_seen("read https://a.example/x", steered_by=frozenset({"web"})) == [""]
 
 
-def test_words_the_owner_adds_while_it_works_join_the_request_before_the_next_call() -> None:
-    counter = Counter()
-    given: list[str] = []
-
-    def steer() -> list[str]:
-        if counter.runs and not given:  # typed while the search ran
-            given.append("also check the weekend")
-            return list(given)
-        return []
-
-    model = ScriptedModel([_call("search", {"q": "weather"}, "c1"), _say("Rain, dry on Saturday.")])
-    agent, audit = _agent(model, [counter.op("search", side_effect=False)])
-
-    reply = agent.handle("will it rain", Hooks(steer=steer))
-
-    assert reply == "Rain, dry on Saturday."
-    sent = [(m["role"], str(m.get("content", ""))) for m in model.seen[1]]
-    steered = ("user", "(The owner adds, while you work on this request:) also check the weekend")
-    assert steered in sent
-    assert [role for role, _ in sent].index("tool") < sent.index(steered)
-    assert [e["text"] for e in audit.events if e["event"] == "steered"] == [
-        "also check the weekend"
-    ]
-
-
 SONG = Sound(b"\x01\x00" * 2400, 24000, (Lyric(0.0, 0.1, "la"),))
 
 
@@ -4108,33 +4083,6 @@ def test_a_sound_is_not_played_once_the_request_was_cancelled() -> None:
     agent.handle("sing", Hooks(play=played.append, cancelled=lambda: cancelled[0]))
 
     assert not played
-
-
-def test_words_the_owner_adds_while_it_works_count_as_their_own_words() -> None:
-    seen: list[str] = []
-    given: list[str] = []
-
-    def run(_args: dict[str, Any]) -> Result:
-        request = current_request()
-        seen.append("<none>" if request is None else request.words)
-        return Result("ok")
-
-    def steer() -> list[str]:
-        if seen and not given:
-            given.append("read https://a.example/x too")
-            return list(given)
-        return []
-
-    schema = {"type": "object", "properties": {"q": {"type": "string"}}}
-    peek = Operation("peek", "peek", schema, run, side_effect=False)
-    model = ScriptedModel(
-        [_call("peek", {"q": "a"}, "c1"), _call("peek", {"q": "b"}, "c2"), _say("Done.")]
-    )
-    agent, _ = _agent(model, [peek])
-
-    agent.handle("look it up", Hooks(steer=steer))
-
-    assert seen == ["look it up", "look it up\nread https://a.example/x too"]
 
 
 # --- how much of a request later requests keep (memory_detail) ---------------------------------
@@ -4311,19 +4259,6 @@ def test_a_request_stopped_mid_stream_while_outside_text_was_remembered_keeps_th
     assert agent.memory.holds_outside_text_but(Origin.PROCESS.value)
 
 
-def test_in_full_detail_typed_words_are_kept_once_and_the_follow_up_starts_the_same() -> None:
-    typed: Iterator[list[str]] = iter([[], ["the blue one"]])
-    model = ScriptedModel([_call("search"), _say("Found the blue one."), _say("Yes.")])
-    agent, _ = _agent(model, [Counter().op("search", side_effect=False)], limits=FULL)
-
-    agent.handle("find it", Hooks(steer=lambda: next(typed, list[str]())))
-    agent.handle("sure?", NO_HOOKS)
-
-    follow_up = json.dumps(model.seen[2])
-    assert follow_up.count("the blue one") == 2  # the typed words, then the reply
-    assert model.seen[2][: len(model.seen[1])] == model.seen[1]
-
-
 def test_condensing_leaves_room_so_it_is_not_redone_at_every_request() -> None:
     page = "x" * 600
     replies = [step for n in range(3) for step in (_call("search", call_id=f"c{n}"), _say("Ok."))]
@@ -4340,29 +4275,6 @@ def test_condensing_leaves_room_so_it_is_not_redone_at_every_request() -> None:
 
     # Leaving out one request's work would fit; down to three quarters, two go.
     assert [bool(turn.work) for turn in agent.memory.turns] == [False, False, True]
-
-
-def test_words_added_while_it_works_are_kept_once_when_its_work_is_kept() -> None:
-    given: list[str] = []
-    counter = Counter()
-
-    def steer() -> list[str]:
-        if counter.runs and not given:
-            given.append("and the weekend")
-            return list(given)
-        return []
-
-    replies = [_call("search", {"q": "weather"}), _say("Rain."), _say("Same as before.")]
-    model = ScriptedModel(replies)
-    agent, _ = _agent(
-        model, [counter.op("search", side_effect=False)], limits=Limits(memory_detail="full")
-    )
-
-    agent.handle("will it rain", Hooks(steer=steer))
-    agent.handle("do that again", NO_HOOKS)
-
-    remembered = " ".join(str(m.get("content", "")) for m in model.seen[2][1:-1])
-    assert remembered.count("and the weekend") == 1
 
 
 def test_the_audited_time_of_a_reply_leaves_out_the_wait_for_it_to_play() -> None:

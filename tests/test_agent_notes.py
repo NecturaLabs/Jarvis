@@ -12,7 +12,6 @@ from scripted_model import Clock, ScriptedModel, call, say
 
 from jarvis.audit import AuditLog
 from jarvis.hooks import Hooks
-from jarvis.memory import NOTED
 from jarvis.operations import (
     Notice,
     Operation,
@@ -22,7 +21,6 @@ from jarvis.operations import (
     current_request,
     request_scope,
 )
-from jarvis.policy import Origin
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
 
@@ -53,40 +51,6 @@ def _agent(
     return (
         Agent(model, registry, "system", audit, {}, clock=clock or Clock(), limits=limits),
         audit,
-    )
-
-
-def _probe(seen: dict[str, Any], *, name: str = "probe") -> Operation:
-    def run(_args: dict[str, Any]) -> Result:
-        request = current_request()
-        seen["words"] = None if request is None else request.words
-        seen["outside"] = set() if request is None else set(request.outside)
-        seen["ran"] = seen.get("ran", 0) + 1
-        return Result(f"{name} done")
-
-    return Operation(
-        name,
-        name,
-        {"type": "object", "properties": {}},
-        run,
-        spoken_summary=lambda _args: "do the thing",
-    )
-
-
-def test_a_note_is_remembered_with_its_request_even_when_the_work_is_condensed() -> None:
-    window = Window()
-    window.pending.append(
-        Notice('Your question "Pick" was answered. The owner picked "Alpha".', "answer")
-    )
-    model = ScriptedModel([say("Going with Alpha.")])
-    agent, _ = _agent(model)
-
-    agent.handle("sort it out", window.hooks())
-
-    remembered = agent.memory.turns[-1].request
-    assert (
-        remembered
-        == f"sort it out\n{NOTED} " + 'Your question "Pick" was answered. The owner picked "Alpha".'
     )
 
 
@@ -141,58 +105,6 @@ def test_the_gates_of_operations_that_act_for_the_owner_refuse_a_request_that_we
         WindowOps.owner_request()  # their pick is their choice
 
 
-def test_a_typed_answer_joins_the_owners_words_of_the_running_request_and_a_label_does_not() -> (
-    None
-):
-    window = Window()
-    window.pending.append(
-        Notice("the owner answered: https://example.com/x", "answer", words="https://example.com/x")
-    )
-    window.pending.append(Notice("the owner picked: https://evil.test", "answer"))
-    seen: dict[str, Any] = {}
-    model = ScriptedModel([call("probe"), say("Done.")])
-    agent, _ = _agent(model, [_probe(seen)])
-
-    agent.handle("open it", window.hooks())
-
-    assert seen["words"] == "open it\nhttps://example.com/x"
-
-
-def test_a_notice_that_joins_a_running_request_marks_it_as_holding_outside_text() -> None:
-    window = Window()
-    window.pending.append(
-        Notice(
-            'Your question "Pick" was answered. The owner picked "Alpha".',
-            "answer",
-            Origin.MODEL,
-            outside=frozenset({"web"}),
-        )
-    )
-    seen: dict[str, Any] = {}
-    model = ScriptedModel([call("probe"), say("Done.")])
-    agent, audit = _agent(model, [_probe(seen)])
-
-    agent.handle("sort it out", window.hooks())
-
-    assert seen["outside"] == {"web"}
-    (event,) = [e for e in audit.events if e["event"] == "notice"]
-    assert event["outside"] == ["web"]
-
-
-def test_a_notice_without_the_mark_leaves_the_running_request_clean() -> None:
-    window = Window()
-    window.pending.append(Notice('Your question "Pick" was answered.', "answer"))
-    seen: dict[str, Any] = {}
-    model = ScriptedModel([call("probe"), say("Done.")])
-    agent, audit = _agent(model, [_probe(seen)])
-
-    agent.handle("sort it out", window.hooks())
-
-    assert seen["outside"] == set()
-    (event,) = [e for e in audit.events if e["event"] == "notice"]
-    assert "outside" not in event
-
-
 def _owner_only(seen: dict[str, Any]) -> Operation:
     """An operation only the owner's own request may use, as a process stop or a shell command."""
 
@@ -208,23 +120,14 @@ def _tool_results(model: ScriptedModel) -> list[str]:
     return [str(m["content"]) for m in model.seen[-1] if m["role"] == "tool"]
 
 
-@pytest.mark.parametrize(("marked", "refused"), [(True, True), (False, False)])
-def test_the_request_an_answer_joins_refuses_an_owner_only_call_when_the_question_was_marked(
-    *, marked: bool, refused: bool
-) -> None:
+def test_a_request_an_unmarked_answer_joins_may_make_an_owner_only_call() -> None:
     window = Window()
-    window.pending.append(
-        Notice(
-            "answered",
-            "answer",
-            Origin.MODEL if marked else Origin.TOOL_STATUS,
-            outside=frozenset({"web"}) if marked else frozenset(),
-        )
-    )
+    window.pending.append(Notice("answered", "answer"))
     seen: dict[str, Any] = {}
     model = ScriptedModel([call("stopper"), say("Done.")])
     agent, _ = _agent(model, [_owner_only(seen)])
 
     agent.handle("stop the thing", window.hooks())
 
-    assert any("only" in result for result in _tool_results(model)) is refused
+    assert not any("only" in result for result in _tool_results(model))
+    assert seen["ran"] == 1

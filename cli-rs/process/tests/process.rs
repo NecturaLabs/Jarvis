@@ -1976,6 +1976,84 @@ fn late_words_name_nothing_for_a_call_made_before_them() {
     assert_eq!(ask["action"]["args"]["path"], "harbour/");
 }
 
+/// What the user picked or wrote as the answer to a question, told by the other side.
+#[test]
+fn a_note_that_joins_a_request_names_only_what_the_user_wrote() {
+    let look = definition("look_up", false, json!({}));
+    let send = definition("send_message", true, json!({}));
+    for (note, runs) in [
+        (json!({"text":"They picked: harbour"}), false),
+        (
+            json!({"text":"They wrote: harbour","typed":"harbour"}),
+            true,
+        ),
+    ] {
+        let mut other = Other::ready();
+        other.start("r1", "Send it", json!({"tools":[look, send],"mode":"yolo"}));
+        other.calls("look_up", json!({"query":"ports"}));
+        let ask = other.next("tool_call");
+        let mut steer = json!({"type":"steer","request":"r1","id":"n1","origin":"own"});
+        steer
+            .as_object_mut()
+            .unwrap()
+            .extend(note.as_object().unwrap().clone());
+        other.say(steer);
+        let found = json!({"result":{"ok":true,"text":"Send it to the harbour"}});
+        other.answer(&ask, "tool_result", found);
+        assert_eq!(other.next("steered")["ids"], json!(["n1"]));
+        other.calls("send_message", json!({"query":"harbour"}));
+        let next = other.read();
+        assert_eq!(next["type"] == "approve", runs, "{next}");
+        assert!(
+            runs || last(&next).contains("came from outside text"),
+            "{next}"
+        );
+    }
+}
+
+/// The question may have been written after a page, so its answer counts as text from there.
+#[test]
+fn a_note_brings_its_mark_and_is_remembered_with_the_request() {
+    let look = definition("look_up", false, json!({"origin":"own"}));
+    let power = definition("pc_power", true, json!({"by_effect":true}));
+    for outside in [true, false] {
+        let mut other = Other::ready();
+        other.start(
+            "r1",
+            "Sort it out",
+            json!({"tools":[look, power],"mode":"yolo"}),
+        );
+        other.calls("look_up", json!({"query":"plans"}));
+        let ask = other.next("tool_call");
+        other.say(
+            json!({"type":"steer","request":"r1","id":"n1","origin":"own",
+            "text":"They picked: Alpha","outside":outside}),
+        );
+        other.answer(
+            &ask,
+            "tool_result",
+            json!({"result":{"ok":true,"text":"Two."}}),
+        );
+        other.next("steered");
+        other.calls("pc_power", json!({"query":"suspend"}));
+        let mut next = other.read();
+        assert_eq!(next["type"] == "approve", !outside, "{next}");
+        if outside {
+            assert!(last(&next).contains("this effect came from"), "{next}");
+        } else {
+            let no = json!({"hash":next["hash"],"answer":"deny"});
+            other.answer(&next, "approval", no);
+            next = other.next("model_call");
+        }
+        other.says(&next, "Alpha it is.");
+        let turn = &other.next("finish")["turn"];
+        assert_eq!(turn["outside"], if outside { "web" } else { "" });
+        let request = turn["request"].as_str().unwrap();
+        assert!(request.starts_with("Sort it out\n"), "{turn}");
+        assert!(request.ends_with("They picked: Alpha"), "{turn}");
+    }
+}
+
 /// A tool of the other side, as the catalog would describe it.
 fn definition(name: &str, effect: bool, more: Value) -> Value {
     let text = json!({"type":"string","maxLength":200});

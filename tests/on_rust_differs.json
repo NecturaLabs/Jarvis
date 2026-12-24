@@ -1,42 +1,5 @@
 [
   {
-    "why": "Words that a window's user types while a request runs, or a note that joins it. They wait for the next step there; the voice says at once that words were said.",
-    "covered_by": [
-      "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed",
-      "cli-rs/process/tests/process.rs::words_added_while_it_works_reach_the_model_and_are_confirmed",
-      "cli-rs/process/tests/process.rs::late_words_name_nothing_for_a_call_made_before_them",
-      "cli-rs/process/tests/process.rs::nobody_elses_words_are_changed_to_name_the_person",
-      "cli-rs/engine/src/conversation.rs::words_added_to_a_request_are_told_once_and_in_their_place",
-      "cli-rs/engine/src/agent/room_tests.rs::added_words_tasks_and_a_summary_outlive_more_summaries_and_a_restart",
-      "host-rs/web/src/engine/turn/tests.rs::words_that_are_added_count_once_the_engine_took_them",
-      "host-rs/agent/tests/window.rs::a_request_that_the_user_took_over_stays_theirs_in_another_mode"
-    ],
-    "tests": [
-      "test_agent.py::test_in_full_detail_typed_words_are_kept_once_and_the_follow_up_starts_the_same",
-      "test_agent.py::test_words_added_while_it_works_are_kept_once_when_its_work_is_kept",
-      "test_agent.py::test_words_the_owner_adds_while_it_works_count_as_their_own_words",
-      "test_agent.py::test_words_the_owner_adds_while_it_works_join_the_request_before_the_next_call",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[effects.json: words added after the page count]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[heard.json: more words heard there join the request that began there]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[heard.json: once the user takes it over, what was heard names no target]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[heard.json: the user's words name the target of a request that they took over]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[looking.json: words that were written are not misheard]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[refusals.json: words added while it works name a target]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[steering.json: added words reach the model before its next step]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[steering.json: words added during the last look-up come before the answer]",
-      "test_agent_cases.py::test_a_shared_request_ends_as_agreed[working.json: words added after the last look-up get look-ups of their own]",
-      "test_agent_long_runs.py::test_the_owners_steers_survive_every_compaction_word_for_word",
-      "test_agent_memory.py::test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was[True]",
-      "test_agent_notes.py::test_a_note_is_remembered_with_its_request_even_when_the_work_is_condensed",
-      "test_agent_notes.py::test_a_notice_that_joins_a_running_request_marks_it_as_holding_outside_text",
-      "test_agent_notes.py::test_a_notice_without_the_mark_leaves_the_running_request_clean",
-      "test_agent_notes.py::test_a_typed_answer_joins_the_owners_words_of_the_running_request_and_a_label_does_not",
-      "test_agent_notes.py::test_the_request_an_answer_joins_refuses_an_owner_only_call_when_the_question_was_marked[True-True]",
-      "test_agent_steer.py::test_typed_steering_still_joins_as_the_owners_words",
-      "test_coding_mode.py::test_a_request_the_owner_took_over_from_pc_audio_stays_theirs_in_the_new_mode"
-    ]
-  },
-  {
     "why": "The test sets up what only Jarvis Web has: a workspace, its own summaries, a turn at the model that others wait for, and checkpoints.",
     "covered_by": [
       "cli-rs/process/tests/process.rs::a_picture_stays_in_its_request_and_stops_no_look_up",

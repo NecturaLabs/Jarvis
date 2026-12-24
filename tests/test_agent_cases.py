@@ -46,10 +46,26 @@ FILES = (
     "steering.json",
     "working.json",
 )
+# Words that somebody writes while a request runs, which only a window sends. The test of the engine
+# `the_shared_requests_end_as_agreed` has every case.
+WRITTEN = frozenset(
+    {
+        "words added after the page count",
+        "more words heard there join the request that began there",
+        "once the user takes it over, what was heard names no target",
+        "the user's words name the target of a request that they took over",
+        "words that were written are not misheard",
+        "words added while it works name a target",
+        "added words reach the model before its next step",
+        "words added during the last look-up come before the answer",
+        "words added after the last look-up get look-ups of their own",
+    }
+)
 CASES = [
     pytest.param(case, id=f"{name}: {case['name']}")
     for name in FILES
     for case in json.loads((FOLDER / name).read_text(encoding="utf-8"))
+    if case["name"] not in WRITTEN
 ]
 # The tools a case can name: whether each acts, and where its words come from.
 TOOLS = {
