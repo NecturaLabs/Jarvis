@@ -170,8 +170,11 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        # Who stopped a request does not wait for its answer. Words of the server about that, just
+        # as the tests end, would end Python with a crash.
+        with contextlib.suppress(ConnectionError):
+            self.end_headers()
+            self.wfile.write(body)
 
 
 def _pieces(answer: dict[str, Any]) -> Generator[bytes]:
