@@ -11,7 +11,6 @@ from jarvis import contract, offers
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
-from jarvis.memory import tokens
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach, Shortcut
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from jarvis.agent import TurnState
     from jarvis.config import ToolMode
     from jarvis_host.app import Channel
 
@@ -395,20 +393,6 @@ def test_a_routed_first_call_can_read_a_listed_skill(
     assert body.splitlines()[0] in result["content"]
 
 
-def test_use_tools_adds_the_groups_in_the_registry_order_whatever_the_order_asked() -> None:
-    orders: list[list[str]] = []
-    for asked in (["web", "music"], ["music", "web"]):
-        model = _Model([_call(("use_tools", {"groups": asked})), _say("It is ready.")])
-        agent, _, _ = _routed_agent(model, [])
-
-        agent.handle("play something and look it up", HOOKS)
-
-        orders.append(model.offered[1])
-        assert model.schemas[1].startswith(model.schemas[0][:-1])  # the core tools stay the start
-    core = ["stay_quiet", "think_harder", "use_tools", "no_action"]
-    assert orders[0] == orders[1] == [*core, "spotify_play", "web_search"]
-
-
 def test_the_groups_stay_offered_for_the_rest_of_the_conversation() -> None:
     """Regression: a follow-up ("keep going") started with the core tools again, so the model
     called a file tool it had used a moment before, was refused, and spent a call reloading it."""
@@ -496,29 +480,6 @@ def test_a_heard_request_neither_gets_nor_leaves_the_conversations_groups() -> N
     assert "stop_process" not in model.offered[4]
 
 
-def test_a_tool_of_a_group_not_asked_for_is_not_run_and_the_model_is_told_how_to_get_it() -> None:
-    ran: list[str] = []
-    model = _Model(
-        [
-            _call(("weather", {})),
-            _call(("use_tools", {"groups": ["everyday"]})),
-            _call(("weather", {})),
-            _say("Sunny."),
-        ]
-    )
-    agent, audit, _ = _routed_agent(model, ran)
-
-    reply = agent.handle("weather?", HOOKS)
-
-    assert reply == "Sunny."
-    assert ran == ["weather"]  # once: the first call was refused, the third ran
-    refusals = [e for e in audit.events if e["event"] == "tool_not_offered"]
-    assert [(e["op"], e["group"]) for e in refusals] == [("weather", "everyday")]
-    told = [m["content"] for m in model.messages[-1] if m.get("role") == "tool"]
-    assert 'use_tools with groups ["everyday"]' in told[0]
-    assert told[0].startswith("Not run:")
-
-
 def test_a_call_in_the_same_reply_as_use_tools_is_not_run_either() -> None:
     ran: list[str] = []
     model = _Model(
@@ -533,29 +494,6 @@ def test_a_call_in_the_same_reply_as_use_tools_is_not_run_either() -> None:
 
     assert ran == []  # it was written before its tools were offered
     assert [e["op"] for e in audit.events if e["event"] == "tool_not_offered"] == ["weather"]
-
-
-def test_use_tools_is_decided_and_audited_like_any_operation() -> None:
-    model = _Model([_call(("use_tools", {"groups": ["web", "files"]})), _say("It is ready.")])
-    agent, audit, _ = _routed_agent(model, [])
-
-    agent.handle("look it up", HOOKS)
-
-    events = {e["event"]: e for e in audit.events if e["event"] in {"tool_call", "tools_loaded"}}
-    assert events["tool_call"]["op"] == "use_tools"
-    assert events["tool_call"]["verdict"] == "run"
-    assert events["tools_loaded"]["groups"] == ["web"]
-    assert [e["event"] for e in audit.events].count("tool_call") == 1
-
-
-def test_the_model_is_told_which_tools_it_got_and_which_groups_do_not_exist() -> None:
-    model = _Model([_call(("use_tools", {"groups": ["web"]})), _say("It is ready.")])
-    agent, _, _ = _routed_agent(model, [])
-
-    agent.handle("look it up", HOOKS)
-
-    told = [m["content"] for m in model.messages[-1] if m.get("role") == "tool"]
-    assert told == ["Offered from your next reply, to the end of this request: web: web_search."]
 
 
 def test_asking_for_a_group_twice_is_answered_and_is_not_a_stuck_loop() -> None:
@@ -619,19 +557,6 @@ def test_a_heard_request_can_only_do_what_it_could_before() -> None:
             ]
         )
     assert outcomes[0] == outcomes[1] != []
-
-
-def test_the_owners_class_for_use_tools_is_kept() -> None:
-    # Switched off, it is refused like any operation, and no tools are added.
-    model = _Model([_call(("use_tools", {"groups": ["web"]})), _say("No.")])
-    agent, audit, _ = _routed_agent(model, [], overrides={"use_tools": "deny"})
-
-    agent.handle("look it up", Hooks())
-
-    assert [
-        e["verdict"] for e in audit.events if e["event"] == "tool_call" and e["op"] == "use_tools"
-    ] == ["deny"]
-    assert model.offered[-1] == model.offered[0]  # refused: nothing was added
 
 
 def test_prime_reads_the_same_start_a_routed_request_begins_with() -> None:
@@ -752,35 +677,6 @@ def test_calls_to_tools_not_offered_still_end_in_a_forced_answer() -> None:
     assert model.required[2] == "no_action"
 
 
-def test_a_stuck_request_is_forced_to_answer_with_the_same_routed_tools() -> None:
-    model = _Model(
-        [
-            _call(("use_tools", {"groups": ["web"]})),
-            _call(("web_search", {})),
-            _call(("web_search", {})),  # the same call again: told so
-            _call(("web_search", {})),  # and again after that: stuck
-            _call(("no_action", {"reply": "That is all I found."})),
-        ]
-    )
-    agent, _, _ = _routed_agent(model, [])
-
-    assert agent.handle("look it up", HOOKS) == "That is all I found."
-
-    assert model.required[4] == "no_action"
-    assert model.offered[4] == model.offered[3]
-
-
-def test_words_the_owner_steers_in_keep_the_loaded_groups() -> None:
-    sent: list[list[str]] = [[], ["and the weather"]]
-    model = _Model([_call(("use_tools", {"groups": ["web"]})), _say("It is ready.")])
-    agent, _, _ = _routed_agent(model, [])
-
-    agent.handle("look it up", Hooks(steer=lambda: sent.pop(0)))
-
-    assert "and the weather" in str(model.messages[1])  # the steer reached the second call
-    assert "web_search" in model.offered[1]  # ... which still had the group
-
-
 def test_a_group_switched_off_is_not_in_the_toolbox_or_the_choices(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -829,34 +725,6 @@ def test_a_tool_coding_mode_switches_off_is_not_in_its_toolbox(
     assert "web_search" not in registry.names()
 
 
-def test_routed_budget_counts_every_group_but_a_call_counts_what_it_is_offered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The remembered conversation's room is sized for the request that loads every group, since
-    # the window must hold it; making room inside a request counts what that call is offered.
-    counted: list[int] = []
-    made_room = Agent._make_room
-
-    def record(self: Agent, turn: TurnState, schemas: int) -> None:
-        counted.append(schemas)
-        made_room(self, turn, schemas)
-
-    monkeypatch.setattr(Agent, "_make_room", record)
-    model = _Model([_call(("use_tools", {"groups": ["web"]})), _say("It is ready.")])
-    agent, _, registry = _routed_agent(model, [])
-
-    assert agent.context_use().fixed == tokens("system") + tokens(
-        json.dumps(registry.tool_schemas())
-    )
-    agent.handle("look it up", HOOKS)
-
-    assert counted == [
-        tokens(json.dumps(registry.tool_schemas(()))),
-        tokens(json.dumps(registry.tool_schemas(("web",)))),
-    ]
-    assert counted[0] < counted[1] < agent.context_use().fixed
-
-
 def test_a_class_for_use_tools_is_not_an_unknown_name_in_all_mode() -> None:
     config = Config().model_copy(
         update={
@@ -865,22 +733,6 @@ def test_a_class_for_use_tools_is_not_an_unknown_name_in_all_mode() -> None:
     )
 
     assert unknown_overrides(config, []) == []
-
-
-def test_a_front_end_watching_a_request_gets_its_calls_and_results() -> None:
-    ran: list[str] = []
-    model = _Model([_call(("use_tools", {"groups": ["music"]})), _say("Ready."), _say("Again.")])
-    agent, _, _ = _routed_agent(model, ran)
-    seen: list[dict[str, object]] = []
-
-    agent.handle("get the music tools", Hooks(recorded=seen.append))
-    agent.handle("again", HOOKS)  # not watched: nothing more is passed on
-
-    events = [str(e["event"]) for e in seen]
-    assert events[0] == "request"
-    assert "tool_call" in events
-    assert "tool_result" in events
-    assert events.count("request") == 1
 
 
 def _declared(name: str) -> ToolGroup | None:

@@ -7,7 +7,7 @@ from scripted_model import ScriptedModel, call, say
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import Config
 from jarvis.operations import ArgumentError, OperationError, Registry, validate_args
 from jarvis.todos import Status, Todo, TodoList, operation, progress
 from jarvis_host.app import (
@@ -159,38 +159,6 @@ def test_only_a_front_end_that_shows_the_list_is_offered_it() -> None:
     for via in (None, "ask", "speech-test"):
         other = offered_registry(config, [], "voice", coding=False, via=via, can_switch=False)
         assert other.get("todo_write") is None, via
-
-
-def test_a_call_is_audited_runs_without_a_question_and_the_list_survives_compacting() -> None:
-    config = Config(tools=ToolsConfig(gate="python"))  # Rust's refuses without its program
-    todos = TodoList()
-    registry = channel_registry(config, [], channel_limits(config, "chat"), "chat", todos=todos)
-    audit = AuditLog(None)
-    rows = _rows(("Read it", "completed"), ("Write it", "in_progress"))
-    model = ScriptedModel(
-        [
-            call("todo_write", {"todos": rows}),
-            say("Writing it next."),  # words alone with a task open: sent back once
-            say("Working on it."),
-            say("The request so far: reading and writing."),
-        ]
-    )
-    agent = Agent(model, registry, "system", audit, {}, limits=channel_limits(config, "chat"))
-
-    reply = agent.handle("fix it", Hooks())
-
-    assert reply == "Working on it."
-    made = next(e for e in audit.events if e["event"] == "tool_call")
-    assert made["op"] == "todo_write"
-    assert made["verdict"] == "run"
-    assert any(e["event"] == "tool_result" and e["op"] == "todo_write" for e in audit.events)
-    assert len(todos.items) == 2
-
-    agent.compact(everything=True)
-    assert len(todos.items) == 2  # compacting keeps the list
-
-    agent.forget()
-    assert todos.items == ()  # a new conversation does not
 
 
 def test_it_does_not_count_as_an_action_or_a_look_up() -> None:

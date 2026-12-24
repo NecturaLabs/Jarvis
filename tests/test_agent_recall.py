@@ -11,14 +11,10 @@ from test_agent import Counter
 
 from jarvis.agent import Agent, Hooks
 from jarvis.audit import AuditLog
-from jarvis.contract import MEMORY_TOOLS
 from jarvis.operations import Registry
-from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis_host import rustmemory
 from jarvis_host.app import no_action_operation
-
-RECALL_NOTE = MEMORY_TOOLS["said"]["recalled"].format(person="owner")
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -32,9 +28,7 @@ pytestmark = pytest.mark.usefixtures("patient")
 
 START = 1_800_000_000.0  # 2027-01-15 08:00 UTC
 DENTIST = "The owner's dentist is Dr. Okafor on Mill Lane."
-LINE = f'<data origin="saved_memory">- [1] 2027-01-15: {DENTIST}</data>'
 NO = Hooks()
-SHOT = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
 
 
 @pytest.fixture(name="patient")
@@ -81,17 +75,6 @@ def _read(model: ScriptedModel, request: int = 0) -> str:
 
 def _recalls(audit: AuditLog) -> list[dict[str, Any]]:
     return [e for e in audit.events if e["event"] == "memory_recall"]
-
-
-def test_a_memory_that_bears_on_the_owners_request_follows_its_words(tmp_path: Path) -> None:
-    agent, model, _ = _built(tmp_path, [say("Dr. Okafor.")])
-
-    assert agent.handle("who is my dentist", NO) == "Dr. Okafor."
-
-    system, asked = model.seen[0][0], model.seen[0][-1]
-    assert asked["role"] == "user"
-    assert asked["content"] == f"who is my dentist\n\n{RECALL_NOTE}\n{LINE}"
-    assert "Okafor" not in system["content"]  # never in the prompt every request reads
 
 
 def test_a_request_nothing_bears_on_is_sent_as_it_is(tmp_path: Path) -> None:
@@ -256,14 +239,3 @@ def test_a_lookup_that_fails_does_not_fail_the_request(tmp_path: Path) -> None:
 
     assert model.seen[0][-1]["content"] == "who is my dentist"
     assert _recalls(audit) == []
-
-
-def test_with_a_picture_the_memory_follows_the_words_in_the_text_part(tmp_path: Path) -> None:
-    agent, model, _ = _built(tmp_path, [say("That is the dentist's card.")], pictures=True)
-
-    agent.handle("is this my dentist", NO, pictures=[SHOT])
-
-    parts = model.seen[0][-1]["content"]
-    assert [part["type"] for part in parts] == ["image_url", "text"]
-    assert parts[-1]["text"].startswith("is this my dentist")
-    assert parts[-1]["text"].endswith(f"{RECALL_NOTE}\n{LINE}")

@@ -27,6 +27,7 @@ use jarvis_agent::{
     tool::{Asked, Desk, Done, Failed, Group},
 };
 use jarvis_gate::{Args, OwnerOnly, Request};
+use jarvis_memory::{New, Store};
 use jarvis_model::fault::Kind;
 use jarvis_operations::{Front, Voice};
 use jarvis_records::transcript::Transcript;
@@ -314,6 +315,35 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     );
     let offered = |body: &Value| body["tools"].to_string().contains("\"coding\"");
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
+}
+
+/// Whether another call was cut with it, or the limit fell right after it.
+#[test]
+fn a_change_of_mode_in_an_answer_that_was_cut_is_made_once_it_comes_whole() {
+    let change = ("switch_model", json!({"mode": "coding"}));
+    let cut = |with: &[(&str, &str)]| -> Answers {
+        let calls = [&[("switch_model", "{\"mode\": \"coding\"}")], with].concat();
+        let calls = calls.iter().enumerate().map(|(at, (name, args))| {
+            json!({"id": format!("cut-{at}"), "type": "function",
+                "function": {"name": name, "arguments": args}})
+        });
+        let calls: Vec<_> = calls.collect();
+        Box::new(move |_, _| Ok(answer(json!({"tool_calls": calls}), "length")))
+    };
+    for with in [&[][..], &[("remember", "{\"note\": \"half a no")]] {
+        let home = Home::new(SETTINGS);
+        let answers = vec![
+            cut(with),
+            calls(std::slice::from_ref(&change)),
+            replies("Built."),
+        ];
+        let after = ask(&home, "Build me a site.", answers, &Stop::default());
+        assert_eq!(after.reply.text, "Built.");
+        let modes = after.transcript.iter();
+        let modes = modes.filter_map(|line| line["mode"].as_str());
+        assert_eq!(modes.collect::<Vec<_>>(), ["normal", "normal", "coding"]);
+        assert!(!after.events().contains(&"tool_failed"));
+    }
 }
 
 /// Types these words once the model's first call is to be decided.
@@ -1300,6 +1330,73 @@ fn a_call_and_the_user_have_conversations_of_their_own() {
         .collect();
     let (own, heard) = (("owner_speech", false), ("pc_audio", true));
     assert_eq!(asked, [own, heard, heard, own, own]);
+}
+
+#[test]
+fn words_that_were_added_are_remembered_with_their_request() {
+    let hears = Types {
+        steps: AtomicUsize::new(0),
+        words: Mutex::new(Some("And the weekend?")),
+    };
+    let look = || calls(&[("weather", json!({}))]);
+    let answers = vec![look(), look(), replies("Rain."), replies("The same.")];
+    voice(
+        &Home::new(SETTINGS),
+        tools,
+        answers,
+        |jarvis, talk, model| {
+            let wish = Wish::of("Will it rain?");
+            let reply = jarvis.answer(talk, &wish, &hears, &Stop::default());
+            assert_eq!(reply.unwrap().text, "Rain.");
+            let next = says((jarvis, talk, model), "Do that again.", Whose::default());
+            let (first, added) = (next.find("Will it rain?"), next.find("And the weekend?"));
+            assert!(first.is_some() && first < added, "{next}");
+        },
+    );
+}
+
+/// The words of the prompt stay the same for every request, so that they are read once.
+#[test]
+fn a_memory_that_bears_on_a_request_follows_its_words() {
+    let home = Home::new(SETTINGS);
+    let fact = "The owner's dentist is Dr. Okafor.";
+    let new = New {
+        text: fact,
+        topics: None,
+        outside: false,
+        replaces: None,
+        separate: false,
+    };
+    let store = Store::new(&Path::new(&home.place.state).join("memory.sqlite"));
+    store.save(new).unwrap();
+    let ask = |answers| ask(&home, "Who is my dentist?", answers, &Stop::default());
+    let mut asked = ask(vec![replies("Dr. Okafor.")]).asked;
+    voice(
+        &home,
+        tools,
+        vec![replies("Dr. Okafor.")],
+        |jarvis, talk, model| {
+            says(
+                (jarvis, talk, model),
+                "Who is my dentist?",
+                Whose::default(),
+            );
+            asked.append(&mut model.asked.lock().unwrap());
+        },
+    );
+    assert_eq!(asked.len(), 2);
+    for body in asked {
+        let [system, user] = &body["messages"].as_array().unwrap()[..] else {
+            panic!("{body}")
+        };
+        let words = user["content"].as_str().unwrap();
+        assert!(
+            words.starts_with("Who is my dentist?\n\n(Jarvis's note"),
+            "{words}"
+        );
+        assert!(words.ends_with(&format!("{fact}</data>")), "{words}");
+        assert!(!system.to_string().contains("Okafor"));
+    }
 }
 
 /// What the gate is told of outside text, for each request.

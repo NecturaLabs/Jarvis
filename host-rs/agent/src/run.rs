@@ -28,7 +28,7 @@ use jarvis_model::{
     client::completion,
     fault::{Fault, Kind},
 };
-use jarvis_operations::INDEX;
+use jarvis_operations::{INDEX, Operation, groups};
 use jarvis_program::{log, pyjson::dumps};
 use jarvis_records::bytes;
 use jarvis_system::scope::Stop;
@@ -969,7 +969,7 @@ impl<'a: 'b, 'b> Loop<'a, 'b> {
             }
             self.goes_on = false;
             self.read = body["tools"].clone();
-            let groups = jarvis_operations::groups(&calls.setup.tools).into_iter();
+            let groups = groups(&calls.setup.tools).into_iter();
             let is_read = |tool: &String| names.contains(tool);
             let offered = groups.filter(|group| group.tools.iter().any(is_read));
             self.turn.offered = offered.map(|group| group.name.to_owned()).collect();
@@ -1480,10 +1480,16 @@ fn named(tools: &Value) -> Vec<String> {
     names.collect()
 }
 
-/// These tools in Jarvis's own order, which the server read them in before.
+/// These tools in Jarvis's own order, which the server read them in before. Where groups are asked
+/// for, the core comes first, so what was there stays the start.
 fn in_order(setup: &Setup, names: &[String]) -> Value {
     let own = setup.tools.iter().filter(|tool| names.contains(&tool.name));
-    own.map(jarvis_operations::Operation::schema).collect()
+    let mut own: Vec<_> = own.collect();
+    if setup.limits.is_routed {
+        let groups = groups(&setup.tools);
+        own.sort_by_key(|tool| groups.iter().position(|it| it.tools.contains(&tool.name)));
+    }
+    own.into_iter().map(Operation::schema).collect()
 }
 
 /// What the engine asks the model first for a `start`, which is not asked. None: it asks nothing.

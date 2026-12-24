@@ -299,25 +299,6 @@ def test_the_owner_hears_the_switch_when_the_request_was_spoken() -> None:
     assert spoken == ["Switching to coding.", "Which pages?"]
 
 
-def test_a_switch_that_cannot_be_made_lets_the_request_go_on_in_its_mode() -> None:
-    ran: list[str] = []
-    model = _Model(
-        [
-            _call("switch_model", {"mode": "coding"}),
-            _call("write_note"),
-            _reply("Written here; the coding model's file is missing."),
-        ]
-    )
-    agent, kept = _agent(model, [_write(ran)], refuse="The coding model's file is missing.")
-
-    reply = agent.handle("build me a site", HOOKS)
-
-    assert reply == "Written here; the coding model's file is missing."
-    assert "The coding model's file is missing." in _tool_results(model.seen[1])[0]
-    assert ran == ["write"]
-    assert (kept.mode, model.systems) == ("normal", ["normal prompt"] * 3)
-
-
 def test_a_switch_written_beside_other_calls_runs_none_of_them() -> None:
     ran: list[str] = []
     model = _Model(
@@ -391,19 +372,6 @@ def test_no_switch_to_a_model_that_cannot_see_the_request_s_picture() -> None:
     assert reply == "It shows a cat."
     assert kept.switched == []
     assert "cannot see the picture" in _tool_results(model.seen[1])[0]
-
-
-def test_words_typed_before_a_switch_are_in_the_request_answered_again() -> None:
-    typed = iter([["make it blue"]])
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Blue it is.")])
-    agent, _ = _agent(model)
-
-    agent.handle("build me a site", Hooks(steer=lambda: next(typed, list[str]())))
-
-    again = [str(m["content"]) for m in model.seen[1] if m["role"] == "user"]
-    assert again[0] == "build me a site"
-    assert again[1].endswith("make it blue")
-    assert model.systems[1] == "coding prompt"
 
 
 def test_a_request_answered_again_has_the_time_of_its_new_mode() -> None:
@@ -755,25 +723,6 @@ def test_the_switch_tool_can_be_denied_while_no_channel_offers_it() -> None:
     assert unknown_overrides(cfg, []) == []
 
 
-def test_a_switch_in_a_reply_the_length_limit_cut_is_not_made() -> None:
-    ran: list[str] = []
-    cut = _calls(("switch_model", {"mode": "coding"}), ("write_note", {}))
-    cut["tool_calls"][1]["function"]["arguments"] = '{"text": "half a fi'
-    cut["finish_reason"] = "length"
-    model = _Model(
-        [cut, _call("switch_model", {"mode": "coding"}), _call("write_note"), _reply("Written.")]
-    )
-    agent, kept = _agent(model, [_write(ran)])
-
-    agent.handle("build me a site", HOOKS)
-
-    assert _tool_results(model.seen[1])[0].startswith("Not run:")  # not made beside a cut call
-    # The cut call never ran, so it is no action tried: the switch asked for again is made.
-    assert kept.switched == ["coding"]
-    assert ran == ["write"]  # once, in coding mode: the cut call never ran
-    assert model.systems == ["normal prompt", "normal prompt", "coding prompt", "coding prompt"]
-
-
 def test_a_scheduled_request_never_switches_the_model() -> None:
     model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Done here.")])
     agent, kept = _agent(model)
@@ -811,19 +760,6 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     assert built.switcher is not None
     assert built.model.server_off is not None
     assert built.model.server_off()  # a request can say that the model server is off
-
-
-def test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made() -> None:
-    # The limit can fall right after the call: what was meant to follow it never arrived.
-    cut = _call("switch_model", {"mode": "coding"})
-    cut["finish_reason"] = "length"
-    model = _Model([cut, _call("switch_model", {"mode": "coding"}), _reply("Built.")])
-    agent, kept = _agent(model)
-
-    agent.handle("build me a site", HOOKS)
-
-    assert _tool_results(model.seen[1])[0].startswith("Not run:")
-    assert kept.switched == ["coding"]  # made by the call of a reply that arrived whole
 
 
 def test_both_modes_of_one_jarvis_drive_the_same_browser(

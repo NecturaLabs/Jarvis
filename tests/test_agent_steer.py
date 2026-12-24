@@ -411,21 +411,6 @@ def test_a_typed_steer_keeps_an_answer_written_as_the_reply_call() -> None:
     assert voice.taken == 0  # the words wait: they go out as the next request
 
 
-def test_a_typed_steer_still_holds_back_a_real_call_not_yet_run() -> None:
-    counter = Counter()
-    voice = Voice([Steer("don't, leave it", Origin.OWNER_SPEECH)])
-    call = _call("pause")
-    model = ScriptedModel([call, _say("Left it alone.")])
-    last = len(stream_pieces(call, model.piece)) - 1
-    # Typed once the call is written whole, before it runs: no stream is left to cut.
-    model.after_piece = lambda number: number == last and voice.when.__setitem__(0, True)
-    agent, _ = _agent(model, [counter.op("pause")])
-
-    assert agent.handle("pause the music", _typed(voice, [])) == "Left it alone."
-
-    assert counter.runs == []  # only the reply call is left alone, never an operation
-
-
 def test_a_spoken_steer_still_sets_a_reply_call_aside_and_the_model_answers_again() -> None:
     reply = _call("no_action", {"reply": "The long answer."})
     model = ScriptedModel([reply, _say("Short.")])

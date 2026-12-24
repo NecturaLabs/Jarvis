@@ -76,6 +76,24 @@ fn a_thorough_look_gets_time_steps_and_calls_on_top() {
 }
 
 #[test]
+fn a_part_of_a_song_gives_back_no_more_than_a_minute() {
+    let limits = steps::Limits {
+        unlimited: false,
+        time: Some(Duration::from_secs(90)),
+        steps: 2,
+        calls: 3,
+        lookups: 0,
+    };
+    for (took, time) in [(10, 100), (60, 150), (151, 150)] {
+        let mut more = steps::More::default();
+        more.sound(Duration::from_secs(took));
+        let limits = limits.with(&more);
+        assert_eq!(limits.time, Some(Duration::from_secs(time)), "{took}");
+        assert_eq!((limits.steps, limits.calls), (3, 4));
+    }
+}
+
+#[test]
 fn answers_that_bring_nothing_new_end_the_request_only_where_that_is_set() {
     let failing = |n: usize| calls(&[("run_command", json!({"command":format!("make t{n}")}))]);
     for (most, asked) in [(Some(4), 5), (None, 7)] {

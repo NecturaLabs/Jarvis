@@ -4,7 +4,6 @@ made before the action, nothing twice, and nothing after the owner speaks over J
 import json
 import random
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -12,7 +11,6 @@ from test_agent import Clock, Counter, ScriptedModel, stream_pieces
 
 from jarvis import agent as agent_module
 from jarvis.agent import (
-    CALL_AS_TEXT,
     MAX_STREAMED_CHARS,
     UNDONE,
     Agent,
@@ -238,19 +236,6 @@ _CALL_TEXT = (
 )
 
 
-def test_a_tool_call_written_as_text_is_never_spoken_and_the_model_is_asked_again() -> None:
-    # Regression: the model wrote a pc_watch call as text, and the voice read the markup out.
-    model = ScriptedModel([_say(_CALL_TEXT), _say("No shop is open right now.")])
-    ear = Ear(model)
-    agent, audit = _agent(model, [])
-
-    assert agent.handle("is a shop open?", ear.hooks()) == "No shop is open right now."
-
-    assert not any("<" in heard for heard in ear.heard)
-    assert model.seen[1][-1]["content"] == CALL_AS_TEXT
-    assert "call_in_text" in [e["event"] for e in audit.events]
-
-
 def test_words_before_a_tool_call_written_as_text_are_the_reply() -> None:
     model = ScriptedModel([_say(f"I'll keep watch for a sale. {_CALL_TEXT}")])
     ear = Ear(model)
@@ -320,19 +305,6 @@ def test_once_a_song_plays_words_written_before_the_next_verse_are_not_said() ->
     assert reply == "That was it."
     # The line before the first verse is heard; nothing between the verses is.
     assert ear.heard == ["Here it comes.", "<song>", "<song>", "That was it."], ear.heard
-
-
-def test_a_window_draft_gets_the_first_clause_while_the_sentence_is_written() -> None:
-    reply = "Here is what I found about the owls in the garden, and they sleep by day."
-    model = ScriptedModel([_say(reply)])
-    drafts: list[str] = []
-    agent, _ = _agent(model, [])
-
-    hooks = Hooks(draft=drafts.append)  # a window: no `speak`
-    assert agent.handle("owls", hooks) == reply
-
-    # The rest of the sentence reaches the window as the whole reply `handle` returns.
-    assert drafts == ["Here is what I found about the owls in the garden,"]
 
 
 def test_a_long_first_sentence_is_spoken_from_a_dash_and_nothing_is_lost_or_said_twice() -> None:
@@ -435,20 +407,6 @@ def test_an_actions_note_the_model_copied_is_never_spoken() -> None:
     assert ear.heard == ["Paused.", "It was loud."]
 
 
-def test_an_answered_mark_the_model_copied_is_never_spoken_nor_shown() -> None:
-    copied = '(answered in the chat) <data origin="web">[looked up: a] Yes. She is.</data>'
-    model = ScriptedModel([_say(copied)])
-    ear = Ear(model)
-    agent, _ = _agent(model, [])
-    drafts: list[str] = []
-
-    hooks = replace(ear.hooks(), draft=drafts.append)
-
-    assert agent.handle("is she american", hooks) == "Yes. She is."
-    assert ear.heard == ["Yes.", "She is."]
-    assert drafts == ["Yes."]  # shown while it streams; the end shows the reply returned
-
-
 def test_a_cancelled_request_stops_the_stream_and_keeps_only_what_was_said() -> None:
     reply = "First part. Second part. Third part."
     model = ScriptedModel([_call("no_action", {"reply": reply})])
@@ -495,23 +453,6 @@ def test_nothing_past_the_stream_cap_is_spoken_before_the_answer_is_whole() -> N
 
 def test_the_stream_cap_is_the_no_action_reply_cap() -> None:
     assert MAX_STREAMED_CHARS == app.MAX_REPLY_CHARS
-
-
-def test_the_stream_stops_at_the_reply_cap_of_the_registered_no_action() -> None:
-    sentence = "This is one sentence of a long answer."
-    reply = " ".join([sentence] * 20)
-    too_long = _call("no_action", {"reply": reply})
-    model = ScriptedModel([too_long, _say("Short.")])
-    ear = Ear(model)
-    registry = Registry([app.no_action_operation(200)])
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=Clock())
-
-    agent.handle("talk", ear.hooks())
-
-    first_call = len(stream_pieces(too_long, model.piece))
-    streamed = [h for h, at in zip(ear.heard, ear.when, strict=True) if at <= first_call]
-    assert streamed
-    assert sum(len(h) + 1 for h in streamed) <= 200 + 1
 
 
 def test_without_a_speak_hook_the_model_is_not_streamed() -> None:
@@ -1147,47 +1088,6 @@ def test_a_reply_that_repeats_a_sentence_twice_on_purpose_is_left_whole() -> Non
 
     assert agent.handle("tell me a joke", Ear(model).hooks()) == text
     assert "reply_repeated" not in _events(audit)
-
-
-def test_a_window_preview_gets_the_words_as_the_model_writes_them() -> None:
-    reply = "Here is what I found about the owls in the garden, and they sleep by day."
-    model = ScriptedModel([_say(reply)])
-    previews: list[str] = []
-    agent, _ = _agent(model, [])
-
-    hooks = Hooks(draft=lambda _draft: None, preview=previews.append)
-    assert agent.handle("owls", hooks) == reply
-
-    # From the first words, not once a clause or a sentence is whole.
-    assert len(previews) > 3, previews
-    assert "," not in previews[0]
-    assert all(later.startswith(earlier) for earlier, later in pairwise(previews))
-    assert previews[-1] == reply
-
-
-def test_a_window_preview_never_shows_a_call_written_as_text() -> None:
-    model = ScriptedModel([_say(f"I'll keep watch for a sale. {_CALL_TEXT}")])
-    previews: list[str] = []
-    agent, _ = _agent(model, [])
-
-    agent.handle("watch for a sale", Hooks(draft=lambda _draft: None, preview=previews.append))
-
-    assert previews
-    assert not any("<" in preview for preview in previews)
-
-
-def test_a_window_preview_moves_on_to_the_answer_after_a_tool_call() -> None:
-    counter = Counter()
-    first = _call("pause")
-    first["content"] = "Let me look into that for you, one moment while I do"
-    model = ScriptedModel([first, _say("Paused.")])
-    previews: list[str] = []
-    agent, _ = _agent(model, [counter.op("pause")])
-
-    agent.handle("pause", Hooks(draft=lambda _draft: None, preview=previews.append))
-
-    assert previews[-1] == "Paused."
-    assert not any("{" in preview or "pause" in preview for preview in previews)  # no call shown
 
 
 def test_a_window_keeps_showing_a_reply_past_a_sentence_speech_holds_back() -> None:

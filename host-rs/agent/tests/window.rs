@@ -285,6 +285,68 @@ fn the_servers_own_count_says_how_much_of_a_conversation_fits() {
     }
 }
 
+/// The window must hold a request that asks for every group.
+#[test]
+fn a_conversation_leaves_room_for_the_groups_that_nobody_asked_for_yet() {
+    let [all, routed] = ["all", "routed"].map(|offers| {
+        let settings = SETTINGS.replace("\"all\"", &format!("\"{offers}\"\nmemory_tokens = 60000"));
+        let (home, mut room) = (Home::new(&settings), 0);
+        let model = scripted(vec![replies("Hi.")]);
+        talks(&home, &tools, &model, |jarvis, talk| {
+            let wish = Wish::of("Hello");
+            let reply = jarvis.answer(talk, &wish, &Window::default(), &Stop::default());
+            assert_eq!(reply.unwrap().text, "Hi.");
+            room = talk.conversation.budget;
+        });
+        room
+    });
+    // The list of the groups in the instructions takes a little more.
+    assert!(routed < all && all - routed < 2000, "{all} {routed}");
+}
+
+/// Is told of what the log keeps of a request.
+#[derive(Default)]
+struct Watches(Mutex<Vec<Value>>);
+
+impl Hears for Watches {
+    fn records(&self) -> bool {
+        true
+    }
+
+    fn recorded(&self, event: &Value) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+#[test]
+fn who_watches_a_request_gets_its_calls_and_results_and_nothing_of_the_next() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        replies("Mild."),
+        replies("So."),
+    ];
+    talks(&home, &tools, &scripted(answers), |jarvis, talk| {
+        let watches = Watches::default();
+        let fronts: [&dyn Hears; 2] = [&watches, &Window::default()];
+        for (front, says) in fronts.into_iter().zip(["Mild.", "So."]) {
+            let reply = jarvis.answer(talk, &Wish::of("Is it warm?"), front, &Stop::default());
+            assert_eq!(reply.unwrap().text, says);
+        }
+        let seen = watches.0.into_inner().unwrap();
+        let seen: Vec<_> = seen
+            .iter()
+            .map(|it| it["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(seen[0], "request");
+        assert!(
+            seen.contains(&"tool_call") && seen.contains(&"tool_result"),
+            "{seen:?}"
+        );
+        assert_eq!(seen.iter().filter(|event| **event == "request").count(), 1);
+    });
+}
+
 #[test]
 fn what_a_request_begins_with_is_read_ahead_once_after_it_changed() {
     let home = Home::new(SETTINGS);
