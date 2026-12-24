@@ -19,6 +19,9 @@ from test_web_browser import Page as Shown
 from waiting import wait_until
 from webchat_engine import require_sandbox
 
+import jarvis
+import jarvis_host
+from jarvis import contract
 from jarvis.operations import OperationStoppedError
 from jarvis.web.page import MAX_BYTES, Body, NoTextError, Page, PageError, hidden_parts, page_of
 from jarvis_host.reader import __main__ as entry
@@ -242,6 +245,55 @@ def test_the_sandbox_shows_a_python_by_each_name_it_has_and_no_folder_beside_it(
         str(minor),
         str(tmp_path / "environment"),
     }
+
+
+def test_a_page_is_read_where_the_environment_names_the_packages() -> None:
+    """In the sandbox of Jarvis Web's tools they lie elsewhere than the interpreter knows."""
+    require_sandbox(engine=False)
+    host, own = (Path(one.__file__).resolve().parents[1] for one in (jarvis_host, jarvis))
+    line = pages.command(0)
+    cleared = line.index("--clearenv")
+    places = {
+        host: "/jarvis/src",
+        own: "/jarvis/packages/jarvis/src",
+        contract.FOLDER.resolve(): "/jarvis/contracts",
+        Path(sys.prefix): "/jarvis/venv",
+    }
+    moved = [part for path, to in places.items() for part in ("--ro-bind", str(path), to)]
+    base = Path(sys.base_prefix)
+    kept = [] if base.resolve().is_relative_to("/usr") else list(_shown_of(line, base.resolve()))
+    asks = (
+        "from jarvis_host.reader.pages import Pages\n"
+        "found = Pages().hidden('<p hidden>Low water</p><p>Noon</p>', 80, lambda: False)\n"
+        "print(found.keys)"
+    )
+    said = subprocess.run(
+        [
+            *(line[0], "--unshare-all", "--die-with-parent", line[cleared]),
+            *("--ro-bind", "/usr", "/usr", *_links(line), *kept, *moved),
+            *("--proc", "/proc", "--dev", "/dev"),
+            *("--setenv", "PYTHONPATH", f"{places[host]}:{places[own]}"),
+            *("/jarvis/venv/bin/python", "-P", "-s", "-c", asks),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=25,
+    )
+    assert "lowwater" in said.stdout.lower().replace(" ", ""), said.stderr
+
+
+def _links(line: Sequence[str]) -> list[str]:
+    """Return the links of the root folder that a sandbox's command makes."""
+    at = [place for place, part in enumerate(line) if part == "--symlink"]
+    return [part for place in at for part in line[place : place + 3]]
+
+
+def _shown_of(line: Sequence[str], base: Path) -> Generator[str]:
+    """Yield what shows an interpreter outside `/usr` by each of its names."""
+    for place, part in enumerate(line):
+        if part == "--ro-bind" and Path(line[place + 1]).resolve() == base:
+            yield from line[place : place + 3]
 
 
 @pytest.mark.parametrize(
