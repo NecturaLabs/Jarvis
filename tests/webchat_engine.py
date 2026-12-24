@@ -75,6 +75,13 @@ def require_tools() -> None:
         pytest.skip(f"build the tool program first: {why}")
 
 
+@pytest.fixture
+def built_tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have what makes a sandbox itself, such as a benchmark, find `jarvis-tools` where it is."""
+    require_tools()
+    monkeypatch.setattr(toolprogram, "BUILT", TOOLS)
+
+
 def said(text: str) -> dict[str, Any]:
     """An answer in words."""
     return {"role": "assistant", "content": text, "finish_reason": "stop"}
@@ -248,7 +255,9 @@ def engine_sandbox(
     folders = cast("Workspaces", Folders(root / "workspaces"))
     browser = Path(__file__).with_name("webchat_browser.py")
     setup = Sandbox(folders, agent_browser=browser, search_url=search_url)
-    return RustEngine(setup, PROGRAM, tools=tools or ToolsConfig.without_program())
+    require_tools()
+    given = ToolsConfig.without_program().model_copy(update={"program": str(TOOLS)})
+    return RustEngine(setup, PROGRAM, tools=tools or given)
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

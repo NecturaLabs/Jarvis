@@ -21,24 +21,26 @@ import threading
 import time
 import tomllib
 from dataclasses import replace
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple, Never, cast
 
 import pytest
 from ctl_cases import NAMED, STATUS, ask_program, environment, pytestmark, state, voice_service
+from rust_relay import Nowhere, Relay
 from switching_setups import (
     RUNS,
     Machine,
     Setup,
     in_step,
     made_up,
-    python_switcher,
     run_as_systemctl,
 )
 from test_ctl_settings import made_up_file
 
-from jarvis import config_migrate, contract, paths, profiles
-from jarvis_host import modes, services
+from jarvis import config, config_migrate, contract, paths, profiles
+from jarvis.audit import AuditLog
+from jarvis_host import modes, services, switching
 from jarvis_host.cli import start
+from jarvis_host.switching import Switched, Switcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -55,6 +57,7 @@ CODING = json.dumps({"version": 1, "mode": "coding", "by": "owner", "used": USED
 LOGGED = (
     "no bias against stock openers",
     "the file holding the saved mode",
+    "A state file could not be used, so it was kept",  # said by `jarvis-tools`
     "WARNING jarvis: A state file could not be ",
 )
 MEASURED = {71.2, 33, 1e300}
@@ -154,11 +157,25 @@ class Both:
         assert done.returncode != 7, (words, done)
         return self.left(done.returncode, done.stdout, done.stderr)
 
+    @contextlib.contextmanager
+    def relayed(self) -> Generator[None]:
+        """Have Python's own switches made by `jarvis-tools`, begun with this home's folders."""
+        folder = self.folder / "relay"
+        shutil.rmtree(folder, ignore_errors=True)
+        folder.mkdir()
+        relay = Relay[Never](Nowhere(), folder)
+        try:
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(switching, "_program", lambda _tools: relay.program)
+                yield
+        finally:
+            relay.close()
+
     def python(self, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
         """Ask Python in this process."""
         self.again()
         capfd.readouterr()
-        with pytest.MonkeyPatch.context() as patch:
+        with pytest.MonkeyPatch.context() as patch, self.relayed():
             patch.setattr(subprocess, "run", run_as_systemctl(self.stand_in))
             patch.setattr(config_migrate, "_WARNED", set[str]())
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
@@ -402,17 +419,16 @@ def test_a_kill_at_any_moment_leaves_a_whole_switch_or_a_note(both: Both) -> Non
         was = _stands(both)
         seen.add(was)
         if was == "noted" and number % 2:
-            _python_mends(both)
+            _service_mends(both)
         _in_order(both, _stands(both))
     print(seen)
     assert len(seen) > 1
 
 
-def _python_mends(both: Both) -> None:
+def _service_mends(both: Both) -> None:
     """Do what the voice service does each minute."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(subprocess, "run", run_as_systemctl(both.stand_in))
-        done = python_switcher().mend()
+    with both.relayed():
+        done = Switcher(config.load(), AuditLog(None)).mend()
     assert done is not None
     assert not done.error
 
@@ -636,27 +652,26 @@ def test_two_switches_at_once_end_in_one_mode(both: Both) -> None:
         assert _stands(both) in modes.MODES
 
 
-def test_a_switch_waits_for_one_of_python_and_then_sees_it(both: Both) -> None:
+def test_a_switch_waits_for_one_of_the_voice_service_and_then_sees_it(both: Both) -> None:
     both.make(STARTS["normal"])
     both.again()
     both.machine.load_takes = 0.5
     asked = threading.Event()
     both.machine.on_load = asked.set
-    told: list[modes.Switched] = []
+    told: list[Switched] = []
 
-    def python() -> None:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(subprocess, "run", run_as_systemctl(both.stand_in))
-            told.append(python_switcher().switch("coding", "owner"))
+    def service() -> None:
+        with both.relayed():
+            told.append(Switcher(config.load(), AuditLog(None)).switch("coding", "owner"))
 
-    switches = threading.Thread(target=python)
+    switches = threading.Thread(target=service)
     switches.start()
     assert asked.wait(10)
     done = ask_program(both.environment, "model", "coding")
     switches.join(10)
 
     assert done.stdout.startswith("Already in coding mode")
-    assert told[0].loaded
+    assert (told[0].changed, told[0].error) == (True, "")
     assert both.machine.requests == ["/v1/load"]
 
 

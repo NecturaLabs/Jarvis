@@ -6,10 +6,8 @@ Every test fakes `/proc/meminfo` and the model file's size: nothing here reads t
 """
 
 import json
-import os
 import subprocess
 import sys
-import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,7 +20,7 @@ from jarvis import agent, config, paths
 from jarvis.config import Config, StrataConfig
 from jarvis.model import ModelError, ModelMemoryError, StrataModel
 from jarvis_host import audio as audio_module
-from jarvis_host import cli, modes, ramguard, services, update
+from jarvis_host import cli, ramguard, services, update
 from jarvis_host.cli import doctor as cli_doctor
 from jarvis_host.cli import lifecycle as cli_lifecycle
 from jarvis_host.cli import units as cli_units
@@ -570,72 +568,6 @@ def _coding_config(tmp_path: Path) -> Config:
     )
 
 
-def _switcher(cfg: Config, units: _Units, ram: Callable[[Config], str]) -> modes.Switcher:
-    return modes.Switcher(cfg, units, lambda _cfg: _Server(), _Audit(), ram_reason=ram)
-
-
-def test_a_switch_that_would_reload_into_too_little_memory_leaves_the_server_running(
-    tmp_path: Path,
-) -> None:
-    cfg = _coding_config(tmp_path)
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
-    before = services.strata_profile_file().read_text(encoding="utf-8")
-    units = _Units()
-
-    done = _switcher(cfg, units, lambda _served: "not enough free memory").switch("coding", "owner")
-
-    assert units.restarts == 0
-    assert done.mode == "normal"
-    assert "not enough free memory" in done.error
-    assert services.strata_profile_file().read_text(encoding="utf-8") == before
-    assert modes.current() == "normal"
-
-
-def test_a_switch_asks_about_the_mode_it_goes_to(tmp_path: Path) -> None:
-    cfg = _coding_config(tmp_path)
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
-    asked: list[str] = []
-
-    def ram(served: Config) -> str:
-        asked.append(services.model_name(served))
-        return ""
-
-    done = _switcher(cfg, _Units(), ram).switch("coding", "owner")
-
-    assert asked == ["flash-coder"]
-    assert done.mode == "coding"
-    assert done.restarted
-
-
-def test_a_switch_with_no_server_running_loads_nothing_and_asks_nothing(tmp_path: Path) -> None:
-    cfg = _coding_config(tmp_path)
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
-
-    def ram(_served: Config) -> str:
-        pytest.fail("no model is loaded by this switch")
-
-    assert _switcher(cfg, _Units(running=False), ram).switch("coding", "owner").mode == "coding"
-
-
-def test_the_commands_switch_of_modes_is_guarded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg = _coding_config(tmp_path)
-    config.save(cfg)
-    services.write_strata_profile(cfg)
-    services.write_strata_unit(cfg, paths.strata_key_file())
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    calls = _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-
-    said = cli.switch_model(cfg, "coding", lambda _line: None, "test")
-
-    assert "enough free memory" in said
-    assert not any(call[0] == "restart" for call in calls)
-
-
 def _short() -> ramguard.Verdict:
     return ramguard.Verdict(MODEL, 17 * GIB, 4 * GIB, model=Path("/models/model.gguf"))
 
@@ -922,20 +854,6 @@ def test_a_refused_restart_and_a_start_that_fits_are_audited_as_they_were(
     assert [row["where"] for row in _audited()] == ["restart"]
 
 
-def test_a_refused_switch_is_audited(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    cfg = _coding_config(tmp_path)
-    config.save(cfg)
-    _install(cfg)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-
-    cli.switch_model(cfg, "coding", lambda _line: None, "test")
-
-    (row,) = _audited()
-    assert row["where"] == "mode switch"
-    assert str(row["path"]).endswith("coder.gguf")
-
-
 def test_the_units_refusal_is_audited(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -960,125 +878,6 @@ def test_a_load_that_is_not_refused_is_not_audited() -> None:
     _client(_short(), [], state="loaded").warm()
 
     assert _audited() == []
-
-
-def test_the_mode_switch_text_leads_with_what_the_model_can_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    cfg = _coding_config(tmp_path)
-    config.save(cfg)
-    _install(cfg)
-    meminfo(tmp_path, monkeypatch, available=17 * GIB)
-    _systemctl(monkeypatch, {STRATA_UNIT: "active"})
-
-    said = cli.switch_model(cfg, "coding", lambda _line: None, "test")
-
-    assert said.startswith("There isn't enough free memory to load the coding model right now")
-    assert "strata.allow_low_ram" in said
-
-
-def test_a_refused_switch_leaves_the_servers_files_as_they_were(tmp_path: Path) -> None:
-    # Rewriting them would make the next restart (and the idle check every minute) see a change
-    # since the server started, and reload the model for nothing.
-    cfg = _coding_config(tmp_path)
-    _install(cfg)
-    old = time.time() - 1000
-    for path in (services.strata_profile_file(), services.unit_dir() / STRATA_UNIT):
-        os.utime(path, (old, old))
-
-    done = _switcher(cfg, _Units(), lambda _served: "no room").switch("coding", "owner")
-
-    assert done.error
-    assert not services.strata_changed_since(old + 500)
-    assert modes.read_state().pending is None
-
-
-def _alike_coding_config(tmp_path: Path) -> Config:
-    """A config whose coding mode writes the very files the normal mode does."""
-    cfg = local(tmp_path)
-    return cfg.model_copy(
-        update={
-            "coding": config.CodingConfig(
-                context=cfg.strata.context,
-                reasoning_budget_tokens=cfg.strata.reasoning_budget_tokens,
-                vram_reserve_mib=cfg.strata.vram_reserve_mib,
-                memory_max=cfg.strata.memory_max,
-            )
-        }
-    )
-
-
-def test_a_switch_that_changes_no_file_asks_nothing(tmp_path: Path) -> None:
-    cfg = _alike_coding_config(tmp_path)
-    _install(cfg)
-
-    def ram(_served: Config) -> str:
-        pytest.fail("no restart follows, so nothing is loaded")
-
-    done = _switcher(cfg, _Units(), ram).switch("coding", "owner")
-
-    assert done.mode == "coding"
-    assert not done.restarted
-
-
-def _coding_that_changes(tmp_path: Path, **coding: object) -> Config:
-    """A config whose coding mode differs from the normal one in `coding` alone."""
-    cfg = local(tmp_path)
-    same = {
-        "context": cfg.strata.context,
-        "reasoning_budget_tokens": cfg.strata.reasoning_budget_tokens,
-        "vram_reserve_mib": cfg.strata.vram_reserve_mib,
-        "memory_max": cfg.strata.memory_max,
-    }
-    return cfg.model_copy(update={"coding": config.CodingConfig.model_validate({**same, **coding})})
-
-
-def test_a_mode_that_changes_only_the_unit_still_asks(tmp_path: Path) -> None:
-    # Only the memory limit differs: the profile is the same text, the unit is not.
-    cfg = _coding_that_changes(tmp_path, memory_max="48G")
-    _install(cfg)
-    served = modes.effective(cfg, "coding")
-    assert json.dumps(services.strata_profile(served), indent=1) + "\n" == (
-        services.strata_profile_file().read_text(encoding="utf-8")
-    )
-
-    done = _switcher(cfg, _Units(), lambda _served: "no room").switch("coding", "owner")
-
-    assert "no room" in done.error
-
-
-def test_a_mode_that_changes_only_the_profile_still_asks(tmp_path: Path) -> None:
-    # Only the context differs: the unit is the same text, the profile is not.
-    cfg = _coding_that_changes(tmp_path, context=StrataConfig().context + 1024)
-    _install(cfg)
-    served = modes.effective(cfg, "coding")
-    assert services.strata_unit(served, paths.strata_key_file()) == (
-        (services.unit_dir() / STRATA_UNIT).read_text(encoding="utf-8")
-    )
-
-    done = _switcher(cfg, _Units(), lambda _served: "no room").switch("coding", "owner")
-
-    assert "no room" in done.error
-
-
-def test_a_switch_after_a_killed_one_restarts_and_asks_even_with_the_same_files(
-    tmp_path: Path,
-) -> None:
-    cfg = _alike_coding_config(tmp_path)
-    _install(cfg)
-    modes._write_state(  # what a switch killed halfway leaves
-        replace(modes.read_state(), pending="coding")
-    )
-    asked: list[str] = []
-
-    def ram(served: Config) -> str:
-        asked.append(services.model_name(served))
-        return "no room"
-
-    done = _switcher(cfg, _Units(), ram).switch("coding", "owner")
-
-    assert asked
-    assert "no room" in done.error
 
 
 def test_the_unit_check_runs_isolated_and_a_refused_start_is_skipped_not_failed(

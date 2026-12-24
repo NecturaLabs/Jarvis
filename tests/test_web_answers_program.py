@@ -198,7 +198,7 @@ def _turned(body: Body) -> Page:
     title = re.search(r"<title>(.*?)</title>", text, re.DOTALL)
     own = re.search(r'og:image" content="(.*?)"', text)
     shown = re.findall(r'<img src="(.*?)" alt="(.*?)"', text, re.DOTALL)
-    text = re.sub(r"<script>.*?</script>|<head>.*?</head>", "", text, flags=re.DOTALL)
+    text = re.sub(r"<(script|head)>.*?</\1>", "", text, flags=re.DOTALL)
     text = html.unescape(re.sub(r"</(?:p|h2|li|ul)>", "\n", text).replace("\n\n", "\n"))
     text = re.sub(r"</?(?:html|body|article|div|p|h2|ul|li|img)\b[^>]*>", "", text).strip()
     if not text:

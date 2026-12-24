@@ -22,7 +22,7 @@ use jarvis_services::{
     model_name, model_title, profiles, sentence,
     server::Server,
     signals,
-    switching::{self, Asker, Switcher},
+    switching::{Asker, Switcher},
     systemd::Systemd,
     trouble,
     units::STRATA,
@@ -59,9 +59,6 @@ pub fn model(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> 
     };
     let to = Mode::named(to)?;
     kept_by(&values)?;
-    if !switching::knows_server(place, &values) {
-        return None;
-    }
     let place = place.clone();
     Some(call.goes(move |call| {
         // From here on Ctrl+C and a closed terminal are only noted: a switch is made whole.

@@ -150,6 +150,7 @@ RETIRED: dict[str, tuple[str, ...]] = {
         "desktop",
         "web",
         "web_answers",
+        "switching",
     ),
     "webchat": ("engine", "engine_accounts"),  # the Rust engine answers everyone
 }

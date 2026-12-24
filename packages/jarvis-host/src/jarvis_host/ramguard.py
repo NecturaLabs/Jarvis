@@ -215,11 +215,6 @@ def reload_reason(cfg: config.Config, where: str) -> str:
     return refusal(where, server_verdict(served_model(cfg), cfg.strata))
 
 
-def switch_reason(cfg: config.Config) -> str:
-    """Return why a switch of modes must not restart the server on `cfg`'s model, or ""."""
-    return reload_reason(cfg, "mode switch")
-
-
 def run_model(path: Path, data: dict[str, object]) -> tuple[Path | None, bool]:
     """Return the model a profile (`data`, read from `path`) serves and whether it is resident.
 

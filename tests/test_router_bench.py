@@ -36,7 +36,7 @@ from router_bench import (
 from rust_reports import artifact_ops
 from test_agent import Clock, ScriptedModel
 from web_turn import HERE
-from webchat_engine import PROGRAM, require_engine, require_sandbox
+from webchat_engine import PROGRAM, built_tools, require_engine, require_sandbox
 
 from jarvis import config
 from jarvis.agent import Hooks
@@ -47,7 +47,7 @@ from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
 from jarvis_host.webchat import toolhost
 
-__all__ = ["guides_program"]
+__all__ = ["built_tools", "guides_program"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -218,6 +218,7 @@ def test_the_request_set_has_the_size_and_the_kinds_the_gate_needs() -> None:
     assert sum(not c.expect for c in cases) >= 20
 
 
+@pytest.mark.usefixtures("built_tools")
 def test_every_tool_a_case_of_jarvis_web_names_is_offered_there(tmp_path: Path) -> None:
     require_sandbox()
     tools = [tool["function"] for tool in _web_body(tmp_path)["tools"]]

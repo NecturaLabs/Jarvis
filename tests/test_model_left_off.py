@@ -318,7 +318,7 @@ def test_a_request_in_either_mode_can_say_that_the_model_is_off(
     monkeypatch.setattr(app, "_agent_model", lambda cfg: (cfg, "key", client))
     monkeypatch.setattr(app, "strata_model", lambda _cfg, _key: client)
 
-    jarvis = app.build(Config(), via="ask", units=StrataUnits(), model_off=lambda: True)
+    jarvis = app.build(Config(), via="ask", switches_modes=True, model_off=lambda: True)
 
     assert jarvis.modes is not None
     served = jarvis.modes.setup(mode).model

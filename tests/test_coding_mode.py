@@ -729,81 +729,9 @@ def test_jarvis_model_says_in_full_why_a_modes_model_cannot_be_named(
     )
 
 
-@pytest.mark.usefixtures("installed")
-def test_jarvis_model_switches_and_audits_it(
-    stopped_server: list[tuple[str, ...]], capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(["model", "coding"]) == 0
-
-    assert "Now in coding mode: flash-coder." in capsys.readouterr().out
-    assert modes.current() == "coding"
-    assert stopped_server == []  # a stopped server is not started by a switch
-    events = [json.loads(line) for line in paths.audit_file().read_text().splitlines()]
-    assert events[-1]["event"] == "mode_switched"
-    assert (events[-1]["to"], events[-1]["by"], events[-1]["via"]) == ("coding", "owner", "cli")
-
-    assert main(["model", "coding"]) == 0
-    assert "Already in coding mode" in capsys.readouterr().out
-
-
-@pytest.mark.usefixtures("installed")
-def test_a_running_server_is_restarted_by_a_switch(monkeypatch: pytest.MonkeyPatch) -> None:
-    ran = _systemd(monkeypatch, "active")
-
-    class Server:
-        @staticmethod
-        def status() -> str:
-            return "loaded"
-
-        @staticmethod
-        def load() -> bool:
-            return True
-
-    def strata(_cfg: Config) -> Server:
-        return Server()
-
-    monkeypatch.setattr(cli_status, "strata_client", strata)
-
-    assert main(["model", "coding"]) == 0
-
-    assert ("daemon-reload",) in ran
-    # Not `restart`, which would start a server that somebody turned off a moment ago.
-    assert ran[-1] == ("try-restart", services.STRATA_UNIT)
-
-
-@pytest.mark.usefixtures("installed")
-@pytest.mark.parametrize(
-    ("state", "said"),
-    [("loaded", "flash-coder, loaded in "), ("loading", "flash-coder, still loading.")],
-)
-def test_the_switch_line_says_only_what_the_server_reported(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], state: str, said: str
-) -> None:
-    _systemd(monkeypatch, "active")
-    answers = iter(["loaded"])  # before the restart: the old model was in memory
-
-    class Server:
-        @staticmethod
-        def status() -> str:
-            return next(answers, state)
-
-        @staticmethod
-        def load() -> bool:
-            return True
-
-    def strata(_cfg: Config) -> Server:
-        return Server()
-
-    monkeypatch.setattr(cli_status, "strata_client", strata)
-
-    assert main(["model", "coding"]) == 0
-
-    assert said in capsys.readouterr().out
-
-
 @pytest.mark.usefixtures("stopped_server")
 def test_a_restart_in_coding_mode_keeps_the_coding_models_profile(installed: Config) -> None:
-    assert main(["model", "coding"]) == 0
+    modes._write_state(modes.State("coding"))
     services.strata_profile_file().unlink()
 
     cli_lifecycle._refresh_strata()  # what `jarvisctl restart` runs first
@@ -959,45 +887,18 @@ class _Up:
         return True
 
 
-def _process(cfg: Config, unit: _Unit) -> AgentModes:
-    """The modes of one Jarvis process: its own switcher and mark, the shared state and unit."""
-    switcher = modes.Switcher(cfg, unit, lambda _cfg: _Up(), AuditLog(None), sleep=lambda _s: None)
-
-    def unexpected_setup(_mode: modes.Mode, _chat: config.ChatConfig | None) -> Setup:
-        pytest.fail("switching modes here must not build an agent")
-
-    return AgentModes(switcher, unexpected_setup)
-
-
-def test_a_switch_never_cuts_a_request_another_jarvis_process_is_answering(
-    installed: Config,
-) -> None:
-    unit = _Unit()
-    chat, voice = _process(installed, unit), _process(installed, unit)
-
-    with chat.answering():
-        refused = voice.switch("coding", lambda _line: None)
-        mine = chat.switch("coding", lambda _line: None)  # the request's own switch is made
-        back = voice.switch("normal", lambda _line: None)
-
-    assert refused == modes.BUSY
-    assert not mine
-    assert back == modes.BUSY
-    assert (unit.restarts, modes.current()) == (1, "coding")
-
-
 def test_a_missing_model_file_is_the_one_of_the_mode_jarvis_is_in(
     installed: Config, tmp_path: Path
 ) -> None:
     model = mode_model(installed, "k")
-    _process(installed, _Unit()).switch("coding", lambda _line: None)
+    modes._write_state(modes.State("coding"))
     assert not model.file_missing()
 
     (tmp_path / "models" / "coder.gguf").unlink()  # the coding model's drive went away
 
     assert model.file_missing()
     assert model.served_file() == tmp_path / "models" / "coder.gguf"
-    _process(installed, _Unit()).switch("normal", lambda _line: None)
+    modes._write_state(modes.State("normal"))
     assert not model.file_missing()  # the usual model's file is there
 
 
@@ -1071,7 +972,7 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
     cfg = installed.model_copy(update={"spotify": config.SpotifyConfig(client_id="id")})
 
-    built = build(cfg, via="ask", units=_Unit(), model_off=lambda: True)
+    built = build(cfg, via="ask", switches_modes=True, model_off=lambda: True)
 
     assert built.modes is not None
     assert built.switcher is not None
@@ -1090,44 +991,6 @@ def test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made() -> 
 
     assert _tool_results(model.seen[1])[0].startswith("Not run:")
     assert kept.switched == ["coding"]  # made by the call of a reply that arrived whole
-
-
-def test_a_request_that_starts_keeps_its_mark_unless_coding_mode_idled_too_long(
-    installed: Config,
-) -> None:
-    unit = _Unit()
-    chat, other = _process(installed, unit), _process(installed, unit)
-    chat.switch("coding", lambda _line: None)
-
-    with chat.answering():
-        chat.rest(lambda _line: None)  # coding mode was just used: nothing to go back from
-        meanwhile = other.switch("normal", lambda _line: None)
-
-    assert meanwhile == modes.BUSY
-    assert modes.current() == "coding"
-
-
-def test_the_idle_return_a_request_makes_leaves_it_holding_its_mark(
-    installed: Config, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    unit = _Unit()
-    cfg = installed.model_copy(
-        update={"coding": installed.coding.model_copy(update={"back_after_s": 60.0})}
-    )
-    chat, other = _process(cfg, unit), _process(cfg, unit)
-    chat.switch("coding", lambda _line: None)
-
-    def idle(_cfg: Config, _now: float | None = None) -> bool:
-        return modes.current() == "coding"  # until it was left, it has idled too long
-
-    monkeypatch.setattr(modes, "idle_too_long", idle)
-
-    with chat.answering():
-        chat.rest(lambda _line: None)
-        after = other.switch("coding", lambda _line: None)
-
-    assert modes.current() == "normal"  # gone back, and the request still keeps switches out
-    assert after == modes.BUSY
 
 
 def test_both_modes_of_one_jarvis_drive_the_same_browser(
@@ -1155,7 +1018,7 @@ def test_both_modes_of_one_jarvis_drive_the_same_browser(
         }
     )
 
-    built = build(cfg, via="ask", units=_Unit())
+    built = build(cfg, via="ask", switches_modes=True)
     assert built.modes is not None
     before = len(made)  # the normal mode's, and those of the checks of the config (never started)
     coding = built.modes.setup("coding")
@@ -1172,7 +1035,7 @@ def test_what_a_search_found_before_a_switch_is_still_found_after_it(
     net = Net()
     wire(monkeypatch, httpx.Client(transport=httpx.MockTransport(net.handle)))
     monkeypatch.setattr("jarvis_host.app.voice_busy", lambda: False)
-    built = build(installed, via="ask", units=_Unit())
+    built = build(installed, via="ask", switches_modes=True)
     assert built.modes is not None
     normal = built.modes.setup("normal").registry
     coding = built.modes.setup("coding").registry
@@ -1239,9 +1102,9 @@ def test_the_bias_against_openers_follows_the_model_of_the_mode_jarvis_is_in(
     model = mode_model(installed, "k")
     assert model.bias_of is not None
     assert set(model.bias_of()) == {"5"}
-    _process(installed, _Unit()).switch("coding", lambda _line: None)
+    modes._write_state(modes.State("coding"))
     assert set(model.bias_of()) == {"9"}
-    _process(installed, _Unit()).switch("normal", lambda _line: None)
+    modes._write_state(modes.State("normal"))
 
 
 def test_a_coding_setting_left_out_of_the_file_takes_coding_modes_own_shipped_value(

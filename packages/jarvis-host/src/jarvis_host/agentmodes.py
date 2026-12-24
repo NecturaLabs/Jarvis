@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
     from jarvis.agent import Setup
     from jarvis.config import ChatConfig
+    from jarvis_host.switching import Switcher
 
 
 class AgentModes:
@@ -19,7 +20,7 @@ class AgentModes:
 
     def __init__(
         self,
-        switcher: mode_state.Switcher | None,
+        switcher: Switcher | None,
         make: Callable[[mode_state.Mode, ChatConfig | None], Setup],
         *,
         fixed: mode_state.Mode | None = None,
@@ -164,7 +165,7 @@ def _pick_live_setup(
 
 
 def voice_modes(
-    switcher: mode_state.Switcher | None,
+    switcher: Switcher | None,
     setup: Callable[[mode_state.Mode, ChatConfig | None], Setup],
     *,
     pc_enabled: Callable[[], bool] | None,
