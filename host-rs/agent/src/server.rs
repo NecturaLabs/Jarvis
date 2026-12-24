@@ -117,7 +117,7 @@ struct Asks {
 }
 
 /// How often a stop is looked for while the server answers.
-const LOOK: Duration = Duration::from_millis(20);
+const LOOK: Duration = Duration::from_millis(5);
 
 impl Model for Asks {
     fn is_loaded(&self) -> Option<bool> {

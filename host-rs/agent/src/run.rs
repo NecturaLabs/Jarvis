@@ -49,7 +49,7 @@ use crate::{
 };
 
 /// How often a stop is looked for, and how often the engine hears that the model still loads.
-const LOOK: Duration = Duration::from_millis(20);
+const LOOK: Duration = Duration::from_millis(5);
 const WAITS: Duration = Duration::from_secs(2);
 /// For the engine to end a request that was stopped, and past its time to end it by itself.
 const ENDS: Duration = Duration::from_secs(5);
