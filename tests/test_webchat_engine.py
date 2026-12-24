@@ -26,7 +26,6 @@ from webchat_engine import (
 )
 
 from jarvis import contract
-from jarvis.client import documents
 from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
@@ -657,7 +656,7 @@ def test_documents_are_made_and_cleaned_inside_the_sandbox(
     fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
     calls = [
         called(name, f"{name}-{ext}", **args)
-        for ext in ("docx", "xlsx", *(["pdf"] if documents.can_read_pdf() else []))
+        for ext in ("docx", "xlsx", *(["pdf"] if shutil.which("pdftotext") else []))
         for name, args in (
             ("create_document", {"output": f"in/a.{ext}", "title": "Visit", "fields": fields}),
             (f"redact_{ext}", {"path": f"in/a.{ext}", "output": f"b.{ext}", "fields": ["email"]}),

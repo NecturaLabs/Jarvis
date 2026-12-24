@@ -1171,6 +1171,55 @@ fn a_document_is_made_only_as_a_new_file_of_the_folder() {
 }
 
 #[test]
+fn a_document_stays_in_the_folder_and_out_of_the_settings_of_agents() {
+    let account = Account::new("");
+    let mut bench = account.serves();
+    let space = account.at("workspace");
+    fs::create_dir_all(space.join(".claude")).unwrap();
+    fs::create_dir_all(space.join("a/.jarvis")).unwrap();
+    std::os::unix::fs::symlink(account.at(""), space.join("up")).unwrap();
+    let fields = json!([{"name": "City", "value": "North"}]);
+    let form = |output: &str| json!({"output": output, "title": "Tides", "fields": fields});
+    let change = json!([{"action": "set", "target": "City", "value": "South"}]);
+    let change =
+        |path: &str, output: &str| json!({"path": path, "output": output, "changes": change});
+    assert_eq!(
+        bench.call("create_document", form("a/own.docx"))["ok"],
+        true
+    );
+    for place in [
+        "../x.docx",
+        "/x.docx",
+        ".claude/x.docx",
+        "a/.jarvis/x.docx",
+        "up/x.docx",
+        "x.txt",
+    ] {
+        let said = bench.call("create_document", form(place));
+        assert_eq!(said["ok"], false, "{place}: {said}");
+        for asked in [change("a/own.docx", place), change(place, "new.docx")] {
+            let said = bench.call("edit_document", asked);
+            assert_eq!(said["ok"], false, "{place}: {said}");
+        }
+    }
+    let source = fs::read(space.join("a/own.docx")).unwrap();
+    let said = bench.call("edit_document", change("a/own.docx", "new.pdf"));
+    assert_eq!(said["ok"], false, "{said}");
+    let said = bench.call(
+        "redact_xlsx",
+        json!({"path": "a/own.docx", "output": "new.docx", "fields": ["email"]}),
+    );
+    assert_eq!(said["ok"], false, "{said}");
+    assert!(!space.join("new.docx").exists());
+    let said = bench.call("edit_document", change("a/own.docx", "new.docx"));
+    assert_eq!(said["ok"], true, "{said}");
+    assert_eq!(fs::read(space.join("a/own.docx")).unwrap(), source);
+    // A copy never replaces a file.
+    let said = bench.call("edit_document", change("a/own.docx", "new.docx"));
+    assert_eq!(said["ok"], false, "{said}");
+}
+
+#[test]
 fn no_document_is_made_where_the_words_only_read() {
     let account = Account::new("");
     let mut bench = account.serves_with(json!({"words": "What are the tides?"}));

@@ -31,7 +31,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
-      - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/*persona.py"
@@ -197,7 +196,6 @@ on:
       - "packages/jarvis-host/src/jarvis_host/reader/*.py"
       - "packages/jarvis-host/src/jarvis_host/reports.py"
       - "packages/jarvis-host/src/jarvis_host/rustartifacts.py"
-      - "packages/jarvis-host/src/jarvis_host/rustdocuments.py"
       - "packages/jarvis-host/src/jarvis_host/*memory*.py"
       - "packages/jarvis-host/src/jarvis_host/*notes.py"
       - "packages/jarvis-host/src/jarvis_host/*persona.py"
@@ -554,7 +552,6 @@ jobs:
           set -euo pipefail
           uv run --no-sync pytest -q tests/test_client_office.py tests/test_client_pdf.py \
             tests/test_document_cases.py
-          uv run --no-sync pytest -q tests/test_rustdocuments.py
 
       - name: Whether a call may run, by Python and by Rust, on the shared cases and random ones
         env:

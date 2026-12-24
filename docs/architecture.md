@@ -36,8 +36,7 @@ Paths are relative to either Python package.
   [`engine/`](../cli-rs/engine/README.md), runs in [`process/`](../cli-rs/process/README.md) for
   web and voice ([0073](adr/0073-jarvis-web-on-the-rust-engine.md)).
 - [`host-rs/`](../host-rs/README.md): `jarvis-web` (0070), `jarvis-tools`, `toolbox/` (0072), `logs/` (0074).
-- `client/`: `documents.py`, `rustdocuments.py`: the document tools of Jarvis Web;
-  `research.py`: gateway lookups.
+- `client/research.py`: gateway lookups.
 - `cli/webchat_cmd.py`: host. `webchat/gateway_spotify.py`, `gateway_research.py`,
   `gateway_voice.py`, `gateway_reports.py` serve devices. `gateway_filter.py`, `filterswitch.py`: ADR 0079.
 

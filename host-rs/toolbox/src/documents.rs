@@ -46,3 +46,37 @@ pub fn call(name: &str, args: &Value, setting: Value, stop: &Stop) -> Value {
         json!({"failed": made["reason"]})
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, time::Duration};
+
+    use super::*;
+
+    #[test]
+    fn nothing_is_written_once_it_is_too_late_or_was_stopped() {
+        let folder = tempfile::tempdir().unwrap();
+        let form = json!({
+            "title": "Visit", "output": "forms/visit.docx",
+            "fields": [{"name": "Mail", "value": "mira@example.org"}],
+        });
+        let call = |until: Value, stop: &Stop| {
+            let setting = json!({"workspace": folder.path(), "until": until});
+            super::call("create_document", &form, setting, stop)
+        };
+        let later = json!(Until::after(Duration::from_secs(60)));
+        let stopped = Stop::default();
+        stopped.set();
+        for (until, stop) in [
+            (json!(Until::after(Duration::ZERO)), Stop::default()),
+            (json!(0.0), Stop::default()),
+            (later.clone(), stopped),
+        ] {
+            let said = call(until, &stop);
+            assert_eq!(said, json!({"failed": "cancelled"}));
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        }
+        assert!(call(later, &Stop::default())["done"].is_string());
+        assert!(folder.path().join("forms/visit.docx").is_file());
+    }
+}

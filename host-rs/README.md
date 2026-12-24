@@ -443,7 +443,7 @@ uv run pytest tests/test_session_search.py tests/test_transcript.py tests/test_a
 uv run pytest tests/test_session_search_program.py
 uv run pytest tests/test_persona.py tests/test_owner.py
 uv run pytest tests/test_persona_program.py
-uv run pytest tests/test_rustcalc.py tests/test_rustdocuments.py tests/test_client_office.py tests/test_client_pdf.py \
+uv run pytest tests/test_rustcalc.py tests/test_client_office.py tests/test_client_pdf.py \
   tests/test_document_cases.py
 JARVIS_LOG_PROGRAM=$PWD/host-rs/target/release/examples/written uv run pytest tests/test_log_program.py
 uv run python tools/engine_tests.py

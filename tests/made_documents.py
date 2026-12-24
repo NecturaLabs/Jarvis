@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
@@ -15,13 +16,15 @@ import pypdf.filters  # ruff: ignore[unused-import] - as above
 import pytest
 from rust_relay import RELAYED, Nowhere, Relay
 
-from jarvis.client.documents import REDACTS
-from jarvis_host import rustdocuments
+from jarvis.contract import TEXTS
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+# The tool that removes values from a document of each format.
+REDACTS: Final = {"docx": "redact_docx", "xlsx": "redact_xlsx", "pdf": "redact_pdf"}
+WITHIN_S: Final = 480.0  # ten pages of a PDF take some seconds
 needs_program: Final = pytest.mark.skipif(not RELAYED, reason="needs the program's test build")
 
 
@@ -33,6 +36,22 @@ class Documents:
     folder: Path
     _numbers: Iterator[int] = field(default_factory=itertools.count)
 
+    def ask(self, name: str, args: dict[str, Any]) -> str:
+        """Have a tool make a file of `folder`, and return what is said of it.
+
+        Raises:
+            ValueError: it made none.
+        """
+        # The clock is the one that runs on while the program is stopped.
+        until = time.clock_gettime(time.CLOCK_BOOTTIME) + WITHIN_S / 2
+        setting = {"workspace": str(self.folder), "until": until}
+        said = self.relay.program.call(
+            name, args, session="documents", within=WITHIN_S, setting=setting
+        )
+        if said is None or "done" not in said:
+            raise ValueError(TEXTS["document"]["unverified"])
+        return str(said["done"])
+
     def _made(
         self, name: str, ext: str, data: bytes | None, args: dict[str, Any]
     ) -> tuple[bytes, str]:
@@ -41,7 +60,7 @@ class Documents:
         if data is not None:
             given["path"] = f"in{n}.{ext}"
             (self.folder / given["path"]).write_bytes(data)
-        said = rustdocuments.made(self.relay.program, self.folder, lambda: True, name, given)
+        said = self.ask(name, given)
         return (self.folder / given["output"]).read_bytes(), said
 
     def create(self, ext: str, args: dict[str, Any]) -> bytes:
