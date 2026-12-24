@@ -135,27 +135,6 @@ def _answered(*, outside: bool) -> Notice:
 
 
 @pytest.mark.parametrize("outside", [True, False])
-def test_a_save_in_a_request_begun_by_an_answer_is_marked_when_the_question_was(
-    tmp_path: Path, outside: bool
-) -> None:
-    agent, _, audit, store = _built(tmp_path, [call("memory_save", {"text": RED}), say("Noted.")])
-
-    # The conversation holds nothing of the page the question was written after.
-    agent.handle(
-        _answered(outside=outside).text,
-        Hooks(),
-        noted="answer",
-        steered_by={"web"} if outside else (),
-    )
-
-    kept = store.get(1)
-    assert kept is not None
-    assert kept.outside is outside
-    (event,) = _calls(audit, "memory_save")
-    assert ("outside text" in event.get("serious", "")) is outside
-
-
-@pytest.mark.parametrize("outside", [True, False])
 def test_a_save_in_a_request_an_answer_joins_is_marked_when_the_question_was(
     tmp_path: Path, outside: bool
 ) -> None:

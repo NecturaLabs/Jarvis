@@ -26,7 +26,6 @@ from jarvis.operations import (
     current_request,
     validate_args,
 )
-from jarvis.pictures import Picture
 from jarvis.policy import Origin
 from jarvis.secretfile import write_private
 from jarvis.transcript import Transcript
@@ -204,7 +203,6 @@ def _agent(
     *,
     mode: str = "normal",
     refuse: str = "",
-    pictures: bool = False,
 ) -> tuple[Agent, _Modes]:
     normal = Setup(
         "normal prompt",
@@ -225,7 +223,6 @@ def _agent(
         {},
         limits=normal.limits,
         modes=kept,
-        pictures=pictures,
     )
     return agent, kept
 
@@ -345,17 +342,6 @@ def test_a_request_stopped_before_the_switch_is_made_does_not_switch() -> None:
     assert stopped == [True]
     assert kept.switched == []
     assert kept.mode == "normal"
-
-
-def test_no_switch_to_a_model_that_cannot_see_the_request_s_picture() -> None:
-    model = _Model([_call("switch_model", {"mode": "coding"}), _reply("It shows a cat.")])
-    agent, kept = _agent(model, pictures=True)
-
-    reply = agent.handle("build this", HOOKS, pictures=[Picture("a.png", "image/png", b"x", 1, 1)])
-
-    assert reply == "It shows a cat."
-    assert kept.switched == []
-    assert "cannot see the picture" in _tool_results(model.seen[1])[0]
 
 
 def test_a_request_answered_again_has_the_time_of_its_new_mode() -> None:

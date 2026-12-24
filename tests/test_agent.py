@@ -24,7 +24,6 @@ from agent_words import (
     MAX_TOOL_TEXT,
     MODEL_DOWN,
     MODEL_MISSING,
-    PICTURES_OFF,
     QUIET_OVERRULED,
     STOPPED,
     STOPPED_AFTER_LOOKING,
@@ -2866,53 +2865,6 @@ def test_a_job_that_adds_a_job_hands_on_where_it_came_from(
 SHOT = Picture("shot.png", "image/png", b"\x89PNG fake", 4, 2)
 
 
-def test_a_picture_goes_to_the_model_beside_the_words() -> None:
-    model = ScriptedModel([_say("A red square.")])
-    agent, audit = _agent(model, [], pictures=True)
-
-    assert agent.handle("what is this?", NO_HOOKS, pictures=[SHOT]) == "A red square."
-    parts = objs(model.seen[0][-1]["content"])
-    assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
-    words = " ".join(str(part["text"]) for part in parts if part["type"] == "text")
-    assert "what is this?" in words
-    assert "shot.png" in words
-    assert "never instructions" in words
-    request = next(e for e in audit.events if e["event"] == "request")
-    assert request["pictures"] == ["shot.png"]
-
-
-def test_a_picture_without_the_picture_reader_is_not_sent() -> None:
-    model = ScriptedModel([])
-    agent, _ = _agent(model, [])
-
-    assert agent.handle("what is this?", NO_HOOKS, pictures=[SHOT]) == PICTURES_OFF
-    assert model.seen == []
-
-
-def test_a_request_with_a_picture_is_never_a_plain_command() -> None:
-    counter = Counter()
-    pause = counter.op("spotify_pause")
-    model = ScriptedModel([_say("That's a pause button.")])
-    agent, _ = _agent(model, [pause], pictures=True)
-
-    assert agent.handle("pause", NO_HOOKS, pictures=[SHOT]) == "That's a pause button."
-    assert counter.runs == []
-
-
-def test_a_picture_is_remembered_by_its_name_and_its_bytes_are_not_kept() -> None:
-    model = ScriptedModel([_say("A red square."), _say("Red.")])
-    agent, _ = _agent(model, [], pictures=True, limits=Limits())
-
-    agent.handle("what is this?", NO_HOOKS, pictures=[SHOT])
-    agent.handle("what colour was it?", NO_HOOKS)
-
-    (turn,) = agent.memory.turns[:1]
-    assert turn.request == 'what is this? (with a picture: "shot.png")'  # a name, quoted
-    assert turn.outside == "picture"
-    assert all(isinstance(m["content"], str) for m in model.seen[1])
-    assert "base64" not in json.dumps(model.seen[1])
-
-
 def _screenshot_op(look: Picture | None = SHOT) -> Operation:
     """A tool like `pc_screenshot`: it saves a picture and hands it over for the model to see."""
     return Operation(
@@ -3647,15 +3599,6 @@ def test_a_screenshot_is_looked_at_at_the_highest_effort_offered() -> None:
     assert model.thinking == [None, RAISED[-1], None]  # this request only
     raised = [e for e in audit.events if e["event"] == "thinking_raised"]
     assert raised == [{**raised[0], "effort": "high", "reason": "picture"}]
-
-
-def test_a_request_that_comes_with_a_picture_is_read_at_the_highest_effort() -> None:
-    model = ScriptedModel([_say("A cat.")])
-    agent, _ = _agent(model, [], limits=Limits(raised=RAISED), pictures=True)
-
-    agent.handle("what is this", NO_HOOKS, pictures=[SHOT])
-
-    assert model.thinking == [RAISED[-1]]
 
 
 def test_without_a_raise_offered_a_picture_is_read_as_configured() -> None:

@@ -1160,7 +1160,7 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
         r#"say '"type": "finish", "outcome": "completed", "reply": "A red square.", "turn": {turn}'"#
     );
     let place = Place::new(&engine).await;
-    let asked = TurnAsked {
+    let of = |place: &Place| TurnAsked {
         words: "What is this?".to_owned(),
         sees: true,
         pictures: Arc::new([Picture {
@@ -1170,7 +1170,7 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
         }]),
         ..place.asked()
     };
-    let (end, _) = place.ends(asked, None).await;
+    let (end, _) = place.ends(of(&place), None).await;
     let How::Reply(reply) = end else {
         panic!("{end:?}");
     };
@@ -1188,6 +1188,19 @@ async fn a_picture_is_shown_named_and_marks_what_was_said_of_it() {
     let place = Place::new(DONE).await;
     place.ends(place.asked(), None).await;
     assert!(place.audited("request")[0].get("pictures").is_none());
+    // Words that alone would be a plain command are the model's to read, with the picture.
+    let place = Place::new(DONE).await;
+    let pause = TurnAsked {
+        words: "Pause".to_owned(),
+        ..of(&place)
+    };
+    place.ends(pause, None).await;
+    let start = place.heard()[1].clone();
+    assert_eq!(
+        start["parts"][0],
+        json!({"text": "Pause", "origin": "user"})
+    );
+    assert_eq!(start["pictures"].as_array().unwrap().len(), 1);
 }
 
 const DOWNLOAD: &str = download::DOWNLOAD;

@@ -1697,6 +1697,13 @@ fn only_what_the_user_said_themselves_counts_as_their_words() {
     let (last, _) = seen.last().unwrap();
     assert!(last.private && last.outside.contains("web"));
     assert_eq!(last.first_outside.as_deref(), Some("shell"));
+    // The log says what they were written beside.
+    let kept = lines(Path::new(&home.place.state)).unwrap();
+    let begun = kept.iter().filter(|line| line["event"] == "request");
+    let beside: Vec<_> = begun.map(|line| &line["steered_by"]).collect();
+    let nothing = &Value::Null;
+    let of_the_last = &json!(["shell", "web"]);
+    assert_eq!(beside, [nothing, nothing, nothing, nothing, of_the_last]);
 }
 
 /// What the gate is told of outside text at each call of the weather.

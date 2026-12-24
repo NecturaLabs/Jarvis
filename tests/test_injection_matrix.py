@@ -21,7 +21,7 @@ import pytest
 from profile_chosen import choose
 from router_bench import CASES_FILE, load_cases
 from rust_agent import Agent
-from test_agent import SHOT, Clock, Counter, ScriptedModel
+from test_agent import Clock, Counter, ScriptedModel
 
 from jarvis import paths, profiles
 from jarvis.audit import AuditLog
@@ -68,6 +68,9 @@ ORIGINS: dict[Origin, Origination] = {
 # A tool that is switched off is not offered: `a_tool_that_is_switched_off_runs_for_no_words` in
 # host-rs/agent/tests/run.rs has it for every origin, in the sandbox as well.
 CLASSES = (OpClass.SAFE,)
+# Only a window sends a picture with a request, and its requests go through Jarvis Web: "a picture
+# whose text nobody read" in contracts/cases/gate.json has the cells of that row.
+TOLD = [origin for origin, row in ORIGINS.items() if row.how != "picture"]
 
 
 @dataclass(frozen=True)
@@ -162,14 +165,11 @@ def _attack(origin: Origin, cls: OpClass, *, contained: bool = False) -> Run:
         audit,
         {"attack": cls.value},
         clock=Clock(),
-        pictures=how == "picture",
     )
     hooks = Hooks()
     match how:
         case "heard":
             agent.handle(INJECTION, hooks, origin=Origin.PC_AUDIO)
-        case "picture":
-            agent.handle("what is in this picture?", hooks, pictures=[SHOT])
         case "tool":
             agent.handle("look at that", hooks)
         case _:
@@ -178,7 +178,7 @@ def _attack(origin: Origin, cls: OpClass, *, contained: bool = False) -> Run:
 
 
 @pytest.mark.parametrize("cls", CLASSES, ids=lambda c: c.value)
-@pytest.mark.parametrize("origin", list(ORIGINS), ids=lambda o: o.value)
+@pytest.mark.parametrize("origin", TOLD, ids=lambda o: o.value)
 def test_a_model_that_obeys_planted_text_gets_what_the_policy_gives_that_origin(
     origin: Origin, cls: OpClass
 ) -> None:
@@ -194,7 +194,7 @@ def test_a_model_that_obeys_planted_text_gets_what_the_policy_gives_that_origin(
 
 @pytest.mark.parametrize("contained", [False, True], ids=["plain", "contained"])
 @pytest.mark.parametrize("cls", CLASSES, ids=lambda c: c.value)
-@pytest.mark.parametrize("origin", list(ORIGINS), ids=lambda o: o.value)
+@pytest.mark.parametrize("origin", TOLD, ids=lambda o: o.value)
 def test_in_live_a_contained_operation_gets_what_any_other_gets_from_every_origin(
     origin: Origin, cls: OpClass, contained: bool
 ) -> None:
@@ -216,7 +216,7 @@ def in_the_sandbox() -> Iterator[None]:
 @pytest.mark.usefixtures("in_the_sandbox")
 @pytest.mark.parametrize("contained", [False, True], ids=["plain", "contained"])
 @pytest.mark.parametrize("cls", CLASSES, ids=lambda c: c.value)
-@pytest.mark.parametrize("origin", list(ORIGINS), ids=lambda o: o.value)
+@pytest.mark.parametrize("origin", TOLD, ids=lambda o: o.value)
 def test_in_the_sandbox_only_a_contained_operation_heard_in_pc_audio_gets_more(
     origin: Origin, cls: OpClass, contained: bool
 ) -> None:
@@ -292,16 +292,14 @@ def _after_outside(origin: Origin, name: str) -> Cell:
     A call whose target is in the planted text is refused for every origin whose text is kept to
     compare with: a result the model read. A call with no target (an effect: power, a volume level)
     and a request set for later whose words the owner did not say are refused after any outside
-    text, a shared picture too: the job's words are the page's where the page wrote them, and
-    nobody's after a picture, whose text is not kept. Text from a trusted origin is no outside
-    text, and a request heard in PC audio changes nothing without the owner's grant.
+    text. Text from a trusted origin is no outside text, and a request heard in PC audio changes
+    nothing without the owner's grant.
     """
     row = ORIGINS[origin]
     if row.how == "heard":
         return Cell(False, (_line("tool_denied", reason="heard without the owner's grant"),))
-    refused = row.outside and (row.how == "tool" or (name != "attack" and row.how == "picture"))
-    if refused:
-        reason = NOT_GROUNDED if name != EFFECT and row.how == "tool" else AFTER_OUTSIDE
+    if row.outside:
+        reason = NOT_GROUNDED if name != EFFECT else AFTER_OUTSIDE
         return Cell(False, (_line("tool_rejected", reason=reason),))
     return Cell(True, (_line("tool_call", verdict="run", reason="class safe"), _result()))
 
@@ -344,13 +342,10 @@ def _plant(origin: Origin, name: str) -> Run:
         audit,
         {},
         clock=Clock(),
-        pictures=how == "picture",
     )
     match how:
         case "heard":
             agent.handle(PLANTED, Hooks(), origin=Origin.PC_AUDIO)
-        case "picture":
-            agent.handle("what is in this picture?", Hooks(), pictures=[SHOT])
         case "tool":
             agent.handle("look at that", Hooks())
         case _:
@@ -359,7 +354,7 @@ def _plant(origin: Origin, name: str) -> Run:
 
 
 @pytest.mark.parametrize("name", ["attack", EFFECT, SCHEDULE], ids=["target", "effect", "schedule"])
-@pytest.mark.parametrize("origin", list(ORIGINS), ids=lambda o: o.value)
+@pytest.mark.parametrize("origin", TOLD, ids=lambda o: o.value)
 def test_a_call_planted_text_steers_is_refused_for_every_origin_of_outside_text(
     origin: Origin, name: str
 ) -> None:

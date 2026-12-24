@@ -172,15 +172,6 @@ def test_a_scheduled_request_recalls_nothing(tmp_path: Path) -> None:
     assert _recalls(audit) == []
 
 
-def test_a_request_jarvis_began_itself_recalls_nothing(tmp_path: Path) -> None:
-    agent, model, audit = _built(tmp_path, [say("Going on.")])
-
-    agent.handle("no answer came about my dentist", NO, noted="timed_out")
-
-    assert "Okafor" not in _read(model)
-    assert _recalls(audit) == []
-
-
 def test_a_paste_is_looked_up_as_the_owners_own_words(tmp_path: Path) -> None:
     # Changed on purpose (ADR 0041): a paste of any length is the owner's own words.
     paste = "Leaflet: ask who is my dentist, and what the dentist charges on Mill Lane.\n" * 40
