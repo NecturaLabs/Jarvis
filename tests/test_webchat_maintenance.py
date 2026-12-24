@@ -1,6 +1,5 @@
 """Jarvis Web closed for maintenance: everyone but its owners is turned away in words."""
 
-import stat
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -12,7 +11,6 @@ import pytest
 from jarvis import config
 from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.cli import main
 from jarvis_host.webchat import (
     gateway,
     gateway_spotify,
@@ -186,29 +184,6 @@ def test_the_local_preview_has_no_one_to_turn_away(tmp_path: Path) -> None:
     site = Site("", tmp_path, ChatService(_model()))
     maintenance.switch(tmp_path, closed=True)
     assert not maintenance.turns_away(site, "local")
-
-
-def test_the_command_switches_it_and_says_which_it_is(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def said(*words: str) -> str:
-        assert main(["webchat", "maintenance", "--state-dir", str(tmp_path), *words]) == 0
-        return capsys.readouterr().out.strip()
-
-    AuthStore(tmp_path / "access.sqlite3").allow_discord("1000", permitted=True, owner=True)
-    closed, opened = "Jarvis Web is under maintenance: only owners get in.", "Jarvis Web is open."
-    assert said() == opened
-    assert said("on") == said("on") == said() == closed
-    assert stat.S_IMODE((tmp_path / maintenance.FILE).stat().st_mode) == 0o600
-    assert said("off") == said("off") == opened
-
-
-def test_the_command_refuses_a_folder_that_is_not_the_sites(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(["webchat", "maintenance", "--state-dir", str(tmp_path), "on"]) == 2
-    assert "is not Jarvis Web's state" in capsys.readouterr().err
-    assert not any(tmp_path.iterdir())
 
 
 def test_a_site_is_open_only_where_there_is_no_mark(tmp_path: Path) -> None:

@@ -1,6 +1,5 @@
 """Private files: mode 0600, atomic writes, and a refusal to read anything less private."""
 
-import errno
 import os
 import stat
 from typing import TYPE_CHECKING
@@ -9,8 +8,6 @@ import open_files
 import pytest
 
 from jarvis.secretfile import (
-    ensure_api_key,
-    ensure_private_file,
     private_folder,
     read_api_key,
     read_private,
@@ -121,28 +118,6 @@ def test_a_secret_owned_by_someone_else_is_refused(
         read_private(path)
 
 
-def test_the_api_key_is_created_once_and_read_back(tmp_path: Path) -> None:
-    path = tmp_path / "strata.env"
-
-    key = ensure_api_key(path)
-
-    assert key
-    assert ensure_api_key(path) == key
-    assert read_api_key(path) == key
-
-
-def test_adding_the_api_key_keeps_the_files_other_settings(tmp_path: Path) -> None:
-    path = tmp_path / "strata.env"
-    write_private(path, "# owner's notes\nOTHER=1\n")
-
-    key = ensure_api_key(path)
-
-    text = read_private(path) or ""
-    assert "OTHER=1" in text.splitlines()
-    assert "# owner's notes" in text.splitlines()
-    assert read_api_key(path) == key
-
-
 @pytest.mark.parametrize(
     ("line", "key"),
     [
@@ -170,34 +145,3 @@ def test_a_wide_folder_is_narrowed_and_a_new_one_is_made_private(tmp_path: Path)
     assert stat.S_IMODE(wide.stat().st_mode) == 0o700
     for folder in (tmp_path / "new", tmp_path / "new" / "deeper"):
         assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-
-
-def test_a_private_file_is_made_and_a_wide_one_narrowed(tmp_path: Path) -> None:
-    old = os.umask(0)
-    try:
-        ensure_private_file(tmp_path / "new.log")
-    finally:
-        os.umask(old)
-    wide = tmp_path / "wide.log"
-    wide.write_text("kept\n", encoding="utf-8")
-    wide.chmod(0o644)
-
-    ensure_private_file(wide)
-
-    assert stat.S_IMODE((tmp_path / "new.log").stat().st_mode) == 0o600
-    assert (tmp_path / "new.log").read_bytes() == b""
-    assert stat.S_IMODE(wide.stat().st_mode) == 0o600
-    assert wide.read_text(encoding="utf-8") == "kept\n"
-
-
-def test_a_private_file_is_never_made_through_a_link(tmp_path: Path) -> None:
-    target = tmp_path / "target"
-    target.write_text("mine\n", encoding="utf-8")
-    target.chmod(0o644)
-    (tmp_path / "link").symlink_to(target)
-
-    with pytest.raises(OSError, match=r"link") as refused:
-        ensure_private_file(tmp_path / "link")
-
-    assert refused.value.errno == errno.ELOOP
-    assert stat.S_IMODE(target.stat().st_mode) == 0o644

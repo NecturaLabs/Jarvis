@@ -1,13 +1,14 @@
-"""`contracts/jarvisctl.json`, from which Python and Rust build `jarvisctl`'s command line."""
+"""`contracts/jarvisctl.json`, from which the program builds `jarvisctl`'s command line."""
 
+import re
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
 
-from jarvis import cliout, contract
-from jarvis.bounds import DEFAULT_LOG_RECORDS, MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
+from jarvis import contract
+from jarvis.bounds import MAX_SPEECH_SPEED, MIN_SPEECH_SPEED
 from jarvis_host import choices
-from jarvis_host.cli import parser
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -38,7 +39,8 @@ def _argument(command: str, word: str) -> Mapping[str, Any]:
     return found
 
 
-def test_only_what_both_sides_know_is_said_of_an_argument() -> None:
+def test_only_what_the_program_knows_is_said_of_an_argument() -> None:
+    source = Path("host-rs/line/src/values.rs").read_text(encoding="utf-8")
     keys = {
         *("options", "name", "to", "takes", "type", "choices", "bare", "default"),
         *("shown", "required", "one_of", "hidden", "version", "help"),
@@ -48,9 +50,8 @@ def test_only_what_both_sides_know_is_said_of_an_argument() -> None:
         assert set(one) <= keys, where
         assert ("options" in one) != ("name" in one), where
         assert one.get("takes", "one") in {"one", "optional", "any"}, where
-        assert one.get("type", "path") in parser.TYPES, where
+        assert re.search(rf'"{one.get("type", "path")}" (=>|if )', source), where
         assert "takes" in one or not {"type", "choices", "bare", "default", "name"} & set(one)
-        assert "%" not in one.get("help", ""), where  # argparse would fill it in
 
 
 @pytest.mark.parametrize(
@@ -58,7 +59,6 @@ def test_only_what_both_sides_know_is_said_of_an_argument() -> None:
     [
         ("model", "mode", choices.MODES),
         ("model", "mode", get_args(choices.Mode.__value__)),
-        ("tools", "setting", (*choices.TOOL_SWITCHES, "default")),
         ("webchat tier", "tier", tuple(contract.CHOICES["usage_tier"])),
     ],
 )
@@ -72,7 +72,4 @@ def test_the_help_states_the_limits_of_the_code() -> None:
     speeds = f"{MIN_SPEECH_SPEED:g} to {MAX_SPEECH_SPEED:g}"
     assert _argument("speed", "value")["help"].startswith(speeds)
     assert _argument("say", "--speed")["help"].startswith(speeds)
-    assert f"(default {DEFAULT_LOG_RECORDS})" in _argument("logs", "--limit")["help"]
-    assert repr(choices.TRAIT_SEPARATOR) in _argument("setup", "--traits")["help"]
-    assert cliout.AGENT_ENV in LINE["agent"]["help"]
     assert _argument("wake", "--words")["help"].count(choices.WAKE_SUFFIX) == 1

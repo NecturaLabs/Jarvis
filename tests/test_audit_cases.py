@@ -87,13 +87,3 @@ def _events(lines: str) -> list[object]:
         except ValueError:
             read.append(line)
     return read
-
-
-@pytest.mark.parametrize("case", CASES["last"], ids=operator.itemgetter("what"))
-def test_the_newest_event_is_found_as_the_shared_cases_say(
-    tmp_path: Path, case: dict[str, Any]
-) -> None:
-    for name, lines in case["before"].items():
-        (tmp_path / name).write_text(lines, encoding="utf-8")
-
-    assert audit.last_event(tmp_path / "audit.jsonl", **case["wanted"]) == case["found"]

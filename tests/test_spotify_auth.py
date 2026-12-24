@@ -1,18 +1,12 @@
 """Spotify login and token upkeep: the PKCE flow, validated tokens, refresh and its failures."""
 
 import base64
-import fcntl
 import hashlib
-import http.client
 import json
-import os
-import socket
 import stat
 import threading
-import time
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -24,14 +18,13 @@ from jarvis_host.spotify.auth import (
     SpotifyAuthError,
     SpotifyLoginExpired,
     TokenStore,
-    login,
     make_pkce,
-    scopes,
 )
 from jarvis_host.spotify.errors import NoDeviceError, SpotifyError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 DAY = 86400.0
 START = 1_800_000_000.0
@@ -62,12 +55,6 @@ def _ok(**changes: object) -> httpx.Response:
     return httpx.Response(200, json={**GOOD, **changes})
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 def _write(path: Path, **changes: object) -> None:
     record: dict[str, object] = {
         "access_token": "acc-0",
@@ -89,141 +76,12 @@ def _saved(path: Path) -> dict[str, Any]:
     return json.loads(text)
 
 
-def _get(port: int, target: str) -> int:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        conn.request("GET", target)
-        return conn.getresponse().status
-    finally:
-        conn.close()
-
-
-def _query(url: str) -> dict[str, str]:
-    return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
-
-
 def test_pkce_challenge_is_the_s256_of_the_verifier() -> None:
     verifier, challenge = make_pkce()
 
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     assert challenge == base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
     assert 43 <= len(verifier) <= 128
-
-
-def test_login_ignores_other_requests_and_waits_for_the_right_one(tmp_path: Path) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    seen: list[int] = []
-
-    def show(url: str) -> None:
-        query = _query(url)
-        assert query["code_challenge_method"] == "S256"
-        seen.append(_get(port, "/callback?code=stolen&state=wrong"))
-        seen.append(_get(port, "/elsewhere?code=x&state=" + query["state"]))
-        seen.append(_get(port, "/callback?state=" + query["state"]))
-        seen.append(_get(port, "/callback?code=the-code&state=" + query["state"]))
-
-    login(
-        "client", port, tmp_path / "token.json", show, http=accounts.client(), clock=lambda: START
-    )
-
-    assert seen == [400, 404, 400, 200]
-    assert [form["code"] for form in accounts.forms] == ["the-code"]
-    assert _saved(tmp_path / "token.json")["access_token"] == "acc-1"
-
-
-def test_login_sends_the_verifier_that_matches_the_challenge(tmp_path: Path) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    challenges: list[str] = []
-
-    def show(url: str) -> None:
-        query = _query(url)
-        challenges.append(query["code_challenge"])
-        _get(port, f"/callback?code=c&state={query['state']}")
-
-    login(
-        "client", port, tmp_path / "token.json", show, http=accounts.client(), clock=lambda: START
-    )
-
-    form = accounts.forms[0]
-    digest = hashlib.sha256(form["code_verifier"].encode("ascii")).digest()
-    assert base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii") == challenges[0]
-    assert form["redirect_uri"] == f"http://127.0.0.1:{port}/callback"
-
-
-@pytest.mark.parametrize("changes", [False, True])
-def test_login_asks_for_the_scopes_it_is_given(tmp_path: Path, changes: bool) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    asked: list[set[str]] = []
-
-    def show(url: str) -> None:
-        query = _query(url)
-        asked.append(set(query["scope"].split()))
-        _get(port, f"/callback?code=c&state={query['state']}")
-
-    wanted = scopes(playlist_changes=changes)
-    login("client", port, tmp_path / "token.json", show, http=accounts.client(), asked=wanted)
-
-    assert asked == [set(wanted)]
-    assert ("playlist-modify-private" in asked[0]) is changes
-
-
-def test_login_stores_a_private_file_with_the_authorization_time(tmp_path: Path) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    path = tmp_path / "state" / "token.json"
-
-    def show(url: str) -> None:
-        _get(port, f"/callback?code=c&state={_query(url)['state']}")
-
-    login("client", port, path, show, http=accounts.client(), clock=lambda: START)
-
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert _saved(path)["authorized_at"] == START
-
-
-def test_an_idle_connection_does_not_stop_the_login_timeout(tmp_path: Path) -> None:
-    port = _free_port()
-    idle: list[socket.socket] = []
-
-    def show(_url: str) -> None:
-        sock = socket.create_connection(("127.0.0.1", port), timeout=5)
-        idle.append(sock)
-
-    with pytest.raises(SpotifyAuthError, match="not finished in time"):
-        login(
-            "client", port, tmp_path / "token.json", show,
-            timeout_s=0.2, http=Accounts(_ok()).client(),
-        )  # fmt: skip
-    idle[0].close()
-
-
-def test_an_idle_connection_does_not_block_the_right_answer(tmp_path: Path) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    idle: list[socket.socket] = []
-
-    def show(url: str) -> None:
-        idle.append(socket.create_connection(("127.0.0.1", port), timeout=5))
-        _get(port, f"/callback?code=c&state={_query(url)['state']}")
-
-    login("client", port, tmp_path / "token.json", show, http=accounts.client())
-
-    idle[0].close()
-    assert accounts.forms
-
-
-def test_a_refusal_with_the_right_state_ends_the_login(tmp_path: Path) -> None:
-    port = _free_port()
-
-    def show(url: str) -> None:
-        _get(port, f"/callback?error=access_denied&state={_query(url)['state']}")
-
-    with pytest.raises(SpotifyAuthError, match="access_denied") as caught:
-        login("client", port, tmp_path / "token.json", show, http=Accounts(_ok()).client())
-    assert caught.value.origin is Origin.SPOTIFY
 
 
 BAD_TOKEN_ANSWERS = [
@@ -245,20 +103,6 @@ def test_a_malformed_token_answer_is_an_auth_error_on_refresh(
 
     with pytest.raises(SpotifyAuthError):
         _store(tmp_path / "token.json", Accounts(answer)).access_token()
-
-
-@pytest.mark.parametrize("answer", BAD_TOKEN_ANSWERS)
-def test_a_malformed_token_answer_is_an_auth_error_on_login(
-    tmp_path: Path, answer: httpx.Response
-) -> None:
-    port = _free_port()
-
-    def show(url: str) -> None:
-        _get(port, f"/callback?code=c&state={_query(url)['state']}")
-
-    with pytest.raises(SpotifyAuthError):
-        login("client", port, tmp_path / "token.json", show, http=Accounts(answer).client())
-    assert read_private(tmp_path / "token.json") is None
 
 
 @pytest.mark.parametrize(
@@ -371,21 +215,9 @@ def test_an_old_file_without_an_authorization_time_has_none(tmp_path: Path) -> N
     _write(path, expires_at=START)
     store = _store(path, Accounts(_ok()))
 
-    assert store.authorized_at is None
-    assert store.days_left() is None
     store.access_token()
-    assert store.authorized_at is None
 
-
-def test_days_left_counts_whole_days_to_the_six_month_limit(tmp_path: Path) -> None:
-    path = tmp_path / "token.json"
-    _write(path, authorized_at=START - 10 * DAY)
-    store = _store(path, Accounts(_ok()))
-
-    assert store.authorized_at == START - 10 * DAY
-    assert store.days_left() == 173
-    assert store.days_left(START + 173 * DAY - 1) == 0
-    assert (store.days_left(START + 183 * DAY) or 0) < 0
+    assert "authorized_at" not in _saved(path)
 
 
 def test_invalid_grant_means_log_in_again_and_keeps_the_file(tmp_path: Path) -> None:
@@ -530,93 +362,6 @@ def test_has_login_is_true_for_a_file_that_is_not_text(tmp_path: Path) -> None:
     assert store.has_login()
     with pytest.raises(SpotifyAuthError, match="log in again"):
         store.access_token()
-
-
-def test_a_busy_callback_port_is_an_auth_error_naming_the_config_key(tmp_path: Path) -> None:
-    with socket.socket() as holder:
-        holder.bind(("127.0.0.1", 0))
-        holder.listen()
-        port = int(holder.getsockname()[1])
-
-        with pytest.raises(SpotifyAuthError, match=r"in use.*spotify\.redirect_port"):
-            login("client", port, tmp_path / "token.json", lambda _url: None)
-
-
-def test_a_state_with_non_ascii_characters_is_refused_not_a_crash(tmp_path: Path) -> None:
-    accounts = Accounts(_ok())
-    port = _free_port()
-    seen: list[int] = []
-
-    def show(url: str) -> None:
-        seen.append(_get(port, "/callback?code=x&state=%C3%A9%C3%A9"))
-        _get(port, f"/callback?code=c&state={_query(url)['state']}")
-
-    login("client", port, tmp_path / "token.json", show, http=accounts.client())
-
-    assert seen == [400]
-    assert [form["code"] for form in accounts.forms] == ["c"]
-
-
-def _eventually(check: Callable[[], bool]) -> bool:
-    """Poll until `check` holds, for at most five seconds."""
-    end = time.monotonic() + 5.0
-    while time.monotonic() < end:
-        if check():
-            return True
-        threading.Event().wait(0.005)
-    return False
-
-
-def _blocked_on(inode: int) -> bool:
-    """Whether a process waits for a lock on the file with this inode, as the kernel lists it.
-
-    `/proc/locks` shows a waiter as `N: -> FLOCK ADVISORY WRITE <pid> <major>:<minor>:<inode> ...`.
-    """
-    for line in Path("/proc/locks").read_text(encoding="ascii").splitlines():
-        fields = line.split()
-        if "->" in fields and fields[-3].rpartition(":")[2] == str(inode):
-            return True
-    return False
-
-
-def test_a_login_waits_for_the_token_file_lock_before_its_exchange(tmp_path: Path) -> None:
-    # A running service refreshing the old grant holds this lock; the fresh login must not be
-    # overwritten by it, so the login sends its code only once the lock is free.
-    path = tmp_path / "token.json"
-    _write(path, access_token="old-access", refresh_token="old-refresh", authorized_at=START - DAY)
-    port = _free_port()
-    posted = threading.Event()
-    accounts = Accounts(_ok())
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        answer = accounts.handle(request)
-        posted.set()
-        return answer
-
-    def show(url: str) -> None:
-        _get(port, f"/callback?code=c&state={_query(url)['state']}")
-
-    client = httpx.Client(transport=httpx.MockTransport(handle))
-    worker = threading.Thread(
-        target=login,
-        args=("client", port, path, show),
-        kwargs={"http": client, "clock": lambda: START},
-    )
-    lock_fd = os.open(tmp_path / "token.json.lock", os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
-        worker.start()
-        assert _eventually(lambda: _blocked_on(os.fstat(lock_fd).st_ino))
-        assert not posted.is_set()
-        assert worker.is_alive()
-        assert _saved(path)["access_token"] == "old-access"
-    finally:
-        os.close(lock_fd)
-    worker.join(5)
-
-    assert not worker.is_alive()
-    assert _saved(path)["access_token"] == "acc-1"
-    assert _saved(path)["authorized_at"] == START
 
 
 def test_the_error_family_is_an_operation_failure() -> None:

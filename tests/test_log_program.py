@@ -19,12 +19,12 @@ import time
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, Self
 
+import log_lines
 import pytest
 from ctl_cases import NAMED, ask_program, environment
 
-from jarvis import contract, logfiles, logread, paths
+from jarvis import contract, logfiles, paths
 from jarvis.logline import event
-from jarvis_host import cli
 from jarvis_host.childlog import ChildLog
 
 if TYPE_CHECKING:
@@ -243,7 +243,7 @@ def test_an_event_has_the_fields_of_pythons(
     time.tzset()
 
     (ours,), (theirs,) = (
-        logread.read(root) for root in (tmp_path / "rust" / "logs", tmp_path / "python")
+        log_lines.read(root) for root in (tmp_path / "rust" / "logs", tmp_path / "python")
     )
     assert ours["ts"][-6:] == theirs["ts"][-6:]
     assert ours["pid"] == rust.pid
@@ -398,7 +398,8 @@ def test_programs_of_both_languages_write_at_once_and_lose_nothing(tmp_path: Pat
 
 
 @pytest.mark.usefixtures("host_namespace")
-def test_jarvisctl_logs_reads_both(environment: Path, capfd: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.skipif(not NAMED, reason="needs the program behind jarvisctl")
+def test_jarvisctl_logs_reads_both(environment: Path) -> None:
     root = paths.logs_dir()
     with Rust(root.parent, process="ask") as rust:
         rust.ask(do="events", count=2, labels={"channel": "ask", "source": "typed"})
@@ -408,14 +409,10 @@ def test_jarvisctl_logs_reads_both(environment: Path, capfd: pytest.CaptureFixtu
         event(logging.getLogger("jarvis.test"), "tool.call.ended", "A tool call ended", calls=9)
     logfiles.uninstall()
 
-    capfd.readouterr()
-    assert cli.main(["logs", "--request", "0123"]) == 0
-    said = capfd.readouterr().out
-    assert said.count("[ask request 0123abcd ask/typed]") == 2
-    assert said.count("[web request 0123abcd web/typed") == 1
-    if NAMED:
-        answer = ask_program(environment, "logs", "--request", "0123")
-        assert (answer.stdout, answer.returncode) == (said, 0)
+    answer = ask_program(environment, "logs", "--request", "0123")
+    assert answer.returncode == 0
+    assert answer.stdout.count("[ask request 0123abcd ask/typed]") == 2
+    assert answer.stdout.count("[web request 0123abcd web/typed") == 1
 
 
 def test_a_disk_that_takes_only_a_part_leaves_whole_lines(tmp_path: Path) -> None:
@@ -472,7 +469,7 @@ def test_a_full_model_log_moves_as_python_moves_it(tmp_path: Path) -> None:
     assert log.read_bytes() == b""
     (kept,) = (tmp_path / "logs").rglob("*-strata.log")
     assert kept.stat().st_size == files_contract["model_log_bytes"]
-    (entry,) = logread.read(tmp_path / "logs")
+    (entry,) = log_lines.read(tmp_path / "logs")
     assert (entry["event"], entry["bytes"]) == ("logs.model_log_moved", kept.stat().st_size + 4)
     assert files_contract["folder"] == paths.logs_dir().name
     assert files_contract["model_log"] == paths.strata_log_file().name

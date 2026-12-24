@@ -12,7 +12,7 @@ import test_cli
 from test_control import Loop, Mic, Model
 
 from jarvis import paths
-from jarvis_host import cli, control, modes
+from jarvis_host import control, modes
 from jarvis_host.cli import run as cli_run
 
 if TYPE_CHECKING:
@@ -238,7 +238,7 @@ def test_a_note_left_before_the_start_is_dropped_before_the_config_is_read(
     monkeypatch.setattr(cli_run, "_load_client", load)
 
     with pytest.raises(SystemExit):
-        cli.cmd_run(argparse.Namespace())
+        cli_run.cmd_run(argparse.Namespace())
 
     assert seen == [False]
 

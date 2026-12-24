@@ -16,12 +16,11 @@ import pytest
 from scripted_program import VERSION, scripts
 
 from jarvis import config_migrate, contract, logfiles, logline, paths
-from jarvis.config import Config, ToolsConfig
+from jarvis.config import ToolsConfig
 from jarvis.operations import (
     OperationStoppedError,
 )
 from jarvis_host import hostprogram, toolprogram
-from jarvis_host.cli import doctor
 from jarvis_host.toolprogram import (
     CRASHES,
     DEEPEST,
@@ -49,7 +48,6 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
 
 _CRASH = "hear()\n"  # and the script ends without an answer
 _SILENT = "while True: hear()\n"
-PYTHON = ToolsConfig.without_program()
 
 
 def _ask(
@@ -481,49 +479,6 @@ def test_the_settings_say_which_program_is_used(tmp_path: Path) -> None:
     named = ToolsConfig(program=str(tmp_path / "mine"))
     assert toolprogram.chosen(named) == tmp_path / "mine"
     assert toolprogram.chosen(ToolsConfig()) == toolprogram.BUILT
-
-
-def test_the_doctor_says_whether_the_chosen_program_can_be_used(program: Make) -> None:
-    script = program(_SILENT)
-    config = Config(tools=PYTHON.model_copy(update={"program": str(script.path)}))
-    always = (
-        "web tools, what of a page is told, videos, files, windows and programs, long-term "
-        "memory, commands, processes, artifacts, documents, sums, reminders, guides, facts about "
-        "Jarvis and switching"
-    )
-
-    assert doctor.tools_program_check(config) == (
-        [(True, f"the Rust program for {always}", "")],
-        [],
-    )
-    both = config.model_copy(update={"tools": config.tools.model_copy(update={"spotify": "rust"})})
-    (((_, what, _),), _) = doctor.tools_program_check(both)
-    assert what == f"the Rust program for {always.replace('told, ', 'told, Spotify, ')}"
-    script.path.write_text("not a program", encoding="utf-8")
-    ((ok, what, fix),), _ = doctor.tools_program_check(config)
-    assert not ok
-    assert "does not run, so none of these tools work" in what
-    assert "cargo build" in fix
-    script.path.unlink()
-    ((ok, what, fix),), notes = doctor.tools_program_check(config)
-    assert (ok, notes) == (False, [])
-    assert "there is no program at" in what
-    assert "cargo build" in fix
-
-
-def test_the_doctor_fails_without_the_program_that_decides_about_calls(program: Make) -> None:
-    script = program("")
-    tools = ToolsConfig(gate="rust", program=str(script.path))
-    decides = "the Rust program that decides about tool calls"
-    assert doctor.gate_program_check(Config(tools=tools)) == ([(True, decides, "")], [])
-    script.path.unlink()
-    ((ok, what, fix),), notes = doctor.gate_program_check(Config(tools=tools))
-    assert (ok, notes) == (False, [])
-    assert what.startswith(f"{decides}: there is no program at ")
-    assert what.endswith(", so Jarvis makes no tool call")
-    assert "cargo build" in fix
-    asked = tools.model_copy(update={"gate": "compare"})
-    assert doctor.gate_program_check(Config(tools=asked)) == ([], [])
 
 
 def test_a_program_that_was_given_up_is_used_once_it_is_built_again(

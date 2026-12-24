@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import rust_reports
+from strata_key import make_key
 from test_agent import ScriptedModel
 
 from jarvis import paths
@@ -29,9 +30,8 @@ from jarvis.config_tools import ToolsConfig
 from jarvis.operations import Operation, Result
 from jarvis.policy import Origin
 from jarvis.ratelimit import ActionRate
-from jarvis.secretfile import ensure_api_key
 from jarvis_host.activity import VOICE_VIA
-from jarvis_host.app import build, strata_key_file
+from jarvis_host.app import build
 from jarvis_host.rustgate import RustGate
 
 if TYPE_CHECKING:
@@ -224,7 +224,7 @@ def _answers(seed: int, gate: RustGate | None, monkeypatch: pytest.MonkeyPatch) 
 def test_random_requests_of_the_voice_agent_go_the_same_with_each_gate(
     seed: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ensure_api_key(strata_key_file())
+    make_key()
     python = _answers(seed, None, monkeypatch)
     gate = RustGate(Path(rust_reports.PROGRAM))
     try:

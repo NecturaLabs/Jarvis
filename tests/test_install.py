@@ -222,7 +222,7 @@ def test_the_programs_come_before_anything_is_asked_of_them(
     assert "The Rust programs are ready." in done.stdout
     assert "repaired" not in done.stdout
     target = _checkout() / "host-rs" / "target"
-    assert not hostprogram.outdated(_checkout())
+    assert not program_site.outdated(_checkout())
     assert {one.name for one in target.iterdir()} == {"programs", "release"}  # nothing is left
     assert not target.stat().st_mode & 0o022
 

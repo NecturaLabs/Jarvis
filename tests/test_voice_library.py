@@ -539,46 +539,6 @@ def _size(folder: Path) -> int:
 # --- forgetting ---------------------------------------------------------------------------------
 
 
-def test_the_library_is_listed_as_kept_and_forgotten_with_the_rest() -> None:
-    library = _library()
-    library.keep(_recording(_ns(1)))
-    library.close()
-    assert _kept()
-
-    (only,) = privacy.present([k for k in privacy.kept() if k.what == "the voice library"])
-    assert only.places == (paths.voice_library_dir(),)
-    deleted, failed = privacy.forget_everything()
-
-    assert failed == []
-    assert "the voice library" in deleted
-    assert not paths.voice_library_dir().exists()
-
-
-def test_forget_all_deletes_every_recording_and_says_how_many() -> None:
-    library = _library()
-    for day in (1, 2):
-        library.keep(_recording(_ns(day)))
-    library.close()
-
-    assert privacy.forget_voice_library(paths.voice_library_dir()) == 2
-
-    assert not paths.voice_library_dir().exists()
-    assert privacy.forget_voice_library(paths.voice_library_dir()) == 0
-
-
-def test_forget_all_never_follows_a_link_in_the_library_s_place(tmp_path: Path) -> None:
-    elsewhere = tmp_path / "elsewhere"
-    (elsewhere / "2026-12-01").mkdir(parents=True)
-    (elsewhere / "2026-12-01" / "request-1.wav").write_bytes(b"x")
-    paths.voice_library_dir().parent.mkdir(parents=True, exist_ok=True)
-    paths.voice_library_dir().symlink_to(elsewhere)
-
-    privacy.forget_voice_library(paths.voice_library_dir())
-
-    assert not paths.voice_library_dir().is_symlink()
-    assert (elsewhere / "2026-12-01" / "request-1.wav").exists()
-
-
 def test_the_days_kept_never_expire_the_library() -> None:
     from jarvis.config import PrivacyConfig  # ruff: ignore[import-outside-top-level] - this test's alone
 

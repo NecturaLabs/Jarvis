@@ -20,7 +20,7 @@ from jarvis_host.audio import (
     to_16k,
     trim_silence,
 )
-from jarvis_host.cli import WAKE_NAME
+from jarvis_host.cli.run import WAKE_NAME
 
 if TYPE_CHECKING:
     from collections.abc import Callable

@@ -508,19 +508,6 @@ def test_recall_prefers_among_equals_the_memory_used_most_lately(tmp_path: Path)
     assert _texts(found)[0] == "The owner's allotment has a shed."
 
 
-def test_memories_unused_for_a_while_are_listed_for_review(tmp_path: Path) -> None:
-    clock = Clock()
-    store = _store(tmp_path, clock)
-    store.save("The owner's bike is red.")
-    store.save("The owner's mother's birthday is 9 August.")
-    clock.now += 200 * DAY
-    store.recall("when is my mother's birthday")
-    store.save("The owner's car is a blue estate.")
-
-    assert _texts(store.unused(days=180)) == ["The owner's bike is red."]
-    assert store.unused(days=365) == []
-
-
 # --- the file ---------------------------------------------------------------------------------
 
 
