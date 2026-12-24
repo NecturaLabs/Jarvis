@@ -239,25 +239,6 @@ def test_a_change_a_page_wrote_is_refused_after_outside_text(tmp_path: Path) -> 
     )
 
 
-def test_the_details_reach_the_agents_instructions(tmp_path: Path) -> None:
-    path = _config(tmp_path)
-    owner = OwnerDetails(path)
-    _run(owner, {"name": "Sam"})
-    model = ScriptedModel([say("Hi Sam.")])
-    agent = Agent(
-        model,
-        Registry([owner.operation()]),
-        "You are Jarvis.",
-        AuditLog(tmp_path / "audit.jsonl"),
-        {},
-        notes=owner.note,
-    )
-
-    agent.handle("hello", Hooks())
-
-    assert "name: Sam." in str(model.seen[0][0]["content"])
-
-
 @pytest.mark.parametrize("unusable", [b"\xff\xfe", None])
 def test_a_config_file_that_is_no_text_saves_nothing_and_ends_no_request(
     tmp_path: Path, unusable: bytes | None

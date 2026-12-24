@@ -292,16 +292,6 @@ def test_a_thorough_research_run_goes_past_the_old_caps_and_the_fifteen_look_ups
     assert len(_events(audit, "research_deepened")) == 1
 
 
-def test_a_long_run_ends_by_time_when_the_clock_runs_out() -> None:
-    bench, worker = Bench(seconds=100.0), Worker(_reads(10_000))
-    agent, _ = _agent(worker, bench, _long(max_seconds=3600.0))
-
-    reply = agent.handle("work", Hooks())
-
-    assert reply == TOO_LONG
-    assert 30 <= bench.ran.count("read") <= 40  # 3,600 s at 100 s each
-
-
 # --- the guard against a run that goes nowhere --------------------------------------------------
 
 

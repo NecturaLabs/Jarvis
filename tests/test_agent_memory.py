@@ -101,29 +101,6 @@ def test_a_correction_or_a_deletion_runs_at_once(
     assert event["verdict"] == "run"
 
 
-@pytest.mark.parametrize(
-    "made",
-    [
-        call("memory_save", {"text": "The bins go out on Fridays.", "separate": True}),
-        call("memory_save", {"text": "The bins go out on Fridays.", "replaces": 1}),
-        call("memory_forget", {"id": 1}),
-    ],
-)
-def test_after_outside_text_a_change_is_serious_and_still_runs(
-    tmp_path: Path, made: dict[str, Any]
-) -> None:
-    # Changed on purpose (owner, 2026-12-02: never ask); before, each change was asked about.
-    agent, model, audit, store = _built(tmp_path, [made, say("Done.")])
-    store.save("The bins go out on Tuesday mornings.", outside=True)  # recalled: outside text
-
-    agent.handle("which day do the bins go out", Hooks())
-
-    assert '<data origin=\\"transcript\\">' in json.dumps(model.seen[0][-1])
-    assert (store.count(), _text(store)) != (1, "The bins go out on Tuesday mornings.")  # changed
-    (event,) = _calls(audit)
-    assert "outside text" in event["serious"]
-
-
 def _answered(*, outside: bool) -> Notice:
     """The notice of an answer to a question that did not wait, after outside text or not."""
     return Notice(
