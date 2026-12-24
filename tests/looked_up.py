@@ -78,15 +78,17 @@ class _Programs:
 
     folder: Path
     relays: dict[int, tuple[httpx.Client, Relay[Any]]] = dataclasses.field(default_factory=dict)
+    lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
 
     def of(self, client: httpx.Client, world: World | None) -> ToolProgram:
         if not RELAYED:
             return ToolProgram(self.folder / "none")
-        if id(client) not in self.relays:
-            folder = self.folder / f"program-{len(self.relays)}"
-            folder.mkdir()
-            self.relays[id(client)] = client, Relay(Handled(client), folder, world)
-        return self.relays[id(client)][1].program
+        with self.lock:  # requests side by side ask for the same one
+            if id(client) not in self.relays:
+                folder = self.folder / f"program-{len(self.relays)}"
+                folder.mkdir()
+                self.relays[id(client)] = client, Relay(Handled(client), folder, world)
+            return self.relays[id(client)][1].program
 
 
 _NOW: list[_Programs] = []
