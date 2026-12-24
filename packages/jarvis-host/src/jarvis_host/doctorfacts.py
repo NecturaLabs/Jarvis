@@ -1,15 +1,8 @@
 """What only Python can tell `jarvisctl doctor`, a Rust program (`host-rs/ctl/src/doctor/`).
 
-`python -P -m jarvis_host.doctorfacts '{"wake": ["/a.onnx"], "server": true}'` prints one line of
-JSON with an answer for each thing it was asked and nothing else:
-
-- `wake`: the wake word models of these files that do not load, each with the reason. ONNX Runtime
-  loads them as the voice service would.
-- `server`: the check of a model server on another computer, or of one that other computers use:
-  whether it is right, what is said of it, and how to mend it. `wait` in the question gives it time
-  to start.
-- `state`: the state of the model server on this computer, or null, at an address that the Rust
-  program cannot ask. `wait` as above.
+`python -P -m jarvis_host.doctorfacts '{"wake": ["/a.onnx"]}'` prints one line of JSON:
+under `wake`, the wake word models of these files that do not load, each with the reason. ONNX
+Runtime loads them as the voice service would.
 
 It starts nothing, and no model but those small ones is loaded.
 """
@@ -32,14 +25,6 @@ def told(asked: dict[str, Any]) -> dict[str, object]:
 
         errors = wake_load_errors([Path(path) for path in wake])
         answers["wake"] = {str(path): why for path, why in errors.items()}
-    if server := asked.get("server"):
-        from jarvis_host.cli import doctor  # ruff: ignore[import-outside-top-level] - as above
-
-        answers["server"] = doctor.far_server_check(doctor.load_config(), wait=server == "wait")
-    if state := asked.get("state"):
-        from jarvis_host.cli import doctor  # ruff: ignore[import-outside-top-level] - as above
-
-        answers["state"] = doctor.waited_status(doctor.load_config(), wait=state == "wait")
     return answers
 
 

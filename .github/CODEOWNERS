@@ -29,7 +29,6 @@
 /packages/jarvis/src/jarvis/redact.py          @Nectura
 /packages/jarvis/src/jarvis/logline.py         @Nectura
 /packages/jarvis/src/jarvis/logfiles.py        @Nectura
-/packages/jarvis/src/jarvis/logread.py         @Nectura
 /packages/jarvis/src/jarvis/steplog.py         @Nectura
 /packages/jarvis/src/jarvis/secretfile.py      @Nectura
 /packages/jarvis/src/jarvis/config.py          @Nectura
@@ -50,7 +49,6 @@
 /cli-rs/secrets/                               @Nectura
 /packages/jarvis/src/jarvis/transcript.py      @Nectura
 /packages/jarvis/src/jarvis/statefile.py       @Nectura
-/packages/jarvis-host/src/jarvis_host/toolswitch.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/app.py                 @Nectura
 /packages/jarvis-host/src/jarvis_host/agentmodes.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/notes.py               @Nectura
@@ -84,9 +82,6 @@
 /packages/jarvis-host/src/jarvis_host/wakeclips.py           @Nectura
 /packages/jarvis-host/src/jarvis_host/privacy.py             @Nectura
 /packages/jarvis-host/src/jarvis_host/hostprogram.py         @Nectura
-/packages/jarvis-host/src/jarvis_host/programbuilds.py       @Nectura
-/packages/jarvis-host/src/jarvis_host/update.py              @Nectura
-/packages/jarvis-host/src/jarvis_host/unfinished.py          @Nectura
 /packages/jarvis-host/src/jarvis_host/engineagent.py         @Nectura
 /packages/jarvis-host/src/jarvis_host/enginechoice.py        @Nectura
 /packages/jarvis-host/src/jarvis_host/enginecalls.py         @Nectura

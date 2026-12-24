@@ -50,7 +50,7 @@ installed for the commands that are needed least often and matter most when they
 ## Consequences
 
 - **Good:** the comparison found faults in Python, too, which are fixed there as well.
-- **Bad:** two copies until Python's is removed. A Strata whose server is always off stays old.
+- **Bad:** two copies until Python's is removed (it is, see the last amendment). A Strata whose server is always off stays old.
 - An edit of the checkout during an update still keeps it from going back, as before, and the voice service then stays
   off until the user has looked at it.
 
@@ -100,3 +100,18 @@ contract. Both had to agree on every shortened option and every number.
 - **`run`, `speech` and `webchat serve` look as they did**, so a program that is behind its checkout still starts the services.
 - **`say` and `speech-test` need the program of their checkout**, as every other command does: the names of the arguments
   belong to one version. Until now an older program started them all the same.
+
+## Amendment (2026-12-24): Python's `jarvisctl` is gone
+
+The program answers every line, so nothing asked the commands in Python any more, except their own tests.
+
+- **The commands in Python are deleted**, with what only they used: `setup`, `doctor`, `update`, `uninstall`, the settings,
+  the switches, the logs, memory and the plugins' Git. What Python still does for `jarvisctl` stays: the voice, `-p` and
+  `webchat serve`. So does `finish_update`, for one release after 1.0.
+- **What their tests held is held by the program's tests**: the cases in `contracts/cases/`, which `cargo test` puts to the
+  library, and `tests/test_ctl_*.py`, which compare the program with answers recorded from Python before it went
+  (`tests/fixtures/jarvisctl/`). A changed answer is recorded anew, and the change of the file is read like code.
+- **The services still read what they need in Python**: the settings, the run config of the model server, the state of the
+  units and the memory check that the unit of the model server runs before it starts.
+
+**Good:** there is one `jarvisctl`. **Bad:** a comparison no longer finds a mistake that the recorded answers have.
