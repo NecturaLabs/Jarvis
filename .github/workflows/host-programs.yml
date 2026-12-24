@@ -664,7 +664,8 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q -m "not local" tests/test_longterm_ops.py
-          uv run --no-sync pytest -q tests/test_memory_program.py tests/test_memory_tools_program.py \
+          uv run --no-sync pytest -q -m "not local" tests/test_memory_program.py \
+            tests/test_memory_tools_program.py \
             tests/test_memory_ops_program.py tests/test_memoryprogram.py tests/test_agent_memory.py \
             tests/test_agent_recall.py tests/test_sandbox_transcripts.py tests/test_cold_sessions.py
 
