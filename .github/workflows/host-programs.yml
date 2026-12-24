@@ -124,6 +124,21 @@ on:
       - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
+      - "packages/jarvis-host/src/jarvis_host/schedule.py"
+      - "packages/jarvis-host/src/jarvis_host/voice/due.py"
+      - "packages/jarvis-host/src/jarvis_host/rustcalc.py"
+      - "packages/jarvis/src/jarvis/calc.py"
+      - "tests/test_voice.py"
+      - "tests/test_remote.py"
+      - "tests/test_file_cases.py"
+      - "tests/test_changes_in_turn.py"
+      - "tests/test_coding_mode.py"
+      - "tests/test_rust*.py"
+      - "tests/run_*.py"
+      - "tests/made_media.py"
+      - "tests/kept_tools.py"
+      - "tests/worked_files.py"
+      - "tests/sums.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/reader_plugin.py"
@@ -285,6 +300,21 @@ on:
       - "tests/test_remote_hardening.py"
       - "tests/front_*.py"
       - "tests/*schedule*.py"
+      - "packages/jarvis-host/src/jarvis_host/schedule.py"
+      - "packages/jarvis-host/src/jarvis_host/voice/due.py"
+      - "packages/jarvis-host/src/jarvis_host/rustcalc.py"
+      - "packages/jarvis/src/jarvis/calc.py"
+      - "tests/test_voice.py"
+      - "tests/test_remote.py"
+      - "tests/test_file_cases.py"
+      - "tests/test_changes_in_turn.py"
+      - "tests/test_coding_mode.py"
+      - "tests/test_rust*.py"
+      - "tests/run_*.py"
+      - "tests/made_media.py"
+      - "tests/kept_tools.py"
+      - "tests/worked_files.py"
+      - "tests/sums.py"
       - "tests/test_artifact*.py"
       - "tests/test_ctl_*.py"
       - "tests/reader_plugin.py"
@@ -518,7 +548,7 @@ jobs:
           PYTHONPATH: tests
         run: |
           set -euo pipefail
-          uv run --no-sync pytest -q -m "not local" tests/test_schedule*.py
+          uv run --no-sync pytest -q -m "not local" tests/test_schedule*.py tests/test_voice.py
 
       - name: The shell commands' tests, with the program at work
         env:
@@ -544,7 +574,8 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q -m "not local" tests/test_pc_processes.py \
-            tests/test_pc_stats.py tests/test_pc_watch.py tests/test_pc_procwatch.py
+            tests/test_pc_stats.py tests/test_pc_watch.py tests/test_pc_procwatch.py \
+            tests/test_rustprocesses.py tests/test_rustwatch.py
 
       - name: The document tools' tests, with the program at work
         env:
@@ -622,7 +653,8 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-sync pytest -q tests/test_about.py tests/test_rustabout.py tests/test_workspace.py \
-            tests/test_remote_hardening.py tests/test_app.py tests/test_webchat_toolhost.py
+            tests/test_remote_hardening.py tests/test_app.py tests/test_webchat_toolhost.py \
+            tests/test_remote.py
 
       - name: Long-term memory, with the program at work
         env:
