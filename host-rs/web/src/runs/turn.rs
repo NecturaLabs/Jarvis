@@ -207,6 +207,8 @@ pub struct Work {
     longest: usize,
     /// When the worker last said something.
     heard: Instant,
+    /// What the engine used of a request whose worker was lost before it could say so.
+    pub uncounted: Spent,
 }
 
 impl Work {
@@ -218,6 +220,7 @@ impl Work {
             line: Vec::new(),
             longest: LONGEST_LINE,
             heard: Instant::now(),
+            uncounted: Spent::default(),
         };
         work.write(asked).await?;
         Ok(work)
@@ -272,7 +275,7 @@ impl Work {
         let over = self.follow(ticket, inbox, hears, engines, &mut engaged);
         let over = over.await;
         if let Some(engaged) = engaged {
-            engaged.end().await; // Nobody is left to hear of it.
+            self.uncounted = engaged.end().await; // Nobody is left to hear of it.
         }
         over
     }
@@ -313,7 +316,11 @@ impl Work {
                 }
                 told = next(engaged) => match told {
                     Some(told) => self.write(&told).await?,
-                    None => *engaged = None,
+                    None => {
+                        if let Some(ended) = engaged.take() {
+                            self.uncounted = ended.spent;
+                        }
+                    }
                 },
                 steers = inbox.next(), if engaged.is_none() => {
                     for steer in &steers {
@@ -503,7 +510,7 @@ pub(super) fn unasked() -> Engines {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{sync::Arc, time::Duration};
 
     use serde_json::json;
@@ -903,7 +910,7 @@ mod tests {
     }
 
     /// What the worker asks of the engine for the request `own`. `script` stands for the engine.
-    fn engine_line(folder: &Path, account: &str, request: &str, script: Option<&str>) -> Value {
+    pub fn engine_line(folder: &Path, account: &str, request: &str, script: Option<&str>) -> Value {
         let at = |name: &str| folder.join(name);
         let command = ["/bin/sh", "-c", script.unwrap_or_default()];
         let server = json!({
