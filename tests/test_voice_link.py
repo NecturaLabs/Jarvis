@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import pytest
+from agent_words import LOST, NO_ENGINE
 from scripted_program import scripts
 
-from jarvis.agent import Hooks, Steer
-from jarvis.agent.constants import LOST, NO_ENGINE
+from jarvis.hooks import Hooks, Steer
 from jarvis.model import ModelError
 from jarvis.operations import (
     Operation,

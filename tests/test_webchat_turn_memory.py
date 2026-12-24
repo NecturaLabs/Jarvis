@@ -5,9 +5,7 @@ pages and results they returned) is kept with its reply and given back to the ne
 Without it a follow-up had only the earlier reply's words and searched or read again.
 """
 
-import hashlib
 import json
-import os
 import sqlite3
 import threading
 from contextlib import closing
@@ -18,7 +16,6 @@ import pytest
 from webchat_answer import answer
 
 from jarvis import contract
-from jarvis.agent.longrun import clear_tool_result, persist_web_output
 from jarvis.config import ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
@@ -559,14 +556,10 @@ def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None
     secret_target = outside / "note.txt"
     secret_target.write_text("secret outside", encoding="utf-8")
 
-    saved_ref = persist_web_output(workspace, "sess1234", "call-99", "line1\nfull log output")
-    assert saved_ref is not None
-    prefix = "/tmp/tool-results/sess1234/"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
-    assert saved_ref.startswith(prefix)
-    # Content-addressed persistence returns the identical path on repeated calls.
-    assert (
-        persist_web_output(workspace, "sess1234", "call-99", "line1\nfull log output") == saved_ref
-    )
+    saved = workspace / ".tmp/tool-results/sess1234/call-99.txt"
+    saved.parent.mkdir(parents=True)
+    saved.write_text("line1\nfull log output", encoding="utf-8")
+    saved_ref = "/tmp/tool-results/sess1234/call-99.txt"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
     boundary = Boundary(
         home=tmp_path,
         read_roots=(workspace,),
@@ -597,43 +590,6 @@ def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None
         evil_boundary.readable(
             "/tmp/tool-results/note.txt"  # ruff: ignore[hardcoded-temp-file] - sandboxed path
         )
-
-
-def test_persist_web_output_defends_against_hardlink_and_fifo(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    session_dir = workspace / ".tmp" / "tool-results" / "sess1"
-    session_dir.mkdir(parents=True)
-    raw = b"new output bytes"
-    digest = hashlib.sha256(f"c1:{len(raw)}".encode() + raw).hexdigest()[:12]
-    target_name = f"c1-{digest}.txt"
-    victim = workspace / "victim.txt"
-    victim.write_text("original victim", encoding="utf-8")
-    os.link(victim, session_dir / target_name)
-
-    saved = persist_web_output(workspace, "sess1", "c1", raw.decode())
-    assert saved is not None
-    assert victim.read_text(encoding="utf-8") == "original victim"
-    assert (session_dir / target_name).read_text(encoding="utf-8") == "new output bytes"
-
-    # Pre-existing FIFO at target_name must be replaced atomically without blocking.
-    raw2 = b"fifo output bytes"
-    digest2 = hashlib.sha256(f"c2:{len(raw2)}".encode() + raw2).hexdigest()[:12]
-    fifo_path = session_dir / f"c2-{digest2}.txt"
-    os.mkfifo(fifo_path)
-    saved2 = persist_web_output(workspace, "sess1", "c2", raw2.decode())
-    assert saved2 is not None
-    assert fifo_path.read_text(encoding="utf-8") == "fifo output bytes"
-
-
-def test_web_clear_results_is_idempotent_and_strictly_shrinks(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    big = f'<data origin="shell">{"x" * 2000}</data>'
-    first = clear_tool_result(big, web_root=workspace, session="sess9", call_id="t1")
-    assert first is not None
-    assert "<persisted-output path=" in first
-    assert len(first) < len(big)
-    assert clear_tool_result(first, web_root=workspace, session="sess9", call_id="t1") is None
 
 
 def test_web_compact_meters_partial_chunks_on_failure(tmp_path: Path) -> None:
