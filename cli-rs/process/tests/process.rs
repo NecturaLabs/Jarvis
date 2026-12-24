@@ -3463,6 +3463,25 @@ fn more_look_ups_than_may_run_at_once_wait_for_the_first_ones() {
 }
 
 #[test]
+fn copies_of_a_call_that_differ_only_in_their_line_run_once() {
+    let glance = json!({"concurrent":true,"narrated":true});
+    let glance = definition("glance", false, glance);
+    let mut other = Other::ready();
+    other.start("r1", "Kettles?", speaking(&json!([glance])));
+    let call = other.on_to("model_call");
+    let ask = |line: &str| ("glance", json!({"query":"kettles","progress":line}));
+    let asks = [ask("Looking now."), ask("Looking again.")];
+    asks_for_all(&mut other, &call, &asks, "tool_calls");
+    let ask = other.on_to("tool_call");
+    assert_eq!(ask["args"], json!({"query":"kettles"}));
+    other.answer(&ask, "tool_result", found("Two are left."));
+    // The second does not run, and only its result says why.
+    let call = other.past_audits("model_call");
+    let rows = call["body"]["messages"].as_array().unwrap().iter();
+    assert_eq!(rows.filter(|row| row["role"] == "tool").count(), 2);
+}
+
+#[test]
 fn a_stop_ends_every_look_up_that_is_under_way() {
     let glance = definition("glance", false, json!({"concurrent":true}));
     let mut other = Other::ready();

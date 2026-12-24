@@ -157,6 +157,8 @@
   {
     "why": "A copy of a call in one message is refused as a repeat, not dropped. The call runs once in both.",
     "covered_by": [
+      "host-rs/agent/tests/run.rs::a_call_that_was_refused_twice_in_one_message_is_a_repeat_in_the_next",
+      "cli-rs/process/tests/process.rs::copies_of_a_call_that_differ_only_in_their_line_run_once",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"
     ],
     "tests": [
