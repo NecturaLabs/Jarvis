@@ -488,8 +488,7 @@ class Agent(AgentSteps):
         if not (hooks.steering() or hooks.until_heard()):
             return False
         now = self._clock()
-        turn.limit_s += now - began  # time spent waiting for the owner is theirs
-        turn.limit_s = max(turn.limit_s, now - turn.started + self._limits.max_seconds)
+        turn.goes_on(now, now - began, self._limits.max_seconds)
         turn.steps_used = 0
         turn.interrupted = bool(reply.strip())
         turn.last = turn.stuck = turn.stalled = (

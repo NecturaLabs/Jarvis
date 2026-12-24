@@ -1352,13 +1352,11 @@ impl<H: Host> Runtime<H> {
                 let read = went && result["started"] != false;
                 state.transcript |= read && web == Some("transcript");
                 state.lookups += usize::from(ok && !given.acts(name) && web == Some("web"));
-                if ok {
-                    more.allow(&result["more"]);
-                    if result["sound"] == true {
-                        let began = self.step_began;
-                        more.sound(self.host.instant().duration_since(began));
-                        speech.sounds();
-                    }
+                more.allow(&result["more"]); // also to say why it failed
+                if ok && result["sound"] == true {
+                    let began = self.step_began;
+                    more.sound(self.host.instant().duration_since(began));
+                    speech.sounds();
                 }
             }
             if let Some(text) = result["quiet"].as_str().filter(|_| defined.is_some()) {

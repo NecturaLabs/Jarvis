@@ -435,7 +435,7 @@ impl Calls<'_> {
         if self.goes_nowhere(turn, wanted, &done) {
             told.result.insert("last".into(), true.into());
         }
-        let more = self.more(turn, was_quick && turn.is_thorough);
+        let more = self.more(turn, was_quick && turn.is_thorough, done.waited);
         if let Some(more) = more {
             told.result.insert("more".into(), more);
         }
@@ -624,8 +624,10 @@ impl Calls<'_> {
         true
     }
 
-    /// What the request gets on top: that of a thorough one, or the time to say how a call went.
-    fn more(&self, turn: &mut Turn, is_deeper: bool) -> Option<Value> {
+    /// What the request gets on top, as the engine counts it, too: that of a thorough one, or the time to say
+    /// how a call went, and what the call `waited`.
+    fn more(&self, turn: &mut Turn, is_deeper: bool, waited: Duration) -> Option<Value> {
+        let waited = waited.as_secs_f64();
         let limits = self.limits();
         if is_deeper {
             let deep = limits.thorough_lookups;
@@ -639,7 +641,7 @@ impl Calls<'_> {
                 "steps": limits.deeper(),
                 "calls": limits.deeper(),
                 "lookups": lookups,
-                "seconds": seconds.max(0.0),
+                "seconds": seconds.max(0.0) + waited,
             }));
         }
         let least = if turn.has_succeeded {
@@ -647,8 +649,8 @@ impl Calls<'_> {
         } else {
             LEAST_S
         };
-        let wants = turn.lends(least)?;
-        Some(json!({"seconds": wants}))
+        let seconds = turn.lends(least).unwrap_or_default() + waited;
+        (seconds > 0.0).then(|| json!({"seconds": seconds}))
     }
 
     /// Whether a call that never ran may be made once more as it is.

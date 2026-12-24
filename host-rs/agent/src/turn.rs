@@ -252,10 +252,8 @@ impl Turn {
     /// Gives it back the time in which the user listened, and more for the words said over the answer.
     pub fn goes_on(&mut self, listened: Duration, limits: &Limits) {
         let more = self.started.elapsed() + Duration::from_secs_f64(limits.max_seconds);
-        self.limit += listened;
-        if self.limit < more {
-            (self.limit, self.lent) = (more, Duration::ZERO);
-        }
+        self.limit = (self.limit + listened).max(more);
+        self.lent = self.lent.min(self.limit - more); // the time for the new words is its own
     }
 
     /// Lets it answer for so many seconds at least, and returns how many come on top for that. Its time goes
@@ -414,6 +412,11 @@ mod tests {
         assert!(turn.left() > 10.0 && turn.lends(15.0).is_none());
         // Words over the answer begin its time anew.
         turn.started -= Duration::from_secs(12);
+        turn.goes_on(Duration::ZERO, &limits);
+        assert!(turn.lends(15.0).is_some());
+        // So do those that come while there is still much of what was lent.
+        turn.started -= Duration::from_secs(5);
+        assert!(turn.lends(15.0).is_none());
         turn.goes_on(Duration::ZERO, &limits);
         assert!(turn.lends(15.0).is_some());
     }

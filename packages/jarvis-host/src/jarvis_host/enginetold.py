@@ -269,11 +269,10 @@ class EngineTold(EngineCalls):
     def _heard_out(self, work: Work, seconds: float, *, more: bool) -> None:
         """Give the request back the time its answer played, and more for words said over it."""
         turn = work.turn
-        turn.limit_s += seconds
         if more:
-            anew = self._clock() - turn.started + self._limits.max_seconds
-            if turn.limit_s < anew:
-                turn.limit_s, turn.lent_s = anew, 0.0
+            turn.goes_on(self._clock(), seconds, self._limits.max_seconds)
+        else:
+            turn.limit_s += seconds
 
 
 def _row(entry: Mapping[str, Any]) -> dict[str, object]:

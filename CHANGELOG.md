@@ -1540,6 +1540,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A request goes on after a video that took longer than the request may. Jarvis watched it to the end and then said that
+  the request had taken too long.
+- Jarvis still gets a moment to say that a call failed when that was the last thing the request had time for.
 - A request that makes many quick calls ends at its time. Each call gave it a second more, or fifteen after an action, so
   only the number of calls ended it.
 - A video right after another one is no longer refused as if the first were still being watched, which happened when

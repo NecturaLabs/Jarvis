@@ -994,6 +994,56 @@ fn a_model_that_loads_first_gets_the_time_and_the_user_a_word() {
     assert_eq!(after.said[0], "waking");
 }
 
+/// The engine has a clock of its own. It is told what the request gets on top, whatever became of the call.
+#[test]
+fn the_engine_ends_no_request_that_still_has_time() {
+    let fails = || Err(Failed::new(How::Failed, "the service is off"));
+    let does = || Ok(Done::of("Mild."));
+    for (what, is_loaded, takes, is_wait, gives) in [
+        (
+            "a call that waits",
+            true,
+            2200,
+            true,
+            &does as &(dyn Fn() -> _ + Sync),
+        ),
+        ("a wait before a failure", true, 2200, true, &fails),
+        ("a late failure", true, 1700, false, &fails),
+        (
+            "a late call after a model loaded",
+            false,
+            1700,
+            false,
+            &does,
+        ),
+    ] {
+        let ask = Ask {
+            is_loaded: Some(is_loaded),
+            seconds: Some(2.0),
+            ..Ask::default()
+        };
+        let slow: Answers = Box::new(|stop, within| {
+            let takes = Duration::from_millis(600);
+            if within < takes {
+                return waits(stop, within);
+            }
+            thread::sleep(takes);
+            replies("I tried.")(stop, within)
+        });
+        let took = Duration::from_millis(takes);
+        let waited = if is_wait { took } else { Duration::ZERO };
+        let result = gives()
+            .map(|done| Done { waited, ..done })
+            .map_err(|failed| Failed { waited, ..failed });
+        let looks = calls(&[("weather", json!({}))]);
+        let after = ask.run(vec![looks, slow], move |_| {
+            thread::sleep(took);
+            result.clone()
+        });
+        assert_eq!(after.finish()["reply"], "I tried.", "{what}");
+    }
+}
+
 #[test]
 fn a_request_past_its_time_ends_by_itself() {
     let ask = Ask {
