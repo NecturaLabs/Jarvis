@@ -29,6 +29,7 @@ from jarvis.operations import (
     current_request,
 )
 from jarvis.policy import Origin
+from jarvis.shortcuts import Reach
 from jarvis_host import voiceagent
 from jarvis_host.voiceagent import VoiceAgent
 from jarvis_host.voicetools import VoiceTools
@@ -99,6 +100,26 @@ def _op(run: Callable[[dict[str, Any]], Result]) -> Operation:
 
 
 # --- the line -------------------------------------------------------------------------------------
+
+
+def test_the_program_hears_how_far_the_words_may_do_without_the_model(program: Make) -> None:
+    script = program("done(ask['commands'])")
+    assert _agent(script).handle("pause", Hooks()) == "none"
+    assert _agent(script).handle("pause", Hooks(commands=Reach.ANY)) == "any"
+
+
+def test_the_start_of_a_call_that_was_cut_is_read_by_its_own_tool(program: Make) -> None:
+    def whole(cut: str) -> dict[str, Any] | None:
+        return {"song": cut} if cut else None
+
+    sing = replace(_op(lambda _args: Result("")), name="sing", cut_args=whole)
+    script = program(
+        "found = [asks('cut_call', name=name, arguments=cut)"
+        " for name, cut in (('sing', 'la'), ('sing', ''), ('pc_watches', 'la'), ('gone', 'la'))]\n"
+        "done(json.dumps(found))"
+    )
+    reply = _agent(script, sing, _op(lambda _args: Result(""))).handle("sing", Hooks())
+    assert json.loads(reply) == [{"song": "la"}, None, None, None]
 
 
 def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> None:

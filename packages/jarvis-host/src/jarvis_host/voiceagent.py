@@ -212,6 +212,8 @@ class _Request:
                 said: object = not self._stopped
             case "narrate":
                 said = self._hooks.narrate(str(asked["line"]))
+            case "cut_call":
+                said = self._tools.start_of(str(asked["name"]), str(asked["arguments"]))
             case "heard":
                 self._settle()
                 said = self._hooks.heard_reply()
@@ -275,6 +277,7 @@ class VoiceAgent:
                 "echo": hooks.pc_echo,
                 "overlap": hooks.pc_overlap,
                 "wake_gap_s": hooks.pc_wake_gap_s,
+                "commands": hooks.commands.value,
             }
             try:
                 line = self._running()

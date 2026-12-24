@@ -37,6 +37,7 @@ use crate::{
     run::{Ended, Hears, Keeps, Works},
     setup::{Setup, section},
     shared::Shared,
+    shortcuts::{self, Reach},
     start::Asked,
     talk::{Talk, Tools, as_said, given, kept, note, remembered, today},
     tool::{Desk, GATE, Group, Nobody, audited},
@@ -102,6 +103,8 @@ pub struct Wish {
     pub echo: String,
     /// What PC audio did around it. None where nobody listens to that.
     pub beside: Option<Beside>,
+    /// Whether plain words may do without the model.
+    pub commands: Reach,
 }
 
 /// What PC audio did around words that a microphone heard.
@@ -443,6 +446,7 @@ impl Jarvis<'_> {
                 words,
                 when,
                 overlap: wish.beside.is_some_and(|it| it.overlap),
+                commands: wish.commands,
             };
             let tools = self.tools(talk, &setup);
             let round = Round {
@@ -548,6 +552,7 @@ struct Words<'a> {
     words: &'a str,
     when: f64,
     overlap: bool,
+    commands: Reach,
 }
 
 /// The mark that a request is being answered, which no change of the mode cuts.
@@ -648,14 +653,20 @@ impl Round<'_> {
             keeps: Some(self.keeps),
             log: log::place(),
         };
-        let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
-        talk.ahead.is_over(self.stop, left);
-        let start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
-        let mut ended = if self.stop.is_set() {
-            None
-        } else {
-            Some(works.run(&mut turn, start))
-        };
+        let plain = self.plain(&works, &mut turn, asked);
+        let answer = plain.as_ref().map_or("", |(answer, _)| answer).to_owned();
+        let mut ended = None;
+        if answer.is_empty() {
+            let left = Duration::try_from_secs_f64(turn.left()).unwrap_or_default();
+            talk.ahead.is_over(self.stop, left);
+            let mut start = self.start(&works, &mut turn, &seen, talk, asked, instructions);
+            if let Some((_, ran)) = plain {
+                start["ran"] = ran;
+            }
+            if !self.stop.is_set() {
+                ended = Some(works.run(&mut turn, start));
+            }
+        }
         talk.learns(&turn);
         if ended.as_ref().is_some_and(|it| !it.switched.is_empty()) {
             return Ok(Came::Switched(turn.into()));
@@ -673,7 +684,11 @@ impl Round<'_> {
             }
             talk.folded(chat, &seen);
         }
-        let mut text = self.ending(ended, &mut turn, talk, &seen);
+        let mut text = if answer.is_empty() {
+            self.ending(ended, &mut turn, talk, &seen)
+        } else {
+            answer
+        };
         if !turn.is_said && !text.trim().is_empty() && !self.stop.is_set() {
             self.hears.say(text.trim());
         }
@@ -703,6 +718,20 @@ impl Round<'_> {
         }
         let outcome = endings::outcome(&turn);
         Ok(Came::Over(Reply { text, outcome }, turn.into()))
+    }
+
+    /// Does what the words ask for if they are a plain command.
+    fn plain(
+        &self,
+        works: &Works<'_>,
+        turn: &mut Turn,
+        asked: &Words<'_>,
+    ) -> Option<(String, Value)> {
+        let name = self.setup.values["persona"]["name"].as_str();
+        let is_offered = |tool: &str| works.calls.tool(tool).is_some();
+        let words = (asked.words, name.unwrap_or_default());
+        let meant = shortcuts::meant(words.0, words.1, asked.commands, is_offered)?;
+        Some(works.plain(turn, meant))
     }
 
     /// The request as it begins, with what the conversation before it brings into it.

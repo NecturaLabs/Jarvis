@@ -79,6 +79,17 @@ fn timezone() -> String {
     name.unwrap_or_else(|| "UTC".into())
 }
 
+/// What the model is told of a call of which only the start arrived, whether that `was_used` or not.
+pub(crate) fn part(tool: &Operation, reply_tokens: u64, was_used: bool) -> String {
+    let letters = reply_tokens * INDEX.answer.token_characters as u64 / 100 * 100;
+    let how = match &*tool.in_parts {
+        "" => String::new(),
+        how => format!(": {how}"),
+    };
+    let said = &SAID.calls[if was_used { "part_used" } else { "part_unused" }];
+    fill(said, &[("how", &how), ("part", &(letters / 2).to_string())])
+}
+
 /// What the model is told of a call that the length of an answer cut.
 fn cut(tool: &Operation, reply_tokens: u64) -> String {
     let said = &SAID.calls;
@@ -168,7 +179,7 @@ impl Setup {
                 "origin": "own",
                 "concurrent": tool.concurrent,
                 "narrated": tool.narrated,
-                "partial": false,
+                "partial": tool.runs_cut,
                 // The gate compares every call, and its refusals are the ones told.
                 "checked": true,
                 "clamped": sorted(&tool.clamped),

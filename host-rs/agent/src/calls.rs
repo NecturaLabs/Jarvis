@@ -15,6 +15,7 @@ use crate::{
     gate::{Ready, Refused, Rules, logged},
     limits::{Limits, Thinking},
     setup::Setup,
+    start::part,
     tool::{Asked, Desk, Done, Failed, Group, How, Moment, Reference, is_trusted, prefix},
     turn::{PICTURE, Turn, found_above, saw},
 };
@@ -150,6 +151,16 @@ impl Calls<'_> {
             .map_or_else(Args::new, |tool| logged(tool, group, args, Vec::new()))
     }
 
+    /// The arguments with which a call that was `cut` runs after all.
+    pub fn start_of(&self, turn: &mut Turn, name: &str, cut: &str) -> Option<Args> {
+        self.tool(name).filter(|tool| tool.runs_cut)?;
+        let args = self.group(name)?.start_of(self.desk, name, cut)?;
+        turn.cut = name.into();
+        self.audit
+            .record("call_cut", json!({"op": name, "kept": true}));
+        Some(args)
+    }
+
     /// Decides a call. The engine counted it and checked its arguments.
     pub fn admit(&self, turn: &mut Turn, wanted: &Wanted) -> Admitted {
         if let Some(over) = self.over(turn) {
@@ -174,7 +185,7 @@ impl Calls<'_> {
         turn.calls += 1;
         let limits = self.limits();
         let deeper = if turn.is_thorough { limits.deeper() } else { 0 };
-        if turn.calls > limits.max_tool_calls + deeper {
+        if turn.calls > limits.max_tool_calls + turn.parts + deeper {
             self.audit
                 .record("tool_budget", json!({"limit": limits.max_tool_calls}));
             let words = REQUEST["no_more_calls"].as_str().unwrap_or_default();
@@ -232,7 +243,8 @@ impl Calls<'_> {
             .into_iter()
             .find(|(_, tools)| tools.iter().any(|one| one == name));
         let place = own.map_or("core", |(name, _)| name);
-        let is_away = self.limits().is_routed && place != "core" && !turn.offered.contains(place);
+        let is_there = turn.is_plain || place == "core" || turn.offered.contains(place);
+        let is_away = self.limits().is_routed && !is_there;
         let Some(group) = group.filter(|_| !is_away) else {
             self.audit
                 .record("tool_not_offered", json!({"op": name, "group": place}));
@@ -356,7 +368,7 @@ impl Calls<'_> {
             });
         turn.limit += done.waited;
         if done.has_sounded && turn.parts < MOST_PARTS {
-            // The request goes on to the next part, while this one is heard.
+            // The request goes on to the next part, while this one is heard. It takes none of its calls.
             turn.parts += 1;
             turn.limit += turn.asked.elapsed().min(LONGEST_PART);
         }
@@ -381,7 +393,13 @@ impl Calls<'_> {
         let essentials = tool.filter(|_| first).map_or("", |tool| &*tool.first_note);
         let is_new = !essentials.is_empty() && turn.introduced.insert(name.into());
         let mut note = String::new();
-        for words in [&*done.note, if is_new { essentials } else { "" }] {
+        let was_cut = tool.filter(|_| turn.cut == name);
+        let part = was_cut.map(|tool| part(tool, self.limits().reply_tokens, done.is_ok));
+        if part.is_some() {
+            turn.cut.clear();
+        }
+        let part = part.unwrap_or_default();
+        for words in [&*done.note, if is_new { essentials } else { "" }, &part] {
             if !words.is_empty() {
                 note += &format!("\n{words}");
             }

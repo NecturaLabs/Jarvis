@@ -91,7 +91,7 @@ See [Agent, policy and Spotify](reference/agent-and-policy.md).
 | `operations.py` | `Operation`, `Registry`, argument and call checks. | Accept an unknown argument or operation. |
 | `numbersource.py` | `Sources`: numbers the model was given; a sum on others is nudged (#89). | Open the gate at a cap; count a call's own arguments. |
 | `ratelimit.py` | `ActionRate`: the cap on side effects in a window, kept in `actions.json`. | Lift the cap; block forever on its lock. |
-| `shortcuts.py` | Plain spoken commands, each one call without the model. | Guess; take a new phrasing (ADR 0013). |
+| `shortcuts.py` | Plain spoken commands, each one call without the model (`contracts/shortcuts.json`). | Guess; take a new phrasing (ADR 0013). |
 | `audit.py` | `AuditLog`: append-only JSONL, 0600, rotated. | Fail or stall the caller on a write. |
 | `app.py`, `personaprompt.py` | `build`: the model client, operations, prompt (persona lines: `personaprompt`), audit log, agent. | Hold state beyond what it returns. |
 | `noaction.py` | `no_action` carries plain replies. The client and Web can also reply directly on the first step. | Act on anything. |

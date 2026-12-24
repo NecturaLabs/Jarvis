@@ -300,7 +300,7 @@ impl Kept {
             }
             event.extend(actions.limits());
             records.note_theirs(event);
-            Some(actions.refusal())
+            Some(actions.refusal().text)
         });
         taken.await.unwrap_or_else(|_| Some(UNCHECKED.to_owned()))
     }

@@ -23,6 +23,7 @@ mod said;
 pub mod server;
 pub mod setup;
 mod shared;
+pub mod shortcuts;
 pub mod start;
 pub mod talk;
 pub mod tool;

@@ -13,7 +13,7 @@
   "to_agent": {
     "ask": {
       "required": { "request": "r1", "words": "What time is it?", "origin": "owner_speech" },
-      "optional": { "recording": "/run/user/1000/request.wav", "echo": "", "overlap": true, "wake_gap_s": 2.5 }
+      "optional": { "recording": "/run/user/1000/request.wav", "echo": "", "overlap": true, "wake_gap_s": 2.5, "commands": "any" }
     },
     "ahead": { "required": { "request": "a1", "what": "conversation" }, "optional": {} },
     "stop": { "required": { "request": "r1" }, "optional": {} },
@@ -35,6 +35,7 @@
     "goes_on": { "asks": {}, "answers": [true, false] },
     "narrate": { "asks": { "line": "Let me look." }, "answers": [true, false] },
     "heard": { "asks": {}, "answers": ["It is", null] },
+    "cut_call": { "asks": { "name": "sing", "arguments": "{\"notes\": [" }, "answers": [{}, null] },
     "tool": {
       "asks": {
         "step": "facts",

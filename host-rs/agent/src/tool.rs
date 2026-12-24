@@ -754,6 +754,11 @@ pub trait Group: Send + Sync {
         })
     }
 
+    /// The arguments of a call that was `cut`, up to where they make sense by themselves. None: they never do.
+    fn start_of(&self, _desk: &Desk, _tool: &str, _cut: &str) -> Option<Args> {
+        None
+    }
+
     /// Tells what of a result the model reads.
     fn delivered(&self, _asked: &Asked<'_>, _read: &str) {}
 

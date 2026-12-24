@@ -22,7 +22,7 @@ needs no reasoning. The owner wants those to feel instant.
 Chosen option: "exact phrasings, normal path", because it can only save time, never guess: a request that is
 not exactly one of the listed phrasings, however close, goes to the model.
 
-- Each operation may list `Shortcut` phrasings (`operations.py`). `shortcuts.match` lowercases the request, drops
+- Each operation may have `Shortcut` phrasings. `shortcuts.match` lowercases the request, drops
   punctuation, politeness ("please", "can you", "could you") and the assistant's name, and then requires a full
   match. Requests over 80 characters, and requests that fit two different calls, match nothing. A minus sign
   before a number stays, written as a hyphen, a dash or a minus sign ("volume -10" is not "volume 10"), and "would you" and "will you" stay too, as they ask
@@ -49,6 +49,12 @@ not exactly one of the listed phrasings, however close, goes to the model.
   rules in `docs/adr/0003-pc-audio-is-not-the-owner.md`.
 - **Bad:** replies on this path are fixed sentences in the operation's code, and a new operation gets the fast
   path only when someone writes its phrasings and a spoken sentence.
+
+## Amendment (2026-12-24): one table for Python and Rust
+
+The phrasings are in `contracts/shortcuts.json`, one table for all tools, instead of in each operation's code. The
+Rust program that works out spoken requests (`host-rs/agent/src/shortcuts.rs`) reads the same table and does the same
+with a match: the same gate, the same audit log, and the model goes on from a result that needs words. None was added.
 
 ## Related
 

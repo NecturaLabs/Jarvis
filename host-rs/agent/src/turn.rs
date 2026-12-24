@@ -56,6 +56,10 @@ pub struct Turn {
     pub is_thorough: bool,
     /// The groups of tools that the model was offered last.
     pub offered: HashSet<String>,
+    /// The user's own words name the tool, so its group need not be asked for (`shortcuts.rs`).
+    pub is_plain: bool,
+    /// The tool of a call that runs on its start, as the rest of it was cut.
+    pub cut: String,
     /// Messages of the model with calls, and how many the last one has.
     pub message: u64,
     pub beside: usize,
@@ -136,6 +140,8 @@ impl Turn {
             thinking: limits.thinking.clone(),
             is_thorough: false,
             offered: HashSet::new(),
+            is_plain: false,
+            cut: String::new(),
             message: 0,
             beside: 1,
             calls: 0,

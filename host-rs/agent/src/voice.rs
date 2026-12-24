@@ -37,6 +37,7 @@ use crate::{
     request::{Beside, Jarvis, Reply, Wish},
     run::Hears,
     server::Servers,
+    shortcuts::Reach,
     tool::Group,
 };
 
@@ -71,6 +72,9 @@ enum Said {
         overlap: Option<bool>,
         #[serde(default)]
         wake_gap_s: Option<f64>,
+        /// Whether plain words may do without the model.
+        #[serde(default)]
+        commands: Reach,
     },
     Stop {
         request: String,
@@ -300,6 +304,7 @@ fn listen(
                 echo,
                 overlap,
                 wake_gap_s,
+                commands,
             } => {
                 ensure!(origin == "owner_speech", "nobody else may ask yet");
                 let stop = Stop::asked_by(service.clone());
@@ -314,6 +319,7 @@ fn listen(
                         overlap,
                         wake_gap_s,
                     }),
+                    commands,
                 };
                 let asks = Asks::Answer(wish);
                 if gives.send(Job { asks, stop }).is_err() {
@@ -679,10 +685,13 @@ mod tests {
         };
         assert_eq!((jobs.len(), &*wish(&jobs).words), (1, "Hi"));
         assert!(wish(&jobs).beside.is_none());
-        let over = ASK.replace("}", r#", "overlap": true, "wake_gap_s": 2.5}"#);
+        assert_eq!(wish(&jobs).commands, Reach::None);
+        let over = r#", "overlap": true, "wake_gap_s": 2.5, "commands": "any"}"#;
+        let over = ASK.replace("}", over);
         let (_, jobs) = Ends::new().hears(&[&over]);
         let beside = wish(&jobs).beside.unwrap();
         assert!(beside.overlap && beside.wake_gap_s == Some(2.5));
+        assert_eq!(wish(&jobs).commands, Reach::Any);
         let other = ASK.replace("owner_speech", "pc_audio");
         for (lines, gave) in [
             (&[ASK, ASK] as &[&str], 1),

@@ -14,10 +14,9 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 
 from pydantic import BaseModel, ValidationError
 
-from jarvis import contract
+from jarvis import contract, shortcuts
 from jarvis.operations import Operation, OperationError, Result
 from jarvis.policy import Origin
-from jarvis.shortcuts import Shortcut
 from jarvis_host.pc.processes import SESSION, WITHIN_S
 
 if TYPE_CHECKING:
@@ -32,30 +31,6 @@ HOT_C: Final[float] = _FACTS["hot_c"]  # a part at this temperature (in °C) is 
 NEARLY_FULL: Final[float] = _FACTS["nearly_full"]
 MOUNTS: Final = "/proc/self/mountinfo"
 MISSING: Final[str] = contract.PROCESSES["said"]["stats"]["missing"]
-
-
-# What a plain question names, as the part of the PC the spoken line gives the figure of.
-_PARTS = {"cpu": "cpu", "ram": "memory", "memory": "memory", "gpu": "graphics", "vram": "graphics"}
-
-
-def _plain(groups: dict[str, str]) -> dict[str, Any]:
-    """A plain question gets the short report, spoken or laid out for a window: no programs.
-
-    A question about one part (the CPU, the graphics card) gets that part's figure.
-    """
-    part = _PARTS.get(groups.get("part", ""))
-    return {"programs": False, **({"about": part} if part else {})}
-
-
-_STATS = (
-    Shortcut(r"(?:how is|hows) (?:my |the )?(?:pc|computer|system) (?:doing|running)", _plain),
-    Shortcut(r"(?:my |the )?(?:pc|computer|system) (?:stats|status|load|usage|specs)", _plain),
-    Shortcut(
-        r"(?:(?:whats|what is) (?:my |the )?)?(?P<part>cpu|gpu|vram|ram|memory) "
-        r"(?:usage|load|temperature|temp)",
-        _plain,
-    ),
-)
 
 
 class _Report(BaseModel):
@@ -123,4 +98,4 @@ class StatsOps:
 
     def operations(self) -> list[Operation]:
         """Return `pc_stats`."""
-        return [Operation.of("pc_stats", self.stats, shortcuts=_STATS)]
+        return [Operation.of("pc_stats", self.stats, shortcuts=shortcuts.of("pc_stats"))]

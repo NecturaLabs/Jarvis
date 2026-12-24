@@ -1,8 +1,8 @@
 """Requests simple enough to run without the model: "pause", "next song", "volume 40".
 
-An operation may list the exact phrasings that mean it (`Shortcut`). A request that is nothing but
-one of them goes straight to that operation, through the same policy and audit as a
-call the model proposes, and skips the model: no load, no thinking time. Anything else, however
+The exact phrasings that mean an operation are in `contracts/shortcuts.json` (`of`). A request
+that is nothing but one of them goes straight to that operation, through the same policy and audit
+as a call the model proposes, and skips the model: no load, no thinking time. Anything else, however
 close, is left to the model, so a shortcut can only ever save time, never guess. Only words spoken
 to Jarvis take one (`Reach`): typed words always reach the model.
 """
@@ -10,20 +10,22 @@ to Jarvis take one (`Reach`): typed words always reach the model.
 import enum
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from functools import partial
+from typing import TYPE_CHECKING, Any, Final
+
+from jarvis.contract import SHORTCUTS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-MAX_REQUEST_CHARS = 80
-MULTI_WORD = 2  # the fewest words of a phrasing heard without the wake word
+MAX_REQUEST_CHARS: Final[int] = SHORTCUTS["most_letters"]
+MULTI_WORD: Final[int] = SHORTCUTS["few_words"]  # the fewest of one heard without the wake word
 # "would you" and "will you" ask something ("would you like this song?"): they stay in the words.
-_OPENERS = re.compile(
-    r"^(?:(?:hey |ok |okay )?(?:please |now |just )*(?:(?:can|could) you (?:please |just )?)?)"
-)
-_CLOSERS = re.compile(r"(?: please| now| for me| thanks| thank you)+$")
-_KEPT = re.compile(r"[^a-z0-9% ]+")
-_MINUS = re.compile(r"(?<![a-z0-9])[-\u2010\u2011\u2012\u2013\u2212](?=\d)")  # a sign, not a hyphen
+_OPENERS = re.compile(SHORTCUTS["openers"])
+_CLOSERS = re.compile(SHORTCUTS["closers"])
+_DROPPED = re.compile(SHORTCUTS["dropped"])
+_MINUS = re.compile(SHORTCUTS["minus"])  # a sign, not a hyphen
+_APOSTROPHES: Final = str.maketrans("", "", SHORTCUTS["apostrophes"])
 
 
 class Reach(enum.Enum):
@@ -36,11 +38,11 @@ class Reach(enum.Enum):
 
 def normalise(text: str, names: Iterable[str] = ()) -> str:
     """Return a request as bare lowercase words: no punctuation, politeness or assistant's name."""
-    heard = _MINUS.sub(" minus ", text.casefold().replace("'", "").replace("\u2019", ""))
-    words = _KEPT.sub(" ", heard)
+    heard = _MINUS.sub(" minus ", text.casefold().translate(_APOSTROPHES))
+    words = _DROPPED.sub(" ", heard)
     words = " ".join(words.split())
     for name in names:
-        bare = " ".join(_KEPT.sub(" ", name.casefold()).split())
+        bare = " ".join(_DROPPED.sub(" ", name.casefold()).split())
         if bare:
             words = re.sub(rf"^(?:hey |ok |okay )?{re.escape(bare)} ", "", words)
             words = re.sub(rf" {re.escape(bare)}$", "", words)
@@ -59,6 +61,23 @@ class Shortcut:
 
     pattern: str
     arguments: Callable[[dict[str, str]], dict[str, Any]] = field(default=lambda _groups: {})
+
+
+def _arguments(said: dict[str, Any], groups: dict[str, str]) -> dict[str, Any]:
+    """Return the arguments of a contract's phrasing. `{"number": name}` is one that was said."""
+    return {
+        name: int(groups[value["number"]]) if isinstance(value, dict) else value
+        for name, value in said.items()
+    }
+
+
+def of(tool: str) -> tuple[Shortcut, ...]:
+    """Return the phrasings that mean a tool of Jarvis."""
+    return tuple(
+        Shortcut(said["words"], partial(_arguments, said["args"]))
+        for said in SHORTCUTS["says"]
+        if said["tool"] == tool
+    )
 
 
 @dataclass(frozen=True, slots=True)

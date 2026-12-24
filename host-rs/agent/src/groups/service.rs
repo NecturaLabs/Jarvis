@@ -11,7 +11,7 @@ use jarvis_gate::Args;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::tool::{Asked, Done, Facts, Failed, Group, How, OWN};
+use crate::tool::{Asked, Desk, Done, Facts, Failed, Group, How, OWN};
 
 /// Asks the voice service about a call of a request, by the request's name.
 pub type Asks = Box<dyn Fn(&str, Value) -> Value + Send + Sync>;
@@ -132,6 +132,11 @@ impl Group for Service {
 
     fn prepare(&self, asked: &Asked<'_>) -> Result<Args, Failed> {
         read(self.ask("prepare", asked, How::Failed)?)
+    }
+
+    fn start_of(&self, desk: &Desk, tool: &str, cut: &str) -> Option<Args> {
+        let question = json!({"what": "cut_call", "name": tool, "arguments": cut});
+        serde_json::from_value((self.0)(&desk.request, question)).ok()
     }
 
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {
