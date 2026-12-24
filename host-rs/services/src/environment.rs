@@ -6,7 +6,7 @@
 
 use std::{
     collections::HashSet,
-    fs,
+    fs, io,
     os::unix::ffi::OsStrExt as _,
     path::{Component, Path, PathBuf},
     sync::LazyLock,
@@ -27,8 +27,27 @@ static UV_FILE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!("^(?:{})$", CONTRACT.uv_files)).expect("the contract has a pattern")
 });
 
+/// Why nobody can tell whether something is at `path`. `None` when it is there or not.
+pub fn unseen(path: &Path) -> Option<io::Error> {
+    let why = fs::symlink_metadata(path).err()?;
+    let is_gone = matches!(
+        why.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    );
+    (!is_gone).then_some(why)
+}
+
+/// The same of what makes `venv` an environment, in words.
+pub fn hidden(venv: &Path) -> Option<String> {
+    let mark = venv.join(MARK);
+    unseen(&mark).map(|why| trouble(&why, &shown(&mark)))
+}
+
 /// Why the environment `venv` must not go. `None` when all that is in it is Jarvis's.
 pub fn why_it_stays(venv: &Path) -> Option<String> {
+    if let Some(why) = hidden(venv).filter(|_| !venv.is_symlink()) {
+        return Some(said("venv_unread", &[("why", why)]));
+    }
     if venv.is_symlink() || !venv.join(MARK).is_file() {
         return Some(said("venv_changed", &[]));
     }

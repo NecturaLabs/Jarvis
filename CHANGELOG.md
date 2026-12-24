@@ -1536,6 +1536,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second
+  run still knows what is left.
 - Jarvis Web no longer loses an account's look and settings when they are read at the moment they are written
   again.
 - With as many notes as Jarvis keeps, asking it to remember one that it has no longer names another note as

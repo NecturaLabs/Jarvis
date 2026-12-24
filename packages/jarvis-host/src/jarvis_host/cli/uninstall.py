@@ -60,8 +60,20 @@ class Plan:
     link: tuple[Path, Path] | None = None  # when it goes, with the environment it must lead into
 
 
+def _unseen(path: Path) -> OSError | None:
+    """Return why nobody can tell whether something is at `path`, as its folder may be shut."""
+    try:
+        path.lstat()
+    except FileNotFoundError, NotADirectoryError:
+        return None
+    except OSError as exc:
+        return exc
+    return None
+
+
 def _exists(path: Path) -> bool:
-    return path.exists() or path.is_symlink()
+    """Return whether something is at `path`; what cannot be looked at is not gone."""
+    return os.path.lexists(path) or _unseen(path) is not None
 
 
 def _config(notes: list[str]) -> config.Config | None:
@@ -105,7 +117,8 @@ def _venv(record: installed.Installed | None, notes: list[str]) -> Path | None:
     if (
         candidate.is_symlink()
         or candidate.name != ".venv"
-        or not (candidate / "pyvenv.cfg").is_file()
+        # One that cannot be looked at stays, and the record with it.
+        or not (_unseen(candidate / VENV_MARK) or (candidate / VENV_MARK).is_file())
     ):
         notes.append(said("gone_no_venv", path=candidate))
         return None
@@ -142,6 +155,8 @@ def _why_it_stays(venv: Path) -> str:
 
     No link in it is followed. One that nothing lists is somebody's own, too.
     """
+    if (hidden := _unseen(venv / VENV_MARK)) and not venv.is_symlink():
+        return said("venv_unread", why=hidden)
     if venv.is_symlink() or not (venv / VENV_MARK).is_file():
         return said("venv_changed")
     try:
@@ -242,7 +257,7 @@ def build_plan() -> Plan:
     if cfg is not None and (workspace := workspace_path(cfg.files, Path.home())).is_dir():
         plan.keep.append((workspace, said("keeps_workspace")))
     for checkout in dict.fromkeys(p.parent for p in (venv, default_checkout() / ".venv") if p):
-        if (checkout / ".git").exists():
+        if _exists(checkout / ".git"):
             plan.keep.append((checkout, said("keeps_checkout")))
     if venv is not None and (why := _why_it_stays(venv)):
         notes.append(said("gone_venv_stays", path=venv, why=why))

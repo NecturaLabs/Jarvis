@@ -201,8 +201,11 @@ def test_an_uninstall_does_and_says_what_python_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], at: int
 ) -> None:
     case = GONE["cases"][at]
-    if not any(name.startswith(f"{INSTALLED}/") for name in case.get("files", {})):
-        # A program cannot run from an environment that is gone, so both run from another one.
+    is_there = any(name.startswith(f"{INSTALLED}/") for name in case.get("files", {}))
+    if not is_there or "0" in map(
+        case.get("rights", {}).get, (INSTALLED, INSTALLED.removesuffix("/.venv"))
+    ):
+        # A program cannot run from an environment that is gone or shut, so both run from another.
         case = {"runs_from": "jarvis/.venv"} | case
 
     def ask(home: Path, patch: pytest.MonkeyPatch) -> Case:
