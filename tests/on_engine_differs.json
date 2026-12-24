@@ -14,49 +14,6 @@
     ]
   },
   {
-    "why": "The test moves a clock of its own, and the engine counts real time.",
-    "covered_by": [
-      "host-rs/agent/tests/clock.rs::a_request_that_has_no_time_left_says_so",
-      "host-rs/agent/tests/clock.rs::a_request_out_of_time_says_what_may_have_gone_through",
-      "host-rs/agent/tests/clock.rs::a_part_of_a_song_takes_no_call_and_no_time",
-      "host-rs/agent/tests/clock.rs::a_tool_knows_how_much_time_its_request_has_left",
-      "host-rs/agent/tests/run.rs::a_model_that_loads_first_gets_the_time_and_the_user_a_word",
-      "host-rs/agent/tests/run.rs::a_look_up_that_takes_all_the_time_ends_the_request",
-      "host-rs/agent/tests/run.rs::an_action_that_ends_late_still_gets_its_answer",
-      "host-rs/agent/tests/run.rs::a_call_does_not_begin_once_the_time_is_over",
-      "cli-rs/process/tests/process.rs::a_request_out_of_time_says_so_by_its_code",
-      "cli-rs/process/tests/process.rs::the_time_the_model_loads_is_not_the_requests"
-    ],
-    "tests": [
-      "test_agent.py::test_a_call_is_not_started_once_the_request_is_out_of_time",
-      "test_agent.py::test_a_request_that_waits_for_a_cold_model_gets_the_load_time_too",
-      "test_agent.py::test_a_sound_earns_no_more_time_than_one_part_takes",
-      "test_agent.py::test_after_a_slow_action_the_answer_still_gets_time",
-      "test_agent.py::test_each_model_call_may_take_only_the_time_the_request_has_left",
-      "test_agent.py::test_running_out_of_time_after_an_action_says_what_ran",
-      "test_agent.py::test_running_out_of_time_after_an_uncertain_outcome_does_not_say_nothing_was_done",
-      "test_agent.py::test_running_out_of_time_with_nothing_done_says_it_stopped",
-      "test_agent.py::test_the_room_a_song_earns_has_an_end"
-    ]
-  },
-  {
-    "why": "The engine answers a call that the length limit cut with a note, not a result, and runs none of that message's calls.",
-    "covered_by": [
-      "host-rs/agent/tests/run.rs::an_answer_that_was_cut_runs_none_of_its_calls",
-      "cli-rs/process/tests/process.rs::a_cut_call_is_told_in_the_words_of_its_tool_once",
-      "cli-rs/process/tests/process.rs::the_start_of_a_cut_call_runs_where_it_can_stand_alone"
-    ],
-    "tests": [
-      "test_agent.py::test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any[None]",
-      "test_agent.py::test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any[]",
-      "test_agent.py::test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write_in_parts",
-      "test_agent.py::test_a_cut_call_with_no_part_that_stands_alone_is_not_run",
-      "test_agent.py::test_a_screenshot_before_a_cut_call_reaches_the_model_after_that_messages_results",
-      "test_coding_mode.py::test_a_switch_in_a_reply_the_length_limit_cut_is_not_made",
-      "test_coding_mode.py::test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made"
-    ]
-  },
-  {
     "why": "The reminder after a deed that nothing shows, and what is said when it comes again, are the engine's.",
     "covered_by": [
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed",
@@ -193,21 +150,9 @@
   {
     "why": "Only with `tools = \"routed\"`: the engine loads the groups itself, so the audit has `tools_loaded` and no call of `use_tools`.",
     "covered_by": [
-      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for",
-      "host-rs/agent/tests/start.rs::classes_that_cannot_be_are_refused_by_name",
-      "cli-rs/process/tests/process.rs::a_tool_whose_group_was_not_loaded_is_told_with_how_to_get_it",
-      "cli-rs/process/tests/process.rs::the_next_request_begins_with_the_tools_the_last_one_loaded"
+      "host-rs/agent/tests/run.rs::a_tool_runs_once_the_group_it_is_in_was_asked_for"
     ],
     "tests": [
-      "test_router.py::test_a_front_end_watching_a_request_gets_its_calls_and_results",
-      "test_router.py::test_a_stuck_request_is_forced_to_answer_with_the_same_routed_tools",
-      "test_router.py::test_a_tool_of_a_group_not_asked_for_is_not_run_and_the_model_is_told_how_to_get_it",
-      "test_router.py::test_routed_budget_counts_every_group_but_a_call_counts_what_it_is_offered",
-      "test_router.py::test_the_model_is_told_which_tools_it_got_and_which_groups_do_not_exist",
-      "test_router.py::test_the_owners_class_for_use_tools_is_kept",
-      "test_router.py::test_use_tools_adds_the_groups_in_the_registry_order_whatever_the_order_asked",
-      "test_router.py::test_use_tools_is_decided_and_audited_like_any_operation",
-      "test_router.py::test_words_the_owner_steers_in_keep_the_loaded_groups",
       "test_router_bench.py::test_a_routed_request_pays_a_use_tools_call_and_is_offered_more_after_it"
     ]
   }

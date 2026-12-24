@@ -316,6 +316,35 @@ fn a_request_goes_on_in_the_mode_it_asked_for() {
     assert!(offered(&after.asked[0]) && !offered(&after.asked[2]));
 }
 
+/// Whether another call was cut with it, or the limit fell right after it.
+#[test]
+fn a_change_of_mode_in_an_answer_that_was_cut_is_made_once_it_comes_whole() {
+    let change = ("switch_model", json!({"mode": "coding"}));
+    let cut = |with: &[(&str, &str)]| -> Answers {
+        let calls = [&[("switch_model", "{\"mode\": \"coding\"}")], with].concat();
+        let calls = calls.iter().enumerate().map(|(at, (name, args))| {
+            json!({"id": format!("cut-{at}"), "type": "function",
+                "function": {"name": name, "arguments": args}})
+        });
+        let calls: Vec<_> = calls.collect();
+        Box::new(move |_, _| Ok(answer(json!({"tool_calls": calls}), "length")))
+    };
+    for with in [&[][..], &[("remember", "{\"note\": \"half a no")]] {
+        let home = Home::new(SETTINGS);
+        let answers = vec![
+            cut(with),
+            calls(std::slice::from_ref(&change)),
+            replies("Built."),
+        ];
+        let after = ask(&home, "Build me a site.", answers, &Stop::default());
+        assert_eq!(after.reply.text, "Built.");
+        let modes = after.transcript.iter();
+        let modes = modes.filter_map(|line| line["mode"].as_str());
+        assert_eq!(modes.collect::<Vec<_>>(), ["normal", "normal", "coding"]);
+        assert!(!after.events().contains(&"tool_failed"));
+    }
+}
+
 /// Types these words once the model's first call is to be decided.
 struct Types {
     steps: AtomicUsize,

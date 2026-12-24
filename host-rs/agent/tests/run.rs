@@ -4,7 +4,7 @@ mod home;
 mod script;
 
 use std::{
-    fs,
+    fs, iter,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -819,23 +819,24 @@ fn marks_of_the_history_that_the_model_copied_are_not_shown() {
 
 #[test]
 fn arguments_that_are_no_valid_object_never_run() {
-    let deep = "[".repeat(100_000);
-    let long = "1".repeat(5000);
-    for arguments in [
+    let texts = [
         "{",
-        &deep,
-        &long,
+        &"[".repeat(100_000),
+        &"1".repeat(5000),
         r#"{"when": NaN}"#,
         "5",
         r#"["now"]"#,
         r#""now""#,
-    ] {
+    ];
+    // Some servers send them as they are, not as text.
+    let raw = [json!(5), json!(["now"])];
+    for arguments in texts.map(Value::from).into_iter().chain(raw) {
+        let start: String = arguments.to_string().chars().take(20).collect();
         let call = json!({"id": "a", "type": "function",
             "function": {"name": "weather", "arguments": arguments}});
         let wrong: Answers =
             Box::new(move |_, _| Ok(answer(json!({"tool_calls": [call]}), "tool_calls")));
         let after = Ask::default().run(vec![wrong, replies("Sorry.")], nothing);
-        let start: String = arguments.chars().take(20).collect();
         assert_eq!(after.finish()["reply"], "Sorry.", "{start}");
         assert_eq!(after.line("tool_rejected")["op"], "weather", "{start}");
         assert!(!after.events().contains(&"tool_call"), "{start}");
@@ -1562,6 +1563,44 @@ fn pictures_of_a_result_come_in_order_with_names_that_break_no_note() {
     assert!(!note.contains(&"y".repeat(100)), "{told}");
 }
 
+#[test]
+fn the_model_gets_only_the_time_that_its_request_has_left() {
+    let given = Arc::new(Mutex::new(Vec::new()));
+    let gives = |then: Answers| -> Answers {
+        let given = given.clone();
+        Box::new(move |stop, within| {
+            given.lock().unwrap().push(within);
+            then(stop, within)
+        })
+    };
+    let ask = Ask {
+        seconds: Some(20.0),
+        ..Ask::default()
+    };
+    let looks = gives(calls(&[("weather", json!({}))]));
+    ask.run(vec![looks, gives(replies("Dry."))], |_| {
+        thread::sleep(Duration::from_millis(600));
+        Ok(Done::of("Dry."))
+    });
+    let given = given.lock().unwrap();
+    let whole = Duration::from_secs(20);
+    assert!(given[0] <= whole && given[0] > whole / 2, "{given:?}");
+    let took = given[0].saturating_sub(given[1]);
+    assert!(took >= Duration::from_millis(600), "{given:?}");
+}
+
+/// The limit may fall before the arguments came, or right after a call that is whole.
+#[test]
+fn a_call_alone_in_an_answer_that_was_cut_does_not_run() {
+    for args in ["", "{}"] {
+        let answers = vec![cut_after(&[("spotify_pause", args)]), replies("I left it.")];
+        let after = Ask::default().run(answers, nothing);
+        assert_eq!(after.finish()["reply"], "I left it.");
+        assert_eq!(after.line("call_cut")["op"], "spotify_pause");
+        assert!(!after.turn.has_tried && after.turn.done.is_empty());
+    }
+}
+
 const ROUTED: &str =
     "[agent]\ntools = \"routed\"\n[spotify]\nclient_id = \"0123456789abcdef0123456789abcdef\"\n";
 
@@ -1588,4 +1627,72 @@ fn a_tool_runs_once_the_group_it_is_in_was_asked_for() {
         told.contains("use_tools") && told.contains("music"),
         "{told}"
     );
+}
+
+/// The tools that were there before stay the start, so the server reads only what is new.
+#[test]
+fn groups_are_offered_in_jarviss_own_order_whichever_was_asked_for_first() {
+    let offered = [["web", "music"], ["music", "web"]].map(|groups| {
+        let ask = Ask {
+            settings: ROUTED,
+            over: vec![over(3, "And the news.", "owner_speech")],
+            ..Ask::default()
+        };
+        let loads = calls(&[("use_tools", json!({"groups": groups}))]);
+        let pause = calls(&[("spotify_pause", json!({}))]);
+        let after = ask.run(vec![loads, pause, replies("Ready.")], paused);
+        let first = offers(&after.asked[0]);
+        let next = offers(&after.asked[1]);
+        assert!(
+            next.starts_with(&first[..first.len() - 1]),
+            "{first:?} {next:?}"
+        );
+        assert!(next.contains(&"web_search") && next.contains(&"spotify_play"));
+        // Words that come meanwhile take none of them away.
+        let last = after.asked.last().unwrap();
+        assert!(last["messages"].to_string().contains("And the news."));
+        assert_eq!(offers(last), next);
+        next.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    });
+    assert_eq!(offered[0], offered[1]);
+}
+
+#[test]
+fn a_call_that_names_a_group_that_is_not_there_loads_nothing() {
+    let ask = Ask {
+        settings: ROUTED,
+        ..Ask::default()
+    };
+    let loads = calls(&[("use_tools", json!({"groups": ["web", "kettles"]}))]);
+    let after = ask.run(vec![loads, replies("Ready.")], nothing);
+    assert_eq!(after.finish()["reply"], "Ready.");
+    let told = results(&after.asked[1]).concat();
+    assert!(told.contains("groups is not valid"), "{told}");
+    assert_eq!(offers(&after.asked[1]), offers(&after.asked[0]));
+    let events = after.events();
+    assert!(events.contains(&"tool_rejected"), "{events:?}");
+    assert!(!events.contains(&"tools_loaded"), "{events:?}");
+}
+
+/// The server keeps what it has read, since the last question offers what the one before did.
+#[test]
+fn a_request_that_goes_round_in_circles_answers_with_the_tools_it_had() {
+    let ask = Ask {
+        settings: ROUTED,
+        ..Ask::default()
+    };
+    let look = || calls(&[("web_search", json!({"query": "kettles"}))]);
+    let loads = calls(&[("use_tools", json!({"groups": ["web"]}))]);
+    let looks = (0..4).map(|_| look());
+    let mut answers: Vec<_> = iter::once(loads).chain(looks).collect();
+    answers.push(replies("That is all I found."));
+    let after = ask.run(answers, |_| Ok(Done::of("One kettle.")));
+    assert_eq!(after.finish()["reply"], "That is all I found.");
+    let last = after.asked.last().unwrap();
+    assert_eq!(last["tool_choice"]["function"]["name"], "no_action");
+    assert!(offers(last).contains(&"web_search"));
+    assert_eq!(last["tools"], after.asked[1]["tools"]);
+    let events = after.events();
+    let ran = events.iter().filter(|event| **event == "tool_result");
+    assert_eq!(ran.count(), 1, "{events:?}");
 }

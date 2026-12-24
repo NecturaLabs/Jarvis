@@ -723,25 +723,6 @@ def test_the_switch_tool_can_be_denied_while_no_channel_offers_it() -> None:
     assert unknown_overrides(cfg, []) == []
 
 
-def test_a_switch_in_a_reply_the_length_limit_cut_is_not_made() -> None:
-    ran: list[str] = []
-    cut = _calls(("switch_model", {"mode": "coding"}), ("write_note", {}))
-    cut["tool_calls"][1]["function"]["arguments"] = '{"text": "half a fi'
-    cut["finish_reason"] = "length"
-    model = _Model(
-        [cut, _call("switch_model", {"mode": "coding"}), _call("write_note"), _reply("Written.")]
-    )
-    agent, kept = _agent(model, [_write(ran)])
-
-    agent.handle("build me a site", HOOKS)
-
-    assert _tool_results(model.seen[1])[0].startswith("Not run:")  # not made beside a cut call
-    # The cut call never ran, so it is no action tried: the switch asked for again is made.
-    assert kept.switched == ["coding"]
-    assert ran == ["write"]  # once, in coding mode: the cut call never ran
-    assert model.systems == ["normal prompt", "normal prompt", "coding prompt", "coding prompt"]
-
-
 def test_a_scheduled_request_never_switches_the_model() -> None:
     model = _Model([_call("switch_model", {"mode": "coding"}), _reply("Done here.")])
     agent, kept = _agent(model)
@@ -779,19 +760,6 @@ def test_the_assembled_app_hands_out_its_modes_for_the_chats_settings(
     assert built.switcher is not None
     assert built.model.server_off is not None
     assert built.model.server_off()  # a request can say that the model server is off
-
-
-def test_a_whole_switch_call_in_a_reply_the_length_limit_ended_is_not_made() -> None:
-    # The limit can fall right after the call: what was meant to follow it never arrived.
-    cut = _call("switch_model", {"mode": "coding"})
-    cut["finish_reason"] = "length"
-    model = _Model([cut, _call("switch_model", {"mode": "coding"}), _reply("Built.")])
-    agent, kept = _agent(model)
-
-    agent.handle("build me a site", HOOKS)
-
-    assert _tool_results(model.seen[1])[0].startswith("Not run:")
-    assert kept.switched == ["coding"]  # made by the call of a reply that arrived whole
 
 
 def test_both_modes_of_one_jarvis_drive_the_same_browser(

@@ -38,10 +38,8 @@ from jarvis.agent import (
     NOT_ALL,
     PICTURES_OFF,
     QUIET_OVERRULED,
-    SEEN_NEXT,
     STOPPED,
     STOPPED_AFTER_LOOKING,
-    TOO_LONG,
     TOO_MANY_STEPS,
     UNDONE,
     WATCH_CHECK_S,
@@ -1887,25 +1885,6 @@ def _writer(counter: Counter) -> Operation:
     return replace(write, parameters={"type": "object", "properties": props})
 
 
-def test_a_call_the_length_cap_cut_off_is_not_run_and_the_model_is_told_to_write_in_parts() -> None:
-    counter = Counter()
-    model = ScriptedModel(
-        [_cut_write(), _call("write", {"path": "~/game.html", "q": "part"}), _say("Written.")]
-    )
-    agent, audit = _agent(model, [_writer(counter)], limits=Limits(reply_tokens=2048))
-
-    assert agent.handle("build a game", NO_HOOKS) == "Written."
-    assert counter.runs == [{"op": "write", "path": "~/game.html", "q": "part"}]
-    told = model.seen[1][-1]
-    assert told["role"] == "tool"
-    assert "cut off" in told["content"]
-    assert "append" in told["content"]
-    assert "6100 characters" in told["content"]  # 2048 tokens of about 3 characters each
-    kept = model.seen[1][-2]["tool_calls"][0]["function"]["arguments"]
-    assert kept == "{}"  # the cut text is not sent back with every later call
-    assert "call_cut" in _events(audit)
-
-
 def _keeps(kept: dict[str, Any] | None) -> Callable[[str], dict[str, Any] | None]:
     """A `cut_args` that reads every cut call as `kept`."""
 
@@ -2007,37 +1986,6 @@ def test_silence_asked_for_beside_a_cut_song_keeps_the_part_that_plays() -> None
     assert not reply
     assert heard == [SONG]
     assert not hushes
-
-
-def test_a_cut_call_with_no_part_that_stands_alone_is_not_run() -> None:
-    counter, tune, cut = _cut_tune(None)
-    model = ScriptedModel([cut, _call("tune", {"q": "all of it"}), _say("Sung.")])
-    agent, _audit = _agent(model, [tune], limits=Limits(reply_tokens=2048))
-
-    assert agent.handle("sing it", NO_HOOKS) == "Sung."
-
-    assert [run["q"] for run in counter.runs] == ["all of it"]
-    assert model.seen[1][-2]["tool_calls"][0]["function"]["arguments"] == "{}"
-
-
-@pytest.mark.parametrize("arguments", ["", None])
-def test_a_call_cut_off_before_its_arguments_is_not_run_as_a_call_without_any(
-    arguments: str | None,
-) -> None:
-    counter = Counter()
-    cut = _call("shutdown", {})
-    cut["tool_calls"][0]["function"]["arguments"] = arguments
-    cut["finish_reason"] = "length"
-    model = ScriptedModel([cut, _say("I'll leave it.")])
-    agent, audit = _agent(model, [counter.op("shutdown")])
-
-    assert agent.handle("turn it all off", NO_HOOKS) == "I'll leave it."
-    assert counter.runs == []
-    assert "call_cut" in _events(audit)
-    # Review: "send long text in parts" does not fit a call cut before any of its text came.
-    told = str(model.seen[-1][-1]["content"])
-    assert "before its arguments came" in told
-    assert "in parts" not in told
 
 
 def test_a_call_the_cap_cut_off_is_no_action_tried() -> None:
@@ -2658,75 +2606,6 @@ def test_a_warm_request_waits_for_no_load() -> None:
     agent.handle("pause", NO_HOOKS)
 
     assert model.loads == [0.0, 0.0]
-
-
-def test_after_a_slow_action_the_answer_still_gets_time() -> None:
-    clock = Clock()
-
-    def slow() -> None:
-        clock.now += agent_module.MAX_SECONDS - 5
-
-    model = ScriptedModel([_call("run"), _say("Ran it.")])
-    agent, _ = _agent(model, [Counter().op("run", then=slow)], clock=clock)
-
-    assert agent.handle("run it", NO_HOOKS) == "Ran it."
-    assert model.timeouts[1] == agent_module.AFTER_ACTION_CALL_S
-
-
-def test_running_out_of_time_after_an_action_says_what_ran() -> None:
-    clock = Clock()
-
-    def slow() -> None:
-        clock.now += agent_module.MAX_SECONDS + 1
-
-    model = ScriptedModel([_call("pause"), _say("unused")])
-    agent, _ = _agent(model, [Counter().op("pause", spoken="Paused.", then=slow)], clock=clock)
-
-    assert agent.handle("pause", NO_HOOKS) == f"Paused. {agent_module.RAN_OUT}"
-
-
-def test_running_out_of_time_with_nothing_done_says_it_stopped() -> None:
-    clock = Clock()
-
-    def slow() -> None:
-        clock.now += agent_module.MAX_SECONDS + 1
-
-    model = ScriptedModel([_call("look"), _say("unused")])
-    agent, _ = _agent(model, [Counter().op("look", side_effect=False, then=slow)], clock=clock)
-
-    assert agent.handle("look", NO_HOOKS) == TOO_LONG
-
-
-def test_a_call_is_not_started_once_the_request_is_out_of_time() -> None:
-    clock = Clock()
-    counter = Counter()
-
-    def slow() -> None:
-        clock.now += agent_module.MAX_SECONDS + 1
-
-    model = ScriptedModel([_many("queue", 2), _say("unused")])
-    agent, _ = _agent(model, [counter.op("queue", then=slow)], clock=clock)
-
-    assert agent.handle("queue two", NO_HOOKS) == agent_module.ACTED_THEN_TOO_LONG
-    assert len(counter.runs) == 1
-
-
-def test_each_model_call_may_take_only_the_time_the_request_has_left() -> None:
-    clock = Clock()
-    counter = Counter()
-
-    def slow() -> None:
-        clock.now += 30
-
-    model = ScriptedModel([_call("next"), _say("Skipped.")])
-    agent, _ = _agent(model, [counter.op("next", then=slow)], clock=clock)
-
-    agent.handle("skip", NO_HOOKS)
-
-    assert model.timeouts == [
-        pytest.approx(agent_module.MAX_SECONDS),
-        pytest.approx(agent_module.MAX_SECONDS - 30),
-    ]
 
 
 def test_a_request_stops_after_the_step_limit() -> None:
@@ -3666,21 +3545,6 @@ def test_a_capability_answer_is_spoken_as_it_is() -> None:
     assert len(model.seen) == 1
 
 
-def test_a_request_that_waits_for_a_cold_model_gets_the_load_time_too() -> None:
-    clock = Clock()
-    counter = Counter()
-
-    def load() -> None:
-        clock.now += 110  # a cold load while a game runs (measured ~107 s)
-
-    model = ScriptedModel([_call("next"), _say("Skipped.")], loaded=False, during=load)
-    agent, _ = _agent(model, [counter.op("next")], clock=clock)
-
-    assert agent.handle("skip", NO_HOOKS) == "Skipped."
-    assert counter.runs == [{"op": "next"}]
-    assert model.timeouts[0] == pytest.approx(agent_module.MAX_SECONDS + agent_module.COLD_LOAD_S)
-
-
 def test_a_long_run_of_spaces_is_checked_quickly() -> None:
     # No clock here. A million spaces take about 15 ms while every pattern is linear and minutes
     # when one backtracks quadratically (a dash pattern tried on raw spaces: 0.2 s for 20,000,
@@ -3894,28 +3758,6 @@ def test_the_picture_follows_all_the_results_of_a_message_with_several_calls() -
 
     roles = [m["role"] for m in model.seen[1][-3:]]
     assert roles == ["tool", "tool", "user"]  # every result first, then the picture
-
-
-def test_a_screenshot_before_a_cut_call_reaches_the_model_after_that_messages_results() -> None:
-    cut = _cut_write()
-    cut["tool_calls"].insert(0, _call("shot", call_id="c0")["tool_calls"][0])
-    model = ScriptedModel([cut, _say("A red square, and the game is too long.")])
-    agent, audit = _agent(
-        model,
-        [_screenshot_op(), _writer(Counter())],
-        pictures=True,
-        limits=Limits(reply_tokens=2048),
-    )
-
-    agent.handle("look, then build a game", NO_HOOKS)
-
-    after = model.seen[1]
-    assert [m["role"] for m in after[-3:]] == ["tool", "tool", "user"]
-    assert SEEN_NEXT in after[-3]["content"]
-    assert "cut off" in after[-2]["content"]
-    parts = objs(after[-1]["content"])
-    assert {"type": "image_url", "image_url": {"url": SHOT.data_url()}} in parts
-    assert "picture_seen" in _events(audit)
 
 
 def test_a_screenshot_called_on_the_last_step_is_not_run_and_no_picture_is_shown() -> None:
@@ -5847,20 +5689,6 @@ def test_an_uncertain_outcome_counts_as_an_action_tried() -> None:
     assert tried == [True]
 
 
-def test_running_out_of_time_after_an_uncertain_outcome_does_not_say_nothing_was_done() -> None:
-    clock = Clock()
-    moved = Counter().op(
-        "send",
-        error=UncertainOutcomeError("timeout"),
-        then=lambda: setattr(clock, "now", clock.now + MAX_SECONDS + 1),
-    )
-    agent, _ = _agent(ScriptedModel([_call("send"), _say("unused")]), [moved], clock=clock)
-
-    reply = agent.handle("send it", NO_HOOKS)
-
-    assert reply == f"{TOO_LONG} {agent_module.MAYBE_FIRST}"
-
-
 def test_the_model_failing_after_an_action_says_what_was_done_first() -> None:
     model = ScriptedModel([_call("send")])
     _fails_from_the_second_call(model, ModelError("timed out"))
@@ -6746,27 +6574,6 @@ def test_a_whole_song_is_sung_past_the_steps_calls_and_time_of_one_request() -> 
 
     assert len(played) == 14
     assert reply == "That was the song."
-
-
-def test_the_room_a_song_earns_has_an_end() -> None:
-    most = agent_module.MAX_SOUND_PARTS + agent_module.MAX_STEPS
-
-    reply, played, _ = _sings_verses(most + 4, takes_s=1.0)
-
-    assert len(played) < most + 4
-    assert reply is not None
-    assert agent_module.TOO_MANY_STEPS in reply
-
-
-def test_a_sound_earns_no_more_time_than_one_part_takes() -> None:
-    # A verse that takes far longer than a part's time still runs the request out of time.
-    slow = agent_module.MAX_SECONDS + agent_module.PART_SECONDS + 1
-
-    reply, played, _ = _sings_verses(3, takes_s=slow)
-
-    assert len(played) == 1
-    assert reply is not None
-    assert "ran out of time" in reply
 
 
 def test_a_reply_to_pc_audio_cut_short_is_remembered_in_the_call_as_heard() -> None:
