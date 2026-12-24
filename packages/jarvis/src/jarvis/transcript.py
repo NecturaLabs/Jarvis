@@ -72,11 +72,7 @@ MAX_DEPTH = contract.LIMITS["call_arguments"]["nested"]  # with more, a line can
 LONGEST_LINE = 64 * 1024 * 1024  # of ours; a sandboxed tool can put any other in a profile's folder
 TAIL_BYTES = 64 * 1024  # read back from the end for the last line's uuid
 LOCK_WAIT_S = 2.0
-SEARCH_BYTES = _LIMITS["bytes"]  # what one search reads at most, newest first
 HEAD_BYTES = 4 * 1024 * 1024  # of a transcript's start, read for its first request
-MAX_WHEN_CHARS = _LIMITS["when"]
-MAX_KIND_CHARS = _LIMITS["kind"]  # of a tool's name, as a hit prints it
-HEARD_REQUEST = _SAID["request_heard"]  # a hit's kind (ADR 0036, amended)
 _PRIVATE = 0o600
 _EXTENSIONS = {
     "image/png": ".png",

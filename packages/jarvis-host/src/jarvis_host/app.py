@@ -81,7 +81,6 @@ from jarvis_host.pc.workspace import (
 )
 from jarvis_host.persona import persona_store
 from jarvis_host.personaprompt import (
-    ABILITIES,
     HEARD_ALOUD,
     PICTURES_SEEN,
     PICTURES_UNSEEN,
@@ -112,7 +111,7 @@ from jarvis_host.web.online import web_ops
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
 
-    from jarvis.config import ChatConfig, Config, FormatConfig, PrivacyConfig
+    from jarvis.config import Config, FormatConfig, PrivacyConfig
     from jarvis.config_tools import ToolsConfig
     from jarvis.model import ModelStatus
     from jarvis.operations import Decides
@@ -282,10 +281,6 @@ def offered_lines(template: str, offered: frozenset[str] | None) -> str:
     return "\n".join(out)
 
 
-# What the model can do, each with the tool it needs: the prompt names only what is offered.
-_ABILITIES = ABILITIES
-
-
 def abilities(registry: Registry | None) -> str:
     """Return the sentence that says what the model can do, from the tools `registry` offers."""
     return abilities_sentence(None if registry is None else registry.names())
@@ -427,10 +422,8 @@ class Jarvis:
     ops: SpotifyOps | None
     hint: Callable[[], str]
     switcher: Switcher | None = None
-    modes: AgentModes | None = None  # the chat tells it when its settings change (`restyle`)
-    pictures: bool = False
+    modes: AgentModes | None = None  # what the agent works with in each mode
     watch: ScreenWatch | None = None  # the voice service's screen watches (`pc_watch`)
-    todos: TodoList | None = None  # the chat's todo list, which its window shows
 
 
 def voice_busy() -> bool:
@@ -439,11 +432,6 @@ def voice_busy() -> bool:
 
     answer = control.send("status", timeout=1.0)
     return answer is not None and answer.get("state") in {"listening", "thinking", "speaking"}
-
-
-def web_operations(config: Config, shown: PictureCache | None = None) -> list[Operation]:
-    """Return the time, weather, web and Reddit operations (`web_ops`)."""
-    return web_ops(config, shown).operations()
 
 
 def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made from; all but three keyword-only
@@ -480,9 +468,6 @@ def browser_ops(  # ruff: ignore[too-many-parameters] - what the browser is made
         why_not=online.why_not,
         addresses=online.addresses,
     )
-
-
-preview_page = preview.preview_page
 
 
 def preview_starter(
@@ -1206,14 +1191,12 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
 
     def setup(
         mode: mode_state.Mode,
-        chat: ChatConfig | None = None,
         *,
         pc_on: bool | None = None,
         browsers: dict[str, browser.Browser] = {},  # ruff: ignore[mutable-parameter-default] - kept across calls on purpose: one browser for both modes
     ) -> Setup:
         coding = mode == "coding"
-        base = config if chat is None else config.model_copy(update={"chat": chat})
-        cfg = mode_state.effective(base, mode)
+        cfg = mode_state.effective(config, mode)
         cfg = hearing.voice_config(cfg, pc_on=pc_on)
         limits = channel_limits(cfg, channel)
         registry = offered_registry(
@@ -1294,7 +1277,5 @@ def build(  # ruff: ignore[too-many-parameters, too-many-locals] - what each fro
         lambda: speech_hint(config, ops.artist_names() if config.spotify.client_id else []),
         switcher,
         agent_modes,
-        normal.pictures,
         watch,
-        todos,
     )

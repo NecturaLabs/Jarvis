@@ -1,6 +1,5 @@
 """Shaping messages for the model: outside text as data, pictures as parts, what a message costs."""
 
-import logging
 from typing import TYPE_CHECKING, Any
 
 from jarvis import wording
@@ -23,8 +22,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from jarvis.memory import Conversation
-
-log = logging.getLogger(__name__)
 
 
 def wrapped_data(origin: str, text: str, cap: int) -> str:

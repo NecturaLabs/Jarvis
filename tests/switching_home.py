@@ -100,7 +100,7 @@ class Home:
 
     def modes(self) -> AgentModes:
         """Return the modes as an agent has them."""
-        return AgentModes(self.switcher(), lambda _mode, _chat: pytest.fail("no setup is needed"))
+        return AgentModes(self.switcher(), lambda _mode: pytest.fail("no setup is needed"))
 
     def switch(self, to: str, request: Request | None = None) -> str:
         """Switch as an agent does during a request, and return what it is told."""

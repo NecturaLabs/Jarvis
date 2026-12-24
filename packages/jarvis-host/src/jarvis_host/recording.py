@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-NAME = "voice_record"
 RECORD_RATE = 24_000
 MAX_RECORD_S = 300
 log = logging.getLogger(__name__)

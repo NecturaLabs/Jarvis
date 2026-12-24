@@ -11,7 +11,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-GIB = 1024**3
 KIB = 1024
 MILLI = 1000.0
 _CPU_SENSORS = ("k10temp", "coretemp", "zenpower")

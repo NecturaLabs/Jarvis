@@ -282,9 +282,6 @@ def clock(networks: Path, monkeypatch: pytest.MonkeyPatch) -> _Clock:
     del networks
     clock = _Clock()
     monkeypatch.setattr(guard, "time", clock)
-    defaults = guard.read_capped.__kwdefaults__
-    assert defaults is not None
-    monkeypatch.setitem(defaults, "clock", clock)
     monkeypatch.setattr(guard, "DNS_TIMEOUT_S", 0.05)
     monkeypatch.setattr(
         guard.httpx, "create_ssl_context", lambda **_: _Context(ssl.PROTOCOL_TLS_CLIENT)

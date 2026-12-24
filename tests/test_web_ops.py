@@ -42,7 +42,7 @@ from jarvis.shortcuts import match
 from jarvis.web.page import NoTextError, PageError
 from jarvis.web.page import Page as PageRead
 from jarvis_host import app as app_module
-from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_operations
+from jarvis_host.app import PAGE_HEADROOM, no_action_operation, web_ops
 from jarvis_host.web.found import LIMITS, REMEMBERED, SAID, Found
 
 if TYPE_CHECKING:
@@ -330,7 +330,8 @@ def _run(ops: WebOps, name: str, **args: object) -> Result:
 
 
 def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
-    names = [op.name for op in web_operations(Config())]
+    operations = web_ops(Config()).operations()
+    names = [op.name for op in operations]
 
     assert names == [
         "time_now",
@@ -341,7 +342,7 @@ def test_every_operation_is_a_read_and_registered_by_the_app() -> None:
         "reddit_read",
         "see_pictures",
     ]
-    assert not any(op.side_effect for op in web_operations(Config()))
+    assert not any(op.side_effect for op in operations)
 
 
 @pytest.mark.parametrize(

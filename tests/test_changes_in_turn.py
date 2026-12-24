@@ -6,6 +6,7 @@ process has it, which then ends without letting go of it.
 
 import contextlib
 import errno
+import hashlib
 import os
 import shutil
 import subprocess
@@ -20,7 +21,7 @@ import pytest
 import rust_reports
 
 from jarvis import files as locks
-from jarvis.artifacts import SAID, stamp
+from jarvis.artifacts import SAID
 from jarvis.config import FilesConfig
 from jarvis.contract import FILES
 from jarvis.operations import OperationError, Result
@@ -110,9 +111,10 @@ def saved(tmp_path: Path) -> tuple[Path, ArtifactOps]:
     return tmp_path / NOTE, ops
 
 
+_OLD = hashlib.sha256(b"old").hexdigest()  # what tells one version of an artifact from another
 _CHANGES: dict[str, Callable[[ArtifactOps], Result]] = {
     "update": lambda ops: ops.update({"path": NOTE, "content": "mine"}),
-    "built": lambda ops: ops.update({"path": NOTE, "content": "mine", "built": stamp("old")}),
+    "built": lambda ops: ops.update({"path": NOTE, "content": "mine", "built": _OLD}),
     "overwrite": lambda ops: ops.create({**_NEW, "content": "mine", "overwrite": True}),
     "delete": lambda ops: ops.delete({"path": NOTE}),
 }

@@ -29,7 +29,6 @@ from jarvis.policy import Origin
 from jarvis_host.audioerror import SpeechServerError
 from jarvis_host.media import watch
 from jarvis_host.media.download import LIMITS
-from jarvis_host.media.watch import MAX_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -407,7 +406,7 @@ def test_the_frame_count_is_held_to_its_range(tmp_path: Path) -> None:
 
     result = op.run(validate_args(op, {"source": str(_file(tmp_path)), "frames": 99}))
 
-    assert len(result.looks) == MAX_FRAMES
+    assert len(result.looks) == LIMITS["most_frames"]
 
 
 def test_the_time_watching_took_is_not_the_requests_own(tmp_path: Path) -> None:

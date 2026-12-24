@@ -1136,10 +1136,6 @@ class Registry:
         """Return the names of the core tools this registry has, which every request is offered."""
         return [op.name for op in self._by_group.get(CORE_NAME, [])]
 
-    def ungrouped(self) -> list[str]:
-        """Return the operations no tool group names."""
-        return [name for name in self._ops if self.group_for(name) is None]
-
     def names(self) -> list[str]:
         """Return the operation names."""
         return list(self._ops)

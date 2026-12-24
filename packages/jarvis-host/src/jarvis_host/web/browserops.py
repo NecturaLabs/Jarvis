@@ -45,8 +45,6 @@ if TYPE_CHECKING:
     from jarvis_host.web.browser import Browser, View
     from jarvis_host.web.outgoing import Addresses
 
-# Every operation's name, known to `boundaries.classes` even where the browser is not offered.
-NAMES = frozenset({"browser_open", "browser_preview", "browser_act", "browser_screenshot"})
 _ALIKE: Final[dict[str, Any]] = contract.WEB["browser"]
 _SAID: Final[dict[str, str]] = contract.WEB["said"]["browser"]
 _DOES: Final[dict[str, str]] = contract.WEB["said"]["browser_does"]

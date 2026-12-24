@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Final
 
-from jarvis import operationdata, wording
+from jarvis import wording
 from jarvis.jsonutil import obj, objs
 from jarvis.operations import (
     Operation,
@@ -203,9 +203,6 @@ MIN_CONTAINED: Final[int] = LIMITS["contained"]
 _NAME_TIE = LIMITS["name_tie"]  # names this near the best one are as good a match as it
 _EXACT = LIMITS["name_exact"]  # a name said in full is never a tie
 _LEADING_ARTICLE = re.compile(r"^(?:the|my|our)\s+", re.IGNORECASE)
-MAX_SEEK_S = operationdata.limit(
-    "spotify_seek", "to_s", "maximum"
-)  # the longest track or episode a position may point into
 _MS = 1000
 _PLAYLIST_ID = re.compile(r"[A-Za-z0-9]{1,64}")  # Spotify's base-62 ids
 _UP_NEXT = LIMITS["up_next"]  # queued songs named by now_playing(more=true)

@@ -61,7 +61,6 @@ log = logging.getLogger(__name__)
 
 
 NAME = "watch_video"
-MAX_FRAMES: Final[int] = LIMITS["most_frames"]
 # pixels on a frame's longest side, as the model sees it: 720p's own
 FRAME_SIDE: Final[int] = LIMITS["frame_side"]
 MAX_FRAME_BYTES: Final[int] = LIMITS["frame_bytes"]

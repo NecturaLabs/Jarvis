@@ -83,7 +83,6 @@ NEEDS_PICTURES = (
     "a screen cannot be watched for a condition while the picture reader is off. "
     f"{wording.TELL_OWNER}"
 )
-NOT_HERE = "a watch runs only in the voice service, so it cannot be set from here."
 _NO_PID = (
     "a process watch needs a PID that find_processes listed in this request. Call find_processes "
     "first."

@@ -9,7 +9,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from jarvis.agent import Setup
-    from jarvis.config import ChatConfig
     from jarvis_host.switching import Switcher
 
 
@@ -19,15 +18,15 @@ class AgentModes:
     def __init__(
         self,
         switcher: Switcher | None,
-        make: Callable[[mode_state.Mode, ChatConfig | None], Setup],
+        make: Callable[[mode_state.Mode], Setup],
         *,
         fixed: mode_state.Mode | None = None,
         live_setup: bool = False,
     ) -> None:
         """Follow the shared mode through `switcher` or keep the agent in `fixed` mode.
 
-        `make` builds each mode's setup with the settings changed through `restyle`. With
-        `live_setup`, it also selects and caches its own variants for that mode.
+        `make` builds each mode's setup. With `live_setup`, it also selects and caches its own
+        variants for that mode.
         """
         super().__init__()
         self._switcher = switcher
@@ -35,17 +34,7 @@ class AgentModes:
         self._make = make
         self._live_setup = live_setup
         self._made: dict[str, Setup] = {}
-        self._chat: ChatConfig | None = None
         self._answering = mode_state.Answering()
-
-    def restyle(self, chat: ChatConfig) -> None:
-        """Build each mode's setup from `chat` from now on: what the chat's settings became.
-
-        The agent already has the change for the mode it is in (`Agent.set_system`); this keeps it
-        when the mode changes.
-        """
-        self._chat = chat
-        self._made.clear()
 
     def current(self) -> str:
         """Return the agent's fixed mode or the shared mode it follows."""
@@ -65,9 +54,9 @@ class AgentModes:
         """Return what the agent works with in `mode` (the normal mode's for an unknown one)."""
         known: mode_state.Mode = "coding" if mode == "coding" else "normal"
         if self._live_setup:
-            return self._make(known, self._chat)
+            return self._make(known)
         if known not in self._made:
-            self._made[known] = self._make(known, self._chat)
+            self._made[known] = self._make(known)
         return self._made[known]
 
     def switch(self, to: str, say: Callable[[str], None]) -> str:
@@ -98,19 +87,19 @@ class AgentModes:
 
 def _pick_live_setup(
     enabled: Callable[[], bool], make: Callable[[mode_state.Mode, bool], Setup]
-) -> Callable[[mode_state.Mode, ChatConfig | None], Setup]:
+) -> Callable[[mode_state.Mode], Setup]:
     """Cache each voice mode's setup with and without the PC listener."""
 
     @lru_cache(maxsize=4)
     def variant(mode: mode_state.Mode, *, pc_on: bool) -> Setup:
         return make(mode, pc_on)
 
-    return lambda mode, _chat: variant(mode, pc_on=enabled())
+    return lambda mode: variant(mode, pc_on=enabled())
 
 
 def voice_modes(
     switcher: Switcher | None,
-    setup: Callable[[mode_state.Mode, ChatConfig | None], Setup],
+    setup: Callable[[mode_state.Mode], Setup],
     *,
     pc_enabled: Callable[[], bool] | None,
     with_pc: Callable[[mode_state.Mode, bool], Setup],

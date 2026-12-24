@@ -15,7 +15,7 @@ from jarvis.memory import tokens
 from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach, Shortcut
-from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, declared, group_name
+from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, ToolGroup, group_name
 from jarvis_host import skills
 from jarvis_host.app import (
     channel_limits,
@@ -133,7 +133,7 @@ def test_every_operation_has_a_group(
 ) -> None:
     registry = _registry(monkeypatch, tmp_path, channel, routed=routed)
 
-    assert registry.ungrouped() == []
+    assert [name for name in registry.names() if registry.group_for(name) is None] == []
     assert registry.names()  # the registry is not empty
 
 
@@ -883,8 +883,12 @@ def test_a_front_end_watching_a_request_gets_its_calls_and_results() -> None:
     assert events.count("request") == 1
 
 
+def _declared(name: str) -> ToolGroup | None:
+    return next((group for group in GROUPS if group.name == name), None)
+
+
 def test_a_group_summary_names_only_what_its_offered_tools_do() -> None:
-    sound = declared("sound")
+    sound = _declared("sound")
     assert sound is not None
 
     voice_only = sound.offering(["pc_volume", "sing"])
@@ -895,7 +899,7 @@ def test_a_group_summary_names_only_what_its_offered_tools_do() -> None:
 
 
 def test_the_groups_say_which_one_holds_spotifys_volume() -> None:
-    music, sound = declared("music"), declared("sound")
+    music, sound = _declared("music"), _declared("sound")
     assert music is not None
     assert sound is not None
 
@@ -904,7 +908,7 @@ def test_the_groups_say_which_one_holds_spotifys_volume() -> None:
 
 
 def test_a_group_with_every_tool_names_all_it_does() -> None:
-    screen = declared("screen")
+    screen = _declared("screen")
     assert screen is not None
 
     full = screen.offering(screen.tools)

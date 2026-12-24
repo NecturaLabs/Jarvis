@@ -13,7 +13,6 @@ each Han character as the words "Chinese letter".
 
 import functools
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -82,38 +81,6 @@ def language_name(code: str) -> str:
     """Return the name of a language code, "English" for "" and unknown codes."""
     found = LANGUAGES.get(code)
     return "English" if found is None else found.name
-
-
-_AFTER_LATIN = "\u0250"  # the first letter after the Latin blocks
-
-
-def _plain(text: str) -> str:
-    """Return `text` in lower case without accents, so "Français" and "francais" compare equal."""
-    parts = unicodedata.normalize("NFKD", text.casefold())
-    return unicodedata.normalize(
-        "NFC", "".join(ch for ch in parts if not unicodedata.combining(ch))
-    )
-
-
-def named_in(words: str, code: str) -> bool:
-    """Whether `words` name the language `code`: in English, in the language itself, or by its code.
-
-    A name in Latin letters counts as a word of its own, with or without its accents ("French",
-    "en espanol"), not inside another ("Frenchify"); one in another script counts anywhere in
-    them, as Japanese and Chinese put no spaces between words. The code counts written in
-    capitals ("FR", "PT-BR"), as codes are written: in lower case "it" and "hi" are English words.
-    """
-    language = LANGUAGES.get(code)
-    if language is None:
-        return False
-    plain, folded = _plain(words), unicodedata.normalize("NFC", words.casefold())
-    for name in language.called:
-        if all(ch < _AFTER_LATIN for ch in name):
-            if re.search(rf"(?<!\w){re.escape(_plain(name))}(?!\w)", plain):
-                return True
-        elif unicodedata.normalize("NFC", name.casefold()) in folded:
-            return True
-    return re.search(rf"(?<![\w-]){re.escape(code.upper())}(?![\w-])", words) is not None
 
 
 def runs(text: str, chosen: str, english: str) -> Iterator[tuple[str, str]]:

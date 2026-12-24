@@ -49,9 +49,7 @@ from jarvis.posixutil import O_NOFOLLOW, flock_exclusive
 from jarvis.secretfile import private_folder
 from jarvis.voiceconfig import (
     BlueTtsConfig,
-    BlueTtsVoiceConfig,
     PocketTtsConfig,
-    PocketTtsVoiceConfig,
     RvcVoiceName,
 )
 
@@ -61,7 +59,6 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = config_migrate.SCHEMA_VERSION
 
 PC_SPEAKERS: str = contract.TEXTS["pc_audio"]["speakers"]
-PC_AUDIO_SETTING = "audio.listen_to_pc"
 MIN_PC_RECALL_S = 3.0  # the shortest PC audio listen, and recall kept (`pc_audio_listen`)
 OpClassName = Literal["safe", "deny"]
 
@@ -542,20 +539,6 @@ class AudioConfig(_Section):
         if not self.voice.startswith(RVC_PREFIX):
             return None
         return self.rvc.voices[self.voice.removeprefix(RVC_PREFIX)]
-
-    @property
-    def bluetts_voice(self) -> BlueTtsVoiceConfig | None:
-        """The owner-configured BlueTTS voice `voice` names, or None."""
-        if not self.voice.startswith("bluetts:"):
-            return None
-        return self.bluetts.voices.get(self.voice.removeprefix("bluetts:"))
-
-    @property
-    def pockettts_voice(self) -> PocketTtsVoiceConfig | None:
-        """The owner-configured Pocket TTS voice `voice` names, or None."""
-        if not self.voice.startswith("pockettts:"):
-            return None
-        return self.pockettts.voices.get(self.voice.removeprefix("pockettts:"))
 
     @property
     def synth_voice(self) -> str:

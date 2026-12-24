@@ -31,9 +31,10 @@ from jarvis.operations import (
 from jarvis.pictures import PictureCache
 from jarvis.policy import Origin
 from jarvis.web import page as page_module
-from jarvis_host.app import no_action_operation, preview_page
+from jarvis_host.app import no_action_operation
 from jarvis_host.web.browser import MAX_STDOUT, Browser, BrowserError, BrowserTimeoutError, View
-from jarvis_host.web.browserops import NAMES, BrowserOps, act_summary
+from jarvis_host.web.browserops import BrowserOps, act_summary
+from jarvis_host.web.preview import preview_page
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -540,7 +541,7 @@ def test_a_link_with_a_host_too_long_to_name_is_not_bound(tmp_path: Path, long_s
 
 
 def test_the_screenshot_is_offered_only_where_pictures_are_shown(tmp_path: Path) -> None:
-    unpreviewed = NAMES - {"browser_preview"}
+    unpreviewed = {"browser_open", "browser_act", "browser_screenshot"}
     assert {op.name for op in Setup(tmp_path).ops.operations()} == unpreviewed - {
         "browser_screenshot"
     }

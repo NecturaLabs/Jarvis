@@ -49,7 +49,4 @@ def deny_pattern(entry: str) -> str:
 
 
 DEFAULT_WORKSPACE = "~/Documents/Jarvis"
-OMARCHY_SHARE = (
-    "/usr/share/omarchy"  # Omarchy's own skills and docs: read by default, never written
-)
 SYSTEM_FOLDER_NAMES = ("/proc", "/sys", "/dev", "/run")  # never read or written, nor a workspace

@@ -32,7 +32,6 @@ from jarvis.transcript import Transcript
 from jarvis_host import modes, services
 from jarvis_host import paths as host_paths
 from jarvis_host.app import (
-    AgentModes,
     build,
     channel_limits,
     channel_registry,
@@ -755,38 +754,6 @@ def test_the_doctor_checks_the_coding_models_files(installed: Config, tmp_path: 
 
 def test_the_doctor_has_nothing_to_check_without_a_coding_run_config() -> None:
     assert _coding_checks(Config()) == []
-
-
-def _followed(made: list[str]) -> AgentModes:
-    def make(mode: modes.Mode, chat: config.ChatConfig | None) -> Setup:
-        made.append(mode)
-        cfg = modes.effective(Config() if chat is None else Config(chat=chat), mode)
-        return Setup(
-            system_prompt(cfg, "chat", coding=mode == "coding"),
-            Registry([no_action_operation()]),
-            channel_limits(cfg, "chat"),
-        )
-
-    return AgentModes(None, make)
-
-
-def test_a_mode_change_keeps_what_the_chat_set_since_it_started() -> None:
-    made: list[str] = []
-    followed = _followed(made)
-    before = followed.setup("normal")
-    assert followed.setup("normal") is before  # built once
-    chat = config.ChatConfig(thinking="high", thinking_max="high", response_format="verbose")
-
-    followed.restyle(chat)
-
-    after = followed.setup("normal")
-    assert made == ["normal", "normal"]
-    assert after.limits == channel_limits(Config(chat=chat), "chat")
-    assert after.limits != before.limits
-    assert after.system_prompt == system_prompt(Config(chat=chat), "chat")
-    assert after.system_prompt != before.system_prompt
-    coding = modes.effective(Config(chat=chat), "coding")
-    assert followed.setup("coding").limits == channel_limits(coding, "chat")  # its own on top
 
 
 def _routed_modes(ran: list[str]) -> tuple[Registry, Registry]:
