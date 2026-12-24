@@ -225,8 +225,7 @@ impl Api {
             let words = SAID.at("invalid").words();
             return Ok(Said::error(StatusCode::BAD_REQUEST, words));
         }
-        // It is saved: a note of it that fails takes nothing back.
-        self.access.did(&user.profile, "Updated settings")?;
+        self.access.did(&user.profile, "Updated settings");
         Ok(Said::json(StatusCode::OK, &json!({})))
     }
 

@@ -89,7 +89,7 @@ impl Api {
     /// chat.
     pub(super) fn steer(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         let profile = &user.profile;
-        self.access.did(profile, SENT)?;
+        self.access.did(profile, SENT);
         let Some((request, chat)) = named(asked) else {
             return Ok(invalid());
         };
@@ -136,7 +136,7 @@ impl Api {
     /// stops the request.
     pub(super) fn queue_add(&self, asked: &Asked<'_>, user: &Identity) -> Answer {
         let (profile, body) = (&user.profile, &asked.body);
-        self.access.did(profile, SENT)?;
+        self.access.did(profile, SENT);
         let kind = match body.get("kind").map(Value::as_str) {
             None | Some(Some("message")) => Kind::Message,
             Some(Some("compact")) => Kind::Compact,

@@ -123,7 +123,7 @@ impl Access {
     }
 
     /// The account behind a session that is current and still approved. The session then lasts
-    /// from now on.
+    /// from now on. It stands even if that cannot be noted, as on a full disk.
     pub fn session(&self, key: &str) -> anyhow::Result<Option<Identity>> {
         if self.is_local {
             return Ok(Some(nobody()));
@@ -168,7 +168,7 @@ impl Access {
         let [account, browser] =
             seen.map(|seen| now - seen.unwrap_or_default() >= LAST_SEEN_SECONDS);
         if account || browser {
-            self.db.change(|db| {
+            let _ = self.db.change(|db| {
                 if account {
                     db.execute(
                         "UPDATE email_account SET last_seen_at = ? WHERE principal = ?",
@@ -190,7 +190,7 @@ impl Access {
                     db.execute("DELETE FROM email_session WHERE expires <= ?", [now])?;
                 }
                 Ok(())
-            })?;
+            });
         }
         Ok(Some(user))
     }
@@ -222,7 +222,8 @@ impl Access {
         Ok(())
     }
 
-    /// Whether a session's cookie is to be given again now. Notes that it is.
+    /// Whether a session's cookie is to be given again now. Notes that it is, or it waits for the
+    /// next time.
     ///
     /// That is once a day and only where it then lasts longer, so none in use ever ends.
     pub fn cookie_due(&self, key: &str, agent: &str) -> anyhow::Result<bool> {
@@ -249,8 +250,8 @@ impl Access {
                 "UPDATE session_cookie SET until = ? WHERE token = ? AND until <= ?",
                 params![until, key, due],
             )
-        })?;
-        Ok(given == 1)
+        });
+        Ok(given.is_ok_and(|given| given == 1))
     }
 
     /// The browsers signed in to a profile, the latest used first.
@@ -325,18 +326,18 @@ impl Access {
     }
 
     /// Notes what the account did last, in a few words, for the owner's page.
-    pub fn did(&self, profile: &str, what: &str) -> anyhow::Result<()> {
+    pub fn did(&self, profile: &str, what: &str) {
         if self.is_local || profile.is_empty() {
-            return Ok(());
+            return;
         }
-        self.db.change(|db| {
+        let _ = self.db.change(|db| {
             db.execute(
                 "UPDATE email_account SET last_seen_at = ?1, \
                  last_activity_at = ?1, last_activity = ?2 WHERE profile = ?3",
                 params![now(), what, profile],
             )?;
             Ok(())
-        })
+        });
     }
 
     /// Whether no limit holds for the account, and a closed site is open to it.
@@ -982,9 +983,7 @@ mod tests {
     use super::*;
     use crate::trials::Kept;
 
-    #[test]
-    fn only_so_many_of_each_kind_wait_and_neither_takes_the_others_place() {
-        let kept = Kept::new("");
+    fn access(kept: &Kept) -> Access {
         let written = json!({"email": ".+", "discord_id": "[0-9]+"});
         let written: crate::words::Written = serde_json::from_value(written).unwrap();
         let access = Access {
@@ -993,6 +992,13 @@ mod tests {
             is_local: false,
         };
         access.prepare().unwrap();
+        access
+    }
+
+    #[test]
+    fn only_so_many_of_each_kind_wait_and_neither_takes_the_others_place() {
+        let kept = Kept::new("");
+        let access = access(&kept);
         access.begin("a sign-in", "verifier:").unwrap();
         for at in 0..=MOST_FLOWS {
             access.begin(&format!("link {at}"), "account").unwrap();
@@ -1006,5 +1012,34 @@ mod tests {
         }
         assert!(!waits("a sign-in") && !waits("sign-in 0"));
         assert!(waits("sign-in 1") && waits("link 1"));
+    }
+
+    #[test]
+    fn a_session_stands_when_its_use_cannot_be_noted() {
+        let kept = Kept::new("");
+        let access = access(&kept);
+        let someone = Verified {
+            principal: "google:1".to_owned(),
+            name: "Someone".to_owned(),
+            avatar: String::new(),
+            email: "someone@example.com".to_owned(),
+        };
+        access.approve("google", &someone.email, false).unwrap();
+        let session = hashed(&access.grant(&someone).unwrap().unwrap());
+        // As on a full disk: what is kept can be read, and nothing can be written.
+        let full = "UPDATE email_account SET last_seen_at = 0; \
+                    UPDATE session_cookie SET until = 0; \
+                    CREATE TRIGGER a BEFORE UPDATE ON email_account \
+                    BEGIN SELECT RAISE(ABORT, 'full'); END; \
+                    CREATE TRIGGER b BEFORE UPDATE ON session_cookie \
+                    BEGIN SELECT RAISE(ABORT, 'full'); END;";
+        access.db.change(|db| db.execute_batch(full)).unwrap();
+        let found = access.session(&session).unwrap().unwrap();
+        assert_eq!(found.principal, someone.principal);
+        assert!(!access.cookie_due(&session, "").unwrap(), "it comes later");
+        assert!(access.session("another").unwrap().is_none());
+        let ends = "UPDATE email_session SET expires = 1";
+        access.db.change(|db| db.execute(ends, [])).unwrap();
+        assert!(access.session(&session).unwrap().is_none());
     }
 }

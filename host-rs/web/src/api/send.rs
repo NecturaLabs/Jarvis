@@ -182,7 +182,7 @@ impl Api {
         let Some(request) = asked.words("request").filter(|request| is_id(request)) else {
             return Ok(bad(MESSAGE.at("invalid").words()));
         };
-        self.access.did(&user.profile, SENT)?;
+        self.access.did(&user.profile, SENT);
         let wish = match wish(&asked.body, || self.sees_pictures())? {
             Ok(wish) => wish,
             Err(words) => return Ok(bad(&words)),
@@ -364,7 +364,7 @@ impl Api {
             let said = json!({"error": words, "limit": true});
             return Ok(Said::json(StatusCode::TOO_MANY_REQUESTS, &said));
         }
-        self.access.did(profile, "Compacted a chat")?;
+        self.access.did(profile, "Compacted a chat");
         let Some(chat) = asked.words("chat").filter(|chat| is_id(chat)) else {
             return Ok(bad(TEXTS.at("chats").at("invalid").words()));
         };
