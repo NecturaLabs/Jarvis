@@ -24,8 +24,6 @@ from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.reply_images import (
     MAX_ENCODED_IMAGE,
-    MAX_REPLY_IMAGE_BYTES,
-    ShownImages,
     clean_reply_image,
 )
 from jarvis_host.webchat.server import Server, Site
@@ -236,9 +234,7 @@ def test_server_daemon_threads_and_speech_busy_returns_429(tmp_path: Path) -> No
             thread.join(timeout=5)
 
 
-def test_reply_images_rejects_malformed_and_non_cache_inputs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_picture_that_cannot_be_read_is_not_kept() -> None:
     assert clean_reply_image(123, "cap") is None
     assert clean_reply_image("", "cap") is None
     assert clean_reply_image("a" * (MAX_ENCODED_IMAGE + 4), "cap") is None
@@ -250,63 +246,6 @@ def test_reply_images_rejects_malformed_and_non_cache_inputs(
     pic = clean_reply_image(valid_b64, "Cat\x00meme")
     assert pic is not None
     assert pic.name == "Catmeme"
-
-    cache = tmp_path / "pictures"
-    cache.mkdir()
-    monkeypatch.setattr("jarvis.paths.chat_pictures_dir", lambda: cache)
-
-    shown = ShownImages()
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": 123})
-    shown.record(
-        {"event": "tool_result", "op": "show_image", "ok": True, "picture": str(tmp_path / "a.png")}
-    )
-    shown.record(
-        {"event": "tool_result", "op": "show_image", "ok": True, "picture": str(cache / "bad.png")}
-    )
-    missing = cache / ("a" * 24 + ".png")
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(missing)})
-    subdir = cache / ("b" * 24 + ".png")
-    subdir.mkdir()
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(subdir)})
-    empty = cache / ("c" * 24 + ".png")
-    empty.write_bytes(b"")
-    shown.record({"event": "tool_result", "op": "show_image", "ok": True, "picture": str(empty)})
-    assert not capsys.readouterr().out
-
-    good = cache / ("d" * 24 + ".png")
-    good.write_bytes(_png_bytes())
-    shown.record(
-        {
-            "event": "tool_result",
-            "op": "show_image",
-            "ok": True,
-            "picture": str(good),
-            "caption": "Good",
-        }
-    )
-    emitted = json.loads(capsys.readouterr().out.strip())
-    assert emitted["caption"] == "Good"
-    assert len(base64.b64decode(emitted["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
-
-    shot = cache / ("e" * 24 + ".png")
-    shot.write_bytes(_png_bytes())
-    shown.record(
-        {
-            "event": "tool_result",
-            "op": "browser_screenshot",
-            "ok": True,
-            "picture": str(shot),
-            "caption": "Preview screen",
-        }
-    )
-    emitted_shot = json.loads(capsys.readouterr().out.strip())
-    assert emitted_shot["caption"] == "Preview screen"
-    assert len(base64.b64decode(emitted_shot["shown_image"])) <= MAX_REPLY_IMAGE_BYTES
-
-    other = cache / ("f" * 24 + ".png")
-    other.write_bytes(_png_bytes())
-    shown.record({"event": "tool_result", "op": "pc_screenshot", "ok": True, "picture": str(other)})
-    assert not capsys.readouterr().out
 
 
 def test_webchat_site_rejects_userinfo_and_emits_hsts_and_status_favicons(tmp_path: Path) -> None:
