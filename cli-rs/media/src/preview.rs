@@ -3,6 +3,7 @@ use crate::{
     files::{self, MIB, Snapshot},
     process::{self, Owned},
 };
+use jarvis_local::layout::{self, Place};
 use rustix::fs::{self as at, AtFlags, FileType, Mode, OFlags};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -51,7 +52,9 @@ impl Runtime {
         Some(Self { browser, worker })
     }
 
-    fn command(&self, snapshot: &Snapshot) -> Command {
+    /// The browser with the snapshot, and with the programs and libraries where `system` has them.
+    fn command(&self, system: &Path, snapshot: &Snapshot) -> Command {
+        let places = layout::places(system, &["/lib", "/lib64", "/bin"], &["/usr"]);
         let mut cmd = process::private(Path::new(BWRAP), Path::new("/"));
         cmd.args([
             "--unshare-all",
@@ -60,20 +63,9 @@ impl Runtime {
             "--ro-bind",
             "/usr",
             "/usr",
-            "--symlink",
-            "usr/lib",
-            "/lib",
-            "--symlink",
-            "usr/lib",
-            "/lib64",
-            "--symlink",
-            "usr/bin",
-            "/bin",
-            "--ro-bind",
-            "/etc/fonts",
-            "/etc/fonts",
-            "--ro-bind",
         ])
+        .args(places.iter().flat_map(Place::options))
+        .args(["--ro-bind", "/etc/fonts", "/etc/fonts", "--ro-bind"])
         .arg(&self.browser)
         .args(["/agent-browser", "--ro-bind"])
         .arg(&self.worker)
@@ -423,7 +415,7 @@ impl Previews {
             None
         };
         self.run(root, name, args, cancel, |copy| {
-            Ok(runtime.ok_or(UNAVAILABLE)?.command(copy))
+            Ok(runtime.ok_or(UNAVAILABLE)?.command(Path::new("/"), copy))
         })
     }
 

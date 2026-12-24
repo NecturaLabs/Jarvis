@@ -208,7 +208,7 @@ fn launch_has_a_private_profile_network_and_minimal_environment() {
         browser: "/tools/browser".into(),
         worker: "/tools/worker".into(),
     };
-    let cmd = runtime.command(&copy);
+    let cmd = runtime.command(Path::new("/"), &copy);
     assert_eq!(cmd.get_program(), BWRAP);
     let args = cmd
         .get_args()
@@ -237,6 +237,30 @@ fn launch_has_a_private_profile_network_and_minimal_environment() {
         ("PIPEWIRE_REMOTE", "/nonexistent"),
     ] {
         assert_eq!(env[std::ffi::OsStr::new(k)].unwrap(), v);
+    }
+}
+
+#[test]
+fn the_browser_finds_its_libraries_where_the_system_has_them() {
+    let tmp = project();
+    let copy = Snapshot::new(tmp.path(), "dist", false, &ACTIVE).unwrap();
+    let runtime = Runtime {
+        browser: "/tools/browser".into(),
+        worker: "/tools/worker".into(),
+    };
+    // All of them in one folder, and the loader in one of its own.
+    for lib64 in ["usr/lib", "usr/lib64"] {
+        let system = tempfile::tempdir().unwrap();
+        for (at, to) in [("lib", "usr/lib"), ("lib64", lib64), ("bin", "usr/bin")] {
+            std::os::unix::fs::symlink(to, system.path().join(at)).unwrap();
+        }
+        let cmd = runtime.command(system.path(), &copy);
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        let shown = "--ro-bind /usr /usr --symlink usr/lib /lib";
+        let expected = format!(
+            "{shown} --symlink {lib64} /lib64 --symlink usr/bin /bin --ro-bind /etc/fonts /etc/fonts"
+        );
+        assert_eq!(args[3..18].join(" "), expected);
     }
 }
 
