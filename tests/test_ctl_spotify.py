@@ -1,4 +1,4 @@
-"""`jarvisctl spotify-login` by Rust and by Python: the whole sign-in, with a made-up Spotify.
+"""`jarvisctl spotify-login`: the whole sign-in, with a made-up Spotify.
 
 Each login runs in a network namespace that `spotify_stage.py` fills, so that the real programs
 speak TLS to accounts.spotify.com and never leave this PC. Needs `JARVIS_CTL_PROGRAM` and `bwrap`.
@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -34,10 +35,12 @@ from ctl_cases import (
     environment,
     keep_file,
     pytestmark,
+    same_answer,
     state,
     tree_of,
     without_a_library,
 )
+from recorded_answers import recorded
 
 from jarvis import contract, paths
 from jarvis.secretfile import write_private_json
@@ -46,7 +49,9 @@ from jarvis_host.spotify.auth import PLAYLIST_CHANGE_SCOPES, SCOPES
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ["environment", "pytestmark", "state"]
+    from recorded_answers import Recorded
+
+__all__ = ["environment", "pytestmark", "recorded", "state"]
 
 PORT = 8765
 CALLBACK = f"http://127.0.0.1:{PORT}/callback"
@@ -333,24 +338,21 @@ CASES = [
 
 @pytest.mark.parametrize("older", [None, OLDER], ids=["first", "again"])
 @pytest.mark.parametrize("case", CASES, ids=[case.about for case in CASES])
-def test_both_languages_sign_in_alike(
-    stage: Stage, case: Case, older: dict[str, object] | None
+def test_a_sign_in_goes_as_in_python(
+    stage: Stage, recorded: Recorded, case: Case, older: dict[str, object] | None
 ) -> None:
     keep_file(paths.config_dir() / "config.toml", SETTINGS + case.settings)
     token = paths.live_state_dir() / "spotify-token.json"
-    done: dict[str, dict[str, Any]] = {}
-    for language in ("python", "rust"):
+
+    def signed_in(language: str) -> dict[str, Any]:
         for path in paths.live_state_dir().iterdir():
             path.unlink()
         if older:
             write_private_json(token, older)
+        return _plain(stage(language, *case.steps, words=case.words))
 
-        login = stage(language, *case.steps, words=case.words)
-
-        done[language] = _plain(login)
-
-    rust = done["rust"]
-    assert rust == done["python"]
+    rust = signed_in("rust")
+    recorded.same(rust, lambda: signed_in("python"))
     assert rust["opened"] == ([0, False] if case.words else [1, True])
     if case.works:
         assert (rust["code"], rust["told"][-1]) == (0, CONNECTED)
@@ -379,19 +381,18 @@ def test_both_languages_sign_in_alike(
     ],
 )
 def test_a_code_that_brings_no_login_leaves_the_older_one(
-    stage: Stage, grant: dict[str, Any], why: str
+    stage: Stage, recorded: Recorded, grant: dict[str, Any], why: str
 ) -> None:
-    """Python tells the browser that it is connected before it knows. The program tells it after."""
+    """Python told the browser that it is connected before it knew. The program tells it after."""
     write_private_json(paths.live_state_dir() / "spotify-token.json", OLDER)
 
-    python, rust = (stage(language, RIGHT, grants=(grant,)) for language in ("python", "rust"))
+    rust = stage("rust", RIGHT, grants=(grant,))
 
     said = LOGIN[why].partition("{")[0]
     assert rust.stderr.startswith(f"jarvis: Spotify login failed: {said}")
-    assert (rust.stderr, rust.code) == (python.stderr, 1)
-    assert (rust.told, python.told) == ([FAILED], [CONNECTED])
-    assert rust.file == python.file == OLDER
-    assert len(rust.asked) == len(python.asked) == 1  # a code is never sent again
+    recorded.same(rust.stderr, lambda: stage("python", RIGHT, grants=(grant,)).stderr)
+    assert (rust.code, rust.told, rust.file) == (1, [FAILED], OLDER)
+    assert len(rust.asked) == 1  # a code is never sent again
     _nothing_secret(rust)
 
 
@@ -534,16 +535,16 @@ def test_a_login_that_is_stopped_leaves_the_older_one(
 
 
 def test_a_port_in_use_is_told_before_anything_is_opened(stage: Stage) -> None:
-    python, rust = (stage(language, taken=True, grants=()) for language in ("python", "rust"))
+    rust = stage("rust", taken=True, grants=())
 
     said = SAID["port_used"].format(port=PORT)
-    assert rust.stderr == python.stderr == f"jarvis: Spotify login failed: {said}\n"
+    assert rust.stderr == f"jarvis: Spotify login failed: {said}\n"
     assert (rust.stdout, rust.code, rust.opened) == ("", 1, [])
 
 
 @pytest.mark.parametrize("kind", ["none", "not executable", "fails"])
 def test_without_a_browser_the_link_is_enough(
-    stage: Stage, stub_program: Callable[..., Path], kind: str
+    stage: Stage, recorded: Recorded, stub_program: Callable[..., Path], kind: str
 ) -> None:
     opener = stub_program("xdg-open", code=3)
     if kind == "none":
@@ -551,18 +552,18 @@ def test_without_a_browser_the_link_is_enough(
     elif kind == "not executable":
         opener.chmod(0o600)
 
-    python, rust = (_plain(stage(language, RIGHT)) for language in ("python", "rust"))
+    rust = _plain(stage("rust", RIGHT))
 
-    assert rust == python
+    recorded.same(rust, lambda: _plain(stage("python", RIGHT)))
     assert (rust["code"], rust["opened"][0]) == (0, 0)
 
 
-def test_a_service_that_is_not_spotify_gets_no_code(stage: Stage) -> None:
+def test_a_service_that_is_not_spotify_gets_no_code(stage: Stage, recorded: Recorded) -> None:
     stage.authorities.write_bytes(_certificate("another authority")[0])
 
-    python, rust = (stage(language, RIGHT) for language in ("python", "rust"))
+    rust = stage("rust", RIGHT)
 
-    assert rust.stderr == python.stderr
+    recorded.same(rust.stderr, lambda: stage("python", RIGHT).stderr)
     assert LOGIN["down"].partition("{")[0] in rust.stderr
     assert (rust.code, rust.asked, rust.file) == (1, [], None)
 
@@ -575,17 +576,18 @@ def test_a_proxy_of_the_environment_is_not_used(stage: Stage) -> None:
     assert (login.code, len(login.asked)) == (0, 1)
 
 
-def test_the_sandbox_signs_in_for_live(stage: Stage) -> None:
+def test_the_sandbox_signs_in_for_live(stage: Stage, recorded: Recorded) -> None:
     keep_file(paths.live_state_dir() / "profile", "sandbox\n")
     keep_file(paths.live_config_dir() / "sandbox" / "config.toml", SETTINGS)
     (paths.live_config_dir() / "config.toml").unlink()
 
-    python = stage("python", RIGHT)
-    (paths.live_state_dir() / "spotify-token.json").unlink()
-    rust = stage("rust", RIGHT)
+    def signed_in(language: str) -> dict[str, Any]:
+        (paths.live_state_dir() / "spotify-token.json").unlink(missing_ok=True)
+        login = stage(language, RIGHT)
+        assert login.file is not None
+        return _plain(login)
 
-    assert _plain(rust) == _plain(python) | {"file": _plain(rust)["file"]}
-    assert rust.file is not None
+    recorded.same(signed_in("rust"), lambda: signed_in("python"))
 
 
 def test_a_login_that_cannot_be_saved_is_told(stage: Stage) -> None:
@@ -609,40 +611,38 @@ def test_a_state_folder_that_is_missing_is_made_for_the_user_alone(stage: Stage)
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
 
 
-def test_without_a_client_id_both_say_what_to_do(
-    environment: Path, state: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from jarvis_host.cli import start  # ruff: ignore[import-outside-top-level] - as the program's
-
-    del state
+@pytest.mark.usefixtures("state")
+def test_without_a_client_id_it_says_what_to_do(environment: Path, recorded: Recorded) -> None:
     trusted = environment / "lib" / "python3.14" / "site-packages" / "certifi"
     trusted.mkdir()
-    got = ask_program(environment, "spotify-login")
-
-    assert start.main(["spotify-login"]) == got.returncode == 2
-    said = capsys.readouterr()
-    assert (got.stdout, got.stderr) == (said.out, said.err)
-    assert got.stderr == f"jarvis: {SAID['no_client_id']}\n"
+    got = same_answer(environment, recorded, "spotify-login")
+    assert (got.returncode, got.stderr) == (2, f"jarvis: {SAID['no_client_id']}\n")
 
 
 @pytest.mark.usefixtures("state")
-@pytest.mark.parametrize("trusted", [None, "", "no certificate"])
-def test_python_signs_in_when_the_authorities_are_not_there(
-    environment: Path, trusted: str | None
-) -> None:
+@pytest.mark.parametrize("trusted", ["", "no certificate"])
+def test_nobody_signs_in_with_authorities_that_are_none(environment: Path, trusted: str) -> None:
     keep_file(paths.config_dir() / "config.toml", SETTINGS)
-    if trusted is not None:
-        folder = environment / "lib" / "python3.14" / "site-packages" / "certifi"
-        folder.mkdir()
-        (folder / "cacert.pem").write_text(trusted, encoding="ascii")
+    folder = environment / "lib" / "python3.14" / "site-packages" / "certifi"
+    folder.mkdir()
+    (folder / "cacert.pem").write_text(trusted, encoding="ascii")
 
-    assert ask_program(environment, "spotify-login", "--no-browser").returncode == 7
+    done = ask_program(environment, "spotify-login", "--no-browser")
+
+    assert (done.stdout, done.returncode) == ("", 1)
+    assert "no certificate authorities" in done.stderr
 
 
-def test_python_signs_in_when_it_is_not_clear_which_authorities_it_trusts(stage: Stage) -> None:
-    packages = stage.authorities.parent.parent
-    other = packages.parent.parent / "python3.99" / "site-packages"
-    shutil.copytree(packages, other)
+@pytest.mark.usefixtures("state")
+def test_without_a_list_of_pythons_those_of_the_pc_are_trusted(environment: Path) -> None:
+    """The port is not free, which is found out only after the authorities were read."""
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        keep_file(
+            paths.config_dir() / "config.toml",
+            f'[spotify]\nclient_id = "client"\nredirect_port = {port}\n',
+        )
+        done = ask_program(environment, "spotify-login", "--no-browser")
 
-    # What stands in for Python here ends with 7.
-    assert ask_program(stage.environment, "spotify-login", "--no-browser").returncode == 7
+    assert done.returncode == 1
+    assert str(port) in done.stderr

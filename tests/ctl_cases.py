@@ -4,6 +4,9 @@ They run with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/ja
 """
 
 import contextlib
+import io
+import json
+import logging
 import os
 import re
 import socket
@@ -15,12 +18,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from jarvis import __version__, contract, paths
+from jarvis import __version__, config_migrate, contract, paths
 from jarvis_host import services
-from jarvis_host.cli import parser, start, status
+from jarvis_host.cli import data, parser, start, status
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+
+    from recorded_answers import Recorded
 
     type Units = Callable[[str, str], None]
 
@@ -90,16 +95,70 @@ def ask_program(
     return done
 
 
-def same_answer(
-    environment: Path, capsys: pytest.CaptureFixture[str], *words: str, **env: str
-) -> subprocess.CompletedProcess[str]:
-    """Ask both, and return the answer they agree on. The stand-in for Python would end with 7."""
-    got = ask_program(environment, *words, **env)
+def by_python(*words: str, **env: str) -> tuple[int, str, str]:
+    """Return how Python ends on these words, and what it says on its two streams."""
+    out, err = io.StringIO(), io.StringIO()
     with pytest.MonkeyPatch.context() as patch:
         for name, value in env.items():
             patch.setenv(name, value)
-        code = start.main(words)
-    assert (got.stdout, got.returncode) == (capsys.readouterr().out, code), words
+        # As in a process of its own: it said nothing before, and no one but it has the log.
+        patch.setattr(config_migrate, "_WARNED", set[str]())
+        patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = start.main(words)
+            except SystemExit as ended:
+                code = ended.code if isinstance(ended.code, int) else 1
+    return code, out.getvalue(), err.getvalue()
+
+
+def python_forgets(
+    typed: str, states: dict[str, str] | None = None, *, shown: bool = True
+) -> tuple[int, str, str]:
+    """Return how Python ends on `forget --everything`, with this typed at its question."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(data, "unit_state", lambda unit: (states or {}).get(unit, "inactive"))
+        patch.setattr("sys.stdin", io.StringIO(typed))
+        if not shown:
+            patch.setattr("sys.stdout", None)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                return start.main(["forget", "--everything"]), "", err.getvalue()
+        return by_python("forget", "--everything")
+
+
+def same_answer(
+    environment: Path, recorded: Recorded, *words: str, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Ask the program, and return its answer, which is the one that is kept of Python.
+
+    The stand-in for Python would end with 7.
+    """
+    got = ask_program(environment, *words, **env)
+    recorded.same((got.returncode, got.stdout), lambda: by_python(*words, **env)[:2])
+    return got
+
+
+def _refusal(code: int, out: str, err: str) -> dict[str, object]:
+    """Why a line is refused. The usage above that is not the same in both."""
+    told: dict[str, object] = {"code": code, "out": out}
+    if out.startswith("{"):  # for an agent
+        told["out"] = answer = json.loads(out)
+        errors: list[str] = answer.pop("errors")
+    else:
+        errors = err.splitlines()
+    why = errors[-1].rpartition(": error: ")[2]
+    # Whether what there is to choose from has quotes is the version's of Python.
+    return told | {"why": re.sub(r"\(choose from .*\)$", lambda of: of[0].replace("'", ""), why)}
+
+
+def same_refusal(
+    environment: Path, recorded: Recorded, *words: str
+) -> subprocess.CompletedProcess[str]:
+    """Ask the program for what it does not take, and return its answer. Python's had its reason."""
+    got = ask_program(environment, *words)
+    told = _refusal(got.returncode, got.stdout, got.stderr)
+    recorded.same(told, lambda: _refusal(*by_python(*words)))
+    assert got.returncode, words
     return got
 
 

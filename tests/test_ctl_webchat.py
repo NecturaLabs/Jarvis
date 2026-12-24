@@ -1,4 +1,4 @@
-"""`jarvisctl webchat` in Rust: what it says, changes and leaves is what Python does.
+"""`jarvisctl webchat`: what it says, changes and leaves is what Python did.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. All
 accounts are made up.
@@ -25,25 +25,36 @@ from contextlib import closing
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
-from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
+from ctl_cases import (
+    NAMED,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    same_refusal,
+    state,
+)
 from front_program import needs_program
 from front_sides import OWNER, TESTER, both, get, stand_ins
+from recorded_answers import recorded
 
 from jarvis import contract
 from jarvis_host.cli import start
-from jarvis_host.webchat import filterswitch
+from jarvis_host.webchat import auth, filterswitch
 from jarvis_host.webchat.auth import AuthStore, Identity
 from jarvis_host.webchat.usage import TIERS, Spent, UsageStore
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-__all__ = ["environment", "pytestmark", "state"]
+    from recorded_answers import Recorded
 
+__all__ = ["environment", "pytestmark", "recorded", "state"]
+
+YEAR_S = 365 * 86_400.0
 USUAL = 0o022  # what a file may be open to unless the command says otherwise
 SAID: dict[str, str] = contract.jarvisctl()["webchat"]
-SEEDS = range(int(os.environ.get("JARVIS_CTL_SEEDS", "12")))
-FIRST = int(os.environ.get("JARVIS_CTL_FIRST_SEED", "0"))
 EMAILS = [f"{name}@example.org" for name in ("ada", "ben", "cleo", "dov")] + ["kelvin@example.net"]
 DISCORD = ["1000", "2000", "0300", "77"]
 NAMES = ["Ada", "דנה", "Ünïcode ß", "", "ZOE", "zoe", "a\u2028b", "{tier}", "١٢"]
@@ -100,9 +111,11 @@ def _of_people(errors: str) -> str:
 
 
 def _near(value: object, now: float) -> object:
-    """A time of this moment differs between two runs."""
-    is_now = isinstance(value, int | float) and abs(value - now) < 200
-    return "now" if is_now else value
+    """A time differs between two runs: how long ago it is does not."""
+    if not isinstance(value, int | float) or abs(value - now) > 2 * YEAR_S:
+        return value
+    ago = round((now - value) / 100) * 100
+    return f"{ago} s ago" if ago else "now"
 
 
 def _rows(file: Path) -> object:
@@ -142,7 +155,14 @@ def _files(folder: Path) -> dict[str, object]:
 class Two:
     """Runs a command through each side, each on its own copy of the same folder."""
 
-    def __init__(self, root: Path, environment: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        environment: Path,
+        capsys: pytest.CaptureFixture[str],
+        recorded: Recorded,
+    ) -> None:
+        self.recorded = recorded
         self.start = root / "start"
         self.environment = environment
         self.capsys = capsys
@@ -179,15 +199,23 @@ class Two:
         return Left(done.returncode, done.stdout, done.stderr, _files(self.work))
 
     def same(self, words: list[str]) -> Left:
-        one, other = self.python(words), self.rust(words)
-        assert one == other, words
-        return other
+        left = self.rust(words)
+        self.recorded.same(left, lambda: self.python(words))
+        return left
 
 
 @pytest.fixture
-def two(tmp_path: Path, environment: Path, state: Path, capsys: pytest.CaptureFixture[str]) -> Two:
+def two(
+    environment: Path,
+    state: Path,
+    capsys: pytest.CaptureFixture[str],
+    recorded: Recorded,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Two:
     del state  # every command stays in this test's own folders
-    return Two(tmp_path, environment, capsys)
+    drawn = itertools.count()  # each site gets the same cookies in every run
+    monkeypatch.setattr(auth.secrets, "token_urlsafe", lambda _size: f"cookie-{next(drawn):04}")
+    return Two(environment.parents[1], environment, capsys, recorded)
 
 
 def _who(email: str, provider: str, name: str = "") -> Identity:
@@ -288,9 +316,9 @@ def _asked(folder: Path, dice: random.Random) -> list[str]:
     return ["webchat", action, *(where + after if dice.random() < 0.7 else after + where)]
 
 
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed", range(12))
 def test_a_command_does_to_a_site_what_python_does(two: Two, seed: int) -> None:
-    dice = random.Random(FIRST + seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same sites every time
+    dice = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same sites every time
     two.start.mkdir(mode=0o700)
     _site(two.start, dice)
     for _ in range(5):
@@ -455,15 +483,16 @@ def test_the_filters_are_shown_and_switched_as_python_does(
     def now() -> object:
         return (stat.S_IMODE(file.stat().st_mode), file.read_bytes()) if file.exists() else None
 
-    begin()
-    one = (two.python(["webchat", "filter", *words]), now())
-    begin()
-    other = (two.rust(["webchat", "filter", *words]), now())
-    assert one == other
+    def answer(side: Callable[[list[str]], Left]) -> tuple[Left, object]:
+        begin()
+        return side(["webchat", "filter", *words]), now()
+
+    left, _ = answer(two.rust)
+    two.recorded.same((left, now()), lambda: answer(two.python))
     # The one about minors holds whatever the file or the command says (owner's rule).
     assert "minors" not in filterswitch.off()
-    if other[0].code == 0:
-        assert "minors: always on" in other[0].out
+    if left.code == 0:
+        assert "minors: always on" in left.out
 
 
 @pytest.mark.parametrize(
@@ -494,38 +523,47 @@ def test_an_agent_is_told_to_ask_for_a_terminal(
         ["webchat", "usage"],
         ["webchat", "usage", "--state-dir"],
         ["webchat", "usage", "--state-dir", "x", "more"],
-        ["webchat", "usage", "--state", "x"],
-        ["webchat", "usage", "--state-dir", "x", "--agent"],
         ["webchat", "--state-dir", "x", "usage"],
         ["webchat", "allow", "--state-dir", "x"],
         ["webchat", "allow", "--state-dir", "x", "1", "2"],
-        ["webchat", "allow", "--state-dir", "x", "--", "1"],
         ["webchat", "tier", "--state-dir", "x", "T4", "1"],
         ["webchat", "tier", "--state-dir", "x", "T1"],
         ["webchat", "maintenance", "--state-dir", "x", "maybe"],
-        ["webchat", "serve", "--state-dir", "x", "--local"],
         ["webchat", "filter", "violence", "of"],
         ["webchat", "nothing"],
     ],
 )
-def test_a_line_that_is_not_right_is_pythons(
-    state: Path, environment: Path, words: list[str]
+def test_a_line_that_is_not_right_is_refused(
+    state: Path, environment: Path, recorded: Recorded, words: list[str]
 ) -> None:
+    del state
+    assert same_refusal(environment, recorded, *words).returncode == 2
+
+
+def test_python_serves_beside_a_program_of_other_sources(state: Path, environment: Path) -> None:
+    del state
+    (environment.parent / "contracts").unlink()  # so nobody can say that the program is of them
+    words = ("webchat", "serve", "--state-dir", "x", "--local")
+    assert ask_program(environment, *words).returncode == 7
+    assert ask_program(environment, "webchat", "usage", "--state-dir", "x").returncode == 127
+
+
+def test_python_serves_when_the_settings_say_so(state: Path, environment: Path) -> None:
     del state
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
-    # The one that is right, `serve`, is Python's by this setting.
     keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
+    words = ("webchat", "serve", "--state-dir", "x", "--local")
     assert ask_program(environment, *words).returncode == 7
 
 
-def test_settings_that_are_refused_are_pythons_to_tell(environment: Path, two: Two) -> None:
+def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None:
     config = two.work.parent / "none"  # no file of the site is made before that is known
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
     file = keep_file(paths.config_file(), "schema_version = 99999\n[testers]\nwarn_at = 7\n")
     for action, words in (("usage", []), ("tier", ["T1", "1"])):
-        assert ask_program(environment, *_words(action, config, *words)).returncode == 7
+        assert ask_program(environment, *_words(action, config, *words)).returncode == 2
     assert not config.exists()
     file.write_text("[testers.t1]\nfive_hours = 1234567\n[testers.t2]\nweek = 5\n")
     two.start.mkdir()
@@ -558,8 +596,9 @@ def test_a_damaged_file_is_told_and_left_as_it_is(two: Two, which: str, damage: 
         with closing(sqlite3.connect(file)) as db:
             db.execute(f"CREATE TABLE {'email_account' if which == 'access' else 'call'} (odd)")
     words = _words("tier", two.work, "T1", "ada@example.org")
-    one, other = two.python(words), two.rust(words)
-    assert one.code == other.code == 1
+    other = two.rust(words)
+    two.recorded.same(other.code, lambda: two.python(words).code)
+    assert other.code == 1
     assert (other.out, other.err.count("\n")) == ("", 1)
     told = SAID["failed"].partition("{why}")[0].format(file=two.work / f"{which}.sqlite3")
     assert other.err.startswith(told)

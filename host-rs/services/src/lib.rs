@@ -27,6 +27,7 @@ pub mod programs;
 mod python;
 mod ran;
 pub mod record;
+pub mod renew;
 mod runconfig;
 pub mod runner;
 pub mod saving;
@@ -50,7 +51,7 @@ pub mod workspace;
 
 use std::fmt;
 
-pub use contract::said as sentence;
+pub use contract::{of_updates, said as sentence};
 pub use engine::{control_in_use, stranded_files, version_key};
 pub use place::Place;
 pub use profile::{due_expert_seed, picture_tokens, strata_profile, write_strata_profile};

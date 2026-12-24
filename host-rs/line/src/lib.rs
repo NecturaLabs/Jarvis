@@ -1,10 +1,15 @@
-//! What `jarvisctl` takes on its command line, from the file Python builds its parser from.
+//! What `jarvisctl` takes on its command line, and how a line is read.
+
+mod read;
+mod values;
 
 use std::{collections::HashMap, sync::LazyLock};
 
 pub use jarvis_settings::words::filled;
+pub use read::{Asked, Read, Wrong, is_agent, read};
 use serde::Deserialize;
 use serde_json::{Map, Value};
+pub use values::seconds;
 
 /// Commands that are refused in some case, and how.
 #[derive(Deserialize)]
@@ -35,11 +40,15 @@ pub struct Line {
     pub no_model: HashMap<String, String>,
     pub overview: Overview,
     pub shown: Shown,
+    /// What it says of itself, when it cannot do what a line asks for.
+    pub said: HashMap<String, String>,
     /// What `pause`, `resume` and `hush` say.
     pub control: HashMap<String, String>,
     pub archive: Archive,
     pub memory: Memory,
     pub unload: HashMap<String, String>,
+    /// What a model server on another computer, or for others, is called and may lack.
+    pub server: HashMap<String, String>,
     /// What `model` shows.
     pub model: HashMap<String, String>,
     /// What `webchat` says, but for `serve`.
@@ -155,6 +164,9 @@ pub struct Argument {
     pub required: bool,
     /// Of those with the same number only one can be given.
     pub one_of: Option<u32>,
+    /// Whether it asks for the version, and nothing else.
+    #[serde(default)]
+    pub version: bool,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
@@ -162,6 +174,26 @@ pub struct Argument {
 }
 
 impl Argument {
+    /// The name that what is given for it is kept by.
+    fn key(&self) -> &str {
+        self.options.first().unwrap_or(&self.name)
+    }
+
+    /// What it is called when something is wrong with it.
+    fn called(&self) -> String {
+        match &self.options[..] {
+            [] => self.shown.clone().unwrap_or_else(|| self.name.clone()),
+            options => options.join("/"),
+        }
+    }
+
+    fn is_needed(&self) -> bool {
+        match self.options.is_empty() {
+            true => self.takes == Some(Takes::One),
+            false => self.required,
+        }
+    }
+
     /// Whether its value is a whole number.
     pub fn is_number(&self) -> bool {
         self.kind == "int"
@@ -259,150 +291,5 @@ impl Line {
 impl Command {
     pub fn action(&self, name: &str) -> Option<&Command> {
         named(name, &self.actions.as_ref()?.of)
-    }
-
-    /// The argument that a word belongs to by its place, after what was given before it.
-    ///
-    /// Words for places that need not be filled stand together, before any option: which place one
-    /// gets elsewhere is for Python to say.
-    fn placed<'a>(
-        &self,
-        word: &'a str,
-        given: &[(&str, Option<&str>)],
-    ) -> Option<(&Argument, &'a str)> {
-        let filled = |one: &Argument| given.iter().any(|(name, _)| *name == one.name);
-        let mut places = self.arguments.iter().filter(|one| one.options.is_empty());
-        let next = places.find(|one| one.takes == Some(Takes::Any) || !filled(one))?;
-        let needed = next.takes == Some(Takes::One);
-        let is_option = |(name, _): &(&str, _)| name.starts_with('-');
-        // Those after an option are fine, too, when they are the first.
-        let is_first = given.iter().all(is_option);
-        let stands_together = is_first || !given.iter().any(is_option);
-        ((needed || stands_together) && next.allows(word)).then_some((next, word))
-    }
-}
-
-/// A line that is written out in full: its command, and the options with their values.
-pub struct Asked<'a> {
-    pub command: &'a str,
-    /// For a command that has some.
-    pub action: Option<&'a str>,
-    of: &'static Command,
-    given: Vec<(&'a str, Option<&'a str>)>,
-}
-
-fn was(option: &str, given: &[(&str, Option<&str>)]) -> bool {
-    given.iter().any(|(name, _)| *name == option)
-}
-
-/// Whether a word asks for the answer for an agent.
-pub fn is_agent(word: &str) -> bool {
-    LINE.agent.options.iter().any(|option| option == word)
-}
-
-impl<'a> Asked<'a> {
-    /// `None` for a line that needs more than this: short or wrong options, more words than it
-    /// takes, values that look like options. Python reads those, and says what is wrong.
-    pub fn read(words: &[&'a str]) -> Option<Self> {
-        let mut words = words.iter().copied().peekable();
-        while words.next_if(|word| is_agent(word)).is_some() {}
-        let name = words.next()?;
-        let mut command = LINE.command(name)?;
-        let mut action = None;
-        if command.actions.is_some() {
-            while words.next_if(|word| is_agent(word)).is_some() {}
-            let named = words.next()?;
-            command = command.action(named)?;
-            action = Some(named);
-        }
-        let mut given = Vec::new();
-        while let Some(word) = words.next() {
-            if is_agent(word) {
-                // An action has no option for an agent.
-                if action.is_some() {
-                    return None;
-                }
-                continue;
-            }
-            if !word.starts_with('-') {
-                let (next, value) = command.placed(word, &given)?;
-                given.push((&*next.name, Some(value)));
-                continue;
-            }
-            let (option, value) = match word.split_once('=') {
-                Some((option, value)) => (option, Some(value)),
-                None => (word, None),
-            };
-            let mut known = command.arguments.iter();
-            let known = known.find(|one| one.options.iter().any(|name| name == option))?;
-            let value = match (known.takes, value) {
-                (None, None) => None,
-                (Some(Takes::One), Some(value)) => Some(value),
-                (Some(Takes::One), None) => Some(words.next_if(|word| !word.starts_with('-'))?),
-                _ => return None,
-            };
-            if !value.is_none_or(|value| known.allows(value)) {
-                return None;
-            }
-            let excludes = |one: &&Argument| {
-                known.one_of.is_some() && one.one_of == known.one_of && !std::ptr::eq(*one, known)
-            };
-            let mut others = command.arguments.iter().filter(excludes);
-            if others.any(|one| one.options.iter().any(|name| was(name, &given))) {
-                return None;
-            }
-            given.push((option, value));
-        }
-        Some(Self {
-            command: name,
-            action,
-            of: command,
-            given,
-        })
-    }
-
-    pub fn has(&self, option: &str) -> bool {
-        was(option, &self.given)
-    }
-
-    /// The value of an option: the last one, as Python takes it.
-    pub fn value(&self, option: &str) -> Option<&'a str> {
-        let mut given = self.given.iter().rev();
-        given.find(|(name, _)| *name == option)?.1
-    }
-
-    /// The whole number an option has, given or not. `None` when it is no number.
-    pub fn number(&self, option: &str) -> Option<i64> {
-        if let Some(given) = self.value(option) {
-            return given.parse().ok();
-        }
-        let mut arguments = self.of.arguments.iter();
-        let known = arguments.find(|one| one.options.iter().any(|name| name == option))?;
-        known.default.as_ref()?.as_i64()
-    }
-
-    /// Whether all it needs is given.
-    pub fn is_whole(&self) -> bool {
-        let mut arguments = self.of.arguments.iter();
-        arguments.all(|one| match one.options.is_empty() {
-            true => one.takes != Some(Takes::One) || self.has(&one.name),
-            false => !one.required || one.options.iter().any(|option| self.has(option)),
-        })
-    }
-
-    /// Whether all it needs is given, and nothing with a value that could be wrong.
-    pub fn is_plain(&self) -> bool {
-        self.is_whole() && self.given.iter().all(|(_, value)| value.is_none())
-    }
-
-    /// All the values of an option, or the words in a place that takes several.
-    pub fn values(&self, option: &str) -> Vec<&'a str> {
-        let given = self.given.iter().filter(|(name, _)| *name == option);
-        given.filter_map(|(_, value)| *value).collect()
-    }
-
-    /// Whether any option but the one for an agent is given.
-    pub fn is_bare(&self) -> bool {
-        self.given.is_empty()
     }
 }

@@ -1,7 +1,7 @@
 //! The languages Jarvis hears and speaks, from `contracts/languages.json` and `[audio]`.
 //! `jarvis_host/languages.py` goes by the same.
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, path::Path, sync::LazyLock};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::{
     definition::{DEFINITION, Named},
     folders::pure,
-    voices,
+    gguf, voices,
     words::{filled, quoted, strip},
 };
 
@@ -28,6 +28,8 @@ struct Listed {
     models: HashMap<String, Vec<String>>,
     /// Which of those a GGUF file is, by how its name begins.
     gguf_names: Vec<(String, String)>,
+    /// The same by what the file says of itself.
+    gguf_architectures: HashMap<String, String>,
     whisper_engines: Vec<String>,
     /// The languages of Kokoro besides English.
     spoken: Named<Spoken>,
@@ -59,10 +61,23 @@ pub struct Engine {
     pub why: String,
 }
 
+/// The languages of a GGUF model that only its own file can tell of, and how they are known.
+fn of_file(model: &str) -> (Option<Vec<&'static str>>, String) {
+    let is_file = model.starts_with('/');
+    let kind = is_file.then(|| gguf::architecture(Path::new(model)));
+    let kind = kind.flatten().unwrap_or_default();
+    match LISTED.gguf_architectures.get(&kind) {
+        Some(known) => {
+            let why = said("gguf_architecture", &[("architecture", &kind)]);
+            (Some(LISTED.model(known)), why)
+        }
+        None => (None, said("gguf_unknown", &[])),
+    }
+}
+
 impl Engine {
-    /// What `audio`, a section of the settings, sets. `None` when only the file of the model could
-    /// say it.
-    pub fn of(audio: &Value) -> Option<Self> {
+    /// What `audio`, a section of the settings, sets.
+    pub fn of(audio: &Value) -> Self {
         let text = |key: &str| audio[key].as_str().unwrap_or_default().to_owned();
         let engine = |name: &str, model: &str, codes, why| Self {
             name: name.to_owned(),
@@ -71,12 +86,7 @@ impl Engine {
             why,
         };
         if !text("speech_server").is_empty() {
-            return Some(engine(
-                "speech server",
-                "",
-                None,
-                said("speech_server", &[]),
-            ));
+            return engine("speech server", "", None, said("speech_server", &[]));
         }
         let (name, model) = (text("transcribe_engine"), text("transcribe_model"));
         let file = file_name(&model);
@@ -95,8 +105,7 @@ impl Engine {
                     let mut known = LISTED.gguf_names.iter();
                     match known.find(|(start, _)| small.starts_with(start)) {
                         Some((_, known)) => (Some(LISTED.model(known)), said("gguf_name", &[])),
-                        None if model.starts_with('/') => return None,
-                        None => (None, said("gguf_unknown", &[])),
+                        None => of_file(&model),
                     }
                 }
                 "parakeet" if small.contains("-v3") => {
@@ -114,7 +123,7 @@ impl Engine {
                 name => (None, said("engine_unknown", &[("engine", name)])),
             }
         };
-        Some(engine(&name, &model, codes, why))
+        engine(&name, &model, codes, why)
     }
 
     /// Its name as it is written when none is set, which is Whisper.

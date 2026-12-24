@@ -1,6 +1,6 @@
 //! `jarvisctl model` and `jarvisctl profile`: they show which mode and profile Jarvis is in, or switch.
 //!
-//! What a switch needs is known before it begins, and from then on nothing is left to Python.
+//! What a switch needs is known before it begins.
 
 use std::{
     fs,
@@ -19,9 +19,7 @@ use jarvis_services::{
     lifecycle::Talk,
     loading::Bar,
     mode::{self, By, MODES},
-    model_name, model_title, profiles, sentence,
-    server::Server,
-    signals,
+    model_name, model_title, profiles, sentence, signals,
     switching::{Asker, Switcher},
     systemd::Systemd,
     trouble,
@@ -32,9 +30,9 @@ use serde_json::{Map, Value};
 use crate::{
     change::Call,
     control,
-    door::Answer,
+    door::{Answer, Done, Undone},
     line::{Asked, LINE, filled},
-    memory::kept_by,
+    server::Server,
     status::Settings,
 };
 
@@ -47,20 +45,19 @@ const STOPPED: u8 = 130;
 type Values = Map<String, Value>;
 
 /// Shows the modes with their models, or puts Jarvis in one of them.
-pub fn model(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Option<Answer> {
-    let call = Call::new(asked, agent, &settings.notes, place)?;
+pub fn model(asked: &Asked, agent: bool, settings: &Settings, place: &Place) -> Done {
+    let call = Call::new(asked, agent, &settings.notes, place);
     let values = settings.values.clone();
     let Some(to) = asked.value("mode") else {
-        let lines = shown(&values, place)?;
-        return Some(call.goes(move |call| {
+        let lines = shown(&values, place);
+        return Ok(call.goes(move |call| {
             lines.iter().for_each(|line| call.line(line));
             0
         }));
     };
-    let to = Mode::named(to)?;
-    kept_by(&values)?;
+    let to = Mode::named(to).ok_or_else(Undone::fault)?;
     let place = place.clone();
-    Some(call.goes(move |call| {
+    Ok(call.goes(move |call| {
         // From here on Ctrl+C and a closed terminal are only noted: a switch is made whole.
         let stopped = signals::stop().unwrap_or_default();
         let done = call.apart(|call| {
@@ -136,20 +133,29 @@ impl Asker for Asks<'_> {
     }
 }
 
-/// Which mode Jarvis is in, and the model of each. `None` for Python to ask another server.
-fn shown(values: &Values, place: &Place) -> Option<Vec<String>> {
+/// Which mode Jarvis is in, and the model of each.
+fn shown(values: &Values, place: &Place) -> Vec<String> {
     let said = |name: &str, about: &[(&str, &str)]| filled(&LINE.model[name], about);
     let usual = Strata::of(values, Mode::Normal);
-    if usual.mode != Role::Local {
-        return None;
+    let now = mode::current(place);
+    let server = Server::of(values, &usual, place);
+    match usual.mode {
+        Role::Local => {}
+        Role::Backend => return vec![server.look().line()],
+        Role::Remote => {
+            let looked = server.look();
+            let context = grouped(looked.context().unwrap_or(usual.context));
+            return vec![
+                said("far_mode", &[("mode", now.name())]),
+                looked.line(),
+                said("far_context", &[("context", &context)]),
+                said("far_how", &[]),
+            ];
+        }
     }
     let runs = Systemd { place }.state(STRATA) == "active";
-    let state = match runs {
-        true => Server::of(values, &usual, place)?.state()?,
-        false => None,
-    };
+    let state = runs.then(|| server.state()).flatten();
     let state = state.unwrap_or_else(|| said("off", &[]));
-    let now = mode::current(place);
     let mut lines = vec![said("mode", &[("mode", now.name()), ("state", &state)])];
     for mode in MODES {
         let served = Strata::of(values, mode);
@@ -170,13 +176,13 @@ fn shown(values: &Values, place: &Place) -> Option<Vec<String>> {
     if matches!(&**own, "" | ".") || real(own) == real(&usual.run_config) {
         lines.push(said("no_own", &[]));
     }
-    let after = values["coding"]["back_after_s"].as_f64()?;
+    let after = values["coding"]["back_after_s"].as_f64().unwrap_or(0.0);
     if now == Mode::Coding && after != 0.0 {
         let minutes = format!("{:.0}", (after / 60.0).round_ties_even());
         lines.push(said("back", &[("minutes", &minutes)]));
     }
     lines.push(said("how", &[]));
-    Some(lines)
+    lines
 }
 
 /// A number with a comma before each three digits.
@@ -195,21 +201,20 @@ fn grouped(number: u64) -> String {
 /// Shows the profile, or switches it and has the voice service restart into the new one.
 ///
 /// Asked again for the one that is chosen, it finishes a switch that the service has not followed.
-pub fn profile(asked: &Asked, agent: bool, place: &Place) -> Option<Answer> {
-    let call = Call::new(asked, agent, &[], place)?;
-    let to = match asked.value("name") {
-        None => None,
-        Some(name) => Some(
-            [profiles::LIVE, profiles::SANDBOX]
-                .into_iter()
-                .find(|one| *one == name)?,
-        ),
+pub fn profile(asked: &Asked, agent: bool, place: &Place) -> Answer {
+    let call = Call::new(asked, agent, &[], place);
+    // The line takes no other name.
+    let named = |name| {
+        [profiles::LIVE, profiles::SANDBOX]
+            .into_iter()
+            .find(|one| *one == name)
     };
-    Some(call.goes(move |call| {
+    let to = asked.value("name").and_then(named);
+    call.goes(move |call| {
         let code = switch_profile(call, to);
         call.fields = profiles::told(&call.place);
         code
-    }))
+    })
 }
 
 fn switch_profile(call: &mut Call, to: Option<&'static str>) -> u8 {

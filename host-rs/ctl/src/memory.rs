@@ -2,7 +2,7 @@
 //! (`jarvis/longterm/cli.py`).
 //!
 //! The file is opened for one call at a time, so it works while Jarvis runs, whichever language
-//! keeps the memories there. A change is never left to Python once it was begun.
+//! keeps the memories there.
 
 use std::{
     io::{self, BufRead as _, Write as _},
@@ -22,21 +22,17 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     agent,
-    door::Answer,
+    door::{self, Answer},
     forget::marked,
     journal::takes_colour,
     line::{Asked, LINE, filled},
     status::{self, Settings},
 };
 
-/// Does it, or leaves it to Python before anything is said.
-pub fn answer(asked: &Asked, agent: bool, place: &Place) -> Option<Answer> {
+/// Does it, or says why it cannot be.
+pub fn answer(asked: &Asked, agent: bool, place: &Place) -> door::Done {
     let words = asked.values("values");
-    let days: Vec<u32> = asked
-        .values("--unused")
-        .iter()
-        .map(days)
-        .collect::<Option<_>>()?;
+    let days = asked.value("--unused").and_then(|days| days.parse().ok());
     let topics = asked.value("--topics");
     let work = match asked.value("action") {
         Some("forget" | "correct")
@@ -44,33 +40,39 @@ pub fn answer(asked: &Asked, agent: bool, place: &Place) -> Option<Answer> {
         {
             Work::Wrong("topics_alone")
         }
-        Some("forget") => numbers(&words)?.map_or(Work::Wrong("forget_numbers"), |ids| {
-            Work::Forget(ids, asked.has("--yes"))
-        }),
+        Some("forget") => match numbers(&words) {
+            None => Work::Wrong("forget_numbers"),
+            Some(Err(missing)) => Work::Missing(missing),
+            Some(Ok(ids)) => Work::Forget(ids, asked.has("--yes")),
+        },
         Some("correct") => {
             let (id, text) = words.split_at(words.len().min(1));
             let text = text.join(" ");
-            match numbers(id)?.as_deref() {
-                Some(&[id]) if !strip(&text).is_empty() => {
-                    let topics = topics
-                        .map(|topics| topics.split(',').map(|one| strip(one).to_owned()).collect());
+            let id = numbers(id).filter(|_| !strip(&text).is_empty());
+            let topics =
+                topics.map(|topics| topics.split(',').map(|one| strip(one).to_owned()).collect());
+            match id {
+                None => Work::Wrong("correct_what"),
+                Some(Err(missing)) => Work::Missing(missing),
+                Some(Ok(ids)) => ids.first().map_or(Work::Wrong("correct_what"), |&id| {
                     Work::Correct(id, text, topics)
-                }
-                _ => Work::Wrong("correct_what"),
+                }),
             }
         }
-        action => match days.last() {
+        action => match days {
             _ if action != Some("search") && !words.is_empty() => Work::Wrong("list_words"),
             _ if topics.is_some() => Work::Wrong("topics_alone"),
-            Some(&days) => Work::Unused(days),
+            Some(days) => Work::Unused(days),
             None if action == Some("search") => Work::Search(words.join(" ")),
             None if asked.has("--all") => Work::Newest(KEPT),
             None => Work::Newest(LINE.memory.newest),
         },
     };
     let changes = matches!(work, Work::Forget(..) | Work::Correct(..));
+    // Only these need the settings.
     let (audit, notes) = if changes {
-        rules(place)?
+        let Settings { values, notes } = status::settings(place)?;
+        (kept_by(&values), notes)
     } else {
         Default::default()
     };
@@ -90,21 +92,18 @@ pub fn answer(asked: &Asked, agent: bool, place: &Place) -> Option<Answer> {
         errors: Vec::new(),
         lines: Vec::new(),
     };
-    if changes {
-        return Some(Answer::Goes(Box::new(move || {
-            let code = call.end(work);
-            call.close(code)
-        })));
-    }
-    // What only reads is done before a word is said, so that Python can still take over.
-    let code = call.end(work);
-    Some(Answer::Goes(Box::new(move || call.close(code))))
+    Ok(Answer::Goes(Box::new(move || {
+        let code = call.end(work);
+        call.close(code)
+    })))
 }
 
 /// What is asked for.
 enum Work {
     /// The call is wrong, and this says why.
     Wrong(&'static str),
+    /// One of the numbers is larger than any memory's.
+    Missing(String),
     Newest(usize),
     Search(String),
     Unused(u32),
@@ -114,43 +113,33 @@ enum Work {
     Correct(i64, String, Option<Vec<String>>),
 }
 
-/// A number of days as it is mostly written. Python reads the others, or says what is wrong.
-fn days(word: &&str) -> Option<u32> {
-    let plain = word.len() <= 6 && word.bytes().all(|one| one.is_ascii_digit());
-    word.parse().ok().filter(|&days| plain && days > 0)
-}
-
-/// The numbers of memories, without repeats: `Some(None)` when one of the words is no number, `None`
-/// when one is larger than any memory's.
-fn numbers(words: &[&str]) -> Option<Option<Vec<i64>>> {
+/// The numbers of memories, without repeats: `None` when one of the words is no number, and the one
+/// that is larger than any memory's as an error.
+fn numbers(words: &[&str]) -> Option<Result<Vec<i64>, String>> {
     let is_number = |word: &&str| !word.is_empty() && word.bytes().all(|one| one.is_ascii_digit());
     if words.is_empty() || !words.iter().all(is_number) {
-        return Some(None);
+        return None;
     }
     let mut ids = Vec::new();
     for word in words {
-        let id = word.parse().ok()?;
+        let Ok(id) = word.parse() else {
+            return Some(Err((*word).to_owned()));
+        };
         if !ids.contains(&id) {
             ids.push(id);
         }
     }
-    Some(Some(ids))
-}
-
-/// How the audit log is kept, and what there is to say about the settings. `None` when Python has to
-/// say it.
-fn rules(place: &Place) -> Option<(Rules, Vec<String>)> {
-    let Settings { values, notes } = status::settings(place)?;
-    Some((kept_by(&values)?, notes))
+    Some(Ok(ids))
 }
 
 /// How the settings have the audit log kept.
-pub fn kept_by(values: &Map<String, Value>) -> Option<Rules> {
-    let privacy = values.get("privacy")?;
-    Some(Rules {
-        keep_days: privacy["keep_days"].as_u64()?.try_into().ok()?,
-        digest: privacy["audit_text"] == "digest",
-    })
+pub fn kept_by(values: &Map<String, Value>) -> Rules {
+    let days = values["privacy"]["keep_days"].as_u64();
+    let days = days.and_then(|days| days.try_into().ok());
+    Rules {
+        keep_days: days.unwrap_or(Rules::default().keep_days),
+        digest: values["privacy"]["audit_text"] == "digest",
+    }
 }
 
 fn said(name: &str, about: &[(&str, &str)]) -> String {
@@ -210,6 +199,10 @@ impl Call {
             Work::Wrong(name) => {
                 self.wrong(name, &[]);
                 Ok(2)
+            }
+            Work::Missing(id) => {
+                self.wrong("missing", &[("ids", &format!("[{id}]"))]);
+                Ok(1)
             }
             Work::Newest(most) => self.newest(most),
             Work::Search(words) => self.search(&words),
@@ -454,7 +447,6 @@ impl Call {
 
     /// Notes a change in the audit log, by number only, and says when it could not.
     fn note_change(&mut self, event: &str, ids: &[i64]) -> bool {
-        // Only this needs the settings.
         for note in std::mem::take(&mut self.notes) {
             if self.agent {
                 self.errors.push(note);

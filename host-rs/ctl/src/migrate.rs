@@ -9,23 +9,29 @@ use jarvis_services::{
 };
 use jarvis_settings::folders::{Folders, pure};
 
-use crate::{change::Call, doctor::printable, door::Answer, line::Asked};
+use crate::{
+    change::Call,
+    doctor::printable,
+    door::{Done, Undone},
+    line::Asked,
+};
 
-/// Does it. `None` for Python, when something there cannot be read.
-pub fn answer(call: Call, asked: &Asked) -> Option<Answer> {
-    let folders = Folders::of_user()?;
+/// Does it.
+pub fn answer(call: Call, asked: &Asked) -> Done {
+    let folders = Folders::of_user().ok_or_else(Undone::fault)?;
     let given = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
     let cache = given.filter(|cache| cache.is_absolute());
     let cache = cache.unwrap_or_else(|| folders.home.join(".cache"));
-    let migration = Migration::of(&folders, &cache)?;
+    let migration = Migration::of(&folders, &cache);
+    let migration = migration.map_err(|why| Undone::failed(&why))?;
     let [config, state, cache] = &migration.to;
     let to = [
-        ("host_config_dir", pure(config.to_str()?)),
-        ("host_state_dir", pure(state.to_str()?)),
-        ("host_cache_dir", pure(cache.to_str()?)),
+        ("host_config_dir", pure(&config.to_string_lossy())),
+        ("host_state_dir", pure(&state.to_string_lossy())),
+        ("host_cache_dir", pure(&cache.to_string_lossy())),
     ];
     let only_looks = asked.has("--dry-run");
-    Some(call.goes(move |call| {
+    Ok(call.goes(move |call| {
         let Migrated {
             copied,
             skipped,

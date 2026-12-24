@@ -4,15 +4,16 @@ use std::{fs, io::ErrorKind, path::Path, time::Duration};
 
 use crate::{
     doctor::{
-        Known, Wants, python,
+        Known, Wants,
         sound::text,
         words::{Check, KNOWS, Part, say},
     },
+    server::Server,
     status,
 };
 use jarvis_services::{
     Mode, Role, RunConfig, Strata, control_in_use, efforts, holds, keys, memory, mode,
-    read_run_config, server::Server, strata_profile, trouble, units::STRATA, version_key,
+    read_run_config, strata_profile, trouble, units::STRATA, version_key,
 };
 use jarvis_settings::is_this_computer;
 use jarvis_system::ran::Ran;
@@ -151,23 +152,36 @@ fn expert_file(known: &Known, run: &RunConfig) -> String {
 
 /// The state of the server of this computer. Asking never loads the model.
 pub fn here(known: &Known, wants: Wants) -> Part {
-    let asked = || Server::of(&known.values, &known.strata, &known.place)?.state();
-    let mut found = asked();
-    if wants.wait && found == Some(None) {
-        found = Some(status::waited(STARTS, AGAIN, || asked()?));
-    }
-    // At some addresses only Python can ask, and some answers only Python understands.
-    let state = match found.map_or_else(|| python::state(known, wants), Ok) {
-        Ok(state) => state,
-        Err(python::Silent) => {
-            let state = say("server_unknown", &[]);
-            return Check::of(false, "server", "server_fix", &[("state", &state)]).into();
-        }
-    };
+    let state = waited(known, wants, Server::state);
     let is_well = state.as_ref().is_some_and(|state| state != "failed");
     let shown = state.unwrap_or_else(|| say("server_gone", &[]));
     let shown: String = shown.chars().take(STATE).collect();
     Check::of(is_well, "server", "server_fix", &[("state", &shown)]).into()
+}
+
+/// What the server tells, which may have to start first.
+fn waited<T>(known: &Known, wants: Wants, asked: impl Fn(&Server) -> Option<T>) -> Option<T> {
+    let server = Server::of(&known.values, &known.strata, &known.place);
+    let most = if wants.wait { STARTS } else { Duration::ZERO };
+    status::waited(most, AGAIN, || asked(&server))
+}
+
+/// The server on another computer, or the one here that others use.
+pub fn of_others(known: &Known, wants: Wants) -> Part {
+    if wants.wait {
+        waited(known, wants, Server::state);
+    }
+    let looked = Server::of(&known.values, &known.strata, &known.place).look();
+    let fix = match known.strata.mode {
+        Role::Remote if is_this_computer(&known.strata.far_host()) => {
+            let port = port_of(&known.strata.url).unwrap_or(80).to_string();
+            let fix = say("remote_fix", &[]);
+            say("tunnel_fix", &[("fix", &fix), ("port", &port)])
+        }
+        Role::Remote => say("remote_fix", &[]),
+        Role::Local | Role::Backend => say("backend_fix", &[]),
+    };
+    Check::new(looked.is_well(), looked.line(), fix).into()
 }
 
 /// Whether the model fits beside what runs now, and how Jarvis has the server work.

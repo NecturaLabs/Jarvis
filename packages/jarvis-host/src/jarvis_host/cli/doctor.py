@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
@@ -23,13 +22,10 @@ from jarvis import (
     paths,
 )
 from jarvis.addresses import loopback
-from jarvis.audit import AuditLog
 from jarvis.paths import spotify_token_file, strata_key_file
 from jarvis.secretfile import read_api_key
 from jarvis_host import (
-    control,
     hostprogram,
-    installed,
     models,
     modes,
     plugingit,
@@ -41,19 +37,17 @@ from jarvis_host import (
     toolprogram,
     update,
 )
-from jarvis_host import paths as host_paths
 from jarvis_host.cli.common import (
     VAD_MODEL,
     WAKE_DIR,
     azure_files,
     load_config,
-    pinned_bytes,
     probe_strata,
     speech_model_file,
     strata_client,
     wake_files,
 )
-from jarvis_host.cli.setup import PLAIN_BACKEND, speech_unit, write_mode_profiles
+from jarvis_host.cli.setup import PLAIN_BACKEND
 from jarvis_host.cli.units import unit_state
 from jarvis_host.pc.workspace import workspace_path, workspace_problem
 from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
@@ -651,20 +645,6 @@ def _remote_notes(cfg: config.Config, *, no_service: bool) -> list[str]:
     return notes
 
 
-def _write_migrated(cfg: config.Config) -> None:
-    """Write a config file from an older release at this one's schema, once the update is ready.
-
-    The last step of an update: the version that ran before reads only its own schema, so the file
-    is written only when nothing is left to roll back. A failure leaves the old file, which this
-    version reads as well.
-    """
-    try:
-        if config.pending_migration() is not None:
-            config.save(cfg, base=cfg)
-    except (config.ConfigError, OSError, TimeoutError) as exc:
-        print(f"jarvis: the config file stays as it was: {exc}", file=sys.stderr)
-
-
 def _migration_notes() -> list[str]:
     """Say what the next save or update writes into a config file from an older release."""
     try:
@@ -792,10 +772,7 @@ def _program_check(what: str, path: Path, why: str, *, needed: str = "") -> _Che
     if is_damaged and checkouts:
         installer = shlex.quote(str(checkouts[0] / "install.sh"))
         fix = _say("program_damaged_fix", installer=installer)
-    said = needed or "program_wrong"
-    if is_damaged and path.name == CTL:
-        said = "program_stopped"
-    return [(False, _say(said, what=what, why=why), fix)], []
+    return [(False, _say(needed or "program_wrong", what=what, why=why), fix)], []
 
 
 def doctor_report(args: argparse.Namespace) -> DoctorReport:
@@ -1040,102 +1017,6 @@ def _stop_if(proc: subprocess.Popen[bytes], why: str, *, needed: bool) -> None:
 
 def _text(said: bytearray) -> str:
     return said.decode(errors="replace").replace("\r\n", "\n")
-
-
-def _write_service_files(cfg: config.Config) -> None:
-    """Write the units and the Strata profile as this version of Jarvis makes them."""
-    match cfg.strata.mode:
-        case "remote":
-            services.write_voice_unit()
-        case "backend":
-            services.write_strata_profile(cfg)
-            services.write_strata_unit(cfg, services.key_file(cfg))
-        case _:
-            served, _profile = write_mode_profiles(cfg)
-            services.write_units(served, paths.strata_key_file(), pinned_bytes(cfg.audio))
-
-
-def _enable_speech(cfg: config.Config) -> int:
-    """Have the voice service and the web chat bring the speech process up; it starts nothing.
-
-    Every version writes the unit, so that one from before it was always used gets it, too.
-    """
-    units, failed = speech_unit(cfg)
-    try:
-        if installed.read() is not None:
-            installed.record(units=tuple(units))
-    except (installed.RecordError, OSError) as exc:
-        print(f"jarvis: {services.said('record_unwritten', why=exc)}", file=sys.stderr)
-    return failed
-
-
-def finish_update() -> int:
-    """Run one phase of an update in the checkout's newly synced environment."""
-    host_paths.activate()  # it runs as `python -c`, not through `jarvisctl`
-    cfg = load_config()
-    match sys.argv[1]:
-        case "health":
-            return _finish_health(cfg)
-        case "programs":
-            return _finish_programs(cfg, quiet="--quiet" in sys.argv[2:])
-        case "ready":
-            return _finish_ready(cfg)
-        case _:
-            return 2
-
-
-def _finish_ready(cfg: config.Config) -> int:
-    """Wait for the services the update started."""
-    if "strata" in sys.argv[2:]:
-        state = update.wait_for(lambda: strata_status(cfg))
-        if state is None or state == "failed":
-            print(f"jarvis: model server is {state or 'unreachable'}", file=sys.stderr)
-            return 1
-    if "voice" in sys.argv[2:]:
-        reply = update.wait_for(lambda: control.send("status", timeout=1))
-        if not reply or not reply.get("ok"):
-            print("jarvis: voice service did not open its control socket", file=sys.stderr)
-            return 1
-    _write_migrated(cfg)
-    return 0
-
-
-def _finish_programs(cfg: config.Config, *, quiet: bool, hurry: bool = False) -> int:
-    """See that the Rust programs of this checkout are there."""
-    audit = AuditLog(paths.audit_file(), privacy=cfg.privacy)
-    found = update.finish_host_programs(
-        Path.cwd(), launch_for_update, audit, quiet=quiet, hurry=hurry
-    )
-    return int(not found)
-
-
-def _finish_health(cfg: config.Config) -> int:
-    """Load what the services load, write their files and run the essential checks."""
-    # A stopped service would load its code only on its next start.
-    for name in (
-        "cli.entry",
-        "voice.loop",
-        "speechproc.server",
-        "webchat.server",
-        "reader.__main__",
-    ):
-        import_module(f"jarvis_host.{name}")
-    _write_service_files(cfg)
-    checks, _notes = essential_checks(cfg)
-    if print_checks([check for check in checks if not check[0]]) or _enable_speech(cfg):
-        return 1
-    # An update has them ready by now, but not one that a Jarvis from before ADR 0077 makes. It goes
-    # back when this check fails, so the programs are switched only once nothing else can fail it.
-    if code := _finish_programs(cfg, quiet=True, hurry=True):
-        return code
-    if hostprogram.outdated(Path.cwd()):  # Cargo builds them once the services run (`programs`)
-        return 0
-    # An engine the settings name by its path is not brought by an update. When it is one for
-    # another protocol, this version would start and answer nothing.
-    checks, _notes = agent_program_check(cfg)
-    if cfg.webchat.engine_program:
-        checks = [*checks, *engine_program_check(cfg)[0]]
-    return int(bool(print_checks([check for check in checks if not check[0]])))
 
 
 def _wake_checks(cfg: config.Config) -> tuple[list[tuple[bool, str, str]], list[str]]:

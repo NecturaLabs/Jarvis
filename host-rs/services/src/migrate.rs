@@ -19,7 +19,11 @@ use rustix::{
 };
 use serde::Deserialize;
 
-use crate::{contract::CONTRACT, files::private_folder, trouble};
+use crate::{
+    contract::{CONTRACT, said},
+    files::private_folder,
+    trouble,
+};
 
 /// The folder that copies are made in, within the one they belong to.
 const UNFINISHED: &str = ".migrating";
@@ -60,8 +64,12 @@ pub struct Migration {
 }
 
 impl Migration {
-    /// Looks at what is there. `None` when a folder or a name cannot be read.
-    pub fn of(folders: &Folders, cache: &Path) -> Option<Self> {
+    /// Looks at what is there.
+    ///
+    /// # Errors
+    ///
+    /// A folder or a name cannot be read. The words are for the user.
+    pub fn of(folders: &Folders, cache: &Path) -> Result<Self, String> {
         let moves = &CONTRACT.moves;
         let root = |kind, home: &Path, stays| Root {
             kind,
@@ -77,10 +85,10 @@ impl Migration {
         let to = [&roots[0], &roots[1], &roots[2]].map(|root| root.to.clone());
         let named = roots.into_iter().map(|root| {
             let names = names(&root.from)?;
-            Some((root, names))
+            Ok((root, names))
         });
-        Some(Self {
-            roots: named.collect::<Option<_>>()?,
+        Ok(Self {
+            roots: named.collect::<Result<_, String>>()?,
             to,
         })
     }
@@ -116,15 +124,21 @@ impl Migration {
 }
 
 /// The names in a folder, in their order. None without the folder.
-fn names(folder: &Path) -> Option<Vec<String>> {
+fn names(folder: &Path) -> Result<Vec<String>, String> {
     if !folder.is_dir() {
-        return Some(Vec::new());
+        return Ok(Vec::new());
     }
-    let names = fs::read_dir(folder).ok()?;
-    let names = names.map(|entry| entry.ok()?.file_name().into_string().ok());
-    let mut names: Vec<_> = names.collect::<Option<_>>()?;
+    let wrong = |why: io::Error| trouble(&why, &folder.to_string_lossy());
+    let names = fs::read_dir(folder).map_err(wrong)?.map(|entry| {
+        let name = entry.map_err(wrong)?.file_name().into_string();
+        name.map_err(|name| {
+            let path = folder.join(name).to_string_lossy().into_owned();
+            said("name_no_text", &[("path", path)])
+        })
+    });
+    let mut names: Vec<_> = names.collect::<Result<_, _>>()?;
     names.sort_unstable();
-    Some(names)
+    Ok(names)
 }
 
 /// Keeps other runs from the unfinished copies in a folder until this is dropped. A run that has just

@@ -21,7 +21,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   repairs it and ends with 127, and systemd does not start the services again for that. Jarvis's other Rust
   programs are compared before they start, too, and `jarvisctl doctor` names a damaged one with its repair.
 - `install.sh --programs` repairs the Rust programs of an installed Jarvis, also when neither they nor Python work. It
-  uses the build that is on the PC, else the published one once it is checked, else Cargo.
+  uses the build that is on the PC, else the published one once it is checked, else Cargo. A new install gets its
+  programs the same way, before `setup`, so that `setup` no longer needs Python.
 - `jarvis --pc-audio` lets the people in a call talk to Jarvis, on Linux with PipeWire. They ask by voice after
   "Hey Jarvis" and hear the answers through your shared screen. They can chat, look things up and control what Spotify plays;
   everything else is refused in code. It is off until `[pc_audio]` in the client's settings has `enabled = true` and names the
@@ -330,7 +331,17 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
+  programs of its own goes back and says what to run: `git pull` and then `bash install.sh` in the checkout.
+- `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
+  been written by another user. It says which of these it is and what to run, and ends with 127.
 - SearXNG runs the image of 23 December 2026 (2026.12.23-83df62b08).
+- The Rust program of `jarvisctl` answers every command itself. It starts Python only for the voice (`run`, `speech`,
+  `say`, `speech-test`), for `-p`, and for `webchat serve` with `start = "python"` under `[webchat]`. A mistake on the
+  line, refused settings, a model server on another machine and one that does not answer are told as before; where
+  Python stopped with a traceback, `jarvisctl` now says what is wrong.
+- After a `git pull` by hand, `jarvisctl` says that its program is not of these sources, names the command that repairs
+  it (`install.sh --programs`) and ends with 127. `jarvisctl update` and `jarvisctl doctor` still work then.
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
@@ -340,8 +351,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `uninstall` refuses while another command works on the plugins, disables the plugin before it deletes anything, and
   keeps a repository that another enabled plugin uses. `install` keeps a plugin that another command enabled meanwhile.
 - The Rust program behind `jarvisctl` also sets Jarvis up, starts, stops, restarts, updates and uninstalls it, and
-  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. Python still answers
-  when the settings or the values for `setup` are wrong. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
+  copies the host's older files (`migrate-paths`). They take about 100 ms where they took 400 to 700, beside what systemd needs. `migrate-paths` now copies each file and folder whole or not at all, so one that was cut
   short is copied again the next time. The new folders are private.
 - `jarvisctl update --apply` finishes an update that a power cut or a kill ended in the middle, or goes back to the version
   before it, and starts again what that update had stopped. `jarvisctl doctor` says when there is one. When Git cannot

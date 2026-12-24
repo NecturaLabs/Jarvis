@@ -1,4 +1,4 @@
-"""`jarvisctl model` and `profile` in Rust: they switch as Python does, whole or not at all.
+"""`jarvisctl model` and `profile`: they switch as Python's did, whole or not at all.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. Nothing here
 reaches a real systemd, model server or home: see `switching_setups.py`.
@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, NamedTuple, Never, cast
 
 import pytest
 from ctl_cases import NAMED, STATUS, ask_program, environment, pytestmark, state, voice_service
+from recorded_answers import recorded
 from rust_relay import Nowhere, Relay
 from switching_setups import (
     RUNS,
@@ -34,6 +35,7 @@ from switching_setups import (
     made_up,
     run_as_systemctl,
 )
+from test_ctl_lifecycle import THREADS
 from test_ctl_settings import made_up_file
 
 from jarvis import config, config_migrate, contract, paths, profiles
@@ -46,10 +48,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Generator
     from pathlib import Path
 
-__all__ = ["environment", "pytestmark", "state"]
+    from recorded_answers import Recorded
 
-SEED = int(os.environ.get("JARVIS_SWITCHING_SEED", "1"))
-CASES = int(os.environ.get("JARVIS_SWITCHING_CASES", "60"))
+__all__ = ["environment", "pytestmark", "recorded", "state"]
+
+SEED = 1
+CASES = 60  # homes nobody thought of
 USED = 5  # when coding mode was used, in the homes a test begins from
 CODING = json.dumps({"version": 1, "mode": "coding", "by": "owner", "used": USED, "load_s": {}})
 # What Python's log says at a terminal beside the command's own words: its client of the server
@@ -80,8 +84,17 @@ class Left(NamedTuple):
 class Both:
     """Switches through each side from the same start."""
 
-    def __init__(self, environment: Path, folder: Path, stub: Callable[..., Path]) -> None:
+    def __init__(
+        self,
+        environment: Path,
+        stub: Callable[..., Path],
+        capfd: pytest.CaptureFixture[str],
+        recorded: Recorded,
+    ) -> None:
         super().__init__()
+        self.capfd = capfd
+        self.recorded = recorded
+        folder = environment.parents[1]
         self.environment = environment
         self.folder = folder
         self.machine = Machine(folder / "systemd")
@@ -171,16 +184,16 @@ class Both:
         finally:
             relay.close()
 
-    def python(self, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
+    def python(self, *words: str) -> Left:
         """Ask Python in this process."""
         self.again()
-        capfd.readouterr()
+        self.capfd.readouterr()
         with pytest.MonkeyPatch.context() as patch, self.relayed():
             patch.setattr(subprocess, "run", run_as_systemctl(self.stand_in))
             patch.setattr(config_migrate, "_WARNED", set[str]())
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
             code = start.main(words)
-        said = capfd.readouterr()
+        said = self.capfd.readouterr()
         return self.left(code, said.out, said.err)
 
     @contextlib.contextmanager
@@ -203,33 +216,9 @@ class Both:
                     run.kill()
 
 
-def differs(rust: Left, python: Left) -> list[object]:
-    """Return what the two left differently, and nothing of what is alike."""
-    found: list[object] = [
-        (name, is_, was)
-        for name, is_, was in zip(Left._fields, rust, python, strict=True)
-        if is_ != was and name != "files"
-    ]
-    for name in sorted(rust.files.keys() | python.files.keys()):
-        is_, was = rust.files.get(name), python.files.get(name)
-        if is_ != was:
-            found.append((name, *_apart(is_, was)))
-    return found
-
-
-def _apart(is_: object, was: object) -> tuple[object, object]:
-    """Return only the lines that differ of two texts."""
-    match is_, was:
-        case ((str(new), kept), (str(old), other)) if kept == other:
-            mine, theirs = new.splitlines(), old.splitlines()
-            return [x for x in mine if x not in theirs], [x for x in theirs if x not in mine]
-        case _:
-            return is_, was
-
-
 def _shown(path: Path) -> object:
     """Return a file without the times of the call and the figures of this PC's memory."""
-    text = path.read_text(encoding="utf-8")
+    text = THREADS.sub("0", path.read_text(encoding="utf-8"))
     if path.name == "audit.jsonl":
         events = [json.loads(line) for line in text.splitlines()]
         for event in events:
@@ -256,25 +245,26 @@ def _shown(path: Path) -> object:
 def both(
     environment: Path,
     state: Path,
-    tmp_path: Path,
     stub_program: Callable[..., Path],
-    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    recorded: Recorded,
 ) -> Generator[Both]:
     assert state
     # The unit names the Python it was written for: here the one of the made-up checkout.
-    monkeypatch.setattr(sys, "executable", str(environment / "bin" / "python"))
-    made = Both(environment, tmp_path, stub_program)
-    yield made
+    made = Both(environment, stub_program, capfd, recorded)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "executable", str(environment / "bin" / "python"))
+        yield made
     made.machine.close()
 
 
-def _same(both: Both, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
+def _same(both: Both, *words: str) -> Left:
     rust = both.program(*words)
-    assert not differs(rust, both.python(capfd, *words)), words
+    both.recorded.same(rust, lambda: both.python(*words))
     return rust
 
 
-def test_made_up_homes_end_as_in_python(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+def test_made_up_homes_end_as_in_python(both: Both) -> None:
     seen: dict[str, int] = {}
     for number in range(CASES):
         chance = random.Random(f"{SEED}-{number}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up homes, the same each time
@@ -287,11 +277,15 @@ def test_made_up_homes_end_as_in_python(both: Both, capfd: pytest.CaptureFixture
             both.machine.keep("refused", "")
         both.taken()
         refuses = chance.choice([0] * 6 + [1, 2])
-        both.machine.refuses_loads = refuses
-        rust = both.program(*words)
-        both.machine.refuses_loads = refuses
-        python = both.python(capfd, *words)
-        assert not differs(rust, python), (number, setup, words)
+
+        def refused(
+            side: Callable[..., Left], words: list[str] = words, times: int = refuses
+        ) -> Left:
+            both.machine.refuses_loads = times
+            return side(*words)
+
+        rust = refused(both.program)
+        both.recorded.same(rust, lambda refused=refused: refused(both.python))
         _holds(setup, rust)
         kind = re.sub(r"[^a-zA-Z ]", "", rust.out.splitlines()[-1] if rust.out else rust.err)[:24]
         seen[kind] = seen.get(kind, 0) + 1
@@ -451,29 +445,27 @@ def test_a_kill_during_the_load_leaves_the_new_mode(both: Both) -> None:
 @pytest.mark.parametrize("server", ["loaded", "unloaded", "loading"])
 @pytest.mark.parametrize("start_from", STARTS)
 def test_the_modes_are_shown_as_in_python(
-    both: Both, capfd: pytest.CaptureFixture[str], start_from: str, server: str, agent: list[str]
+    both: Both, start_from: str, server: str, agent: list[str]
 ) -> None:
     both.make(replace(STARTS[start_from], model=server, own_model=server != "loading"))
 
-    left = _same(both, capfd, "model", *agent)
+    left = _same(both, "model", *agent)
 
     assert (left.code, left.changes, left.requests) == (0, [], [])
 
 
 @pytest.mark.parametrize("words", [["model", "coding"], ["model", "coding", "--agent"]])
-def test_no_switch_cuts_off_a_request(
-    both: Both, capfd: pytest.CaptureFixture[str], words: list[str]
-) -> None:
+def test_no_switch_cuts_off_a_request(both: Both, words: list[str]) -> None:
     both.make(STARTS["normal"])
     with (paths.state_dir() / "mode-answering.lock").open("w") as answering:
         # Another process of Jarvis answers.
         fcntl.flock(answering, fcntl.LOCK_SH)
-        left = _same(both, capfd, *words)
+        left = _same(both, *words)
     assert contract.SERVICES["said"]["switch_answering"] in left.out
     assert left.changes == []
 
     with voice_service(json.dumps(STATUS | {"state": "thinking"}).encode() + b"\n"):
-        left = _same(both, capfd, *words)
+        left = _same(both, *words)
     assert contract.SERVICES["said"]["switch_answering"] in left.out
     assert _stands(both) == "normal"
 
@@ -487,29 +479,25 @@ OFF_AT = {
 
 
 @pytest.mark.parametrize("verb", OFF_AT)
-def test_a_server_turned_off_in_the_middle_stays_off(
-    both: Both, capfd: pytest.CaptureFixture[str], verb: str
-) -> None:
+def test_a_server_turned_off_in_the_middle_stays_off(both: Both, verb: str) -> None:
     both.make(STARTS["normal"])
     both.machine.keep(f"{verb}.does", 'echo inactive >"$here/state"')
     if verb == "show":  # it answers late, so that it is asked for
         both.machine.keep("try-restart.does", 'echo activating >"$here/state"\nexit 0')
     both.taken()
 
-    left = _same(both, capfd, "model", "coding")
+    left = _same(both, "model", "coding")
 
     assert (left.code, left.state, left.requests) == (0, "inactive", [])
     assert OFF_LINE in left.out
     assert modes.current() == "coding"
 
 
-def test_a_server_turned_off_while_it_loads_stays_off(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_server_turned_off_while_it_loads_stays_off(both: Both) -> None:
     both.make(STARTS["normal"])
     both.machine.on_load = lambda: both.machine.keep("state", "inactive")
 
-    left = _same(both, capfd, "model", "coding")
+    left = _same(both, "model", "coding")
 
     assert (left.code, left.state) == (0, "inactive")
     assert OFF_LINE in left.out
@@ -517,7 +505,7 @@ def test_a_server_turned_off_while_it_loads_stays_off(
 
 @pytest.mark.parametrize("ends", [("inactive", "success"), ("failed", "timeout")])
 def test_a_server_that_takes_long_to_stop_is_not_started_again(
-    both: Both, capfd: pytest.CaptureFixture[str], ends: tuple[str, str]
+    both: Both, ends: tuple[str, str]
 ) -> None:
     """One that somebody stops while it loads stops for up to 45 s, or is killed after them."""
     both.make(STARTS["normal"])
@@ -534,7 +522,7 @@ def test_a_server_that_takes_long_to_stop_is_not_started_again(
 
     both.machine.on_load = stopped
 
-    left = _same(both, capfd, "model", "coding")
+    left = _same(both, "model", "coding")
 
     for stop in stops:
         stop.join(5)
@@ -543,9 +531,7 @@ def test_a_server_that_takes_long_to_stop_is_not_started_again(
     assert modes.current() == "coding"
 
 
-def test_a_server_that_systemd_says_nothing_of_is_not_started(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_server_that_systemd_says_nothing_of_is_not_started(both: Both) -> None:
     both.make(STARTS["normal"])
     both.machine.keep("daemon-reload.does", 'echo >"$here/mute"\necho inactive >"$here/state"')
     # Until it was asked to restart it.
@@ -555,19 +541,17 @@ def test_a_server_that_systemd_says_nothing_of_is_not_started(
         both.machine.keep(f"{verb}.does", '[ -f "$here/mute" ] && [ ! -f "$here/spoke" ] && exit 1')
     both.taken()
 
-    left = _same(both, capfd, "model", "coding")
+    left = _same(both, "model", "coding")
 
     assert (left.code, left.state) == (0, "inactive")
     assert OFF_LINE in left.out
 
 
-def test_a_server_that_goes_with_the_load_is_back_on_its_old_model(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_server_that_goes_with_the_load_is_back_on_its_old_model(both: Both) -> None:
     both.make(STARTS["asleep"])
     both.machine.leaves = True
 
-    left = _same(both, capfd, "model", "coding")
+    left = _same(both, "model", "coding")
 
     assert (left.code, left.state) == (1, "active")
     assert _stands(both) == "normal"
@@ -601,9 +585,8 @@ def test_a_damaged_mode_file_is_kept_and_the_log_says_so(both: Both, damaged: st
 
 @pytest.mark.parametrize("when", ["before", "at the restart"])
 @pytest.mark.parametrize("kind", ["config", "state", "units"])
-@pytest.mark.parametrize("side", ["rust", "python"])
 def test_a_folder_that_takes_no_file_leaves_one_mode_or_a_note(
-    both: Both, capfd: pytest.CaptureFixture[str], side: str, kind: str, when: str
+    both: Both, kind: str, when: str
 ) -> None:
     """As with a full disk: no new file can be written there."""
     both.make(STARTS["normal"])
@@ -619,11 +602,7 @@ def test_a_folder_that_takes_no_file_leaves_one_mode_or_a_note(
         if when == "before":
             folder.chmod(0o500)
             both.again = lambda: None  # it cannot go back to the start either
-        left = (
-            both.program("model", "coding")
-            if side == "rust"
-            else both.python(capfd, "model", "coding")
-        )
+        left = both.program("model", "coding")
     finally:
         folder.chmod(0o700)
         (both.machine.folder / "try-restart.does").unlink(missing_ok=True)
@@ -707,9 +686,7 @@ VOICES: dict[str, dict[str, object] | None] = {
 
 @pytest.mark.parametrize("voice", VOICES)
 @pytest.mark.parametrize("chosen", ["", "live", "sandbox", "other"])
-def test_a_profile_is_shown_and_switched_as_in_python(
-    both: Both, capfd: pytest.CaptureFixture[str], chosen: str, voice: str
-) -> None:
+def test_a_profile_is_shown_and_switched_as_in_python(both: Both, chosen: str, voice: str) -> None:
     both.make(STARTS["normal"])
     if chosen:
         paths.profile_file().write_text(f"{chosen}\n", encoding="utf-8")
@@ -719,7 +696,7 @@ def test_a_profile_is_shown_and_switched_as_in_python(
     reply = json.dumps(STATUS | (told or {})).encode() + b"\n"
     with contextlib.nullcontext() if told is None else voice_service(reply):
         for words in ([], ["live"], ["sandbox"], ["sandbox", "--agent"], ["--agent"]):
-            left = _same(both, capfd, "profile", *words)
+            left = _same(both, "profile", *words)
             assert left.code == 0, left
             if words and words[0] in paths.PROFILES:
                 assert profiles.chosen() == words[0]
@@ -727,9 +704,7 @@ def test_a_profile_is_shown_and_switched_as_in_python(
             assert not any(services.STRATA_UNIT in call for call in left.changes)
 
 
-def test_a_profile_waits_for_the_request_that_is_answered(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_profile_waits_for_the_request_that_is_answered(both: Both) -> None:
     both.make(STARTS["normal"])
     both.machine.keep("voice", "active")
     lock = paths.state_dir() / "voice-request.lock"
@@ -739,43 +714,37 @@ def test_a_profile_waits_for_the_request_that_is_answered(
         fcntl.flock(held, fcntl.LOCK_EX)
         rust = both.program("profile", "sandbox")
         assert paths.restart_pending_file().read_text(encoding="utf-8")
-        python = both.python(capfd, "profile", "sandbox")
-    assert not differs(rust, python)
+        both.recorded.same(rust, lambda: both.python("profile", "sandbox"))
     assert "Jarvis restarts once it is idle" in rust.out
     assert rust.changes == []
 
 
-def test_a_profile_with_a_link_among_its_folders_is_not_switched_to(
-    both: Both, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_profile_with_a_link_among_its_folders_is_not_switched_to(both: Both) -> None:
     both.make(STARTS["normal"])
     (paths.state_dir() / "sandbox").symlink_to(both.folder)
     both.taken()
-    left = _same(both, capfd, "profile", "sandbox")
+    left = _same(both, "profile", "sandbox")
     assert left.code == 1
     assert profiles.chosen() == "live"
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("JARVIS_CTL_SEEDS", "30"))))
-def test_a_new_sandbox_takes_what_is_the_computer_s_as_in_python(
-    both: Both, capfd: pytest.CaptureFixture[str], seed: int
-) -> None:
+@pytest.mark.parametrize("seed", range(30))
+def test_a_new_sandbox_takes_what_is_the_computer_s_as_in_python(both: Both, seed: int) -> None:
     both.make(STARTS["normal"])
     text, _ = made_up_file(random.Random(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up files, the same each time
     paths.config_file().write_bytes(text.encode())
     both.taken()
     new = "config/sandbox/config.toml"
 
-    sides = both.program("profile", "sandbox"), both.python(capfd, "profile", "sandbox")
+    def switched(side: Callable[..., Left]) -> tuple[Left, object]:
+        left = side("profile", "sandbox")
+        if new not in left.files:
+            return left, None
+        written, kept_by = cast("tuple[str, int]", left.files.pop(new))
+        assert (kept_by, "#" in written) == (0o600, False)
+        return left, tomllib.loads(written)
 
-    said: list[object] = []
-    for side in sides:
-        if new in side.files:
-            written, kept_by = cast("tuple[str, int]", side.files.pop(new))
-            assert (kept_by, "#" in written) == (0o600, False)
-            said.append(tomllib.loads(written))
-    assert not differs(*sides), text
-    assert said in ([], said[:1] * 2)
+    both.recorded.same(switched(both.program), lambda: switched(both.python))
 
 
 def test_a_kill_on_the_way_to_the_sandbox_leaves_one_that_can_run(both: Both) -> None:

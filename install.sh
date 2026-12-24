@@ -73,7 +73,7 @@ choose_run_config() {
   [[ -n ${run_config} ]] || die 'run strata launch, then strata launch --stop, and rerun with --run-config PATH (or JARVIS_RUN_CONFIG).'
 }
 
-# The repair of the Rust programs, in shell alone: it runs when neither they nor Python may work
+# The Rust programs, got and repaired in shell alone: neither they nor Python may work yet, or any more
 # (ADR 0077). It does what `jarvisctl update --apply` does for them, with the facts of the checkout's
 # `contracts/`. A build is put in place whole, by renames, once its sums, its sources and, for a
 # download, GitHub's attestation are right. Whatever ends it leaves the checkout with the programs it
@@ -318,9 +318,9 @@ busy() {
   exit 75
 }
 
-# Puts the Rust programs of `${checkout}` right.
+# Puts the Rust programs of `${checkout}` right. $3 is `new` for those of a new install.
 repair_programs() {
-  local state=$1 dry=$2 target builds release digest sums lock folder name why='' first in_use=0
+  local state=$1 dry=$2 how=${3-} target builds release digest sums lock folder name why='' first in_use=0
   local -a names=() left
   umask 022
   [[ -f ${checkout}/contracts/programs.json ]] || die "no Jarvis checkout: ${checkout}"
@@ -382,7 +382,21 @@ repair_programs() {
   fi
   ((in_use == 0)) || return 0
   is_in_use || die 'the programs that were put in place are not the right ones.'
+  if [[ ${how} == new ]]; then
+    printf 'The Rust programs are ready.\n'
+    return 0
+  fi
   printf 'The Rust programs are repaired. A service that stopped because of them starts with: %q start\n' "${checkout}/.venv/bin/jarvisctl"
+}
+
+# `repair_programs`, which leaves nothing of its own behind whatever ends it.
+right_programs() {
+  work=
+  trap '[[ -z ${work} ]] || rm -rf -- "${work}"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  repair_programs "$@"
 }
 
 main() {
@@ -399,7 +413,6 @@ main() {
   local components=${JARVIS_STRATA_COMPONENTS_PARENT:-} reserve=${JARVIS_STRATA_VRAM_RESERVE_MIB:-}
   local models=${JARVIS_DATA_DIR:-} mic=${JARVIS_MIC:-} spotify=${JARVIS_SPOTIFY_CLIENT_ID:-}
   local enable=${JARVIS_ENABLE:-0} interactive=1 dry=${JARVIS_DRY_RUN:-0} programs=0
-  local get_programs='from jarvis_host.cli import finish_update; raise SystemExit(finish_update())'
   local chrome_found='from pathlib import Path; from jarvis_host.web import browser; raise SystemExit(not browser.chrome_found(Path.home()))'
   local named=${JARVIS_INSTALL_DIR:+1} own=${BASH_SOURCE[0]:-}
   [[ ${JARVIS_NON_INTERACTIVE:-0} != 1 ]] || interactive=0
@@ -442,12 +455,7 @@ main() {
   fi
   checkout=$(absolute "${checkout}")
   if [[ ${programs} == 1 ]]; then
-    work=
-    trap '[[ -z ${work} ]] || rm -rf -- "${work}"' EXIT
-    trap 'exit 129' HUP
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    repair_programs "${state}" "${dry}"
+    right_programs "${state}" "${dry}"
     return
   fi
   [[ ${branch} != -* && -n ${branch} ]] || die 'invalid branch name.'
@@ -493,11 +501,18 @@ main() {
       git_status=$(git -C "${checkout}" status --porcelain --untracked-files=all) || die 'could not read the checkout status.'
       [[ -z ${git_status} ]] || die 'the Jarvis checkout has local changes. Commit or move them before rerunning.'
       if [[ -x ${jarvis} ]]; then
-        if "${jarvis}" setup --has-run-config; then
-          has_config=1
-        elif (($? != 1)); then
-          die 'could not read the existing Jarvis config.'
+        local code=0
+        "${jarvis}" setup --has-run-config || code=$?
+        if ((code == 127)); then # it has no program that can answer
+          (right_programs "${state}" 0 new)
+          code=0
+          "${jarvis}" setup --has-run-config || code=$?
         fi
+        case ${code} in
+          0) has_config=1 ;;
+          1) ;;
+          *) die 'could not read the existing Jarvis config.' ;;
+        esac
       fi
     else
       run git -C "${checkout}" rev-parse --show-toplevel
@@ -536,6 +551,7 @@ main() {
   fi
   [[ -z ${models} ]] || setup+=(--data-dir "$(absolute "${models}")")
 
+  umask go-w # a program that others can write to is never started
   if ((existing == 0)); then
     run mkdir -p -- "${checkout%/*}"
     run git clone --branch="${branch}" --single-branch -- "${repo}" "${checkout}"
@@ -553,8 +569,13 @@ main() {
     python=$(command -v python3.14) || python=python3.14
     run uv sync --locked --python "${python}"
   fi
+  # `jarvisctl` is one of the Rust programs, so they come before it is asked for anything.
+  if [[ ${dry} == 1 ]]; then
+    run bash "${checkout}/install.sh" --programs
+  else
+    (right_programs "${state}" 0 new)
+  fi
   run "${jarvis}" "${setup[@]}"
-  run "${checkout}/.venv/bin/python" -c "${get_programs}" programs
   run uv run --no-sync tools/get_models.py
   # The headless browser drives a Chrome of its own, downloaded once into the home folder (no sudo).
   if [[ ${dry} == 1 ]] || ! uv run --no-sync python -c "${chrome_found}"; then

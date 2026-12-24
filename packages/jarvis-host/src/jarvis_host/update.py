@@ -50,8 +50,6 @@ INTERRUPTED = 130
 WAIT_S = 30
 HURRY_S = 40  # of the `HEALTH_S` that an older Jarvis gives this one
 
-_WORKER: Final[str] = _OWN["updated"]
-
 
 class UpdateError(Exception):
     """An update step that could not complete."""
@@ -460,11 +458,16 @@ def _sync(root: Path, uv: str) -> None:
     _checked(root, (uv, "sync", "--locked"), _said("sync_failed"), SYNC_S)
 
 
+def _own_part(root: Path, phase: str, *options: str) -> tuple[str, ...]:
+    """Return how the Jarvis that is in the checkout by now is asked for its part of an update."""
+    program = root / "host-rs" / "target" / "release" / "jarvis-ctl"
+    return str(program), "finish", str(root / ".venv"), phase, *options
+
+
 def _worker(root: Path, phase: str, *options: str) -> None:
-    python = root / ".venv" / "bin" / "python"
     _checked(
         root,
-        (str(python), "-c", _WORKER, phase, *options),
+        _own_part(root, phase, *options),
         _said("check_failed", phase=phase),
         HEALTH_S,
     )
@@ -923,17 +926,14 @@ def _no_note() -> None:
 
 
 def _programs_step(root: Path, audit: AuditLog, *, quiet: bool) -> int:
-    """Have the updated Jarvis see that its Rust programs are there (`finish_host_programs`).
+    """Have the updated Jarvis see that its Rust programs are there.
 
     Return 1 when they are not. The services run by this time, and nothing is undone: only its own
     code knows for sure what it needs, and the next `--apply` tries again.
     """
-    python = str(root / ".venv" / "bin" / "python")
-    phase = ("programs", *(("--quiet",) if quiet else ()))
+    asked = _own_part(root, "programs", *(("--quiet",) if quiet else ()))
     try:
-        done = _run(
-            (python, "-c", _WORKER, *phase), cwd=root, timeout=PROGRAMS_S + HEALTH_S, show=True
-        )
+        done = _run(asked, cwd=root, timeout=PROGRAMS_S + HEALTH_S, show=True)
     except (*_ERROR, KeyboardInterrupt) as exc:
         _no_programs(str(exc) or _said("interrupted"), audit)
         return 1

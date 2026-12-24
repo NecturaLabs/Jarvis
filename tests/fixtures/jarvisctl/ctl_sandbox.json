@@ -1,0 +1,109 @@
+{
+ "answers": {
+  "test_a_command_answers_from_the_sandbox[words0-Spotify]": [
+   [0, {"lines": ["jarvis: stopped   model server: stopped", "pc audio: on (discord; authority off: callers may change nothing)", "Spotify login (182 days left)", "All commands: jarvisctl help", "Jarvis is not running; start it with: jarvisctl start", ""]}]
+  ],
+  "test_a_command_answers_from_the_sandbox[words1-profile: sandbox]": [
+   [1, "jarvis: not running, model: server unreachable, profile: sandbox\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words10-sandbox]": [
+   [0, "{now, shown} INFO jarvis.a: sandbox\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words11-sandbox]": [
+   [0, "{\"command\": \"logs\", \"count\": 1, \"records\": [{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"sandbox\"}], \"ok\": true, \"exit\": 0}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words12-not running]": [
+   [1, "jarvis: not running (start it with `jarvisctl start`)\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words2-\"profile\": \"sandbox\"]": [
+   [0, "{\"state\": \"unavailable\", \"paused\": false, \"model\": \"unreachable\", \"running\": false, \"profile\": \"sandbox\"}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words3-\"profile\": \"sandbox\"]": [
+   [0, "{\"command\": \"status\", \"ok\": true, \"exit\": 0, \"state\": \"unavailable\", \"paused\": false, \"model\": \"unreachable\", \"running\": false, \"profile\": \"sandbox\"}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words4-1.3]": [
+   [0, "speech speed: 1.3\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words5-1.3]": [
+   [0, "{\"command\": \"speed\", \"speech_speed\": 1.3, \"default\": 1.0, \"ok\": true, \"exit\": 0}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words6-pc audio]": [
+   [0, "pc audio: on (discord; authority off: callers may change nothing)\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words7-pc audio]": [
+   [0, "{\"command\": \"pc-audio\", \"ok\": true, \"exit\": 0, \"output\": [\"pc audio: on (discord; authority off: callers may change nothing)\"], \"errors\": []}\n"]
+  ],
+  "test_a_command_answers_from_the_sandbox[words8-wake word]": [
+   [0, {"lines": ["wake word: LiveKit hey_jarvis, yo_jarvis (threshold 0.5)", "  on  hey_jarvis (no file {own}/data/jarvis-host/wake/hey_jarvis.onnx)", "  on  yo_jarvis (no file {own}/data/jarvis-host/wake/yo_jarvis.onnx)", ""]}]
+  ],
+  "test_a_command_answers_from_the_sandbox[words9-wake word]": [
+   [0, "{\"command\": \"wake\", \"ok\": true, \"exit\": 0, \"output\": [\"wake word: LiveKit hey_jarvis, yo_jarvis (threshold 0.5)\", \"  on  hey_jarvis (no file {own}/data/jarvis-host/wake/hey_jarvis.onnx)\", \"  on  yo_jarvis (no file {own}/data/jarvis-host/wake/yo_jarvis.onnx)\"], \"errors\": []}\n"]
+  ],
+  "test_a_service_in_the_other_profile_is_told_as_being_moved[live]": [
+   [0, "{\"state\": \"idle\", \"paused\": false, \"model\": \"ready\", \"profile\": \"live\", \"note\": \"\\u05e9 \\u2028\", \"level\": 0.5, \"running\": true, \"switching_to\": \"sandbox\"}\n"]
+  ],
+  "test_a_service_in_the_other_profile_is_told_as_being_moved[sandbox]": [
+   [0, "{\"state\": \"idle\", \"paused\": false, \"model\": \"ready\", \"profile\": \"sandbox\", \"note\": \"\\u05e9 \\u2028\", \"level\": 0.5, \"running\": true}\n"]
+  ],
+  "test_any_other_word_is_live[SANDBOX]": [
+   [0, "speech speed: 0.9\n"]
+  ],
+  "test_any_other_word_is_live[]": [
+   [0, "speech speed: 0.9\n"]
+  ],
+  "test_any_other_word_is_live[live]": [
+   [0, "speech speed: 0.9\n"]
+  ],
+  "test_any_other_word_is_live[other]": [
+   [0, "speech speed: 0.9\n"]
+  ],
+  "test_any_other_word_is_live[sandbox now]": [
+   [0, "speech speed: 0.9\n"]
+  ],
+  "test_the_sandbox_forgets_its_own[forget everything\\n]": [
+   [0, {"lines": ["This deletes, for good:", "  - the session transcripts", "  - your Spotify login", "  - the diagnostic logs", "Your config, the model and voice files and Strata's key stay, as do the files Jarvis made for you and any copy you exported.", "Type \"forget everything\" to go on: ok   deleted the session transcripts", "ok   deleted your Spotify login", "ok   deleted the diagnostic logs", ""]}, ""],
+   {"logs": "folder", "logs/{today}": "folder", "logs/{today}/run-1.jsonl": "{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"live\"}\n", "profile": "sandbox\n", "sandbox": "folder", "sandbox/mode-answering.lock": "", "sandbox/strata.env": "STRATA_API_KEY=a-key\n", "sandbox/voice-service.lock": "", "strata.env": "STRATA_API_KEY=a-key\n", "transcripts": "folder", "transcripts/one.jsonl": "live"}
+  ],
+  "test_the_sandbox_forgets_its_own[no\\n]": [
+   [1, {"lines": ["This deletes, for good:", "  - the session transcripts", "  - your Spotify login", "  - the diagnostic logs", "Your config, the model and voice files and Strata's key stay, as do the files Jarvis made for you and any copy you exported.", "Type \"forget everything\" to go on: Nothing was deleted.", ""]}, ""],
+   {"logs": "folder", "logs/{today}": "folder", "logs/{today}/run-1.jsonl": "{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"live\"}\n", "profile": "sandbox\n", "sandbox": "folder", "sandbox/logs": "folder", "sandbox/logs/{today}": "folder", "sandbox/logs/{today}/run-1.jsonl": "{\"level\": \"INFO\", \"logger\": \"jarvis.a\", \"ts\": \"{now}\", \"msg\": \"sandbox\"}\n", "sandbox/mode-answering.lock": "", "sandbox/strata.env": "STRATA_API_KEY=a-key\n", "sandbox/transcripts": "folder", "sandbox/transcripts/one.jsonl": "sandbox", "sandbox/voice-service.lock": "", "spotify-token.json": "{\"access_token\": \"made up\", \"refresh_token\": \"made up\", \"authorized_at\": {now}, \"expires_at\": {now}}", "strata.env": "STRATA_API_KEY=a-key\n", "transcripts": "folder", "transcripts/one.jsonl": "live"}
+  ],
+  "test_the_sandbox_has_memories_of_its_own[agent0]": [
+   [0, {"lines": ["1 kept, newest first:", "[1] {today}  The sandbox key is in the shed.", ""]}]
+  ],
+  "test_the_sandbox_has_memories_of_its_own[agent1]": [
+   [0, "{\"command\": \"memory\", \"count\": 1, \"memories\": [{\"id\": 1, \"text\": \"The sandbox key is in the shed.\", \"topics\": [], \"saved\": \"{today}\", \"changed\": \"{today}\", \"used\": \"{today}\", \"outside\": false}], \"ok\": true, \"exit\": 0}\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent0-model]": [
+   [2, "", "jarvisctl: `model` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent0-setup]": [
+   [2, "", "jarvisctl: `setup` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent0-start]": [
+   [2, "", "jarvisctl: `start` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent0-unload]": [
+   [2, "", "jarvisctl: `unload` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent0-update]": [
+   [2, "", "jarvisctl: `update` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\n"]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent1-model]": [
+   [2, "{\"command\": \"model\", \"ok\": false, \"exit\": 2, \"output\": [], \"errors\": [\"jarvisctl: `model` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\"]}\n", ""]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent1-setup]": [
+   [2, "{\"command\": \"setup\", \"ok\": false, \"exit\": 2, \"output\": [], \"errors\": [\"jarvisctl: `setup` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\"]}\n", ""]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent1-start]": [
+   [2, "{\"command\": \"start\", \"ok\": false, \"exit\": 2, \"output\": [], \"errors\": [\"jarvisctl: `start` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\"]}\n", ""]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent1-unload]": [
+   [2, "{\"command\": \"unload\", \"ok\": false, \"exit\": 2, \"output\": [], \"errors\": [\"jarvisctl: `unload` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\"]}\n", ""]
+  ],
+  "test_what_manages_the_model_server_is_refused_in_the_sandbox[agent1-update]": [
+   [2, "{\"command\": \"update\", \"ok\": false, \"exit\": 2, \"output\": [], \"errors\": [\"jarvisctl: `update` manages the model server, which the sandbox only shares; run `jarvisctl profile live` first.\"]}\n", ""]
+  ]
+ },
+ "parts": {}
+}

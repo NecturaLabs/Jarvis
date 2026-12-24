@@ -1,8 +1,7 @@
-"""`jarvisctl start`, `stop`, `restart` and `migrate-paths` in Rust do and say what Python does.
+"""`jarvisctl start`, `stop`, `restart` and `migrate-paths` do and say what Python's did.
 
 Runs with the program built: `JARVIS_CTL_PROGRAM=<host-rs target>/release/jarvis-ctl`. Every
-`systemctl` is `contracts/cases/systemctl.sh`, in made-up homes. `JARVIS_LIFECYCLE_SEED` and
-`JARVIS_LIFECYCLE_CASES` say which homes are made up, and how many.
+`systemctl` is `contracts/cases/systemctl.sh`, in made-up homes.
 """
 
 from __future__ import annotations
@@ -28,6 +27,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, cast, override
 
 import pytest
 from ctl_cases import NAMED, OLD_SETTINGS, environment, pytestmark
+from recorded_answers import recorded
 from services_cases import HOME, write
 
 from jarvis import config, config_migrate, contract, paths
@@ -38,19 +38,22 @@ from jarvis_host.cli import start
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
+    from recorded_answers import Recorded
     from services_cases import Case
 
-__all__ = ["environment", "pytestmark"]
+__all__ = ["environment", "pytestmark", "recorded"]
 
 ROOT = Path(__file__).resolve().parent.parent
 STAND_IN = ROOT / "contracts" / "cases" / "systemctl.sh"
 CASES = json.loads((ROOT / "contracts/cases/lifecycle.json").read_text(encoding="utf-8"))
-SEED = int(os.environ.get("JARVIS_LIFECYCLE_SEED", "1"))
-COUNT = int(os.environ.get("JARVIS_LIFECYCLE_CASES", "24"))
+SEED = 1
+COUNT = 24  # homes nobody thought of
 UNITS = (services.JARVIS_UNIT, services.STRATA_UNIT, services.SPEECH_UNIT)
 SINCE = ("Tue 2020-12-22 20:19:31.123456 UTC", "Fri 2090-12-22 20:19:31.123456 UTC")
 FOLDERS = ("config", "state", "data", "cache")
 _FREE = re.compile(r"[0-9.]+ GiB available")
+# How many threads read for the model server, by the processors of the computer.
+THREADS = re.compile(r'(?<="threads": )\d+')
 _NEW = re.compile(r"\.([a-z-]+\.[a-z]+)\.\w+\.tmp")  # a file on its way to its name
 
 
@@ -88,26 +91,25 @@ def _files(home: Path) -> dict[str, object]:
                 ]
                 found[name] = (kept, rights)
             elif path.is_file():
-                found[name] = (path.read_text("utf-8"), rights)
+                found[name] = (THREADS.sub("0", path.read_text("utf-8")), rights)
             else:
                 found[name] = "something else"
     return found
 
 
-def _is_read(settings: str) -> bool:
-    """Whether the settings are right. Python says what is wrong with others."""
-    try:
-        config.parse(settings.replace(HOME, "/home"), Path("config.toml"))
-    except config.ConfigError:
-        return False
-    return True
-
-
 class Both:
     """Runs a command through each side from the same start, and looks at what each leaves."""
 
-    def __init__(self, environment: Path, home: Path) -> None:
+    def __init__(
+        self,
+        environment: Path,
+        home: Path,
+        capfd: pytest.CaptureFixture[str],
+        recorded: Recorded,
+    ) -> None:
         super().__init__()
+        self.capfd = capfd
+        self.recorded = recorded
         self.environment = environment
         self.home = home
         self.bin = home / "stand-in" / "bin"
@@ -186,7 +188,7 @@ class Both:
             assert "panicked" not in done.stderr
             return self.left(done.returncode, done.stdout, done.stderr)
 
-    def python(self, capfd: pytest.CaptureFixture[str], case: Case, *words: str) -> Left:
+    def python(self, case: Case, *words: str) -> Left:
         real = subprocess.run
 
         def run(args: list[str], **how: Any) -> subprocess.CompletedProcess[Any]:  # ruff: ignore[any-type] - as `subprocess.run`
@@ -211,32 +213,33 @@ class Both:
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
             patch.setattr(paths, "_app", [paths.USER_APP])
             patch.setattr(paths, "_selected", [paths.LIVE])
-            capfd.readouterr()
+            self.capfd.readouterr()
             try:
                 code = start.main(words)
             except SystemExit as exc:
                 code = exc.code if isinstance(exc.code, int) else 1
-            said = capfd.readouterr()
+            said = self.capfd.readouterr()
             return self.left(code, said.out, said.err)
 
-    def same(self, capfd: pytest.CaptureFixture[str], case: Case, *words: str) -> Left:
+    def same(self, case: Case, *words: str) -> Left:
         rust = self.program(case, *words)
-        python = self.python(capfd, case, *words)
-        if rust.code == 7 and "-m jarvis_host.cli" in rust.out:
-            assert not rust.calls, "Python was asked after something was done"
-            assert "setup" in words or not _is_read(case["settings"]), (case, words)
-            return python
-        assert self.settle(rust) == self.settle(python), (case, words)
+        self.recorded.same(self.settle(rust), lambda: self.settle(self.python(case, *words)))
         return rust
 
 
 @pytest.fixture
-def both(environment: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Both:
+def both(
+    environment: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    recorded: Recorded,
+) -> Both:
     home = tmp_path / "a home"
     home.mkdir()
     for name in FOLDERS:
         monkeypatch.setenv(f"XDG_{name.upper()}_HOME", str(home / name))
-    return Both(environment, home)
+    return Both(environment, home, capfd, recorded)
 
 
 # Without how much memory is free and who waits for whom, which `test_lifecycle_cases.py` and its
@@ -245,33 +248,29 @@ WHOLE = [case for case in CASES["cases"] if not {"free_kib", "held", "locked"} &
 
 
 @pytest.mark.parametrize("case", WHOLE, ids=lambda case: f"{case['command']}: {case['about']}")
-def test_every_case_is_the_same_as_a_whole_command(
-    both: Both, capfd: pytest.CaptureFixture[str], case: Case
-) -> None:
+def test_every_case_is_the_same_as_a_whole_command(both: Both, case: Case) -> None:
     for words in ([case["command"]], [case["command"], "--agent"]):
-        left = both.same(capfd, case, *words)
+        left = both.same(case, *words)
         assert left.code == case["does"]["code"]
 
 
 @pytest.mark.parametrize("command", ["start", "stop", "restart"])
 @pytest.mark.parametrize("agent", [[], ["--agent"]])
-def test_what_is_known_before_is_the_same(
-    both: Both, capfd: pytest.CaptureFixture[str], command: str, agent: list[str]
-) -> None:
+def test_what_is_known_before_is_the_same(both: Both, command: str, agent: list[str]) -> None:
     """Notes on old settings, a refusal for want of memory, a start that fails, a sandbox."""
     old = case_of(command, settings=OLD_SETTINGS)
-    assert "no longer" in "".join(both.same(capfd, old, command, *agent)[1:3])
+    assert "no longer" in "".join(both.same(old, command, *agent)[1:3])
     short = case_of(command)
     short["settings"] = short["settings"].replace(
         "[strata]", "[strata]\nmin_free_ram_mib = 1048576"
     )
-    left = both.same(capfd, short, command, *agent)
+    left = both.same(short, command, *agent)
     assert ("state/jarvis-host/audit.jsonl" in left.files) == (command != "stop")
     fails = case_of(command, units={f"{services.STRATA_UNIT}.breaks": "once"})
-    left = both.same(capfd, fails, command, *agent)
+    left = both.same(fails, command, *agent)
     assert ("Job for" in left.out + left.err) == (command != "stop")
     wrong = {"config/jarvis-host/sandbox/config.toml": "[strata\n"}
-    left = both.same(capfd, case_of(command, sandbox=True, files=wrong), command, *agent)
+    left = both.same(case_of(command, sandbox=True, files=wrong), command, *agent)
     assert left.code == (2 if command == "start" else 0)
 
 
@@ -344,13 +343,19 @@ def _made_up(chance: random.Random) -> tuple[Case, list[str]]:
     return case, words
 
 
-def test_homes_nobody_thought_of(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+def _any_reader(left: Left) -> Left:
+    """What is wrong with a line of TOML, each reader says in words of its own."""
+    return left._replace(out=re.sub(r"(config\.toml: ).*?( \(at line )", r"\1…\2", left.out))
+
+
+def test_homes_nobody_thought_of(both: Both) -> None:
+    both.settle = _any_reader
     for at in range(COUNT):
         chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up homes
         case, words = _made_up(chance)
         # Python's restart breaks off without the program, in its own words.
         both.has_systemctl = "restart" in words or chance.random() < 0.95
-        both.same(capfd, case, *words)
+        both.same(case, *words)
 
 
 def test_a_restart_without_systemd_says_so(both: Both) -> None:
@@ -372,7 +377,7 @@ def case_of(command: str, **about: Any) -> Case:  # ruff: ignore[any-type] - a c
     return {"command": command, "run": "engine", "settings": served["settings"], **about}
 
 
-def test_what_cannot_be_written_is_said(both: Both, capfd: pytest.CaptureFixture[str]) -> None:
+def test_what_cannot_be_written_is_said(both: Both) -> None:
     folder = both.home / "config/jarvis-host"
     lay_out = both.lay_out
 
@@ -388,7 +393,7 @@ def test_what_cannot_be_written_is_said(both: Both, capfd: pytest.CaptureFixture
     case = case_of("restart", files={unit: "[Unit]\n"}, units={services.STRATA_UNIT: "active"})
     try:
         for words in (["restart"], ["restart", "--agent"]):
-            assert "settings were left as they were" in both.same(capfd, case, *words).out
+            assert "settings were left as they were" in both.same(case, *words).out
     finally:
         folder.chmod(0o700)
 
@@ -516,12 +521,13 @@ def test_ctrl_c_ends_the_wait_and_not_the_load(both: Both) -> None:
         ]
 
 
-def test_a_server_the_program_cannot_ask_is_pythons_before_the_start(both: Both) -> None:
-    with _on_a_terminal(both, 0, "https://127.0.0.1:1/v1") as (_, started, _screen):
+def test_a_server_that_does_not_answer_does_not_end_the_start(both: Both) -> None:
+    with _on_a_terminal(both, 0, "https://127.0.0.1:1/v1") as (_, started, screen):
+        assert "Starting the engine" in os.read(screen, 1 << 16).decode()
+        os.write(screen, b"\x03")
         out, _ = started.communicate(timeout=20)
-        assert started.returncode == 7
-        assert out.rstrip().endswith("-P -m jarvis_host.cli start")
-        assert not (both.home / "stand-in/calls").exists()
+        assert started.returncode == 0
+        assert out.splitlines()[-1] == "jarvis: active, model server: active"
 
 
 def _older(both: Both, chance: random.Random) -> None:
@@ -554,7 +560,7 @@ def _older(both: Both, chance: random.Random) -> None:
             else:
                 path.write_text(f"{folder.name} {chance.random()}")
                 path.chmod(chance.choice([0o600, 0o644, 0o400, 0o755]))
-        for path in (folder, *(one for one in folder.iterdir() if not one.is_symlink())):
+        for path in (folder, *(one for one in sorted(folder.iterdir()) if not one.is_symlink())):
             os.utime(path, ns=(chance.randrange(1 << 60), chance.randrange(1 << 60)))
 
     for top in ("config", "state", "cache"):
@@ -577,26 +583,36 @@ def _clear(home: Path) -> None:
 
 
 @pytest.mark.parametrize("words", [[], ["--dry-run"], ["--agent"], ["--agent", "--dry-run"]])
-def test_the_older_folders_are_copied_as_in_python(
-    both: Both, capfd: pytest.CaptureFixture[str], words: list[str]
-) -> None:
+def test_the_older_folders_are_copied_as_in_python(both: Both, words: list[str]) -> None:
     for at in range(max(4, COUNT // 4)):
-        left: list[object] = []
-        for side in (NAMED, ""):
-            chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - as above
-            _older(both, chance)
-            for _again in range(2):
-                if side:
-                    line = [side, "command", str(both.environment), "migrate-paths", *words]
-                    ran = subprocess.run(line, capture_output=True, text=True, check=False)
-                    done = (ran.returncode, ran.stdout, ran.stderr)
-                else:
-                    capfd.readouterr()
-                    code = start.main(["migrate-paths", *words])
-                    done = (code, *capfd.readouterr())
-                left.append((done, _files(both.home), _times(both.home)))
-            _clear(both.home)
-        assert left[:2] == left[2:], at
+        rust = _copied(both, at, _by_program, words)
+        both.recorded.same(rust, lambda at=at: _copied(both, at, _by_python, words))
+
+
+def _by_program(both: Both, words: list[str]) -> tuple[int, str, str]:
+    line = [NAMED, "command", str(both.environment), "migrate-paths", *words]
+    ran = subprocess.run(line, capture_output=True, text=True, check=False)
+    return ran.returncode, ran.stdout, ran.stderr
+
+
+def _by_python(both: Both, words: list[str]) -> tuple[int, str, str]:
+    both.capfd.readouterr()
+    code = start.main(["migrate-paths", *words])
+    return (code, *both.capfd.readouterr())
+
+
+def _copied(
+    both: Both,
+    at: int,
+    ask: Callable[[Both, list[str]], tuple[int, str, str]],
+    words: list[str],
+) -> list[object]:
+    """What is said and there after the copy of a made-up home, and after another try."""
+    chance = random.Random(f"{SEED}-{at}")  # ruff: ignore[suspicious-non-cryptographic-random-usage] - as above
+    _older(both, chance)
+    left = [(ask(both, words), _files(both.home), _times(both.home)) for _again in range(2)]
+    _clear(both.home)
+    return [*left]
 
 
 def _older_state(both: Both) -> tuple[Path, Path]:

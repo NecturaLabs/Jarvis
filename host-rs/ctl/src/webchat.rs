@@ -1,16 +1,14 @@
 //! `jarvisctl webchat`: who may enter Jarvis Web, what each account may use and has used, and what
-//! the owner switches. `serve` starts `jarvis-web` or is Python's.
+//! the owner switches. `serve` starts `jarvis-web`.
 //!
 //! Every rule about an account is `jarvis_accounts`', which the web server has too. The two share
-//! the files, so a server that runs goes by a change from its next request on. All this acts, so once
-//! it began nothing is left to Python.
+//! the files, so a server that runs goes by a change from its next request on.
 
 use std::{
-    env,
     fmt::Display,
     io::{self, Write as _},
     os::unix::process::CommandExt as _,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::{Command, ExitCode},
     time::Duration,
 };
@@ -24,12 +22,12 @@ use jarvis_accounts::{
 };
 use jarvis_program::pyjson;
 use jarvis_services::{Place, files};
-use jarvis_settings::{folders::Folders, words::quoted};
+use jarvis_settings::{folders::pure, words::quoted};
 use serde_json::Value;
 
 use crate::{
     doctor::{printable, programs},
-    door::{Answer, noted},
+    door::{Answer, Done, PYTHON, REFUSED, Undone, noted},
     line::{Asked, LINE, filled},
     status::{self, Settings},
 };
@@ -65,7 +63,7 @@ enum Does {
 /// Why a command did not do what it was asked: what is said, and the exit code.
 struct Failed(String, u8);
 
-type Done = Result<String, Failed>;
+type Made = Result<String, Failed>;
 
 fn said(name: &str, about: &[(&str, &str)]) -> String {
     filled(&LINE.webchat[name], about)
@@ -87,27 +85,20 @@ impl Failed {
     }
 }
 
-/// Whether this program does it, and not Python.
-pub fn does(asked: &Asked) -> bool {
-    asked.action.is_some_and(|action| action != "serve") && asked.is_whole()
-}
-
-/// Becomes `jarvis-web`, when the settings say that it is the first program of Jarvis Web. `None` for
-/// Python, which starts that program otherwise and says what is wrong with a line or the settings.
+/// Becomes `jarvis-web`, when the settings say that it is the first program of Jarvis Web. `None` when
+/// they have Python start it.
 ///
 /// Nothing serves in its place when it cannot be used: the owner chose it, and is told what to do.
-pub fn serve(asked: &Asked, options: &[&str], environment: &Path) -> Option<Answer> {
-    if !asked.is_whole() {
-        return None;
-    }
-    let python = environment.join("bin/python");
-    let place = Place::chosen(&python)?;
-    let Settings { values, notes } = status::settings(&place)?;
+pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done<Option<Answer>> {
+    let python = environment.join(PYTHON);
+    // In the words of the program itself, for whoever reads the unit's journal.
+    let refused = |why: String| Undone::new(&said("wrong", &[("why", &why)]), REFUSED);
+    let Settings { values, notes } = status::read_settings(place).map_err(refused)?;
     if !programs::starts_the_web(&values) {
-        return None;
+        return Ok(None);
     }
-    let home = Folders::of_user()?.home;
-    let program = programs::of_the_web(&values, environment.parent()?, &home);
+    let checkout = environment.parent().unwrap_or(environment);
+    let program = programs::of_the_web(&values, checkout, place.home());
     let mut command = Command::new(program.as_deref().unwrap_or(Path::new("")));
     command
         .arg("serve")
@@ -129,50 +120,47 @@ pub fn serve(asked: &Asked, options: &[&str], environment: &Path) -> Option<Answ
         eprintln!("{}", said("wrong", &[("why", why.trim_end())]));
         ExitCode::from(NO_PROGRAM)
     }));
-    Some(noted(notes, goes, false))
+    Ok(Some(noted(notes, goes, false)))
 }
 
-/// Does what is asked for when the answer is given, once. `None` for Python.
-pub fn answer(asked: &Asked, place: &Place) -> Option<Answer> {
-    if !does(asked) {
-        return None;
-    }
+/// Does what is asked for when the answer is given, once.
+pub fn answer(asked: &Asked, place: &Place) -> Done {
     let owned = |name| asked.value(name).map(str::to_owned);
+    let needed = |name| owned(name).ok_or_else(Undone::fault);
     let switch = asked.value("switch").map(|switch| switch == "on");
-    let what = match asked.action? {
+    let what = match asked.action.unwrap_or_default() {
         "filter" => {
             let name = owned("name").filter(|name| !name.is_empty());
             let file = filters_file(place);
-            return Some(goes(move || filters(name.as_deref(), switch, &file)));
+            return Ok(goes(move || filters(name.as_deref(), switch, &file)));
         }
         "allow" => Does::Allow {
-            account: owned("account")?,
+            account: needed("account")?,
             as_owner: asked.has("--owner"),
         },
-        "revoke" => Does::Revoke(owned("account")?),
+        "revoke" => Does::Revoke(needed("account")?),
         "tier" => Does::Tier {
-            tier: owned("tier")?,
-            account: owned("account")?,
+            tier: needed("tier")?,
+            account: needed("account")?,
         },
         "usage" => Does::Usage,
         "reset-usage" if asked.has("--all") => Does::Reset(None),
         "reset-usage" => match owned("account").filter(|account| !account.is_empty()) {
-            None => return Some(goes(|| Err(Failed(said("reset_whom", &[]), 2)))),
+            None => return Ok(goes(|| Err(Failed(said("reset_whom", &[]), 2)))),
             account => Does::Reset(account),
         },
         "maintenance" => Does::Maintenance(switch),
-        _ => return None,
+        _ => return Err(Undone::fault()),
     };
-    // Python says what is wrong with the settings.
     let settings = match what {
         Does::Tier { .. } | Does::Usage => Some(status::settings(place)?),
         _ => None,
     };
-    let folder = folder(asked.value("--state-dir")?)?;
-    Some(goes(move || what.done(&folder, settings.as_ref())))
+    let folder = PathBuf::from(pure(&needed("--state-dir")?));
+    Ok(goes(move || what.done(&folder, settings.as_ref())))
 }
 
-fn goes(work: impl FnOnce() -> Done + 'static) -> Answer {
+fn goes(work: impl FnOnce() -> Made + 'static) -> Answer {
     Answer::Goes(Box::new(move || match work() {
         Ok(said) => match io::stdout().write_all(said.as_bytes()) {
             Ok(()) => ExitCode::SUCCESS,
@@ -183,17 +171,6 @@ fn goes(work: impl FnOnce() -> Done + 'static) -> Answer {
             ExitCode::from(code)
         }
     }))
-}
-
-/// A folder as Python's `Path` has it: `.` is the one the command runs in.
-fn folder(typed: &str) -> Option<PathBuf> {
-    let parts = Path::new(typed).components();
-    let named: PathBuf = parts.filter(|part| *part != Component::CurDir).collect();
-    match named.as_os_str().is_empty() {
-        false => Some(named),
-        true if typed.is_empty() => Some(".".into()),
-        true => env::current_dir().ok(),
-    }
 }
 
 /// Which provider an account that was typed is one of.
@@ -217,7 +194,7 @@ fn limits(settings: Option<&Settings>) -> anyhow::Result<Limits> {
 }
 
 impl Does {
-    fn done(self, folder: &Path, settings: Option<&Settings>) -> Done {
+    fn done(self, folder: &Path, settings: Option<&Settings>) -> Made {
         let access_file = folder.join("access.sqlite3");
         if let Self::Maintenance(closed) = self {
             return maintenance(folder, &access_file, closed);
@@ -331,7 +308,7 @@ fn shown(
     usage: &Usage,
     broken: &impl Fn(anyhow::Error) -> Failed,
     usage_broken: &impl Fn(anyhow::Error) -> Failed,
-) -> Done {
+) -> Made {
     let mut lines = String::new();
     for person in access.listed().map_err(broken)? {
         let entry = &person.entry;
@@ -390,7 +367,7 @@ fn grouped(count: i64) -> String {
 }
 
 /// Closes a site to everyone but its owners, opens it again, or says which it is.
-fn maintenance(folder: &Path, access_file: &Path, closed: Option<bool>) -> Done {
+fn maintenance(folder: &Path, access_file: &Path, closed: Option<bool>) -> Made {
     if !access_file.is_file() {
         let folder = folder.display().to_string();
         return Err(Failed(said("no_state", &[("folder", &folder)]), 2));
@@ -414,7 +391,7 @@ pub fn filters_file(place: &Place) -> PathBuf {
 }
 
 /// Says which web filters hold for everyone but the owner, after one was switched (ADR 0079).
-fn filters(name: Option<&str>, switch: Option<bool>, file: &Path) -> Done {
+fn filters(name: Option<&str>, switch: Option<bool>, file: &Path) -> Made {
     let wrong = |why: &dyn Display| Failed(said("filter_wrong", &[("why", &why.to_string())]), 2);
     let known = jarvis_filter::filters();
     let mut chosen = site::chosen(file);

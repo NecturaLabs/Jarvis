@@ -834,25 +834,3 @@ def test_the_doctor_report_on_a_backend_says_when_its_strata_is_behind(
 
     assert asked == [("update", "--check", "--json")]
     assert any("Strata is out of date" in note for note in report.notes)
-
-
-@pytest.mark.parametrize(
-    ("mode", "voice", "strata"), [("remote", True, False), ("backend", False, True)]
-)
-def test_the_update_health_step_writes_only_the_files_of_its_role(
-    home: Path, monkeypatch: pytest.MonkeyPatch, mode: str, *, voice: bool, strata: bool
-) -> None:
-    install_engine(home / "data")
-    settings: dict[str, object] = {"mode": mode}
-    if mode == "remote":
-        settings["url"] = TUNNEL
-    else:
-        settings["run_config"] = engine_run_config(home)
-    config.save(config.Config(strata=config.StrataConfig.model_validate(settings)))
-    monkeypatch.chdir(home)  # a checkout without Rust programs
-    monkeypatch.setattr(sys, "argv", ["jarvis", "health"])
-    monkeypatch.setattr(cli_doctor, "essential_checks", _no_checks)
-    cli.finish_update()
-    assert (services.unit_dir() / services.JARVIS_UNIT).exists() is voice
-    assert (services.unit_dir() / services.STRATA_UNIT).exists() is strata
-    assert services.strata_profile_file().exists() is strata

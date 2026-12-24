@@ -43,7 +43,6 @@ use crate::{
 
 /// Has this program answer, not Python, until its own is the usual one.
 const WANTED: &str = "JARVIS_ASK_RUST";
-const OPTIONS: [&str; 2] = ["-p", "--print"];
 /// More than any model reads. What is longer is told so by its first part.
 const LONGEST: u64 = 16 << 20;
 /// The exit code when there is nothing to answer, or nobody who could.
@@ -53,16 +52,6 @@ const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 pub fn is_wanted() -> bool {
     env::var_os(WANTED).is_some_and(|wanted| wanted == "1")
-}
-
-/// The words of a line that is `-p` and nothing else. `None` for any other, which Python reads.
-pub fn given<'a>(line: &[&'a str]) -> Option<&'a str> {
-    match *line {
-        [option] if OPTIONS.contains(&option) => Some(""),
-        [option] => option.strip_prefix("--print="),
-        [option, words] if OPTIONS.contains(&option) && !words.starts_with('-') => Some(words),
-        _ => None,
-    }
 }
 
 fn said(name: &str) -> &'static str {
@@ -77,7 +66,7 @@ pub fn answer(words: &str, for_agent: bool, environment: &Path) -> Option<Answer
     }
     let place = Place::chosen(&environment.join(PYTHON))?;
     let version = installed(environment)?;
-    let Settings { values, notes } = status::settings(&place)?;
+    let Settings { values, notes } = status::settings(&place).ok()?;
     if values["agent"]["engine"] != "rust" {
         return None;
     }

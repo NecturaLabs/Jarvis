@@ -8,10 +8,11 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-import os
 import random
+import re
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import tomllib
@@ -20,17 +21,28 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
 import pytest
-from ctl_cases import NAMED, ask_program, environment, keep_file, pytestmark, state
+from ctl_cases import (
+    NAMED,
+    ask_program,
+    environment,
+    keep_file,
+    pytestmark,
+    same_answer,
+    state,
+)
 from kept_tools import PROGRAM as TOOLS
+from recorded_answers import recorded
 
-from jarvis import config, config_migrate, offers, paths
+from jarvis import config, config_migrate, contract, offers, paths
 from jarvis_host import toolprogram
 from jarvis_host.cli import start
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
-__all__ = ["environment", "pytestmark", "state"]
+    from recorded_answers import Recorded
+
+__all__ = ["environment", "pytestmark", "recorded", "state"]
 
 OWN = """\
 # My own notes, which stay.
@@ -147,13 +159,20 @@ class Two:
     """Runs a command through each side from the same start, and looks at what each leaves."""
 
     def __init__(
-        self, environment: Path, start_from: Path, stub: Callable[..., Path], calls: Path
+        self,
+        environment: Path,
+        tmp_path: Path,
+        stub: Callable[..., Path],
+        capfd: pytest.CaptureFixture[str],
+        recorded: Recorded,
     ) -> None:
         super().__init__()
+        self.capfd = capfd
+        self.recorded = recorded
         self.environment = environment
-        self.kept = start_from
+        self.kept = tmp_path / "before"
         self.stub = stub
-        self.calls = calls
+        self.calls = tmp_path / "calls"
         self.home = {"config": paths.config_dir(), "state": paths.state_dir()}
         self.told: list[str] = []
         self.units("inactive", "inactive")
@@ -211,9 +230,9 @@ class Two:
         done = ask_program(self.environment, *words, **env)
         return self._left(done.returncode, done.stdout, done.stderr)
 
-    def python(self, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
+    def python(self, *words: str) -> Left:
         self._again()
-        capfd.readouterr()
+        self.capfd.readouterr()
         run = cast("Callable[..., object]", subprocess.run)
 
         def with_stand_in(args: list[str], **how: object) -> object:
@@ -226,18 +245,24 @@ class Two:
             patch.setattr(config_migrate, "_WARNED", set[str]())
             patch.setattr(logging.getLogger(), "handlers", list[logging.Handler]())
             code = start.main(words)
-        said = capfd.readouterr()
+        said = self.capfd.readouterr()
         return self._left(code, said.out, said.err)
 
 
 @pytest.fixture
-def two(environment: Path, state: Path, tmp_path: Path, stub_program: Callable[..., Path]) -> Two:
+def two(
+    environment: Path,
+    state: Path,
+    stub_program: Callable[..., Path],
+    capfd: pytest.CaptureFixture[str],
+    recorded: Recorded,
+) -> Two:
     paths.config_dir().mkdir(parents=True, exist_ok=True)
     wake = config.Config().data_dir / "wake"
     for name in ("hey_jarvis", "other"):
         keep_file(wake / f"{name}.onnx", "")
     assert state
-    return Two(environment, tmp_path / "before", stub_program, tmp_path / "calls")
+    return Two(environment, environment.parents[1], stub_program, capfd, recorded)
 
 
 @contextlib.contextmanager
@@ -273,24 +298,28 @@ def _read(left: Left) -> Left:
     files = dict(left.files)
     if CONFIG in files:
         text, mode = files[CONFIG]
-        files[CONFIG] = (config.parse(str(text), paths.config_file()).model_dump(), mode)
+        said = config.parse(str(text), paths.config_file())
+        files[CONFIG] = (said.model_dump(exclude_defaults=True), mode)
     return left._replace(files=files)
 
 
-def _same(two: Two, capfd: pytest.CaptureFixture[str], *words: str) -> Left:
+def _same(two: Two, *words: str, settle: Callable[[Left], Left] | None = None) -> Left:
     rust = two.program(*words)
     assert rust.code != 7, words  # the stand-in for Python was not asked
-    python = two.python(capfd, *words)
-    if words[0] == "tools":
-        python = _said_once(python)
-    assert _read(rust) == _read(python), words
+    settle = settle or (lambda left: left)
+
+    def python() -> Left:
+        left = two.python(*words)
+        return settle(_read(_said_once(left) if words[0] == "tools" else left))
+
+    two.recorded.same(settle(_read(rust)), python)
     return rust
 
 
 @pytest.mark.parametrize("words", CHANGES, ids=" ".join)
 @pytest.mark.parametrize("before", ["", OWN, OLD], ids=["new", "own", "old"])
 def test_a_change_says_saves_and_asks_for_what_python_does(
-    two: Two, capfd: pytest.CaptureFixture[str], before: str, words: list[str]
+    two: Two, before: str, words: list[str]
 ) -> None:
     if before:
         keep_file(paths.config_file(), before)
@@ -298,7 +327,7 @@ def test_a_change_says_saves_and_asks_for_what_python_does(
     two.keep()
     two.units("active", "inactive")
 
-    left = _same(two, capfd, *words)
+    left = _same(two, *words)
 
     if "--agent" in words:
         assert json.loads(left.out)["exit"] == left.code
@@ -345,25 +374,40 @@ def test_a_change_says_saves_and_asks_for_what_python_does(
     ],
 )
 def test_what_there_is_to_choose_from_is_listed_as_in_python(
-    two: Two, capfd: pytest.CaptureFixture[str], find: str, put: str, words: list[str]
+    two: Two, find: str, put: str, words: list[str]
 ) -> None:
     keep_file(paths.config_file(), OWN.replace(find, put) if find else OWN)
     two.keep()
 
-    left = _same(two, capfd, *words)
+    left = _same(two, *words)
 
     assert left.asked == left.told == []
     assert left.files == two.files()
 
 
-def test_a_model_that_only_its_file_tells_of_is_left_to_python(two: Two) -> None:
-    audio = '[audio]\ntranscribe_engine = "gguf"\ntranscribe_model = "/m/own.gguf"\n'
-    keep_file(paths.config_file(), audio)
-    two.keep()
+@pytest.mark.parametrize("kind", ["gigaam", "sensevoice", "other", ""])
+def test_a_model_that_only_its_file_tells_of_is_read(
+    environment: Path, two: Two, tmp_path: Path, recorded: Recorded, kind: str
+) -> None:
+    del two
+    model = tmp_path / "own.gguf"
+    if kind:
+        key = b"general.architecture"
+        model.write_bytes(
+            b"GGUF"
+            + struct.pack("<IQQ", 3, 0, 1)
+            + struct.pack("<Q", len(key))
+            + key
+            + struct.pack("<IQ", 8, len(kind))
+            + kind.encode()
+        )
+    keep_file(
+        paths.config_file(),
+        f'[audio]\ntranscribe_engine = "gguf"\ntranscribe_model = "{model}"\n',
+    )
 
-    for words in (["language"], ["language", "add", "fr"]):
-        assert two.program(*words).code == 7
-    assert paths.config_file().read_text() == audio
+    for words in (["language"], ["language", "--agent"], ["language", "add", "xx"]):
+        same_answer(environment, recorded, *words)
 
 
 @pytest.mark.parametrize(
@@ -383,11 +427,11 @@ def test_a_model_that_only_its_file_tells_of_is_left_to_python(two: Two) -> None
     ids=" ".join,
 )
 def test_the_running_service_takes_the_change_or_says_why_not(
-    two: Two, capfd: pytest.CaptureFixture[str], words: list[str], reply: bytes
+    two: Two, words: list[str], reply: bytes
 ) -> None:
     two.keep()
     with _service(two, reply):
-        left = _same(two, capfd, *words)
+        left = _same(two, *words)
 
     assert left.told
     assert left.code == int(reply != b'{"ok": true}\n')
@@ -421,20 +465,20 @@ def test_a_running_service_that_has_no_room_was_not_told(two: Two, words: list[s
 )
 @pytest.mark.parametrize("model", ["active", "inactive"])
 def test_only_a_running_service_is_restarted_and_never_the_model(
-    two: Two, capfd: pytest.CaptureFixture[str], words: list[str], model: str
+    two: Two, words: list[str], model: str
 ) -> None:
     two.keep()
     for voice in ("inactive", "failed"):
         two.units(voice, model)
-        assert _same(two, capfd, *words).asked == ["--user is-active jarvis.service"]
+        assert _same(two, *words).asked == ["--user is-active jarvis.service"]
 
     two.units("active", model)
-    left = _same(two, capfd, *words)
+    left = _same(two, *words)
     alone = [] if model == "active" else ["--job-mode=ignore-requirements"]
     assert left.asked[-1] == " ".join(["--user restart jarvis.service", *alone])
 
     two.units("active", model, restart="echo done; echo it broke >&2; exit 3")
-    left = _same(two, capfd, *words)
+    left = _same(two, *words)
     assert left.code == 1
     assert "it broke" in left.out + left.err
 
@@ -445,46 +489,41 @@ def test_only_a_running_service_is_restarted_and_never_the_model(
         ["speed", "9"],
         ["speed", "fast"],
         ["speed", "nan"],
-        ["speed", "1_0"],
         ["speed", "1", "2"],
         ["tools", "weather", "ask"],
         ["pc-audio", "--apps", "a,,b"],
         ["pc-audio", "--apps", "a", "--all-output"],
         ["pc-audio", "--all-output", "--apps=a"],
-        ["pc-audio", "--apps", "\u05e9", "--authority", "on"],
         ["wake", "--words", ""],
         ["wake", "--words", "a b"],
         ["wake", "--words", "a,a"],
-        ["wake", "azure", "--model", ""],
         ["wake", "whisper"],
         ["language", "add", "\u05e2"],
     ],
     ids=ascii,
 )
-def test_what_is_wrong_or_not_certain_is_left_to_python_with_nothing_done(
-    two: Two, words: list[str]
-) -> None:
+def test_what_is_wrong_is_refused_with_nothing_done(two: Two, words: list[str]) -> None:
     keep_file(paths.config_file(), OWN)
     two.keep()
 
     left = two.program(*words)
 
-    assert (left.code, left.asked) == (7, [])
+    assert (left.code, left.asked) == (2, [])
     assert left.files == {CONFIG: (OWN, 0o600)}
 
 
-def test_a_file_that_is_wrong_is_left_to_python(two: Two) -> None:
+def test_a_file_that_is_wrong_is_refused(two: Two) -> None:
     keep_file(paths.config_file(), "[audio]\nspeech_speed = 9\n")
     two.keep()
 
     for words in CHANGES:
-        assert two.program(*words).code == 7, words
+        assert two.program(*words).code == 2, words
 
 
 @pytest.mark.parametrize(
     "words", [["pc-audio", "on"], ["pc-audio", "--authority", "on"]], ids=" ".join
 )
-def test_a_private_file_that_is_not_as_written_is_left_to_python(
+def test_a_private_file_that_is_not_as_written_does_not_stop_a_change(
     two: Two, words: list[str]
 ) -> None:
     name = "mutes.json" if words[-2] == "pc-audio" else "pc-audio-authority.json"
@@ -493,12 +532,12 @@ def test_a_private_file_that_is_not_as_written_is_left_to_python(
 
     left = two.program(*words)
 
-    assert left.code == 7
-    assert left.files == {f"state/{name}": ({"version": 2}, 0o600)}
+    assert left.code == 0
+    assert CONFIG in left.files or "--authority" in words
 
 
 def test_a_file_that_somebody_holds_is_not_changed(
-    two: Two, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    two: Two, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import fcntl  # ruff: ignore[import-outside-top-level] - only here
 
@@ -508,9 +547,8 @@ def test_a_file_that_somebody_holds_is_not_changed(
     with config.lock_file().open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         rust = two.program("speed", "2")
-        python = two.python(capfd, "speed", "2")
+        two.recorded.same(rust, lambda: two.python("speed", "2"))
 
-    assert rust == python
     assert "stayed locked" in rust.err
     assert paths.config_file().read_text() == OWN
 
@@ -676,9 +714,35 @@ def _said_once(left: Left) -> Left:
     return left._replace(out=out, err="".join(f"{line}\n" for line in once(left.err.splitlines())))
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("JARVIS_CTL_SEEDS", "20"))))
+OF_OMARCHY = "os_skill"  # reads the guides of Omarchy, so it is listed only where they are
+
+
+def _anywhere(left: Left) -> Left:
+    """The same list of tools as a PC without Omarchy has it."""
+    if not left.out.startswith("{"):
+        lines = left.out.splitlines(keepends=True)
+        return left._replace(out="".join(x for x in lines if x.split()[:1] != [OF_OMARCHY]))
+    said = json.loads(left.out)
+    said["tools"] = [tool for tool in said["tools"] if tool["name"] != OF_OMARCHY]
+    return left._replace(out=json.dumps(said, ensure_ascii=False) + "\n")
+
+
+def _undescribed(left: Left) -> Left:
+    """The same without what each is for."""
+    left = _anywhere(left)
+    if not left.out.startswith("{"):
+        lines = [re.sub(r"^(\S+ +\S+ ) .*", r"\1", line) for line in left.out.splitlines()]
+        return left._replace(out="\n".join(lines))
+    said = json.loads(left.out)
+    for tool in said["tools"]:
+        del tool["description"]
+    said["tools"] = [" ".join(map(str, tool.values())) for tool in said["tools"]]
+    return left._replace(out=json.dumps(said))
+
+
+@pytest.mark.parametrize("seed", range(20))
 def test_every_tool_is_listed_and_switched_as_in_python(
-    two: Two, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, seed: int
+    two: Two, monkeypatch: pytest.MonkeyPatch, seed: int
 ) -> None:
     if not TOOLS:
         pytest.skip("needs the program that lists the guides for Python (JARVIS_TOOLS_PROGRAM)")
@@ -691,13 +755,17 @@ def test_every_tool_is_listed_and_switched_as_in_python(
         keep_file(paths.config_dir() / "sandbox" / "config.toml", text)
     two.keep()
 
-    agent = _same(two, capfd, "tools", "--agent")
-    people = _same(two, capfd, "tools")
+    settle = _undescribed if seed else _anywhere  # what each is for is recorded once
+    agent = _same(two, "tools", "--agent", settle=settle)
+    people = _same(two, "tools", settle=settle)
     listed = [tool["name"] for tool in json.loads(agent.out)["tools"]]
     assert [line.split()[0] for line in people.out.splitlines()[:-1]] == listed
     assert set(listed) <= set(offers.RULES) - offers.ALWAYS
+    there = Path(contract.SKILLS["omarchy"]["root"]).is_dir()
+    assert OF_OMARCHY not in listed or there
+    listed = [name for name in listed if name != OF_OMARCHY]
     name = chance.choice([*listed, "run_command", "web_fetch"])
-    left = _same(two, capfd, "tools", name, chance.choice(["on", "off", "default"]), "--agent")
+    left = _same(two, "tools", name, chance.choice(["on", "off", "default"]), "--agent")
     assert left.code == (0 if name in listed else 2), text
 
 
@@ -757,10 +825,8 @@ def made_up_file(chance: random.Random) -> tuple[str, list[str]]:
     return text, change
 
 
-@pytest.mark.parametrize("seed", range(int(os.environ.get("JARVIS_CTL_SEEDS", "40"))))
-def test_a_made_up_file_becomes_what_it_does_in_python(
-    two: Two, capfd: pytest.CaptureFixture[str], seed: int
-) -> None:
+@pytest.mark.parametrize("seed", range(40))
+def test_a_made_up_file_becomes_what_it_does_in_python(two: Two, seed: int) -> None:
     """The program may leave more of a file as it was; what the file says is the same."""
     text, words = made_up_file(random.Random(seed))  # ruff: ignore[suspicious-non-cryptographic-random-usage] - made-up files, the same each time
     paths.config_file().write_bytes(text.encode())
@@ -771,7 +837,7 @@ def test_a_made_up_file_becomes_what_it_does_in_python(
     after = paths.config_file().read_bytes().decode()
 
     assert rust.code != 7, (text, words)
-    assert _read(rust) == _read(two.python(capfd, *words)), (text, words)
+    two.recorded.same(_read(rust), lambda: _read(two.python(*words)))
     for line in text.splitlines():
         if line.startswith("#"):
             assert line in after, (text, words)

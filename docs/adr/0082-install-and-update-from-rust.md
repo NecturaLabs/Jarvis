@@ -53,3 +53,38 @@ installed for the commands that are needed least often and matter most when they
 - **Bad:** two copies until Python's is removed. A Strata whose server is always off stays old.
 - An edit of the checkout during an update still keeps it from going back, as before, and the voice service then stays
   off until the user has looked at it.
+
+## Amendment (2026-12-23): the program answers every line
+
+Until now `jarvis-ctl` handed a line to Python whenever it was not certain to answer as Python would. That kept both
+alike while the commands moved, but it needs all of Python's `jarvisctl` for good.
+
+- **The program answers every line of `jarvisctl`**, or says why it cannot and does not end with 0. Its process becomes
+  Python's only for what is written in Python: the voice (`run`, `speech`, `say`, `speech-test`), `-p`, and
+  `webchat serve` with `start = "python"`.
+- **A program of other sources than the checkout's does not guess.** It names the command that repairs it and ends with 127.
+  `doctor` and `update` run all the same, because they are how one gets out of that, and Python still starts the services.
+- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` and `restart` do what needs none, and an
+  update is recorded as refused.
+- **Where Python stopped with a traceback, the program says a sentence**: a broken log line, a model file that cannot be
+  read, a home folder that is missing.
+
+**Good:** a command no longer depends on whether two languages agree. **Bad:** after a `git pull` by hand most
+commands wait for `install.sh --programs`. Python's `jarvisctl` is still there for a PC without a program that runs;
+removing it is the next step.
+
+## Amendment (2026-12-24): the new version finishes its update in Rust
+
+The version that makes an update asks the new one to write the files of the services, to wait until they answer, and to
+see that the Rust programs are there. Until now it started the new Python for that.
+
+- **`jarvis-ctl finish <Python environment> <phase>` does it.** The programs are in place before the new version is asked for
+  anything, so the program is there. Python only shows that the services which are still Python load.
+- **The old way in stays for one release after 1.0.** An installed Jarvis has the line that it runs in the new Python in
+  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, and does nothing else. An
+  update that goes back to such a version reads that version's contract and asks its Python.
+- **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
+- **The script `jarvisctl` starts nothing in place of its program.** Without one that runs it started Python, and for a damaged
+  one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`
+  is the way back for all of them but one: a program that others could have written is never started, and the script
+  names the `chmod` that ends that. `health` fails for such a checkout, so an update goes back while the old way still works.
