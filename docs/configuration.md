@@ -1677,6 +1677,7 @@ In code, whatever the model says:
   (a game can crash when the windows around it change; what counts as one is told under `[apps]`), and neither is any program while Hyprland
   does not answer, since a fullscreen game cannot then be ruled out. The fullscreen program itself can
   still be stopped: a frozen game is a reason to.
+- A program that hangs so that Linux does not say what it is is not stopped, and the others are still found.
 - Only your own processes are listed. Never matched by name or stopped (and marked when every program is
   listed): PID 1, kernel threads, other users'
   processes and set-user-ID programs, processes another user started (or whose parent cannot be seen) and

@@ -1536,6 +1536,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Finding or listing the running programs no longer waits without end for one that hangs. That one is named and not
+  stopped, as nobody can tell what it is.
 - With `jarvis --pc-audio`, an echo of Jarvis's own answer no longer opens a new ten seconds for requests without the
   wake word; only the time it left goes on. The mode refuses a session folder that others may write to, and a call in
   which nobody asked anything leaves no file behind.

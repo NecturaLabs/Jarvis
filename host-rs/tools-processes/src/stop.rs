@@ -98,7 +98,7 @@ impl Failed {
 
 /// Whether it is still the process that was listed, and one that may be stopped with its windows.
 pub fn check(listed: &Listed, place: &Place) -> Result<(), Failed> {
-    let table = Table::read(&place.processes);
+    let table = Table::read_in_time(&place.processes);
     let same = |found: &&_| is_listed(found, listed, &table);
     let Some(process) = table.get(listed.pid).filter(same) else {
         return Err(Failed::new("another", listed, "nothing"));
