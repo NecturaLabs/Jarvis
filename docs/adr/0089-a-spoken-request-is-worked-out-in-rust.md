@@ -86,7 +86,7 @@ Chosen option: 1, because the line lies where little passes: words in, sentences
 - A call that was decided before the words came is not made. The model reads them first.
 - Words over the sentence that says why there is no answer begin the request again, but only when it did nothing yet:
   a second run would do the same again. Python's loop began it again in either case.
-- A program that is told to stop has 30 seconds to end, or to say that a tool still runs. Then the
+- A program that is told to stop has 30 seconds to end, or to say that a tool or a change of mode still runs. Then the
   service starts another, and the request counts as stopped.
 
 ### Downloads
