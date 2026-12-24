@@ -55,11 +55,12 @@ impl AuditLog<'_> {
         self.write(event, Timestamp::now(), LOG_BYTES).map(drop)
     }
 
-    /// Write what became of an action, and wait until it is on the disk.
+    /// Write what became of an action, and wait until it is on the disk. The other writers need not
+    /// wait for a slow disk as well.
     pub fn record_action(&self, receipt: &Value) -> io::Result<()> {
-        self.write(receipt, Timestamp::now(), LOG_BYTES)?
-            .0
-            .sync_data()
+        let log = self.write(receipt, Timestamp::now(), LOG_BYTES)?;
+        log.0.unlock()?;
+        log.0.sync_data()
     }
 
     fn write(&self, event: &Value, now: Timestamp, most: u64) -> io::Result<Lease> {

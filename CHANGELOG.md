@@ -1536,6 +1536,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Several terminal clients that act at once no longer wait for each other's disk when they write the audit log.
 - `install.sh --programs` no longer says that nothing changed when a kept build has put other programs in place.
 - `jarvisctl` leaves a command to Python when its Rust program prints its version and then hangs or crashes.
 - `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
