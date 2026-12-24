@@ -257,11 +257,25 @@
     "covered_by": [
       "host-rs/agent/src/call.rs::a_silence_ends_the_call_and_the_conversation_each_after_its_own_time",
       "host-rs/agent/src/call.rs::a_request_soon_after_a_call_knows_what_was_said_there_last",
+      "host-rs/agent/src/run.rs::a_model_that_loads_for_long_gets_one_more_line",
       "host-rs/agent/src/shared.rs::what_came_from_outside_goes_after_a_long_silence",
-      "host-rs/agent/tests/run.rs::a_request_past_its_time_ends_by_itself",
-      "host-rs/agent/tests/run.rs::a_model_that_loads_first_gets_the_time_and_the_user_a_word",
-      "host-rs/records/src/actions.rs::an_action_counts_for_as_long_as_the_window",
-      "cli-rs/engine/src/agent/limits_tests.rs::a_thorough_look_gets_time_steps_and_calls_on_top"
+      "host-rs/agent/src/talk.rs::a_night_asleep_counts_as_a_silence",
+      "host-rs/agent/src/turn.rs::a_request_is_lent_time_only_while_it_has_some_of_its_own",
+      "host-rs/agent/tests/clock.rs::a_long_pause_ends_what_came_from_outside_and_keeps_the_user",
+      "host-rs/agent/tests/clock.rs::a_new_conversation_is_told_the_essentials_of_a_tool_again",
+      "host-rs/agent/tests/clock.rs::a_request_is_dated_when_it_began",
+      "host-rs/agent/tests/clock.rs::a_request_that_changes_the_mode_after_a_silence_is_in_one_new_session",
+      "host-rs/agent/tests/clock.rs::a_request_that_has_no_time_left_says_so",
+      "host-rs/agent/tests/clock.rs::a_silence_ends_a_conversation_with_what_it_found_and_its_session",
+      "host-rs/agent/tests/clock.rs::a_thorough_request_may_take_longer_than_a_quick_one",
+      "host-rs/agent/tests/clock.rs::a_tool_knows_how_much_time_its_request_has_left",
+      "host-rs/agent/tests/clock.rs::instructions_that_changed_are_read_ahead_of_the_next_request",
+      "host-rs/agent/tests/clock.rs::words_over_a_request_that_ran_out_of_time_get_time_of_their_own",
+      "host-rs/agent/tests/kept.rs::a_new_day_or_style_leaves_the_start_of_the_prompt_as_it_was",
+      "host-rs/agent/tests/kept.rs::a_session_has_all_of_a_request_as_it_happens",
+      "host-rs/agent/tests/request.rs::a_call_and_the_user_have_conversations_of_their_own",
+      "host-rs/agent/tests/run.rs::too_many_actions_are_refused_without_running",
+      "host-rs/records/src/actions.rs::an_action_counts_for_as_long_as_the_window"
     ],
     "tests": [
       "test_agent.py::test_a_call_is_forgotten_after_a_quiet_spell",
@@ -295,11 +309,14 @@
   {
     "why": "The test hands the agent its own memories, list of earlier sessions, notes, style or details, and the program reads those of its folder.",
     "covered_by": [
-      "host-rs/tools-memory/src/tests.rs::the_shared_cases_of_the_details",
-      "host-rs/tools-memory/src/sessions/tests.rs::the_prompt_names_the_newest_sessions_by_the_users_own_words",
+      "host-rs/agent/tests/kept.rs::a_memory_is_given_to_the_one_request_of_the_user_that_it_bears_on",
+      "host-rs/agent/tests/kept.rs::a_memory_saved_beside_outside_text_makes_a_change_serious_and_it_still_runs",
+      "host-rs/agent/tests/kept.rs::a_new_day_or_style_leaves_the_start_of_the_prompt_as_it_was",
+      "host-rs/agent/tests/kept.rs::the_list_of_earlier_sessions_is_for_the_user_alone_and_stays_as_it_was",
+      "host-rs/agent/tests/kept.rs::what_a_caller_left_behind_cannot_change_the_profile_in_a_later_request",
+      "host-rs/agent/tests/kept.rs::what_the_user_says_of_themselves_is_told_from_the_next_request_on",
       "host-rs/agent/tests/request.rs::a_call_is_forgotten_with_the_conversation_and_in_another_style",
-      "host-rs/agent/tests/everyday.rs::notes_a_style_and_details_are_kept_for_later_requests",
-      "host-rs/agent/tests/request.rs::a_later_request_is_held_to_what_an_earlier_one_read"
+      "host-rs/tools-memory/src/sessions/tests.rs::the_prompt_names_the_newest_sessions_by_the_users_own_words"
     ],
     "tests": [
       "test_agent.py::test_a_new_style_drops_what_the_call_heard_in_the_old_one",
@@ -327,9 +344,11 @@
   {
     "why": "Two agents of the test share one conversation, one of them as the chat window. The program answers as the voice alone.",
     "covered_by": [
-      "host-rs/agent/src/shared.rs::two_that_write_at_once_lose_no_turn_and_have_one_session",
       "host-rs/agent/src/shared.rs::a_turn_that_could_not_be_written_is_written_with_the_next",
-      "host-rs/agent/src/shared.rs::the_chat_window_is_taken_over_once"
+      "host-rs/agent/src/shared.rs::two_that_write_at_once_lose_no_turn_and_have_one_session",
+      "host-rs/agent/tests/conversation.rs::a_conversation_is_kept_as_in_python",
+      "host-rs/agent/tests/kept.rs::a_conversation_that_somebody_else_forgot_begins_anew",
+      "host-rs/agent/tests/kept.rs::a_spoken_conversation_stays_within_its_room"
     ],
     "tests": [
       "test_agent_transcript.py::test_a_conversation_the_other_channel_forgot_resets_this_channels_operations",
@@ -379,10 +398,11 @@
   {
     "why": "The test looks at something inside Python's agent: the request object, a mark that somebody is answered, a counter or the labels of its log.",
     "covered_by": [
-      "host-rs/agent/tests/request.rs::a_request_goes_on_in_the_mode_it_asked_for",
-      "host-rs/agent/tests/everyday.rs::a_sum_of_numbers_that_nobody_gave_is_refused_once",
-      "host-rs/agent/tests/groups.rs::how_a_command_ended_is_told_as_it_was",
-      "host-rs/agent/src/voice.rs::a_service_that_is_gone_ends_its_request"
+      "host-rs/agent/src/voice.rs::a_line_after_a_request_is_not_said_to_be_of_it",
+      "host-rs/agent/tests/kept.rs::a_call_that_may_have_happened_counts_as_done_for_the_next",
+      "host-rs/agent/tests/kept.rs::a_conversation_is_forgotten_by_the_tools_of_every_mode_it_was_in",
+      "host-rs/agent/tests/kept.rs::a_request_a_summary_and_a_reading_are_marked_as_being_answered",
+      "host-rs/agent/tests/kept.rs::the_lines_of_a_request_in_the_log_say_whose_it_is"
     ],
     "tests": [
       "test_agent.py::test_an_uncertain_outcome_counts_as_an_action_tried",

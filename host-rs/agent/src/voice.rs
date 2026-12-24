@@ -642,7 +642,13 @@ fn answers(
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::LazyLock, time::Duration};
+    use std::{
+        net::{IpAddr, SocketAddr},
+        sync::LazyLock,
+        time::Duration,
+    };
+
+    use jarvis_tools_web::wire::{Later, Opened, Secure, Wire};
 
     use super::*;
 
@@ -1007,5 +1013,102 @@ mod tests {
         assert!(now.stop.is_set());
         // Nothing waits for one that is gone.
         assert_eq!(both.link.ask(json!({"what": "goes_on"})), Value::Null);
+    }
+
+    struct Nowhere;
+
+    impl Wire for Nowhere {
+        fn resolve<'a>(&'a self, _: &'a str, _: u16) -> Later<'a, io::Result<Vec<IpAddr>>> {
+            Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+        }
+
+        fn open<'a>(
+            &'a self,
+            _: SocketAddr,
+            _: Option<Secure<'a>>,
+        ) -> Later<'a, io::Result<Opened>> {
+            Box::pin(async { Err(io::ErrorKind::HostUnreachable.into()) })
+        }
+    }
+
+    /// In a process of its own, whose folders and log are nobody's.
+    #[test]
+    fn a_line_after_a_request_is_not_said_to_be_of_it() {
+        const HOME: &str = "JARVIS_TEST_HOME";
+        let name = "voice::tests::a_line_after_a_request_is_not_said_to_be_of_it";
+        let Some(home) = std::env::var_os(HOME).map(PathBuf::from) else {
+            let home = tempfile::tempdir().unwrap();
+            let mut again = std::process::Command::new(std::env::current_exe().unwrap());
+            again.args(["--exact", name, "--nocapture"]).env_clear();
+            again.env(HOME, home.path()).env("HOME", home.path());
+            let ended = again.output().unwrap();
+            let said = String::from_utf8(ended.stderr).unwrap();
+            assert!(ended.status.success(), "{said}");
+            let lines = said
+                .lines()
+                .filter_map(|line| serde_json::from_str(line).ok());
+            let lines: Vec<Value> = lines.collect();
+            let of = |what: &str| {
+                let line = lines.iter().find(|line| line["what"] == what);
+                line.unwrap_or_else(|| panic!("no {what}: {said}"))
+            };
+            assert_eq!(of("reply")["request"], "r");
+            assert_eq!(of("conversation_read").get("request"), None);
+            return;
+        };
+        let (config, state) = (
+            home.join(".config/jarvis-host"),
+            home.join(".local/state/jarvis-host"),
+        );
+        for folder in [&config, &state] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let settings = "[model]\nbase_url = \"http://127.0.0.1:9/v1\"\n";
+        std::fs::write(config.join("config.toml"), settings).unwrap();
+        let key = state.join("strata.env");
+        std::fs::write(&key, "STRATA_API_KEY=made-up\n").unwrap();
+        std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
+        let Ends {
+            mut service, link, ..
+        } = Ends::new();
+        link.is_over(); // nobody answers its questions, so the request ends at once
+        let link = Arc::new(link);
+        let about = About {
+            python: "/usr/bin/python3".into(),
+            version: "1".into(),
+            sandbox: false,
+            voice: Voice::default(),
+        };
+        let here = jarvis_toolbox::Place::here("/nonexistent", Some(Arc::new(|_: &str| {})));
+        let toolbox = Toolbox::new(here, Arc::new(Nowhere));
+        let toolbox = Arc::new(toolbox.unwrap());
+        let job = |asks| Job {
+            asks,
+            now: now(),
+            live: Live::default(),
+        };
+        let (gives, jobs) = channel();
+        thread::scope(|scope| {
+            let service = &mut service;
+            let file = state.join("conversation.json");
+            scope.spawn(move || {
+                let wish = Wish {
+                    name: "r".into(),
+                    ..Wish::of("Hello.")
+                };
+                gives.send(job(Asks::Answer(wish))).unwrap();
+                let mut told = String::new();
+                while !told.contains("\"done\"") {
+                    told.clear();
+                    assert!(service.read_line(&mut told).unwrap() > 0);
+                }
+                // Somebody deletes the conversation, which the program notes as it reads ahead.
+                std::fs::remove_file(&file).unwrap();
+                let ahead = Asks::Ahead("a".into(), What::Conversation);
+                gives.send(job(ahead)).unwrap();
+            });
+            answers(&mut None, &jobs, &link, &about, &toolbox).unwrap();
+        });
     }
 }

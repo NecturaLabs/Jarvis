@@ -16,18 +16,19 @@ use jarvis_agent::{
     run::Hears,
     setup::Setup,
     talk::Talk,
+    tool::{Asked, Done, Failed, Group},
 };
 use jarvis_logs::Labels;
 use jarvis_operations::{Front, Voice};
 use jarvis_program::log;
-use jarvis_services::Mode;
+use jarvis_services::{Mode, Place};
 use jarvis_system::scope::Stop;
 use jarvis_toolbox::Toolbox;
 use serde_json::{Map, Value};
 
 use super::{
     home::{Home, Nowhere},
-    script::{Answers, Scripted},
+    script::{Answers, Script, Scripted},
 };
 
 struct Quiet;
@@ -99,6 +100,18 @@ impl With<'_> {
     }
 }
 
+/// Tools that all do the same, and are made anew for each conversation.
+pub fn all_do<F>(does: F) -> impl Fn(&Map<String, Value>, &Place, &str) -> Vec<Box<dyn Group>>
+where
+    F: Fn(&Asked<'_>) -> Result<Done, Failed> + Clone + Send + Sync + 'static,
+{
+    move |_, _, _| vec![Box::new(Script(Box::new(does.clone())))]
+}
+
+pub fn done(_: &Asked<'_>) -> Result<Done, Failed> {
+    Ok(Done::of("Fine."))
+}
+
 /// The voice service, with these tools.
 pub fn voice<T>(
     home: &Home,
@@ -117,6 +130,11 @@ pub fn voice<T>(
 impl Bench<'_> {
     /// A conversation in memory alone, with the limits that `changes` leaves in both modes.
     pub fn talk(&self, changes: impl Fn(&mut Limits)) -> Talk {
+        self.talk_in(changes, None)
+    }
+
+    /// The same, kept in the file of this folder until nobody went on for so many seconds.
+    pub fn talk_in(&self, changes: impl Fn(&mut Limits), file: Option<(&Path, f64)>) -> Talk {
         let setup = |mode| {
             let Jarvis {
                 front,
@@ -131,7 +149,7 @@ impl Bench<'_> {
             changes(&mut setup.limits);
             setup
         };
-        Talk::with([Mode::Normal, Mode::Coding].map(setup).into(), None)
+        Talk::with([Mode::Normal, Mode::Coding].map(setup).into(), file)
     }
 
     pub fn says(&self, talk: &mut Talk, words: &str, whose: Whose) -> Reply {

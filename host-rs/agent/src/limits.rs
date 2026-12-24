@@ -1,6 +1,9 @@
 //! What a request may use, as the settings say for its channel and mode.
 
+use std::time::Duration;
+
 use jarvis_contracts::EFFORTS; // least first, each with its label
+use jarvis_tools_memory::recall_limit;
 use serde_json::{Map, Value};
 
 /// The steps and calls of a thorough request that only its time ends.
@@ -36,6 +39,8 @@ pub struct Limits {
     pub max_lookups: u64,
     pub thorough_lookups: u64,
     pub thorough_seconds: f64,
+    /// How long a request waits for what long-term memory holds on it.
+    pub recall: Duration,
 }
 
 /// Where an effort is among Jarvis's, 0 for one that is none.
@@ -91,6 +96,7 @@ impl Limits {
                 _ => thorough.max(lookups),
             },
             thorough_seconds: seconds("thorough_seconds").max(seconds("max_seconds")),
+            recall: recall_limit(),
         }
     }
 
