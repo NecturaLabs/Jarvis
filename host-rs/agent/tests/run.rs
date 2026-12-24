@@ -343,6 +343,20 @@ fn a_front_gets_the_first_clause_while_the_sentence_is_written() {
     assert_eq!(after.finish()["reply"], words);
 }
 
+/// A call takes only so long a reply. One that is longer is an answer all the same.
+#[test]
+fn a_reply_that_is_longer_than_its_call_takes_is_no_mistake() {
+    let words = (1..400).map(|n| format!("Row {n} has a boat."));
+    let words = words.collect::<Vec<_>>().join(" ");
+    let after = Ask::default().run(vec![replies(&words)], nothing);
+    let tools = after.asked[0]["tools"].as_array().unwrap().iter();
+    let mut reply = tools.filter(|tool| tool["function"]["name"] == "no_action");
+    let takes = &reply.next().unwrap()["function"]["parameters"]["properties"]["reply"];
+    assert!((words.len() as u64) > takes["maxLength"].as_u64().unwrap());
+    assert_eq!(after.finish()["reply"], *words);
+    assert_eq!(after.events(), ["model_call"]);
+}
+
 #[test]
 fn a_call_runs_and_the_model_reads_what_it_brought() {
     let after = Ask::default().run(

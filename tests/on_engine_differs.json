@@ -379,7 +379,7 @@
   {
     "why": "The engine takes a reply call of up to its own length, whatever the channel's is.",
     "covered_by": [
-      "tests/test_engineagent.py::test_a_long_written_answer_is_taken_whole"
+      "host-rs/agent/tests/run.rs::a_reply_that_is_longer_than_its_call_takes_is_no_mistake"
     ],
     "tests": [
       "test_agent_stream.py::test_the_stream_stops_at_the_reply_cap_of_the_registered_no_action"
