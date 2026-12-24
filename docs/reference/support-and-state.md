@@ -150,6 +150,8 @@ another lock is taken are listed under [lock order](#lock-order). Locks between 
 
 | Lock | Guards |
 |---|---|
+| `VoiceAgent._answering` (`voiceagent.py`) | A request being answered, or the program being started; what reads ahead or looks at a picture takes it without waiting, only to send its line. |
+| `VoiceAgent._ahead`, `VoiceAgent._looking` | One read-ahead (never waited for) and one look at a picture at a time, until the program says how it ended. |
 | `Controls._applying` (`control.py`) | Reading a changed setting and putting it to work, one at a time. |
 | `Controls._model_turn` | The model's load, warm-up and unload, so an unload and a load never overlap. |
 | `Controls._commands` | `pause` and `resume` taken in turn, and the count of pauses. |
@@ -214,7 +216,9 @@ Where one lock is held while another is taken; take them in this order.
 
 | Held first | Then taken | Where |
 |---|---|---|
-| `Controls._model_turn` | `_Loads._lock`, `Answering._own` and `ToolProgram._lock` | `Controls.prewarm`, `_warm`, `_unload_when_idle` |
+| `VoiceAgent._answering` | Every lock that a hook of the request takes, `VoiceLoop._hearing` (the `cancelled` hook) among them | `VoiceAgent.handle` |
+| `VoiceAgent._ahead`, `VoiceAgent._looking` | `VoiceAgent._answering` without waiting | `VoiceAgent._reads_ahead`, `glance` |
+| `Controls._model_turn` | `_Loads._lock` and `VoiceAgent._ahead` without waiting | `Controls.prewarm`, `prime_conversation`, `_warm` |
 | `Controls._commands` | `PausableMic._lock` | `Controls._pause`, `_resume` |
 | `PausableMic._lock` | `Microphone._stop_lock` | `PausableMic.pause`, `resume`, `stop`, `recover` |
 | `VoiceLoop._watch_lock` | Whatever the watcher takes (`_hearing`, `Speaker._lock`, `EarlyTranscript._lock`, `AzureWake._lock`, `AuditLog._lock`), since the holder joins it; the watcher never takes `_watch_lock` | `VoiceLoop._end_speaking` |
@@ -320,7 +324,6 @@ The code AGENTS.md ("Boundaries") calls security-sensitive:
 - the PC-operation tools: `pc/`, above all `pc/files.py`, `pc/processes.py` and `pc/shell.py`;
 - pictures: `pictures.py` and `host-rs/pictures/`, decoding picture bytes anyone may have made;
 - the remembered conversation and its provenance marks: `memory.py`;
-- the owner's answers, never standing as permission: the notice path in `agent/` (`Hooks.notices`);
 - the web chat's sign-in and testers' access: `host-rs/accounts/`, `host-rs/web/`, `host-rs/serving/`, `webchat/auth.py`
   and `webchat/usage.py`;
 - each account's own workspace files and shared artifacts: `host-rs/web/`, `artifacts.py`, `rustartifacts.py` and

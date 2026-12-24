@@ -3,7 +3,7 @@
 There is no separate router. The same model, in the same loop, reads the toolbox (each group of
 tools and what it is for, generated from the registry) and decides which groups a request needs.
 With `tools = "routed"` it is first offered only the core tools; `use_tools` names the groups it
-wants and the agent offers them for the rest of that request (`Agent._load_groups`). Nothing
+wants and the agent offers them for the rest of that request. Nothing
 here matches the owner's words: the model decides, and the system only enforces what is offered.
 """
 

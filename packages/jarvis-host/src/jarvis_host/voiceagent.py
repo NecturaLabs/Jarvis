@@ -1,6 +1,6 @@
-"""What the voice service hears is worked out by a program (`[agent] program = "rust"`).
+"""What the voice service hears is worked out by a program.
 
-The program is `jarvis-tools`, whose agent asks the model, runs the tools and keeps the conversation
+It is `jarvis-tools`, whose agent asks the model, runs the tools and keeps the conversation
 (`host-rs/agent/src/voice.rs`). This process keeps the microphone, the speaker and the timers around
 a request. Both talk over a private socket, one JSON object per line (`contracts/voice_agent.json`).
 
@@ -433,7 +433,7 @@ class VoiceAgent:
         return self._service.sees()
 
     def glance(self, picture: Picture, condition: str) -> bool:
-        """Return whether `picture` shows `condition`, for a watch (`Agent.glance`).
+        """Return whether `picture` shows `condition`, for a watch.
 
         A request may begin meanwhile. Below one that runs nobody looks: the watch asks again.
 

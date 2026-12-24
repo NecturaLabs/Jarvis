@@ -1,5 +1,5 @@
-//! The model server of the settings, as the requests of this program ask it (`jarvis_host/app.py`,
-//! `_agent_model` and `mode_model`).
+//! The model server of the settings, as the requests of this program ask it. `jarvis_host/modelclient.py` has the
+//! client that loads and frees its model.
 
 use std::{
     cell::RefCell,

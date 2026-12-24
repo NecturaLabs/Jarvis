@@ -117,7 +117,7 @@ def _stopped_origin(web_turn: WebTurn) -> tuple[str, bool]:
     """Return the outside mark of a stopped request, and whether it read private text.
 
     The marks are the last checkpoint's. Stopping never clears one: text the conversation only
-    remembers counts, as in `Agent._remember`, and a result that came back after the checkpoint
+    remembers counts, and a result that came back after the checkpoint
     counts as outside text, since nothing says where it was from.
     """
     marks = obj((web_turn.checkpoint or {}).get("provenance"))
