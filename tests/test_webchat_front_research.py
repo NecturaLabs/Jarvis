@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from ctl_cases import keep_file
 from front_server import log_text, logged, needs_program, reader_of
 from front_sides import alike_lines
 from frozen import held
@@ -235,7 +236,7 @@ def _user(judged: dict[str, Any]) -> str:
 
 def test_the_owners_switch_holds_from_the_next_look_up(asked: Asked) -> None:
     for on in (True, False, True):
-        filterswitch.switch("violence", on=on)
+        keep_file(filterswitch.file(), json.dumps({"violence": on}))
         assert " 200 " in asked.same(SEARCH, {"query": "herons"})
         rules = asked.web.judged[-1]["messages"][0]["content"]
         assert ("\nviolence\n" in rules) == on

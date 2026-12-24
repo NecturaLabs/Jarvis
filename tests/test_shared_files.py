@@ -39,7 +39,6 @@ def test_folders_are_where_the_shared_cases_say(monkeypatch: pytest.MonkeyPatch)
                 "config": paths.xdg_config_home(),
                 "state": paths.xdg_state_home(),
                 "data": paths.xdg_data_home(),
-                "cache": paths.xdg_cache_home(),
             }
         assert {name: str(folder) for name, folder in found.items()} == {
             name: case[name] for name in found

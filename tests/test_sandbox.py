@@ -7,7 +7,6 @@ puts it back to live.
 
 import json
 import os
-import stat
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -15,8 +14,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kept_tools import NotesStore, PersonaStore, kept_program
+from profile_chosen import choose
 from profile_program import profile_program
 from scripted_model import ScriptedModel, call, say
+from strata_key import make_key
 from test_agent import Clock, Counter
 
 from jarvis import config, paths, profiles
@@ -26,7 +27,6 @@ from jarvis.config import Config, ToolsConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key, read_private
 from jarvis_host import profileops
 from jarvis_host.activity import VOICE_VIA
 from jarvis_host.app import (
@@ -35,7 +35,6 @@ from jarvis_host.app import (
     channel_registry,
     files_boundary,
     no_action_operation,
-    strata_key_file,
 )
 
 if TYPE_CHECKING:
@@ -81,8 +80,8 @@ GATE = config.ToolsConfig(gate="python")  # without its program the gate in Rust
 @pytest.fixture
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
-    ensure_api_key(strata_key_file())  # live's key, which the switch copies for the sandbox
-    profiles.switch(paths.SANDBOX, source="test")
+    make_key()  # live's key, which the switch copies for the sandbox
+    choose(paths.SANDBOX)
     profiles.start_process()
     assert paths.profile() == paths.SANDBOX
     yield
@@ -138,41 +137,6 @@ def test_an_unknown_environment_is_refused() -> None:
         paths.select_profile("staging")
 
 
-def test_the_sandbox_folders_are_made_private_on_first_use(sandbox: None) -> None:
-    del sandbox
-    for folder in (paths.config_dir(), paths.state_dir()):
-        assert folder.is_dir()
-        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-
-
-def test_the_sandbox_starts_from_the_defaults_not_a_copy_of_lives_config() -> None:
-    config.save(Config.model_validate({"persona": {"name": "Marlowe"}}))
-    profiles.switch(paths.SANDBOX, source="test")
-    profiles.start_process()
-    try:
-        assert config.load().persona.name == "Jarvis"
-        assert not paths.config_file().exists()
-    finally:
-        paths.select_profile(paths.LIVE)
-    assert config.load().persona.name == "Marlowe"
-
-
-def test_the_sandbox_gets_the_model_servers_key_and_nothing_else_of_lives_state() -> None:
-    key = ensure_api_key(strata_key_file())
-    (paths.state_dir() / "spotify-token.json").write_text("{}", encoding="utf-8")
-    MemoryStore(paths.memory_file()).save("The owner's dentist is Dr. Okafor.")
-
-    profiles.switch(paths.SANDBOX, source="test")
-
-    shared = sorted(p.name for p in paths.sandbox_state_dir().iterdir() if p.is_file())
-    assert "strata.env" in shared
-    assert read_private(paths.sandbox_state_dir() / "strata.env") == read_private(
-        paths.live_state_dir() / "strata.env"
-    )
-    assert key in (read_private(paths.sandbox_state_dir() / "strata.env") or "")
-    assert not {"spotify-token.json", "memory.sqlite"} & set(shared)
-
-
 # --- the choice, and that it survives a restart ----------------------------------------------
 
 
@@ -182,7 +146,7 @@ def test_the_default_is_live() -> None:
 
 
 def test_the_choice_survives_a_restart() -> None:
-    profiles.switch(paths.SANDBOX, source="test")
+    choose(paths.SANDBOX)
     paths.select_profile(paths.LIVE)  # a process that ends and a new one that starts
 
     profiles.start_process()
@@ -199,21 +163,6 @@ def test_a_choice_that_is_no_environment_is_live(word: str) -> None:
     paths.live_state_dir().mkdir(parents=True)
     paths.profile_file().write_text(word, encoding="utf-8")
     assert profiles.chosen() == paths.LIVE
-
-
-def test_each_switch_is_audited_in_both_environments_logs() -> None:
-    profiles.switch(paths.SANDBOX, source="test")
-    profiles.switch(paths.LIVE, source="cli")
-
-    for folder in (paths.live_state_dir(), paths.sandbox_state_dir()):
-        events = [
-            json.loads(line)
-            for line in (folder / "audit.jsonl").read_text(encoding="utf-8").splitlines()
-        ]
-        assert [(e["event"], e["was"], e["to"], e["source"]) for e in events] == [
-            ("profile_switched", "live", "sandbox", "test"),
-            ("profile_switched", "sandbox", "live", "cli"),
-        ]
 
 
 # --- which operations are contained ----------------------------------------------------------
@@ -461,9 +410,9 @@ def _to() -> str:
 def start(request: pytest.FixtureRequest, profile_program: None) -> Iterator[str]:
     """Start the test in each profile: a switch must be refused the same both ways."""
     del profile_program  # the switch is done by it
-    ensure_api_key(strata_key_file())
+    make_key()
     if request.param == paths.SANDBOX:
-        profiles.switch(paths.SANDBOX, source="test")
+        choose(paths.SANDBOX)
         profiles.start_process()
     yield str(request.param)
     paths.select_profile(paths.LIVE)
@@ -563,7 +512,7 @@ def test_a_process_that_runs_in_another_environment_than_the_choice_runs_no_requ
     audit = AuditLog(None)
     model = ScriptedModel([say("never said")])
     agent = Agent(model, Registry([no_action_operation()]), "system", audit, {}, clock=Clock())
-    profiles.switch(paths.SANDBOX, source="test")  # this process still runs in live
+    choose(paths.SANDBOX)  # this process still runs in live
     spoken: list[str] = []
     ended: list[str] = []
 
@@ -574,13 +523,6 @@ def test_a_process_that_runs_in_another_environment_than_the_choice_runs_no_requ
     assert ended == ["failed"]  # a scheduled request is not listed as carried out
     assert model.seen == []
     assert [e["event"] for e in audit.events] == ["request_refused"]
-
-
-def test_the_status_says_where_jarvis_runs_and_where_it_is_going() -> None:
-    assert profiles.status_fields() == {"profile": "live"}
-    profiles.switch(paths.SANDBOX, source="test")
-    assert profiles.status_fields() == {"profile": "live", "switching_to": "sandbox"}
-    assert profiles.status_fields("sandbox") == {"profile": "sandbox"}
 
 
 # --- isolation ---------------------------------------------------------------------------------

@@ -4,29 +4,41 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ## Services and CLI
 
-### `toolswitch.py`
+### `host-rs/ctl/`: `jarvis-ctl`
 
-**Owns.** Each tool's setting for `jarvisctl tools` where `host-rs/ctl/src/tools.rs` leaves it to Python, and the chat's Tools list (the voice's, the chat's and the chat's in coding mode, so `run_command` is there too; `app.SOMETIMES` keeps its name valid in `boundaries.classes` without `bwrap`): its class now and as shipped, the classes it allows, and the config with one changed (its shipped class written as no entry).
+**Owns.** Every command of `jarvisctl`, and what each says ([`host-rs/README.md`](../../host-rs/README.md) names the files).
+Python is started only for `run`, `speech`, `say`, `speech-test` and `-p`.
 
-**Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
+- `profile [live|sandbox]` shows the profile, or chooses one and restarts the voice service into it once no request is
+  under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload`
+  refuse, since the sandbox only shares the model server, and `stop` and `restart` touch only the voice service.
+  The voice service's restart watcher also restarts once idle when `profiles.stale()`, note or none; the same command again
+  finishes a switch the running service has not followed. `switch_profile` (`profileops`) also needs the owner's own words
+  in the request to name the profile (`grounding.owns_effect`), and in the sandbox `switch_model` refuses.
+- `status` also says the profile (`profile`, and `switching_to` while the voice service has not followed a switch). With a
+  local Strata, `status --performance` reads the latest request from `/metrics` without generating tokens. First token
+  measures the engine, before speech. RAM and VRAM cover the machine. Missing figures show as unknown (JSON null). It
+  leaves out prompts, answers and tool arguments.
+- `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the
+  start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null
+  device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
+- `update` never cuts a request, writes over edits in the checkout, starts a service that was stopped or changes anything
+  before the new version's Rust programs are ready ([ADR 0019](../adr/0019-install-and-update.md),
+  [ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). It keeps a local Strata current with Strata's own commands
+  ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): a newer engine or Control is test-started with a copy of
+  Jarvis's served profile, only while the model server runs and when that model fits the free memory. What nothing uses is
+  then removed through `strata components remove`. An engine that was installed without a full test start keeps the one before
+  it until a later update finds the new one running.
+- `tools` never switches off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
+
+**Must not.** Load the model or generate tokens in `doctor`, start a model that does not fit in free RAM, write a value the
+settings refuse, switch without the audit in both logs, or delete while the voice service or a chat runs.
 
 ### `cli/__main__.py`
 
 **Owns.** What `jarvis-ctl` has Python do: `run`, `speech`, `say`, `speech-test` and `-p`. It takes what was read of the line, as the command alone, a request or JSON by name, and answers an agent in one line for `say`. A command is loaded once it is asked for.
 
 **Must not.** Read a command line: `host-rs/line` does, by `contracts/jarvisctl.json`.
-
-### `cli/start.py`
-
-**Owns.** `main`: it reads the command line, then loads `cli/entry.py`, so `--version`, `--help` and a mistyped line load no command.
-
-**Must not.** Import a command, the config or anything they need before the line is read (`tests/test_startup_imports.py`). `cli/__init__.py` re-exports the public names, each loaded on first use, so `jarvis_host.cli` stays their import path.
-
-### `cli/entry.py`
-
-**Owns.** `COMMANDS` (each command's name and the function that runs it) and the agent format's one-line answers (`answer_agent`, `AGENT_FIELDS`).
-
-**Must not.** Hold logic that tests need elsewhere; it only wires parts together.
 
 ### `cli/common.py`
 
@@ -36,36 +48,9 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `cli/units.py`
 
-**Owns.** Jarvis's user units through `systemctl --user`: state, reset, and the restart a changed setting needs, which leaves a model server that is off alone. `StrataUnits.turned_off` tells a request why nothing answers.
+**Owns.** The voice service's look at Jarvis's user units through `systemctl --user`: state, reset, and its own restart. `StrataUnits.turned_off` tells a request why nothing answers.
 
 **Must not.** Decide when a unit starts or stops; the commands do.
-
-### `cli/shared.py`
-
-**Owns.** `SHARED_SETTINGS`: the settings the chat's `/config` shows and `set_shared` saves, the `[persona]` text ones included.
-
-**Must not.** Restart the voice service; its caller does.
-
-### `cli/parser.py`
-
-**Owns.** `build_parser`: the commands by group, their help and arguments; `jarvisctl help`.
-
-**Must not.** Read the config or act on it; a command does.
-
-### `cli/setup.py`
-
-**Owns.** `jarvisctl setup` (config, Strata profile, user units, each role) and `jarvisctl spotify-login` where the Rust
-program (`host-rs/ctl/src/setup.rs`, `spotify.rs`) leaves them to Python. Their words are in `contracts/services.json` and
-`contracts/spotify.json`.
-
-**Must not.** Save a config that fails its checks.
-
-### `cli/doctor.py`
-
-**Owns.** The program launcher of `jarvisctl update`, and `jarvisctl doctor` where the Rust program (`host-rs/ctl/src/doctor/`)
-does not start. The words of both are in `contracts/doctor.json`.
-
-**Must not.** Load the model or generate tokens.
 
 ### `doctorfacts.py`
 
@@ -73,42 +58,6 @@ does not start. The words of both are in `contracts/doctor.json`.
 whether a model server on another computer answers, and the state of one here at an address that Rust cannot ask.
 
 **Must not.** Start anything, load another model or change a file.
-
-### `cli/lifecycle.py`
-
-**Owns.** `jarvisctl start`, `stop`, `restart` and `logs` where the Rust program (`host-rs/ctl/src/lifecycle.rs`, `journal.rs`)
-leaves them to Python; the load bar read from the model server's journal.
-
-**Must not.** Start a model that does not fit in free RAM.
-
-### `cli/settings.py`
-
-**Owns.** `jarvisctl speed`, `voice`, `language`, `tools`, `pc-audio` and `wake`, with what each says in
-`contracts/jarvisctl.json` (`shown`). `host-rs/ctl` answers them (`shown.rs`, `change.rs`, `tools.rs`) and leaves to this
-file a value it refuses. The PC-audio listening switch applies
-over the control socket as `reload_pc_audio`. Voice and speed changes update the running speaker through
-`reload_speech`. Changes to tools, the wake word, or the PC-audio sources or authority restart the service.
-
-**Must not.** Write a value the config refuses.
-
-### `cli/profile.py`
-
-**Owns.** `jarvisctl profile [live|sandbox]`: show the profile, or choose one and restart the voice service into it once no request is under way (a note is left for the service when one is). In the sandbox `setup`, `start`, `update`, `model` and `unload` refuse, since the sandbox only shares the model server (`cli/entry.py`, `LIVE_ONLY`). `switch_profile` (`profileops`) also needs the owner's own words in the request to name the profile (`grounding.owns_effect`). The voice service's restart watcher also restarts once idle when `profiles.stale()`, note or none; `jarvisctl profile <choice>` again finishes a switch the running service has not followed. In the sandbox `jarvisctl stop` and `restart` touch only the voice service, and `switch_model` refuses.
-
-Rust answers the command (`host-rs/ctl/src/switch.rs`), as it does `jarvisctl model`; Python does without the program.
-
-**Must not.** Switch without the audit in both logs.
-
-### `cli/status.py`
-
-With local Strata, `jarvisctl status --performance` reads the latest request from
-`/metrics` without generating tokens. First token measures the engine, before speech.
-RAM and VRAM cover the machine. Missing figures show as unknown (JSON null).
-The output omits prompts, answers and tool arguments.
-
-**Owns.** `jarvisctl` alone, `status`, `model`, `pause`, `resume`, `hush` and `unload`. `status` also says the profile (`profile`, and `switching_to` while the voice service has not followed a switch).
-
-**Must not.** Start or stop the voice service.
 
 ### `cli/frontends.py`
 
@@ -134,69 +83,29 @@ The output omits prompts, answers and tool arguments.
 
 **Must not.** Load a voice; the first request for one does.
 
-### `cli/data.py`
-
-**Owns.** `jarvisctl archive` and `jarvisctl forget`. `forget --everything` deletes only after its question was shown and answered: with an output that was closed before the start, is full, has no reader or is open for reading only it refuses, and also with one that a program opened on the null device for reading too. `> /dev/null` in a shell is a choice, and it goes on.
-
-**Must not.** Delete while the voice service or a chat runs.
-
 ### `cliout.py`
 
-**Owns.** How commands write their answers: a check, a note and the closing count in one look, colour only on a terminal (never with `NO_COLOR`, `TERM=dumb` or in the agent format), the agent format's one JSON line, and catching all a command and its child programs write so that line is the only output.
+**Owns.** How a command in Python answers an agent: one JSON line, with all that the command and its child programs write caught, so that this line is the only output.
 
-**Must not.** Decide what a command checks or says; `cli/` passes it the lines.
-
-### `logview.py`
-
-**Owns.** Turns the journal entries streamed by `cli/lifecycle.py` into the live terminal log, with local timestamps, service tags and severity.
-
-**Must not.** Journal access stays in `cli/lifecycle.py`.
+**Must not.** Decide what a command says.
 
 ### `ramguard.py`
 
-**Owns.** Whether the model file fits in `MemAvailable` beside what runs, with the margin `strata.min_free_ram_mib`; the check the model server's unit runs before it starts (`python -I -m jarvis.ramguard`, an `ExecCondition=` that skips the start on exit 75 and fails open otherwise) and the one `start`, `restart`, a mode switch, a model load and `doctor` ask, counting the memory a running server holds as free and auditing each refusal as `ram_refused` (with the credit); in resident mode (`strata.resident_experts`) Strata fits the experts to the free memory itself, so only the margin is required ([ADR 0029](../adr/0029-refuse-a-load-that-does-not-fit.md)).
+**Owns.** Whether the model file fits in `MemAvailable` beside what runs, with the margin `strata.min_free_ram_mib`; the check the model server's unit runs before it starts (`python -I -m jarvis_host.ramguard`, an `ExecCondition=` that skips the start on exit 75 and fails open otherwise) and the one a model load of the voice service asks (`start`, `restart`, a mode switch and `doctor` ask the same of `host-rs/services/src/memory.rs`), counting the memory a running server holds as free and auditing each refusal as `ram_refused` (with the credit); in resident mode (`strata.resident_experts`) Strata fits the experts to the free memory itself, so only the margin is required ([ADR 0029](../adr/0029-refuse-a-load-that-does-not-fit.md)).
 
 **Must not.** Start, stop or load anything, or measure a load; it compares two numbers and says no.
 
 ### `services.py`
 
-**Owns.** The Strata profile and the systemd user units, rendered and written: Strata's, the voice service's and the speech process's, which lives as long as the voice service or the web chat's unit does.
+**Owns.** What the voice service asks of the model server's setup: the names of the units, the run config with the model's name and what it can do, the key and the mode. `host-rs/services` writes the units and the Strata profile.
 
-**Must not.** Write a value with a control character into a unit, or a relative program path.
+**Must not.** Write a unit or a profile.
 
 ### `install.sh` and `tools/get_models.py`
 
 **Owns.** The installer checks native prerequisites, installs the Git checkout and locked environment, gets the Rust programs, then runs `jarvisctl setup` and `doctor`, which need them. `install.sh --programs` only gets or repairs the Rust programs of a checkout, in shell alone, when neither they nor Python may work ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). The downloader resumes partial model files and verifies their upstream release pins before publishing them.
 
 **Must not.** Run a system package manager, replace a user's existing model, or start or put in place a program that was not checked.
-
-### `update.py`
-
-**Owns.** `jarvisctl update` where the Rust program (`host-rs/ctl/src/update.rs`) does not start. The steps that the new version takes itself are `jarvis-ctl finish` for both. Fetch one tracked branch and plan or apply a fast-forward. The updated program regenerates the units and runs health checks. The parent holds the mode lock and both request locks through update or rollback. `Ran` notes which services ran before a step stops one; what is still away at the end is tried again, named, and makes the command exit 1. A user timer can run the same command, and each attempt is audited ([ADR 0019](../adr/0019-install-and-update.md)).
-
-**Must not.** Cut a request, overwrite checkout edits, start a service that was stopped (nor the model server because the voice service wants it), write over a unit that Jarvis did not write, or change anything before the new version's Rust programs are ready.
-
-### `programbuilds.py`
-
-**Owns.** The builds of the Rust programs in `host-rs/target/programs/`: `obtain` gets the one a commit needs before that commit is checked out, from this PC, from the published builds once `check` has passed, or from Cargo; `use` switches the checkout to it with one rename; `save` keeps the one before; `damaged` compares the programs in use with the `SHA256SUMS` beside them, so that `jarvisctl update --apply` gets a damaged build again and swaps the two in one step ([ADR 0077](../adr/0077-builds-of-the-rust-programs.md)). `tools/pack_host_programs.py` packs a build with the same names and check.
-
-**Must not.** Unpack or run a download before its check, build where the running programs lie, or change its addresses and names in one step: installed versions look for builds with the code they have.
-
-### `unfinished.py`
-
-**Owns.** The note of an update that is being made (`update-unfinished.json`, mode 0600; in Rust
-`host-rs/services/src/unfinished.rs`): the commits, the build and the files of the services as they were, and which
-services ran. It is written before the first service stops and goes at the end. When the next `update --apply` finds one,
-it finishes that update first, without a network, or goes back. `jarvisctl update` and `jarvisctl doctor` say that there
-is one. `jarvisctl stop` and `uninstall` see to it that the next update starts nothing.
-
-**Must not.** Start what was off when the PC started, or name anything but commits, builds and the four files.
-
-### `strataupdate.py`
-
-**Owns.** Keeping the local Strata current with Strata's own commands ([ADR 0032](../adr/0032-jarvis-keeps-strata-current.md)): `doctor` asks its signed update feed whether the engine or Control is behind; `update --apply` installs the newer ones, test-started with a copy of Jarvis's served profile (its VRAM reserve, no learned-profile save) and only while the model server runs and when that model fits the free memory (checked before the services stop and again after, else the update waits), then removes the engines and Control folders nothing uses through `strata components remove`. Engines installed without a full test start keep the one before them until a later apply finds the new one running, and a folder a run config of either mode still names a file in stays, as does one with a model file in it that did not come with Strata. `update.py` stops the services around the install and starts each that ran on its own, reporting the update only once the model server answers.
-
-**Must not.** Touch a Strata on another machine, remove the engine or Control in use, a running, pinned or newest engine, or edit Strata's own run configs.
 
 ### `childlog.py`
 
@@ -218,12 +127,6 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 **Must not.** Switch without the program, or make a switch again that the program had begun.
 
-### `loadbar.py`
-
-**Owns.** The terminal's progress line while the model loads (`jarvisctl start`, `jarvisctl model`): the step Strata's journal or its engine's log (`strata.log`) names, a bar counted by the layers copied or, without that, by time against the last measured load (never full before the end), and the seconds so far. Nothing on anything but a terminal.
-
-**Must not.** Read the journal itself (the CLI hands it the lines), or guess a time no load measured.
-
 ### `modes.py`
 
 **Owns.** Coding mode ([ADR 0017](../adr/0017-coding-mode.md)): the mode in a state file every Jarvis process reads, `effective` (the config with `[coding]` laid over it: `[coding.chat]` over `[chat]`, `[coding.voice]` over `[agent]`, the coding run config and context), `Answering` (the shared lock each process holds while it answers a request; it knows whether the lock is held, so a call that begins while a request's mark is let go for its own switch takes the lock itself and waits) and `locked` (the mode's lock for a command that writes the model server's files; it is given up after `mode_lock_s` of `contracts/services.json`). The switch itself is `switching.py`'s.
@@ -232,7 +135,7 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 ### `control.py`
 
-**Owns.** The control socket `jarvisctl run` serves in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600, same-user peers only by `SO_PEERCRED`, one JSON line each way, 1 KB and one 2 s deadline for the whole request line, each connection on its own thread with at most 32 alive at once (one more is told to retry), a `control.lock` held while serving so a second run cannot take the socket over) and `Controls`, which carries out `status`, `pause`, `resume`, `hush` and the four mutes of `mutes.py` (and `play_song`, the one command that names a file: `{"command": "play_song", "path": …, "stops": N}`, from the same user only like every command, takes a song the chat wrote into the songs folder of the state folder through `sing/handover.take`, which reads and removes the file or refuses it, queues it for the voice loop (`Controls.play_song`, refused while paused, saying so, or with four waiting) and answers the count of stops (`status` also answers it as `song_stops` while the service plays songs, which `control.song_stops` reads when a chat request begins, so a hush while its first verse is made is not missed), audited as `song_taken` or `song_refused` with the reason and the length, never the words (and `song_dropped` by the queue, numbers only, when a song waited too long); `control.hand_over_song` is the chat's client: it writes the file, asks, removes it if it was not taken and raises `OperationStoppedError` when the owner stopped the singing and `OperationError` otherwise; and the server's own `subscribe`: it keeps the connection and writes one JSON line per announcement of `announce.HUB`, from `after` a number on request, for at most 8 clients, dropping a slow one's oldest lines and never blocking the loop; with `"status": true` it also writes `{"status": …}`, what `status` answers, first and on each change, read again when `statusbell` rings (the voice loop's moves, a pause or resume, a model load starting or ending, an unload) and otherwise every 10 s, every 1 s while the model loads, and `{"alive": true}` after 30 s with nothing else to send, so a follower can tell a quiet Jarvis from a hung one, which the Omarchy plugin follows) and audits each change (`control`, and `control_refused` for another user's connection); unloading and loading take turns, the start-up load and a wake word's load (`warm_at_start`, `prewarm`) included; after the load at start or on resume, `prime` has the model read its prompt once (`Agent.prime`, up to 60 s), and a pause or a wake word's load meanwhile waits for it; `public_state` maps the loop and the model server to the bar's states (idle, listening, thinking, speaking, paused, model loading, unavailable; a lost microphone is unavailable); `after_sleep` checks the model server after a suspend and loads the model again only if its load failed, and not while paused. A pause's unload also waits for any Jarvis process answering a request and is made holding `modes.Answering` exclusively (so no model call is cut and none begins meanwhile); `serving_pid` names the process serving the socket, from `/proc/locks`. A `subscribe` names the subscriber's `environment`; the service refuses another environment's (`{"ok": false}`), so announcements never cross ([ADR 0043](../adr/0043-sandbox-environment.md)).
+**Owns.** The control socket `jarvisctl run` serves in `$XDG_RUNTIME_DIR/jarvis/` (folder 0700, socket 0600, same-user peers only by `SO_PEERCRED`, one JSON line each way, 1 KB and one 2 s deadline for the whole request line, each connection on its own thread with at most 32 alive at once (one more is told to retry), a `control.lock` held while serving so a second run cannot take the socket over) and `Controls`, which carries out `status`, `pause`, `resume`, `hush` and the four mutes of `mutes.py` (and `play_song`, the one command that names a file: `{"command": "play_song", "path": …, "stops": N}`, from the same user only like every command, takes a song file from the songs folder of the state folder through `sing/handover.take`, which reads and removes the file or refuses it, queues it for the voice loop (`Controls.play_song`, refused while paused, saying so, or with four waiting) and answers the count of stops (`status` also answers it as `song_stops` while the service plays songs), audited as `song_taken` or `song_refused` with the reason and the length, never the words (and `song_dropped` by the queue, numbers only, when a song waited too long); no front end sends it today; and the server's own `subscribe`: it keeps the connection and writes one JSON line per announcement of `announce.HUB`, from `after` a number on request, for at most 8 clients, dropping a slow one's oldest lines and never blocking the loop; with `"status": true` it also writes `{"status": …}`, what `status` answers, first and on each change, read again when `statusbell` rings (the voice loop's moves, a pause or resume, a model load starting or ending, an unload) and otherwise every 10 s, every 1 s while the model loads, and `{"alive": true}` after 30 s with nothing else to send, so a follower can tell a quiet Jarvis from a hung one, which the Omarchy plugin follows) and audits each change (`control`, and `control_refused` for another user's connection); unloading and loading take turns, the start-up load and a wake word's load (`warm_at_start`, `prewarm`) included; after the load at start or on resume, `prime` has the model read its prompt once (`Agent.prime`, up to 60 s), and a pause or a wake word's load meanwhile waits for it; `public_state` maps the loop and the model server to the bar's states (idle, listening, thinking, speaking, paused, model loading, unavailable; a lost microphone is unavailable); `after_sleep` checks the model server after a suspend and loads the model again only if its load failed, and not while paused. A pause's unload also waits for any Jarvis process answering a request and is made holding `modes.Answering` exclusively (so no model call is cut and none begins meanwhile);  A `subscribe` names the subscriber's `environment`; the service refuses another environment's (`{"ok": false}`), so announcements never cross ([ADR 0043](../adr/0043-sandbox-environment.md)).
 
 **Must not.** Take any command outside `COMMANDS`, answer another user, read a file outside the songs folder, or block the loop: unloading and loading run in the background.
 
@@ -314,7 +217,7 @@ is one. `jarvisctl stop` and `uninstall` see to it that the next update starts n
 
 ### `transcript.py`
 
-**Owns.** `Transcript`: every session kept whole, as it happens, in `~/.local/state/jarvis/transcripts/<session>.jsonl` (files 0600, folder 0700), in Claude Code's record shape ([ADR 0036](../adr/0036-session-transcripts.md)): `user` (the request, its origin, the owner's own `words` of it, how it came (`scheduled`, `noted`, characters `pasted` as outside data), its pictures as `image` blocks naming `pictures/<sha256>.<ext>`; words typed while it ran as `steering`), `assistant` (thinking, words and tool calls, why it stopped, token use, the step, seconds and mode), `user` with a `tool_result` (the result whole, `is_error`, the tool's name, whether it worked and its text's origin) and `system` (`reply`, what the owner was given, and `cleared`). Every line has `uuid`, `parentUuid` (read from the file's last line under its `flock`, so voice and chat make one chain), `timestamp` (UTC), `sessionId` and `channel`. The session id is the conversation's (`Conversation.session`), settled once a request after the conversation is expired and read again (`Agent._bind_session`); a shared conversation without one claims it under the file's lock (`Session.claim`), and every record of the request uses it. A block is cut at one million characters and says so; a write that fails is logged, never raised. A request heard in PC audio is kept like the owner's, marked `pc_audio` and with no `words` ([ADR 0036](../adr/0036-session-transcripts.md), amended 2026-12-03); a tool's PC-audio result is kept as its length, and after it the model's thinking and tool arguments too; a cut-off reply adds `reply_cut` with what was heard; words joining a request (steering, an answer under Other) are `steering` records; every record is masked (`redact_value`). `TranscriptSearch` is `search_transcripts` (core group): every word of a query, any case, in the requests, replies and tool results of earlier sessions, newest first, the one in progress left out, each hit with its session's six-hex tag (`tag`); with `session` (a tag, pattern `[0-9a-f]{6}`, matched only against the transcripts' own file names) it returns that session's exchanges instead (`session_exchanges`: each request, labelled by who began it, and the reply given, paired by channel, a cut-off reply with what was heard, each part one printable line, the tools' results left out; only those holding `query`'s words when it is given; the newest within the channel's room, `tool_text_chars` less 200 and at most 8,000, measured as wrapped, newest first, saying how many older ones were left out, or that it is the whole session, or that no other exchange mentions the query, with what to do when the owner asks for more (`_DIG_FURTHER`: say there is none and ask what to look into), so a request to dig further is not taken for more to find); only the owner's own request may run it (not PC audio, granted or not, nor a scheduled request or one Jarvis began itself), and its result is `Origin.TRANSCRIPT`, private and outside at once. `TranscriptSearch.index` is the index of the newest eight earlier sessions (`Index`: its text and the sessions it names), each by its date, its tag and the owner's own words of its first request (100 characters, one printable line; a request holding any paste names none); the agent takes it as `earlier`, works it out whenever the conversation's session changes (`_follow_index`) and puts it after the notes in the owner's own requests' prompt only, wrapped as `transcript` data ([ADR 0037](../adr/0037-memory-across-sessions.md)). `forget_all` deletes them for the chat's `/forget all` (`privacy.forget_transcripts`); `privacy.expire_kept` and `jarvisctl forget --everything` cover the folder. `privacy.transcripts = false` keeps none. The profile decides which folders (`paths.transcript_folders`, [ADR 0043](../adr/0043-sandbox-environment.md)): the sandbox's own `transcripts/` holds its sessions and is all it reads, searches, indexes, forgets or expires; in live, `TranscriptSearch.here` also reads the sandbox's (`search_profiles`, `index_note(others=…)`, `session_exchanges(where=…)`), each hit, index line and session marked `(live)` or `(sandbox)`, with the same `Origin.TRANSCRIPT`, and `forget_transcripts`, `expire_kept` and `kept` cover the sandbox's folder too. With `[tools] memory = "rust"` `rustsessions.py` asks `jarvis-tools` for the search (`host-rs/tools-memory/src/sessions.rs`). A call says whose sessions are meant (`owner`, `sandbox` or `account`), who asked, which session is in progress and how long the answer may be, and names no folder. The program finds the folders itself and refuses a call that leaves one of these out. What the search says and its limits are in `contracts/session_search.json` for both languages. Without an answer from the program Python searches.
+**Owns.** `Transcript`: every session kept whole, as it happens, in `~/.local/state/jarvis/transcripts/<session>.jsonl` (files 0600, folder 0700), in Claude Code's record shape ([ADR 0036](../adr/0036-session-transcripts.md)): `user` (the request, its origin, the owner's own `words` of it, how it came (`scheduled`, `noted`, characters `pasted` as outside data), its pictures as `image` blocks naming `pictures/<sha256>.<ext>`; words typed while it ran as `steering`), `assistant` (thinking, words and tool calls, why it stopped, token use, the step, seconds and mode), `user` with a `tool_result` (the result whole, `is_error`, the tool's name, whether it worked and its text's origin) and `system` (`reply`, what the owner was given, and `cleared`). Every line has `uuid`, `parentUuid` (read from the file's last line under its `flock`, so voice and chat make one chain), `timestamp` (UTC), `sessionId` and `channel`. The session id is the conversation's (`Conversation.session`), settled once a request after the conversation is expired and read again (`Agent._bind_session`); a shared conversation without one claims it under the file's lock (`Session.claim`), and every record of the request uses it. A block is cut at one million characters and says so; a write that fails is logged, never raised. A request heard in PC audio is kept like the owner's, marked `pc_audio` and with no `words` ([ADR 0036](../adr/0036-session-transcripts.md), amended 2026-12-03); a tool's PC-audio result is kept as its length, and after it the model's thinking and tool arguments too; a cut-off reply adds `reply_cut` with what was heard; words joining a request (steering, an answer under Other) are `steering` records; every record is masked (`redact_value`). `TranscriptSearch` is `search_transcripts` (core group): every word of a query, any case, in the requests, replies and tool results of earlier sessions, newest first, the one in progress left out, each hit with its session's six-hex tag (`tag`); with `session` (a tag, pattern `[0-9a-f]{6}`, matched only against the transcripts' own file names) it returns that session's exchanges instead (`session_exchanges`: each request, labelled by who began it, and the reply given, paired by channel, a cut-off reply with what was heard, each part one printable line, the tools' results left out; only those holding `query`'s words when it is given; the newest within the channel's room, `tool_text_chars` less 200 and at most 8,000, measured as wrapped, newest first, saying how many older ones were left out, or that it is the whole session, or that no other exchange mentions the query, with what to do when the owner asks for more (`_DIG_FURTHER`: say there is none and ask what to look into), so a request to dig further is not taken for more to find); only the owner's own request may run it (not PC audio, granted or not, nor a scheduled request or one Jarvis began itself), and its result is `Origin.TRANSCRIPT`, private and outside at once. `TranscriptSearch.index` is the index of the newest eight earlier sessions (`Index`: its text and the sessions it names), each by its date, its tag and the owner's own words of its first request (100 characters, one printable line; a request holding any paste names none); the agent takes it as `earlier`, works it out whenever the conversation's session changes (`_follow_index`) and puts it after the notes in the owner's own requests' prompt only, wrapped as `transcript` data ([ADR 0037](../adr/0037-memory-across-sessions.md)). `forget_all` deletes them for the chat's `/forget all` (`privacy.forget_transcripts`); `privacy.expire_kept` and `jarvisctl forget --everything` cover the folder. `privacy.transcripts = false` keeps none. The profile decides which folders (`paths.transcript_folders`, [ADR 0043](../adr/0043-sandbox-environment.md)): the sandbox's own `transcripts/` holds its sessions and is all it reads, searches, indexes, forgets or expires; in live, `TranscriptSearch` also reads the sandbox's (`search_profiles`, `index_note(others=…)`, `session_exchanges(where=…)`), each hit, index line and session marked `(live)` or `(sandbox)`, with the same `Origin.TRANSCRIPT`, and `forget_transcripts`, `expire_kept` and `kept` cover the sandbox's folder too. With `[tools] memory = "rust"` `rustsessions.py` asks `jarvis-tools` for the search (`host-rs/tools-memory/src/sessions.rs`). A call says whose sessions are meant (`owner`, `sandbox` or `account`), who asked, which session is in progress and how long the answer may be, and names no folder. The program finds the folders itself and refuses a call that leaves one of these out. What the search says and its limits are in `contracts/session_search.json` for both languages. Without an answer from the program Python searches.
 
 **Must not.** Send a transcript anywhere; write through a link (`O_NOFOLLOW`); stop a request when it cannot write.
 

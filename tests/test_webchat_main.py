@@ -9,13 +9,11 @@ import sys
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from ctl_cases import NAMED, ask_program, environment
 from web_accounts import Accounts, Identity, Use
 
-from jarvis import config, paths
-from jarvis.config import Config
+from jarvis import config
 from jarvis_host import hostprogram, services
-from jarvis_host.cli import webchat_cmd
-from jarvis_host.cli.parser import build_parser
 from jarvis_host.enginelink import NAME, PROTOCOL
 from jarvis_host.webchat import __main__ as entry
 from jarvis_host.webchat import behind, sandbox
@@ -23,8 +21,12 @@ from jarvis_host.webchat.program import PROTOCOL as PROTOCOL_OF_WEB
 from jarvis_host.webchat.usage import Spent
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
+
+__all__ = ["environment"]
+
+needs_ctl = pytest.mark.skipif(not NAMED, reason="needs the built program")
 
 
 def test_the_server_starts_without_a_usable_engine(
@@ -88,55 +90,58 @@ def test_an_engine_refused_at_the_start_answers_nobody_until_one_fits(
     assert answers.usable()
 
 
-def run_admin(root: Path, action: str, *words: str) -> int:
-    """Run `jarvisctl webchat ACTION`, as Python does it without the program behind `jarvisctl`."""
-    options = build_parser().parse_args(["webchat", action, *words, f"--state-dir={root}"])
-    previous = os.umask(0o077)
-    try:
-        return webchat_cmd.cmd_webchat(options)
-    finally:
-        os.umask(previous)
+@pytest.fixture
+def admin(environment: Path, host_namespace: None, tmp_path: Path) -> Callable[..., str]:
+    """`jarvisctl webchat ACTION`, for the site in `tmp_path`: what it says, once it did it."""
+    del host_namespace
+
+    def run(action: str, *words: str, code: int = 0) -> str:
+        done = ask_program(environment, "webchat", action, *words, f"--state-dir={tmp_path}")
+        assert done.returncode == code, done.stderr
+        return done.stdout
+
+    return run
 
 
+@needs_ctl
 def test_tier_changes_require_approval_and_previous_sign_in(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, admin: Callable[..., str]
 ) -> None:
     store = Accounts(tmp_path / "access.sqlite3")
-    run_admin(tmp_path, "allow", "1234")
-    assert run_admin(tmp_path, "tier", "T2", "1234") == 2
-    assert run_admin(tmp_path, "allow", "abc") == 2
+    admin("allow", "1234")
+    admin("tier", "T2", "1234", code=2)
+    admin("allow", "abc", code=2)
     identity = Identity("1234", "Tester", email="tester@example.com")
     assert store.grant(identity)
-    run_admin(tmp_path, "tier", "T2", "1234")
+    admin("tier", "T2", "1234")
     usage = Use(tmp_path / "usage.sqlite3", config.load().testers, store.is_owner)
     assert usage.usage(identity.profile).tier == "T2"
-    capsys.readouterr()
-    run_admin(tmp_path, "usage")
-    assert "T2" in capsys.readouterr().out
-    run_admin(tmp_path, "revoke", "1234")
+    assert "T2" in admin("usage")
+    admin("revoke", "1234")
     assert not store.approved(identity.profile)
-    run_admin(tmp_path, "allow", "user@example.com")
+    admin("allow", "user@example.com")
     assert store.grant(Identity("google:1", "User", email="user@example.com"))
-    run_admin(tmp_path, "tier", "T3", "user@example.com")
+    admin("tier", "T3", "user@example.com")
     assert usage.usage(store.profiles_of("user@example.com")[0]).tier == "T3"
 
 
-def test_reset_usage_for_an_account_or_everyone(tmp_path: Path) -> None:
+@needs_ctl
+def test_reset_usage_for_an_account_or_everyone(tmp_path: Path, admin: Callable[..., str]) -> None:
     store = Accounts(tmp_path / "access.sqlite3")
     usage = Use(tmp_path / "usage.sqlite3")
     for identity in ("1234", "5678"):
-        run_admin(tmp_path, "allow", identity)
+        admin("allow", identity)
         assert store.grant(Identity(identity, "Tester", email=f"{identity}@example.com"))
         usage.record(store.profiles_of(identity)[0], Spent(500))
     first, second = (store.profiles_of(identity)[0] for identity in ("1234", "5678"))
     for account in ("bad", "9999", "all"):
-        assert run_admin(tmp_path, "reset-usage", account) == 2
+        admin("reset-usage", account, code=2)
     assert usage.changes() == []
-    run_admin(tmp_path, "reset-usage", "1234")
+    admin("reset-usage", "1234")
     assert usage.usage(first).week.used == 0
     assert usage.usage(second).week.used == 500
     usage.record(first, Spent(300))
-    run_admin(tmp_path, "reset-usage", "--all")
+    admin("reset-usage", "--all")
     assert usage.usage(first).week.used == usage.usage(second).week.used == 0
     assert len(usage.changes()) == 3
 
@@ -250,58 +255,3 @@ def test_only_the_program_starts_it(
     assert caught.value.code == 2
     assert "jarvisctl webchat serve" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
-
-
-SERVES = """#!/bin/sh
-[ "$1" = --version ] && echo jarvis-web 0 protocol {protocol} && exit
-trap 'echo stopped; exit 3' TERM
-echo "$MALLOC_MMAP_THRESHOLD_ $*"
-[ -n "$ENDS" ] && exit "$ENDS"
-kill -TERM $PPID
-while :; do sleep 0.05; done
-"""
-
-
-def test_the_command_serves_with_the_program_and_passes_a_stop_on(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    web = tmp_path / "jarvis-web"
-    web.write_text(SERVES.format(protocol=PROTOCOL_OF_WEB), encoding="utf-8")
-    web.chmod(0o755)
-    config.save(Config(webchat=config.WebchatConfig(program=str(web))))
-    words = ["webchat", "serve", f"--state-dir={tmp_path}/a b", "--local", "--port=9"]
-    options = build_parser().parse_args(words)
-    before = {of: signal.getsignal(of) for of in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
-    try:
-        assert webchat_cmd.cmd_webchat(options) == 3
-        monkeypatch.setenv("ENDS", "2")
-        assert webchat_cmd.cmd_webchat(options) == 2
-    finally:
-        for of, handler in before.items():
-            signal.signal(of, handler)
-    said = capfd.readouterr().out.splitlines()
-    start = f"1048576 serve {sys.executable} --state-dir={tmp_path}/a b"
-    assert said[0].startswith(f"{start} --port=9 ")
-    assert said[0].endswith(" --local")
-    assert (said[1], said[2]) == ("stopped", said[0])
-
-
-@pytest.mark.parametrize("wrong", ["missing", "old", "settings"])
-def test_nothing_serves_without_a_usable_program_and_the_repair_is_said(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], wrong: str
-) -> None:
-    web = tmp_path / "jarvis-web"
-    if wrong == "old":
-        web.write_text("#!/bin/sh\necho jarvis-web 0 protocol 1\n", encoding="utf-8")
-        web.chmod(0o755)
-    config.save(Config(webchat=config.WebchatConfig(program=str(web))))
-    if wrong == "settings":
-        paths.config_file().write_text("[webchat]\nprogram = 3\n", encoding="utf-8")
-    code = run_admin(tmp_path / "site", "serve", "--local")
-    said = capsys.readouterr()
-    assert (code, said.out) == (2 if wrong == "settings" else 127, "")
-    assert said.err.startswith("jarvisctl webchat: error: ")
-    if wrong != "settings":
-        assert str(web) in said.err
-        assert "jarvisctl update --apply" in said.err
-    assert not (tmp_path / "site").exists()

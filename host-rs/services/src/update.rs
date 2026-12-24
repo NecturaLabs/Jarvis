@@ -291,8 +291,9 @@ fn branch(settings: &Map<String, Value>) -> &str {
     branch.unwrap_or_default()
 }
 
+/// The `uv` of the timer's job, or the user's when that one is gone.
 fn uv_of(steps: &Steps<'_>, asked: &Asked) -> Result<String, Trouble> {
-    match asked.job_uv() {
+    match asked.job_uv().filter(|uv| Path::new(uv).exists()) {
         Some(named) => Ok(named.to_owned()),
         None => uv(steps.place),
     }
@@ -348,11 +349,17 @@ fn jarvis(
     let target = checkout.fetch(steps)?;
     checkout.forward(steps, &before, &target)?;
     if before == target {
-        steps.say(&of_updates("up_to_date", &[("commit", start_of(&before))]));
-        steps.note("update", &[("result", "up to date"), ("before", &before)]);
-        return Ok(0);
-    }
-    if !steps.quiet {
+        // The checkout may have been brought here by hand, with an environment that stayed behind.
+        let uv = uv_of(steps, asked)?;
+        let about = [("commit", start_of(&before))];
+        if steps.is_synced(&checkout.root, &uv)? {
+            steps.say(&of_updates("up_to_date", &about));
+            steps.note("update", &[("result", "up to date"), ("before", &before)]);
+            return Ok(0);
+        }
+        let said = if asked.apply { "syncing" } else { "not_synced" };
+        steps.say(&of_updates(said, &about));
+    } else if !steps.quiet {
         checkout.describe(steps, &before, &target)?;
     }
     if !asked.apply {
@@ -392,6 +399,7 @@ fn apply(
         return Err(failed("checkout_changed", &[]));
     }
     let Way { before, target, .. } = way;
+    let only_syncs = before == target && way.left.is_none();
     let (programs, without) = match programs {
         Ok(programs) => (programs, None),
         Err(why) => (None, Some(why)),
@@ -405,10 +413,10 @@ fn apply(
     let Err(why) = made else {
         steps.no_note();
         let about = [("before", start_of(before)), ("target", start_of(target))];
-        let said = if before == target {
-            "finished"
-        } else {
-            "updated"
+        let said = match before == target {
+            true if only_syncs => "synced",
+            true => "finished",
+            false => "updated",
         };
         steps.talk.say(&of_updates(said, &about));
         steps.note("update", &of("applied"));
@@ -425,7 +433,11 @@ fn apply(
         Ok(()) => {
             steps.no_note();
             let about = [("commit", start_of(before))];
-            steps.talk.warn(&of_updates("restored", &about));
+            let said = match only_syncs {
+                true => "tried_again", // no commit to go back to
+                false => "restored",
+            };
+            steps.talk.warn(&of_updates(said, &about));
             steps.note("update", &of("rolled back"));
         }
         Err(why) => {

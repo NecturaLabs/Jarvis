@@ -167,9 +167,6 @@ def test_the_cache_keeps_the_newest_pictures_privately_once_each(tmp_path: Path)
     )
     assert (tmp_path / "shown").stat().st_mode & 0o777 == 0o700
     assert paths[2].stat().st_mode & 0o777 == 0o600
-    assert cache.holds(paths[2])
-    assert not cache.holds(paths[0])
-    assert not cache.holds(tmp_path / "shown" / ".." / "shown" / paths[2].name)
 
 
 def test_a_png_counts_one_token_for_each_32_pixel_square() -> None:

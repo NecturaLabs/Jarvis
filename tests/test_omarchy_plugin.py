@@ -15,7 +15,6 @@ import pytest
 
 from jarvis import config
 from jarvis_host import announce, control
-from jarvis_host.cli import parser
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -104,7 +103,7 @@ def test_the_panel_can_turn_on_listening_to_pc_audio_without_restarting() -> Non
     # The owner, 2026-12-10: PC audio has its switch in Setup, also when it was never on.
     command = re.search(r'jarvis\("pcAudio", (\[[^]]+\])\)', PANEL)
     assert command
-    assert parser.build_parser().parse_args(json.loads(command.group(1))).state == "on"
+    assert json.loads(command.group(1)) == ["pc-audio", "on"]
     setup = PANEL[PANEL.index('strings.t("section.setup")') :]
     assert "onPressed: root.toggleMute(modelData.input)" in setup  # the whole row
     assert "visible: root.laidOut" in setup[setup.index("id: muteRow") :][:500]
@@ -122,7 +121,6 @@ def test_the_panel_runs_the_quick_checks_every_minute_out_of_the_way() -> None:
     assert "Store.isLeader(root)" in quiet  # one bar of several
     assert "checking: true" not in quiet  # the last result stays on show
     assert "read !== null" in quiet  # also when a check is ended before it answers
-    assert parser.build_parser().parse_args(["doctor", "--quick"]).quick
 
 
 pytestmark = pytest.mark.usefixtures("host_namespace")

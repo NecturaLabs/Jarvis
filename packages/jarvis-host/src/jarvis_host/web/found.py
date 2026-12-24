@@ -224,13 +224,6 @@ class Found:
             seen.clear()
             seen.extend(record[name])
 
-    def was_given(self, address: str) -> bool:
-        """Whether the conversation gave this very address, and the model did not make it up."""
-        if address in self.given:
-            return True
-        with self.lock:
-            return address in self.listed.items.values()
-
     def why_not(self, *addresses: str) -> str:
         """Return why one of `addresses`, which no call named, may not be reached, or ""."""
         if self.leaves is None or not addresses:

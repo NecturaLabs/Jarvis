@@ -23,11 +23,9 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config, ModelConfig, StrataConfig
 from jarvis.model import ModelMissingError, StrataModel
 from jarvis.operations import Registry
-from jarvis_host import cli, control, services, voice
+from jarvis_host import control, voice
 from jarvis_host.app import no_action_operation, strata_model
-from jarvis_host.cli import lifecycle as cli_lifecycle
 from jarvis_host.cli import run as cli_run
-from jarvis_host.cli import status as cli_status
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -315,82 +313,7 @@ def test_after_a_suspend_a_model_still_loading_or_unreachable_is_left_alone(
     assert model.warms == 0
 
 
-def test_the_voice_service_wants_the_model_server_but_does_not_need_it() -> None:
-    # `Requires=` or `BindsTo=` would take Jarvis down with a Strata that systemd skipped for want
-    # of its drive; `Wants=` leaves Jarvis running to say why it cannot answer.
-    unit = services.jarvis_unit().splitlines()
-
-    assert f"Wants={services.STRATA_UNIT}" in unit
-    assert not [
-        line
-        for line in unit
-        if line.startswith(("Requires=", "Requisite=", "BindsTo=")) and services.STRATA_UNIT in line
-    ]
-
-
-def _unload_run(
-    monkeypatch: pytest.MonkeyPatch, model: Model, capsys: pytest.CaptureFixture[str]
-) -> tuple[int, str]:
-    def strata(_cfg: object) -> Model:
-        return model
-
-    monkeypatch.setattr(cli_status, "strata_client", strata)
-    code = cli.main(["unload"])
-    return code, capsys.readouterr().out
-
-
-def test_unload_frees_the_model_when_the_server_answers(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    code, said = _unload_run(monkeypatch, Model("loaded"), capsys)
-
-    assert (code, said) == (0, "model unloaded\n")
-
-
-def test_unload_with_the_model_drive_missing_says_it_could_not(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    model = Model(None, drive_missing=True, accepts=False)
-
-    code, said = _unload_run(monkeypatch, model, capsys)
-
-    assert (code, said) == (1, "could not unload (busy or unreachable)\n")
-
-
 # --- the desktop session stops and starts ----------------------------------------------------
-
-
-def _systemctl_calls(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[tuple[str, ...]]:
-    calls: list[tuple[str, ...]] = []
-
-    def systemctl(*args: str) -> int:
-        calls.append(args)
-        return code
-
-    monkeypatch.setattr(cli_lifecycle, "systemctl", systemctl)
-
-    def inactive(_unit: str) -> str:
-        return "inactive"
-
-    monkeypatch.setattr(cli_lifecycle, "unit_state", inactive)
-    return calls
-
-
-def test_stop_stops_the_voice_service_and_the_model_server_and_says_where_they_are(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    calls = _systemctl_calls(monkeypatch)
-
-    assert cli.main(["stop"]) == 0
-
-    assert calls == [("stop", services.JARVIS_UNIT, services.STRATA_UNIT)]
-    assert capsys.readouterr().out == "jarvis: inactive, model server: inactive\n"
-
-
-def test_a_stop_that_systemd_refuses_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    _systemctl_calls(monkeypatch, code=1)
-
-    assert cli.main(["stop"]) == 1
 
 
 @dataclass

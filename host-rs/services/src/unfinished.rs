@@ -2,7 +2,7 @@
 //!
 //! It is written before the first service stops, and it goes once the update is done or undone. So
 //! one that is there while no update runs is of an update that was cut short, by a power cut say,
-//! and the next one goes by it. `unfinished.py` reads and writes the same file.
+//! and the next one goes by it.
 
 use std::{
     collections::BTreeMap,

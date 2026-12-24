@@ -1,5 +1,5 @@
-//! The cases in `contracts/cases/lifecycle.json`, recorded from Python's `cli/lifecycle.py`: every
-//! call of `systemctl`, every line, the exit code and the files that are there afterwards.
+//! The cases in `contracts/cases/lifecycle.json`, recorded from the Python they were
+//! first written in: every call of `systemctl`, every line, the exit code and the files that are there afterwards.
 
 mod held;
 mod laid_out;

@@ -325,11 +325,6 @@ class JobStore:
         self._lost = bool(memory["lost"])
         self._left, self._unnoted, self._looked_at = left, unnoted, looked_at
 
-    @property
-    def unread(self) -> str:
-        """Why the last look could not tell which jobs there are, or ""."""
-        return self._hands_off or ""
-
     def note(self, job: Job, outcome: Outcome) -> None:
         """Keep `outcome` as how `job`'s latest run went, as of now.
 

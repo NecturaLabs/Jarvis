@@ -97,11 +97,6 @@ class Verdict:
     resident: bool = False  # Strata fits the experts to the free memory (`--resident-experts`)
 
     @property
-    def known(self) -> bool:
-        """Whether both figures are known."""
-        return self.need is not None and self.available is not None
-
-    @property
     def short(self) -> bool:
         """Whether the load is refused: it would leave less than the margin and is not allowed."""
         if self.need is None or self.available is None or self.allowed:
@@ -163,12 +158,6 @@ def check(
     )
 
 
-def reason(model: Path | None, strata: config.StrataConfig, *, credit: int = 0) -> str:
-    """Return why the model should not load now, or "" when it may."""
-    verdict = check(model, strata, credit=credit)
-    return verdict.text if verdict.short else ""
-
-
 def refusal(where: str, verdict: Verdict) -> str:
     """Audit a refused load (`ram_refused`: where, need, available, credit, margin, the model file).
 
@@ -188,15 +177,6 @@ def refusal(where: str, verdict: Verdict) -> str:
     return verdict.text
 
 
-def served_model(cfg: config.Config) -> Path | None:
-    """Return the model file the run config of `cfg` names, or None when it is not known."""
-    try:
-        model = services.read_run_config(cfg).model
-    except services.StrataSetupError:
-        return None
-    return model if model != Path() else None
-
-
 def server_verdict(model: Path | None, strata: config.StrataConfig) -> Verdict:
     """Return whether `model` fits beside the memory the model server already holds.
 
@@ -204,15 +184,6 @@ def server_verdict(model: Path | None, strata: config.StrataConfig) -> Verdict:
     so it counts as free: the same figure whether the model is out of memory, going in or in.
     """
     return check(model, strata, credit=held_by_unit(services.STRATA_UNIT))
-
-
-def reload_reason(cfg: config.Config, where: str) -> str:
-    """Return why the model server must not be restarted on `cfg`'s model now, or "".
-
-    The memory the running server holds is counted as free: the restart gives it back first. A
-    refusal is audited as coming from `where`.
-    """
-    return refusal(where, server_verdict(served_model(cfg), cfg.strata))
 
 
 def run_model(path: Path, data: dict[str, object]) -> tuple[Path | None, bool]:

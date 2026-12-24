@@ -354,17 +354,6 @@ def test_forgetting_what_is_gone_or_changed_since_is_refused(tmp_path: Path) -> 
     assert store.count() == 1
 
 
-def test_everything_is_cleared_at_once(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.save("The owner's bike is red.")
-    store.save("The owner keeps a zanzibarian marmoset.")
-
-    assert store.clear() == 2
-
-    assert store.count() == 0
-    assert b"marmoset" not in (tmp_path / "state" / "memory.sqlite").read_bytes().lower()
-
-
 # --- finding ----------------------------------------------------------------------------------
 
 
@@ -506,19 +495,6 @@ def test_recall_prefers_among_equals_the_memory_used_most_lately(tmp_path: Path)
     found = store.recall("tell me about my allotment")
 
     assert _texts(found)[0] == "The owner's allotment has a shed."
-
-
-def test_memories_unused_for_a_while_are_listed_for_review(tmp_path: Path) -> None:
-    clock = Clock()
-    store = _store(tmp_path, clock)
-    store.save("The owner's bike is red.")
-    store.save("The owner's mother's birthday is 9 August.")
-    clock.now += 200 * DAY
-    store.recall("when is my mother's birthday")
-    store.save("The owner's car is a blue estate.")
-
-    assert _texts(store.unused(days=180)) == ["The owner's bike is red."]
-    assert store.unused(days=365) == []
 
 
 # --- the file ---------------------------------------------------------------------------------
@@ -1189,7 +1165,7 @@ def _correct(store: MemoryStore) -> None:
     assert store.save("The owner's bike is blue.", replaces=1).status == "replaced"
 
 
-CHANGES = {"correct": _correct, "forget": lambda store: store.forget(1), "clear": MemoryStore.clear}
+CHANGES = {"correct": _correct, "forget": lambda store: store.forget(1)}
 
 
 def _dated(file: Path, days: int) -> None:

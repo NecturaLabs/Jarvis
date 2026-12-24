@@ -202,6 +202,20 @@ impl Steps<'_> {
         })
     }
 
+    /// Whether [`Steps::sync`] would change nothing. It looks, and gets nothing.
+    pub fn is_synced(&mut self, root: &Path, uv: &str) -> Result<bool, Trouble> {
+        let args = [uv, "sync", "--locked", "--check"];
+        let ended = self.run(&args, root, UPDATES.own.sync_s)?;
+        match ended.code {
+            0 => Ok(true),
+            1 => Ok(false),
+            _ => {
+                self.talk.trouble(&harmless(ended.err.trim_end()));
+                Err(failed("sync_failed", &[]))
+            }
+        }
+    }
+
     /// Has the Jarvis that is in the checkout now do one part of the update itself: `health` or
     /// `ready`.
     pub fn updated(&mut self, root: &Path, args: &[&str]) -> Result<(), Trouble> {

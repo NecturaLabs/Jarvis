@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,9 +43,12 @@ case $name:$1 in
   uv:sync)
     mkdir -p .venv/bin
     ln -sf "$INSTALL_BIN/jarvisctl" .venv/bin/jarvisctl
+    rm -f "$INSTALL_CALLS.pulled"
     ln -sf "$INSTALL_BIN/python" .venv/bin/python
     ;;
   jarvisctl:setup)
+    # The command of before a pull has no answer to one of now: 1 for a module that is gone, say.
+    [[ ! -f "$INSTALL_CALLS.pulled" ]] || exit 1
     program=host-rs/target/release/jarvis-ctl
     [[ -x $program || -x $XDG_STATE_HOME/jarvis-host/checkout/$program ]] || exit 127
     if [[ ${2:-} == --has-run-config ]]; then
@@ -222,7 +226,7 @@ def test_the_programs_come_before_anything_is_asked_of_them(
     assert "The Rust programs are ready." in done.stdout
     assert "repaired" not in done.stdout
     target = _checkout() / "host-rs" / "target"
-    assert not hostprogram.outdated(_checkout())
+    assert not program_site.outdated(_checkout())
     assert {one.name for one in target.iterdir()} == {"programs", "release"}  # nothing is left
     assert not target.stat().st_mode & 0o022
 
@@ -252,6 +256,47 @@ def test_an_install_whose_programs_are_gone_gets_them_and_keeps_its_config(
     assert "--run-config" not in calls.replace("--has-run-config", "")
 
 
+def test_after_a_pull_by_hand_the_environment_and_the_programs_come_first(
+    tmp_path: Path, install: Install
+) -> None:
+    """Neither the command nor the program of before may know what the new code asks them."""
+    assert install("--run-config", str(_strata_config())).returncode == 0
+    (tmp_path / "calls.pulled").touch()
+    program = _checkout() / "host-rs/target/release/jarvis-ctl"
+    program.unlink()
+    (tmp_path / "calls").unlink()
+
+    done = install("--non-interactive")
+
+    assert done.returncode == 0, done.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    steps = ("uv sync --locked", "jarvisctl setup --has-run-config", "jarvisctl update --apply")
+    assert [calls.index(step) for step in steps] == sorted(calls.index(step) for step in steps)
+    sources = hostprogram.digest(_checkout())
+    for name in hostprogram.programs(_checkout()).names:
+        built = program.with_name(name)
+        assert hostprogram.is_whole(built)
+        said = subprocess.run([built, "--version"], capture_output=True, text=True, check=True)
+        assert said.stdout.split()[-1] == sources
+    assert "--run-config" not in calls.replace("--has-run-config", "")
+
+
+@pytest.mark.parametrize("code", [2, 127])
+def test_a_command_that_never_answers_ends_the_install_with_why(
+    tmp_path: Path, install: Install, code: int
+) -> None:
+    assert install("--run-config", str(_strata_config())).returncode == 0
+    refuses = tmp_path / "bin" / "jarvisctl"
+    refuses.unlink()
+    refuses.write_text(f"#!/bin/bash\necho why not >&2\nexit {code}\n", encoding="utf-8")
+    refuses.chmod(0o755)
+
+    done = install("--non-interactive")
+
+    assert done.returncode == 1
+    assert done.stderr == ("why not\njarvis install: could not read the existing Jarvis config.\n")
+
+
 def test_a_missing_browser_stops_the_install_with_how_to_get_it(
     tmp_path: Path, install: Install
 ) -> None:
@@ -277,6 +322,33 @@ def test_a_browser_with_its_chrome_is_left_as_it_is(tmp_path: Path, install: Ins
     done = install("--non-interactive", "--run-config", str(run))
     assert done.returncode == 0, done.stderr
     assert "agent-browser install" not in (tmp_path / "calls").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("where", "found"),
+    [("", 1), ("bin/chromium", 0), (".agent-browser/browsers/chrome-150.0/chrome", 0)],
+    ids=["none", "on-path", "its-own"],
+)
+def test_the_installer_asks_this_python_for_the_chrome(
+    tmp_path: Path, where: str, found: int
+) -> None:
+    """The other tests answer for Python, and would not see that its part is gone."""
+    lines = _INSTALL.read_text(encoding="utf-8").splitlines()
+    (line,) = (line for line in lines if line.startswith("  local chrome_found="))
+    if where:
+        (tmp_path / where).parent.mkdir(parents=True)
+        (tmp_path / where).touch(0o755)
+    home = {"HOME": str(tmp_path), "PATH": str(tmp_path / "bin")}
+
+    done = subprocess.run(
+        [sys.executable, "-c", line.split("'")[1]],
+        env=home,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (done.returncode, done.stderr) == (found, "")
 
 
 def test_pipe_without_tty_explains_missing_answer(tmp_path: Path, install: Install) -> None:

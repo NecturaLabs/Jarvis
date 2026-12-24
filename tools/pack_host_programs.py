@@ -181,9 +181,9 @@ def unpack(archive: Path, folder: Path, build: Build) -> None:
     folder.mkdir()
     with tarfile.open(archive, "r:zst") as files:
         for name in build.names:
-            member = files.getmember(name)
-            content = files.extractfile(member) if member.isreg() else None
-            if content is None or member.size > MOST_BYTES:
+            member = files.getmember(name) if name in files.getnames() else None
+            content = files.extractfile(member) if member and member.isreg() else None
+            if member is None or content is None or member.size > MOST_BYTES:
                 raise PackError(_said("no_program", program=name))
             with content, (folder / name).open("xb") as program:
                 shutil.copyfileobj(content, program)

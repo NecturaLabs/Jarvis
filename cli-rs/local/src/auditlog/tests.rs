@@ -177,6 +177,24 @@ fn held(dir: &Dir) -> Lease {
     Lease(dir.lock_file(NAME).unwrap())
 }
 
+/// Others write, and move the log aside, while one still waits for a slow disk.
+#[test]
+fn a_slow_disk_keeps_no_other_writer_waiting() {
+    let state = tempfile::tempdir().unwrap();
+    let log = month(state.path());
+    let mine = log.write(&json!({"event": "mine"}), Timestamp::now(), LOG_BYTES);
+    settled(mine.unwrap(), |file| {
+        log.record(&json!({"event": "theirs"}))?;
+        rotate(&Dir::open(state.path(), false)?)?;
+        log.record(&json!({"event": "later"}))?;
+        file.sync_data()
+    })
+    .unwrap();
+    let before = read(state.path(), &older(1));
+    assert!(before.find("mine").unwrap() < before.find("theirs").unwrap());
+    assert!(read(state.path(), NAME).contains("later"));
+}
+
 /// A client that waits for the lock while another one starts, moves the log aside and expires it.
 #[test]
 fn a_waiting_writer_goes_on_when_the_log_it_waited_for_is_gone() {

@@ -50,7 +50,7 @@ installed for the commands that are needed least often and matter most when they
 ## Consequences
 
 - **Good:** the comparison found faults in Python, too, which are fixed there as well.
-- **Bad:** two copies until Python's is removed. A Strata whose server is always off stays old.
+- **Bad:** two copies until Python's is removed (it is, see the last amendment). A Strata whose server is always off stays old.
 - An edit of the checkout during an update still keeps it from going back, as before, and the voice service then stays
   off until the user has looked at it.
 
@@ -64,8 +64,9 @@ alike while the commands moved, but it needs all of Python's `jarvisctl` for goo
   `webchat serve` with `start = "python"`.
 - **A program of other sources than the checkout's does not guess.** It names the command that repairs it and ends with 127.
   `doctor` and `update` run all the same, because they are how one gets out of that, and Python still starts the services.
-- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` and `restart` do what needs none, and an
-  update is recorded as refused.
+- **Refused settings stop no way out.** `uninstall` goes on without them, `stop` stops both services and says that the
+  settings are refused, and an update is recorded as refused. `restart` ends with 2 before it stops anything: the voice
+  service does not start with such settings, so one that runs would stay off.
 - **Where Python stopped with a traceback, the program says a sentence**: a broken log line, a model file that cannot be
   read, a home folder that is missing.
 
@@ -81,8 +82,11 @@ see that the Rust programs are there. Until now it started the new Python for th
 - **`jarvis-ctl finish <Python environment> <phase>` does it.** The programs are in place before the new version is asked for
   anything, so the program is there. Python only shows that the services which are still Python load.
 - **The old way in stays for one release after 1.0.** An installed Jarvis has the line that it runs in the new Python in
-  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, and does nothing else. An
-  update that goes back to such a version reads that version's contract and asks its Python.
+  its own contract. `finish_update` in `jarvis_host.cli` starts the program with the same words, ends it when it is
+  told to end, and does nothing else. An update that goes back to such a version reads that version's contract and asks its Python.
+- **Up to date means the environment, too.** With no newer commit, `update --apply` asks `uv sync --locked --check`. After a
+  pull by hand the answer may be no, and then the update runs from the commit to itself: the same steps, the same note
+  for one that is cut short, and what ran runs again. There is no older version to go back to, so a failure says to try again.
 - **`health` looks at files, programs and devices**, as before. It asks nothing that runs, and nothing on another computer.
 - **The script `jarvisctl` starts nothing in place of its program.** Without one that runs it started Python, and for a damaged
   one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`
@@ -100,3 +104,18 @@ contract. Both had to agree on every shortened option and every number.
 - **`run`, `speech` and `webchat serve` look as they did**, so a program that is behind its checkout still starts the services.
 - **`say` and `speech-test` need the program of their checkout**, as every other command does: the names of the arguments
   belong to one version. Until now an older program started them all the same.
+
+## Amendment (2026-12-24): Python's `jarvisctl` is gone
+
+The program answers every line, so nothing asked the commands in Python any more, except their own tests.
+
+- **The commands in Python are deleted**, with what only they used: `setup`, `doctor`, `update`, `uninstall`, the settings,
+  the switches, the logs, memory and the plugins' Git. What Python still does for `jarvisctl` stays: the voice, `-p` and
+  `webchat serve`. So does `finish_update`, for one release after 1.0.
+- **What their tests held is held by the program's tests**: the cases in `contracts/cases/`, which `cargo test` puts to the
+  library, and `tests/test_ctl_*.py`, which compare the program with answers recorded from Python before it went
+  (`tests/fixtures/jarvisctl/`). A changed answer is recorded anew, and the change of the file is read like code.
+- **The services still read what they need in Python**: the settings, the run config of the model server, the state of the
+  units and the memory check that the unit of the model server runs before it starts.
+
+**Good:** there is one `jarvisctl`. **Bad:** a comparison no longer finds a mistake that the recorded answers have.

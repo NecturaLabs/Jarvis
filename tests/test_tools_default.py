@@ -20,7 +20,7 @@ from jarvis import paths
 from jarvis.agent import Hooks
 from jarvis.config import AgentConfig, Config, ToolsConfig
 from jarvis.model import StrataModel
-from jarvis.secretfile import ensure_api_key
+from jarvis.secretfile import write_private
 from jarvis_host import toolprogram
 from jarvis_host.app import build
 from jarvis_host.toolprogram import ToolProgram
@@ -157,7 +157,7 @@ def _told(front: str, engine: str, folder: Path, monkeypatch: pytest.MonkeyPatch
     model = _Player([said("Hello.")])
     with_model(monkeypatch, model)
     monkeypatch.setattr(StrataModel, "is_loaded", lambda _server: True)
-    ensure_api_key(paths.strata_key_file())
+    write_private(paths.strata_key_file(), "STRATA_API_KEY=k\n")
     jarvis = build(config, via=front, session="s")
     jarvis.agent.handle("Hello.", Hooks())
     offered = {tool["function"]["name"] for tool in model.given[0]["tools"]}

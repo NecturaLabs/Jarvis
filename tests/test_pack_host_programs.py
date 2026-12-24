@@ -46,6 +46,15 @@ def test_a_build_of_other_sources_is_not_packed(tmp_path: Path) -> None:
         pack_host_programs.pack(tmp_path, tmp_path / "built", tmp_path / "out", "")
 
 
+def test_a_pack_without_a_program_is_refused_in_words(tmp_path: Path) -> None:
+    write_sources(tmp_path)
+    archive = tmp_path / pack_host_programs.ARCHIVE
+    with tarfile.open(archive, "w:zst"):
+        pass
+    with pytest.raises(pack_host_programs.PackError, match=NAMES[0]):
+        pack_host_programs.unpack(archive, tmp_path / "out", build_of(tmp_path))
+
+
 def test_the_digest_is_the_one_that_the_programs_work_out(tmp_path: Path) -> None:
     """`host-rs/program/src/build.rs` and `install.sh` are held to the same case."""
     case = json.loads((ROOT / "contracts/cases/sources.json").read_text(encoding="utf-8"))

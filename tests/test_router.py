@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from jarvis import offers
+from jarvis import contract, offers
 from jarvis.agent import Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
@@ -16,7 +16,6 @@ from jarvis.operations import Operation, Registry, Result, validate_args
 from jarvis.policy import Origin
 from jarvis.shortcuts import Reach, Shortcut
 from jarvis.toolgroups import CORE, GROUPS, USE_TOOLS, ToolGroup, group_name
-from jarvis_host import skills
 from jarvis_host.app import (
     channel_limits,
     channel_registry,
@@ -380,19 +379,20 @@ def test_a_routed_first_call_can_read_a_listed_skill(
 ) -> None:
     registry = _registry(monkeypatch, tmp_path, channel, routed=True)
     prompt = system_prompt(_full_config(), channel, registry=registry)
-    skill = next(skill for skill in skills.shipped() if skill.name == "pc")
-    model = _Model([_call(("read_skill", {"name": skill.name})), _say("I'll check.")])
+    guide = (contract.FOLDER / "guides/pc.md").read_text(encoding="utf-8")
+    head, body = guide.removeprefix("---\ndescription: ").split("\n---\n", 1)
+    model = _Model([_call(("read_skill", {"name": "pc"})), _say("I'll check.")])
     agent = Agent(model, registry, prompt, AuditLog(None), {}, limits=Limits(tools="routed"))
 
     agent.handle("how hot is my cpu", HOOKS)
 
-    assert f"- {skill.name}: {skill.description}" in model.messages[0][0]["content"]
+    assert f"- pc: {head.splitlines()[0]}" in model.messages[0][0]["content"]
     assert "read_skill" in model.offered[0]
     assert "pc_stats" not in model.offered[0]
     assert model.offered[1] == model.offered[0]
     result = next(message for message in model.messages[1] if message["role"] == "tool")
     assert result["tool_call_id"] == "c0"
-    assert skill.body.splitlines()[0] in result["content"]
+    assert body.splitlines()[0] in result["content"]
 
 
 def test_use_tools_adds_the_groups_in_the_registry_order_whatever_the_order_asked() -> None:

@@ -223,9 +223,8 @@ mod tests {
         assert_eq!(step("GET /health 200"), None);
     }
 
-    /// Each line is what `loadbar.render` gives.
     #[test]
-    fn the_line_is_drawn_as_in_python() {
+    fn the_line_shows_how_far_a_step_is() {
         let counted = named("Copying experts, layer 12 of 48", Some(0.25));
         let plain = named("Almost ready", None);
         for (step, seconds, expected, frame, line) in [

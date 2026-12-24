@@ -1,4 +1,4 @@
-//! An answer as one line of JSON for an agent (`cli/entry.py`, `jarvis/cliout.py`).
+//! An answer as one line of JSON for an agent (`jarvis/cliout.py` writes that of a command in Python).
 
 use jarvis_program::pyjson;
 use jarvis_settings::words::strip;

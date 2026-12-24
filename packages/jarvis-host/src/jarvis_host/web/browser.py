@@ -1336,7 +1336,10 @@ def chrome_path(home: Path) -> Path | None:
 
 
 def chrome_found(home: Path) -> bool:
-    """Return whether agent-browser has a Chrome to drive: its own, or one it falls back to."""
+    """Return whether agent-browser has a Chrome to drive: its own, or one it falls back to.
+
+    `install.sh` asks this, and has agent-browser download one if not.
+    """
     if any(shutil.which(name) for name in _CHROME_ON_PATH):
         return True
     return chrome_path(home) is not None

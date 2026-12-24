@@ -21,7 +21,6 @@ def test_a_published_line_is_numbered_timed_and_kept() -> None:
     assert second is not None
     assert second.id == 2
     assert hub.recent() == [first, second]
-    assert hub.latest() == 2
 
 
 def test_nothing_is_published_for_no_words() -> None:
@@ -29,7 +28,6 @@ def test_nothing_is_published_for_no_words() -> None:
 
     assert hub.publish("   ", announce.REMINDER) is None
     assert hub.recent() == []
-    assert hub.latest() == 0
 
 
 def test_a_long_line_is_cut_to_the_limit() -> None:

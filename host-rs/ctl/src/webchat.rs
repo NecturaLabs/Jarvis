@@ -37,7 +37,9 @@ const ACCESS_WAIT: Duration = Duration::from_secs(5);
 const USAGE_WAIT: Duration = Duration::from_secs(10);
 /// How the script ends without its program, too: systemd does not start the server again then.
 const NO_PROGRAM: u8 = 127;
-/// `MEMORY` in `webchat/program.py` says why.
+/// Blocks of this many bytes and more go back to the system once they are freed. Without it glibc
+/// raises the limit to the size of the largest call so far, up to 32 MiB (mallopt(3)). Each thread
+/// may then hold smaller blocks for good.
 const LARGE: (&str, &str) = ("MALLOC_MMAP_THRESHOLD_", "1048576");
 /// How far back `usage` looks at what the model server had in its cache.
 const DAY: f64 = 86_400.0;
@@ -86,7 +88,7 @@ impl Failed {
 }
 
 /// Becomes `jarvis-web`. Nothing serves in its place when it cannot be used: the owner is told what to do.
-pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done {
+pub fn serve(asked: &Asked, environment: &Path, place: &Place) -> Done {
     let python = environment.join(PYTHON);
     // In the words of the program itself, for whoever reads the unit's journal.
     let refused = |why: String| Undone::new(&said("wrong", &[("why", &why)]), REFUSED);
@@ -97,7 +99,7 @@ pub fn serve(options: &[&str], environment: &Path, place: &Place) -> Done {
     command
         .arg("serve")
         .arg(python)
-        .args(options)
+        .args(asked.in_full())
         .env(LARGE.0, LARGE.1);
     let goes = Answer::Goes(Box::new(move || {
         let (why, fix) = match program {

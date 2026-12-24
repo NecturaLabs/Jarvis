@@ -1,9 +1,9 @@
-"""The systemd user units behind `jarvisctl`: their state, `systemctl --user` and a restart."""
+"""The systemd user units as the services ask for them: their state, a start and a restart."""
 
 import subprocess
 import sys
 
-from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, said, voice_job
+from jarvis_host.services import JARVIS_UNIT, STRATA_UNIT, said, voice_restart
 from jarvis_host.strataguard import UnitState
 
 SYSTEMCTL_S = 120.0  # a start or stop; Strata takes up to 45 s to stop (TimeoutStopSec)
@@ -12,7 +12,7 @@ RUNNING = {"active", "activating", "reloading"}
 
 
 class StrataUnits:
-    """The model server's unit, for a switch of modes (`modes.Units`)."""
+    """The model server's unit, as the voice service asks for it."""
 
     @staticmethod
     def active() -> bool:
@@ -24,29 +24,6 @@ class StrataUnits:
         """Return whether the model server was turned off, so that it does not come by itself."""
         state = unit_shown(STRATA_UNIT)
         return state is not None and _stopped(state)
-
-    @staticmethod
-    def silent() -> bool:
-        """Return whether systemd does not say how the model server is."""
-        return unit_state(STRATA_UNIT) == "unknown"
-
-    @staticmethod
-    def stopping() -> bool:
-        """Return whether the model server is being stopped, which takes it up to 45 s."""
-        return unit_state(STRATA_UNIT) == "deactivating"
-
-    @staticmethod
-    def restart() -> bool:
-        """Reload the units and restart the model server; return whether systemd took it.
-
-        A plain `restart` would start one that was turned off a moment ago or is still stopping:
-        only one that surely ended by itself is started.
-        """
-        systemctl("daemon-reload")
-        state = unit_shown(STRATA_UNIT)
-        ended = state is not None and state.active in {"inactive", "failed"} and not _stopped(state)
-        reset_failed(STRATA_UNIT)
-        return systemctl("restart" if ended else "try-restart", STRATA_UNIT) == 0
 
 
 def _stopped(state: UnitState) -> bool:
@@ -126,14 +103,10 @@ def reset_failed(*units: str) -> None:
 RESTART_FAILED = said("voice_on_old_settings")
 
 
-class RestartError(RuntimeError):
-    """The voice service did not restart after a change, so it runs on the old settings."""
-
-
 def restart_if_running(*, no_block: bool = False) -> bool:
     """Restart the voice service if it runs; return False when that restart failed.
 
-    A model server that is off stays off (`voice_job`). With `no_block` the call returns once
+    A model server that is off stays off (`voice_restart`). With `no_block` the call returns once
     systemd has accepted the restart, which is what the voice service itself needs: the unit's own
     SIGTERM cannot then read as a failure.
     """
@@ -142,7 +115,7 @@ def restart_if_running(*, no_block: bool = False) -> bool:
     # A restart counts against the start limit (5 in 15 min): clear it first, so a few
     # config changes in a row do not leave the voice service stopped.
     systemctl("reset-failed", JARVIS_UNIT)
-    job = voice_job("restart", model_runs=StrataUnits.active())
+    job = voice_restart(model_runs=StrataUnits.active())
     if systemctl(*(["--no-block"] if no_block else []), *job) != 0:
         print(f"jarvis: {RESTART_FAILED}", file=sys.stderr)
         return False

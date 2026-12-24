@@ -1,7 +1,7 @@
 //! When the newest commit of each repository was first seen, and which ones the user accepted.
 //!
 //! The wait of a commit counts from when Jarvis saw it first, and never from the commit's own date,
-//! which its author sets. Python keeps the same file (`pluginheads.py`). One that cannot be read or
+//! which its author sets. One that cannot be read or
 //! is of another form counts as empty, which only begins the waiting again.
 
 use std::{collections::BTreeMap, ffi::OsStr, io, os::unix::ffi::OsStrExt as _, path::Path};
@@ -268,5 +268,23 @@ mod tests {
             let one = format!(r#"[["{COMMIT}", {time}]]"#);
             assert!(record(&one, r#", "accepted": []"#).is_none(), "{time}");
         }
+    }
+
+    #[test]
+    fn the_newest_of_a_repository_are_kept_and_an_address_without_end_is_not() {
+        const URL: &str = "https://a.example/b";
+        let most = KNOWS.limits.heads;
+        let mut heads = Heads::default();
+        for number in 0..most + 5 {
+            heads.see(URL, &format!("{number:040x}"), number as f64);
+        }
+        heads.see(&format!("{URL}{}", "x".repeat(LONGEST)), COMMIT, 1.0);
+        let home = tempfile::tempdir().unwrap();
+        heads.save(home.path()).unwrap();
+        let read = Heads::load(home.path());
+        assert_eq!(read.of.len(), 1);
+        let seen: Vec<f64> = read.of[URL].seen.iter().map(|(_, at)| *at).collect();
+        let newest: Vec<f64> = (5..most + 5).map(|number| number as f64).collect();
+        assert_eq!(seen, newest);
     }
 }

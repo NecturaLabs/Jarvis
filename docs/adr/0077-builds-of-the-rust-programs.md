@@ -70,7 +70,8 @@ on the maintainer's PC.
 
 **The first update.** A Jarvis from before this record brings no programs, and asks the new version for its `health`. That
 check is a Rust program now ([ADR 0082](0082-install-and-update-from-rust.md)), so the update goes back and names what to
-do: `git pull` and then `bash install.sh` in the checkout.
+do: `git pull` in the checkout, and then its `install.sh` with `--install-dir`. The installer brings the environment and
+the programs to what was pulled before it asks them for anything.
 
 `install.sh` gets the programs for a new install, before it runs `jarvisctl setup`, and asks for `gh` where there is no
 Cargo. A computer that only serves the model gets them too, because `jarvisctl` is one of them.

@@ -1,5 +1,4 @@
 //! The languages Jarvis hears and speaks, from `contracts/languages.json` and `[audio]`.
-//! `jarvis_host/languages.py` goes by the same.
 
 use std::{collections::HashMap, path::Path, sync::LazyLock};
 

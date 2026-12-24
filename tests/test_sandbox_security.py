@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from profile_chosen import choose
 from scripted_model import ScriptedModel, call, say
+from strata_key import make_key
 from test_agent import Clock, Counter
 
 from jarvis import paths, profiles
@@ -18,13 +20,11 @@ from jarvis.audit import AuditLog
 from jarvis.config import Config, ToolsConfig
 from jarvis.operations import Operation, Registry
 from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
 from jarvis_host.app import (
     channel_limits,
     channel_registry,
     files_boundary,
     no_action_operation,
-    strata_key_file,
     system_prompt,
 )
 from jarvis_host.skills import values_for
@@ -36,8 +36,8 @@ if TYPE_CHECKING:
 @pytest.fixture
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
+    make_key()
+    choose(paths.SANDBOX)
     profiles.start_process()
     yield
     paths.select_profile(paths.LIVE)

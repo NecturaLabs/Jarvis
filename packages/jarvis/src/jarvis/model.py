@@ -204,13 +204,6 @@ class ModelStatus:
     pictures: bool | None = None
     issue: str = ""
 
-    def report(self, name: str, label: str = "remote model server") -> str:
-        """Describe the probe without exposing the URL, key or a response body."""
-        if not self.reachable:
-            return f"{label} {self.issue or 'unreachable'} ({self.latency_ms} ms)"
-        state = self.state or "state unknown"
-        return f"{label} reachable, {self.name or name} ({state}, {self.latency_ms} ms)"
-
 
 def _model_status(listed: object, latency_ms: int) -> ModelStatus:
     if listed == []:
@@ -765,18 +758,6 @@ class StrataModel:
         status = self._probe_once()
         self._probes.keep(status, self.clock())
         return status
-
-    def local_metrics(self) -> dict[str, Any]:
-        """Read the local monitor without loading the model. Never log its raw response."""
-        if self.remote:
-            return {}
-        try:
-            with self._client(REMOTE_CONNECT_S) as client:
-                response = client.get(client.base_url.copy_with(path="/metrics"))
-                response.raise_for_status()
-                return obj(response.json())
-        except httpx.HTTPError, ValueError, RecursionError:
-            return {}
 
     def _probe_once(self) -> ModelStatus:
         began = self.clock()

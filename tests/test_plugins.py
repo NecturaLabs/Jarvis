@@ -1,16 +1,30 @@
 """Skill plugins: the marketplace format, skills-only loading, Git with safe flags, the command."""
 
+import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
-import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from guides_read import guides_program, load_in_python, osskills, skills
+from guides_read import guides_program, osskills, plugins, skills
+from plugins_program import (
+    INHERITED,
+    KNOWS,
+    RECORD,
+    SAFE,
+    PluginError,
+    StoppedError,
+    address,
+    checkout,
+    dir_name,
+    plugins_there,
+    pluginsync,
+    seen,
+)
 
 from jarvis import config, contract, paths
 from jarvis.agent import Agent, Hooks, Limits
@@ -27,22 +41,24 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import TRUSTED_ORIGINS, Origin
-from jarvis_host import app, cli, plugingit, pluginheads, plugins, pluginsync
+from jarvis_host import app
 from jarvis_host.app import no_action_operation
-from jarvis_host.cli import entry as cli_entry
 from jarvis_host.pc.files import FileRefusalError
-from jarvis_host.update import EndlessError, UpdateError
 
-__all__ = ["guides_program"]
+__all__ = ["checkout", "guides_program", "plugins_there"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
-    from jarvis_host.update import Finished
+    from plugins_program import Change
 
 URL = "https://github.com/acme/market.git"
 ELSEWHERE = "https://github.com/acme/elsewhere.git"
 FRONT = "---\nname: {name}\ndescription: >\n  {description}\n  and more words.\n---\n"
+
+
+GUIDES = ":(glob)**/skills/*/SKILL.md"  # how Git is asked for the skill files alone
+MOST: dict[str, int] = contract.SKILLS["limits"]["plugins"]
 
 
 def skill_text(
@@ -81,11 +97,11 @@ def data(tmp_path: Path) -> Path:
 
 
 def folder(data: Path) -> Path:
-    return data / "plugins" / "marketplaces" / plugins.dir_name(plugins.address("acme/market"))
+    return data / "plugins" / "marketplaces" / dir_name(address("acme/market"))
 
 
 def own_folder(data: Path) -> Path:
-    return data / "plugins" / "sources" / plugins.dir_name(ELSEWHERE)
+    return data / "plugins" / "sources" / dir_name(ELSEWHERE)
 
 
 def install_market(
@@ -106,22 +122,34 @@ def install_market(
 # --- the marketplace file ------------------------------------------------------------------------
 
 
-def test_a_marketplace_lists_folder_github_and_https_sources() -> None:
-    market = plugins.parse_marketplace(
-        market_json(
-            entry("local"),
-            entry("sub", "./plugins/sub"),
-            entry("hub", {"source": "github", "repo": "acme/hub"}),
-            entry("web", {"source": "url", "url": "https://git.example.org/acme/web.git"}),
-        )
+def four_sources() -> str:
+    return market_json(
+        entry("local"),
+        entry("sub", "./plugins/sub"),
+        entry("hub", {"source": "github", "repo": "acme/hub"}),
+        entry("web", {"source": "url", "url": "https://git.example.org/acme/web.git"}),
     )
 
-    assert market.name == "market"
-    assert [e.name for e in market.entries] == ["local", "sub", "hub", "web"]
-    assert market.entries[1].source == plugins.Source(path=("plugins", "sub"))
-    assert market.entries[2].source.url == "https://github.com/acme/hub.git"
-    assert market.entries[3].source.url == "https://git.example.org/acme/web.git"
-    assert market.refused == ()
+
+def test_a_marketplace_lists_folder_github_and_https_sources(data: Path) -> None:
+    where = install_market(data, {".claude-plugin/marketplace.json": four_sources()})
+    write(where, {"plugins/sub/skills/deep/SKILL.md": skill_text("deep", "Deep.")})
+    for url in ("https://github.com/acme/hub.git", "https://git.example.org/acme/web.git"):
+        write(data / "plugins" / "sources" / dir_name(url), {"skills/far/SKILL.md": skill_text()})
+    names = [f"{name}@market" for name in ("local", "sub", "hub", "web")]
+
+    loaded = plugins.load(settings(enabled=names), data)
+
+    assert [s.name for s in loaded.skills] == ["local:style", "sub:deep", "hub:far", "web:far"]
+    assert not any("left out" in note for note in loaded.notes)
+
+
+def left_out(data: Path, *entries: object) -> list[str]:
+    """What is said of the entries that cannot be used, beside a plugin that can."""
+    install_market(data, entries=(entry(), *entries))
+    loaded = plugins.load(settings(), data)
+    assert [s.name for s in loaded.skills] == ["tidy:style"]
+    return [note for note in loaded.notes if note.startswith("marketplace market: ")]
 
 
 @pytest.mark.parametrize(
@@ -149,48 +177,47 @@ def test_a_marketplace_lists_folder_github_and_https_sources() -> None:
         42,
     ],
 )
-def test_an_unusable_source_refuses_that_entry_only(source: object) -> None:
-    market = plugins.parse_marketplace(market_json(entry("good"), entry("bad", source)))
+def test_an_unusable_source_refuses_that_entry_only(data: Path, source: object) -> None:
+    (note,) = left_out(data, entry("bad", source))
 
-    assert [e.name for e in market.entries] == ["good"]
-    assert len(market.refused) == 1
-    assert market.refused[0].startswith("bad: ")
+    assert note.startswith("marketplace market: left out bad: ")
 
 
 @pytest.mark.parametrize(
     "text",
     ["", "[]", "{", '{"name": "Bad Name", "plugins": []}', '{"name": "m"}', '{"plugins": []}'],
 )
-def test_a_file_that_is_not_a_marketplace_is_refused(text: str) -> None:
-    with pytest.raises(plugins.MarketplaceError):
-        plugins.parse_marketplace(text)
+def test_a_file_that_is_not_a_marketplace_is_refused(data: Path, text: str) -> None:
+    write(install_market(data), {".claude-plugin/marketplace.json": text})
+
+    loaded = plugins.load(settings(), data)
+
+    assert loaded.skills == ()
+    assert loaded.notes[0].startswith("marketplace acme/market: ")
 
 
-def test_an_entry_without_a_valid_or_a_unique_name_is_left_out() -> None:
-    market = plugins.parse_marketplace(
-        market_json(entry("ok"), {"source": "./"}, entry("Bad_Name"), entry("ok"))
-    )
-
-    assert [e.name for e in market.entries] == ["ok"]
-    assert len(market.refused) == 3
+def test_an_entry_without_a_valid_or_a_unique_name_is_left_out(data: Path) -> None:
+    assert len(left_out(data, {"source": "./"}, entry("Bad_Name"), entry())) == 3
 
 
-def test_front_matter_reads_inline_quoted_and_block_values() -> None:
-    text = (
-        '---\nname: "quoted"\ndescription: >-\n  one\n  two\nnote: |\n  a\n  b\nplain: x\n'
-        "---\nBody\n"
-    )
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ('"quoted: so"', "quoted: so"),
+        (">-\n  one\n  two", "one two"),
+        ("|\n  a\n  b", "a b"),
+        ("plain", "plain"),
+    ],
+)
+def test_front_matter_reads_inline_quoted_and_block_values(
+    data: Path, written: str, read: str
+) -> None:
+    text = f"---\ndescription: {written}\nplain: x\n---\nBody\n"
+    install_market(data, {"skills/style/SKILL.md": text})
 
-    found = plugins.front_matter(text)
+    (found,) = plugins.load(settings(), data).skills
 
-    assert found is not None
-    keys, body = found
-    assert keys["name"] == "quoted"
-    assert keys["description"] == "one two"
-    assert keys["note"] == "a\nb"
-    assert keys["plain"] == "x"
-    assert body == "Body\n"
-    assert plugins.front_matter("# no front matter\n") is None
+    assert (found.description, found.body) == (read, "Body\n")
 
 
 # --- the settings --------------------------------------------------------------------------------
@@ -274,9 +301,6 @@ def test_only_the_skills_of_an_enabled_plugin_are_read(data: Path) -> None:
     assert all(s.plugin for s in loaded.skills)
     assert loaded.skills[1].description == "Do it the short way. and more words."
     assert loaded.skills[1].body == "# style\n\nRules.\n"
-    assert plugins.ignored_parts(
-        plugins.plugins_root(data), plugins.plugin_parts("acme/market", plugins.Source(path=()))
-    ) == ["hooks", "commands", "agents", "scripts", ".mcp.json"]
 
 
 def test_a_plugin_that_is_not_enabled_adds_nothing(data: Path) -> None:
@@ -310,7 +334,7 @@ def test_a_missing_marketplace_or_plugin_is_said_in_a_note(data: Path) -> None:
 
 def test_a_skill_name_two_enabled_marketplaces_share_is_read_from_neither(data: Path) -> None:
     install_market(data, {"skills/own/SKILL.md": skill_text("own", "Only here.")})
-    other = data / "plugins" / "marketplaces" / plugins.dir_name(plugins.address("acme/other"))
+    other = data / "plugins" / "marketplaces" / dir_name(address("acme/other"))
     write(
         other,
         {
@@ -341,7 +365,7 @@ def test_a_skill_that_cannot_be_read_is_left_out_with_its_reason(data: Path) -> 
             "skills/empty/SKILL.md": "---\ndescription: d\n---\n",
             "skills/Upper/SKILL.md": skill_text("u"),
             "skills/bare/readme.md": "x",
-            "skills/huge/SKILL.md": skill_text("huge", body="x" * (plugins.MAX_SKILL_BYTES + 1)),
+            "skills/huge/SKILL.md": skill_text("huge", body="x" * (MOST["bytes"] + 1)),
         },
     )
     (where / "skills" / "binary").mkdir()
@@ -402,17 +426,14 @@ def test_descriptions_are_cut_and_bounded(data: Path) -> None:
     long = "w" * 400
     install_market(
         data,
-        {
-            f"skills/s{n:02d}/SKILL.md": skill_text(f"s{n:02d}", long)
-            for n in range(plugins.MAX_SKILLS_PER_PLUGIN)
-        },
+        {f"skills/s{n:02d}/SKILL.md": skill_text(f"s{n:02d}", long) for n in range(MOST["of_one"])},
     )
 
     loaded = plugins.load(settings(), data)
 
-    assert all(len(s.description) <= plugins.MAX_DESCRIPTION_CHARS for s in loaded.skills)
-    assert sum(len(s.description) for s in loaded.skills) <= plugins.MAX_DESCRIPTIONS_CHARS
-    assert len(loaded.skills) < plugins.MAX_SKILLS_PER_PLUGIN + 1
+    assert all(len(s.description) <= MOST["description"] for s in loaded.skills)
+    assert sum(len(s.description) for s in loaded.skills) <= MOST["descriptions"]
+    assert len(loaded.skills) < MOST["of_one"] + 1
     assert any("all descriptions together" in note for note in loaded.notes)
 
 
@@ -432,7 +453,7 @@ def test_a_long_description_is_cut_at_a_sentence_or_word_end_never_in_a_word(dat
         found["tidy:said"] == "Use it to look at the things in a folder and say what each one is."
     )
     assert found["tidy:words"].endswith(("gamma…", "beta…", "alpha…"))
-    assert len(found["tidy:words"]) <= plugins.MAX_DESCRIPTION_CHARS
+    assert len(found["tidy:words"]) <= MOST["description"]
     assert "gam…" not in found["tidy:words"]
 
 
@@ -447,11 +468,15 @@ def test_a_marketplace_file_nested_too_deep_is_left_out(data: Path) -> None:
     assert "marketplace acme/market: marketplace.json is not" in loaded.notes[0]
 
 
-def test_a_folder_name_that_is_no_text_can_be_printed_by_the_doctor(data: Path) -> None:
-    (install_market(data) / "skills" / os.fsdecode(b"b\xffd")).mkdir()
+def test_a_folder_name_that_is_no_text_can_be_printed_by_the_doctor(
+    git: FakeGit, data: Path
+) -> None:
+    run_sync(git, data, update=False)
+    (folder(data) / "skills" / os.fsdecode(b"b\xffd")).mkdir()
 
-    (line,) = [note for note in plugins.doctor_notes(settings(), data) if "folder name" in note]
+    notes = pluginsync.doctor_notes(Config(data_dir=data, plugins=settings()), git)
 
+    (line,) = [note for note in notes if "folder name" in note]
     assert line.encode().startswith(b"note plugin: tidy:'b\\udcffd': ")
 
 
@@ -526,7 +551,7 @@ def test_a_report_skill_read_on_request_has_jarvis_caveat_after_its_text_not_ins
     result = op.run(validate_args(op, {"name": "ponytail:ponytail-audit"}))
 
     assert "Jarvis's note" not in result.text
-    assert result.note == skills.REPORT_CAVEAT
+    assert result.note == contract.SKILLS["caveats"]["ponytail:ponytail-audit"]
     assert result.origin is Origin.PLUGIN_SKILL
 
 
@@ -562,7 +587,7 @@ def test_an_always_on_skill_over_the_limit_is_only_listed(data: Path) -> None:
     install_market(
         data,
         {
-            "skills/big/SKILL.md": skill_text("big", body="x" * (plugins.MAX_ALWAYS_ON_BYTES + 1)),
+            "skills/big/SKILL.md": skill_text("big", body="x" * (MOST["always_on_bytes"] + 1)),
             "skills/a/SKILL.md": skill_text("a", body="a" * 7000),
             "skills/b/SKILL.md": skill_text("b", body="b" * 7000),
         },
@@ -619,7 +644,7 @@ def test_read_skill_reads_a_plugin_skill_as_third_party_text_and_nothing_else(da
     # Changed on purpose: the result is no longer the bare body. It is outside text, under the
     # header Jarvis writes and before its closing line, so a plugin cannot pass as the owner.
     install_market(data)
-    loaded = plugins.loaded(settings(), data)
+    loaded = plugins.load(settings(), data)
     op = skills.skill_operation(skills.available(extra=loaded.skills))
 
     result = op.run(validate_args(op, {"name": "tidy:style"}))
@@ -637,7 +662,7 @@ def test_read_skill_reads_a_plugin_skill_as_third_party_text_and_nothing_else(da
 
 def test_a_plugin_skill_is_marked_third_party_in_the_list(data: Path) -> None:
     install_market(data)
-    found = skills.available(extra=plugins.loaded(settings(), data).skills)
+    found = skills.available(extra=plugins.load(settings(), data).skills)
 
     section = skills.prompt_section(found)
 
@@ -674,7 +699,7 @@ def test_reading_a_plugin_skill_marks_a_later_side_effect_as_after_outside_text(
 ) -> None:
     # Changed on purpose (owner, 2026-12-02: never ask); before, the side effect waited for a yes.
     install_market(data)
-    read = skills.skill_operation(skills.available(extra=plugins.loaded(settings(), data).skills))
+    read = skills.skill_operation(skills.available(extra=plugins.load(settings(), data).skills))
     ran: list[set[str]] = []
 
     def run(_args: dict[str, object]) -> Result:
@@ -714,14 +739,6 @@ def test_no_file_operation_reaches_the_plugin_folder(data: Path, tmp_path: Path)
         boundary.readable(str(where / "skills" / "style" / "SKILL.md"))
 
 
-def test_plugin_text_is_read_once_per_process(data: Path) -> None:
-    install_market(data)
-    first = plugins.loaded(settings(), data)
-    write(folder(data), {"skills/late/SKILL.md": skill_text("late", "Late.")})
-
-    assert plugins.loaded(settings(), data) is first
-
-
 # --- Git ----------------------------------------------------------------------------------------
 
 
@@ -752,20 +769,16 @@ class FakeGit:
         args: tuple[str, ...],
         *,
         cwd: Path,
-        timeout: float,
         env: Mapping[str, str],
-        show: bool,
         abort_when: Callable[[], bool] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        assert not show
-        assert timeout > 0
         assert args[0] == "git"
         if not cwd.is_dir():
             raise FileNotFoundError(2, "No such file or directory", str(cwd))
         self.abort_when = abort_when
         self.calls.append((args, dict(env)))
-        words = args[1 + len(plugingit.SAFE) :]
-        assert args[1 : 1 + len(plugingit.SAFE)] == plugingit.SAFE
+        words = args[1 + len(SAFE) :]
+        assert args[1 : 1 + len(SAFE)] == SAFE
         return self._answer(args, words, cwd)
 
     def _answer(
@@ -849,10 +862,7 @@ class FakeGit:
                 shutil.rmtree(child)
             else:
                 child.unlink()
-        assert (
-            self.calls[-1][1]["GIT_ATTR_SOURCE"]
-            == contract.PLUGINS["git"]["empty_tree"][str(len(commit))]
-        )
+        assert self.calls[-1][1]["GIT_ATTR_SOURCE"] == KNOWS["git"]["empty_tree"][str(len(commit))]
         write(cwd, self.snapshots[url, commit])
         write(cwd, {".git/commit": commit})
 
@@ -871,8 +881,8 @@ class FakeGit:
             + "".join(f"+{line}\n" for line in new.get(name, "").splitlines())
             for name in changed
             if (
-                plugins.is_skill_file(name)
-                if words[-1] == plugins.SKILL_PATHSPEC
+                re.fullmatch(r"(?:.*/)?skills/[^/]+/SKILL\.md", name)
+                if words[-1] == GUIDES
                 else name == words[-1]
             )
         )
@@ -929,17 +939,16 @@ class Clock:
         self.days = 0.0
 
     def __call__(self) -> float:
-        return 1_800_000_000 + self.days * pluginheads.DAY_S
+        return 1_800_000_000 + self.days * 86_400
 
 
 def run_sync(
     git: FakeGit, data: Path, *, update: bool, clock: Clock | None = None, **fields: object
-) -> list[pluginsync.Change]:
+) -> list[Change]:
     return pluginsync.sync(
         settings(**fields),
         data,
         git,
-        AuditLog(paths.audit_file()),
         update=update,
         **({} if clock is None else {"clock": clock}),
     )
@@ -948,7 +957,7 @@ def run_sync(
 def test_nothing_is_fetched_while_no_plugin_is_enabled(git: FakeGit, data: Path) -> None:
     assert run_sync(git, data, update=True, enabled=[]) == []
     cfg = Config(data_dir=data)
-    pluginsync.update_all(cfg, git, AuditLog(paths.audit_file()))
+    pluginsync.update_all(cfg, git)
     assert pluginsync.doctor_notes(cfg, git) == []
     assert git.calls == []
     assert not (data / "plugins").exists()
@@ -961,7 +970,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
         ("acme/market", "downloaded", "a" * 40)
     ]
     (clone, env) = git.calls[0]
-    words = clone[1 + len(plugingit.SAFE) :]
+    words = clone[1 + len(SAFE) :]
     assert words[:8] == (
         "clone",
         "--depth",
@@ -974,7 +983,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     )
     assert "--" in words
     assert words[-2] == URL
-    safe = " ".join(plugingit.SAFE)
+    safe = " ".join(SAFE)
     for flag in (
         "core.hooksPath=/dev/null",
         "protocol.allow=never",
@@ -989,7 +998,7 @@ def test_a_marketplace_is_downloaded_with_the_safe_flags(git: FakeGit, data: Pat
     assert env["HOME"] == "/dev/null"  # Git would send a login of `~/.netrc` to any host
     assert (
         not set(env)
-        - set(plugingit.INHERITED)
+        - set(INHERITED)
         - {
             "HOME",
             "GIT_CEILING_DIRECTORIES",
@@ -1139,16 +1148,16 @@ def test_a_failed_download_leaves_nothing_and_a_missing_git_is_said(
     def missing(*_args: object, **_kwargs: object) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError
 
-    result = pluginsync.sync(settings(), data, missing, AuditLog(paths.audit_file()), update=False)
+    result = pluginsync.sync(settings(), data, missing, update=False)
     assert "git is not installed" in result[0].error
 
 
 def test_a_running_update_refuses_a_second(git: FakeGit, data: Path) -> None:
-    with (
-        pluginsync._locked(),  # the lock itself
-        pytest.raises(pluginsync.PluginError, match="in progress"),
-    ):
-        run_sync(git, data, update=True)
+    paths.state_dir().mkdir(parents=True, exist_ok=True)
+    with (paths.state_dir() / "plugins.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(PluginError, match="in progress"):
+            run_sync(git, data, update=True)
 
 
 def test_update_all_audits_prints_and_respects_auto_update(
@@ -1157,12 +1166,10 @@ def test_update_all_audits_prints_and_respects_auto_update(
     run_sync(git, data, update=False)
     git.publish(URL, market_files(), "b" * 40)
     off = Config(data_dir=data, plugins=settings(auto_update=False))
-    pluginsync.update_all(off, git, AuditLog(paths.audit_file()))
+    pluginsync.update_all(off, git)
     assert not capsys.readouterr().out
 
-    pluginsync.update_all(
-        Config(data_dir=data, plugins=settings()), git, AuditLog(paths.audit_file())
-    )
+    pluginsync.update_all(Config(data_dir=data, plugins=settings()), git)
 
     assert f"jarvis: plugin acme/market: {'a' * 12} → {'b' * 12}" in capsys.readouterr().out
     assert audit_rows()[-1]["after"] == "b" * 40
@@ -1173,7 +1180,7 @@ def test_update_all_audits_prints_and_respects_auto_update(
 
 @pytest.fixture
 def cli_git(git: FakeGit, monkeypatch: pytest.MonkeyPatch, data: Path) -> FakeGit:
-    monkeypatch.setattr(cli_entry, "launch_for_plugins", git)
+    monkeypatch.setattr(pluginsync, "launch", git)
     config.save(Config(data_dir=data))
     return git
 
@@ -1181,8 +1188,8 @@ def cli_git(git: FakeGit, monkeypatch: pytest.MonkeyPatch, data: Path) -> FakeGi
 def test_plugins_with_nothing_enabled_lists_without_the_network(
     cli_git: FakeGit, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["plugins"]) == 0
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main() == 0
+    assert pluginsync.main("update") == 0
 
     out = capsys.readouterr().out
     assert "NecturaLabs/jarvis-plugins: not downloaded yet" in out
@@ -1197,16 +1204,30 @@ def test_install_downloads_enables_and_lists(
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings(enabled=[])))
 
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+    assert pluginsync.main("install", "tidy@market") == 0
 
     assert config.load().plugins.enabled == ["tidy@market"]
     out = capsys.readouterr().out
     assert "tidy@market is enabled: 1 skills (tidy:style)" in out
-    assert cli.main(["plugins"]) == 0
+    assert pluginsync.main() == 0
     listed = capsys.readouterr().out
     assert f"market (acme/market) at {'a' * 12} (2026-11-25)" in listed
     assert "tidy: enabled, 1 skills" in listed
     assert [r["result"] for r in audit_rows()] == ["downloaded", "installed"]
+
+
+def test_what_a_plugin_has_beside_its_skills_is_listed_as_never_used(
+    cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    beside = ("hooks/hooks.json", "commands/run.md", "agents/a.md", "scripts/go.sh", ".mcp.json")
+    cli_git.publish(URL, market_files(*((name, "{}") for name in beside)), A)
+    config.save(Config(data_dir=data, plugins=settings()))
+    run_sync(cli_git, data, update=False)
+
+    assert pluginsync.main("--agent") == 0
+
+    (row,) = json.loads(capsys.readouterr().out)["marketplaces"]
+    assert row["plugins"][0]["ignored"] == [name.partition("/")[0] for name in beside]
 
 
 @pytest.mark.parametrize(
@@ -1219,7 +1240,7 @@ def test_install_of_an_unknown_plugin_changes_nothing(
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings(enabled=[])))
 
-    assert cli.main(["plugins", "install", target]) == 1
+    assert pluginsync.main("install", target) == 1
 
     assert message in capsys.readouterr().err
     assert config.load().plugins.enabled == []
@@ -1228,9 +1249,9 @@ def test_install_of_an_unknown_plugin_changes_nothing(
 def test_install_and_uninstall_need_a_plugin_at_a_marketplace(
     cli_git: FakeGit, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main(["plugins", "install"]) == 2
-    assert cli.main(["plugins", "uninstall", "no-at-sign"]) == 2
-    assert cli.main(["plugins", "uninstall", "tidy@market"]) == 2
+    assert pluginsync.main("install") == 2
+    assert pluginsync.main("uninstall", "no-at-sign") == 2
+    assert pluginsync.main("uninstall", "tidy@market") == 2
     assert "is not enabled" in capsys.readouterr().err
     assert cli_git.calls == []
 
@@ -1249,7 +1270,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
         "a" * 40,
     )
     config.save(Config(data_dir=data, plugins=settings(enabled=[])))
-    assert cli.main(["plugins", "install", "far@market"]) == 0
+    assert pluginsync.main("install", "far@market") == 0
     now = config.load()
     config.save(
         now.model_copy(
@@ -1266,7 +1287,7 @@ def test_uninstall_disables_removes_its_always_on_and_its_own_repository(
     own = own_folder(data)
     assert own.is_dir()
 
-    assert cli.main(["plugins", "uninstall", "far@market"]) == 0
+    assert pluginsync.main("uninstall", "far@market") == 0
 
     after = config.load().plugins
     assert after.enabled == []
@@ -1281,13 +1302,13 @@ def test_update_prints_each_change(
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings()))
 
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main("update") == 0
     assert f"acme/market: downloaded {'a' * 12}" in capsys.readouterr().out
     cli_git.publish(URL, market_files(), "b" * 40)
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main("update") == 0
     assert "→" in capsys.readouterr().out
     cli_git.fail.add(URL)
-    assert cli.main(["plugins", "update"]) == 1
+    assert pluginsync.main("update") == 1
     assert "failed" in capsys.readouterr().err
 
 
@@ -1297,7 +1318,7 @@ def test_the_agent_format_lists_the_marketplaces(
     config.save(Config(data_dir=data, plugins=settings()))
     run_sync(cli_git, data, update=False)
 
-    assert cli.main(["plugins", "--agent"]) == 0
+    assert pluginsync.main("--agent") == 0
 
     lines = capsys.readouterr().out.strip().splitlines()
     assert len(lines) == 1
@@ -1308,30 +1329,6 @@ def test_the_agent_format_lists_the_marketplaces(
     assert row["commit"] == "a" * 40
     assert row["plugins"][0]["skills"] == ["tidy:style"]
     assert row["plugins"][0]["enabled"] is True
-
-
-def test_update_apply_updates_plugins_first_and_a_check_does_not(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from jarvis_host import update  # ruff: ignore[import-outside-top-level] - this test's one use
-
-    order: list[str] = []
-
-    def hook(_cfg: Config, _audit: AuditLog) -> None:
-        order.append("plugins")
-
-    monkeypatch.setattr(cli_entry, "_update_plugins", hook)
-
-    def checkout(*_args: object) -> object:
-        order.append("checkout")
-        msg = "stop here"
-        raise update.UpdateError(msg)
-
-    monkeypatch.setattr(update.Checkout, "installed", staticmethod(checkout))
-    assert cli.main(["update", "--apply"]) == 1
-    assert cli.main(["update"]) == 1
-
-    assert order == ["plugins", "checkout", "checkout"]
 
 
 def test_doctor_shows_commit_date_failures_and_skill_problems(git: FakeGit, data: Path) -> None:
@@ -1394,7 +1391,7 @@ def test_always_on_text_ends_with_a_line_jarvis_writes(data: Path) -> None:
 
 def test_two_sources_never_share_a_folder() -> None:
     names = {
-        plugins.dir_name(url)
+        dir_name(url)
         for url in (
             "https://a.example/b--c/d",
             "https://a.example/b/c/d",
@@ -1407,8 +1404,8 @@ def test_two_sources_never_share_a_folder() -> None:
 
     assert len(names) == 5  # a host's case is no difference; a path's is
     assert all("/" not in name and name not in {".", ".."} for name in names)
-    assert plugins.dir_name("https://git.example.org/acme/market").startswith("git.example.org")
-    assert len(plugins.dir_name("https://a.example/" + "x" * 500)) <= plugins.MAX_DIR_NAME + 20
+    assert dir_name("https://git.example.org/acme/market").startswith("git.example.org")
+    assert len(dir_name("https://a.example/" + "x" * 500)) <= MOST["folder_name"] + 20
 
 
 def test_a_group_writable_skill_file_or_folder_is_not_read(data: Path) -> None:
@@ -1454,43 +1451,6 @@ def test_an_update_that_is_too_big_keeps_what_is_there(
     assert [p.name for p in folder(data).parent.iterdir()] == [folder(data).name]
 
 
-def test_a_reader_during_an_update_sees_the_old_text_or_the_new_never_a_mix(
-    git: FakeGit, data: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def files(word: str) -> dict[str, str]:
-        return {
-            **market_files(),
-            "skills/a/SKILL.md": skill_text("a", "A.", body=f"# {word}\n"),
-            "skills/b/SKILL.md": skill_text("b", "B.", body=f"# {word}\n"),
-            "skills/c/SKILL.md": skill_text("c", "C.", body=f"# {word}\n"),
-        }
-
-    git.publish(URL, files("old"), "a" * 40)
-    run_sync(git, data, update=False)
-    git.publish(URL, files("new"), "b" * 40)
-    real = plugins.read_file
-    swapped: list[str] = []
-
-    def reading(fd: int, name: str, limit: int) -> str:
-        if name == plugins.SKILL_FILE and not swapped:
-            swapped.append("done")
-            (change,) = run_sync(git, data, update=True)  # an update lands in the middle of a load
-            assert change.action == "updated"
-        return real(fd, name, limit)
-
-    monkeypatch.setattr(plugins, "read_file", reading)
-
-    during = load_in_python(settings(), data)
-
-    assert {s.body for s in during.skills if s.name in {"tidy:a", "tidy:b", "tidy:c"}} in (
-        {"# old\n"},
-        {"# new\n"},
-    )
-    monkeypatch.setattr(plugins, "read_file", real)
-    after = load_in_python(settings(), data)
-    assert {s.body for s in after.skills if s.name == "tidy:a"} == {"# new\n"}
-
-
 def test_an_update_checks_the_new_copy_before_it_replaces_the_old(git: FakeGit, data: Path) -> None:
     run_sync(git, data, update=False)
     git.publish(URL, {"README.md": "no marketplace any more"}, "b" * 40)
@@ -1529,7 +1489,7 @@ def test_install_downloads_only_the_marketplace_named_when_it_can_tell(
         )
     )
 
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+    assert pluginsync.main("install", "tidy@market") == 0
 
     cloned = [c[-2] for c, _ in git.calls if "clone" in c]
     assert cloned == ["https://github.com/acme/market.git"]
@@ -1545,7 +1505,7 @@ def test_install_says_every_marketplace_it_had_to_download_to_find_a_name(
         Config(data_dir=data, plugins=settings(marketplaces=["acme/one", "acme/two"], enabled=[]))
     )
 
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+    assert pluginsync.main("install", "tidy@market") == 0
 
     assert [c[-2] for c, _ in cli_git.calls if "clone" in c] == [
         "https://github.com/acme/one.git",
@@ -1563,7 +1523,7 @@ def test_install_puts_back_a_marketplace_lost_in_a_swap_and_does_not_download_it
     cli_git.publish(URL, market_files(), "b" * 40)
     cli_git.calls.clear()
 
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+    assert pluginsync.main("install", "tidy@market") == 0
 
     assert not any("clone" in call for call, _ in cli_git.calls)
     assert installed_commit(data) == "a" * 40
@@ -1601,7 +1561,7 @@ def test_install_from_a_marketplace_already_downloaded_fetches_nothing(
     run_sync(cli_git, data, update=False, enabled=["tidy@market"])
     cli_git.calls.clear()
 
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0
+    assert pluginsync.main("install", "tidy@market") == 0
 
     assert cli_git.calls == []
     assert "Downloaded marketplaces" not in capsys.readouterr().out
@@ -1635,7 +1595,7 @@ def test_the_prompt_tells_the_model_to_follow_a_skill_that_grants_nothing() -> N
 
 def test_a_plugin_skill_is_outside_text_however_it_is_told_to_the_model(data: Path) -> None:
     install_market(data)
-    op = skills.skill_operation(skills.available(extra=plugins.loaded(settings(), data).skills))
+    op = skills.skill_operation(skills.available(extra=plugins.load(settings(), data).skills))
 
     assert op.run(validate_args(op, {"name": "tidy:style"})).origin not in TRUSTED_ORIGINS
 
@@ -1645,7 +1605,7 @@ def test_a_long_plugin_skill_is_read_in_parts_each_inside_its_closing_line(data:
     # comes in parts, each between the guidance and closing lines, as os_skill's do.
     body = "<b>word</b> " * 1000
     install_market(data, {"skills/long/SKILL.md": skill_text("long", "Long.", body=body)})
-    found = skills.available(extra=plugins.loaded(settings(), data).skills)
+    found = skills.available(extra=plugins.load(settings(), data).skills)
     op = skills.skill_operation(found, max_chars=3000)
     wrapper = len('<data origin="plugin_skill"></data>')
 
@@ -1736,7 +1696,7 @@ def test_a_clone_that_grows_past_the_limit_is_stopped_while_it_runs(
             written.append(number)
             if self.abort_when is not None and self.abort_when():
                 msg = "git was stopped"
-                raise UpdateError(msg)
+                raise StoppedError(msg)
         return self.done(args, "")
 
     monkeypatch.setattr(FakeGit, "fake_clone", growing)
@@ -1750,80 +1710,16 @@ def test_a_clone_that_grows_past_the_limit_is_stopped_while_it_runs(
     assert list((data / "plugins" / "marketplaces").iterdir()) == []
 
 
-def test_the_cli_launcher_stops_a_program_the_watcher_calls_too_big(tmp_path: Path) -> None:
-    started = time.monotonic()
-
-    with pytest.raises(UpdateError, match="stopped"):
-        cli.launch_for_update(
-            ("sleep", "30"),
-            cwd=tmp_path,
-            timeout=60,
-            env={"PATH": os.environ["PATH"]},
-            show=False,
-            abort_when=lambda: True,
-        )
-
-    assert time.monotonic() - started < 10
-    done = cli.launch_for_update(
-        ("echo", "ok"),
-        cwd=tmp_path,
-        timeout=10,
-        env={"PATH": os.environ["PATH"]},
-        show=False,
-        abort_when=lambda: False,
-    )
-    assert (done.returncode, done.stdout.strip()) == (0, "ok")
-
-
-def test_the_cli_launcher_stops_a_watched_program_that_says_too_much(tmp_path: Path) -> None:
-    def launch(*args: str, timeout: float = 60) -> Finished:
-        return cli.launch_for_update(
-            args,
-            cwd=tmp_path,
-            timeout=timeout,
-            env={"PATH": os.environ["PATH"]},
-            show=False,
-            abort_when=lambda: False,
-        )
-
-    says = (sys.executable, "-IS", "-c")
-
-    with pytest.raises(EndlessError) as stopped:
-        launch(*says, "while True: print('y')")
-
-    assert stopped.value.said.startswith("y\ny\n")
-    assert len(stopped.value.said) < 17 * 2**20
-    with pytest.raises(UpdateError, match="ran past 1 s"):
-        launch("sleep", "30", timeout=1)
-    done = launch(*says, r"import sys; sys.stdout.buffer.write(b'a\r\nb\rc\n\xff')")
-    assert done.stdout == "a\nb\rc\n\ufffd"  # a review shows a `\r` that ends no line
-
-
 def test_a_crash_between_the_two_renames_of_a_swap_is_recovered_at_the_next_load(
-    git: FakeGit, data: Path, monkeypatch: pytest.MonkeyPatch
+    git: FakeGit, data: Path
 ) -> None:
     run_sync(git, data, update=False)
-    git.publish(URL, market_files(("skills/new/SKILL.md", skill_text("new", "New."))), "b" * 40)
-    real = Path.rename
-    seen: list[str] = []
-
-    def crashing(self: Path, target: Path | str) -> Path:
-        seen.append(self.name)
-        if len(seen) >= 2:  # the new copy cannot go in, and the old one cannot go back
-            msg = "power cut"
-            raise OSError(msg)
-        return real(self, target)
-
-    with monkeypatch.context() as crash:
-        crash.setattr(Path, "rename", crashing)
-        (change,) = run_sync(git, data, update=True)
-    assert change.action == "failed"
-    assert not folder(data).exists()  # the crash left no plugin folder, an `.old` beside
+    folder(data).rename(folder(data).parent / f".{folder(data).name}.old")  # the first of the two
 
     loaded = plugins.load(settings(), data)  # an offline restart
 
     assert [s.name for s in loaded.skills] == ["tidy:style"]
-    assert folder(data).is_dir()
+    assert [one.name for one in folder(data).parent.iterdir()] == [folder(data).name]
 
 
 def test_an_update_start_also_puts_back_a_lost_folder(git: FakeGit, data: Path) -> None:
@@ -1845,7 +1741,7 @@ def test_the_remote_is_asked_first_and_nothing_is_downloaded_when_it_has_not_mov
     (change,) = run_sync(git, data, update=True)
 
     assert change.action == "current"
-    words = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
+    words = [c[1 + len(SAFE) :] for c, _ in git.calls]
     assert [w[0] for w in words] == ["log", "ls-remote"]
     assert words[1][-2:] == (URL, "HEAD")
     assert all(env["GIT_CONFIG_GLOBAL"] == "/dev/null" for _, env in git.calls)
@@ -1875,7 +1771,7 @@ def test_install_that_finds_no_such_marketplace_says_which_it_downloaded_and_aud
         )
     )
 
-    assert cli.main(["plugins", "install", "tidy@nowhere"]) == 1
+    assert pluginsync.main("install", "tidy@nowhere") == 1
 
     err = capsys.readouterr().err
     assert "no marketplace named nowhere" in err
@@ -1915,29 +1811,6 @@ def test_a_stray_file_beside_the_skill_folders_is_passed_over_without_a_note(dat
     assert not any("README" in note for note in loaded.notes)
 
 
-def test_a_plugin_setting_save_keeps_a_setting_another_command_saved_meanwhile(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    config.save(Config())
-    real = config.load
-
-    def load_then_another_save(path: Path | None = None) -> Config:
-        snapshot = real(path)
-        monkeypatch.setattr(config, "load", real)
-        other = real()
-        bounds = other.boundaries.model_copy(update={"max_actions": 20})
-        config.save(other.model_copy(update={"boundaries": bounds}), base=other)
-        return snapshot
-
-    monkeypatch.setattr(config, "load", load_then_another_save)
-
-    pluginsync._save(enabled=["tidy@market"])  # the save itself
-
-    saved = config.load()
-    assert saved.boundaries.max_actions == 20
-    assert saved.plugins.enabled == ["tidy@market"]
-
-
 # --- a new commit waits before it is used ---------------------------------------------------------
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
@@ -1963,7 +1836,7 @@ def waiting(git: FakeGit, data: Path, clock: Clock) -> Clock:
     return clock
 
 
-def update(git: FakeGit, data: Path, clock: Clock) -> pluginsync.Change:
+def update(git: FakeGit, data: Path, clock: Clock) -> Change:
     (change,) = run_sync(git, data, update=True, clock=clock, cooldown_days=WAIT)
     return change
 
@@ -1975,7 +1848,6 @@ def accept(
     return pluginsync.review(
         Config(data_dir=data, plugins=settings(cooldown_days=WAIT)),
         git,
-        AuditLog(paths.audit_file()),
         only=only,
         accept=commit[:32],
         clock=clock,
@@ -2000,7 +1872,7 @@ def test_a_fresh_commit_is_not_used_before_its_cooldown(
     row = audit_rows()[-1]
     assert (row["result"], row["before"], row["after"]) == ("held", A, B)
     assert row["until"] == "2027-01-22 08:00 UTC"  # seven days after it was first seen
-    assert "held until 2027-01-22 08:00 UTC" in change.line()
+    assert "held until 2027-01-22 08:00 UTC" in change.line
 
 
 def test_a_commit_is_used_after_its_cooldown(git: FakeGit, data: Path, waiting: Clock) -> None:
@@ -2134,7 +2006,7 @@ def test_a_ready_commit_further_back_than_the_first_fetch_is_found_by_deepening(
     change = update(git, data, waiting)
 
     assert (change.action, change.after) == ("updated", B)
-    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(SAFE) :] for c, _ in git.calls]
     assert any(w[:2] == ("fetch", "--deepen") for w in asked)
 
 
@@ -2152,7 +2024,7 @@ def test_a_commit_beyond_the_deepest_fetch_is_neither_used_nor_forgotten(
     assert change.action == "failed"
     assert f"further back than {pluginsync.MAX_DEPTH} commits" in change.error
     assert installed_commit(data) == A
-    assert B in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+    assert B in seen(data)[URL]
     assert "dropped" not in [r["result"] for r in audit_rows()]
     assert list(folder(data).parent.iterdir()) == [folder(data)]
 
@@ -2170,7 +2042,7 @@ def test_a_merge_base_that_fails_for_another_reason_is_an_error_not_a_drop(
 
     assert change.action == "failed"
     assert "merge-base" in change.error
-    assert B in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+    assert B in seen(data)[URL]
     assert "dropped" not in [r["result"] for r in audit_rows()]
 
 
@@ -2191,7 +2063,7 @@ def test_a_commit_that_was_force_pushed_away_is_never_installed(
     dropped = audit_rows()[-2]
     assert (dropped["result"], dropped["after"]) == ("dropped", B)
     assert "pushed away" in str(dropped["error"])
-    assert [c for c, _ in pluginheads.load(data / "plugins").seen[URL]] == [C]  # tried once only
+    assert seen(data)[URL] == [C]  # tried once only
     waiting.days = 8 + WAIT
     assert (update(git, data, waiting).action, installed_commit(data)) == ("updated", C)
 
@@ -2255,7 +2127,7 @@ def record_text(seen: object, accepted: object = ()) -> str:
         record_text([], B),
         record_text([], ["../x"]),
         "{" * 5000,
-        "x" * (pluginheads.MAX_BYTES + 1),
+        "x" * (KNOWS["limits"]["record_bytes"] + 1),
         json.dumps({"urls": {f"u{n}": {"seen": [], "accepted": []} for n in range(70)}}),
     ],
 )
@@ -2264,7 +2136,7 @@ def test_a_damaged_record_is_ignored_and_the_wait_starts_again(
 ) -> None:
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
-    record = data / "plugins" / pluginheads.FILE
+    record = data / "plugins" / RECORD
     record.write_text(text, encoding="utf-8")
     waiting.days = WAIT
 
@@ -2272,13 +2144,13 @@ def test_a_damaged_record_is_ignored_and_the_wait_starts_again(
 
     assert change.action == "held"
     assert installed_commit(data) == A
-    assert [c for c, _ in pluginheads.load(data / "plugins").seen[URL]] == [B]
+    assert seen(data)[URL] == [B]
 
 
 def test_a_record_others_can_write_is_not_trusted(git: FakeGit, data: Path, waiting: Clock) -> None:
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
-    record = data / "plugins" / pluginheads.FILE
+    record = data / "plugins" / RECORD
     assert record.stat().st_mode & 0o777 == 0o600
     record.chmod(0o666)
     waiting.days = WAIT
@@ -2292,10 +2164,10 @@ def test_a_record_that_is_a_link_is_not_followed(
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
     real = tmp_path / "elsewhere.json"
-    real.write_text((data / "plugins" / pluginheads.FILE).read_text(encoding="utf-8"))
+    real.write_text((data / "plugins" / RECORD).read_text(encoding="utf-8"))
     real.chmod(0o600)
-    (data / "plugins" / pluginheads.FILE).unlink()
-    (data / "plugins" / pluginheads.FILE).symlink_to(real)
+    (data / "plugins" / RECORD).unlink()
+    (data / "plugins" / RECORD).symlink_to(real)
     waiting.days = WAIT
 
     assert update(git, data, waiting).action == "held"
@@ -2307,24 +2179,12 @@ def test_the_record_is_written_whole_and_for_the_owner_alone(
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
 
-    seen = pluginheads.load(data / "plugins")
-
-    assert [c for c, _ in seen.seen[URL]] == [B]
+    assert seen(data) == {URL: [B]}
     assert sorted(p.name for p in (data / "plugins").iterdir()) == [
-        pluginheads.FILE,
+        RECORD,
         "marketplaces",
     ]
-    assert (data / "plugins" / pluginheads.FILE).stat().st_mode & 0o777 == 0o600
-
-
-def test_the_record_keeps_the_newest_twenty_heads_of_a_repository() -> None:
-    heads = pluginheads.Heads()
-    for n in range(pluginheads.MAX_PER_URL + 5):
-        heads.see(URL, f"{n:040x}", float(n))
-
-    assert [when for _, when in heads.seen[URL]] == [float(n) for n in range(5, 25)]
-    again = pluginheads.Heads.parse(heads.text())
-    assert again.seen == heads.seen
+    assert (data / "plugins" / RECORD).stat().st_mode & 0o777 == 0o600
 
 
 def test_a_repository_no_longer_wanted_is_forgotten(
@@ -2332,27 +2192,15 @@ def test_a_repository_no_longer_wanted_is_forgotten(
 ) -> None:
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
-    heads = pluginheads.load(data / "plugins")
-    heads.see("https://github.com/acme/gone.git", C, 1.0)
-    pluginheads.save(data / "plugins", heads)
+    record = data / "plugins" / RECORD
+    kept = json.loads(record.read_text(encoding="utf-8"))
+    kept["urls"]["https://github.com/acme/gone.git"] = {"seen": [[C, 1.0]], "accepted": []}
+    record.write_text(json.dumps(kept), encoding="utf-8")
+    assert len(seen(data)) == 2
 
     update(git, data, waiting)
 
-    assert list(pluginheads.load(data / "plugins").seen) == [URL]
-
-
-def test_a_record_that_cannot_be_written_is_said(
-    git: FakeGit, data: Path, waiting: Clock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git.publish(URL, market_files(NEW), B)
-
-    def refuse(*_args: object, **_kwargs: object) -> None:
-        raise OSError(28, "No space left on device")
-
-    monkeypatch.setattr(pluginheads.os, "fsync", refuse)
-
-    with pytest.raises(pluginsync.PluginError, match="could not record the commits seen"):
-        update(git, data, waiting)
+    assert list(seen(data)) == [URL]
 
 
 # --- what an update changed ---------------------------------------------------------------------
@@ -2397,20 +2245,6 @@ def test_the_files_an_audit_event_lists_are_capped_but_counted(git: FakeGit, dat
     assert row["skill_files"] == ["skills/new/SKILL.md"]
 
 
-def test_what_counts_as_a_skill_file_matches_what_the_loader_reads() -> None:
-    assert plugins.is_skill_file("skills/a/SKILL.md")
-    assert plugins.is_skill_file("plugins/tidy/skills/a/SKILL.md")
-    for other in (
-        "skills/a/README.md",
-        "skills/SKILL.md",
-        "skills/a/b/SKILL.md",
-        "hooks/skills/a/skill.md",
-        "myskills/a/SKILL.md",
-        "SKILL.md",
-    ):
-        assert not plugins.is_skill_file(other)
-
-
 # --- the review ---------------------------------------------------------------------------------
 
 
@@ -2420,7 +2254,6 @@ def review_of(
     return pluginsync.review(
         Config(data_dir=data, plugins=settings(cooldown_days=WAIT)),
         git,
-        AuditLog(paths.audit_file()),
         only=only,
         clock=clock,
     )
@@ -2464,9 +2297,9 @@ def test_the_review_shows_the_skill_text_that_changed_and_only_that(
     assert row["accepted"] is False
     assert installed_commit(data) == A  # nothing moved
     assert list(folder(data).parent.iterdir()) == [folder(data)]  # the comparison copy is gone
-    asked = [c[1 + len(plugingit.SAFE) :] for c, _ in git.calls]
+    asked = [c[1 + len(SAFE) :] for c, _ in git.calls]
     shown = next(w for w in asked if w[0] == "diff" and "--name-only" not in w)
-    assert shown[-2:] == ("--", plugins.SKILL_PATHSPEC)
+    assert shown[-2:] == ("--", GUIDES)
     assert "--no-ext-diff" in shown
     assert "--no-textconv" in shown
 
@@ -2494,7 +2327,7 @@ def test_the_review_says_when_nothing_waits_and_names_only_wanted_repositories(
     (row,) = review_of(git, data, waiting)
     assert (row["state"], row["name"]) == ("current", "acme/market")
 
-    with pytest.raises(pluginsync.PluginError, match="no repository named nope"):
+    with pytest.raises(PluginError, match="no repository named nope"):
         review_of(git, data, waiting, only="nope")
 
 
@@ -2536,7 +2369,7 @@ def test_the_review_command_prints_the_changes_and_accept_takes_them(
     run_sync(cli_git, data, update=False)
     cli_git.publish(URL, market_files(NEW, ("README.md", "readme text")), B)
 
-    assert cli.main(["plugins", "review"]) == 0
+    assert pluginsync.main("review") == 0
 
     out = capsys.readouterr().out
     assert f"acme/market: {A[:12]} → {B[:12]}" in out
@@ -2544,12 +2377,12 @@ def test_the_review_command_prints_the_changes_and_accept_takes_them(
     assert "    +  New." in out
     assert "readme text" not in out
     assert f"`jarvisctl plugins review acme/market --accept {B}`" in out
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main("update") == 0
     assert "held until" in capsys.readouterr().out
 
-    assert cli.main(["plugins", "review", "acme/market", "--accept", B[:32]]) == 0
+    assert pluginsync.main("review", "acme/market", "--accept", B[:32]) == 0
     assert "accepted: the next `jarvisctl plugins update` takes it" in capsys.readouterr().out
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main("update") == 0
     assert f"{A[:12]} → {B[:12]}" in capsys.readouterr().out
 
 
@@ -2560,7 +2393,7 @@ def test_the_review_agent_format_has_the_changes_in_one_line(
     run_sync(cli_git, data, update=False)
     cli_git.publish(URL, market_files(NEW), B)
 
-    assert cli.main(["plugins", "review", "--agent"]) == 0
+    assert pluginsync.main("review", "--agent") == 0
 
     (line,) = capsys.readouterr().out.strip().splitlines()
     answer = json.loads(line)
@@ -2575,13 +2408,13 @@ def test_accept_belongs_to_review_and_a_review_needs_an_enabled_plugin(
     cli_git: FakeGit, data: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config.save(Config(data_dir=data, plugins=settings()))
-    assert cli.main(["plugins", "update", "--accept", B[:32]]) == 2
+    assert pluginsync.main("update", "--accept", B[:32]) == 2
     assert "--accept belongs to `jarvisctl plugins review`" in capsys.readouterr().err
 
     config.save(Config(data_dir=data))
-    assert cli.main(["plugins", "review"]) == 0
+    assert pluginsync.main("review") == 0
     assert "nothing to review" in capsys.readouterr().out
-    assert cli.main(["plugins", "review", "--agent"]) == 0
+    assert pluginsync.main("review", "--agent") == 0
     assert json.loads(capsys.readouterr().out)["reviews"] == []
     assert cli_git.calls == []
 
@@ -2593,7 +2426,7 @@ def test_the_automatic_update_stays_quiet_about_a_held_commit(
     git.publish(URL, market_files(NEW), B)
     cfg = Config(data_dir=data, plugins=settings(cooldown_days=WAIT))
 
-    pluginsync.update_all(cfg, git, AuditLog(paths.audit_file()))
+    pluginsync.update_all(cfg, git)
 
     assert capsys.readouterr() == ("", "")
     assert audit_rows()[-1]["result"] == "held"
@@ -2635,15 +2468,13 @@ def test_an_acceptance_needs_one_repository_and_a_long_enough_commit(
 ) -> None:
     git.publish(URL, market_files(NEW), B)
 
-    with pytest.raises(pluginsync.PluginError, match="needs the name of one repository"):
+    with pytest.raises(PluginError, match="needs the name of one repository"):
         accept(git, data, waiting, B, only=None)
 
     cfg = Config(data_dir=data, plugins=settings(cooldown_days=WAIT))
     for short in ("b" * 12, "b" * 31, "xyz", "B" * 32, "b" * 65):
-        with pytest.raises(pluginsync.PluginError, match="first 32 or more characters"):
-            pluginsync.review(
-                cfg, git, AuditLog(paths.audit_file()), only="acme/market", accept=short
-            )
+        with pytest.raises(PluginError, match="first 32 or more characters"):
+            pluginsync.review(cfg, git, only="acme/market", accept=short)
 
 
 def test_changes_too_long_to_read_cannot_be_accepted(
@@ -2686,7 +2517,7 @@ def test_a_held_commit_is_still_said_by_the_command_on_every_run(
     git.publish(URL, market_files(NEW), B)
     update(git, data, waiting)
 
-    assert "held until" in update(git, data, waiting).line()
+    assert "held until" in update(git, data, waiting).line
 
 
 # --- a marketplace that points somewhere new ----------------------------------------------------
@@ -2724,27 +2555,7 @@ def test_an_update_audits_a_marketplace_that_points_at_a_new_source(
 
     assert change.new_sources == (ELSEWHERE,)
     assert audit_rows()[-1]["new_sources"] == [ELSEWHERE]
-    assert ELSEWHERE in change.line()
-
-
-def test_one_address_too_long_to_record_leaves_the_rest_of_the_record_alone(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    heads = pluginheads.Heads()
-    heads.see(URL, B, 1.0)
-
-    with caplog.at_level("WARNING"):
-        heads.see("https://github.com/" + "x" * pluginheads.MAX_ADDRESS, C, 2.0)
-
-    assert list(heads.seen) == [URL]
-    assert "too long" in caplog.text
-    assert pluginheads.Heads.parse(heads.text()).seen == heads.seen
-
-
-def test_what_looks_like_blank_space_is_not_passed_on_as_blank() -> None:
-    sneaky = "a\u3164b\u2800c\ufe0fd\U000e0100e\u200bf"
-
-    assert pluginsync.shown(sneaky) == "a?b?c?d?e?f"
+    assert ELSEWHERE in change.line
 
 
 # --- a source a marketplace update newly names waits like an update ------------------------------
@@ -2763,7 +2574,7 @@ def repointed_market(git: FakeGit, data: Path, clock: Clock) -> None:
     accept(git, data, clock, B)
 
 
-def sync_both(git: FakeGit, data: Path, clock: Clock) -> list[pluginsync.Change]:
+def sync_both(git: FakeGit, data: Path, clock: Clock) -> list[Change]:
     return run_sync(git, data, update=True, clock=clock, enabled=BOTH, cooldown_days=WAIT)
 
 
@@ -2775,9 +2586,9 @@ def test_a_source_the_marketplace_update_newly_names_is_held_for_its_own_wait(
     market, far = sync_both(git, data, waiting)
 
     assert (market.action, far.action, far.name) == ("updated", "held", "far@market")
-    assert far.line().startswith("far@market: first download of " + D[:12])
+    assert far.line.startswith("far@market: first download of " + D[:12])
     assert not own_folder(data).exists()  # nothing of it was downloaded
-    assert not any(c[1 + len(plugingit.SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
+    assert not any(c[1 + len(SAFE)] == "clone" and ELSEWHERE in c for c, _ in git.calls)
     assert {s.name for s in plugins.load(settings(enabled=BOTH), data).skills} == {"tidy:style"}
     row = audit_rows()[-1]
     assert (row["name"], row["result"], row["before"], row["after"]) == (
@@ -2801,9 +2612,7 @@ def test_the_review_shows_the_skill_text_of_a_source_that_is_not_downloaded_yet(
     sync_both(git, data, waiting)
     cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
 
-    (row,) = pluginsync.review(
-        cfg, git, AuditLog(paths.audit_file()), only="far@market", clock=waiting
-    )
+    (row,) = pluginsync.review(cfg, git, only="far@market", clock=waiting)
 
     assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert row["skill_files"] == ["skills/deep/SKILL.md"]
@@ -2820,9 +2629,7 @@ def test_the_first_source_ever_is_reviewed_before_anything_of_a_source_was_downl
     run_sync(git, data, update=False, clock=clock)  # `far` is not enabled
     cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
 
-    (row,) = pluginsync.review(
-        cfg, git, AuditLog(paths.audit_file()), only="far@market", clock=clock
-    )
+    (row,) = pluginsync.review(cfg, git, only="far@market", clock=clock)
 
     assert (row["state"], row["installed"], row["waiting"]) == ("held", "", D)
     assert not own_folder(data).exists()
@@ -2835,9 +2642,7 @@ def test_a_source_that_was_accepted_after_review_is_downloaded_at_once(
     sync_both(git, data, waiting)
     cfg = Config(data_dir=data, plugins=settings(enabled=BOTH, cooldown_days=WAIT))
 
-    (row,) = pluginsync.review(
-        cfg, git, AuditLog(paths.audit_file()), only="far@market", accept=D[:32], clock=waiting
-    )
+    (row,) = pluginsync.review(cfg, git, only="far@market", accept=D[:32], clock=waiting)
     (_, far) = sync_both(git, data, waiting)
 
     assert row["accepted"] is True
@@ -2900,31 +2705,6 @@ def test_a_marketplace_that_renames_itself_and_back_cannot_skip_the_wait(
     assert not own_folder(data).exists()
 
 
-def test_a_hold_survives_a_marketplace_swap_whose_record_could_not_be_saved(
-    git: FakeGit, data: Path, waiting: Clock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    git.publish(ELSEWHERE, FAR_FILES, D)
-    git.publish(URL, repointed(), B)
-    update(git, data, waiting)
-    accept(git, data, waiting, B)
-
-    def full(*_args: object) -> None:
-        raise OSError(28, "No space left on device")
-
-    with monkeypatch.context() as broken:
-        broken.setattr(pluginheads, "save", full)
-        with pytest.raises(pluginsync.PluginError, match="could not record"):
-            sync_both(git, data, waiting)  # the marketplace was swapped before the save failed
-
-    changes = sync_both(git, data, waiting)
-
-    assert [(c.name, c.action) for c in changes] == [
-        ("acme/market", "current"),
-        ("far@market", "held"),
-    ]
-    assert not own_folder(data).exists()
-
-
 def test_when_the_newest_ready_commit_cannot_be_judged_an_older_ready_one_is_used_and_kept_in_mind(
     git: FakeGit, data: Path, waiting: Clock
 ) -> None:
@@ -2943,7 +2723,7 @@ def test_when_the_newest_ready_commit_cannot_be_judged_an_older_ready_one_is_use
 
     assert (change.action, change.after) == ("updated", B)
     assert "dropped" not in [r["result"] for r in audit_rows()]
-    assert C in [c for c, _ in pluginheads.load(data / "plugins").seen[URL]]
+    assert C in seen(data)[URL]
 
 
 def test_install_does_not_download_a_source_the_installed_marketplace_newly_names(
@@ -2952,10 +2732,10 @@ def test_install_does_not_download_a_source_the_installed_marketplace_newly_name
     config.save(Config(data_dir=data, plugins=settings(cooldown_days=WAIT, enabled=[])))
     cli_git.publish(ELSEWHERE, FAR_FILES, D)
     cli_git.publish(URL, repointed(), A)
-    assert cli.main(["plugins", "install", "tidy@market"]) == 0  # installs the marketplace
+    assert pluginsync.main("install", "tidy@market") == 0  # installs the marketplace
     capsys.readouterr()
 
-    assert cli.main(["plugins", "install", "far@market"]) == 0
+    assert pluginsync.main("install", "far@market") == 0
 
     out = capsys.readouterr().out
     assert "far@market is enabled" in out
@@ -2963,8 +2743,8 @@ def test_install_does_not_download_a_source_the_installed_marketplace_newly_name
     assert "jarvisctl plugins review far@market" in out
     assert config.load().plugins.enabled == ["tidy@market", "far@market"]
     assert not own_folder(data).exists()
-    assert cli.main(["plugins", "review", "far@market", "--accept", D[:32]]) == 0
-    assert cli.main(["plugins", "update"]) == 0
+    assert pluginsync.main("review", "far@market", "--accept", D[:32]) == 0
+    assert pluginsync.main("update") == 0
     assert own_folder(data).is_dir()
 
 
@@ -2975,7 +2755,7 @@ def test_install_downloads_a_source_when_it_installs_the_marketplace_too(
     cli_git.publish(ELSEWHERE, FAR_FILES, D)
     cli_git.publish(URL, repointed(), A)
 
-    assert cli.main(["plugins", "install", "far@market"]) == 0
+    assert pluginsync.main("install", "far@market") == 0
 
     assert "far@market is enabled: 1 skills (far:deep)" in capsys.readouterr().out
     assert own_folder(data).is_dir()

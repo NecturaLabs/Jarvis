@@ -48,7 +48,7 @@ from jarvis.pictures import Picture
 from jarvis.policy import Origin, action_hash
 from jarvis_host.app import no_action_operation
 from jarvis_host.pc.spawned import CallerSpawns, WindowId
-from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT, WEBCHAT_UNIT
+from jarvis_host.services import JARVIS_UNIT, SPEECH_UNIT, STRATA_UNIT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -508,7 +508,7 @@ def test_the_jarvis_units_are_protected() -> None:
         JARVIS_UNIT,
         SPEECH_UNIT,
         STRATA_UNIT,
-        WEBCHAT_UNIT,
+        "jarvis-webchat.service",
     }
 
 
@@ -1580,7 +1580,7 @@ def test_a_program_running_before_the_call_opened_it_is_not_the_calls(proc: Fake
         with pytest.raises(OperationRefusedError, match="can stop only a program that was opened"):
             _bind(ops, 4242)
 
-    assert spawns.opened_window(WindowId("0xaa", "aa", "orbit", 4242))  # its window is the call's
+    assert WindowId("0xaa", "aa", "orbit", 4242) in spawns.opened()  # its window is the call's
 
 
 # What a stop asked for in PC audio is judged by: the processes, Hyprland's windows and the windows

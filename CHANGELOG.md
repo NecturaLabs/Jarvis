@@ -336,9 +336,18 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 ### Changed
 
 - An update of Jarvis checks the new version with its Rust program instead of Python. A Jarvis so old that it brings no
-  programs of its own goes back and says what to run: `git pull` and then `bash install.sh` in the checkout.
+  programs of its own goes back and says what to run: `git pull` in the checkout and then its `install.sh`.
+- `install.sh` works on an install whose checkout was pulled by hand: it brings the Python environment and the Rust
+  programs to the checkout before it asks them for anything. Where others can write to the folders of the programs, it
+  names each folder and the command that forbids it.
+- `jarvisctl stop` stops Jarvis and its model server also when the settings are refused, and says that they are.
+  `jarvisctl restart` then stops nothing, because the voice service would not start again.
+- `jarvisctl update --apply` says that Jarvis is up to date only when its Python packages are, too. After a `git pull` by
+  hand they may not be: it then brings them up to date, restarts what ran and says so. The daily update uses your `uv`
+  when the one it was set up with is gone, and fails when there is none.
 - `jarvisctl` no longer falls back to Python when its Rust program is not there, does not run, is damaged or could have
-  been written by another user. It says which of these it is and what to run, and ends with 127.
+  been written by another user. It says which of these it is and what to run, and ends with 127. After a
+  `git pull` by hand it does the same, but `jarvisctl update` and `jarvisctl doctor` still work then.
 - `python -m jarvis_host.cli` is no longer a second way to run `jarvisctl`: it does only what the Rust program hands it.
   `jarvisctl say` and `speech-test` now ask for a repair, as the other commands do, when the Rust program is of another
   version than the checkout.
@@ -347,8 +356,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   `say`, `speech-test`) and for `-p`. A mistake on the
   line, refused settings, a model server on another machine and one that does not answer are told as before; where
   Python stopped with a traceback, `jarvisctl` now says what is wrong.
-- After a `git pull` by hand, `jarvisctl` says that its program is not of these sources, names the command that repairs
-  it (`install.sh --programs`) and ends with 127. `jarvisctl update` and `jarvisctl doctor` still work then.
 - `jarvis-web` answers every request of Jarvis Web itself, also on a site without accounts (`--local`) and when a file of
   an account is missing or from an earlier version. A request that is not written as the standards have it is
   refused, and the head of one has to come within 30 seconds. `--local` no longer takes `--page`.
@@ -446,8 +453,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   same as those of Jarvis Web, and changing one line no longer sends the whole page. An older client can still save
   Markdown and code. When it tries to save a report as a page, Jarvis tells you to update.
 - `jarvisctl` without a command, its `--help`, `--version`, `status`, `logs`, `pause`, `resume`, `hush` and `unload`, and `speed`,
-  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them, and Python does everything
-  else as before, also when that program is missing or does not run. Ctrl+C now ends `pause`, `resume` and `hush` at once
+  `pc-audio` and `wake` without a value answer in milliseconds. A Rust program answers them. Ctrl+C now ends `pause`, `resume` and `hush` at once
   when the voice service does not answer, and they wait ten seconds for the whole answer, not for each part of it.
   Settings that nothing reads any more are named as before, and no longer send every command to Python. A `config.toml`
   in a form that only TOML 1.1 has is refused as before, for the services cannot read it. The same program
@@ -1543,6 +1549,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - `jarvisctl acp`. The terminal client is the one to use in an editor or in T3 Code: `jarvis acp`. A provider in T3 Code
   that starts `jarvisctl acp` has to start `jarvis acp` instead
   ([ADR 0088](docs/adr/0088-the-terminal-client-is-the-only-acp-front.md)). `jarvisctl -p` stays.
+- The commands of `jarvisctl` that were written in Python. Its Rust program answers every command, as before; Python is
+  started only for the voice, `-p` and Jarvis Web's server
+  ([ADR 0082](docs/adr/0082-install-and-update-from-rust.md)).
 - Announcements no longer go into T3 Code, and Jarvis never runs its `t3` command or reads its folder. The `[acp]`
   settings are gone, and the host no longer reads `chat.archive_keep`, which only `jarvisctl acp` used. A configuration
   that still has them works and says that they can be removed.
@@ -1564,7 +1573,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A site is no longer released with a page that a program was halfway through writing.
+- Reading a page no longer fails now and then on a busy PC, for no reason of the page's own.
+- Several terminal clients that act at once no longer wait for each other's disk when they write the audit log.
 - `install.sh --programs` no longer says that nothing changed when a kept build has put other programs in place.
+- `jarvisctl` no longer starts a Rust program that prints its version and then hangs or crashes.
 - `jarvisctl doctor` says that a newer Strata waits while the model server is off, also before an update was tried,
   and no longer once the server runs again.
 - `jarvisctl uninstall` keeps its install record when it cannot look into Jarvis's environment, so that a second

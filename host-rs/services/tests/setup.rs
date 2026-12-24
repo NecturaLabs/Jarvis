@@ -1,5 +1,5 @@
 //! The cases in `contracts/cases/setup.json`: what a setup does, says and leaves behind, as
-//! recorded from Python's `cli/setup.py`.
+//! recorded from the Python it was first written in.
 
 mod held;
 mod laid_out;

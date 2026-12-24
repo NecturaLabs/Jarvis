@@ -276,8 +276,7 @@ into the contract, the Python model, `docs/configuration.md` and `config.example
 ## `services`: the units, and what starts and stops them
 
 The library behind `plugins`, `setup`, `start`, `stop`, `restart`, `uninstall`, `update` and `migrate-paths` of `jarvisctl`, with
-parts for the doctor. Python's `services.py` still writes these files when a new version checks itself during an update. Both write from
-`contracts/services.json`, and answer the cases in `contracts/cases/services.json` with the same bytes. Those in
+parts for the doctor. It writes from `contracts/services.json`, and `contracts/cases/services.json` holds the bytes. The cases in
 `lifecycle.json` hold `start`, `stop` and `restart` to the same calls, words and exit codes, with a script in the place
 of `systemctl`. Those in `setup.json` and `uninstall.json` do so for `setup` and `uninstall`, and compare what they
 leave behind. Those in `builds.json` do so for the programs an update brings, those in `strata-updates.json` for
@@ -313,7 +312,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/builds.rs` | The builds of the Rust programs an update puts into a checkout: published ones after their checks, or Cargo's |
 | `services/src/strataupdate.rs` | Strata's own updates: what its feed offers, the test start, and which old versions may go |
 | `services/src/update.rs`, `checkout.rs` | `update`: what a newer Jarvis brings, and the checkout it moves forward |
-| `services/src/unfinished.rs` | The note by which the next `update` finishes one that was cut short; `unfinished.py` has the same |
+| `services/src/unfinished.rs` | The note by which the next `update` finishes one that was cut short |
 | `services/src/newer.rs`, `timer.rs` | A newer Strata, installed only while its server runs, and the timer of the daily update |
 | `services/src/apply.rs` | One update while the services are down, and the way back. What was stopped stays so |
 | `services/src/ran.rs` | Which services ran before an update, and which it still has to bring back |
@@ -325,7 +324,7 @@ updates. `stopped-updates.json` has the updates that a signal ends. The words of
 | `services/src/statefile.rs` | A private file with a version |
 | `services/src/python.rs` | Errors and lines as Python writes them |
 | `services/examples/plugins.rs` | One thing done with the plugins of a made-up home, at a time and with a size limit that a test sets |
-| `services/examples/compare.rs` | Says whether an installed Jarvis has the same units and profile. It only reads. |
+| `services/examples/served.rs` | Writes what the model server is given in a mode, or says it, for the tests of a switch |
 
 ## `operations`: what Jarvis can do
 
@@ -439,8 +438,8 @@ export JARVIS_WEB_PROGRAM=$PWD/target/release/jarvis-web PYTHONPATH=tests
 export JARVIS_APART_PROGRAM=$PWD/target/release/examples/apart
 cd .. && uv run pytest $(grep -lE '^from (front_|speech_sides)' tests/test_webchat*.py)
 export JARVIS_CTL_PROGRAM=$PWD/host-rs/target/release/jarvis-ctl JARVIS_PLUGINS_PROGRAM=$PWD/host-rs/target/release/examples/plugins
-uv run pytest -p rust_plugins_plugin tests/test_plugins.py tests/test_pluginsync_git.py
-export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed
+export JARVIS_TOOLS_RELAYED=$PWD/host-rs/target/release/examples/relayed JARVIS_SERVED_PROGRAM=$PWD/host-rs/target/release/examples/served
+uv run pytest tests/test_plugins.py tests/test_pluginsync_git.py tests/test_ctl_*.py
 uv run pytest tests/test_web_ops.py tests/test_web_leaves.py tests/test_web_addresses.py tests/test_web_services.py \
   tests/test_web_places.py tests/test_web_passages.py tests/test_web_zonetimes.py tests/test_web_answers_program.py
 uv run pytest tests/test_webchat_web_state.py tests/test_webchat_gateway.py
@@ -467,8 +466,8 @@ uv run python tools/engine_tests.py
 
 The tests of Jarvis Web start `apart`, a `jarvis-web` that takes what a test puts in the place of a real service
 (`tests/front_server.py`); what it asks Python for reaches the test's own process. `tests/fixtures/web/*.json` holds what
-Python's server answered before it was removed. The `-p` commands run the tests of Spotify and the plugins with a program
-doing the work. `rust_plugins_plugin` puts `jarvisctl plugins` behind the tests of the plugins, with a `git` that asks the test. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
+Python's server answered before it was removed. The `-p` commands run the tests of Spotify with a program
+doing the work. `examples/plugins` does one task of the plugins, with a `git` that asks the test, and `examples/served` writes what `jarvisctl` gives the model server. `test_spotify_program.py` has both languages renew one login at once and ends the program at bad
 moments. `test_web_answers_program.py` holds look-ups over a made-up web to what both languages once said of it.
 `test_rustfiles_program.py` stops the program with a write and lets it go on later. `test_memory_tools_program.py` ends recalls and changes
 halfway. `test_notes_program.py` has several processes change one file of notes at once, and also ends the

@@ -1,18 +1,16 @@
-"""What Jarvis keeps about the owner: who can read it, for how long, and how to delete it all."""
+"""What Jarvis keeps about the owner: who can read it, and for how long."""
 
 import contextlib
 import logging
-import shlex
-import shutil
 import stat
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
-from jarvis import contract, logfiles, paths
+from jarvis import paths
 from jarvis.audit import AuditLog
 from jarvis.statefile import set_aside_copies
+from jarvis.transcript import PICTURES
 from jarvis_host.session import Session
 
 if TYPE_CHECKING:
@@ -21,14 +19,9 @@ if TYPE_CHECKING:
 
     from jarvis.config import PrivacyConfig
 
-from jarvis.transcript import PICTURES, forget_all
-
 log = logging.getLogger(__name__)
 
 GROUP_AND_OTHERS = 0o077
-# What the owner types to confirm `jarvisctl forget --everything`.
-FORGET_PHRASE: Final[str] = contract.kept()["phrase"]
-SAID: Final[dict[str, str]] = contract.kept()["said"]
 
 
 def _mode(path: Path) -> int | None:
@@ -74,21 +67,6 @@ def narrow() -> list[Path]:
     return narrowed
 
 
-def doctor_check() -> tuple[bool, str, str]:
-    """Return the doctor's check that only the owner can read what Jarvis keeps.
-
-    The doctor never changes anything: the fix it names is the command that narrows what it found
-    (the voice service narrows them too when it starts).
-    """
-    said: dict[str, str] = contract.doctor()["said"]
-    found = open_to_others()
-    if not found:
-        return True, said["private"], ""
-    shown = ", ".join(f"{place} ({_mode(place) or 0:04o})" for place in found)
-    fix = "chmod go-rwx " + " ".join(shlex.quote(str(place)) for place in found)
-    return False, said["not_private"].format(places=shown), fix
-
-
 def _expire_files(files: Iterable[Path], cutoff: float) -> int:
     """Delete the regular files last written before `cutoff` (epoch seconds); return how many."""
     gone = 0
@@ -125,15 +103,6 @@ def _expire_transcripts(folder: Path, cutoff: float) -> int:
     return _expire_files(_folder(folder), cutoff) + _expire_files(
         _folder(folder / PICTURES), cutoff
     )
-
-
-def forget_transcripts() -> int:
-    """Delete every session transcript and its pictures; return how many sessions there were.
-
-    In live that is the sandbox's transcripts too, in the sandbox only its own (ADR 0043). A file
-    that cannot be deleted stops it with an `OSError`.
-    """
-    return sum(forget_all(folder) for _, folder in paths.transcript_folders())
 
 
 def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
@@ -178,113 +147,3 @@ def expire_kept(privacy: PrivacyConfig, *, now: datetime | None = None) -> int:
     if gone:
         log.info("deleted %d kept items older than %d days", gone, privacy.keep_days)
     return gone
-
-
-@dataclass(frozen=True, slots=True)
-class Kept:
-    """One kind of thing Jarvis keeps about the owner, where it is, and how forgetting treats it."""
-
-    what: str
-    places: tuple[Path, ...]
-
-
-def _with_copies(places: Iterable[Path]) -> tuple[Path, ...]:
-    """Return `places`, each followed by the copies of it that were set aside."""
-    return tuple(found for place in places for found in (place, *set_aside_copies(place)))
-
-
-def kept() -> list[Kept]:
-    """Return everything `forget` deletes: what Jarvis keeps about the owner, by kind.
-
-    A file comes with the copies of it that were set aside because it could not be used. Left
-    out are the owner's config, the model and voice files, Strata's key and the install, which
-    Jarvis cannot work without, the workspace and files made for the owner, and any copy the
-    owner exported (`jarvisctl archive`, the chat's export).
-    """
-    kinds = contract.kept()["goes"]
-    return [
-        Kept(
-            kind["what"],
-            _with_copies(
-                (paths.live_state_dir() if kind.get("of") == paths.LIVE else paths.state_dir())
-                / place
-                for place in kind["places"]
-            ),
-        )
-        for kind in kinds
-        if kind.get("in", paths.profile()) == paths.profile()
-    ]
-
-
-def present(items: Iterable[Kept] | None = None) -> list[Kept]:
-    """Return `kept()` with the places that are not there left out, and the kinds with none."""
-    found = [
-        Kept(item.what, tuple(p for p in item.places if p.exists() or p.is_symlink()))
-        for item in (kept() if items is None else items)
-    ]
-    return [item for item in found if item.places]
-
-
-def forget_everything() -> tuple[list[str], list[str]]:
-    """Delete everything `kept` lists; return what was deleted and what could not be.
-
-    A folder goes with what is in it, a link is removed and never followed. Every kind is tried
-    even when one fails. Nothing may be writing: `jarvisctl forget` refuses while Jarvis or the
-    model server runs, so the model's log has no writer to lose it to.
-    """
-    deleted: list[str] = []
-    failed: list[str] = []
-    for item in present():
-        try:
-            for place in item.places:
-                _delete(place)
-        except OSError as exc:
-            failed.append(f"{item.what}: {exc}")
-        else:
-            deleted.append(item.what)
-    return deleted, failed
-
-
-def forget_voice_library(root: Path) -> int:
-    """Delete the whole voice library (ADR 0044); return how many recordings it held.
-
-    A link in its place is removed and never followed. Something in it that cannot be deleted
-    stops it with an `OSError`. It is here, not beside the library's writer, so the chat's
-    `/forget all` loads no audio to delete it.
-    """
-    if root.is_symlink():
-        root.unlink()
-        return 0
-    if not root.is_dir():
-        return 0
-    count = sum(1 for _ in root.glob("*/*.json"))  # one sidecar an activation
-    shutil.rmtree(root)
-    return count
-
-
-def forget_logs(root: Path) -> int:
-    """Delete the diagnostic logs (#126); return how many log files they held.
-
-    A link in its place is removed and never followed. The file this process has open is let go,
-    so what it logs next starts a new one. It is here, not beside the writer, so the chat's
-    `/forget all` loads nothing to delete them.
-    """
-    if root.is_symlink():
-        root.unlink()
-        return 0
-    if not root.is_dir():
-        return 0
-    count = sum(1 for _ in root.glob("*/*.jsonl"))
-    shutil.rmtree(root)
-    logfiles.reopen()
-    return count
-
-
-def _delete(path: Path) -> None:
-    folder = path.parent
-    if folder not in {paths.state_dir(), paths.live_state_dir()} and folder.is_symlink():
-        raise OSError(SAID["behind_link"].format(folder=folder))
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(str(path))  # an error names what it is given, a `Path` as code
-    else:
-        path.unlink(missing_ok=True)

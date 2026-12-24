@@ -354,3 +354,32 @@ fn file_problem(folder: &str, pinned: &Pinned, digests: &mut Digests) -> Option<
     }
     (digest.as_ref() != Some(&pinned.sha256)).then(|| say("runner_other", &[name]))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs::Permissions;
+
+    use super::*;
+
+    #[test]
+    fn the_runner_as_it_was_released_is_right_and_must_be_allowed_to_run() {
+        let folder = tempfile::tempdir().unwrap();
+        let pinned = Pinned {
+            name: LISTED.singer.runner.clone(),
+            size: 5,
+            // Of "whole".
+            sha256: "5d5766cf2d78701614200418ee1450690d9af12c84d52545e4802f001ad53099".into(),
+        };
+        let path = folder.path().join(&pinned.name);
+        let problem = |content: &str, mode: u32| {
+            fs::write(&path, content).unwrap();
+            fs::set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            let folder = folder.path().to_str().unwrap();
+            file_problem(folder, &pinned, &mut Digests::none())
+        };
+        let name = ("name", &*pinned.name);
+        assert_eq!(problem("whole", 0o700), None);
+        assert_eq!(problem("whole", 0o600), Some(say("runner_mode", &[name])));
+        assert_eq!(problem("wrong", 0o700), Some(say("runner_other", &[name])));
+    }
+}

@@ -1,5 +1,4 @@
-//! `jarvisctl logs`: what the services write to the journal, as it comes
-//! (`jarvis_host/logview.py`).
+//! `jarvisctl logs`: what the services write to the journal, as it comes.
 
 use std::{
     env,
@@ -110,7 +109,7 @@ fn show(mut journal: Child, entries: ChildStdout) -> ExitCode {
     code.map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
-/// Whether what is said on a terminal has colours, as `cliout.py` says it.
+/// Whether what is said on a terminal has colours.
 pub fn is_coloured() -> bool {
     takes_colour(&stdout())
 }

@@ -1,11 +1,6 @@
 //! The user's own private files.
 
-use std::{
-    fs::{self, Metadata},
-    io::ErrorKind,
-    os::unix::fs::MetadataExt as _,
-    path::Path,
-};
+use std::{fs::Metadata, io::ErrorKind, os::unix::fs::MetadataExt as _, path::Path};
 
 use jarvis_services::trouble;
 use jarvis_system::file;
@@ -39,13 +34,12 @@ pub fn text(path: &Path, longest: u64) -> Option<Option<String>> {
 /// The same, with what is wrong with the file.
 pub fn read(path: &Path, longest: u64) -> Result<Option<String>, String> {
     file::read_private_within(path, longest).map_err(|why| {
-        // One that cannot even be looked at is in a folder that is shut.
-        if let Err(why) = fs::symlink_metadata(path) {
-            return trouble(&why, &path.to_string_lossy());
-        }
-        match why.kind() {
-            ErrorKind::PermissionDenied | ErrorKind::FileTooLarge => not_own(path),
-            _ => trouble(&why, &path.to_string_lossy()),
+        let is_refused = why.raw_os_error().is_none()
+            && [ErrorKind::PermissionDenied, ErrorKind::FileTooLarge].contains(&why.kind());
+        if is_refused {
+            not_own(path)
+        } else {
+            trouble(&why, &path.to_string_lossy())
         }
     })
 }

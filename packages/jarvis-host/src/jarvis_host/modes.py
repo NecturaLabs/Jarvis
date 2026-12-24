@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self, cast
 
-from jarvis import contract, paths
-from jarvis.config import EFFORTS, CodingChatConfig, ConfigError
+from jarvis import paths
+from jarvis.config import EFFORTS, CodingChatConfig
 from jarvis.posixutil import (
     O_CLOEXEC,
     O_NOFOLLOW,
@@ -41,21 +41,13 @@ if TYPE_CHECKING:
     from jarvis.config import Config, RequestConfig
     from jarvis_host.choices import Mode
 
-# What each mode is for, as a model list shows it under the model's name.
-PURPOSE: dict[Mode, str] = contract.SERVICES["modes"]
 type By = Literal["owner", "model", "idle"]
 
 STATE_VERSION = 1  # mode.json: {"version", "mode", "by", "used", "load_s", "pending"}
-LOCK_S: float = contract.SERVICES["mode_lock_s"]  # how long a command waits for a switch
-LOCK_POLL_S = 0.05
 BUSY = services.said("switch_answering")
 _LIMITS = tuple(name for name in CodingChatConfig.model_fields if name != "auto")
 # `[strata]` keys coding mode may set for itself; unset (None) keeps `[strata]`'s.
 _STRATA_KEYS = ("kv_resident", "keep_in_ram", "pictures", "effort_position")
-
-
-class ModeLockedError(ConfigError):
-    """Another process holds the mode's lock and does not let it go."""
 
 
 def state_file() -> Path:
@@ -196,21 +188,6 @@ def _overlay(section: RequestConfig, over: CodingChatConfig) -> dict[str, object
     return limits
 
 
-def own_model(config: Config) -> bool:
-    """Whether coding mode serves a model of its own (`strata.coding_run_config`)."""
-    strata = config.strata
-    return (
-        strata.mode == "local"
-        and strata.coding_run_config != Path()
-        and os.path.realpath(strata.coding_run_config) != os.path.realpath(strata.run_config)
-    )
-
-
-def model_name(config: Config, mode: Mode) -> str:
-    """Return the name of the model `mode` serves, from its run config."""
-    return services.model_name(effective(config, mode))
-
-
 def mark_used(now: float | None = None) -> None:
     """Note that coding mode was used now, so the idle time before going back starts again.
 
@@ -230,27 +207,6 @@ def idle_too_long(config: Config, now: float | None = None) -> bool:
     after = config.coding.back_after_s
     now = time.time() if now is None else now
     return state.mode == "coding" and after > 0 and now - state.used > after
-
-
-@contextlib.contextmanager
-def locked() -> Generator[None]:
-    """Hold the mode's lock while the model server's files are written or it is restarted.
-
-    `jarvisctl setup` and `jarvisctl restart` hold it, so neither writes the files in the middle of
-    a switch, and no switch begins in the middle of theirs.
-
-    Raises:
-        ModeLockedError: another process still held it after `LOCK_S`.
-    """
-    deadline = time.monotonic() + LOCK_S
-    while True:
-        with _locked(wait=False) as free:
-            if free:
-                yield
-                return
-        if time.monotonic() >= deadline:
-            raise ModeLockedError(services.said("mode_busy"))
-        time.sleep(LOCK_POLL_S)
 
 
 @contextlib.contextmanager

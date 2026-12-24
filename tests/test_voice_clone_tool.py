@@ -194,9 +194,9 @@ def test_every_download_names_a_pinned_revision() -> None:
 def test_clone_and_installer_use_host_storage(monkeypatch: pytest.MonkeyPatch) -> None:
 
     seen: list[str] = []
-    monkeypatch.setattr(voice_clone, "rank", lambda *_: seen.append(paths.app_name()))
+    monkeypatch.setattr(voice_clone, "rank", lambda *_: seen.append(paths.state_dir().name))
     monkeypatch.setattr(
-        get_speech_tools, "install", lambda *_a, **_kw: seen.append(paths.app_name())
+        get_speech_tools, "install", lambda *_a, **_kw: seen.append(paths.state_dir().name)
     )
     assert voice_clone.main(["rank", "--mic"]) == 0
     paths.select_app(paths.USER_APP)

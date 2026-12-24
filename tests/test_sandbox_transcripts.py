@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kept_tools import NotesStore, TranscriptSearch, kept_program
+from profile_chosen import choose
 from scripted_model import ScriptedModel, call, say
+from strata_key import make_key
 
 from jarvis import paths, profiles
 from jarvis.agent import Hooks
@@ -21,18 +23,16 @@ from jarvis.config import AgentConfig, Config, PrivacyConfig, ToolsConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.operations import request_scope
 from jarvis.policy import Origin
-from jarvis.secretfile import ensure_api_key
 from jarvis.transcript import (
     SUFFIX,
     Transcript,
-    forget_all,
     index_note,
 )
 from jarvis_host import privacy
 from jarvis_host.app import build, strata_key_file
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
     from pathlib import Path
 
 __all__ = ["kept_program"]  # it works beside every test here
@@ -49,8 +49,8 @@ BOX_WORDS = "the caller wants a pizza with anchovies"
 @pytest.fixture
 def sandbox() -> Iterator[None]:
     """Run the test in the sandbox, as a service restarted after a switch does."""
-    ensure_api_key(strata_key_file())
-    profiles.switch(paths.SANDBOX, source="test")
+    make_key()
+    choose(paths.SANDBOX)
     profiles.start_process()
     yield
     paths.select_profile(paths.LIVE)
@@ -77,7 +77,7 @@ def _run(
 ) -> ScriptedModel:
     """Build the real app for this environment and run one request with `script` as the model."""
     if not strata_key_file().exists():
-        ensure_api_key(strata_key_file())
+        make_key()
     jarvis = build(Config(agent=PYTHON, tools=GATE), via=via)
     model = ScriptedModel(script)
     with pytest.MonkeyPatch.context() as patch:
@@ -360,52 +360,6 @@ def _both_transcripts() -> tuple[Path, Path]:
     return paths.live_state_dir() / "transcripts", paths.sandbox_state_dir() / "transcripts"
 
 
-def test_in_live_the_places_forget_deletes_include_the_sandboxs_transcripts() -> None:
-    _seed_both()
-    live, box = _both_transcripts()
-
-    places = {place for item in privacy.kept() for place in item.places}
-
-    assert {live, box} <= places
-    assert any("sandbox" in item.what and box in item.places for item in privacy.kept())
-
-
-def test_in_the_sandbox_the_places_forget_deletes_are_only_the_sandboxs(sandbox: None) -> None:
-    del sandbox
-    live, box = _both_transcripts()
-
-    places = {place for item in privacy.kept() for place in item.places}
-
-    assert box in places
-    assert live not in places
-    assert paths.live_state_dir() not in places
-
-
-def test_forgetting_everything_from_live_deletes_the_sandboxs_transcripts_too() -> None:
-    _seed_both()
-    live, box = _both_transcripts()
-
-    deleted, failed = privacy.forget_everything()
-
-    assert failed == []
-    assert not live.exists()
-    assert not box.exists()
-    assert any("transcripts" in what for what in deleted)
-
-
-def test_forgetting_everything_from_the_sandbox_leaves_lives_transcripts(sandbox: None) -> None:
-    del sandbox
-    paths.select_profile(paths.LIVE)
-    _seed_both()
-    paths.select_profile(paths.SANDBOX)
-    live, box = _both_transcripts()
-
-    privacy.forget_everything()
-
-    assert not box.exists()
-    assert (live / f"{LIVE_SESSION}{SUFFIX}").exists()
-
-
 def test_the_days_kept_expire_the_sandboxs_transcripts_when_run_in_live() -> None:
     live, box = _both_transcripts()
     old_live, old_box = _expired(live, LIVE_SESSION), _expired(box, BOX_SESSION)
@@ -427,25 +381,3 @@ def test_the_days_kept_expire_only_the_sandboxs_transcripts_when_run_in_the_sand
 
     assert not old_box.exists()
     assert old_live.exists()
-
-
-def test_the_chats_forget_all_deletes_both_environments_transcripts_from_live() -> None:
-    _seed_both()
-    forget: Callable[[], int] = privacy.forget_transcripts
-
-    assert forget() == 2
-    assert not list(_both_transcripts()[1].glob(f"*{SUFFIX}"))
-    assert not list(_both_transcripts()[0].glob(f"*{SUFFIX}"))
-
-
-def test_the_chats_forget_all_deletes_only_the_sandboxs_transcripts_in_the_sandbox(
-    sandbox: None,
-) -> None:
-    del sandbox
-    paths.select_profile(paths.LIVE)
-    _seed_both()
-    paths.select_profile(paths.SANDBOX)
-
-    assert privacy.forget_transcripts() == 1
-    assert list(_both_transcripts()[0].glob(f"*{SUFFIX}"))
-    assert forget_all(_both_transcripts()[1]) == 0

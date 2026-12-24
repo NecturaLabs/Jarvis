@@ -186,8 +186,8 @@ def test_taking_a_listed_window_forgets_what_a_call_opened_and_is_closed(
         with pytest.raises(OperationError) if fails else contextlib.nullcontext():
             shots.screenshot({"of": "window", "window": 1})
 
-    assert not spawns.opened_window(gone)
-    assert spawns.opened_window(still)
+    assert gone not in spawns.opened()
+    assert still in spawns.opened()
 
 
 def test_a_window_number_must_come_from_this_requests_listing(
@@ -277,7 +277,8 @@ def test_the_chat_shows_the_picture(desktop: FakeDesktop, tmp_path: Path) -> Non
     with request_scope(foreign=False):
         result = shots.screenshot({"of": "screen"})
 
-    assert cache.holds(Path(result.picture))
+    assert Path(result.picture).parent == cache.folder
+    assert Path(result.picture).is_file()
     assert "It shows in the chat." in result.text
     assert result.caption.startswith("the screen · screenshot-")
 

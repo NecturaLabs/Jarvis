@@ -28,9 +28,8 @@ use tokio::{
 
 use crate::{Place, Strata, files, read_run_config};
 
-/// How long it has to list its model, and to tell its measurements.
+/// How long it has to list its model.
 const LISTED: Duration = Duration::from_secs(5);
-const MEASURED: Duration = Duration::from_secs(2);
 /// How long it has to free the model.
 const FREED: Duration = Duration::from_secs(30);
 /// How long it has to load the model, which waits for a graphics card three times 15 minutes at most.
@@ -69,7 +68,7 @@ enum Came {
 }
 
 impl Server {
-    /// `None` for one that only Python asks: at a name instead of an address, over TLS, with a key
+    /// `None` for one that a switch does not ask: at a name instead of an address, over TLS, with a key
     /// that is not as Jarvis writes it.
     pub fn of(settings: &Map<String, Value>, strata: &Strata, place: &Place) -> Option<Self> {
         let set = settings["model"]["base_url"].as_str()?;
@@ -108,8 +107,8 @@ impl Server {
         }
     }
 
-    /// The model's state, as in `loaded`, and none when the server tells none. `None` for Python to
-    /// say.
+    /// The model's state, as in `loaded`, and none when the server tells none. `None` for an answer
+    /// that is not understood.
     pub fn state(&self) -> Option<Option<String>> {
         let Said::Answer(listed) = self.get(&format!("{}/models", self.base), LISTED)? else {
             return Some(None);
@@ -135,14 +134,6 @@ impl Server {
         self.state().flatten()
     }
 
-    /// Its measurements, and none when it tells none. `None` for Python to ask.
-    pub fn measured(&self) -> Option<Value> {
-        match self.get("/metrics", MEASURED)? {
-            Said::Answer(measured) => Some(measured),
-            Said::Nothing => Some(Value::Null),
-        }
-    }
-
     /// Asks it to free the model, once, and whether it did. An answer that breaks off is none.
     pub fn unload(&self) -> bool {
         matches!(self.post("unload", FREED, &|| false), Came::Answer(_))
@@ -164,7 +155,7 @@ impl Server {
         request.map_or(Came::Broken, |request| self.send(request, wait, enough))
     }
 
-    /// What it answers. `None` for Python, when something came that is no plain answer in time.
+    /// What it answers. `None` when something came that is no plain answer in time.
     fn get(&self, path: &str, wait: Duration) -> Option<Said> {
         let request = Request::get(path).body(Full::default()).ok()?;
         match self.send(request, wait, &|| false) {
@@ -182,7 +173,7 @@ impl Server {
         wait: Duration,
         enough: &dyn Fn() -> bool,
     ) -> Came {
-        // Python's client sends no request without a key. The server would refuse it.
+        // The server would refuse a request without a key.
         if self.key.is_empty() {
             return Came::Nothing;
         }
@@ -292,8 +283,7 @@ impl AsyncWrite for Heard {
 }
 
 /// The key in the server's environment file, and none without the file. `None` for a file that
-/// others can read, or that holds more than plain text, and for a key that no request can carry:
-/// Python says so.
+/// others can read, or that holds more than plain text, and for a key that no request can carry.
 fn key(path: &Path) -> Option<String> {
     let Some(text) = files::read_private(path.to_str()?).ok()? else {
         return Some(String::new());

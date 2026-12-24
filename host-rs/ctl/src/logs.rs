@@ -1,4 +1,4 @@
-//! `jarvisctl logs` on the JSON log files, as `jarvis/logread.py` reads and shows them.
+//! `jarvisctl logs` on the JSON log files.
 
 use std::{
     collections::HashMap,

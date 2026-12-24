@@ -10,13 +10,13 @@
    {"code": 2, "out": "", "why": "unrecognized arguments: now"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words11]": [
-   {"code": 2, "out": {"command": "logs", "exit": 2, "ok": false, "output": []}, "why": "argument --limit: invalid int value: 'x'"}
+   {"code": 2, "out": {"command": "logs", "ok": false, "exit": 2, "output": []}, "why": "argument --limit: invalid int value: 'x'"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words12]": [
    {"code": 2, "out": "", "why": "argument --since: --since takes a number and a unit, like 30m, 2h or 1d, not 'soon'"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words13]": [
-   {"code": 2, "out": "", "why": "argument --level: invalid choice: 'bad' (choose from debug, info, warning, error, critical)"}
+   {"code": 2, "out": "", "why": "argument --level: invalid choice: 'bad' (choose from 'debug', 'info', 'warning', 'error', 'critical')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words14]": [
    {"code": 2, "out": "", "why": "unrecognized arguments: more"}
@@ -37,7 +37,7 @@
    {"code": 2, "out": "", "why": "unrecognized arguments: x"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words1]": [
-   {"code": 2, "out": {"command": "pause", "exit": 2, "ok": false, "output": []}, "why": "unrecognized arguments: --json"}
+   {"code": 2, "out": {"command": "pause", "ok": false, "exit": 2, "output": []}, "why": "unrecognized arguments: --json"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words20]": [
    {"code": 2, "out": "", "why": "the following arguments are required: --everything"}
@@ -49,22 +49,22 @@
    {"code": 2, "out": "", "why": "unrecognized arguments: now"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words3]": [
-   {"code": 2, "out": "", "why": "argument <command>: invalid choice: 'statu', maybe you meant 'status'? (choose from status, pause, resume, hush, model, profile, start, stop, restart, logs, archive, memory, forget, unload, doctor, update, uninstall, wake, tools, speed, voice, language, pc-audio, plugins, setup, spotify-login, migrate-paths, webchat, help, run, speech-test, say, speech)"}
+   {"code": 2, "out": "", "why": "argument <command>: invalid choice: 'statu', maybe you meant 'status'? (choose from 'status', 'pause', 'resume', 'hush', 'model', 'profile', 'start', 'stop', 'restart', 'logs', 'archive', 'memory', 'forget', 'unload', 'doctor', 'update', 'uninstall', 'wake', 'tools', 'speed', 'voice', 'language', 'pc-audio', 'plugins', 'setup', 'spotify-login', 'migrate-paths', 'webchat', 'help', 'run', 'speech-test', 'say', 'speech')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words4]": [
    {"code": 2, "out": "", "why": "argument value: a speed from 0.5 to 3, such as 1.25"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words5]": [
-   {"code": 2, "out": "", "why": "argument engine: invalid choice: 'on' (choose from livekit, azure)"}
+   {"code": 2, "out": "", "why": "argument engine: invalid choice: 'on' (choose from 'livekit', 'azure')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words6]": [
-   {"code": 2, "out": "", "why": "argument <command>: invalid choice: 'statu', maybe you meant 'status'? (choose from status, pause, resume, hush, model, profile, start, stop, restart, logs, archive, memory, forget, unload, doctor, update, uninstall, wake, tools, speed, voice, language, pc-audio, plugins, setup, spotify-login, migrate-paths, webchat, help, run, speech-test, say, speech)"}
+   {"code": 2, "out": "", "why": "argument <command>: invalid choice: 'statu', maybe you meant 'status'? (choose from 'status', 'pause', 'resume', 'hush', 'model', 'profile', 'start', 'stop', 'restart', 'logs', 'archive', 'memory', 'forget', 'unload', 'doctor', 'update', 'uninstall', 'wake', 'tools', 'speed', 'voice', 'language', 'pc-audio', 'plugins', 'setup', 'spotify-login', 'migrate-paths', 'webchat', 'help', 'run', 'speech-test', 'say', 'speech')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words7]": [
-   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'nothing' (choose from serve, allow, revoke, tier, usage, maintenance, filter, reset-usage)"}
+   {"code": 2, "out": "", "why": "argument <action>: invalid choice: 'nothing' (choose from 'serve', 'allow', 'revoke', 'tier', 'usage', 'maintenance', 'filter', 'reset-usage')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words8]": [
-   {"code": 2, "out": {"command": null, "exit": 2, "ok": false, "output": []}, "why": "argument <command>: invalid choice: 'nothing' (choose from status, pause, resume, hush, model, profile, start, stop, restart, logs, archive, memory, forget, unload, doctor, update, uninstall, wake, tools, speed, voice, language, pc-audio, plugins, setup, spotify-login, migrate-paths, webchat, help, run, speech-test, say, speech)"}
+   {"code": 2, "out": {"command": null, "ok": false, "exit": 2, "output": []}, "why": "argument <command>: invalid choice: 'nothing' (choose from 'status', 'pause', 'resume', 'hush', 'model', 'profile', 'start', 'stop', 'restart', 'logs', 'archive', 'memory', 'forget', 'unload', 'doctor', 'update', 'uninstall', 'wake', 'tools', 'speed', 'voice', 'language', 'pc-audio', 'plugins', 'setup', 'spotify-login', 'migrate-paths', 'webchat', 'help', 'run', 'speech-test', 'say', 'speech')"}
   ],
   "test_a_line_that_is_wrong_is_refused_for_the_same_reason[words9]": [
    {"code": 2, "out": "", "why": "unrecognized arguments: me"}

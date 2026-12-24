@@ -196,11 +196,9 @@ fn answer(environment: &Path, words: &[OsString], agent: bool) -> Done {
     let name = asked.command;
     let place = entered(python)?;
     let mut notes = Vec::new();
-    let done = match &*texts {
-        ["webchat", "serve", options @ ..] if !agent => {
-            webchat::serve(options, environment, &place)
-        }
-        _ => command(&asked, agent, &place, &mut notes),
+    let done = match !agent && serves(&asked) {
+        true => webchat::serve(&asked, environment, &place),
+        false => command(&asked, agent, &place, &mut notes),
     };
     Ok(match done {
         Ok(answer) => noted(notes, answer, agent),

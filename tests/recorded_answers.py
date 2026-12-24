@@ -1,10 +1,12 @@
-"""What Python's `jarvisctl` said, did and left: written down, and the program is held to it.
+"""What `jarvisctl` says, does and leaves: written down, and the program is held to it.
 
 A test asks for what is kept with the `recorded` fixture. The answers of a test file are in
 `fixtures/jarvisctl/<file>.json`, by the test and in the order in which it asks for them. What
 differs from one run to the next has a name in their place, such as `{tmp}` for the test's folder.
 
-`JARVIS_ANSWERS=python` asks Python as well, holds the program to that, and writes it down.
+They were recorded from `jarvisctl` as it was in Python. After a change that is meant,
+`JARVIS_ANSWERS=program` writes down what the program answers now: read that diff line by line,
+for nothing else says that it is right.
 """
 
 from __future__ import annotations
@@ -27,11 +29,11 @@ import pytest
 from jarvis import contract
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Generator
 
 ROOT = Path(__file__).resolve().parent.parent
 FOLDER = ROOT / "tests" / "fixtures" / "jarvisctl"
-WRITES = os.environ.get("JARVIS_ANSWERS", "")
+IS_WRITING = os.environ.get("JARVIS_ANSWERS", "") == "program"
 # A port that the system gave: the ones a test names itself are lower.
 PORT = re.compile(
     r"(?:(?<=127\.0\.0\.1:)|(?<=\bport = )|(?<=\"port\": ))(?:3[2-9]|4\d|5\d|6[0-5])\d{3}\b"
@@ -181,11 +183,6 @@ class Recorded:
         self.answers: list[Plain] = []
         self.at = 0
 
-    @property
-    def sides(self) -> int:
-        """How many are asked: the program, and Python only to write down what it says."""
-        return 2 if WRITES == "python" else 1
-
     def hide(self, what: object, name: str) -> None:
         """Have `{name}` stand for something that is another in the next run."""
         self.names.append((str(what), f"{{{name}}}"))
@@ -227,24 +224,20 @@ class Recorded:
         # The model server's picture reader gets half of the computer's processors.
         return "{threads}" if name == "threads" and value == THREADS else self.plain(value)
 
-    def python(self, ask: Callable[[], object]) -> Any:  # ruff: ignore[any-type] - as the test asked for it
-        """Return what Python answered here, as `plain` has it."""
-        if WRITES == "python":
-            self.answers.append(json.loads(json.dumps(self.plain(ask()))))
-            return self.answers[-1]
+    def same(self, got: object) -> None:
+        """Hold what the program did to what is kept."""
+        now = self.plain(got)
+        if IS_WRITING:
+            self.answers.append(json.loads(json.dumps(now)))
+            return
         kept = _written(self.file).get(self.test, [])
         assert self.at < len(kept), f"nothing is kept for answer {self.at} of {self.test}"
         self.at += 1
-        return kept[self.at - 1]
-
-    def same(self, got: object, ask: Callable[[], object]) -> None:
-        """Hold what the program did to what Python did."""
-        kept, now = self.python(ask), self.plain(got)
-        assert now == kept, _unlike(kept, now)
+        assert now == kept[self.at - 1], _unlike(kept[self.at - 1], now)
 
     def ended(self) -> None:
         """Write what was asked, or see that nothing kept was left out."""
-        if WRITES == "python":
+        if IS_WRITING:
             if self.answers:
                 _write(self.file, self.test, self.answers)
             return
@@ -256,7 +249,7 @@ class Recorded:
 def recorded(
     request: pytest.FixtureRequest, hermetic: list[str], tmp_path: Path
 ) -> Generator[Recorded]:
-    """What Python answered in this test."""
+    """What is kept of this test."""
     name = cast("pytest.Function", request.node).name
     answers = Recorded(FOLDER / f"{request.path.stem.removeprefix('test_')}.json", name)
     del hermetic  # it gives the test a home, and folders beside that

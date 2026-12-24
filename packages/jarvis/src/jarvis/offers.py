@@ -16,7 +16,6 @@ if TYPE_CHECKING:
 
 # Every front end and the channel it uses: its limits, and what it can show.
 FRONTS: Final[dict[str, str]] = operationdata.INDEX["fronts"]
-FLAGS: Final = frozenset[str](operationdata.INDEX["flags"])
 
 
 @dataclass(frozen=True, slots=True)

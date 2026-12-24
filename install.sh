@@ -137,6 +137,17 @@ is_own() {
   done
 }
 
+# The folders from $1 up to the checkout that others can write to, each as a word for a shell.
+open_at() {
+  local path mode
+  path=$(readlink -f -- "$1") || return 0
+  while [[ ${path}/ == "${checkout}"/* ]]; do
+    mode=$(stat -c %a -- "${path}") || return 0
+    ((8#${mode} & 8#22)) && printf ' %q' "${path}"
+    path=${path%/*}
+  done
+}
+
 # Whether the file $1 is what the sums beside it say of the program $2.
 has_its_sum() {
   local found
@@ -328,7 +339,7 @@ busy() {
 
 # Puts the Rust programs of `${checkout}` right. $3 is `new` for those of a new install.
 repair_programs() {
-  local state=$1 dry=$2 how=${3-} target builds release digest sums lock folder name why='' first was in_use=0
+  local state=$1 dry=$2 how=${3-} target builds release digest sums lock folder name why='' first shared was in_use=0
   local -a names=() left
   umask 022
   [[ -f ${checkout}/contracts/programs.json ]] || die "no Jarvis checkout: ${checkout}"
@@ -345,8 +356,10 @@ repair_programs() {
   [[ ${digest} =~ ^[0-9a-f]{64}$ ]] || die 'the sources of the Rust programs cannot be read.'
   [[ -d ${target} || ${dry} == 1 ]] || mkdir -- "${target}" || die "cannot write to ${checkout}."
   for folder in "${target}" "${builds}" "${release}"; do
-    [[ ! -e ${folder} ]] || is_own "${folder}" \
-      || die "${folder} leads out of the checkout, or others can write to it. Nothing there is started. Mend that first (chmod go-w)."
+    if [[ ! -e ${folder} ]] || is_own "${folder}"; then continue; fi
+    shared=$(open_at "${folder}")
+    [[ -n ${shared} ]] || die "${folder} leads out of the checkout, or is not yours. Nothing there is started. Mend that first."
+    die "others can write to the folders of the programs, so nothing there is started. Forbid that first: chmod go-w${shared}"
   done
   if [[ ${dry} != 1 ]]; then
     (umask 077 && mkdir -p -- "${state}/jarvis-host") || die "cannot write to ${state}."
@@ -513,10 +526,13 @@ main() {
       git_status=$(git -C "${checkout}" status --porcelain --untracked-files=all) || die 'could not read the checkout status.'
       [[ -z ${git_status} ]] || die 'the Jarvis checkout has local changes. Commit or move them before rerunning.'
       if [[ -x ${jarvis} ]]; then
+        # What is behind its checkout, after a `git pull` by hand say, cannot answer for it: first
+        # its environment is brought to it and then, if there still is no answer, its programs.
+        (cd -- "${checkout}" && UV_PROJECT_ENVIRONMENT="${checkout}/.venv" uv sync --locked)
         local code=0
-        "${jarvis}" setup --has-run-config || code=$?
-        if ((code == 127)); then # it has no program that can answer
-          (right_programs "${state}" 0 new)
+        "${jarvis}" setup --has-run-config 2>/dev/null || code=$?
+        if ((code > 1)); then
+          [[ ! -f ${checkout}/contracts/programs.json ]] || (right_programs "${state}" 0 new)
           code=0
           "${jarvis}" setup --has-run-config || code=$?
         fi
@@ -532,6 +548,7 @@ main() {
       run git -C "${checkout}" symbolic-ref --quiet --short HEAD
       run git -C "${checkout}" status --porcelain --untracked-files=all
       if [[ -x ${jarvis} ]]; then
+        run env UV_PROJECT_ENVIRONMENT="${checkout}/.venv" uv sync --locked --project "${checkout}"
         run "${jarvis}" setup --has-run-config
         has_config=1
       fi

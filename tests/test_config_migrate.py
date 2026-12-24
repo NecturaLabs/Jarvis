@@ -38,7 +38,6 @@ def test_a_file_without_a_schema_version_is_read_as_the_current_one(tmp_path: Pa
     path.write_text("[audio]\nspeech_speed = 1.1\n", encoding="utf-8")
 
     assert config.load(path).audio.speech_speed == pytest.approx(1.1)
-    assert config.pending_migration(path) is None
 
 
 @pytest.mark.parametrize("version", ["99", '"2"', "0", "true", "1.5"])
@@ -58,18 +57,6 @@ def test_a_newer_file_says_how_to_recover(tmp_path: Path) -> None:
         config.load(path)
 
 
-def test_pending_migration_says_what_the_next_save_writes(tmp_path: Path) -> None:
-    path = tmp_path / "config.toml"
-    path.write_text("schema_version = 1\n", encoding="utf-8")
-
-    done = config.pending_migration(path)
-
-    assert done is not None
-    assert done.found == 1
-    assert any("bypass_consent" in note for note in done.notes)
-    assert path.read_text(encoding="utf-8") == "schema_version = 1\n"  # nothing written
-
-
 def test_saving_an_older_file_writes_it_forward_and_keeps_the_old_one(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     old = "# mine\nschema_version = 1\n[audio]\nspeech_speed = 1.1\n"
@@ -85,7 +72,6 @@ def test_saving_an_older_file_writes_it_forward_and_keeps_the_old_one(tmp_path: 
     backup = config.backup_file(path, 1)
     assert backup.read_text(encoding="utf-8") == old
     assert backup.stat().st_mode & 0o777 == 0o600
-    assert config.pending_migration(path) is None
     assert config.load(path) == cfg
 
 
@@ -151,10 +137,6 @@ def test_the_schema_2_fixture_loads_with_nothing_that_asks(tmp_path: Path) -> No
     cfg = config.load(path)
 
     assert cfg.boundaries.classes == {"reddit_search": "deny"}
-    pending = config.pending_migration(path)
-    assert pending is not None
-    assert 'boundaries.classes.web_fetch = "confirm" removed: it runs now' in pending.notes
-    assert "audio.confirm_key_s removed: nothing asks before acting any more" in pending.notes
 
 
 def test_a_second_save_keeps_the_first_backup(tmp_path: Path) -> None:

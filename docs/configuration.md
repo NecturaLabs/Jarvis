@@ -214,6 +214,10 @@ files. If the old environment cannot be synced, rollback still tries to start ea
 and reports both failures. If another program edits the checkout during an update, rollback can stop
 and report the previous commit for manual recovery.
 
+With no newer commit, `--apply` asks `uv sync --locked --check` whether the checkout's `.venv` is the one its lockfile
+asks for, which it may not be after a `git pull` by hand. If it is not, `--apply` brings it up to date with the same steps
+and says so. If it is, nothing restarts. `jarvisctl update` only says which of the two it is.
+
 Before it moves the checkout, `--apply` gets the Rust programs of the new version ready, while the services still run
 ([ADR 0077](adr/0077-builds-of-the-rust-programs.md)). It downloads the build that this repository publishes for x64
 Linux and checks its SHA-256 and GitHub's attestation. That needs `curl` and `gh` (`sudo pacman -S github-cli`), but
@@ -1436,7 +1440,7 @@ After its sources change, it is not used until there is a new build.
 
 | Key | Default | Allowed | What it does |
 |---|---|---|---|
-| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. Without a usable program Python does. For the accounts of Jarvis Web `jarvis-web` always does it itself. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. `jarvisctl spotify-login` stays on Python. |
+| `spotify` | `"rust"` | `"rust"`, `"python"` | With `"rust"` `jarvis-tools` does every Spotify operation and renews the login. Without a usable program Python does. For the accounts of Jarvis Web `jarvis-web` always does it itself. A command the program had when it crashed is not sent again, and Jarvis says that it may have run. |
 | `gate` | `"rust"` | `"python"`, `"compare"`, `"rust"` | What decides whether a tool call may run. With `"python"` Python does. With `"compare"` `jarvis-tools` is asked about each call as well, after Python has decided and without anything waiting for it. When the two differ, the log gets one line, `gate.differed`, with the name of the tool and what each side said, and Python's decision holds. The line has nothing of the call or of your words. With `"rust"` `jarvis-tools` decides alone, by the same rules and with the same words, in a program of its own. **Python never decides in its place**: while there is no usable program, or when it does not answer within 5 seconds, the call is refused, Jarvis says that it could not decide, and the log gets `gate.unanswered`. The next call starts the program again. `jarvisctl doctor` fails when the program cannot be used. In Jarvis Web Python still decides with `"rust"`, and the program is asked as with `"compare"`. What your words allow in a web chat is not compared. |
 | `program` | `""` | a whole path, or one from `~` | The `jarvis-tools` to start. Empty: the one built in the checkout, `host-rs/target/release/jarvis-tools`. |
 
