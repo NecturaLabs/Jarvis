@@ -116,6 +116,8 @@
     "why": "The engine refuses such a call first, in its own words. The audit has one event for it.",
     "covered_by": [
       "host-rs/agent/tests/run.rs::a_call_that_the_engine_refuses_is_in_the_log_as_what_it_is",
+      "host-rs/agent/tests/run.rs::arguments_that_are_no_valid_object_never_run",
+      "host-rs/agent/tests/run.rs::a_call_with_a_wrong_argument_is_told_which_ones_its_tool_takes",
       "host-rs/agent/tests/run.rs::a_tool_that_does_not_exist_is_named_in_no_log",
       "cli-rs/process/tests/process.rs::a_tool_that_was_not_offered_does_not_run",
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed"

@@ -795,6 +795,44 @@ fn marks_of_the_history_that_the_model_copied_are_not_shown() {
 }
 
 #[test]
+fn arguments_that_are_no_valid_object_never_run() {
+    let deep = "[".repeat(100_000);
+    let long = "1".repeat(5000);
+    for arguments in [
+        "{",
+        &deep,
+        &long,
+        r#"{"when": NaN}"#,
+        "5",
+        r#"["now"]"#,
+        r#""now""#,
+    ] {
+        let call = json!({"id": "a", "type": "function",
+            "function": {"name": "weather", "arguments": arguments}});
+        let wrong: Answers =
+            Box::new(move |_, _| Ok(answer(json!({"tool_calls": [call]}), "tool_calls")));
+        let after = Ask::default().run(vec![wrong, replies("Sorry.")], nothing);
+        let start: String = arguments.chars().take(20).collect();
+        assert_eq!(after.finish()["reply"], "Sorry.", "{start}");
+        assert_eq!(after.line("tool_rejected")["op"], "weather", "{start}");
+        assert!(!after.events().contains(&"tool_call"), "{start}");
+    }
+}
+
+#[test]
+fn a_call_with_a_wrong_argument_is_told_which_ones_its_tool_takes() {
+    let answers = vec![
+        calls(&[("weather", json!({"path": "x"}))]),
+        replies("Sorry."),
+    ];
+    let after = Ask::default().run(answers, nothing);
+    let why = after.line("tool_rejected")["reason"].as_str().unwrap();
+    assert!(why.contains("path") && why.contains("when"), "{why}");
+    let read = after.read();
+    assert!(read.contains("path") && read.contains("when"), "{read}");
+}
+
+#[test]
 fn a_stop_ends_the_request_while_the_model_writes() {
     let stop = Stop::default();
     let user = stop.clone();
