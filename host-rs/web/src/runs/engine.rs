@@ -19,6 +19,7 @@ use std::{
 use anyhow::Context as _;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use jarvis_contracts::TEXTS;
+use jarvis_model::spent::Spent;
 use jarvis_program::log::{Event, Level};
 use jarvis_tools_web::wire::{Later, Wire};
 use serde::Deserialize;
@@ -548,6 +549,7 @@ impl Engines {
             kept: VecDeque::new(),
             saved: 0,
             answers: None,
+            spent: Spent::default(),
             inbox,
         })
     }
@@ -630,6 +632,8 @@ pub struct Engaged<'a> {
     saved: usize,
     /// Who waits for an answer about a video.
     answers: Option<oneshot::Sender<Object>>,
+    /// What its calls to the model used until now.
+    pub spent: Spent,
     inbox: &'a Inbox,
 }
 
@@ -701,6 +705,7 @@ impl Engaged<'_> {
                 ("checkpoint", state.into())
             }
             TurnEvent::Spent(spent) => {
+                self.spent += spent;
                 let counts = [spent.prompt, spent.completion, spent.cached];
                 ("spent", json!(counts))
             }
@@ -712,8 +717,9 @@ impl Engaged<'_> {
         json!({"say": "told", "kind": kind, "value": value})
     }
 
-    /// Ends a request that nobody follows any more. Nothing it does is kept from here on.
-    pub async fn end(mut self) {
+    /// Ends a request that nobody follows any more. Nothing it does is kept from here on, but what it
+    /// used counts.
+    pub async fn end(mut self) -> Spent {
         self.stop();
         let ends = async {
             while self.next().await.is_some() {
@@ -722,6 +728,7 @@ impl Engaged<'_> {
             }
         };
         let _ = timeout(ENDS, ends).await;
+        self.spent
     }
 }
 
@@ -743,6 +750,7 @@ mod tests {
             kept: VecDeque::new(),
             saved: 0,
             answers: None,
+            spent: Spent::default(),
             inbox: &inbox,
         };
         engaged.saved(); // of no checkpoint
