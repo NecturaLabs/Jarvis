@@ -81,8 +81,6 @@ def _happens(request: Request, one: Json) -> None:
             request.ran(tool, args)
         case {"said": words}:
             request.added(words)
-        case {"inspected": _}:  # only Rust's engine of the web chat keeps which files it looked at
-            pass
         case {"taken_over": heard}:
             request.take_over(heard, pc_overlap=one["overlap"])
         case _:
@@ -168,15 +166,7 @@ def decided(case: Json) -> Json:
     return {"runs": False, **_told(found), "audit": lines}
 
 
-# What a request looked at allows this one, and only Rust keeps that.
-OF_RUST = {"web chat: a file that another imports"}
-
-
-@pytest.mark.parametrize(
-    "case",
-    [case for case in CALLS["calls"] if case["name"] not in OF_RUST],
-    ids=itemgetter("name"),
-)
+@pytest.mark.parametrize("case", CALLS["calls"], ids=itemgetter("name"))
 def test_a_call_runs_or_not_as_the_shared_case_says(case: Json) -> None:
     given = copy.deepcopy(case)
     assert decided(case) == case["answer"]
