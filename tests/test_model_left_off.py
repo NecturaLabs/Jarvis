@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 import pytest
+from python_commands import main as python_main
 
 from jarvis import config, paths
 from jarvis.agent import Agent, Hooks
@@ -274,7 +275,7 @@ def test_a_typed_question_asks_whether_the_model_was_turned_off(
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO())
 
-    assert main(["-p", "hi"]) == 0
+    assert python_main(["-p", "hi"]) == 0
 
     assert asked == [StrataUnits.turned_off]
 
@@ -292,7 +293,7 @@ def test_the_voice_service_asks_whether_the_model_was_turned_off(
 
     monkeypatch.setattr(cli_run, "build", build)
 
-    assert main(["run"]) == 2
+    assert python_main(["run"]) == 2
     assert found == [StrataUnits.turned_off]
 
 

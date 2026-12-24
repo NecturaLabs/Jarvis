@@ -179,6 +179,21 @@ impl Argument {
         self.options.first().unwrap_or(&self.name)
     }
 
+    /// Its name as a program reads it.
+    fn attribute(&self) -> String {
+        self.key().trim_start_matches('-').replace('-', "_")
+    }
+
+    /// Its value, a number where it is one.
+    fn typed(&self, value: &str) -> Value {
+        let number = match &*self.kind {
+            "int" | "count" => value.parse::<i64>().ok().map(Value::from),
+            "speed" => value.parse::<f64>().ok().map(Value::from),
+            _ => None,
+        };
+        number.unwrap_or_else(|| value.into())
+    }
+
     /// What it is called when something is wrong with it.
     fn called(&self) -> String {
         match &self.options[..] {

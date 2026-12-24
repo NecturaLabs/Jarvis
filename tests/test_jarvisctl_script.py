@@ -666,16 +666,3 @@ def test_the_package_puts_the_script_beside_python() -> None:
 
     assert installed.read_text(encoding="utf-8") == SCRIPT.read_text(encoding="utf-8")
     assert os.access(installed, os.X_OK)
-
-
-def test_python_goes_by_the_commands_name() -> None:
-    """A list of programs shows `jarvisctl`, as it did when this was a script of Python's."""
-    code = (
-        "import runpy, sys, jarvis_host.cli.start as start\n"
-        "start.main = lambda: print(open('/proc/self/comm').read(), end='')\n"
-        "runpy.run_module('jarvis_host.cli', run_name='__main__')\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60
-    )
-    assert (done.stdout, done.returncode) == ("jarvisctl\n", 0), done.stderr

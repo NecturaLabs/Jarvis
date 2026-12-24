@@ -25,6 +25,8 @@ from zipfile import ZipFile
 
 import numpy as np
 import pytest
+from python_commands import main as python_main
+from python_commands import spoken
 from strata_fixture import engine_run_config, install_engine
 
 from jarvis import (
@@ -467,9 +469,9 @@ def test_archive_keeps_each_new_ask_in_its_own_transcript(
     monkeypatch.setattr(cli_frontends, "build", build)
     AuditLog(paths.audit_file()).record("request", via="ask", text="Older request")
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert main(["-p", "First request"]) == 0
+    assert python_main(["-p", "First request"]) == 0
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert main(["-p", "Second request"]) == 0
+    assert python_main(["-p", "Second request"]) == 0
     destination = home / "archive.zip"
     assert main(["archive", str(destination)]) == 0
 
@@ -1885,7 +1887,7 @@ def _cmd_run(
             body(run, should_stop)
 
     monkeypatch.setattr(voice_module, "VoiceLoop", Loop)
-    return run, main(["run"])
+    return run, python_main(["run"])
 
 
 @pytest.mark.parametrize("on", [False, True])
@@ -2831,7 +2833,7 @@ def test_jarvis_ask_on_a_terminal_shows_how_the_answer_is_going(
     monkeypatch.setattr(cli_entry.sys, "stderr", shown)
 
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert main(["-p", "think"]) == 0
+    assert python_main(["-p", "think"]) == 0
 
     assert shown.getvalue() == "Thinking · about 120 tokens · 40 tok/s\n"
     assert capsys.readouterr().out == "Done.\n"
@@ -2851,7 +2853,7 @@ def test_jarvis_ask_that_is_piped_shows_no_progress(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(cli_entry.sys, "stderr", io.StringIO())
 
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert main(["-p", "think"]) == 0
+    assert python_main(["-p", "think"]) == 0
 
     assert seen[0].progress is None  # nothing to show it on: the model is not asked to stream
 
@@ -3177,7 +3179,7 @@ def test_a_speech_test_score_reports_and_saves_each_result_privately(
     given = _fake_jarvis(monkeypatch, "play grass harbor")
     out = home / "score.json"
 
-    code = main(["speech-test", "score", "--dir", str(folder), "--out", str(out), "--no-hint"])
+    code = spoken("speech-test", action="score", dir=folder, out=out, no_hint=True)
 
     assert code == 0
     assert "names heard 0 of 1" in capsys.readouterr().out
@@ -3191,8 +3193,8 @@ def test_a_speech_test_score_can_try_another_engine_and_model(
 ) -> None:
     given = _fake_jarvis(monkeypatch, "")
 
-    assert main(["speech-test", "score", "--dir", str(home / "none"), "--engine", "parakeet"]) == 0
-    assert main(["speech-test", "score", "--dir", str(home / "none"), "--model", "base.en"]) == 0
+    assert spoken("speech-test", action="score", dir=home / "none", engine="parakeet") == 0
+    assert spoken("speech-test", action="score", dir=home / "none", model="base.en") == 0
 
     assert (given[0].audio.transcribe_engine, given[1].audio.transcribe_model) == (
         "parakeet",
@@ -3203,16 +3205,16 @@ def test_a_speech_test_score_can_try_another_engine_and_model(
 
 @pytest.mark.parametrize(
     ("options", "asked"),
-    [([], True), (["--engine", "gguf"], False), (["--model", "base.en"], False)],
+    [({}, True), ({"engine": "gguf"}, False), ({"model": "base.en"}, False)],
 )
 def test_a_speech_test_of_another_engine_or_model_is_not_heard_by_the_speech_server(
-    home: Path, monkeypatch: pytest.MonkeyPatch, options: list[str], asked: bool
+    home: Path, monkeypatch: pytest.MonkeyPatch, options: dict[str, str], asked: bool
 ) -> None:
     given = _fake_jarvis(monkeypatch, "")
     server = "http://127.0.0.1:8178"
     config.save(config.Config(audio=config.AudioConfig(speech_server=server)))
 
-    assert main(["speech-test", "score", "--dir", str(home / "none"), *options]) == 0
+    assert spoken("speech-test", action="score", dir=home / "none", **options) == 0
 
     assert given[0].audio.speech_server == (server if asked else "")
 
@@ -3226,9 +3228,9 @@ def test_a_speech_test_score_leaves_the_settings_of_a_running_jarvis_alone(
     running.parent.mkdir(parents=True, exist_ok=True)
     running.write_text("# Jarvis's own\n")
     model = "/m/p.gguf"
-    args = ["speech-test", "score", "--dir", str(home / "none"), "--engine", "parakeet"]
+    given = {"dir": home / "none", "engine": "parakeet", "model": model}
 
-    assert main([*args, "--model", model]) == 0
+    assert spoken("speech-test", action="score", **given) == 0
 
     assert running.read_text() == "# Jarvis's own\n"
     tried = tomllib.loads((paths.config_dir() / "voxtype-speech-test.toml").read_text())
@@ -3251,9 +3253,9 @@ def test_a_speech_test_says_when_a_model_path_cannot_go_in_voxtype_settings(
 ) -> None:
     """A path given on the command line can hold bytes that are not UTF-8; no traceback."""
     _fake_build(monkeypatch)
-    args = ["speech-test", "score", "--dir", str(home / "none"), "--engine", "parakeet"]
+    given = {"dir": home / "none", "engine": "parakeet", "model": "/m/\udcff.gguf"}
 
-    assert main([*args, "--model", "/m/\udcff.gguf"]) == 1
+    assert spoken("speech-test", action="score", **given) == 1
 
     assert "UTF-8" in capsys.readouterr().err
 
@@ -3266,13 +3268,13 @@ def test_a_speech_test_compares_two_saved_scores(
     first.write_text(json.dumps([{**row, "errors": 1, "name_heard": False}]), encoding="utf-8")
     second.write_text(json.dumps([{**row, "errors": 0, "name_heard": True}]), encoding="utf-8")
 
-    assert main(["speech-test", "compare", str(first), str(second)]) == 0
+    assert spoken("speech-test", action="compare", scores=[first, second]) == 0
 
     assert "0 heard only by the first, 1 only by the second (p = 1.000" in capsys.readouterr().out
 
 
 def test_a_speech_test_compare_needs_two_scores(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["speech-test", "compare", "only-one.json"]) == 2
+    assert spoken("speech-test", action="compare", scores=["only-one.json"]) == 2
 
     assert "two score files" in capsys.readouterr().err
 
@@ -3301,7 +3303,7 @@ def test_a_speech_test_records_the_cards_with_music_marked_and_lets_the_mic_go(
     monkeypatch.setattr("builtins.input", answer)
     folder = home / "set"
 
-    assert main(["speech-test", "record", "--dir", str(folder), "--count", "3", "--music"]) == 0
+    assert spoken("speech-test", action="record", dir=folder, count=3, music=True) == 0
 
     saved = speechtest.read_set(folder)
     assert [entry["music"] for entry in saved] == [True]
@@ -3325,20 +3327,10 @@ def test_a_speech_test_will_not_record_while_jarvis_is_listening(
     monkeypatch.setattr(cli_speech.control, "send", send)
     monkeypatch.setattr(cli_speech, "_listener", listener)
 
-    assert main(["speech-test", "record", "--dir", str(home / "set")]) == 1
+    assert spoken("speech-test", action="record", dir=home / "set") == 1
 
     assert "jarvisctl pause" in capsys.readouterr().err
     assert not opened
-
-
-@pytest.mark.parametrize("count", ["0", "-2", "many"])
-def test_a_speech_test_needs_a_positive_count(
-    count: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with pytest.raises(SystemExit):
-        main(["speech-test", "record", "--count", count])
-
-    assert "--count" in capsys.readouterr().err
 
 
 def test_a_speech_test_compare_says_when_a_score_cannot_be_read(
@@ -3347,7 +3339,7 @@ def test_a_speech_test_compare_says_when_a_score_cannot_be_read(
     broken = tmp_path / "broken.json"
     broken.write_text("{not json", encoding="utf-8")
 
-    assert main(["speech-test", "compare", str(broken), str(tmp_path / "missing.json")]) == 2
+    assert spoken("speech-test", action="compare", scores=[broken, tmp_path / "missing.json"]) == 2
 
     assert "could not be read" in capsys.readouterr().err
 
@@ -3370,7 +3362,7 @@ def test_a_speech_test_records_while_jarvis_is_paused(
     monkeypatch.setattr(cli_speech, "_listener", listener)
     monkeypatch.setattr("builtins.input", lambda _prompt="": "q")
 
-    assert main(["speech-test", "record", "--dir", str(home / "set")]) == 0
+    assert spoken("speech-test", action="record", dir=home / "set") == 0
     assert opened == [True]
 
 
@@ -3380,7 +3372,7 @@ def test_a_speech_test_compare_says_when_a_score_has_the_wrong_shape(
     odd = tmp_path / "odd.json"
     odd.write_text('{"id": "0001"}', encoding="utf-8")
 
-    assert main(["speech-test", "compare", str(odd), str(odd)]) == 2
+    assert spoken("speech-test", action="compare", scores=[odd, odd]) == 2
 
     assert "could not be read" in capsys.readouterr().err
 

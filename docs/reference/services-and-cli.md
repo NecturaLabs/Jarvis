@@ -10,6 +10,12 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 **Must not.** Switch off how Jarvis answers (`no_action`, `think_harder`, `stay_quiet`, `use_tools`).
 
+### `cli/__main__.py`
+
+**Owns.** What `jarvis-ctl` has Python do: `run`, `speech`, `say`, `speech-test`, `-p` and `webchat serve`. It takes what was read of the line, as the command alone, a request, options in full or JSON by name, and answers an agent in one line for `say`. A command is loaded once it is asked for.
+
+**Must not.** Read a command line: `host-rs/line` does, by `contracts/jarvisctl.json`.
+
 ### `cli/start.py`
 
 **Owns.** `main`: it reads the command line, then loads `cli/entry.py`, so `--version`, `--help` and a mistyped line load no command.

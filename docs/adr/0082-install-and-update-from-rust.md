@@ -88,3 +88,15 @@ see that the Rust programs are there. Until now it started the new Python for th
   one Python did `update` and `restart`. Now it says for each cause what mends it, and ends with 127. `install.sh --programs`
   is the way back for all of them but one: a program that others could have written is never started, and the script
   names the `chmod` that ends that. `health` fails for such a checkout, so an update goes back while the old way still works.
+
+## Amendment (2026-12-24): Python reads no command line
+
+`jarvis-ctl` had read a line and then gave it to Python, which read it again with a parser of its own, from the same
+contract. Both had to agree on every shortened option and every number.
+
+- **Python gets what was read, not the line.** `python -P -m jarvis_host.cli` takes five forms: `run`, `speech`, `-p` with
+  the request, `webchat serve` with its options in full, and `say` or `speech-test` with every argument by its name, as one
+  JSON object. Any other line is refused, with what to run instead.
+- **`run`, `speech` and `webchat serve` look as they did**, so a program that is behind its checkout still starts the services.
+- **`say` and `speech-test` need the program of their checkout**, as every other command does: the names of the arguments
+  belong to one version. Until now an older program started them all the same.

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from python_commands import main as python_main
 from strata_fixture import engine_run_config, install_engine
 from test_remote import KEY, LISTED, TUNNEL
 from told_about import facts, needs_program, told_about
@@ -907,7 +908,7 @@ def test_the_key_never_reaches_logs_audit_or_error_text(
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert cli.main(["-p", "hello"]) == 0
+    assert python_main(["-p", "hello"]) == 0
     seen = capsys.readouterr()
     assert "remote model server" in seen.out
     assert SENTINEL not in seen.out + seen.err

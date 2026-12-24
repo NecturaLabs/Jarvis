@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from python_commands import main as python_main
 from strata_fixture import engine_run_config, install_engine
 
 from jarvis import config, paths
@@ -686,7 +687,7 @@ def test_an_unreachable_remote_model_prints_what_failed(
 
     _fake_strata(monkeypatch, httpx.MockTransport(refuse))
     monkeypatch.setattr("sys.stdin", io.StringIO())
-    assert cli.main(["-p", "hello"]) == 0
+    assert python_main(["-p", "hello"]) == 0
     assert "remote model server" in capsys.readouterr().out
 
 
