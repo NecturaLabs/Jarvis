@@ -28,7 +28,7 @@
     "why": "The test's model says the owner's words from a streamed piece, and it shows them by `preview`, which only Jarvis Web does. So they never come here.",
     "covered_by": [
       "cli-rs/process/tests/process.rs::words_that_come_while_a_call_is_prepared_come_before_it",
-      "tests/test_engineagent_wire.py::test_a_call_waits_for_words_that_came_first"
+      "host-rs/agent/tests/run.rs::a_call_that_words_came_before_does_not_run"
     ],
     "tests": [
       "test_agent_steer.py::test_a_typed_steer_still_holds_back_a_real_call_not_yet_run"
