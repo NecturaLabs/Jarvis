@@ -20,7 +20,6 @@ from jarvis.operations import Operation, Registry
 from jarvis.policy import OpClass
 from jarvis_host import modes as mode_state
 from jarvis_host import privacy, services, toolprogram, voiceagent
-from jarvis_host.activity import VOICE_VIA
 from jarvis_host.media import download
 from jarvis_host.modelclient import SetupError, chosen_model
 from jarvis_host.pc import hearing
@@ -195,6 +194,8 @@ def build(config: Config, parts: Parts, model_off: Callable[[], bool] | None = N
         SetupError: the model server's key is missing, or `boundaries.classes` names a tool that
             there is not, or turns one off that is always needed.
     """
+    from jarvis_host.activity import VOICE_VIA  # ruff: ignore[import-outside-top-level] - a plain tool import loads no activity module
+
     if config.strata.mode == "backend":
         raise SetupError(services.said("serves_only"))
     config, model = chosen_model(config, model_off)
