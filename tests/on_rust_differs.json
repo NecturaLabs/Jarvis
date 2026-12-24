@@ -195,6 +195,7 @@
       "host-rs/model/src/calls.rs::each_call_has_a_turn_of_its_own_in_the_order_they_came",
       "host-rs/web/src/engine/turn/tests.rs::a_request_can_be_stopped_while_it_waits_for_the_model",
       "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says",
+      "cli-rs/engine/src/agent/room_tests.rs::a_page_that_a_summary_took_in_stays_text_from_outside",
       "host-rs/web/src/engine/turn/start.rs::a_budget_that_is_none_is_left_out"
     ],
     "tests": [
@@ -264,6 +265,7 @@
       "host-rs/agent/tests/window.rs::ordinary_words_that_were_typed_stay_readable_and_a_password_among_them_does_not",
       "host-rs/agent/tests/request.rs::what_the_voice_service_changed_holds_from_the_next_request_on",
       "host-rs/agent/tests/request.rs::a_request_goes_on_in_the_mode_it_asked_for",
+      "cli-rs/engine/src/agent/room_tests.rs::a_chat_keeps_how_dense_the_server_says_its_words_are",
       "host-rs/agent/tests/window.rs::a_change_of_mode_is_told_and_the_request_begins_anew_there"
     ],
     "tests": [
