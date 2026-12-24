@@ -26,14 +26,15 @@ use regex_lite::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::{
+    runtime::Handle,
     sync::Semaphore,
-    task::spawn_blocking,
+    task::{JoinHandle, spawn_blocking},
     time::{error::Elapsed, timeout},
 };
 
 use jarvis_reader::{self as reader, Reader};
 
-use super::recent::Recent;
+use super::{calls::guessed_tokens, recent::Recent};
 use crate::{
     api::{Answer, Api, Halt, Said, places::Kind},
     door::Wanted,
@@ -284,20 +285,63 @@ impl Line {
         // One that is off has nobody wait, and the turn is free for others.
         let is_off = |why: &Trouble| *why == Trouble::Unreached;
         let client = Client::new(Arc::clone(model), served, Box::new(is_off));
+        let size = Spent {
+            prompt: guessed_tokens(&question.to_string()),
+            completion: 0,
+            cached: 0,
+        };
         let question = Question::of_the_filter(question).pinned();
+        let mut owed = Owed {
+            api: Arc::clone(&self.api),
+            account: self.account.clone(),
+            client: &client,
+            spent: Some(size),
+        };
         let answer = client.ask(&question, &mut |_| ()).await;
         drop(ticket);
-        let answer = answer.map_err(|why| anyhow::anyhow!("{why:?}"))?;
-        let (api, account) = (Arc::clone(&self.api), self.account.clone());
-        let spent = Spent::read(&answer["usage"]);
-        let counted = spawn_blocking(move || api.usage.record(&account, spent, "", "cli")).await;
-        if !matches!(counted, Ok(Ok(()))) {
-            Event::new(Level::Error, "web.refused", "A question was not counted")
-                .code("account", &self.account)
-                .code("reason", "unrecorded")
-                .write();
+        if let Ok(answer) = &answer
+            && answer["usage"].is_object()
+        {
+            owed.spent = Some(Spent::read(&answer["usage"]));
         }
-        Ok(answer)
+        if let Some(counted) = owed.count() {
+            let _ = counted.await; // before the look-up has its answer
+        }
+        answer.map_err(|why| anyhow::anyhow!("{why:?}"))
+    }
+}
+
+/// What a question of the filters costs its account. Without an answer that says so, also for whoever
+/// leaves before it, that is the size of the question, when the model may have worked on it.
+struct Owed<'a> {
+    api: Arc<Api>,
+    account: String,
+    client: &'a Client,
+    spent: Option<Spent>,
+}
+
+impl Owed<'_> {
+    fn count(&mut self) -> Option<JoinHandle<()>> {
+        let spent = self.spent.take().filter(|_| self.client.has_worked())?;
+        let (api, account) = (Arc::clone(&self.api), self.account.clone());
+        let count = move || {
+            if api.usage.record(&account, spent, "", "cli").is_err() {
+                Event::new(Level::Error, "web.refused", "A question was not counted")
+                    .code("account", &account)
+                    .code("reason", "unrecorded")
+                    .write();
+            }
+        };
+        // None is there any more when the server ends.
+        Handle::try_current()
+            .ok()
+            .map(|here| here.spawn_blocking(count))
+    }
+}
+
+impl Drop for Owed<'_> {
+    fn drop(&mut self) {
+        self.count();
     }
 }
 

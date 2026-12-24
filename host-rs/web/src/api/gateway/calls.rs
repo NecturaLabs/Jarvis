@@ -6,8 +6,8 @@ use std::{
     collections::BTreeMap,
     ops::Range,
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, OnceLock,
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -101,6 +101,7 @@ pub trait Exchange: Send {
     fn whole(&mut self, said: Said) -> impl Future<Output = ()> + Send;
     /// A streamed answer begins, with these headers.
     fn begin(&mut self, extra: Vec<(&'static str, String)>);
+    fn has_begun(&self) -> bool;
     fn line(&mut self, line: Line);
     /// Sends the lines so far. False when nobody takes them.
     fn flush(&mut self) -> impl Future<Output = bool> + Send;
@@ -261,13 +262,17 @@ impl Call {
 
     /// What it cost when nobody said: by the size of its messages, and the pieces of the reply.
     fn guess(&self, pieces: i64) -> Spent {
-        let size = length_in_python(&self.sent[self.messages.clone()]);
         Spent {
-            prompt: i64::try_from(size.div_ceil(LETTERS_A_TOKEN)).unwrap_or(i64::MAX),
+            prompt: guessed_tokens(&self.sent[self.messages.clone()]),
             completion: pieces,
             cached: 0,
         }
     }
+}
+
+/// The tokens of a text, when nobody counted them.
+pub fn guessed_tokens(text: &str) -> i64 {
+    i64::try_from(length_in_python(text).div_ceil(LETTERS_A_TOKEN)).unwrap_or(i64::MAX)
 }
 
 /// Adds a field to a JSON object that has no end yet.
@@ -319,6 +324,29 @@ impl Told {
                 .count("completion_tokens", tokens(spent.completion));
         }
         line.write();
+    }
+}
+
+/// A call that has its turn, and how far the model came with it.
+struct UnderWay<'a> {
+    caller: &'a Caller,
+    call: &'a Call,
+    /// It is on its way to the model server, which may have worked on it.
+    begins: AtomicBool,
+    /// The pieces of the reply so far.
+    pieces: AtomicI64,
+    /// What was counted for it.
+    counted: OnceLock<Spent>,
+}
+
+impl UnderWay<'_> {
+    fn guess(&self) -> Spent {
+        self.call.guess(self.pieces.load(Ordering::Relaxed))
+    }
+
+    /// Whether it cost something that nobody counted.
+    fn is_owed(&self) -> bool {
+        self.begins.load(Ordering::Relaxed) && self.counted.get().is_none()
     }
 }
 
@@ -435,18 +463,23 @@ impl Api {
         };
         let ticket = line.admit(asked, false).await.map_err(|_| false)?;
         ticket.seat(|_| ()).await.map_err(|_| false)?;
-        // The wait may have been long: the account may be gone by now.
-        if !block_in_place(|| self.life.approved(&computer.profile)) {
+        // The wait may have been long: the account or its computer may be gone by now.
+        let is_here = || self.life.approved(&computer.profile) && self.is_signed_in(computer);
+        if !block_in_place(is_here) {
             return Err(false);
         }
         Ok((told.ok_or(false)?, ticket))
     }
 
+    /// Whether a computer is signed in, as far as anybody knows: sign-ins that cannot be read end nothing.
+    fn is_signed_in(&self, computer: &Holder) -> bool {
+        self.devices.has(computer).unwrap_or(true)
+    }
+
     /// Ends once a computer or its account may not ask any more, however that came about.
     pub(super) async fn signed_out(&self, computer: &Holder) {
         let left = async {
-            // Sign-ins that cannot be read now end nothing.
-            while block_in_place(|| self.devices.has(computer)).unwrap_or(true) {
+            while block_in_place(|| self.is_signed_in(computer)) {
                 sleep(LOOKS).await;
             }
         };
@@ -498,15 +531,33 @@ impl Api {
             .collect();
         let sent = call.to(&name, effort.as_deref());
         let stop = turn.stop.clone();
+        let under_way = UnderWay {
+            caller,
+            call,
+            begins: AtomicBool::new(false),
+            pieces: AtomicI64::new(0),
+            counted: OnceLock::new(),
+        };
         let ended = tokio::select! {
-            ended = self.forward(&self.model, caller, call, sent, extra, out) => Some(ended),
+            biased; // one that has ended by now is not sent on
             () = stop.wait() => None,
             () = self.signed_out(&caller.computer) => None,
+            ended = self.forward(&self.model, &under_way, sent, extra, out) => Some(ended),
         };
+        // Or who signs a computer out in time would use the model for nothing.
+        if ended.is_none() && under_way.is_owed() {
+            self.count(&under_way, under_way.guess()).await;
+        }
         // The computer's next call may come as soon as it has all of this one.
         drop(turn);
         let Some(ended) = ended else {
-            out.end(false).await;
+            if out.has_begun() {
+                out.end(false).await;
+            } else {
+                // One that asks again hears why it may not.
+                out.whole(no_turn(caller, false)).await;
+            }
+            told.spent = under_way.counted.get().copied();
             return told.write(caller);
         };
         match ended {
@@ -540,14 +591,18 @@ impl Api {
     async fn forward(
         self: &Arc<Self>,
         model: &Model,
-        caller: &Caller,
-        call: &Call,
+        under_way: &UnderWay<'_>,
         sent: Bytes,
         extra: Vec<(&'static str, String)>,
         out: &mut impl Exchange,
     ) -> Ended {
-        let begins = AtomicBool::new(false);
-        let asked = model.ask(Method::POST, "/chat/completions", sent, &begins);
+        let UnderWay {
+            caller,
+            call,
+            begins,
+            ..
+        } = under_way;
+        let asked = model.ask(Method::POST, "/chat/completions", sent, begins);
         let reply = if call.streams {
             tokio::select! {
                 reply = asked => reply,
@@ -555,8 +610,8 @@ impl Api {
                     if !begins.load(Ordering::Relaxed) {
                         return Ended::Left;
                     }
-                    let spent = call.guess(0);
-                    self.count(caller, spent).await;
+                    let spent = under_way.guess();
+                    self.count(under_way, spent).await;
                     return Ended::Streamed { whole: false, gone: true, spent };
                 }
             }
@@ -566,11 +621,12 @@ impl Api {
         let mut reply = match reply {
             Ok(reply) => reply,
             Err(trouble) if begins.load(Ordering::Relaxed) => {
-                return self.unanswered(caller, call, &trouble).await;
+                return self.unanswered(under_way, &trouble).await;
             }
             Err(trouble) => return Ended::Told(no_answer(caller, &trouble), None),
         };
         if reply.is_refusal() {
+            begins.store(false, Ordering::Relaxed); // it costs nothing
             let said = refusal(caller, &mut reply).await;
             if reply.status < 500 {
                 model.keep(reply);
@@ -579,19 +635,19 @@ impl Api {
         }
         if call.streams {
             out.begin(extra);
-            return self.stream(model, caller, call, reply, out).await;
+            return self.stream(model, under_way, reply, out).await;
         }
         let content = match reply.rest().await {
             Ok(content) => content,
-            Err(trouble) => return self.unanswered(caller, call, &trouble).await,
+            Err(trouble) => return self.unanswered(under_way, &trouble).await,
         };
         let status = reply.status;
         model.keep(reply);
         let fields: Option<Fields<'_>> = serde_json::from_slice(&content).ok();
         let usage = fields.as_ref().and_then(|fields| fields.get("usage"));
         let usage = read::<Value>(usage).filter(|usage| !usage.is_null());
-        let spent = usage.map_or_else(|| call.guess(0), |usage| Spent::read(&usage));
-        if !self.count(caller, spent).await {
+        let spent = usage.map_or_else(|| under_way.guess(), |usage| Spent::read(&usage));
+        if !self.count(under_way, spent).await {
             return Ended::Uncounted;
         }
         let Some(fields) = &fields else {
@@ -604,28 +660,21 @@ impl Api {
     }
 
     /// Charges a call that was sent and got no answer: the model server may have worked on it.
-    async fn unanswered(
-        self: &Arc<Self>,
-        caller: &Caller,
-        call: &Call,
-        trouble: &Trouble,
-    ) -> Ended {
-        let spent = call.guess(0);
-        self.count(caller, spent).await;
-        Ended::Told(no_answer(caller, trouble), Some(spent))
+    async fn unanswered(self: &Arc<Self>, under_way: &UnderWay<'_>, trouble: &Trouble) -> Ended {
+        let spent = under_way.guess();
+        self.count(under_way, spent).await;
+        Ended::Told(no_answer(under_way.caller, trouble), Some(spent))
     }
 
     /// Passes the lines of a streamed answer on as they come. Leaving it ends the model's reply.
     async fn stream(
         self: &Arc<Self>,
         model: &Model,
-        caller: &Caller,
-        call: &Call,
+        under_way: &UnderWay<'_>,
         mut reply: Reply,
         out: &mut impl Exchange,
     ) -> Ended {
         let mut spent = None;
-        let mut pieces = 0;
         let mut left = BytesMut::new();
         let (whole, gone) = 'answer: loop {
             let piece = tokio::select! {
@@ -653,10 +702,12 @@ impl Api {
                 let line = line.strip_suffix(b"\r").unwrap_or(&line);
                 let line = String::from_utf8_lossy(line);
                 let (cost, is_piece, line) = event(&line);
-                pieces += i64::from(is_piece);
+                under_way
+                    .pieces
+                    .fetch_add(is_piece.into(), Ordering::Relaxed);
                 if let (Some(cost), None) = (cost, spent) {
                     // Before the line that says so goes on, so that no call outruns its count.
-                    let is_kept = self.count(caller, cost).await;
+                    let is_kept = self.count(under_way, cost).await;
                     spent = Some(cost);
                     if !is_kept {
                         break 'answer (false, false);
@@ -677,8 +728,8 @@ impl Api {
         let spent = match spent {
             Some(spent) => spent,
             None => {
-                let spent = call.guess(pieces);
-                self.count(caller, spent).await;
+                let spent = under_way.guess();
+                self.count(under_way, spent).await;
                 spent
             }
         };
@@ -687,7 +738,9 @@ impl Api {
 
     /// Charges an account for a call. False when that could not be kept: then the rest of the answer
     /// is not given, as in the Python server, or calls would be free for as long as it lasts.
-    async fn count(self: &Arc<Self>, caller: &Caller, spent: Spent) -> bool {
+    async fn count(self: &Arc<Self>, under_way: &UnderWay<'_>, spent: Spent) -> bool {
+        let caller = under_way.caller;
+        let _ = under_way.counted.set(spent); // it is kept also when nobody waits for that
         let (api, computer) = (Arc::clone(self), caller.computer.clone());
         let counted = spawn_blocking(move || {
             let Holder { id, profile } = &computer;
@@ -858,6 +911,10 @@ impl Exchange for Http {
             said.extra = extra;
             let _ = first.send(said);
         }
+    }
+
+    fn has_begun(&self) -> bool {
+        self.first.is_none()
     }
 
     fn line(&mut self, line: Line) {

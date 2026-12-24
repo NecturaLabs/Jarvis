@@ -305,5 +305,5 @@ two cases for it, before the move to Rust and after it). The owner's rule is tha
   of the call or of the level it leads to is in that text, however it is written (`after_a_look` in
   `contracts/gate.json`). Any other outside text in the request refuses it as before, and so does Spotify's for every
   other call: `spotify_set_volume` to a level the owner did not say, the PC's own volume and power among them.
-- **Bad, accepted:** a title that asks for another volume without a number in digits ("make this louder") may steer the
-  volume of Spotify by such a step in the request that read it. It reaches nothing else.
+- **Bad, accepted:** a title that asks for another volume without naming any of the call's numbers ("make this louder")
+  may steer the volume of Spotify by such a step in the request that read it. It reaches nothing else.

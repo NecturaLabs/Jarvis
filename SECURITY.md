@@ -98,8 +98,9 @@ refusal below says otherwise. What exists today and what is in scope:
   string argument that says what it acts on (a path, an address, a name, a text to keep) was taken from that
   text and is not in the owner's words of the request, and power and volume calls are refused unless the owner's
   request ran the same action before the text came in or the owner said it (the number with its sign, every
-  word of the action, the name of a switch such as mute). Spotify's own volume may also go a small step up or down
-  after a look at Spotify alone, in the owner's own request, when its text holds none of the call's numbers. A request set for later (a scheduled `do` job) runs
+  word of the action, the name of a switch such as mute). Spotify's own volume may also go up or down by at most 30
+  points after a look at Spotify alone, in the owner's own request, when its text holds none of the call's numbers.
+  A request set for later (a scheduled `do` job) runs
   after outside text only when at least half its words are the owner's, a word with a short ending counting as
   the same; otherwise it is refused, as the page's when a word the owner did not say is in the outside text. A
   reminder is only compared. Words count as the owner's however they were said, so a page's order whose words

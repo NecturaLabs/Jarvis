@@ -236,6 +236,7 @@ impl Chat {
                         id,
                         end: End::Awaited,
                         is_done: false,
+                        has_begun: false,
                     };
                     if self.answer(message, body, &mut turn).await.is_none() {
                         return Stop::Gone;
@@ -482,6 +483,7 @@ struct Turn<'a, S> {
     link: &'a mut Link<S>,
     id: usize,
     end: End,
+    has_begun: bool,
     /// The model server said that it is done.
     is_done: bool,
 }
@@ -542,6 +544,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Exchange for Turn<'_, S> {
     fn begin(&mut self, extra: Vec<(&'static str, String)>) {
         let more = format!(r#","status":200,"headers":{}"#, headers(extra));
         self.say("start", &more);
+        self.has_begun = true;
+    }
+
+    fn has_begun(&self) -> bool {
+        self.has_begun
     }
 
     fn line(&mut self, line: Line) {

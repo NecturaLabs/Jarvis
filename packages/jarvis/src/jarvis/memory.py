@@ -619,13 +619,15 @@ def _read(path: Path) -> _Saved | None:
         raise FileNotFoundError(path)
     data = conversation_file(path).parse(text)  # a `ValueError` for a damaged or newer file
     turns = [saved_turn(t) for t in objs(data.get("turns"))]
-    marks = (data.get("summary_outside") is True, data.get("summary_private") is True)
+    # A mark that makes no sense is no word that the summary is the user's own.
+    is_outside = data.get("summary_outside", False) is not False
+    marks = (is_outside, data.get("summary_private") is True)
     saved_at, revision = float(data.get("saved_at", 0.0)), str(data.get("revision", ""))
     views = {
         name: View(
             str(view.get("summary", "")),
             str(view.get("upto", "")),
-            outside=view.get("outside") is True,
+            outside=view.get("outside", False) is not False,
             private=view.get("private") is True,
         )
         for name, value in obj(data.get("views")).items()

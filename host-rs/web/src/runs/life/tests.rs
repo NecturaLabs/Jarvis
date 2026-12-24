@@ -952,6 +952,30 @@ async fn a_removed_accounts_request_is_told_to_stop() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_account_that_cannot_be_looked_up_goes_on_for_a_moment_only() {
+    let state = State::new();
+    let life = state.serve().life;
+    let access = Connection::open(state.0.0.join("access")).unwrap();
+    let renames = |from: &str, to: &str| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+        access.execute_batch(&sql).unwrap();
+    };
+    renames("approved_profile", "elsewhere");
+    assert!(life.approved("one"));
+    let now = Instant::now();
+    let long_ago = now.checked_sub(UNREAD * 2).unwrap();
+    // It failed once, long ago, and nobody has asked since.
+    *life.unread.lock().unwrap() = Some((long_ago, long_ago));
+    assert!(life.approved("one"));
+    *life.unread.lock().unwrap() = Some((long_ago, now));
+    assert!(!life.approved("one"));
+    renames("elsewhere", "approved_profile");
+    assert!(life.approved("one"));
+    renames("approved_profile", "elsewhere");
+    assert!(life.approved("one")); // counted anew
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_browser_that_sent_a_request_adds_words_to_it() {
     let state = State::new();
     let now = state.serve();

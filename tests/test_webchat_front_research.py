@@ -14,7 +14,7 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from ctl_cases import keep_file
@@ -72,7 +72,8 @@ class Web:
             return said, b"{}"
         call = {"name": "verdict", "arguments": json.dumps({"verdict": said})}
         message = {"role": "assistant", "content": None, "tool_calls": [{"function": call}]}
-        return 200, json.dumps({"choices": [{"message": message}]}).encode()
+        usage = {"prompt_tokens": 90, "completion_tokens": 7}
+        return 200, json.dumps({"choices": [{"message": message}], "usage": usage}).encode()
 
 
 @dataclass
@@ -179,6 +180,46 @@ def test_a_refused_look_up_never_leaves(asked: Asked) -> None:
     assert contract.TEXTS["filter"]["unchecked"] in asked.same(SEARCH, {"query": "terns"})
     web.says = lambda _sent: 400
     assert contract.TEXTS["filter"]["unchecked"] in asked.same(SEARCH, {"query": "terns"})
+
+
+def test_what_judges_a_look_up_counts_for_who_asked(asked: Asked) -> None:
+    side = asked.pair.side
+    before = side.site.usage_store().calls()
+    assert '"ok": false' in asked.one(SEARCH, {"query": "bad herons"})
+    new = [call for call in side.site.usage_store().calls() if call not in before]
+    assert len(new) == len(asked.web.judged) == 2
+    for call in new:
+        assert (call["prompt"], call["completion"]) == (90, 7)
+        assert call["profile"] == side.kept["tester profile"]
+
+
+def test_what_judges_a_look_up_costs_nothing_when_it_is_refused(asked: Asked) -> None:
+    calls = asked.pair.side.site.usage_store().calls
+    before = len(calls())
+    asked.web.says = lambda _sent: 400
+    assert '"ok": false' in asked.one(SEARCH, {"query": "terns"})
+    assert asked.web.judged
+    assert len(calls()) == before
+
+
+def test_who_leaves_what_judges_a_look_up_pays_for_it(asked: Asked) -> None:
+    def says(_sent: str) -> str:
+        go.wait(20)
+        return "allow"
+
+    side, go = asked.pair.side, threading.Event()
+    asked.web.says = says
+    before = side.site.usage_store().calls()
+    asks = threading.Thread(target=lambda: asked.one(SEARCH, {"query": "herons"}))
+    asks.start()
+    assert wait_until(lambda: bool(asked.web.judged))
+    ends_access(side, "computer")
+    asks.join(5)
+    assert wait_until(lambda: len(side.site.usage_store().calls()) == len(before) + 1)
+    go.set()
+    new = next(call for call in side.site.usage_store().calls() if call not in before)
+    assert cast("int", new["prompt"]) > 0
+    assert not asked.web.left
 
 
 def test_the_rules_stay_in_the_model_servers_memory(asked: Asked) -> None:

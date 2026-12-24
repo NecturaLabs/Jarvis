@@ -473,6 +473,8 @@ pub struct Client {
     is_lasting: Box<dyn Known>,
     /// Its engine refused a bias once. It is only a nudge, so it is never sent again.
     is_unbiased: AtomicBool,
+    /// The model server was reached with a question that it did not refuse, so it may have worked on it.
+    has_worked: AtomicBool,
 }
 
 /// Who listens while an answer is written.
@@ -552,7 +554,13 @@ impl Client {
             served,
             is_lasting: known,
             is_unbiased: AtomicBool::new(false),
+            has_worked: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the model may have worked on a question of this client, answered or not.
+    pub fn has_worked(&self) -> bool {
+        self.has_worked.load(Ordering::Relaxed)
     }
 
     /// The same for a server that serves the model under this name.
@@ -685,12 +693,12 @@ impl Client {
     ) -> Result<Value, No> {
         let body = question.body(&self.served, has_bias);
         let body = body.map_err(|_| NO_JSON)?;
-        let begins = AtomicBool::new(false);
         let asked = self
             .model
-            .ask(Method::POST, "/chat/completions", body, &begins);
+            .ask(Method::POST, "/chat/completions", body, &self.has_worked);
         let mut reply = asked.await.map_err(No::Dropped)?;
         if !(200..300).contains(&reply.status) {
+            self.has_worked.store(false, Ordering::Relaxed);
             let (why, _) = reply.up_to(REFUSAL).await.map_err(No::Dropped)?;
             let why = String::from_utf8_lossy(&why).into_owned();
             return Err(No::Refused(reply.status, why));
@@ -998,6 +1006,18 @@ mod tests {
         pinned.as_object_mut().unwrap().remove("strata_prefix");
         assert_eq!(pinned, sent);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_question_that_was_refused_gave_the_model_no_work() {
+        let answers = [Does::Says(400, "no".into()), Does::Says(200, whole("yes"))];
+        let stand = Stand::new(answers, 1 << 20).await;
+        let client = stand.client(served(&json!({})), false);
+        assert!(!client.has_worked());
+        for has_worked in [false, true] {
+            let is_answered = asks(&client).await.0.is_ok();
+            assert_eq!((is_answered, client.has_worked()), (has_worked, has_worked));
+        }
     }
 
     #[tokio::test]

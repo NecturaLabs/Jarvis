@@ -1406,7 +1406,7 @@
       "group": "everyday",
       "set": "spoken",
       "turns": ["what's the weather today"],
-      "expect": [{"tool": "weather", "args": {"when": {"one_of": ["today", "now"]}}}]
+      "expect": [{"tool": "weather", "args": {"when": "today"}}]
     },
     {
       "id": "search_headlines",

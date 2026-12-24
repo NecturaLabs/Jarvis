@@ -60,7 +60,7 @@ The detail behind [the architecture map](../architecture.md): what each module o
 
 ### `voice/speech.py`
 
-**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request, never waiting on the agent's thread for a cue or line still playing: the speaker follows it; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvisctl hush`, a stay-quiet request; it also drops the songs a chat handed over that wait, and counts the stop) and the cue hooks the agent calls.
+**Owns.** `VoiceSpeech`: saying a reply (`speakable` words, queued a sentence at a time as the agent produces them, or after the request, never waiting on the agent's thread for a cue or line still playing: the speaker follows it; a sound an operation made, as a song), the lines said while the agent works (a model waking, a model still loading, a working line after `audio.working_line_s` and the later ones, from the request's audit events, never over words on their way), the greeting a wake word alone gets, hushing (`jarvisctl hush`, a stay-quiet request) and the cue hooks the agent calls.
 
 **Must not.** Decide whether a request may be spoken at all beyond the loop's own checks, or open a microphone.
 

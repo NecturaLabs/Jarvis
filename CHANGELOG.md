@@ -1572,7 +1572,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 - Jarvis Web ends an account's requests, look-ups and calls to the model within a second of its access being taken
   away, also when `jarvisctl` took it, and those of a computer that is signed out. An account has at most six of the
-  eight look-ups at once, and what a look-up asks the model counts towards the account's usage.
+  eight look-ups at once, and what a look-up asks the model counts towards the account's usage. A call that ends so
+  before its first word is answered as not started, and what the model did for it counts, too.
 - Connecting Spotify shows Spotify's own page for the permission each time.
 - "Turn it down" no longer fails now and then because Jarvis looked at what Spotify plays first. Such a look was taken
   for the source of the change. After one, Spotify's volume may now go up or down by at most 30 points in your own
@@ -1588,7 +1589,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 - An action that broke off on the way is told as uncertain, not as failed, so that nobody asks for it twice unawares.
 - What was said in a call stays words from outside for a request that you speak into, and for the reply to one that you
   make right after it.
-- The audit log also has a line for a change of mode that was refused because somebody else asked for it.
+- The audit log also has a line for a change of mode that Jarvis refused before it tried it.
 - A class under `[boundaries.classes]` for a tool that another setting leaves out, such as `pc_shell = "deny"` while
   `[shell]` is off, no longer keeps Jarvis from answering. A name that is no tool's still does.
 - Jarvis takes "Found the typo and fixed it." for a report of its own work, as it does "I found the typo and fixed it.",

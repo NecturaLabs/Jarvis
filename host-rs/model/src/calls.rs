@@ -208,7 +208,7 @@ impl Calls {
         Some(Written {
             doing: writing.doing.clone(),
             tokens,
-            rate: (took > Duration::from_secs(1)).then(|| tokens as f64 / took.as_secs_f64()),
+            rate: (took > Duration::from_secs(1)).then_some(tokens as f64 / took.as_secs_f64()),
             took,
         })
     }

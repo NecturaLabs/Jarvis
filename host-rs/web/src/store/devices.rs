@@ -306,7 +306,7 @@ impl Devices {
         })
     }
 
-    /// An account's signed-in computers, the latest used first.
+    /// Whether a computer is signed in, to the same account.
     pub fn has(&self, computer: &Holder) -> anyhow::Result<bool> {
         self.0.read(|db| {
             db.prepare_cached("SELECT 1 FROM computer WHERE id = ? AND profile = ?")?
@@ -314,6 +314,7 @@ impl Devices {
         })
     }
 
+    /// An account's signed-in computers, the latest used first.
     pub fn computers(&self, profile: &str) -> anyhow::Result<Vec<Computer>> {
         self.0.change(|db| {
             sweep(db, now())?;

@@ -1,7 +1,7 @@
 """The owner's mutes of what Jarvis hears: the microphone and PC audio, each on its own.
 
 A mute stops Jarvis hearing one input and nothing else: the model stays loaded, and the other
-input, reminders, announcements, songs and the chat go on (`jarvisctl pause` frees the microphone
+input, reminders, announcements and the chat go on (`jarvisctl pause` frees the microphone
 and the model together). Each mute is kept in `mutes.json`, so a restart (an update, a settings
 change) keeps it; a missing or damaged file is no mute.
 

@@ -78,8 +78,12 @@ class VoiceTools:
 
     def start_of(self, name: str, cut: str) -> dict[str, Any] | None:
         """Return the arguments with which a call that was cut runs after all."""
-        op = self.registry().get(name)
-        return None if op is None or op.cut_args is None else op.cut_args(cut)
+        try:  # whatever goes wrong, the program waits for an answer
+            op = self.registry().get(name)
+            return None if op is None or op.cut_args is None else op.cut_args(cut)
+        except Exception:
+            log.exception("the start of a call could not be read")
+            return None
 
     @contextlib.contextmanager
     def _scope(self, about: Mapping[str, Any]) -> Generator[None]:

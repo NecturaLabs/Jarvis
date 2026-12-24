@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from front_server import Server, certificate, log_text, needs_program
-from front_sides import Side, get
+from front_sides import Side, ends_access, get
 from frozen import held
 from gateway_client import CHAT, Computer, WebSocket, finish_turn, generate, run_turn, said
 from test_webchat_front_calls import (
@@ -362,6 +362,25 @@ def test_a_call_is_cancelled_while_the_model_reads_and_in_line(pair: Pair) -> No
         assert asked_for(pair) == ["thinks", "waits"]
         assert wait_until(lambda: len(calls_of(pair)) == 3)
         assert said(run_turn(ws, 3, "plain", stream=True)) == "Hi you"
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_a_call_on_a_socket_ends_with_the_access_of_who_asked(pair: Pair, *, starts: bool) -> None:
+    how, before = "waits" if starts else "thinks", len(calls_of(pair))
+    with opened(pair) as ws:
+        ws.send_json(generate(1, how, stream=True))
+        if starts:
+            assert [ws.receive()["type"] for _ in range(2)] == ["start", "delta"]
+        assert wait_until(lambda: asked_for(pair) == [how])
+        ends_access(pair.side, "computer")
+        (last,) = finish_turn(ws, 1)
+        pair.strata.go_on.set()
+    if starts:
+        assert last == {"type": "interrupted", "id": 1}
+    else:
+        assert (last["type"], last["status"]) == ("result", 503)
+        assert last["headers"]["Jarvis-Dispatch"] == "not-started"
+    assert len(calls_of(pair)) == before + 1
 
 
 @pytest.mark.parametrize("caps", ["", BOTH])

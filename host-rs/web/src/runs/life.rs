@@ -200,8 +200,8 @@ pub struct Life {
     pub queues: Queues,
     link: Arc<Link>,
     access: Arc<Access>,
-    /// Since when that cannot be read.
-    unread: Mutex<Option<Instant>>,
+    /// Since when that cannot be read, and when it was tried last.
+    unread: Mutex<Option<(Instant, Instant)>>,
     chats: Arc<Files>,
     usage: Arc<Usage>,
     maintenance: PathBuf,
@@ -383,13 +383,19 @@ impl Life {
 
     pub fn approved(&self, profile: &str) -> bool {
         let found = self.access.approved(profile);
-        let mut since = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut unread = self.unread.lock().unwrap_or_else(PoisonError::into_inner);
         if let Ok(is_approved) = found {
-            *since = None;
+            *unread = None;
             return is_approved;
         }
         // An account that cannot be looked up now is not turned out for that at once.
-        since.get_or_insert_with(Instant::now).elapsed() < UNREAD
+        let now = Instant::now();
+        let (since, last) = unread.get_or_insert((now, now));
+        if now.duration_since(*last) > UNREAD {
+            *since = now; // nobody asked in between, so nothing says that it lasted
+        }
+        *last = now;
+        now.duration_since(*since) < UNREAD
     }
 
     /// Ends once an account may not ask any more.

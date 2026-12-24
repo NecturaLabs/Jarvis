@@ -3,7 +3,19 @@
 import json
 from typing import TYPE_CHECKING, Any
 
-from jarvis.memory import KEEP_RECENT, NOTED, STEERED, Conversation, Turn, message_tokens, tokens
+import pytest
+
+from jarvis.memory import (
+    KEEP_RECENT,
+    NOTED,
+    STEERED,
+    Conversation,
+    Turn,
+    View,
+    fingerprint,
+    message_tokens,
+    tokens,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,6 +87,27 @@ def test_only_as_many_old_turns_as_needed_are_folded() -> None:
 
     # Folded down to half the budget (about 3 turns' room), oldest first: 5 of the 6 foldable.
     assert [turn.request for turn in folded] == [f"request {n}" for n in range(5)]
+
+
+@pytest.mark.parametrize(
+    ("mark", "is_outside"), [(False, False), (True, True), ("no", True), (0, True), (None, True)]
+)
+def test_only_a_clear_mark_makes_a_saved_summary_the_users_own(
+    tmp_path: Path, mark: object, *, is_outside: bool
+) -> None:
+    conversation, path = Conversation(budget=1000), tmp_path / "conversation.json"
+    conversation.add(_turn(0))
+    conversation.summary = "They asked."
+    conversation.views["voice"] = View("They asked.", fingerprint(conversation.turns[0]))
+    conversation.save(path)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    saved["summary_outside"] = saved["views"]["voice"]["outside"] = mark
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    seen = Conversation(budget=1000)
+    assert seen.load(path)
+    assert seen.summary_outside is is_outside
+    assert seen.views["voice"].outside is is_outside
 
 
 def test_a_summary_too_big_for_the_room_is_dropped_with_its_marks() -> None:

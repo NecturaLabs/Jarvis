@@ -449,7 +449,7 @@ impl Usage {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })?;
-        Ok((prompt != 0).then(|| cached as f64 / prompt as f64))
+        Ok((prompt != 0).then_some(cached as f64 / prompt as f64))
     }
 
     fn note(

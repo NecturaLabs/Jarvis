@@ -145,6 +145,36 @@ def test_the_start_of_a_call_that_was_cut_is_read_by_its_own_tool(program: Make)
     assert json.loads(reply) == [{"song": "la"}, None, None, None]
 
 
+def test_the_start_of_a_call_that_cannot_be_read_is_none(program: Make) -> None:
+    def broken(_cut: str) -> dict[str, Any] | None:
+        raise KeyError
+
+    op = replace(_op(lambda _args: Result("")), cut_args=broken)
+    script = program("done(json.dumps(asks('cut_call', name='pc_watches', arguments='la')))")
+
+    assert _agent(script, op).handle("sing", Hooks()) == "null"
+
+
+def test_calls_that_answer_at_once_are_told_a_line_each(program: Make) -> None:
+    # Longer than the link holds, so that a line goes in pieces, and with half a character.
+    op = _op(lambda _args: Result("\ud800" + "word " * 100_000))
+    about = {**ABOUT, "time_left": 30}
+    script = program(
+        "for number in range(8):\n"
+        f"    tell('question', question=number, what='tool', name='pc_watches', step='run',"
+        f" args={{}}, about={about!r})\n"
+        "time.sleep(0.2)\n"
+        "found = set()\n"
+        "while len(found) < 8:\n"
+        "    said = hear()\n"
+        "    if said['type'] == 'answer' and len(said['said']['said']['text']) > 400_000:\n"
+        "        found.add(said['question'])\n"
+        "done(str(len(found)))"
+    )
+
+    assert _agent(script, op).handle("Look", Hooks()) == "8"
+
+
 def test_each_line_of_the_program_reaches_the_hook_it_is_for(program: Make) -> None:
     script = program(
         "for kind, about in LINES.items(): tell(kind, **about)\n".replace(

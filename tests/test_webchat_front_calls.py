@@ -790,9 +790,36 @@ def test_a_call_ends_with_the_access_of_who_asked(pair: Pair, which: str) -> Non
     # Taken away by a command of its own: this server is told of nothing.
     with _open(pair, ask(COMPLETIONS, _call("waits", stream=True))) as client:
         assert b"200 OK" in client.recv(20)
+        before = len(calls_of(pair))
         ends_access(pair.side, which)
         assert pair.strata.left.wait(5)
         assert wait_until(lambda: not pair.side.is_busy())
+    # Or who signs out in time would use the model for nothing.
+    assert wait_until(lambda: len(calls_of(pair)) == before + 1)
+    assert calls_of(pair)[-1][3] == 1
+
+
+@pytest.mark.parametrize("which", ["account", "computer"])
+@pytest.mark.parametrize("stream", [True, False])
+def test_a_call_that_ends_before_its_first_word_is_answered(
+    pair: Pair, which: str, *, stream: bool
+) -> None:
+    def judge(_body: object) -> None:
+        reached.set()
+        pair.strata.go_on.wait(5)
+
+    reached, step = threading.Event(), ask(COMPLETIONS, _call("plain", stream=stream))
+    pair.strata.judge = judge
+    before = len(calls_of(pair))
+    with _open(pair, step) as client:
+        assert reached.wait(5)
+        ends_access(pair.side, which)
+        reply = client.recv(4096).decode()
+    assert len(calls_of(pair)) == before + 1  # the model server may have worked on it
+    assert " 503 " in reply.splitlines()[0]
+    assert "jarvis-dispatch: not-started" in reply.lower()
+    again = pair.side.send(step(pair.side)).decode().splitlines()[0]
+    assert " 401 " in again or " 403 " in again
 
 
 @pytest.mark.parametrize(  # and what the same cost in the server that was in Python
@@ -855,6 +882,19 @@ def test_a_call_left_in_line_is_never_sent(pair: Pair) -> None:
             time.sleep(0.1)
         assert wait_until(lambda: side.line() == {"slots": 1, "running": 1, "waiting": 0})
     assert asked_for(pair) == ["waits"]
+
+
+@pytest.mark.parametrize("which", ["account", "computer"])
+def test_a_call_whose_access_ends_in_line_is_never_sent(pair: Pair, which: str) -> None:
+    side, step = pair.side, ask(COMPLETIONS, _call("plain", stream=True))
+    with taken(pair):
+        waits = _open(pair, step)
+        assert wait_until(lambda: side.line()["waiting"] == 1)
+        ends_access(side, which)
+    with waits as client:
+        assert " 503 " in client.recv(4096).decode().splitlines()[0]
+    assert asked_for(pair) == ["waits"]
+    assert len(calls_of(pair)) == 2  # the one from before, and the one that took the turn
 
 
 def test_a_call_is_logged_with_its_tokens_and_not_a_word(tmp_path: Path) -> None:

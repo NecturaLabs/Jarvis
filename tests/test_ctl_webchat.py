@@ -685,7 +685,10 @@ def test_a_kill_at_any_step_leaves_the_old_site_or_the_new(site: Site, action: s
         # The same command again brings it to its end.
         assert ask_program(site.environment, *words).returncode == 0
         if action not in {"reset-usage", "tier"}:  # those are noted once more
-            assert _files(site.work) == whole
+            left = _files(site.work)
+            if left != whole:  # times are told in steps, and one may have passed since
+                whole = site.rust(words).files
+            assert left == whole
         if is_over:
             break
     assert at > 8
