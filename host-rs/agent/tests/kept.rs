@@ -182,6 +182,55 @@ fn a_memory_is_given_to_the_one_request_of_the_user_that_it_bears_on() {
 }
 
 #[test]
+fn no_memory_is_given_once_the_search_is_switched_off() {
+    let off = format!("{SETTINGS}[boundaries.classes]\nmemory_search = \"deny\"\n");
+    for (settings, is_given) in [(SETTINGS, true), (&off, false)] {
+        let home = Home::new(settings);
+        let new = New {
+            text: DENTIST,
+            ..New::default()
+        };
+        let file = state(&home).join("memory.sqlite");
+        Store::new(&file).save(new).unwrap();
+        voice(&home, &groups::all, vec![replies("Hm.")], |bench| {
+            let mut talk = bench.talk(waits);
+            bench.says(&mut talk, "Who is my dentist?", users());
+            assert_eq!(last(&bench.asked()[0]).contains("Okafor"), is_given);
+        });
+    }
+}
+
+#[test]
+fn who_is_heard_is_named_by_the_programs_that_are_listened_to() {
+    for (apps, source) in [
+        ("[\" discord \"]", "discord"),
+        (
+            "[\"discord\", \"mpv\"]",
+            "one of the monitored apps (discord, mpv)",
+        ),
+        ("[]", "the PC speakers"),
+    ] {
+        let home = Home::new(&format!(
+            "[audio]\nlisten_to_pc = true\npc_audio_apps = {apps}\n"
+        ));
+        voice(&home, &groups::all, vec![replies("Hm.")], |bench| {
+            let mut talk = bench.talk(|_| {});
+            bench.says(&mut talk, "Could you stop the music for us?", heard());
+            let asked = &bench.asked()[0];
+            let prompt = text(&asked[0], "content");
+            assert!(prompt.contains(&format!("heard from {source}")), "{prompt}");
+            let said = last(asked);
+            assert!(
+                said.starts_with(&format!("(Heard from {source},")),
+                "{said}"
+            );
+            let words = "<heard>Could you stop the music for us?</heard>";
+            assert!(said.ends_with(words), "{said}");
+        });
+    }
+}
+
+#[test]
 fn a_memory_saved_beside_outside_text_makes_a_change_serious_and_it_still_runs() {
     const BINS: &str = "The bins go out on Tuesday mornings.";
     let fridays = "The bins go out on Fridays.";
