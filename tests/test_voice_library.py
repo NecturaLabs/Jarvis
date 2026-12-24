@@ -31,7 +31,17 @@ from test_voice import (
     Vad,
     until,
 )
-from test_wake_clips import ASKED, END, FOLLOW, Model, Ticking, detector
+from test_wake_clips import (
+    ASKED,
+    END,
+    FOLLOW,
+    REPLY_IDS,
+    REPLY_TIMES,
+    Model,
+    Ticking,
+    detector,
+    taking,
+)
 
 from jarvis import paths
 from jarvis.config import AudioConfig
@@ -141,6 +151,9 @@ def _ns(day: int, second: int = 0) -> int:
 
 EARLY = np.full(FRAME, 7, dtype=np.int16)  # sound well before the keyword
 REQUEST = [1, 1, 1, 1, *[0] * 9]  # what the capture of `ASKED` reads after the keyword
+# Only the voice loop reads the microphone: with barge-in on, the wake watcher reads what follows a
+# request while a reply slower than a frame is made, and what it read is in no lead-in.
+ALONE_READS = END.model_copy(update={"barge_in": False})
 
 
 # --- two recordings for each activation, one id --------------------------------------------------
@@ -217,18 +230,23 @@ def test_the_lead_in_runs_on_across_a_reset_of_the_wake_word_model(
     assert _frames(_wav(sidecar, about, "wake"))[:4] == [7, 7, 0, 2]
 
 
-def test_the_lead_in_never_reaches_back_past_a_drain(detector: Callable[[], WakeWord]) -> None:
+@pytest.mark.parametrize("reply_s", REPLY_TIMES, ids=REPLY_IDS)
+def test_the_lead_in_never_reaches_back_past_a_drain(
+    detector: Callable[[], WakeWord], reply_s: float
+) -> None:
     library = _library()
+    mic = Mic(*ASKED, EARLY, EARLY, *ASKED)
 
-    _run(_loop(detector(), Mic(*ASKED, EARLY, EARLY, *ASKED), library), library)
+    _run(_loop(detector(), mic, library, agent=taking(reply_s), cfg=ALONE_READS), library)
 
     (_first, (sidecar, about)) = _kept()
     # The microphone was drained when the first request ended: none of it leads the second.
     assert _frames(_wav(sidecar, about, "wake"))[:3] == [7, 7, 2]
 
 
+@pytest.mark.parametrize("reply_s", REPLY_TIMES, ids=REPLY_IDS)
 def test_the_lead_in_never_reaches_into_dictation(
-    detector: Callable[[], WakeWord],
+    detector: Callable[[], WakeWord], reply_s: float
 ) -> None:
     dictating = [False]
 
@@ -240,12 +258,12 @@ def test_the_lead_in_never_reaches_into_dictation(
 
     library = _library()
     loop = VoiceLoop(
-        Agent(),
+        taking(reply_s),
         Mic(*ASKED, EARLY, dictation(True), EARLY, EARLY, dictation(False), SILENCE, *ASKED),
         detector(),
         Vad(),
         Speaker(),
-        END,
+        ALONE_READS,
         lambda _samples: "pause the music",
         clock=Ticking(),
         dictating=lambda: dictating[0],
