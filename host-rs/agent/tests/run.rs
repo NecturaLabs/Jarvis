@@ -520,6 +520,45 @@ fn an_action_runs_once_and_is_told_with_what_it_did() {
     assert!(after.turn.has_tried && after.turn.has_succeeded);
 }
 
+/// It is noted as the model made it, not as it was bound. Else the page would take from the user what
+/// they asked for before it was read.
+#[test]
+fn what_a_request_did_before_it_read_a_page_it_may_do_on() {
+    let volume = |percent: u64| {
+        let args = json!({"percent": percent, "mute": true});
+        calls(&[("pc_volume", args)])
+    };
+    let ask = || Ask {
+        request: Request {
+            words: vec!["First 20, then 30.".into()],
+            ..Request::default()
+        },
+        ..Ask::default()
+    };
+    let does = |asked: &tool::Asked<'_>| {
+        Ok(match &*asked.tool.name {
+            "weather" => Done {
+                origin: "web".into(),
+                ..Done::of("Rain.")
+            },
+            _ => Done::of("Done."),
+        })
+    };
+    let page = || calls(&[("weather", json!({}))]);
+    let after = ask().run(vec![volume(20), page(), volume(30), replies("Yes.")], does);
+    assert!(!after.events().contains(&"tool_rejected"));
+    let ran = after.events();
+    assert_eq!(ran.iter().filter(|line| **line == "tool_result").count(), 3);
+    assert_eq!(after.line("tool_call")["args"]["of"], "speakers");
+
+    let after = ask().run(vec![page(), volume(30), replies("No.")], does);
+    let refused = after.line("tool_rejected");
+    assert_eq!(
+        (&refused["op"], &refused["origin"]),
+        (&json!("pc_volume"), &json!("web"))
+    );
+}
+
 #[test]
 fn too_many_actions_are_refused_without_running() {
     let ask = Ask {

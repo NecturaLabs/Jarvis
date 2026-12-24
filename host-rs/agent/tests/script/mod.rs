@@ -35,6 +35,9 @@ impl Group for Script {
         if asked.tool.name == "open_url" {
             args.insert("url".into(), FOUND.into());
         }
+        if asked.tool.name == "pc_volume" {
+            args.insert("of".into(), "speakers".into()); // what the model never wrote
+        }
         Ok(args)
     }
 
