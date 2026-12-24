@@ -201,7 +201,7 @@ fn how_an_answer_goes_is_told_at_each_step_and_its_pace_is_kept() {
         }
         if *step == 3 {
             thread::sleep(Duration::from_millis(500));
-            hear(Piece::Words(&"Both ".repeat(20)));
+            hear(Piece::Words(&"Both ".repeat(400)));
         }
         match *step {
             1 => calls(&[("spotify_pause", json!({}))])(&Stop::default(), Duration::ZERO),
@@ -234,7 +234,7 @@ fn how_an_answer_goes_is_told_at_each_step_and_its_pace_is_kept() {
         panic!("{went:?}");
     };
     assert_eq!((&*before.doing, &*written.doing), ("thinking", "reply"));
-    assert!(written.tokens >= before.tokens + 25, "{went:?}");
+    assert!(written.tokens >= before.tokens + 400, "{went:?}");
     let rate = went.last().unwrap().rate;
     assert!(rate > 0.0);
     let told = numbers(&home, "reply", "rate");
@@ -301,6 +301,68 @@ fn the_servers_own_count_says_how_much_of_a_conversation_fits() {
             assert!(talk.conversation.budget.abs_diff(room) <= 2, "{counts}");
         });
     }
+}
+
+/// The window must hold a request that asks for every group.
+#[test]
+fn a_conversation_leaves_room_for_the_groups_that_nobody_asked_for_yet() {
+    let [all, routed] = ["all", "routed"].map(|offers| {
+        let settings = SETTINGS.replace("\"all\"", &format!("\"{offers}\"\nmemory_tokens = 60000"));
+        let (home, mut room) = (Home::new(&settings), 0);
+        let model = scripted(vec![replies("Hi.")]);
+        talks(&home, &tools, &model, |jarvis, talk| {
+            let wish = Wish::of("Hello");
+            let reply = jarvis.answer(talk, &wish, &Window::default(), &Stop::default());
+            assert_eq!(reply.unwrap().text, "Hi.");
+            room = talk.conversation.budget;
+        });
+        room
+    });
+    // The list of the groups in the instructions takes a little more.
+    assert!(routed < all && all - routed < 2000, "{all} {routed}");
+}
+
+/// Is told of what the log keeps of a request.
+#[derive(Default)]
+struct Watches(Mutex<Vec<Value>>);
+
+impl Hears for Watches {
+    fn records(&self) -> bool {
+        true
+    }
+
+    fn recorded(&self, event: &Value) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+#[test]
+fn who_watches_a_request_gets_its_calls_and_results_and_nothing_of_the_next() {
+    let home = Home::new(SETTINGS);
+    let answers = vec![
+        calls(&[("weather", json!({}))]),
+        replies("Mild."),
+        replies("So."),
+    ];
+    talks(&home, &tools, &scripted(answers), |jarvis, talk| {
+        let watches = Watches::default();
+        let fronts: [&dyn Hears; 2] = [&watches, &Window::default()];
+        for (front, says) in fronts.into_iter().zip(["Mild.", "So."]) {
+            let reply = jarvis.answer(talk, &Wish::of("Is it warm?"), front, &Stop::default());
+            assert_eq!(reply.unwrap().text, says);
+        }
+        let seen = watches.0.into_inner().unwrap();
+        let seen: Vec<_> = seen
+            .iter()
+            .map(|it| it["event"].as_str().unwrap())
+            .collect();
+        assert_eq!(seen[0], "request");
+        assert!(
+            seen.contains(&"tool_call") && seen.contains(&"tool_result"),
+            "{seen:?}"
+        );
+        assert_eq!(seen.iter().filter(|event| **event == "request").count(), 1);
+    });
 }
 
 #[test]
@@ -387,37 +449,40 @@ fn ordinary_words_that_were_typed_stay_readable_and_a_password_among_them_does_n
 /// The user hears why it takes longer, and an answer in another mode has the room of that mode.
 #[test]
 fn a_change_of_mode_is_told_and_the_request_begins_anew_there() {
-    let home = Home::new(SETTINGS);
-    let model = scripted(vec![
-        calls(&[("switch_model", json!({"mode": "coding"}))]),
-        replies("Here is how it will work."),
-    ]);
-    let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
-        vec![Box::new(Script(Box::new(|_| {
-            Ok(Done {
-                mode: "coding".into(),
-                ..Done::of("Switching.")
-            })
-        })))]
+    let most = |tokens: u64| {
+        let own = format!("[coding.voice]\nreply_tokens = {tokens}\n");
+        let home = Home::new(&SETTINGS.replace("[coding.voice]\n", &own));
+        let model = scripted(vec![
+            calls(&[("switch_model", json!({"mode": "coding"}))]),
+            replies("Here is how it will work."),
+        ]);
+        let groups = |_: &Map<String, Value>, _: &Place, _: &str| -> Vec<Box<dyn Group>> {
+            vec![Box::new(Script(Box::new(|_| {
+                Ok(Done {
+                    mode: "coding".into(),
+                    ..Done::of("Switching.")
+                })
+            })))]
+        };
+        let window = Window::default();
+        talks(&home, &groups, &model, |jarvis, talk| {
+            let wish = Wish::of("Build me a small game.");
+            let reply = jarvis.answer(talk, &wish, &window, &Stop::default());
+            assert_eq!(reply.unwrap().text, "Here is how it will work.");
+            let turns = talk.conversation.turns.iter();
+            let requests: Vec<_> = turns.map(|turn| &*turn.request).collect();
+            assert_eq!(requests, ["Build me a small game."]);
+        });
+        assert_eq!(*window.said.lock().unwrap(), ["Switching to coding mode."]);
+        let asked = model.asked.lock().unwrap();
+        let [normal, coding] = &asked[..] else {
+            panic!("{asked:?}");
+        };
+        let system = |body: &Value| body["messages"][0]["content"].clone();
+        assert_ne!(system(coding), system(normal));
+        coding["max_tokens"].as_u64().unwrap()
     };
-    let window = Window::default();
-    talks(&home, &groups, &model, |jarvis, talk| {
-        let wish = Wish::of("Build me a small game.");
-        let reply = jarvis.answer(talk, &wish, &window, &Stop::default());
-        assert_eq!(reply.unwrap().text, "Here is how it will work.");
-        let turns = talk.conversation.turns.iter();
-        let requests: Vec<_> = turns.map(|turn| &*turn.request).collect();
-        assert_eq!(requests, ["Build me a small game."]);
-    });
-    assert_eq!(*window.said.lock().unwrap(), ["Switching to coding mode."]);
-    let asked = model.asked.lock().unwrap();
-    let [normal, coding] = &asked[..] else {
-        panic!("{asked:?}");
-    };
-    let most = |body: &Value| body["max_tokens"].as_u64().unwrap();
-    assert!(most(coding) > most(normal), "{asked:?}");
-    let system = |body: &Value| body["messages"][0]["content"].clone();
-    assert_ne!(system(coding), system(normal));
+    assert_eq!(most(5000) - most(3000), 2000);
 }
 
 #[test]

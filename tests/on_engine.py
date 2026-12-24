@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
-from engine_messages import apart
+from rust_agent import apart
 from webchat_engine import PROGRAM
 
 import jarvis.agent

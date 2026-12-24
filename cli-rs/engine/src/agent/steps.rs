@@ -66,7 +66,7 @@ impl More {
         self.lookups += count("lookups");
         self.seconds += more["seconds"].as_f64().unwrap_or(0.).clamp(0., 86_400.);
     }
-    fn sound(&mut self, took: Duration) {
+    pub(super) fn sound(&mut self, took: Duration) {
         if self.sounds < SOUNDS {
             self.sounds += 1;
             self.steps += 1;

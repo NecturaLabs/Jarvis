@@ -102,7 +102,7 @@ impl Model for Scripted {
                 hear(Piece::Call {
                     at,
                     name: function["name"].as_str().unwrap(),
-                    arguments: function["arguments"].as_str().unwrap(),
+                    arguments: function["arguments"].as_str().unwrap_or_default(),
                 });
             }
         }

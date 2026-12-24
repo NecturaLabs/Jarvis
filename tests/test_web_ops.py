@@ -2459,7 +2459,9 @@ def test_forgetting_the_conversation_forgets_the_search_result_numbers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = _wired(monkeypatch, Net())
-    agent = Agent(Model([]), registry, "system", AuditLog(None), {})
+    model = Model([{"role": "assistant", "content": "Hi."}])
+    agent = Agent(model, registry, "system", AuditLog(None), {})
+    agent.handle("hello", Hooks())
     _web_run(registry, "web_search", query="kettle")
     assert "citric acid" in _web_run(registry, "web_read", result=1).text
 
@@ -2493,7 +2495,9 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     registry = _wired(monkeypatch, Net(), "voice")
-    agent = Agent(Model([]), registry, "system", AuditLog(None), {})
+    model = Model([{"role": "assistant", "content": "Hi."}])
+    agent = Agent(model, registry, "system", AuditLog(None), {})
+    agent.handle("hello", Hooks())
     _web_run(registry, "web_search", query="kettle")
     assert _web_run(registry, "web_read", result=1).ok
 

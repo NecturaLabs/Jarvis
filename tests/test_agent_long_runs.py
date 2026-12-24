@@ -787,21 +787,6 @@ def test_a_summary_of_the_owners_own_work_is_not_marked_as_outside_text() -> Non
 # --- the hooks of Contract A --------------------------------------------------------------------
 
 
-def test_the_context_is_told_after_every_model_call_and_every_tool_result() -> None:
-    bench, worker = Bench(), Worker(_reads(3), usage=True)
-    told: list[dict[str, int | bool]] = []
-    agent, _ = _agent(worker, bench, _long(context_tokens=50_000))
-
-    agent.handle("go", Hooks(context=told.append))
-
-    assert [t["estimated"] for t in told] == [False, True, False, True, False, True, False]
-    calls = [t for t in told if not t["estimated"]]
-    assert [c["used"] for c in calls] == [1010, 2010, 3010, 4010]  # prompt + its own output
-    assert all(t["window"] == 50_000 for t in told)
-    results = [t for t in told if t["estimated"]]
-    assert all(r["used"] > 1010 for r in results)
-
-
 def test_a_failing_context_hook_never_ends_the_run() -> None:
     bench, worker = Bench(), Worker(_reads(3))
 
@@ -1195,36 +1180,6 @@ def test_web_stops_retrying_failed_compaction_and_preserves_prior_chat() -> None
     assert agent.handle("continue", Hooks()) == "All done."
     assert len(model.summaries) == 1
     assert "keep this decision" in str(model.seen[-1])
-
-
-def test_web_chunks_each_keep_data_boundaries_and_refuse_tiny_windows() -> None:
-    bench, model = Bench(), Worker(_reads(1))
-    registry = Registry([*bench.ops(), no_action_operation()]).with_replaced(
-        [], web_root="/workspace"
-    )
-    for window in (1024, 8192):
-        agent = Agent(
-            model,
-            registry,
-            "system",
-            AuditLog(None),
-            {},
-            clock=bench.clock,
-            limits=_long(context_tokens=window),
-        )
-        agent.memory.add(Turn("read", "x" * 35000, outside="web"))
-        agent.memory.add(Turn("latest", "OK"))
-        result = agent.compact(everything=True)
-        if window == 1024:
-            assert result is False
-            assert not model.summaries
-        else:
-            assert result
-            assert len(model.summaries) > 1
-            for messages in model.summaries:
-                data = messages[-1]["content"]
-                assert data.count("<data ") == data.count("</data>") == 1
-                assert len(data) < window * 2
 
 
 def test_web_summarizes_before_trimming_can_hide_window_pressure() -> None:

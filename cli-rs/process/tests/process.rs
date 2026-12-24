@@ -1471,6 +1471,32 @@ fn parts_keep_their_origin_and_pictures_reach_the_model() {
     }
 }
 
+#[test]
+fn what_stands_beside_the_words_follows_them_also_with_a_picture() {
+    let mut other = Other::new(false);
+    other.hello();
+    let picture = "data:image/png;base64,iVBORw0KGgo=";
+    let beside = "(Jarvis's note.)\n<data origin=\"memory\">Ann is the dentist.</data>";
+    let parts = json!([{"text":"Is this my dentist?","origin":"user"},
+        {"text":beside,"origin":"own"}]);
+    let whole = format!("Is this my dentist?\n\n{beside}");
+    let start = json!({"parts":parts,"abilities":{"channel":"voice","outside":"web"}});
+    other.start("r1", "", start);
+    let call = other.reply("Yes.");
+    assert_eq!(call["body"]["messages"][1]["content"], *whole);
+    other.next("finish");
+    let start = json!({"parts":parts,"vision":true,"pictures":[picture],
+        "abilities":{"channel":"voice","outside":"web","pictures":true}});
+    other.start("r2", "", start);
+    let call = other.reply("Yes.");
+    let asked = &call["body"]["messages"][1]["content"];
+    assert_eq!(asked[0]["image_url"]["url"], picture);
+    assert!(
+        asked[1]["text"].as_str().unwrap().starts_with(&whole),
+        "{asked}"
+    );
+}
+
 /// A command runs as the same user, so nothing but the system keeps it off this line.
 #[cfg(target_os = "linux")]
 #[test]
@@ -1610,6 +1636,65 @@ fn a_cancel_before_this_request_is_remembered_after_a_restart() {
 fn long_chat(length: usize) -> Value {
     let turn = |n: usize| json!({"request":format!("Part {n}"),"reply":"tide ".repeat(length)});
     json!({"data":{"turns":[turn(1),turn(2),turn(3)],"touched":["a.md"]},"meta":{"title":"Tides"}})
+}
+
+/// The list is the engine's own: nobody is asked about it, and it is no call for the audit.
+#[test]
+fn a_list_of_tasks_stays_with_the_chat_and_through_a_summary() {
+    let mut other = Other::new(false);
+    other.hello();
+    let tasks = json!([{"content":"Read it","status":"completed"},
+        {"content":"Write it","status":"in_progress"}]);
+    let long = long_chat(4000);
+    let start = json!({"tools":tools(&["todo_write"], "here"),"chat":long.clone()});
+    other.start("r1", "Fix it", start);
+    other.calls("todo_write", json!({"todos":tasks}));
+    other.reply("Writing it next."); // goes back once, as a task is open
+    let call = other.reply("Working on it.");
+    let read = call["body"]["messages"].to_string();
+    assert!(read.contains("Open tasks remaining: 1"), "{read}");
+    let rest = other.rest();
+    assert!(rest.iter().all(|line| line["type"] != "audit"), "{rest:?}");
+    let done = rest.last().unwrap();
+    assert_eq!(done["reply"], "Working on it.");
+    let mut chat = done["chat"].clone();
+    assert_eq!(chat["data"]["plan"], tasks);
+    chat["data"]["turns"] = long["data"]["turns"].clone();
+    other.start("r2", "", json!({"parts":[],"compact":"","chat":chat}));
+    other.reply("Requests: fix it.\nNext step: write it.");
+    let done = other.next("finish");
+    assert_eq!(done["compacted"], true);
+    assert_eq!(done["chat"]["data"]["plan"], tasks);
+}
+
+#[test]
+fn a_reply_with_open_tasks_goes_back_after_new_work_and_stands_when_it_comes_again() {
+    let test = definition("test", false, json!({"origin":"own"}));
+    let mut offers = tools(&["todo_write", "no_action"], "here");
+    offers.as_array_mut().unwrap().push(test);
+    let mut other = Other::new(false);
+    other.hello();
+    other.start("r1", "Build it", json!({"tools":offers}));
+    let mut asks = |name: &str, args: Value| {
+        let call = other.next("model_call");
+        other.asks_for(&call, name, &args);
+        let read = call["body"]["messages"].to_string();
+        if name == "test" {
+            let ask = other.next("tool_call");
+            other.answer(&ask, "tool_result", found("All passed."));
+        }
+        read
+    };
+    let task = |content: &str, status: &str| json!({"content":content,"status":status});
+    let todos = json!([task("Write", "completed"), task("Test", "in_progress")]);
+    asks("todo_write", json!({"todos":todos}));
+    asks("no_action", json!({"reply":"Say go on and I run them."}));
+    let read = asks("test", json!({"query":"all"}));
+    assert!(read.contains("Open tasks remaining: 1"), "{read}");
+    asks("no_action", json!({"reply":"Waiting on you."}));
+    let read = asks("no_action", json!({"reply":"Still waiting on you."}));
+    assert_eq!(read.matches("Open tasks remaining: 1").count(), 2, "{read}");
+    assert_eq!(other.next("finish")["reply"], "Still waiting on you.");
 }
 
 #[test]
@@ -3484,6 +3569,25 @@ fn more_look_ups_than_may_run_at_once_wait_for_the_first_ones() {
     }
     assert_eq!(ran, asks.map(|(_, args)| args["query"].clone()));
     other.past_audits("model_call");
+}
+
+#[test]
+fn copies_of_a_call_that_differ_only_in_their_line_run_once() {
+    let glance = json!({"concurrent":true,"narrated":true});
+    let glance = definition("glance", false, glance);
+    let mut other = Other::ready();
+    other.start("r1", "Kettles?", speaking(&json!([glance])));
+    let call = other.on_to("model_call");
+    let ask = |line: &str| ("glance", json!({"query":"kettles","progress":line}));
+    let asks = [ask("Looking now."), ask("Looking again.")];
+    asks_for_all(&mut other, &call, &asks, "tool_calls");
+    let ask = other.on_to("tool_call");
+    assert_eq!(ask["args"], json!({"query":"kettles"}));
+    other.answer(&ask, "tool_result", found("Two are left."));
+    // The second does not run, and only its result says why.
+    let call = other.past_audits("model_call");
+    let rows = call["body"]["messages"].as_array().unwrap().iter();
+    assert_eq!(rows.filter(|row| row["role"] == "tool").count(), 2);
 }
 
 #[test]

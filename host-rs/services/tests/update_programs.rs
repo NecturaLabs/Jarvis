@@ -5,16 +5,12 @@ mod held;
 mod laid_out;
 mod updating;
 
-use std::{
-    fs::{self, Permissions},
-    os::unix::fs::PermissionsExt as _,
-    path::Path,
-};
+use std::{fs, path::Path};
 
 use jarvis_program::build::{HOST, digest};
 use jarvis_services::{builds, update::has_programs};
 use serde_json::{Value, json};
-use updating::{go, lay_out, script, with_steps};
+use updating::{go, lay_out, program, script, with_steps};
 
 /// Two versions with sources of their own, the first of them in the checkout.
 const VERSIONS: &str = r#"
@@ -36,8 +32,7 @@ fn build(root: &Path, of: &Path) -> String {
     fs::create_dir_all(&folder).unwrap();
     let program = folder.join("jarvis-web");
     let text = format!("#!/bin/sh\necho jarvis-web 0.1.0 protocol 1 sources {digest}\n");
-    fs::write(&program, text).unwrap();
-    fs::set_permissions(program, Permissions::from_mode(0o755)).unwrap();
+    program::write(&program, text.as_bytes(), "755");
     digest
 }
 
