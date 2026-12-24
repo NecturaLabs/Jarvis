@@ -210,7 +210,6 @@ impl Guides {
             "files": files(desk)?,
             "state": place.state,
             "session": session.map(|session| transcripts.join(format!("{session}.jsonl"))),
-            "model": null,
         }))
     }
 
