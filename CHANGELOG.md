@@ -1540,7 +1540,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
-- `jarvis` finds the system's libraries for a project's checks where Debian and Ubuntu keep them, too.
+- `jarvis` and Jarvis Web find the system's libraries for what they run in a sandbox where Debian and Ubuntu keep them,
+  too.
 - A request that makes many quick calls ends at its time. Each call gave it a second more, or fifteen after an action, so
   only the number of calls ended it.
 - A video right after another one is no longer refused as if the first were still being watched, which happened when

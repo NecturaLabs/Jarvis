@@ -18,6 +18,7 @@ use std::{
 };
 
 use jarvis_contracts::Json;
+use jarvis_local::layout::{self, Place};
 
 const SHOWN: Json = Json::new(include_str!("../../../../contracts/sandbox/view.json"));
 const PROGRAMS: [&str; 149] = SHOWN.at("programs").list();
@@ -77,10 +78,17 @@ impl View {
 }
 
 impl Computer {
+    /// What it has beside /usr where programs look for others and for their libraries.
+    pub fn places(&self) -> Vec<Place> {
+        let root = self.usr.parent().unwrap_or(Path::new("/"));
+        layout::places(root, &["/bin", "/lib", "/lib64"], &["/usr"])
+    }
+
     fn changes(&self) -> Changes {
-        let usr = ["bin", "lib", "include", "share"].map(|name| self.usr.join(name));
+        let usr = ["bin", "include", "share"].map(|name| self.usr.join(name));
         let rea = self.rea.as_ref().map(|rea| rea.join("scripts"));
         usr.iter()
+            .chain(&library_folders(&self.usr))
             .chain([&self.records])
             .chain(&rea)
             .map(|folder| fs::metadata(folder).and_then(|it| it.modified()).ok())
@@ -197,12 +205,28 @@ fn libraries(shown: &mut Options, usr: &Path, extra: &[PathBuf]) {
     }
     kept.iter().for_each(|folder| shown.show(folder));
     let programs: Vec<PathBuf> = programs.into_iter().collect();
-    let mut all = needed(&programs, &lib);
+    let folders = library_folders(usr);
+    let mut all = needed(&programs, &folders);
     all.extend(LINKED.iter().chain(&OPENED).map(|name| lib.join(name)));
     let mut placed = HashSet::new();
     for path in all {
         shown.place(&path, &mut placed);
     }
+}
+
+/// The folders that hold a system's libraries: /usr/lib, and beside it the loader's own folder and
+/// the one named after the kind of computer, where a system has them.
+fn library_folders(usr: &Path) -> Vec<PathBuf> {
+    let lib = usr.join("lib");
+    let mut found = folders(usr, &["lib64"]);
+    for entry in fs::read_dir(&lib).into_iter().flatten().flatten() {
+        let is_kind = entry.file_name().to_string_lossy().ends_with("-linux-gnu");
+        if is_kind && is_folder(&entry.path()) {
+            found.push(entry.path());
+        }
+    }
+    found.push(lib);
+    found
 }
 
 /// Whether it is a compiled program or library: those load others.
@@ -245,14 +269,9 @@ fn programs_in(folder: &Path, skipped: &[PathBuf], found: &mut BTreeSet<PathBuf>
     }
 }
 
-/// The libraries directly in `lib` that these files load, by asking the loader.
-fn needed(files: &[PathBuf], lib: &Path) -> BTreeSet<PathBuf> {
+/// The libraries directly in these folders that the files load, by asking the loader.
+fn needed(files: &[PathBuf], folders: &[PathBuf]) -> BTreeSet<PathBuf> {
     let mut needed = BTreeSet::new();
-    let Ok(real) = lib.canonicalize() else {
-        return needed;
-    };
-    // The loader is named through /usr/lib64, a link to /usr/lib.
-    let mut is_lib: HashMap<PathBuf, bool> = HashMap::new();
     for batch in files.chunks(LDD_BATCH) {
         let asked = Command::new("/usr/bin/timeout")
             .args([LDD_SECONDS, "/usr/bin/ldd"])
@@ -265,24 +284,42 @@ fn needed(files: &[PathBuf], lib: &Path) -> BTreeSet<PathBuf> {
         if told.status.code() == Some(124) {
             continue; // It took too long.
         }
-        for line in String::from_utf8_lossy(&told.stdout).lines() {
-            // A library is named after "=>", the loader itself first on its own line.
-            let named = line.split_once("=>").map_or(line, |(_, found)| found);
-            let Some(path) = named.split_whitespace().next().map(Path::new) else {
-                continue;
-            };
-            let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
-                continue;
-            };
-            let is_ours = *is_lib
-                .entry(folder.to_owned())
-                .or_insert_with(|| folder.canonicalize().is_ok_and(|it| it == real));
-            if is_ours {
-                needed.insert(lib.join(name));
-            }
-        }
+        needed.extend(named(&String::from_utf8_lossy(&told.stdout), folders));
     }
     needed
+}
+
+/// The libraries of these folders in what the loader `told`, each with the file that it leads to in
+/// another of them.
+fn named(told: &str, folders: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let ours: HashMap<PathBuf, &PathBuf> = folders
+        .iter()
+        .filter_map(|folder| Some((folder.canonicalize().ok()?, folder)))
+        .collect();
+    let in_ours = |path: &Path| Some(ours.get(path.parent()?)?.join(path.file_name()?));
+    // The loader is named through /lib64, a link.
+    let mut led: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+    let mut named = BTreeSet::new();
+    for line in told.lines() {
+        // A library is named after "=>", the loader itself first on its own line.
+        let found = line.split_once("=>").map_or(line, |(_, found)| found);
+        let Some(path) = found.split_whitespace().next().map(Path::new) else {
+            continue;
+        };
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            continue;
+        };
+        let folder = led
+            .entry(folder.to_owned())
+            .or_insert_with(|| folder.canonicalize().ok());
+        let Some(library) = folder.as_ref().and_then(|it| in_ours(&it.join(name))) else {
+            continue;
+        };
+        let target = library.canonicalize().ok();
+        named.extend(target.and_then(|target| in_ours(&target)));
+        named.insert(library);
+    }
+    named
 }
 
 /// Shows /usr/include with only the compilers' own headers.
@@ -313,6 +350,15 @@ fn headers(shown: &mut Options, usr: &Path, records: &Path) {
             shown.place(&path, &mut placed);
         }
     }
+}
+
+/// Lays the links beside /usr of a system whose /lib64 leads to `lib64`.
+#[cfg(test)]
+pub fn lay_places(root: &Path, lib64: &str) -> std::io::Result<()> {
+    for (at, to) in [("bin", "usr/bin"), ("lib", "usr/lib"), ("lib64", lib64)] {
+        std::os::unix::fs::symlink(to, root.join(at))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -366,6 +412,78 @@ mod tests {
         Ok(())
     }
 
+    /// The files that are shown of a made-up system, for what the loader tells of a program there.
+    fn libraries_shown(files: &Value, lib64: &str) -> anyhow::Result<Vec<String>> {
+        let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
+        let root = place.path().canonicalize()?;
+        lay(&root, files)?;
+        lay_places(&root, lib64)?;
+        let at = root.to_str().context("an odd place")?;
+        let of = if lib64 == "usr/lib" {
+            ""
+        } else {
+            "/x86_64-linux-gnu"
+        };
+        let told = format!(
+            "{at}/usr/bin/bash:\n\tlinux-vdso.so.1 (0x7f)\n\tlibc.so.6 => {at}/lib{of}/libc.so.6 (0x7f)\n\t\
+             libodd.so => {at}/opt/libodd.so (0x7f)\n\tlibgone.so => not found\n\t{at}/lib64/ld-linux.so.2 (0x7f)\n"
+        );
+        let named = named(&told, &library_folders(&root.join("usr")));
+        Ok(named
+            .iter()
+            .map(|path| text(path.as_os_str()).replace(at, ""))
+            .collect())
+    }
+
+    #[test]
+    fn a_library_is_shown_where_the_system_has_it() -> anyhow::Result<()> {
+        let one = serde_json::json!({
+            "usr/lib/libc.so.6": "x", "usr/lib/ld-linux.so.2": "x", "usr/lib/libother.so": "x",
+            "usr/lib64": "-> lib", "opt/libodd.so": "x",
+        });
+        let shown = libraries_shown(&one, "usr/lib")?;
+        assert_eq!(shown, ["/usr/lib/ld-linux.so.2", "/usr/lib/libc.so.6"]);
+
+        // The loader has a folder of its own, and is a link to the one among the libraries.
+        let kind = "usr/lib/x86_64-linux-gnu";
+        let two = serde_json::json!({
+            format!("{kind}/libc.so.6"): "x", format!("{kind}/ld-linux.so.2"): "x",
+            format!("{kind}/libother.so"): "x", "usr/lib/libother.so": "x", "opt/libodd.so": "x",
+            "usr/lib64/ld-linux.so.2": "-> ../lib/x86_64-linux-gnu/ld-linux.so.2",
+            "usr/lib64/ld-other.so.2": "x",
+        });
+        let shown = libraries_shown(&two, "usr/lib64")?;
+        let expected = [
+            "lib/x86_64-linux-gnu/ld-linux.so.2",
+            "lib/x86_64-linux-gnu/libc.so.6",
+        ];
+        let expected = [&expected[..], &["lib64/ld-linux.so.2"]].concat();
+        assert_eq!(
+            shown,
+            expected
+                .iter()
+                .map(|it| format!("/usr/{it}"))
+                .collect::<Vec<_>>()
+        );
+        Ok(())
+    }
+
+    /// On this computer, whichever way it keeps them.
+    #[test]
+    fn a_shown_program_has_its_loader_and_libraries() -> anyhow::Result<()> {
+        let told = Command::new("/usr/bin/ldd").arg("/usr/bin/bash").output()?;
+        let told = String::from_utf8(told.stdout)?;
+        let paths = told.split_whitespace().filter(|word| word.starts_with('/'));
+        let paths: Vec<_> = paths.map(fs::canonicalize).collect::<Result<_, _>>()?;
+        assert!(paths.len() > 1, "{told}");
+        let mut shown = Options::default();
+        libraries(&mut shown, Path::new("/usr"), &[]);
+        for path in paths {
+            assert!(shown.0.contains(&path.clone().into()), "{path:?}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn an_update_gets_a_new_view() -> anyhow::Result<()> {
         let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
@@ -377,6 +495,18 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &view.of(&computer)));
         fs::write(computer.usr.join("bin/bash"), "program")?;
         assert_ne!(first, view.of(&computer));
+
+        // Also where the libraries are in folders of their own.
+        let folders = ["lib/x86_64-linux-gnu", "lib64"].map(|name| computer.usr.join(name));
+        for folder in &folders {
+            fs::create_dir_all(folder)?;
+        }
+        for folder in &folders {
+            let before = view.of(&computer);
+            assert!(Arc::ptr_eq(&before, &view.of(&computer)));
+            fs::File::open(folder)?.set_modified(SystemTime::UNIX_EPOCH)?;
+            assert!(!Arc::ptr_eq(&before, &view.of(&computer)), "{folder:?}");
+        }
         Ok(())
     }
 
