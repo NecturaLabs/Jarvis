@@ -318,11 +318,14 @@ def test_the_command_serves_until_it_is_told_to_stop(cfg: Config) -> None:
 def test_a_killed_process_leaves_a_socket_the_next_one_takes(cfg: Config) -> None:
     config.save(cfg)
     with contextlib.closing(SpeechClient(cfg, "web")) as client:
-        with _started() as process, client.request("listen", {"request": False}) as asked:
-            process.kill()
-            process.wait(10)
-            with pytest.raises(OSError, match="ended during"):
-                asked.answer()
+        with _started() as process:
+            client.ask("status")  # the line it leaves is the next request's
+            process.send_signal(signal.SIGSTOP)  # else it may have answered before it is killed
+            with client.request("listen", {"request": False}) as asked:
+                process.kill()
+                process.wait(10)
+                with pytest.raises(OSError, match="ended during"):
+                    asked.answer()
         assert wire.socket_path().exists()
         with serving(wire.socket_path()):
             assert client.ask("status")["done"] is True

@@ -466,6 +466,14 @@ def agreed_messages(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 @pytest.fixture
+def needs_agent() -> None:
+    """Skip a test of a tool that asks the Rust agent, where its program is not built."""
+    from rust_agent import needs_program  # ruff: ignore[import-outside-top-level] - as in `with_tools`
+
+    needs_program()
+
+
+@pytest.fixture
 def with_tools(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[None]:

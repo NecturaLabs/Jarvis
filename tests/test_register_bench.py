@@ -564,6 +564,7 @@ def _argv(tmp_path: Path, *extra: str) -> list[str]:
     ]
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -593,6 +594,7 @@ def test_main_runs_the_chosen_cases_writes_json_the_sample_and_prints_the_table(
     assert f"sample: {tmp_path / 'out' / 'Fake-register-sample.md'}" in seen.out
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_samples_at_the_temperature_of_the_config_given(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -626,6 +628,7 @@ def test_main_samples_at_the_temperature_of_the_config_given(
     assert "temperature 0.3" in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:
     model = ScriptedModel([], error=RuntimeError("boom"))
     argv = _argv(tmp_path, "--only", "fact_capital", "--channel", "chat")

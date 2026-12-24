@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import bench_compare
 import conv_bench
+import pytest
 from test_agent import Clock, ScriptedModel
 
 from jarvis.model import ModelStatus
@@ -15,8 +16,6 @@ from jarvis.secretfile import write_private
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-    import pytest
 
     from jarvis.model import ChatModel
 
@@ -46,6 +45,7 @@ def _conv_argv(tmp_path: Path, *extra: str) -> list[str]:
     ]
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_conv_bench_times_every_turn_but_the_warm_up_and_writes_the_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

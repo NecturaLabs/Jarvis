@@ -91,6 +91,7 @@ def test_the_report_shows_each_request_and_the_time_saved() -> None:
     assert "1 request(s) spoke nothing" in text
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_prints_the_measurement(capsys: pytest.CaptureFixture[str]) -> None:
     clock = Clock()
     clock.now = START
@@ -109,6 +110,7 @@ def test_main_prints_the_measurement(capsys: pytest.CaptureFixture[str]) -> None
     assert REPLY not in out  # the words are timed, not echoed
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_refuses_when_the_model_cannot_be_reached(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -290,6 +292,7 @@ def _failing_cases() -> dict[str, GoodThenBad]:
     }
 
 
+@pytest.mark.usefixtures("needs_agent")
 @pytest.mark.parametrize("case", ["model error", "no answer", "time cap", "reply cut"])
 def test_a_request_that_failed_is_not_counted_and_the_run_exits_3(
     case: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
@@ -334,6 +337,7 @@ def test_a_sample_says_why_it_failed(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_a_run_where_every_request_failed_prints_no_medians(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -349,6 +353,7 @@ def test_a_run_where_every_request_failed_prints_no_medians(
     assert "2 request(s) failed" in out
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_a_run_with_no_failure_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
     clock = Clock()
     clock.now = START
@@ -412,6 +417,7 @@ def test_a_model_unloaded_between_samples_stops_the_run_before_the_next_request(
     assert len(model.ended) == 1  # one request was sent; none after the model went away
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_refuses_with_exit_2_when_the_model_is_unloaded_mid_run(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

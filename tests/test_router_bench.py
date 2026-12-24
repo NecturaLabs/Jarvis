@@ -906,6 +906,7 @@ def test_an_engine_that_cannot_be_used_is_refused_before_anything_runs(tmp_path:
     assert router_bench.main([*args, "--engine", str(tmp_path / "none")]) == 2
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_jarvis_web_is_refused_without_an_engine_and_the_others_are_not(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1103,6 +1104,7 @@ def _answers(
     return connect
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_runs_the_chosen_cases_writes_json_and_prints_the_table(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1160,6 +1162,7 @@ def test_main_asks_as_jarvis_web_with_every_tool_only(
     assert "| web | all | 0/1 (0%) |" in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:
     model = ScriptedModel([], error=RuntimeError("boom"))
     argv = [
@@ -1183,6 +1186,7 @@ def test_main_exits_3_when_a_request_failed(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_refuses_without_running_anything_when_the_server_is_not_there(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1343,6 +1347,7 @@ def test_a_request_over_http_keeps_the_prompt_tokens_the_server_streams_back(
     assert len(bodies[0]["tools"]) > 40
 
 
+@pytest.mark.usefixtures("needs_agent")
 def test_main_samples_at_the_temperature_of_the_config_given_and_prints_it(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
