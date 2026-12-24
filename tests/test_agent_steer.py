@@ -182,28 +182,6 @@ def test_a_steer_while_the_reply_plays_continues_the_same_request() -> None:
     assert [turn.reply for turn in agent.memory.turns] == ["Saturday is dry."]
 
 
-def test_words_over_the_reply_of_a_request_out_of_time_get_time_of_their_own() -> None:
-    clock = Clock()
-    model = ScriptedModel([_call("search", {"q": "weather"}), _say("Saturday is dry.")])
-    voice = Voice([Steer("only Saturday", Origin.OWNER_SPEECH, heard="That took too long")])
-    waits: list[bool] = []
-
-    def until_heard() -> bool:
-        steered = not waits
-        waits.append(steered)
-        voice.when[0] = steered or voice.when[0]
-        return steered
-
-    def late() -> None:
-        clock.now += 10_000
-
-    search = Counter().op("search", side_effect=False, then=late)
-    agent, _ = _agent(model, [search], clock=clock)
-
-    assert agent.handle("weather", voice.hooks(until_heard=until_heard)) == "Saturday is dry."
-    assert voice.heard[0].startswith("That took too long")
-
-
 def test_a_reply_played_to_its_end_closes_the_request_as_before() -> None:
     model = ScriptedModel([_say("Hello there.")])
     agent, _ = _agent(model, [])

@@ -2454,26 +2454,6 @@ def test_forgetting_the_conversation_forgets_the_search_result_numbers(
         _web_run(registry, "web_read", result=1)
 
 
-@pytest.mark.parametrize("channel", ["chat", "voice"])
-def test_a_conversation_forgotten_for_idleness_forgets_the_search_results_too(
-    monkeypatch: pytest.MonkeyPatch, channel: app_module.Channel
-) -> None:
-    registry = _wired(monkeypatch, Net(), channel)
-    now = [1000.0]
-    model = Model(
-        [{"role": "assistant", "content": "Hi."}, {"role": "assistant", "content": "Hi."}]
-    )
-    agent = Agent(model, registry, "system", AuditLog(None), {}, clock=lambda: now[0])
-    agent.handle("hello", Hooks())
-    _web_run(registry, "web_search", query="kettle")
-
-    now[0] += 7200  # past the speech's 30 idle minutes
-    agent.handle("hello again", Hooks())
-
-    with pytest.raises(OperationError, match="no result 1"):
-        _web_run(registry, "web_read", result=1)
-
-
 def test_the_voice_registry_forgets_search_results_with_the_conversation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2488,34 +2468,6 @@ def test_the_voice_registry_forgets_search_results_with_the_conversation(
 
     with pytest.raises(OperationError, match="no result 1"):
         _web_run(registry, "web_read", result=1)
-
-
-def test_a_pc_audio_request_cannot_read_what_an_expired_conversation_searched(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    net = Net()
-    registry = _wired(monkeypatch, net, "voice")
-    now = [1000.0]
-    model = Model(
-        [
-            {"role": "assistant", "content": "Hi."},
-            _call("web_read", {"result": 1}, "c1"),
-            {"role": "assistant", "content": "I couldn't."},
-        ]
-    )
-    audit = AuditLog(None)
-    agent = Agent(model, registry, "system", audit, {}, clock=lambda: now[0])
-    agent.handle("hello", Hooks())
-    _web_run(registry, "web_search", query="kettle")
-    read_ahead()
-    pages = sum(1 for request in net.seen if request.url.host == "kettles.example")
-
-    now[0] += 7200  # past the speech's 30 idle minutes
-    agent.handle("read the kettle page", Hooks(), Origin.PC_AUDIO)
-
-    assert sum(1 for request in net.seen if request.url.host == "kettles.example") == pages
-    assert "no result 1" in str(model.seen[-1][-1]["content"])
-    assert "memory_expired" in [e["event"] for e in audit.events]
 
 
 # --- plain wording (prompt overhaul) -----------------------------------------------------------

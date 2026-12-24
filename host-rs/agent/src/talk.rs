@@ -439,7 +439,8 @@ mod tests {
     }
 
     /// In a time namespace of its own, where only the clock that runs on during sleep is eight hours ahead. A
-    /// computer that allows none at least tells how long it has been on by that clock.
+    /// computer that allows none at least tells how long it has been on by that clock. A run that must not
+    /// skip the rest sets `JARVIS_NEEDS_SANDBOX`.
     #[test]
     fn a_night_asleep_counts_as_a_silence() {
         const SLEPT: &str = "JARVIS_TEST_SLEPT";
@@ -459,6 +460,9 @@ mod tests {
             apart
         };
         if !apart("true").output().is_ok_and(|it| it.status.success()) {
+            let is_needed = std::env::var_os("JARVIS_NEEDS_SANDBOX").is_some();
+            assert!(!is_needed, "unshare makes no time namespace here");
+            eprintln!("a night asleep was not tried: no time namespaces here");
             return;
         }
         let own = std::env::current_exe().unwrap();

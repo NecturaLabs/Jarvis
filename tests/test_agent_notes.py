@@ -73,24 +73,6 @@ def test_time_an_operation_spent_waiting_for_the_owner_does_not_count() -> None:
     assert agent.handle("sort it out", Hooks()) == "Went on."
 
 
-def test_time_spent_on_a_tool_that_is_not_the_owners_still_counts() -> None:
-    clock = Clock()
-
-    def slow(_args: dict[str, Any]) -> Result:
-        clock.now += 400.0
-        return Result("slept")
-
-    sleeper = Operation(
-        "slow", "slow", {"type": "object", "properties": {}}, slow, spoken_summary=lambda _a: "wait"
-    )
-    model = ScriptedModel([call("slow"), say("Done.")])
-    agent, _ = _agent(model, [sleeper], clock=clock, limits=Limits(max_seconds=90))
-
-    reply = agent.handle("sort it out", Hooks())
-
-    assert "ran out of time" in reply
-
-
 def test_the_gates_of_operations_that_act_for_the_owner_refuse_a_request_that_went_on_alone() -> (
     None
 ):

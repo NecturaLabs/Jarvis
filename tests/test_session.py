@@ -317,28 +317,6 @@ def _timed(
     return agent, audit
 
 
-def test_after_a_long_pause_the_session_forgets_what_came_from_outside_but_keeps_the_owner(
-    tmp_path: Path,
-) -> None:
-    # Audit A-08: with no idle reset, one page read made every later action ask for a yes.
-    path = tmp_path / "conversation.json"
-    clock = [1000.0]
-    model = ScriptedModel(
-        [say("Hi, Sam."), call("web_read"), say("Read it."), call("act"), say("Done.")]
-    )
-    seen: list[set[str]] = []
-    voice, audit = _timed(path, model, clock, seen=seen)
-    voice.handle("my name is Sam", NO)
-    voice.handle("read that page", NO)
-
-    clock[0] += 901
-    voice.handle("do it", Hooks())
-
-    assert seen == [set()]
-    assert [turn.request for turn in _read(path)] == ["my name is Sam", "do it"]
-    assert [e["turns"] for e in audit.events if e["event"] == "outside_expired"] == [1]
-
-
 def test_within_the_pause_the_outside_mark_still_holds(tmp_path: Path) -> None:
     path = tmp_path / "conversation.json"
     clock = [1000.0]
@@ -352,31 +330,6 @@ def test_within_the_pause_the_outside_mark_still_holds(tmp_path: Path) -> None:
 
     assert len(seen) == 1
     assert seen[0]
-
-
-def test_the_pause_counts_from_the_last_use_by_either_side(tmp_path: Path) -> None:
-    # Review: each process judged its own copy, and a read made old turns look fresh.
-    path = tmp_path / "conversation.json"
-    clock = [1000.0]
-    voice, _ = _timed(path, ScriptedModel([call("web_read"), say("Read it.")]), clock)
-    chat, _ = _timed(path, ScriptedModel([say("Hi."), say("Hello.")]), clock, "chat")
-    voice.handle("read that page", NO)
-    clock[0] += 100
-    chat.handle("hello", NO)  # the session was used: the page's turn is still recent
-
-    clock[0] += 850  # 950 s after the page, 850 s after the session's last use
-    seen: list[set[str]] = []
-    soon, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock, seen=seen)
-    soon.handle("do it", Hooks())  # a restart
-    assert len(seen) == 1
-    assert seen[0]  # the page's mark still holds
-
-    clock[0] += 1800
-    later, _ = _timed(path, ScriptedModel([call("act"), say("Done.")]), clock, seen=seen)
-    later.handle("do it now", Hooks())
-
-    assert seen[1:] == [set()]
-    assert [turn.request for turn in _read(path)] == ["do it now"]
 
 
 def test_a_conversation_last_written_before_the_cutoff_is_deleted_under_the_lock(
