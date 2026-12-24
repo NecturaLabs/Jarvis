@@ -41,8 +41,9 @@ put two large changes in one step. The web server's program faces the internet a
   It connects to an address it checked, never to the name. It asks Python before it follows a redirect.
 - **Since 2026-12-23** `[tools] web` and `web_answers` and Python's own web tools are gone. A call the program has no
   answer for has failed: it says so and is made by nobody else. Python keeps the text of pages, the browser, and pages of
-  sites whose encryption the program does not know. A program that does not start, or crashed five times within a minute,
-  is tried again a minute later, as no tool works without it.
+  sites whose encryption the program does not know. Where the points below and the amendments say that Python makes or
+  repeats a call, that ended on this day. A program that does not start, or crashed five times within a minute, is tried
+  again a minute later and not only after a restart, as no tool works without it.
 - A refusal is an answer. Python tries nothing again that the program refused. When the program is missing, has
   another protocol or is an old build
   ([ADR 0070](0070-the-web-server-moves-to-rust.md#amendment-2026-12-22-an-old-build-is-not-used)), Python makes the
@@ -128,13 +129,13 @@ Without the program nothing is switched.
 
 ## Amendment (2026-12-23): Rust is the default of every group
 
-Each group under `[tools]` now runs in `jarvis-tools` unless the settings say `"python"`; only who decides whether a call
+Each group under `[tools]` now runs in `jarvis-tools` (those whose setting is left, unless it says `"python"`); only who decides whether a call
 may run (`gate`) stays with Python ([ADR 0086](0086-the-gate-moves-to-rust.md)). Whole requests of the voice, `jarvisctl
 acp` and `jarvisctl -p` were played with both sides: the model was offered the same tools and read the same results, but for the
 health of the drives, which only Rust reads (`tests/test_tools_default.py`).
 
-- **What happens without the program stays as each group decided.** What only reads is done again by Python; a change that
-  the program had is never made twice. An answer in a form that Python does not know counts as none (`jsonutil.answered`): a
+- **Without the program a call fails and says so** (since the Python halves went, the same day; until then Python did
+  again what only reads). A change that the program had is never made twice. An answer in a form that Python does not know counts as none (`jsonutil.answered`): a
   front end that runs for days can meet a program that was built after it.
 - **Shell commands, reminders and videos have a program each.** A file or window that hangs ends the program that was asked,
   and a command, a due reminder or a long download must not end with it.
