@@ -245,6 +245,7 @@ def words(side: Side, step: Step) -> str:
         said = re.sub(r'"revision": "[0-9a-f]{64}"', "REVISION", body.decode())
     else:
         said = body.decode("latin-1")
+    said = re.sub(r'("kind": "dir", "size": )\d+', r"\1OF THE DISK", said)  # each has its own
     head = re.sub(r"\r\nContent-Length: \d+", "", head)  # a time may have a digit less
     return alike(f"{head}\r\n\r\n{said}")
 
