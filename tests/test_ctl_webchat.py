@@ -316,6 +316,14 @@ def _asked(folder: Path, dice: random.Random) -> list[str]:
     return ["webchat", action, *(where + after if dice.random() < 0.7 else after + where)]
 
 
+@pytest.fixture
+def one_moment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have everybody sign in at one time: a site lists people by the second they were last seen."""
+    at = int(time.time())
+    monkeypatch.setattr("jarvis_host.webchat.auth._now", lambda: at)
+
+
+@pytest.mark.usefixtures("one_moment")
 @pytest.mark.parametrize("seed", range(12))
 def test_a_command_does_to_a_site_what_python_does(two: Two, seed: int) -> None:
     dice = random.Random(seed)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - the same sites every time
@@ -328,6 +336,7 @@ def test_a_command_does_to_a_site_what_python_does(two: Two, seed: int) -> None:
             shutil.copytree(two.work, two.start)
 
 
+@pytest.mark.usefixtures("one_moment")
 def test_each_action_answers_a_site_with_an_owner_and_a_tester(two: Two) -> None:
     two.start.mkdir(mode=0o700)
     store = AuthStore(two.start / "access.sqlite3")
@@ -540,11 +549,17 @@ def test_a_line_that_is_not_right_is_refused(
     assert same_refusal(environment, recorded, *words).returncode == 2
 
 
+def _served_by_python(environment: Path) -> bool:
+    """Whether Python gets the options, each in full, for Jarvis Web's own parser."""
+    done = ask_program(environment, "webchat", "serve", "--state", "a b", "--port", "80", "--local")
+    words = "-m jarvis_host.cli webchat serve --state-dir=a b --port=80 --local\n"
+    return done.returncode == 7 and done.stdout.endswith(words)
+
+
 def test_python_serves_beside_a_program_of_other_sources(state: Path, environment: Path) -> None:
     del state
     (environment.parent / "contracts").unlink()  # so nobody can say that the program is of them
-    words = ("webchat", "serve", "--state-dir", "x", "--local")
-    assert ask_program(environment, *words).returncode == 7
+    assert _served_by_python(environment)
     assert ask_program(environment, "webchat", "usage", "--state-dir", "x").returncode == 127
 
 
@@ -553,8 +568,7 @@ def test_python_serves_when_the_settings_say_so(state: Path, environment: Path) 
     from jarvis import paths  # ruff: ignore[import-outside-top-level] - after the fixtures
 
     keep_file(paths.config_file(), '[webchat]\nstart = "python"\n')
-    words = ("webchat", "serve", "--state-dir", "x", "--local")
-    assert ask_program(environment, *words).returncode == 7
+    assert _served_by_python(environment)
 
 
 def test_settings_that_are_refused_are_told(environment: Path, two: Two) -> None:

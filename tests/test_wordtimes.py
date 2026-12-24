@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING, ClassVar
 
 import numpy as np
 import pytest
+from python_commands import spoken
 
 from jarvis import config
 from jarvis_host import wordtimes
-from jarvis_host.cli import main
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -135,7 +135,7 @@ def test_say_writes_the_speech_and_the_time_of_every_word(
     config.save(config.Config())
     wav, times = tmp_path / "out.wav", tmp_path / "out.json"
 
-    code = main(["say", "Go on now.", "--wav", str(wav), "--timings", str(times), "--speed", "1.5"])
+    code = spoken("say", text="Go on now.", wav=wav, timings=times, speed=1.5)
 
     assert code == 0
     assert kokoro.made == ["af_heart"]
@@ -152,7 +152,7 @@ def test_say_writes_the_speech_and_the_time_of_every_word(
 def test_say_speaks_with_a_blend(tmp_path: Path, kokoro: type[_Kokoro]) -> None:
     config.save(config.Config())
 
-    code = main(["say", "Hi.", "--wav", str(tmp_path / "a.wav"), "--voice", "bf_emma+af_nicole"])
+    code = spoken("say", text="Hi.", wav=tmp_path / "a.wav", voice="bf_emma+af_nicole")
 
     assert code == 0
     assert kokoro.made == ["bf_emma*0.50+af_nicole*0.50"]
@@ -165,10 +165,10 @@ def test_say_keeps_a_file_that_exists_unless_forced(
     wav = tmp_path / "out.wav"
     wav.write_bytes(b"mine")
 
-    assert main(["say", "Hi.", "--wav", str(wav)]) == 2
+    assert spoken("say", text="Hi.", wav=wav) == 2
     assert wav.read_bytes() == b"mine"
     assert "--force" in capsys.readouterr().err
-    assert main(["say", "Hi.", "--wav", str(wav), "--force"]) == 0
+    assert spoken("say", text="Hi.", wav=wav, force=True) == 0
     assert wav.read_bytes() != b"mine"
     assert kokoro.made == ["af_heart"]
 
@@ -179,7 +179,7 @@ def test_say_refuses_a_voice_that_is_not_kokoro(
 ) -> None:
     config.save(config.Config())
 
-    assert main(["say", "Hi.", "--wav", str(tmp_path / "a.wav"), "--voice", voice]) == 2
+    assert spoken("say", text="Hi.", wav=tmp_path / "a.wav", voice=voice) == 2
     assert kokoro.made == []
 
 
@@ -189,9 +189,7 @@ def test_say_reads_its_text_from_a_file(tmp_path: Path, kokoro: type[_Kokoro]) -
     text.write_text("One. Two.", encoding="utf-8")
     times = tmp_path / "t.json"
 
-    code = main(
-        ["say", "--text-file", str(text), "--wav", str(tmp_path / "a.wav"), "--timings", str(times)]
-    )
+    code = spoken("say", text_file=text, wav=tmp_path / "a.wav", timings=times)
 
     assert code == 0
     assert len(json.loads(times.read_text())["sentences"]) == 2
@@ -204,7 +202,7 @@ def test_say_answers_an_agent_with_where_it_wrote(
     config.save(config.Config())
     wav = tmp_path / "a.wav"
 
-    assert main(["say", "Go on.", "--wav", str(wav), "--agent"]) == 0
+    assert spoken("say", agent=True, text="Go on.", wav=wav) == 0
 
     answer = json.loads(capsys.readouterr().out)
     assert answer["command"] == "say"

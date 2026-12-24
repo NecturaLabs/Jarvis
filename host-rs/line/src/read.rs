@@ -6,6 +6,7 @@
 use std::{borrow::Cow, iter::Peekable, ptr, slice};
 
 use jarvis_settings::words::quoted;
+use serde_json::{Map, Value};
 
 use crate::{Argument, Command, LINE, Takes, values};
 
@@ -457,6 +458,34 @@ impl<'a> Asked<'a> {
         self.given.is_empty()
     }
 
+    /// Each argument by its name, for a program that has not read the line: what was given, else its
+    /// default, else nothing, `false` for an option without a value, or an empty list.
+    pub fn by_name(&self) -> Map<String, Value> {
+        let value = |one: &Argument| {
+            let mut values = self.values(one.key()).into_iter();
+            match one.takes {
+                None => self.has(one.key()).into(),
+                Some(Takes::Any) => values.map(|value| one.typed(value)).collect(),
+                Some(_) => match values.next_back() {
+                    Some(value) => one.typed(value),
+                    None => one.default.clone().unwrap_or_default(),
+                },
+            }
+        };
+        let arguments = self.of.arguments.iter();
+        arguments.map(|one| (one.attribute(), value(one))).collect()
+    }
+
+    /// The options as they were given, each in one word and in full: `--port=8765`.
+    pub fn in_full(&self) -> Vec<String> {
+        let given = self.given.iter();
+        let whole = given.map(|(name, value)| match value {
+            Some(value) => format!("{name}={value}"),
+            None => (*name).to_owned(),
+        });
+        whole.collect()
+    }
+
     /// What this command takes.
     pub fn arguments(&self) -> &'static [Argument] {
         &self.of.arguments
@@ -506,6 +535,18 @@ mod tests {
             (
                 "logs --since soon",
                 "logs: argument --since: --since takes a number and a unit, like 30m, 2h or 1d, not 'soon'",
+            ),
+            (
+                "speech-test record --count 0",
+                "speech-test: argument --count: not a count of at least 1: '0'",
+            ),
+            (
+                "speech-test record --count -2",
+                "speech-test: argument --count: not a count of at least 1: '-2'",
+            ),
+            (
+                "speech-test record --count many",
+                "speech-test: argument --count: not a count of at least 1: 'many'",
             ),
             ("logs a b", "logs: unrecognized arguments: a b"),
             ("--foo status", "status: unrecognized arguments: --foo"),
@@ -621,6 +662,36 @@ mod tests {
         assert_eq!(apps.value("--apps"), Some("a,b"));
         let words = asked(&["wake", "--words", "one.onnx, two"]);
         assert_eq!(words.value("--words"), Some("one,two"));
+    }
+
+    #[test]
+    fn a_line_is_told_to_another_program_by_name_or_in_full() {
+        let say = asked(&["say", "--wav", "a b", "--speed", "1"]);
+        assert_eq!(
+            Value::Object(say.by_name()),
+            serde_json::json!({"text": null, "text_file": null, "wav": "a b", "timings": null,
+                "voice": null, "speed": 1.0, "force": false})
+        );
+        let record = asked(&["speech-test", "record"]).by_name();
+        assert_eq!(
+            (&record["count"], &record["scores"]),
+            (&40.into(), &serde_json::json!([]))
+        );
+
+        let line = [
+            "webchat",
+            "serve",
+            "--state",
+            "x y",
+            "--port=80",
+            "--https",
+            "--slots",
+            " 2 ",
+        ];
+        assert_eq!(
+            asked(&line).in_full(),
+            ["--state-dir=x y", "--port=80", "--https", "--slots=2"]
+        );
     }
 
     #[test]

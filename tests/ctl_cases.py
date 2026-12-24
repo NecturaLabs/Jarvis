@@ -45,7 +45,7 @@ PAGES: list[list[str]] = [
 # A library that only Python loads says this of some virtual computers.
 OF_A_LIBRARY = r"\S* ?\S+ \[W:onnxruntime:"
 # In place of Python: says how it was started, then ends as a command that failed.
-PYTHON = '#!/bin/sh\necho "$$ $(pwd) $*"\nexit 7\n'
+PYTHON = '#!/bin/sh\nprintf "%s\\n" "$$ $(pwd) $*"\nexit 7\n'
 
 
 @pytest.fixture

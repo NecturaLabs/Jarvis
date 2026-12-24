@@ -217,8 +217,10 @@ what others may write to), and ends with 127, for which systemd does not start a
   cannot do it says, with an exit code that is not 0; a fault of its own ends with 1.
   Its process becomes Python's (`python -P -m jarvis_host.cli`) only for what is written in Python still: `run`, `speech`,
   `say`, `speech-test`, `-p`, and `webchat serve` with `start = "python"` under `[webchat]`.
-  When it was built from other sources than the checkout has, it does only `doctor` and `update`, and leaves these and `webchat serve` to Python. For the rest it
-  names the command that repairs it and ends with 127.
+  Python reads no command line: it gets `run` or `speech` alone, the request of `-p`, the options of `webchat serve` in
+  full, and every argument of `say` and `speech-test` by its name, as one JSON object.
+  When it was built from other sources than the checkout has, it does `doctor` and `update` and leaves `run`, `speech` and
+  `webchat serve` to Python. For the rest it names the command that repairs it and ends with 127.
 - `jarvis-ctl repair <Python environment>` gets the published programs of the commit that checkout is at. `install.sh
   --programs` asks it of a whole build that is kept beside a damaged one.
 - `jarvis-ctl settings check` takes the text of a `config.toml` on its standard input and prints every setting as JSON, or
