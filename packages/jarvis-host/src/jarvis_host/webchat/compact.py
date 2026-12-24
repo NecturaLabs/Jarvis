@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from jarvis.memory import Turn
     from jarvis_host.webchat.chat import ChatService, _Job, _Request
     from jarvis_host.webchat.store import Chats, Message
-    from jarvis_host.webchat.tickets import _Ticket
+    from jarvis_host.webchat.tickets import Ticket
 
 MIN_PREFIX = 2048
 MIN_SAVINGS = 256
@@ -302,7 +302,7 @@ def compact_held(
     history: Chats,
     key: str,
     focus: object,
-    ticket: _Ticket,
+    ticket: Ticket,
 ) -> tuple[dict[str, object], HTTPStatus]:
     """Compact a chat whose profile and turn of the model `ticket` holds, and count the tokens."""
     cancelled, spent = ticket.stop.is_set, [Spent()]

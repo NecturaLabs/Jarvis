@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from jarvis_host.webchat.runs import Run
-    from jarvis_host.webchat.tickets import _Ticket
+    from jarvis_host.webchat.tickets import Ticket
 
 
 BUSY: str = contract.TEXTS["run"]["busy"]
@@ -27,7 +27,7 @@ class ChatStoppedError(Exception):
 
 
 @contextmanager
-def end_told(run: Run, ticket: _Ticket) -> Generator[None]:
+def end_told(run: Run, ticket: Ticket) -> Generator[None]:
     """Tell the page how a request ended that did not get to say so itself."""
     try:
         yield

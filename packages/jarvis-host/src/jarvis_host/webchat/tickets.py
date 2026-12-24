@@ -14,7 +14,9 @@ if TYPE_CHECKING:
 
 
 @dataclass(slots=True, eq=False)
-class _Ticket:
+class Ticket:
+    """One request: who asked it, how it is stopped, and what became of it."""
+
     profile: str
     request: str
     stop: threading.Event

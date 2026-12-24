@@ -136,9 +136,14 @@ def test_every_message_in_the_contract_has_a_sender() -> None:
     webchat = ROOT / "packages/jarvis-host/src/jarvis_host/webchat"
     source = "\n".join(file.read_text(encoding="utf-8") for file in webchat.glob("*.py"))
     sent = set(re.findall(r'(?:emit|send|_event|_finished|_send)\(\s*"([a-z_]+)"', source))
-    sent |= set(re.findall(r'"type":"([a-z_]+)"', source))  # sent as text as it is
+    program = "\n".join(
+        file.read_text(encoding="utf-8") for file in (ROOT / "host-rs/web/src").rglob("*.rs")
+    )
     told = [name for name in messages.MESSAGES if name != "answer" and not name.endswith("_up")]
-    assert {kind for channel in told for kind in messages.MESSAGES[channel]} == sent
+    known = {kind for channel in told for kind in messages.MESSAGES[channel]}
+    assert sent <= known
+    rust = re.findall(r'(?:"type": ?|\b(?:tell|say|send|event|said)\(\s*)"([a-z_]+)"', program)
+    assert known <= sent | set(rust)
 
 
 def test_the_server_runs_every_spotify_tool_the_client_offers(tmp_path: Path) -> None:

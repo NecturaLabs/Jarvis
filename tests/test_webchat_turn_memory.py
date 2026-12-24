@@ -48,7 +48,7 @@ def _compact(
     service: ChatService, chats: Chats, chat: str, focus: str = "", *, is_stopped: bool = False
 ) -> tuple[dict[str, object], int, Spent]:
     """Sum a chat up as the page's button does, and return what it cost, too."""
-    ticket = tickets._Ticket("p", "", threading.Event(), cast("Any", None))
+    ticket = tickets.Ticket("p", "", threading.Event(), cast("Any", None))
     if is_stopped:
         ticket.stop.set()
     body, status = compact_held(service, chats, chat, focus, ticket)

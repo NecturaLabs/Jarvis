@@ -49,7 +49,7 @@ from jarvis_host.webchat.runs import Run, event_line
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import keep_waiting
 from jarvis_host.webchat.store import Chats
-from jarvis_host.webchat.tickets import _Ticket
+from jarvis_host.webchat.tickets import Ticket
 from jarvis_host.webchat.titles import infer_title
 from jarvis_host.webchat.weblog import run_labels, title_labels
 
@@ -96,7 +96,7 @@ class _Program:
         self._asked = self._kept = 0  # checkpoints
         self._gone = False
         self._told: queue.SimpleQueue[Asked | None] = queue.SimpleQueue()  # of the engine's part
-        self.ticket = _Ticket(profile, "", threading.Event(), self)
+        self.ticket = Ticket(profile, "", threading.Event(), self)
         self.ticket.steering = _Steers(reads=partial(self.say, "reads"))
 
     def say(self, what: str, /, **values: object) -> None:
@@ -281,7 +281,7 @@ def _job(program: _Program, chats: Chats, asked: Asked) -> tuple[_Job, _Request]
     return _Job(_run(program, asked), ticket, meta), request
 
 
-def _cost(ticket: _Ticket) -> dict[str, object]:
+def _cost(ticket: Ticket) -> dict[str, object]:
     """Return what the work used, which the program counts against the account's limits."""
     return {"spent": astuple(ticket.spent), "written": ticket.written}
 

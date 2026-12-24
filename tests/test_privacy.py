@@ -514,7 +514,7 @@ def test_all_that_is_written_beside_a_kept_file_is_known() -> None:
         for end in BESIDE.findall(file.read_text(encoding="utf-8"))
     }
 
-    assert len(ends) > 9
+    assert {'.lock"', '.new"', '.part"'} <= ends  # it looks in the right places
     assert ends <= ENDS.keys()
 
 

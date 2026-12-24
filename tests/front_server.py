@@ -268,11 +268,16 @@ class Server:
         knows: Mapping[str, Any] | None = None,
     ) -> None:
         """Prepare to serve `site`. `knows` is what else the program is to know otherwise."""
+        if not APART:
+            pytest.skip("JARVIS_APART_PROGRAM names no program")
         self.server_address = ("127.0.0.1", port or free_port())
         self.port = self.server_address[1]
         self.knows = knows or {}
         self._site, self._tls = site, tls
-        self._folder = tempfile.TemporaryDirectory(prefix="jarvis-web-")
+        # Among the test's own folders, which are taken away with it.
+        beside = Path(os.environ["XDG_STATE_HOME"]).parent
+        beside.mkdir(parents=True, exist_ok=True)
+        self._folder = Path(tempfile.mkdtemp(prefix="jarvis-web-", dir=beside))
         self._program: subprocess.Popen[str] | None = None
         self._behind: threading.Thread | None = None
         self._model: Answers | None = None
@@ -310,9 +315,7 @@ class Server:
         return self
 
     def _start(self) -> None:
-        if not APART:
-            pytest.skip("JARVIS_APART_PROGRAM names no program")
-        folder, name = Path(self._folder.name), f"jarvis-behind-{secrets.token_hex(8)}"
+        folder, name = self._folder, f"jarvis-behind-{secrets.token_hex(8)}"
         key = Path(os.environ["XDG_STATE_HOME"]) / "jarvis-host" / "strata.env"
         if not key.exists():
             _private(key, f"STRATA_API_KEY={KEY}\n")
@@ -377,7 +380,7 @@ class Server:
 
     def said(self) -> str:
         """What the program wrote on its standard error."""
-        return (Path(self._folder.name) / "said").read_text("utf-8")
+        return (self._folder / "said").read_text("utf-8")
 
     @staticmethod
     def _answer(answers: behind.Behind, link: socket.socket, held: socket.socket) -> None:
@@ -431,7 +434,6 @@ class Server:
             self._model.shutdown()
             self._model.server_close()
             self._model = None
-        self._folder.cleanup()
 
     def __enter__(self) -> Self:
         """Return the server."""

@@ -4,14 +4,16 @@ The product signs people in and counts their use in Rust alone (`host-rs/account
 fills the same files with these before the program reads them.
 """
 
+import hashlib
 import math
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from jarvis import contract
-from jarvis_host.webchat.auth import DISCORD, AuthStore, _digest, _email, _now
-from jarvis_host.webchat.usage import FIVE_HOURS, Spent, UsageStore, _week_start
+from jarvis_host.webchat.auth import DISCORD, AuthStore
+from jarvis_host.webchat.usage import FIVE_HOURS, WEEK, Spent, UsageStore
 
 if TYPE_CHECKING:
     import sqlite3
@@ -20,6 +22,22 @@ SESSION_IDLE: int = contract.LIMITS["session"]["idle_s"]
 COOKIE_AGE: int = contract.LIMITS["session"]["cookie_s"]
 MAX_SESSIONS: int = contract.LIMITS["session"]["per_sign_in"]
 HOUR: int = contract.LIMITS["usage_window"]["transfer_s"]
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _email(value: str) -> str:
+    return value.strip().lower()
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+def _week_start(anchor: float, now: float) -> float:
+    return anchor + math.floor((now - anchor) / WEEK) * WEEK
 
 
 @dataclass(frozen=True, slots=True)

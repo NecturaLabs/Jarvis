@@ -28,7 +28,7 @@ from jarvis_host.webchat.runs import (
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.stopped_turns import Kept, keep
 from jarvis_host.webchat.store import MAX_TURNS, NO_CHAT
-from jarvis_host.webchat.tickets import _Ticket
+from jarvis_host.webchat.tickets import Ticket
 from jarvis_host.webchat.titles import (
     TITLE_WAIT_S,
     never_answered,
@@ -63,7 +63,7 @@ class _Job:
     """A run, the request it serves and what is kept of it to resume it after a restart."""
 
     run: Run
-    ticket: _Ticket
+    ticket: Ticket
     meta: dict[str, object]
 
 
@@ -93,7 +93,7 @@ class ChatService:
     clock: Callable[[], float] = time.monotonic
     model_poll_s: float = MODEL_POLL_S
     _turn: threading.Condition = field(default_factory=threading.Condition)
-    _active: dict[str, _Ticket] = field(default_factory=dict[str, _Ticket])
+    _active: dict[str, Ticket] = field(default_factory=dict[str, Ticket])
     _probe_lock: threading.Lock = field(default_factory=threading.Lock)
     _probe_at: float = -10.0
     _probe_cached: ModelStatus | None = None
@@ -118,7 +118,7 @@ class ChatService:
     @contextmanager
     def lent(
         self,
-        ticket: _Ticket,
+        ticket: Ticket,
         job: _Job | None,
         wait_s: float,
         stopped: Callable[[], None] = lambda: None,
@@ -150,19 +150,19 @@ class ChatService:
                 self._runs.pop(profile, None)
                 self._turn.notify_all()
 
-    def _running(self, chats: Chats) -> _Ticket | None:
+    def _running(self, chats: Chats) -> Ticket | None:
         """Return the request running for the profile `chats` belongs to."""
         with self._turn:
             return self._active.get(chats.file.parent.name)
 
     @staticmethod
-    def _end(ticket: _Ticket | None) -> None:
+    def _end(ticket: Ticket | None) -> None:
         """Mark the request's reply done: its profile's next request may follow at once."""
         if ticket is not None:
             ticket.keeper.ending()
 
     @staticmethod
-    def _title_until(ticket: _Ticket | None) -> int:
+    def _title_until(ticket: Ticket | None) -> int:
         """Return how long the program may take to name a new chat, 0 for none that is stopped."""
         if ticket is None or ticket.stop.is_set():
             return 0
@@ -339,7 +339,7 @@ class ChatService:
         send: Callable[..., None],
         *,
         speaker: StreamSpeaker | None,
-        ticket: _Ticket | None,
+        ticket: Ticket | None,
         kept: Kept,
     ) -> bool:
         """End a stopped turn, saving what it made (`keep`); False when not stopped."""
@@ -416,7 +416,7 @@ class ChatService:
         speaker: StreamSpeaker | None = None,
         effort: str = "",
         steering: Steering | None = None,
-        ticket: _Ticket | None = None,
+        ticket: Ticket | None = None,
         resume: run_meta.Resume | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
@@ -467,7 +467,7 @@ class ChatService:
         send("error", error=told)
         return None
 
-    def _failed(self, ticket: _Ticket | None, exc: Exception) -> None:
+    def _failed(self, ticket: Ticket | None, exc: Exception) -> None:
         job = self._runs.get(ticket.profile) if ticket is not None else None
         run_failed(job.run if job is not None else None, exc)
 
@@ -515,7 +515,7 @@ class ChatService:
         speaker: StreamSpeaker | None = None,
         effort: str = "",
         steering: Steering | None = None,
-        ticket: _Ticket | None = None,
+        ticket: Ticket | None = None,
         resume: run_meta.Resume | None = None,
         checkpoint: Callable[[dict[str, object]], None] | None = None,
     ) -> object:
@@ -587,7 +587,7 @@ class ChatService:
         web_turn: WebTurn,
         effort: str,
         steering: Steering | None,
-        ticket: _Ticket | None,
+        ticket: Ticket | None,
         resume: run_meta.Resume | None,
         checkpoint: Callable[[dict[str, object]], None] | None,
     ) -> str:
@@ -642,7 +642,7 @@ class ChatService:
             )
 
 
-def _count(ticket: _Ticket | None, stats: dict[str, object]) -> None:
+def _count(ticket: Ticket | None, stats: dict[str, object]) -> None:
     """Note the tokens a request spent, finished or not, which the program counts (ADR 0061)."""
     if ticket is not None and isinstance(spent := stats.get("spent"), Spent):
         ticket.spent = spent
