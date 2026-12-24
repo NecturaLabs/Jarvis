@@ -90,10 +90,15 @@
     "why": "The request brings a picture, a note, an answer to a question or typed words, or goes on from a checkpoint. Only a window does that, and its requests take the road of Jarvis Web.",
     "covered_by": [
       "cli-rs/process/tests/process.rs::parts_keep_their_origin_and_pictures_reach_the_model",
-      "cli-rs/process/tests/process.rs::words_added_while_it_works_reach_the_model_and_are_confirmed",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::nothing_in_a_checkpoint_can_pass_as_the_users_words",
+      "cli-rs/process/tests/process.rs::a_picture_stays_in_its_request_and_stops_no_look_up",
+      "cli-rs/process/tests/process.rs::after_a_picture_an_effect_or_a_request_for_later_is_the_users",
+      "host-rs/web/src/engine/turn/tests.rs::a_picture_is_shown_named_and_marks_what_was_said_of_it",
+      "host-rs/web/src/engine/turn/tests.rs::nothing_starts_for_what_cannot_be_answered",
       "host-rs/web/src/engine/turn/start.rs::pictures_are_looked_at_with_the_most",
-      "host-rs/agent/tests/request.rs::only_spoken_words_may_have_been_misheard"
+      "cli-rs/engine/src/agent/limits_tests.rs::words_added_during_the_last_answer_are_answered",
+      "host-rs/web/src/runs/turn.rs::words_added_as_the_reply_ends_wait_for_the_next_request",
+      "host-rs/agent/tests/request.rs::only_spoken_words_may_have_been_misheard",
+      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says"
     ],
     "tests": [
       "test_agent.py::test_a_picture_goes_to_the_model_beside_the_words",
@@ -137,9 +142,13 @@
     "why": "Words that a window's user types while a request runs, or a note that joins it. They wait for the next step there; the voice says at once that words were said.",
     "covered_by": [
       "cli-rs/process/tests/cases/mod.rs::the_shared_requests_end_as_agreed",
+      "cli-rs/process/tests/process.rs::words_added_while_it_works_reach_the_model_and_are_confirmed",
+      "cli-rs/process/tests/process.rs::late_words_name_nothing_for_a_call_made_before_them",
+      "cli-rs/process/tests/process.rs::nobody_elses_words_are_changed_to_name_the_person",
       "cli-rs/engine/src/conversation.rs::words_added_to_a_request_are_told_once_and_in_their_place",
-      "host-rs/agent/tests/run.rs::a_call_that_words_came_before_does_not_run",
-      "host-rs/agent/tests/run.rs::words_of_pc_audio_join_its_own_request_as_nobodys"
+      "cli-rs/engine/src/agent/room_tests.rs::added_words_tasks_and_a_summary_outlive_more_summaries_and_a_restart",
+      "host-rs/web/src/engine/turn/tests.rs::words_that_are_added_count_once_the_engine_took_them",
+      "host-rs/agent/tests/window.rs::a_request_that_the_user_took_over_stays_theirs_in_another_mode"
     ],
     "tests": [
       "test_agent.py::test_in_full_detail_typed_words_are_kept_once_and_the_follow_up_starts_the_same",
@@ -169,11 +178,22 @@
   {
     "why": "The test sets up what only Jarvis Web has: a workspace, its own summaries, a turn at the model that others wait for, and checkpoints.",
     "covered_by": [
-      "host-rs/gate/tests/web.rs::what_the_words_allow_is_read_as_the_shared_case_says",
-      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_checkpoint_stays_small_and_forgets_no_text_from_outside",
+      "cli-rs/process/tests/process.rs::a_picture_stays_in_its_request_and_stops_no_look_up",
+      "host-rs/agent/tests/run.rs::an_answer_is_shown_noted_and_given_back",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_request_goes_on_from_any_checkpoint_and_acts_once",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_restart_forgets_no_text_from_outside_and_no_limit",
       "cli-rs/engine/src/agent/checkpoint_tests.rs::the_words_of_the_user_come_from_the_program_and_are_never_lost",
+      "cli-rs/engine/src/agent/room_tests.rs::added_words_tasks_and_a_summary_outlive_more_summaries_and_a_restart",
+      "cli-rs/engine/src/agent/room_tests.rs::work_that_no_summary_covers_stays_whole_while_it_fits",
+      "cli-rs/src/interactive/compaction_tests.rs::a_failed_summary_is_reported_and_tried_again_a_bounded_number_of_times",
+      "cli-rs/src/interactive/compaction_tests.rs::a_work_summary_knows_the_goal_and_reads_most_of_each_result",
+      "cli-rs/src/interactive/compaction_tests.rs::one_long_exchange_is_summarized_with_what_its_tools_returned",
+      "cli-rs/src/interactive/compaction_tests.rs::work_is_summarized_only_once_the_window_is_as_full_as_the_setting_says",
+      "cli-rs/src/interactive/compaction_tests.rs::a_few_words_never_stand_for_a_long_conversation",
+      "cli-rs/src/interactive/slash_tests.rs::long_turn_summarizes_in_prompt_only_with_safe_failure_fallback",
+      "host-rs/model/src/calls.rs::each_call_has_a_turn_of_its_own_in_the_order_they_came",
       "host-rs/web/src/engine/turn/tests.rs::a_request_can_be_stopped_while_it_waits_for_the_model",
-      "cli-rs/engine/src/agent/summary.rs::short_texts_leave_their_room_to_long_ones"
+      "host-rs/gate/tests/cases.rs::a_call_runs_or_not_as_the_shared_case_says"
     ],
     "tests": [
       "test_agent.py::test_first_plain_reply_is_optional_only_for_an_allowed_web_answer[True-True-False-False]",
@@ -224,11 +244,24 @@
   {
     "why": "The test looks through a hook or a call that only a window has: the calls in full, the progress, how full the context is, how fast the model writes, or to condense a conversation or change its instructions now.",
     "covered_by": [
+      "cli-rs/process/tests/process.rs::every_step_is_told_whole_and_no_secret_in_it",
+      "cli-rs/process/tests/process.rs::the_user_can_have_the_chat_summarized",
+      "cli-rs/src/interactive/slash_tests.rs::compact_keeps_the_latest_exchange_and_refreshes_saved_context",
+      "cli-rs/src/interactive/slash_tests.rs::the_context_figure_uses_the_servers_own_count",
+      "cli-rs/engine/src/agent/checkpoint_tests.rs::a_request_begins_with_what_the_chat_learned_of_the_servers_count",
+      "cli-rs/engine/src/agent/window.rs::a_token_count_adjusts_the_window_only_when_it_is_plausible",
       "host-rs/web/src/engine/turn/steps.rs::a_call_is_shown_with_its_end_and_never_with_a_secret",
       "host-rs/web/src/engine/turn/events.rs::the_context_is_told_once_and_never_as_nonsense",
-      "host-rs/web/src/engine/turn/events.rs::a_rate_that_cannot_be_is_left_out",
-      "cli-rs/engine/src/agent/window.rs::a_token_count_adjusts_the_window_only_when_it_is_plausible",
-      "cli-rs/process/tests/process.rs::the_user_can_have_the_chat_summarized"
+      "host-rs/web/src/engine/turn/events.rs::how_far_an_answer_is_is_told_a_few_times_a_second",
+      "host-rs/web/src/engine/turn/tests.rs::a_look_up_is_shown_with_its_own_time_however_late_that_is_told",
+      "host-rs/web/src/engine/turn/tests.rs::how_fast_the_model_wrote_is_told_of_all_its_answers",
+      "host-rs/agent/tests/window.rs::how_an_answer_goes_is_told_at_each_step_and_its_pace_is_kept",
+      "host-rs/agent/tests/window.rs::the_servers_own_count_says_how_much_of_a_conversation_fits",
+      "host-rs/agent/tests/window.rs::a_full_conversation_is_summed_up_and_seldom_cut_while_that_fails",
+      "host-rs/agent/tests/window.rs::what_a_request_begins_with_is_read_ahead_once_after_it_changed",
+      "host-rs/agent/tests/window.rs::ordinary_words_that_were_typed_stay_readable_and_a_password_among_them_does_not",
+      "host-rs/agent/tests/request.rs::what_the_voice_service_changed_holds_from_the_next_request_on",
+      "host-rs/agent/tests/request.rs::a_request_goes_on_in_the_mode_it_asked_for"
     ],
     "tests": [
       "test_agent.py::test_a_front_end_is_shown_each_call_in_full_around_its_audit_events",
