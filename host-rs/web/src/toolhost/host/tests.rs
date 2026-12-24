@@ -945,6 +945,84 @@ fn what_a_request_is_offered_leaves_out_the_engines_own_tools() {
     assert!(!has(&names, "watch_video"));
 }
 
+/// Every tool that an account can have.
+fn all_tools(account: &Account) -> Profile {
+    for program in settings::READ_PDF {
+        let at = account.at("programs").join(program);
+        std::os::unix::fs::symlink("/usr/bin/false", at).unwrap();
+    }
+    let login = json!({"client_id": "ab".repeat(16), "refresh_token": "r"});
+    let at = account.at("state/jarvis/spotify-token.json");
+    fs::write(at, login.to_string()).unwrap();
+    let first = json!({
+        "videos": true, "vision": true, "spotify": "ab".repeat(16), "effort": "low",
+    });
+    let profile = account.profile(&serde_json::from_value(first).unwrap());
+    profile.unwrap()
+}
+
+/// `engine::filter` judges what a call sends by this list.
+#[test]
+fn every_tool_is_known_to_reach_the_web_or_not() {
+    let account = Account::new("");
+    let web: Value =
+        serde_json::from_str(include_str!("../../../../../contracts/web.json")).unwrap();
+    let names = |value: &Value| -> Vec<String> {
+        let names = value.as_array().into_iter().flatten();
+        names
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (roads, stay) = (&web["leaves"]["roads"], names(&web["leaves"]["stay"]));
+    let mut leaves = serde_json::Map::new();
+    for tool in &all_tools(&account).tools {
+        if ENGINES.contains(&&*tool.name) || stay.contains(&tool.name) {
+            continue;
+        }
+        let road = roads.get(&tool.name);
+        let road = road.unwrap_or_else(|| panic!("say in web.json what {} sends", tool.name));
+        let stays = names(&road["stays"]);
+        let arguments = tool.parameters["properties"].as_object().unwrap().keys();
+        let mut sent: Vec<_> = arguments.filter(|name| !stays.contains(name)).collect();
+        sent.sort();
+        leaves.insert(tool.name.clone(), json!(sent));
+    }
+    // What does not leave is named, so that an argument which comes later is judged.
+    let expected = json!({
+        "web_search": ["query"],
+        "image_search": ["query"],
+        "reddit_search": ["query", "subreddit"],
+        "web_read": ["url"],
+        "reddit_read": ["post_id"],
+        "see_pictures": ["url"],
+        "show_image": [],
+        "browser_open": ["url"],
+        "workspace_download": ["url"],
+        "watch_video": ["source"],
+    });
+    assert_eq!(Value::Object(leaves), expected);
+}
+
+#[test]
+fn every_tool_is_done_by_a_group_or_by_the_host_itself() {
+    let account = Account::new("");
+    let profile = all_tools(&account);
+    let web = OfWeb {
+        record: json!({}),
+        leaves: Arc::new(|addresses| vec![String::new(); addresses.len()]),
+        reader: vec!["/usr/bin/false".into()],
+        packages: String::new(),
+    };
+    let relay = Arc::new(|_, _: &Stop| None);
+    let (groups, _) = groups::of_web(&profile.values, &profile.place, "", web, relay);
+    for tool in &profile.tools {
+        let name = &*tool.name;
+        let is_here = [&ENGINES[..], &WRITERS, &[SITES]].concat().contains(&name);
+        let is_there = groups.iter().any(|group| group.has(name));
+        assert!(is_here || is_there, "nobody does {name}");
+    }
+}
+
 #[test]
 fn a_tool_the_profile_shuts_is_named_for_the_engine_too() {
     let account = Account::new("[boundaries.classes]\nwrite_file = \"deny\"\n");
