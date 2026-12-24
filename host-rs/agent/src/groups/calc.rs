@@ -82,7 +82,7 @@ fn sum(asked: &Asked<'_>) -> Result<Done, Failed> {
     let answer = asked
         .desk
         .ask(SUM, args, Value::Null, SUM_WITHIN, SUM, Nobody);
-    let answer = answer.read(word(&SAID["long"]))?;
+    let answer = answer.read(word(&SAID["no_answer"]))?;
     if let Some(answer) = answer["answer"].as_str() {
         let answer = grouped(answer, separator(asked.desk));
         return Ok(Done::of(format!("{expression}{EQUALS}{answer}")));

@@ -79,7 +79,7 @@ def test_a_sum_the_program_refuses_is_not_worked_out_here(
 def test_without_an_answer_the_sum_fails(
     monkeypatch: pytest.MonkeyPatch, said: dict[str, Any] | TimeoutError | None
 ) -> None:
-    with pytest.raises(OperationError, match="too long"):
+    with pytest.raises(OperationError, match="did not answer"):  # nothing is wrong with the sum
         _run(Said(said), monkeypatch)
 
 

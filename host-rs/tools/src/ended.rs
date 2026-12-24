@@ -56,8 +56,8 @@ pub struct End {
 impl End {
     pub fn of(result: &Result<Value, Lost>) -> Self {
         let (level, outcome, error) = match result {
-            // Python answers it: this program lacks the tool or its data, or cannot read the call.
-            Ok(Value::Null) => (Level::Info, Outcome::Refused, "left-to-python"),
+            // This program lacks the tool or its data, or cannot read the call: the caller says so.
+            Ok(Value::Null) => (Level::Info, Outcome::Refused, "not-answered"),
             Ok(result) => match failure(result) {
                 Some("stopped") => (Level::Info, Outcome::Stopped, ""),
                 Some(error) => (Level::Info, Outcome::Failed, error),

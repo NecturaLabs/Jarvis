@@ -30,6 +30,7 @@ from jarvis import contract
 from jarvis.config import AudioConfig, BlueTtsConfig, Config
 from jarvis.longterm.store import MAX_ITEMS, MemoryStore
 from jarvis.voiceconfig import BlueTtsVoiceConfig, PocketTtsConfig, PocketTtsVoiceConfig
+from jarvis_host import toolprogram
 from jarvis_host.notes import NotesStore
 from jarvis_host.webchat import maintenance, profile
 from jarvis_host.webchat.images import MAX_IMAGE_BYTES, uploads_folder
@@ -91,7 +92,10 @@ def side(
     tmp_path: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> Generator[Side]:
     """Return a server that takes pictures. With the parameter True it has speech, too."""
-    monkeypatch.setattr("jarvis_host.toolprogram.BUILT", Path(os.environ["JARVIS_TOOLS_PROGRAM"]))
+    program = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
+    if not program.is_file():  # it keeps the memories
+        pytest.skip("jarvis-tools is not built (host-rs/)")
+    monkeypatch.setattr(toolprogram, "BUILT", program)
     has = getattr(request, "param", False)
     with serving(tmp_path / "site", speech=speech(tmp_path) if has else None) as side:
         side.site.chat.vision = True
@@ -960,7 +964,10 @@ def test_the_search_service_is_asked_alike_and_never_searched(tmp_path: Path, st
 def test_both_servers_log_the_same_and_note_the_same_activity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("jarvis_host.toolprogram.BUILT", Path(os.environ["JARVIS_TOOLS_PROGRAM"]))
+    program = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
+    if not program.is_file():  # it keeps the memories
+        pytest.skip("jarvis-tools is not built (host-rs/)")
+    monkeypatch.setattr(toolprogram, "BUILT", program)
     last = "ab" * 16
     with serving(tmp_path) as side:
         side.site.chat.vision = True

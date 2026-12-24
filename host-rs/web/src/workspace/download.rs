@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use rustix::fs::{FileType, OFlags, Stat, fstat};
+use rustix::fs::{FileType, OFlags, SeekFrom, Stat, fstat, seek};
 use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 
 use super::{DEEPEST, Done, OF_THE_SYSTEM, Wrong, kind, open, parts, revision};
@@ -116,6 +116,18 @@ fn owned(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|part| (*part).to_owned()).collect()
 }
 
+/// At most `most` bytes of a file, after a write that was under way when its times were looked at.
+///
+/// A write sets the times before it changes a byte, so one that began earlier would show neither
+/// before nor after the reading. The kernel tells where a file has a hole only between two writes.
+fn settled(file: &File, most: u64) -> io::Result<Vec<u8>> {
+    let _ = seek(file, SeekFrom::Hole(0)); // an empty file has none
+    seek(file, SeekFrom::Start(0))?;
+    let mut content = Vec::new();
+    file.take(most).read_to_end(&mut content)?;
+    Ok(content)
+}
+
 /// When a file last changed in any way, in seconds. Nobody can set it.
 pub fn changed(root: &Inside, path: &str) -> Done<f64> {
     let (_, info) = regular(root, &owned(&parts(path)?))?;
@@ -129,8 +141,7 @@ pub fn whole(root: &Inside, path: &str, limit: usize, expected: Option<&str>) ->
     if info.st_size.cast_unsigned() > most {
         return Err(Wrong::TooLarge);
     }
-    let mut content = Vec::new();
-    (&file).take(most + 1).read_to_end(&mut content)?;
+    let content = settled(&file, most + 1)?;
     let is_stale = |expected| {
         let now = fstat(&file).map(|now| revision(&now));
         revision(&info) != expected || now.as_deref() != Ok(expected)
@@ -154,8 +165,7 @@ pub fn unchanged(root: &Inside, path: &str, limit: usize) -> Done<Vec<u8>> {
     if info.st_size.cast_unsigned() > most {
         return Err(Wrong::TooLarge);
     }
-    let mut content = Vec::new();
-    (&file).take(most + 1).read_to_end(&mut content)?;
+    let content = settled(&file, most + 1)?;
     if revision(&fstat(&file)?) != revision(&info) {
         return Err(Wrong::Stale);
     }
@@ -393,6 +403,12 @@ fn time(seconds: i64) -> DateTime {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        os::unix::fs::FileExt as _,
+        sync::atomic::{AtomicBool, Ordering},
+        thread,
+    };
+
     use super::*;
 
     #[test]
@@ -525,5 +541,43 @@ mod tests {
                 ((said.0, said.1, said.2), (said.3, said.4, said.5))
             );
         }
+    }
+
+    #[test]
+    fn a_file_is_never_read_with_half_of_a_write() {
+        const SIZE: usize = 1 << 20;
+        let name = format!("jarvis-web-{}", crate::store::token().unwrap());
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("page"), vec![b'a'; SIZE]).unwrap();
+        let root = Inside::root(&folder).unwrap();
+        let written = File::options()
+            .write(true)
+            .open(folder.join("page"))
+            .unwrap();
+        let is_over = AtomicBool::new(false);
+        let mut whole = 0;
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                for page in [vec![b'b'; SIZE], vec![b'a'; SIZE]].iter().cycle() {
+                    if is_over.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    written.write_all_at(page, 0).unwrap();
+                    thread::sleep(Duration::from_micros(500));
+                }
+            });
+            let read = (0..4000).filter_map(|_| unchanged(&root, "page", SIZE).ok());
+            let is_mixed =
+                |page: Vec<u8>| page.iter().step_by(4096).any(|letter| *letter != page[0]);
+            let mixed = read
+                .inspect(|_| whole += 1)
+                .filter_map(|page| is_mixed(page).then_some(()));
+            let mixed = mixed.count();
+            is_over.store(true, Ordering::Relaxed);
+            assert_eq!(mixed, 0);
+        });
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(whole > 0);
     }
 }
