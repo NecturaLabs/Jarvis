@@ -1,7 +1,7 @@
 """One request of Jarvis Web, answered by the turn in Rust with the real engine in its real sandbox.
 
 For tools and tests: the model is the caller's, and so are the settings (`config.load`) and the
-workspace (`webconfig.web_files`), which the engine's profile gets. The systemd scope around the
+workspace (`web_files`), which the engine's profile gets. The systemd scope around the
 sandbox is left out, as it only limits memory. A command reaches no host: the program of the turn
 knows the web only by what `JARVIS_TURN_SITES` names.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -25,13 +26,13 @@ import turn_line
 from turn_line import Asks, Relay, TurnProgram
 
 from jarvis import config
-from jarvis.config import FilesConfig, ModelConfig, ToolsConfig
+from jarvis.config import FilesConfig, ModelConfig
 from jarvis.jsonutil import obj, objs
 from jarvis.model import StrataModel
-from jarvis_host import enginelink
-from jarvis_host.webchat import turn_front, webconfig
+from jarvis_host import enginelink, hostprogram
+from jarvis_host.webchat import turn_front
 from jarvis_host.webchat.engine import EngineSandbox
-from jarvis_host.webchat.sandbox import Limits, Sandbox, find_agent_browser, worker_command
+from jarvis_host.webchat.sandbox import Limits, Sandbox
 from jarvis_host.webchat.turn_front import FrontTurn
 from jarvis_host.webchat.web_state import WebTurn
 
@@ -72,6 +73,21 @@ _LOAD = config.load
 type Stands = Callable[[str, dict[str, Any]], Result | None]
 
 
+def web_program() -> Path:
+    """Return the program that runs the tools: the one the environment names, else the build."""
+    return Path(os.environ.get("JARVIS_WEB_PROGRAM", hostprogram.BUILT / "jarvis-web"))
+
+
+def web_files() -> FilesConfig:
+    """Return the folder of the user's files. A caller with one of its own replaces this."""
+    return FilesConfig(
+        workspace="/workspace",
+        read_roots=["/workspace"],
+        write_roots=["/workspace"],
+        hidden_allow=[],
+    )
+
+
 class _Workspace:
     """In place of `Workspaces`: the caller's own folder, not a mounted file."""
 
@@ -97,12 +113,6 @@ def _settings(profile: Path, workspace: FilesConfig) -> None:
     folder = profile / "config" / "jarvis"
     folder.mkdir(exist_ok=True)
     (folder / "config.toml").write_text("\n".join(lines) + "\n")
-
-
-def unscoped(profile: Path, workspace: Path, **more: object) -> list[str]:
-    """Return the command of the sandbox, without the scope around it."""
-    command = cast("Callable[..., list[str]]", worker_command)(profile, workspace, **more)
-    return command[command.index("--") + 1 :]
 
 
 @dataclass
@@ -357,7 +367,7 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
     the request is over `ended` hears of each call: its name, its arguments and whether it began. It
     does not hear of the engine's `OWN_TOOLS`.
     """
-    workspace = webconfig.web_files(FilesConfig())
+    workspace = web_files()
     root = Path(workspace.workspace)
     if root == Path("/workspace"):  # the caller sets none of its own
         root = profile.with_name(f"{profile.name}-workspace")
@@ -375,7 +385,7 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
         agent_browser=browser,
         search_url=search_url,
     )
-    box = EngineSandbox(python, program, tools=ToolsConfig.without_program())
+    box = EngineSandbox(python, program, web_program())
     calls = _Calls(profile, through)
     turn = turn or WebTurn(run_id="ab" * 16, web_owner=True)
     line = TurnProgram(
@@ -387,12 +397,7 @@ def web_turn(  # ruff: ignore[too-many-parameters] - what a request of the web h
         },  # `jarvis-web` has those of the account itself
     )
     beside = Beside(
-        unscoped(
-            profile,
-            root,
-            agent_browser=find_agent_browser(browser),
-            tool_program=box.tool_program(),
-        ),
+        turn_line.tools_command(turn_front.toolbox(browser, box.web), profile, root),
         frozenset(shut),
         stands,
     )

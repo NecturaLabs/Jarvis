@@ -8,9 +8,8 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 
-from jarvis.config import ChatConfig, CodingChatConfig, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService, ChatStoppedError
 from jarvis_host.webchat.store import Chats
 
@@ -154,25 +153,6 @@ def test_a_running_request_waiting_between_calls_does_not_use_up_the_bounded_lin
 
 
 _NEW_HOOKS = ("model_turn", "context", "compacted", "checkpoint")
-
-
-@pytest.mark.parametrize("budget", [{"max_seconds": 5.0}, {"max_seconds": None}])
-def test_the_servers_budgets_replace_the_profiles_own(budget: dict[str, object]) -> None:
-    section = ChatConfig()
-    changed = webconfig.apply_limits(section, budget)
-    assert changed.max_seconds == budget["max_seconds"]
-
-
-def test_a_budget_that_is_not_a_number_or_not_in_this_version_is_left_out() -> None:
-    section = ChatConfig()
-    same = webconfig.apply_limits(
-        section,
-        {"max_seconds": "9999", "nonsense": 4, "max_steps": True, "thorough_seconds": float("nan")},
-    )
-    assert same == section
-    assert webconfig.apply_limits(section, "not a dict") is section
-    coding = webconfig.apply_limits(CodingChatConfig(), {"max_seconds": 7200})
-    assert coding.max_seconds == 7200
 
 
 def test_the_preview_gives_the_model_back_after_its_one_call(tmp_path: Path) -> None:

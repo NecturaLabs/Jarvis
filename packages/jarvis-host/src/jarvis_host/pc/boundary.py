@@ -190,7 +190,6 @@ class Boundary:
             tuple(config.hidden_allow),
             folder,
             workspace_path(config, home) if workspace else None,
-            opens_every_name=config.opens_every_name,
         )
 
     def in_workspace(self, path: Path) -> bool:

@@ -33,19 +33,6 @@ SITES: dict[str, tuple[int, dict[str, str], str, float]] = {
     "http://tides.example/gone.csv": (404, {}, "", 0),
     "http://tides.example/slow.csv": (200, {}, "late\n", 1.5),
 }
-SCRIPT = """
-import json, time
-import httpx
-from jarvis.web import guard
-from jarvis_host.webchat import toolhost
-SITES = json.loads(WHAT_IS_THERE)
-def answer(request):
-    status, headers, text, seconds = SITES.get(str(request.url), (404, {}, "", 0))
-    time.sleep(seconds)
-    return httpx.Response(status, headers=headers, content=text.encode())
-guard.public_client = lambda: httpx.Client(transport=httpx.MockTransport(answer))
-toolhost.main()
-"""
 WORDS = " ".join(["Save these files:", *SITES])
 SAID = contract.TEXTS["download"]
 
@@ -54,7 +41,7 @@ SAID = contract.TEXTS["download"]
 def _sites(asks: Asks, monkeypatch: pytest.MonkeyPatch) -> Asks:
     """What answers with the real tools, for whom only `SITES` are on the web."""
     named = json.dumps(SITES)
-    asks.starts = SCRIPT.replace("WHAT_IS_THERE", repr(named))
+    asks.is_offline = True
     asks.has_own_tools = True
     monkeypatch.setenv("JARVIS_TURN_SITES", named)
     return asks

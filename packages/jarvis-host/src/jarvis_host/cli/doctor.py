@@ -1117,7 +1117,7 @@ def _finish_health(cfg: config.Config) -> int:
         "voice.loop",
         "speechproc.server",
         "webchat.server",
-        "webchat.toolhost",
+        "reader.__main__",
     ):
         import_module(f"jarvis_host.{name}")
     _write_service_files(cfg)

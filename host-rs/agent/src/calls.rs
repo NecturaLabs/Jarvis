@@ -19,7 +19,7 @@ use crate::{
     turn::{PICTURE, Turn, found_above, saw},
 };
 
-pub(crate) const THINKS: &str = "think_harder";
+pub const THINKS: &str = "think_harder";
 pub(crate) const SWITCHES: &str = "switch_model";
 /// Calls that look nothing up and change nothing.
 const NO_LOOK_UPS: [&str; 3] = [THINKS, SWITCHES, "stay_quiet"];
@@ -410,29 +410,11 @@ impl Calls<'_> {
 
     /// Raises how hard the model thinks for the rest of the request. It never thinks less than before.
     fn thinks_harder(&self, turn: &mut Turn, done: Done) -> Done {
-        if done.effort.is_empty() {
-            return done;
+        let (done, level) = thinks_harder(done, &self.limits().raised, turn.thinking.as_ref());
+        if let Some(level) = level {
+            self.thinks(turn, &level, None);
         }
-        let raised = &self.limits().raised;
-        let Some(wanted) = raised.iter().find(|level| level.effort == done.effort) else {
-            let efforts: Vec<_> = raised.iter().map(|level| level.effort).collect();
-            let efforts = if efforts.is_empty() {
-                "none".into()
-            } else {
-                efforts.join(", ")
-            };
-            return Done::not(fill(said("no_effort"), &[("efforts", &efforts)]), "");
-        };
-        if let Some(now) = &turn.thinking
-            && rank(now) >= rank(wanted)
-        {
-            return Done::of(fill(said("thinks_so"), &[("effort", now.effort)]));
-        }
-        self.thinks(turn, wanted, None);
-        Done {
-            effort: wanted.effort.into(),
-            ..Done::of(fill(said("thinks_harder"), &[("effort", wanted.effort)]))
-        }
+        done
     }
 
     fn thinks(&self, turn: &mut Turn, level: &Thinking, why: Option<&str>) {
@@ -647,6 +629,37 @@ impl Calls<'_> {
             .and_then(|tool| tool.check(&args).ok());
         args.is_some_and(|args| !turn.seen.contains(&self.rules.digest(&wanted.name, &args)))
     }
+}
+
+/// What is said of a call that asks for more thought, and the level that the model has from then on, when
+/// that is a new one.
+pub fn thinks_harder(
+    done: Done,
+    raised: &[Thinking],
+    now: Option<&Thinking>,
+) -> (Done, Option<Thinking>) {
+    if done.effort.is_empty() {
+        return (done, None);
+    }
+    let Some(wanted) = raised.iter().find(|level| level.effort == done.effort) else {
+        let efforts: Vec<_> = raised.iter().map(|level| level.effort).collect();
+        let efforts = if efforts.is_empty() {
+            "none".into()
+        } else {
+            efforts.join(", ")
+        };
+        let words = fill(said("no_effort"), &[("efforts", &efforts)]);
+        return (Done::not(words, ""), None);
+    };
+    if let Some(now) = now.filter(|now| rank(now) >= rank(wanted)) {
+        let words = fill(said("thinks_so"), &[("effort", now.effort)]);
+        return (Done::of(words), None);
+    }
+    let done = Done {
+        effort: wanted.effort.into(),
+        ..Done::of(fill(said("thinks_harder"), &[("effort", wanted.effort)]))
+    };
+    (done, Some(wanted.clone()))
 }
 
 fn rank(level: &Thinking) -> usize {

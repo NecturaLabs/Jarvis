@@ -757,8 +757,10 @@ pub trait Group: Send + Sync {
         })
     }
 
-    /// Tells what of a result the model reads.
-    fn delivered(&self, _asked: &Asked<'_>, _read: &str) {}
+    /// Tells what of a result the model reads. True: it has now read all of the file that was shown.
+    fn delivered(&self, _asked: &Asked<'_>, _read: &str) -> bool {
+        false
+    }
 
     /// A result's text as the audit log may hold it.
     fn kept(&self, text: &str) -> String {

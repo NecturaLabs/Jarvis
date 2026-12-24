@@ -30,7 +30,6 @@ from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.images import ImageUploadError, WebImages
 from jarvis_host.webchat.preview import accepted_tail, persona_prompt, preview_reply, visible_answer
 from jarvis_host.webchat.profilefiles import checked
-from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.queue import Queued, Queues
 from jarvis_host.webchat.runs import (
     Run,
@@ -52,6 +51,7 @@ from jarvis_host.webchat.titles import (
 from jarvis_host.webchat.turn_front import FrontTurn, can_ask
 from jarvis_host.webchat.turn_memory import as_read, holds_outside, latest_site, stopped_turn
 from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.verification import INTERRUPTED
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.weblog import run_ended, run_failed, run_labels, run_started, title_labels
 from jarvis_host.webchat.workspaces import WorkspaceError, meter_written

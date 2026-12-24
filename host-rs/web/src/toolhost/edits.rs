@@ -1,4 +1,4 @@
-//! How the tools beside the engine change files of the user's folder (`webchat/edits.py`).
+//! How the tools beside the engine change files of the user's folder.
 //!
 //! A file is changed only when the model has read all of it, and only while it is still that. One
 //! instance is for one request: nothing it knows of a file outlives it.
@@ -12,7 +12,7 @@ use std::{
 };
 
 use jarvis_contracts::{Json, LIMITS, TEXTS, artifacts::is_path};
-use jarvis_gate::{Args, Request, names_a_file};
+use jarvis_gate::{Args, Request, is_from_outside, names_a_file};
 use jarvis_system::inside::Inside;
 use jarvis_tools_pc::{boundary::Boundary, plaintext::Encoding};
 use regex_lite::Regex;
@@ -85,7 +85,7 @@ fn opened(root: &Path, path: &str) -> Result<(File, Stat), Wrong> {
 }
 
 /// Names one state of a file as the engine does (`storage::info` in `cli-rs/local`).
-fn revision_of_engine(info: &Stat) -> String {
+pub fn revision_of_engine(info: &Stat) -> String {
     let nanos = |seconds, part| i128::from(seconds) * 1_000_000_000 + i128::from(part);
     let changed = nanos(info.st_mtime, info.st_mtime_nsec);
     let touched = nanos(info.st_ctime, info.st_ctime_nsec);
@@ -136,12 +136,29 @@ impl Edits {
         named.map_or(Ok(()), |_| Err(no("named_outside", "target")))
     }
 
-    /// Holds a document to the same rules: where it is made, and that its source is the file it names.
+    /// Holds a document to the same rules: where it is made, that its source is the file it names, and
+    /// that nothing goes into it which only outside text gave.
     pub fn check_document(&self, args: &Args, request: &Request) -> Result<(), No> {
         let word = |name: &str| args.get(name).and_then(Value::as_str);
         let output = word("output").unwrap_or_default();
         self.writable(output)?;
         self.check_name(output, request)?;
+        let lists = ["changes", "fields"].into_iter();
+        let mut items = lists
+            .filter_map(|name| args.get(name)?.as_array())
+            .flatten();
+        let is_theirs = |item: &Value| {
+            let mut values = ["name", "target", "value"].into_iter();
+            values.any(|key| {
+                item[key]
+                    .as_str()
+                    .is_some_and(|it| is_from_outside(it, request))
+            })
+        };
+        if items.any(is_theirs) {
+            let text = TEXTS.at("document").at("unverified").words();
+            return Err(No::refused(text, "target"));
+        }
         let Some(source) = word("path") else {
             return Ok(());
         };

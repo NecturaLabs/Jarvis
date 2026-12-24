@@ -17,11 +17,10 @@ from webchat_answer import answer
 
 from jarvis import contract
 from jarvis.agent.longrun import clear_tool_result, persist_web_output
-from jarvis.config import ChatConfig, CodingChatConfig, Config, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.memory import STEERED, Turn, saved_turn
 from jarvis.model import StrataModel
 from jarvis_host.pc.boundary import Boundary, FileBoundaryError
-from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import (
     ChatBusyError,
     ChatDrainingError,
@@ -30,7 +29,6 @@ from jarvis_host.webchat.chat import (
 )
 from jarvis_host.webchat.compact import CompactOptions, compact_chat, compact_request
 from jarvis_host.webchat.runs import ProfileLease
-from jarvis_host.webchat.sandbox import Limits
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.turn_memory import (
     clean_summary,
@@ -358,35 +356,6 @@ def test_preview_does_not_double_add_thinking_tokens_to_max_tokens(tmp_path: Pat
 
     assert seen_bodies[0]["reasoning_budget_tokens"] == 4096
     assert seen_bodies[0]["max_tokens"] == 1024 + 4096  # added once by StrataModel.chat, not twice
-
-
-def test_sandbox_limits_forward_thinking_reply_and_format_settings() -> None:
-    cfg = Config(
-        chat=ChatConfig(
-            auto_compact_percent=63,
-            reply_tokens=3072,
-            tool_text_chars=12000,
-            thinking_tokens=1536,
-            thinking_raised_tokens=6144,
-            response_format="normal",
-        ),
-        coding=Config().coding.model_copy(
-            update={"chat": CodingChatConfig(thinking_raised_tokens=12288)}
-        ),
-    )
-    sent = Limits.from_config(cfg).request()
-    chat, coding = webconfig.server_limits(Config(), sent)
-
-    assert ChatConfig().auto_compact_percent == 80
-    assert chat.auto_compact_percent == 63
-    for invalid in [None, True, -1, 0, 1.5, 101]:
-        assert webconfig.apply_limits(chat, {"auto_compact_percent": invalid}) == chat
-    assert chat.reply_tokens == 3072
-    assert chat.tool_text_chars == 12000
-    assert chat.thinking_tokens == 1536
-    assert chat.thinking_raised_tokens == 6144
-    assert chat.response_format == "normal"
-    assert coding.thinking_raised_tokens == 12288
 
 
 def test_calculation_accepts_a_derived_operand_from_the_same_request() -> None:

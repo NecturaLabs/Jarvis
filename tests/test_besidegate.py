@@ -8,7 +8,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, override
 
 import pytest
 import rust_gate
@@ -24,7 +24,6 @@ from jarvis.ratelimit import ActionRate
 from jarvis_host import besidegate, toolprogram
 from jarvis_host.besidegate import NAME, WAITING, BesideGate
 from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat import toolhost
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -274,17 +273,6 @@ def test_the_setting_turns_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = Registry([_opened()], beside=beside)
     assert registry.without(["x"]).with_replaced([], web_root="/w").beside is beside
     assert ToolsConfig(gate="compare").without_program().gate == "python"
-
-
-def test_the_sandbox_of_a_web_chat_follows_the_setting(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    there = tmp_path / "jarvis-tools"
-    there.touch()
-    monkeypatch.setattr(toolhost, "TOOL_PROGRAM", str(there))
-    for given, gate in (([], "python"), (["gate"], "compare")):
-        tools = cast("ToolsConfig", toolhost.program(given))
-        assert tools.gate == gate
 
 
 @pytest.mark.skipif(not rust_reports.PROGRAM, reason="needs the program")

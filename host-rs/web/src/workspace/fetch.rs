@@ -1,5 +1,4 @@
 //! `workspace_download`: one public file from the web into a new file of the request's own workspace.
-//! `webchat/download.py` in Rust, with what `webchat/edits.py` checks of the file before.
 //!
 //! Nothing is on the disk before all of the file is here, and then it gets its name in one step. A stop
 //! and that step decide between them which was first (`Name`), so what is told of a stopped one is true.

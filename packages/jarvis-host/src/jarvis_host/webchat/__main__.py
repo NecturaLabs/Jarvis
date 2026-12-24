@@ -39,7 +39,6 @@ from jarvis_host.webchat.workspaces import Workspaces
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.config import ToolsConfig
     from jarvis.config_webchat import WebchatConfig
 
 LOG = logging.getLogger(__name__)
@@ -341,15 +340,14 @@ def drain_on_term(site: Site, server: Listener) -> None:
     signal.signal(signal.SIGTERM, on_term)
 
 
-def with_engine(
-    sandbox: Sandbox, settings: WebchatConfig, tools: ToolsConfig, *, looks: bool = True
-) -> EngineSandbox:
+def with_engine(sandbox: Sandbox, settings: WebchatConfig, *, looks: bool = True) -> EngineSandbox:
     """Return what answers requests. Without a usable engine the server starts all the same.
 
     The chat then says that it is under maintenance, until the program is there. The log says so at
     once when this `looks`.
     """
-    answers = EngineSandbox(sandbox, enginelink.program(settings.engine_program), tools=tools)
+    engine = enginelink.program(settings.engine_program)
+    answers = EngineSandbox(sandbox, engine, front.program(settings))
     if looks:
         answers.usable()
     return answers
@@ -410,7 +408,7 @@ def _made(parser: argparse.ArgumentParser, args: argparse.Namespace, store: Auth
         else None
     )
     sandbox = (  # the program that started this one looked already
-        with_engine(setup, cfg.webchat, cfg.tools, looks=not args.behind) if setup else None
+        with_engine(setup, cfg.webchat, looks=not args.behind) if setup else None
     )
     try:
         key = services.read_key(cfg)

@@ -37,6 +37,12 @@ pub fn source<'a>(value: &str, root: &str, request: &'a Request) -> Option<&'a s
     found.map(|heard| heard.origin.as_str())
 }
 
+/// Whether a value came from text that others wrote, and the user did not say it.
+pub fn is_from_outside(value: &str, request: &Request) -> bool {
+    let unsaid = Unsaid::new(Side::Host, value, &request.owner());
+    !unsaid.is_empty() && request.heard.iter().any(|heard| unsaid.is_in(&heard.text))
+}
+
 /// Outside text with its angle brackets spelled out, as the model read it.
 fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")

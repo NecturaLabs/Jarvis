@@ -61,7 +61,7 @@ def test_the_server_starts_without_a_usable_engine(
 ) -> None:
     named = config.WebchatConfig(engine_program=str(tmp_path / "jarvis-engine"))
     setup = sandbox.Sandbox(cast("Any", None))
-    answers = entry.with_engine(setup, named, config.ToolsConfig())
+    answers = entry.with_engine(setup, named)
     assert answers.setup is setup
     assert not answers.usable()
     assert "Jarvis Web answers nobody: there is no program at the set path." in caplog.text
@@ -101,7 +101,7 @@ def test_an_engine_refused_at_the_start_answers_nobody_until_one_fits(
     monkeypatch.setattr(hostprogram, "_is_current", lambda _said, _root: not moved_on[0])
     _build(program, said, mode)
     named = config.WebchatConfig(engine_program=str(program))
-    answers = entry.with_engine(sandbox.Sandbox(cast("Any", None)), named, config.ToolsConfig())
+    answers = entry.with_engine(sandbox.Sandbox(cast("Any", None)), named)
     assert not answers.usable()
     assert not answers.usable()
     told = [r.getMessage() for r in caplog.records if "answers nobody" in r.getMessage()]

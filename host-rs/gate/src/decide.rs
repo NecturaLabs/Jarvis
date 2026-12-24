@@ -227,7 +227,7 @@ fn who(call: &Call) -> Option<Decision> {
 }
 
 /// The rules about outside text that the request read (ADR 0042). The user's words win.
-fn steered(call: &Call) -> Option<Decision> {
+pub fn steered(call: &Call) -> Option<Decision> {
     let Call {
         tool,
         args,

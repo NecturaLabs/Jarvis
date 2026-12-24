@@ -44,7 +44,7 @@ around most of them. A setting would leave the default as it was. Permission mod
 - **A command reaches its own servers.** `localhost` resolves to the sandbox's own loopback and skips the
   proxy, and Node's `fetch` uses the proxy for the rest.
 - **Git and SQLite work.** The sandbox shows `git` with its helpers and templates, and `sqlite3`
-  (`usrview.py`). Git clones over HTTPS through the same proxy as every command. A packaged
+  (`host-rs/web/src/engine/usrview.rs`). Git clones over HTTPS through the same proxy as every command. A packaged
   `/etc/gitconfig` gives a neutral author, no editor and no pager, and accepts the workspace's file
   owner. The user's own `git config` overrides it. No host setting or credential is shown, and SSH is
   not installed.
@@ -123,7 +123,7 @@ about no site, the answer has 39 tokens (median), as before this change.
   becomes a refused connection, and only to a host that text named
 - [ADR 0066](0066-web-workspace.md): local rebuilds no longer lose the network after outside reading
 - `host-rs/web/src/engine/outside.rs`,
-  `packages/jarvis-host/src/jarvis_host/webchat/proof.py`,
+  `host-rs/web/src/toolhost/record.rs`,
   `host-rs/gate/src/web/check.rs`,
   `packages/jarvis-host/src/jarvis_host/webchat/shell.py`,
   `packages/jarvis-host/src/jarvis_host/pc/boundary.py`, `docs/web-chat.md`

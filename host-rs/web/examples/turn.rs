@@ -58,6 +58,7 @@ use std::{
     collections::HashMap,
     io::{self, BufRead as _, Write as _},
     net::{IpAddr, SocketAddr},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -79,6 +80,33 @@ use tokio::{
 struct First {
     asked: Asked,
     server: Box<RawValue>,
+}
+
+/// In place of a request: asks only how its tools are started, for who starts them in their place.
+#[derive(Deserialize)]
+struct ToolsOf {
+    profile: PathBuf,
+    workspace: PathBuf,
+    toolbox: engine::toolbox::Toolbox,
+}
+
+impl ToolsOf {
+    /// The command, without the scope that limits the memory.
+    fn command(&self) -> io::Result<Vec<String>> {
+        let computer = engine::usrview::Computer {
+            usr: "/usr".into(),
+            records: "/var/lib/pacman/local".into(),
+            extra: vec![self.toolbox.python.clone()],
+            rea: None,
+        };
+        let view = engine::usrview::View::default();
+        let whole = self
+            .toolbox
+            .command(&self.profile, &self.workspace, &computer, &view)?;
+        let words = whole.iter().map(|word| word.to_string_lossy().into_owned());
+        let after = words.skip_while(|word| word != "--").skip(1);
+        Ok(after.collect())
+    }
 }
 
 fn say(what: &Value) {
@@ -245,6 +273,10 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
 async fn answers() -> anyhow::Result<std::process::ExitCode> {
     let mut first = String::new();
     std::io::stdin().lock().read_line(&mut first)?;
+    if let Ok(asked) = serde_json::from_str::<ToolsOf>(&first) {
+        say(&serde_json::json!({"say": "tools", "command": asked.command()?}));
+        return Ok(std::process::ExitCode::SUCCESS);
+    }
     let first: First = serde_json::from_str(&first)?;
     let engines = Engines::new(Arc::new(Sites::named()?), Arc::new(|_| Ok(true)));
     let server = engines.server(&first.server)?;

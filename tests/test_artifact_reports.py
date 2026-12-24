@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from rust_reports import artifact_ops
 
-from jarvis import config, contract
-from jarvis.artifacts import BUILT, NOT_BUILT, PAGE_REFUSED, SAID
+from jarvis import contract
+from jarvis.artifacts import BUILT, NOT_BUILT, SAID
 from jarvis.operations import (
     ArgumentError,
     OperationError,
@@ -20,10 +20,8 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.policy import Origin
-from jarvis_host.app import files_boundary
 from jarvis_host.rustartifacts import ArtifactOps
 from jarvis_host.toolprogram import ToolProgram
-from jarvis_host.webchat.proof import Proof
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -47,21 +45,6 @@ REPORT: dict[str, Any] = {
 }
 
 
-def _turn(root: Path) -> Proof:
-    """Return a turn of Jarvis Web that was asked for a change."""
-    files = config.FilesConfig(
-        workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
-    )
-    turn = Proof(
-        files_boundary(config.Config(files=files)),
-        root=root,
-        run="a" * 32,
-        words="Write a report.",
-    )
-    turn.change_check = lambda _: "CHANGE"
-    return turn
-
-
 def _bound(ops: Registry | dict[str, Any]) -> Use:
     """Return what calls an operation as the agent does."""
 
@@ -78,14 +61,10 @@ def _bound(ops: Registry | dict[str, Any]) -> Use:
     return use
 
 
-@pytest.fixture(params=["alone", "in Jarvis Web"])
-def use(request: pytest.FixtureRequest, tmp_path: Path) -> Use:
-    """Return the artifact operations, also behind the checks of a web turn."""
-    made = artifact_ops(tmp_path)
-    if request.param == "alone":
-        return _bound({op.name: op for op in made})
-    turn = _turn(tmp_path)
-    return _bound(turn.registry(Registry(made)))
+@pytest.fixture
+def use(tmp_path: Path) -> Use:
+    """Return the artifact operations."""
+    return _bound(Registry(artifact_ops(tmp_path)))
 
 
 def _shown(use: Use, path: str = PATH) -> dict[str, Any]:
@@ -154,13 +133,11 @@ def _long(use: Use) -> list[dict[str, str]]:
     return sections
 
 
-@pytest.mark.parametrize("web", [False, True])
 def test_a_long_report_is_changed_only_where_the_model_had_all_of_it(
-    tmp_path: Path, *, web: bool
+    tmp_path: Path,
 ) -> None:
     def again() -> Use:  # a later turn, which has seen nothing
-        ops = Registry(artifact_ops(tmp_path, ROOM))
-        return _bound(_turn(tmp_path).registry(ops) if web else ops)
+        return _bound(Registry(artifact_ops(tmp_path, ROOM)))
 
     sections = _long(again())
     use = again()
@@ -188,13 +165,11 @@ def test_a_long_report_is_changed_only_where_the_model_had_all_of_it(
 
 
 @pytest.mark.parametrize("name", ["Two", "Two\x01", "Two\x7f", "\x02Two", "T\x1fwo", " Two "])
-@pytest.mark.parametrize("web", [False, True])
 def test_a_section_that_was_not_shown_is_not_lost_by_any_spelling(
-    tmp_path: Path, name: str, *, web: bool
+    tmp_path: Path, name: str
 ) -> None:
     def again() -> Use:
-        ops = Registry(artifact_ops(tmp_path, ROOM))
-        return _bound(_turn(tmp_path).registry(ops) if web else ops)
+        return _bound(Registry(artifact_ops(tmp_path, ROOM)))
 
     sections = _long(again())
     use = again()
@@ -227,39 +202,19 @@ def test_what_was_cut_off_on_its_way_was_not_shown(tmp_path: Path) -> None:
     late("artifact_update", path=PATH, status="x")
 
 
-def test_a_long_artifact_is_deleted_once_the_model_had_all_of_it(tmp_path: Path) -> None:
-    _long(_bound(Registry(artifact_ops(tmp_path))))
-    note = "artifacts/notes/long.md"
-    (tmp_path / note).parent.mkdir(parents=True)
-    (tmp_path / note).write_text("A line.\n" * 1000)
-    use = _bound(_turn(tmp_path).registry(Registry(artifact_ops(tmp_path, ROOM))))
-    parts = [{"section": name, "part": part} for name in ("One", "Two", "Three") for part in (1, 2)]
-    for path, shown in ((PATH, [{}, *parts]), (note, [{"part": 1}, {"part": 2}])):
-        for one in shown:
-            with pytest.raises(OperationRefusedError):
-                use("artifact_delete", path=path)
-            use("artifact_list", path=path, **one)
-        use("artifact_delete", path=path)
-        assert not (tmp_path / path).exists()
-
-
 def test_a_page_that_changed_while_its_change_was_made_stays(tmp_path: Path) -> None:
-    turn = _turn(tmp_path)
-    ops = artifact_ops(tmp_path)
-    alone = {op.name: op for op in ops}
-    guarded = turn.registry(Registry(ops))
+    alone = {op.name: op for op in artifact_ops(tmp_path)}
     _bound(alone)("artifact_create", **REPORT)
     page = tmp_path / PATH
-    for op in (alone["artifact_update"], guarded.get("artifact_update")):
-        assert op
-        assert op.prepare
-        _bound(alone)("artifact_list", path=PATH)
-        args = op.prepare({"path": PATH, "status": "x"})
-        page.write_text("edited by hand")
-        with request_scope(foreign=False, words="x"), pytest.raises(OperationError, match="meanwh"):
-            op.run(args)
-        assert page.read_text() == "edited by hand"
-        _bound(alone)("artifact_create", **REPORT, overwrite=True)
+    op = alone["artifact_update"]
+    assert op.prepare
+    _bound(alone)("artifact_list", path=PATH)
+    args = op.prepare({"path": PATH, "status": "x"})
+    page.write_text("edited by hand")
+    with request_scope(foreign=False, words="x"), pytest.raises(OperationError, match="meanwh"):
+        op.run(args)
+    assert page.read_text() == "edited by hand"
+    _bound(alone)("artifact_create", **REPORT, overwrite=True)
 
 
 def test_a_page_that_is_no_report_can_be_kept_but_not_changed(use: Use, tmp_path: Path) -> None:
@@ -348,26 +303,6 @@ def test_a_report_that_is_too_long_is_told_so(use: Use) -> None:
         with pytest.raises(OperationError, match="longer than"):
             use(name, **given)
     assert [section["name"] for section in _shown(use)["sections"]] == ["Answer", "Limits"]
-
-
-def test_a_report_comes_whole(tmp_path: Path) -> None:
-    use = _bound(_turn(tmp_path).registry(Registry(artifact_ops(tmp_path))))
-    with pytest.raises(OperationError, match="whole"):
-        use("artifact_create", **REPORT, part=1, more=True)
-    assert not list(tmp_path.rglob("*.html"))
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["artifacts/html/x.html", "./artifacts/plans/x.HTM"],
-)
-def test_the_engine_may_write_no_page_among_the_artifacts(tmp_path: Path, path: str) -> None:
-    turn = _turn(tmp_path)
-    with request_scope(foreign=False, words="Make a page."):
-        with pytest.raises(OperationRefusedError) as refused:
-            turn.allow("write_file", {"path": path, "content": "<p>x</p>"})
-        assert str(refused.value) == PAGE_REFUSED
-        turn.allow("write_file", {"path": "demo/index.html", "content": "<p>x</p>"})
 
 
 def test_a_report_edited_by_hand_is_shown_as_its_text(use: Use, tmp_path: Path) -> None:

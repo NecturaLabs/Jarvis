@@ -17,13 +17,13 @@ pub mod web;
 pub mod wire;
 mod workspace;
 
-pub use decide::{Call, Decision, Profile, Room, Settings, Switch, Tool, decide, limited};
+pub use decide::{Call, Decision, Profile, Room, Settings, Switch, Tool, decide, limited, steered};
 pub use listing::{printed_paths, read_path, unprinted};
 pub use owner::OwnerOnly;
 pub use refusal::Refusal;
 pub use request::{Args, Heard, Place, Reference, Request};
 pub use shown::{digest, digested, kept};
-pub use workspace::source as names_a_file;
+pub use workspace::{is_from_outside, source as names_a_file};
 
 /// Where text comes from that a request only remembers from earlier turns.
 pub fn remembered() -> Vec<String> {

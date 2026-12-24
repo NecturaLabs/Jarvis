@@ -184,6 +184,22 @@ conversation may name by number. It needs `web = "rust"`, and unlike the groups 
 - `tests/test_web_answers_program.py` sent conversations over a made-up web through both languages and compared the
   words, notes, pictures, links, requests and what the filter was asked. It now holds the program to what they agreed on.
 
+## Amendment (2026-12-24): the tools of Jarvis Web run in Rust
+
+The sandbox beside the engine now starts `jarvis-web tools` (`host-rs/web/src/toolhost/`). It takes the server's calls,
+judges each by `jarvis_gate`, runs it with the same groups as the PC's agent (`jarvis_agent`) and keeps the record of what
+the request changed and checked. Python's program for this (`webchat/toolhost.py`, `proof.py`, `edits.py`, `site_tools.py`,
+`webconfig.py`) and its way of building that sandbox are removed.
+
+- **One program instead of three.** The server gives the sandbox its own program, so no version has to be compared, and
+  a call no longer passes through Python to `jarvis-tools` and back.
+- **Python is started only for a page** that needs its reader (`jarvis_host.reader`): text out of a page, and the browser
+  without a screen.
+- **`[tools] gate` and `[tools] spotify` do nothing in Jarvis Web.** They choose what the PC's own agent uses.
+- **The wording is Python's,** but for a file that is not there: the tool itself now says so.
+- Before Python's program was removed, both were asked the same calls over a made-up web and account. 31 of 32 answers
+  were equal, and so were all 47 lines of the audit log. The one other is the wording above.
+
 ## Related
 
 - [ADR 0075](0075-spotify-moves-to-rust.md) and [ADR 0076](0076-videos-move-to-rust.md): the next groups, Spotify and

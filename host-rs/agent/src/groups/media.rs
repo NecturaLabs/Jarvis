@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 use jarvis_gate::{Args, OwnerOnly};
 use jarvis_operations::pc;
 use jarvis_outgoing::{text::is_space, url::split};
@@ -47,9 +48,31 @@ pub struct Videos {
     /// Where a video of the user's may be. None when the settings name no such place.
     boundary: Option<Boundary>,
     speech: Arc<Client>,
+    /// Who watches in the place of this program, in Jarvis Web alone.
+    relay: Option<Relay>,
 }
 
+/// Has the server watch what a call names, and gives its answer. None: there comes none.
+pub type Relay = Arc<dyn Fn(Value, &Stop) -> Option<Value> + Send + Sync>;
+
+/// The most characters of an answer that the server gave, of its note and of why it failed.
+const ANSWER: usize = 200_000;
+const NOTE: usize = 500;
+
 impl Videos {
+    /// Those of a request in Jarvis Web, whose sandbox can watch nothing itself.
+    pub fn of_web(
+        values: &Map<String, Value>,
+        place: &Place,
+        links: Arc<Links>,
+        relay: Relay,
+    ) -> Self {
+        Self {
+            relay: Some(relay),
+            ..Self::new(values, place, links)
+        }
+    }
+
     pub fn new(values: &Map<String, Value>, place: &Place, links: Arc<Links>) -> Self {
         let models = values["data_dir"].as_str().unwrap_or_default();
         let socket = runtime(place).join("speech.sock");
@@ -57,6 +80,7 @@ impl Videos {
             links,
             boundary: pc::boundary(values, place, true),
             speech: Client::new(socket, "tool", Path::new(models), &values["audio"]),
+            relay: None,
         }
     }
 
@@ -97,7 +121,59 @@ impl Videos {
         Ok((json!({"file": {"path": path, "single": is_single}}), "file"))
     }
 
+    /// What the server found, its frames read again as any picture.
+    fn relayed(
+        relay: &Relay,
+        asked: &Asked<'_>,
+        source: &Value,
+        origin: &str,
+    ) -> Result<Done, Failed> {
+        let source = source.get("url").unwrap_or(&source["file"]["path"]);
+        let mut call = json!({"source": source});
+        for name in ["start", "end", "frames"] {
+            if let Some(value) = asked.args.get(name) {
+                call[name] = value.clone();
+            }
+        }
+        let answer = relay(call, &asked.desk.stop);
+        if asked.desk.stop.is_set() {
+            return Err(Failed::new(How::Stopped, said("stopped")));
+        }
+        let gone = || {
+            let words = "the chat's server did not answer, so the video was not watched.";
+            Failed::new(How::Failed, words)
+        };
+        let answer = answer.ok_or_else(gone)?;
+        let start = |text: &str, most| text.chars().take(most).collect::<String>();
+        if let Some(why) = answer["error"].as_str() {
+            let is_refused = answer["refused"] == true;
+            let how = if is_refused {
+                How::Refused
+            } else {
+                How::Failed
+            };
+            return Err(Failed::new(how, start(why, NOTE)));
+        }
+        let (text, note) = (answer["text"].as_str(), answer["note"].as_str());
+        let both = text.zip(note).zip(answer["looks"].as_array());
+        let ((text, note), looks) = both.ok_or_else(gone)?;
+        let looks = looks
+            .iter()
+            .take(FACTS.limits.most_frames as usize)
+            .enumerate();
+        let looks = looks.filter_map(|(at, look)| frame(look, at + 1));
+        Ok(Done {
+            origin: origin.into(),
+            note: start(note, NOTE),
+            looks: looks.collect(),
+            ..Done::of(start(text, ANSWER))
+        })
+    }
+
     fn watch(&self, asked: &Asked<'_>, source: Value, origin: &str) -> Result<Done, Failed> {
+        if let Some(relay) = &self.relay {
+            return Self::relayed(relay, asked, &source, origin);
+        }
         let (desk, args) = (asked.desk, asked.args);
         let work = Path::new(&desk.place.state).join("video");
         let live = PathBuf::from(desk.place.live_state()).join("video");
@@ -139,6 +215,29 @@ impl Videos {
             ..Done::of(of("text"))
         })
     }
+}
+
+/// One frame that the server sent. Its name is only that of a time in the video.
+fn frame(look: &Value, number: usize) -> Option<(String, String)> {
+    let time = |name: &str| {
+        let time = name.strip_prefix("frame at ")?;
+        let is_one = time
+            .bytes()
+            .all(|c| c.is_ascii_digit() || b"hms".contains(&c));
+        (is_one && (2..=12).contains(&time.len())).then(|| name.to_owned())
+    };
+    let name = look["name"].as_str().and_then(time);
+    let data = BASE64_STANDARD.decode(look["data"].as_str()?).ok();
+    let made = data.and_then(|data| prepare_within(&data, PC_PIXELS, FACTS.limits.frame_side).ok());
+    let Some(picture) = made else {
+        let line = "A frame that the server sent could not be read as a picture";
+        log::Event::new(log::Level::Warning, "media.frame.unread", line)
+            .error("Broken")
+            .write();
+        return None;
+    };
+    let name = name.unwrap_or_else(|| format!("frame {number}"));
+    Some((name, data_url(picture.mime, &picture.bytes)))
 }
 
 /// Answers what one watch asks back.

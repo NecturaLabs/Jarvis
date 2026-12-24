@@ -13,7 +13,7 @@ from collections import Counter
 from operator import itemgetter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Final
+from typing import Any
 
 import pytest
 
@@ -23,8 +23,6 @@ from jarvis.callgate import AFTER_OUTSIDE, NOT_GROUNDED, ApprovedCall, CallGate
 from jarvis.operations import (
     FileReference,
     Operation,
-    OperationRefusedError,
-    Registry,
     Request,
     Result,
     current_request,
@@ -33,15 +31,11 @@ from jarvis.operations import (
 from jarvis.policy import TRUSTED_ORIGINS, Origin, decide
 from jarvis.ratelimit import ActionRate
 from jarvis.redact import TYPING
-from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.ownerrequest import refuse_unless_owner
-from jarvis_host.webchat.proof import Proof
 
 type Json = dict[str, Any]
 FOLDER = Path(__file__).parents[1] / "contracts/cases"
 CALLS: Json = json.loads((FOLDER / "gate.json").read_text(encoding="utf-8"))
-WEB: Json = json.loads((FOLDER / "gate_web.json").read_text(encoding="utf-8"))
-RUN = "a" * 32
 SESSION = "20260101-120000-000001"
 
 
@@ -221,86 +215,3 @@ def test_every_reason_of_the_gate_has_a_case() -> None:
 
 
 # What the user of the web chat allows and rules out
-
-
-def _grown(tree: dict[str, str], root: Path) -> Path:
-    for name, kind in tree.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "folder":
-            path.mkdir(exist_ok=True)
-        elif kind.startswith("-> "):
-            path.symlink_to(kind.removeprefix("-> "))
-        else:
-            path.write_text(kind)
-    return root
-
-
-def _proof(case: Json, root: Path) -> Proof:
-    _grown(case.get("files", {}), root)
-    boundary = Boundary(root, (root,), (root,), opens_every_name=True)
-    return Proof(boundary, root=root, run=RUN, words=case.get("words", ""))
-
-
-# `jarvis-web` answers for the engine's own (`host-rs/gate/tests/web.rs` has all of them).
-ENGINES: Final = frozenset({"read_file", "run_command", "write_file"})
-
-
-def checked_words(case: Json, root: Path) -> Proof:
-    """Return what a tool beside the engine knows of a request whose words were checked."""
-    held = _proof(case, root)
-    held.task.update(case["task"])
-    return held
-
-
-def allowed(case: Json, root: Path) -> Json:
-    """Return whether a tool beside the engine may act, once the user's words were checked."""
-    held = checked_words(case, root)
-    held.record.reviews.update(dict.fromkeys(case.get("reviews", ()), ""))
-    held.change_check = lambda _request: case["scope"]
-    try:
-        with handling(Request(foreign=False, typed=case.get("words", ""))):
-            held.allow(case["tool"], dict(case["args"]))
-    except OperationRefusedError as exc:
-        return {"ok": False, "text": str(exc), "reason": exc.category or "denied"}
-    return {"ok": True}
-
-
-BESIDE = [case for case in WEB["changes"] if case["tool"] not in ENGINES]
-
-
-@pytest.mark.parametrize("case", BESIDE, ids=itemgetter("name"))
-def test_an_action_is_held_to_the_users_words_as_the_shared_case_says(
-    case: Json, tmp_path: Path
-) -> None:
-    assert allowed(case, tmp_path) == case["answer"]
-
-
-def instructed(case: Json, root: Path) -> Json:
-    """Return whether a standing instruction is kept, or what the model reads instead."""
-    held = _proof(case, root)
-    held.task.update(case.get("task", {}))
-    if "scope" in case:
-        held.change_check = lambda _request: case["scope"]
-    ran: list[Json] = []
-
-    def run(args: Json) -> Result:
-        ran.append(args)
-        return Result("Kept.")
-
-    schema = {"type": "object", "properties": {"note": {"type": "string"}}}
-    guarded = held.registry(Registry([Operation("remember", "Keep.", schema, run)]))
-    op = guarded.get("remember")
-    assert op is not None
-    try:
-        with handling(told_request({"words": case["words"], **case.get("request", {})})):
-            op.run(case["args"])
-    except OperationRefusedError as exc:
-        assert not ran
-        return {"runs": False, "text": str(exc)}
-    return {"runs": True}
-
-
-@pytest.mark.parametrize("case", WEB["instructions"], ids=itemgetter("name"))
-def test_a_standing_instruction_is_kept_as_the_shared_case_says(case: Json, tmp_path: Path) -> None:
-    assert instructed(case, tmp_path) == case["answer"]

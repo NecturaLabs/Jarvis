@@ -1,5 +1,6 @@
 """Which file names open in a browser chat's workspace, and which are never served to others."""
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,7 +13,6 @@ from jarvis.operations import OperationRefusedError, Registry, request_scope
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileRefusalError
 from jarvis_host.web.preview import FolderServer
-from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.site_build import collect
 from jarvis_host.webchat.site_store import SiteError
 
@@ -26,14 +26,16 @@ CREDENTIALS = [".env", ".env.example", ".npmrc", ".netrc", "server.pem", "id_rsa
 
 
 def _files(root: Path, **changes: list[str]) -> FilesConfig:
-    """Return what `web_files` gives, with a test folder in place of `/workspace`."""
+    """Return the settings of a workspace that is all there is."""
     root.mkdir(exist_ok=True)
-    place = {"workspace": str(root), "read_roots": [str(root)], "write_roots": [str(root)]}
-    return webconfig.web_files(FilesConfig()).model_copy(update={**place, **changes})
+    roots = [str(root)]
+    place = {"workspace": str(root), "read_roots": roots, "write_roots": roots, "hidden_allow": []}
+    return FilesConfig().model_copy(update={**place, **changes})
 
 
 def _boundary(tmp_path: Path, **changes: list[str]) -> Boundary:
-    return Boundary.of(_files(tmp_path / "workspace", **changes), tmp_path / "home")
+    files = _files(tmp_path / "workspace", **changes)
+    return replace(Boundary.of(files, tmp_path / "home"), opens_every_name=True)
 
 
 def _registry(boundary: Boundary) -> Registry:

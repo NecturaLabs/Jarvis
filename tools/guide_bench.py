@@ -23,6 +23,7 @@ import guide_coding
 import guide_sessions
 import guide_sources
 import httpx
+import web_turn as web_turn_module
 from guide_eval import SOURCE, Row, forced_answer, main_steps
 from web_turn import web_turn
 
@@ -31,7 +32,7 @@ from jarvis.config_testers import TestersConfig
 from jarvis.model import StrataModel
 from jarvis.secretfile import read_api_key
 from jarvis_host.enginelink import BUILT
-from jarvis_host.webchat import gateway, webconfig
+from jarvis_host.webchat import gateway
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.gateway_filter import Asker
 from jarvis_host.webchat.store import Message
@@ -371,7 +372,7 @@ def web(
     with (
         patch.dict(os.environ, SILENT),
         patch.object(config, "load", return_value=cfg),
-        patch.object(webconfig, "web_files", return_value=files),
+        patch.object(web_turn_module, "web_files", return_value=files),
     ):
         answer = web_turn(
             trial.model(),

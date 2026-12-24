@@ -1,5 +1,5 @@
 //! `workspace_download`, which the turn does itself and does not leave to the tools beside the engine:
-//! what `webchat/toolhost.py` and `webchat/proof.py` do for a call of it, around `workspace::fetch`.
+//! what `crate::toolhost` does for a call of it, around `workspace::fetch`.
 
 use std::{path::PathBuf, sync::Arc};
 

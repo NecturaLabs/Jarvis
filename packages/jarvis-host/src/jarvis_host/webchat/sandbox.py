@@ -4,19 +4,13 @@ import logging
 import os
 import shutil
 import subprocess
-import sys
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import jarvis
-from jarvis import config, contract
+from jarvis import config
 from jarvis_host.services import SPEECH_UNIT
-from jarvis_host.webchat.profilefiles import SHOWN, checked
-from jarvis_host.webchat.shell import BWRAP, ISOLATED, SYSTEM
-from jarvis_host.webchat.usrview import view
-from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -48,7 +42,6 @@ LIMIT_KEYS = frozenset(
 )
 _RESPONSE_FORMATS = frozenset({"concise", "normal", "verbose"})
 SOURCE = Path(__file__).resolve().parents[2]
-TOOL_PROGRAM = "/jarvis/bin/jarvis-tools"  # inside the sandbox of `toolhost`
 
 
 def find_agent_browser(explicit: Path | None = None) -> Path | None:
@@ -105,7 +98,7 @@ class Limits:
         return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
 
     def request(self) -> dict[str, object]:
-        """Return what the tools are told (`webconfig.apply_limits` checks it again)."""
+        """Return what the tools are told, which check it again."""
         return {"chat": self.chat, "coding": self.coding, "shell_s": self.shell_s}
 
 
@@ -175,149 +168,3 @@ def speech_wanted() -> Generator[None]:
         return
     with held:  # closes the pipe and waits
         yield
-
-
-def worker_command(
-    profile: Path,
-    workspace: Path,
-    *,
-    agent_browser: Path | None = None,
-    tool_program: Path | None = None,
-) -> list[str]:
-    """Return the command that starts one request's `toolhost` in its own scope and sandbox.
-
-    `tool_program` is `jarvis-tools`, if it is to run some of them. No command of the user runs
-    here.
-
-    Of the profile it sees the folders in `SHOWN`, each mounted by itself, so it cannot put a link
-    in place of one for this server to follow.
-
-    Raises:
-        WorkspaceError: the shared files lead to a folder that is not `contracts`, or a folder of
-            the profile is a link.
-    """
-    # The sandbox shows this whole folder. A link that leads elsewhere must not show it another one.
-    if contract.FOLDER.name != "contracts":
-        msg = f"{contract.FOLDER} is not the contracts folder"
-        raise WorkspaceError(msg)
-    shown = {name: checked(profile, profile / name) for name in SHOWN}
-    resolver = Path("/etc/resolv.conf").resolve()
-    browser_binds = (
-        ("--ro-bind", str(agent_browser), "/jarvis/bin/agent-browser")
-        if agent_browser is not None
-        else ()
-    )
-    program_binds = (
-        ("--ro-bind", str(tool_program), TOOL_PROGRAM) if tool_program is not None else ()
-    )
-    worker_path = "/jarvis/bin:/usr/bin" if agent_browser is not None else "/usr/bin"
-    return [
-        "/usr/bin/systemd-run",
-        "--user",
-        "--scope",
-        "--quiet",
-        "--collect",
-        "--expand-environment=no",
-        "-p",
-        "MemoryMax=4G",  # the headless browser alone took 1.7 GiB reading news sites (2026-12-09)
-        "-p",
-        "MemorySwapMax=0",
-        "-p",
-        # The tools, their look-ups, the headless browser (about 340 tasks loading a page) and the
-        # browser's proxy, a thread for each connection. No CPU quota: the run uses the cores it
-        # needs, as the voice service does.
-        "TasksMax=1024",
-        "--",
-        BWRAP,
-        *ISOLATED,
-        "--share-net",
-        *SYSTEM,
-        *view(),
-        "--hostname",
-        "jarvis-profile",
-        "--ro-bind",
-        str(SOURCE),
-        "/jarvis/src",
-        "--ro-bind",
-        str(Path(jarvis.__file__).resolve().parents[1]),
-        "/jarvis/packages/jarvis/src",
-        # The package's links into `contracts/` hold where both keep their places in the checkout.
-        "--ro-bind",
-        str(contract.FOLDER),
-        "/jarvis/contracts",
-        "--ro-bind",
-        sys.prefix,
-        "/jarvis/venv",
-        *browser_binds,
-        *program_binds,
-        "--ro-bind-try",
-        str(resolver),
-        "/etc/resolv.conf",
-        "--ro-bind-try",
-        "/etc/ssl",
-        "/etc/ssl",
-        "--ro-bind-try",
-        "/etc/ca-certificates",
-        "/etc/ca-certificates",
-        "--ro-bind-try",
-        "/etc/fonts",
-        "/etc/fonts",
-        "--ro-bind-try",
-        "/etc/localtime",
-        "/etc/localtime",
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--size",
-        "134217728",
-        "--tmpfs",
-        "/dev/shm",  # ruff: ignore[hardcoded-temp-file] - private sandbox mount
-        "--size",
-        "134217728",
-        "--tmpfs",
-        "/tmp",  # ruff: ignore[hardcoded-temp-file]
-        "--tmpfs",
-        "/run",
-        *(part for name in SHOWN for part in ("--bind", str(shown[name]), f"/profile/{name}")),
-        "--bind",
-        str(workspace),
-        "/workspace",
-        "--chdir",
-        "/workspace",
-        "--setenv",
-        "HOME",
-        "/profile/home",
-        "--setenv",
-        "XDG_CONFIG_HOME",
-        "/profile/config",
-        "--setenv",
-        "XDG_STATE_HOME",
-        "/profile/state",
-        "--setenv",
-        "XDG_DATA_HOME",
-        "/profile/data",
-        "--setenv",
-        "XDG_RUNTIME_DIR",
-        "/run/profile",
-        "--setenv",
-        "PYTHONPATH",
-        "/jarvis/src:/jarvis/packages/jarvis/src",
-        "--setenv",
-        "PATH",
-        worker_path,
-        "--setenv",
-        "PULSE_SERVER",
-        "unix:/nonexistent",
-        "--setenv",
-        "PIPEWIRE_REMOTE",
-        "/nonexistent",
-        "--setenv",
-        "LANG",
-        "C.UTF-8",
-        "/jarvis/venv/bin/python",
-        "-P",  # never import code from the writable working directory
-        "-s",
-        "-m",
-        "jarvis_host.webchat.toolhost",
-    ]

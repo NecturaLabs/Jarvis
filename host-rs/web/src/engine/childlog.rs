@@ -408,27 +408,27 @@ mod tests {
     #[test]
     fn an_error_says_where_it_was_and_not_what() -> anyhow::Result<()> {
         let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
-        let module = place.path().join("jarvis_host/webchat/toolhost.py");
+        let module = place.path().join("jarvis_host/reader/lookups.py");
         fs::create_dir_all(module.parent().unwrap_or(&module))?;
         fs::write(&module, "")?;
         let mut taker = taker(Some(place.path()));
         let error = "Traceback (most recent call last):\n\
-             \x20 File \"/jarvis/src/jarvis_host/webchat/toolhost.py\", line 7, in serve\n\
+             \x20 File \"/jarvis/src/jarvis_host/reader/lookups.py\", line 7, in serve\n\
              \x20 File \"/workspace/jarvis_host/herons.py\", line 9, in herons\n\
              ValueError: my secret";
-        let line = json!({"logger": "jarvis_host.webchat.toolhost", "exc": error});
+        let line = json!({"logger": "jarvis_host.reader.lookups", "exc": error});
         let said = logged(&mut taker, &line.to_string())?;
-        assert_eq!(said["logger"], "jarvis_host.webchat.toolhost");
-        assert_eq!(said["file"], "jarvis_host/webchat/toolhost.py");
+        assert_eq!(said["logger"], "jarvis_host.reader.lookups");
+        assert_eq!(said["file"], "jarvis_host/reader/lookups.py");
         assert_eq!(
             (&said["at_line"], &said["error"]),
             (&json!(7), &json!("ValueError"))
         );
         for name in [
             "jarvis_host.herons",
-            "jarvis_host/webchat/toolhost",
+            "jarvis_host/reader/lookups",
             "..jarvis_host",
-            "jarvis_host..webchat.toolhost",
+            "jarvis_host..reader.lookups",
             "",
         ] {
             let said = logged(&mut taker, &json!({"logger": name}).to_string())?;

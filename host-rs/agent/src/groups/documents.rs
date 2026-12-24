@@ -55,6 +55,8 @@ struct Showing {
     path: String,
     text: String,
     known: Known,
+    /// How many parts each section of this version has.
+    counts: BTreeSet<(String, u64)>,
 }
 
 #[derive(Default)]
@@ -73,7 +75,7 @@ fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value[name].as_str().unwrap_or_default()
 }
 
-/// Every pair of a section and one of its parts.
+/// Every pair of a section and a number: one of its parts, or how many it has.
 fn pairs(got: &Value) -> BTreeSet<(String, u64)> {
     let pairs = got.as_array().into_iter().flatten();
     pairs
@@ -148,6 +150,7 @@ impl Documents {
                     version: text(&done, "version").into(),
                     parts: pairs(&done["got"]),
                 },
+                counts: pairs(&done["counts"]),
             };
             self.seen().showing.push((json!(asked.args), showing));
         }
@@ -203,18 +206,18 @@ impl Group for Documents {
     }
 
     /// Counts what a call showed as known, once the model got it whole.
-    fn delivered(&self, asked: &Asked<'_>, read: &str) {
+    fn delivered(&self, asked: &Asked<'_>, read: &str) -> bool {
         if asked.tool.name != LISTS {
-            return;
+            return false;
         }
         let (mut seen, args) = (self.seen(), json!(asked.args));
         let Some(at) = seen.showing.iter().position(|(of, _)| *of == args) else {
-            return;
+            return false;
         };
         let showing = seen.showing.remove(at).1;
         let whole = format!("<data origin=\"{ORIGIN}\">{}</data>", inert(&showing.text));
         if !read.starts_with(&whole) {
-            return;
+            return false;
         }
         let known = seen.files.entry(showing.path).or_default();
         if known.version != showing.known.version {
@@ -222,5 +225,13 @@ impl Group for Documents {
             known.parts.clear();
         }
         known.parts.extend(showing.known.parts);
+        let has = |name: &String, part: u64| known.parts.contains(&(name.clone(), part));
+        // Without the counts nobody can say that it was all. A page that the model wrote itself has the
+        // number 0 for a whole section.
+        !showing.counts.is_empty()
+            && showing
+                .counts
+                .iter()
+                .all(|(name, count)| has(name, 0) || (1..=*count).all(|part| has(name, part)))
     }
 }

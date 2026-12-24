@@ -15,66 +15,66 @@ use serde::{Deserialize, Serialize};
 /// Its bytes at most, as text.
 const MOST: usize = 32_768;
 const LONGEST_URL: usize = 2_048;
-const LONGEST_HEAD: usize = 200;
-const LONGEST_TITLE: usize = Json::new(include_str!("../../../../../contracts/web.json"))
+pub const LONGEST_HEAD: usize = 200;
+pub const LONGEST_TITLE: usize = Json::new(include_str!("../../../../../contracts/web.json"))
     .at("limits")
     .at("search_title")
     .whole();
 /// Of each kind that is remembered.
-const REMEMBERED: usize = 60;
+pub const REMEMBERED: usize = 60;
 /// Addresses given in a chat that are kept with it, as digests.
 const MOST_GIVEN: usize = 120;
-const MOST_PIXELS: u64 = 100_000;
+pub const MOST_PIXELS: u64 = 100_000;
 const MOST_NUMBER: u64 = (1 << 53) - 1;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Image {
-    id: String,
-    title: String,
-    image_url: String,
+pub struct Image {
+    pub id: String,
+    pub title: String,
+    pub image_url: String,
     #[serde(default)]
-    page_url: String,
+    pub page_url: String,
     #[serde(default)]
-    width: u64,
+    pub width: u64,
     #[serde(default)]
-    height: u64,
+    pub height: u64,
     #[serde(default)]
-    thumbnail_url: String,
+    pub thumbnail_url: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct State {
-    last: u64,
-    results: Vec<(u64, String)>,
+pub struct State {
+    pub last: u64,
+    pub results: Vec<(u64, String)>,
     /// Of older chats. Read, never written.
     #[serde(default, skip_serializing)]
-    owner_hashes: Vec<String>,
-    blocked: Vec<String>,
-    unreadable: Vec<String>,
+    pub owner_hashes: Vec<String>,
+    pub blocked: Vec<String>,
+    pub unreadable: Vec<String>,
     #[serde(default)]
-    post_last: u64,
+    pub post_last: u64,
     #[serde(default)]
-    posts: Vec<(u64, String)>,
+    pub posts: Vec<(u64, String)>,
     #[serde(default)]
-    post_heads: Vec<(String, String)>,
+    pub post_heads: Vec<(String, String)>,
     #[serde(default)]
-    image_number: u64,
+    pub image_number: u64,
     #[serde(default)]
-    images: Vec<Image>,
+    pub images: Vec<Image>,
     #[serde(default)]
-    given: Vec<String>,
+    pub given: Vec<String>,
     /// Whether text of the web is in the chat.
     #[serde(default)]
-    web: bool,
+    pub web: bool,
 }
 
 fn is_long(text: &str, most: usize) -> bool {
     text.chars().count() > most
 }
 
-fn is_url(url: &str) -> bool {
+pub fn is_url(url: &str) -> bool {
     let is_word = !url.chars().any(|c| is_space(c) || c < ' ');
     let Some(parts) = split(url).filter(|_| is_word && !is_long(url, LONGEST_URL)) else {
         return false;
@@ -89,15 +89,21 @@ fn is_url(url: &str) -> bool {
 }
 
 /// Whether `text` has from one to `most` characters, all of them good.
-fn is_made_of(text: &str, most: usize, is_good: fn(char) -> bool) -> bool {
+pub fn is_made_of(text: &str, most: usize, is_good: fn(char) -> bool) -> bool {
     !text.is_empty() && !is_long(text, most) && text.chars().all(is_good)
+}
+
+pub fn is_host(host: &str) -> bool {
+    is_made_of(host, 253, |c| {
+        c.is_ascii_alphanumeric() || ".:-".contains(c)
+    })
 }
 
 fn is_hex(c: char) -> bool {
     matches!(c, '0'..='9' | 'a'..='f')
 }
 
-fn is_post(id: &str) -> bool {
+pub fn is_post(id: &str) -> bool {
     is_made_of(id, 12, |c| matches!(c, '0'..='9' | 'a'..='z'))
 }
 
@@ -108,7 +114,7 @@ fn rise<T>(rows: &[(u64, T)], last: u64) -> bool {
 }
 
 impl Image {
-    fn is_good(&self, last: u64) -> bool {
+    pub fn is_good(&self, last: u64) -> bool {
         let number = self.id.strip_prefix('i');
         let number = number.filter(|it| is_made_of(it, 10, |c| c.is_ascii_digit()));
         let number = number.filter(|it| !it.starts_with('0'));
@@ -127,7 +133,7 @@ impl Image {
 }
 
 impl State {
-    fn read(raw: &str) -> Option<Self> {
+    pub fn read(raw: &str) -> Option<Self> {
         let state: Self = Some(raw)
             .filter(|raw| raw.len() <= MOST)
             .and_then(|raw| serde_json::from_str(raw).ok())?;
@@ -157,11 +163,7 @@ impl State {
                 .owner_hashes
                 .iter()
                 .all(|it| it.len() == 64 && it.chars().all(is_hex))
-            && self.blocked.iter().all(|host| {
-                is_made_of(host, 253, |c| {
-                    c.is_ascii_alphanumeric() || ".:-".contains(c)
-                })
-            })
+            && self.blocked.iter().all(|host| is_host(host))
             && self.unreadable.iter().all(|url| listed.contains(url))
             && rise(&self.posts, self.post_last)
             && self.posts.iter().all(|(_, id)| is_post(id))
@@ -184,7 +186,7 @@ impl State {
     }
 
     /// As it is kept, with what does not fit left out, the oldest first.
-    fn fitted(mut self) -> String {
+    pub fn fitted(mut self) -> String {
         self.unreadable.sort();
         self.unreadable.dedup();
         let mut heads: Vec<(String, String)> = Vec::new();
@@ -297,7 +299,7 @@ impl Links {
     }
 }
 
-fn newest(given: &Given) -> Vec<&str> {
+pub fn newest(given: &Given) -> Vec<&str> {
     let all = given.newest();
     let from = all.len().saturating_sub(MOST_GIVEN);
     all[from..].to_vec()

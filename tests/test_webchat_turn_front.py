@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from PIL import Image
 
-from jarvis.config import ModelConfig, ToolsConfig
+from jarvis import __version__
+from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis.pictures import Picture
 from jarvis_host.webchat.engine import EngineSandbox
@@ -75,7 +76,7 @@ def _turn(front: Front, folder: Path, videos: object = None) -> FrontTurn:
         search_url="http://127.0.0.1:8888",
     )
     program = folder / "jarvis-engine"
-    sandbox = EngineSandbox(cast("Any", setup), program, tools=ToolsConfig(gate="python"))
+    sandbox = EngineSandbox(cast("Any", setup), program, folder / "jarvis-web")
     return FrontTurn(sandbox, cast("Keeper", front))
 
 
@@ -129,7 +130,8 @@ def test_the_program_is_handed_the_request_and_the_server(tmp_path: Path) -> Non
     assert (asked["workspace"], asked["watches"]) == (str(tmp_path / "p1"), False)
     server = front.server
     assert server["served"]["name"] == "fixture"
-    assert server["setup"]["in_rust"] == []
+    assert server["setup"]["version"] == __version__
+    assert server["tools"]["toolbox"]["program"] == str(tmp_path / "jarvis-web")
     assert (server["chat"], server["coding"], server["shell_s"]) == ({"steps": 3}, {"steps": 9}, 60)
     assert "key" not in str(asked)
 

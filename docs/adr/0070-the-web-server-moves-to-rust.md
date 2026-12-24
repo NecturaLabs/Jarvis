@@ -517,7 +517,8 @@ changed and tested together, and only the Rust one was in use.
 - **A request that was cut** waits on disk until the program runs again. Python takes up none of the engine's. A stop is
   noted beside it, so the program does not go on with it.
 - **`jarvisctl doctor` fails** without the program, and for `[webchat] server = "python"`, and names the repair.
-- **The tools beside the engine stay in Python,** in their own sandbox (`toolhost.py`).
+- **The tools beside the engine stay in Python,** in their own sandbox (`toolhost.py`). They moved a day later
+  ([ADR 0072](0072-the-web-tools-move-to-rust.md), last amendment).
 - **The shared cases stay** (`contracts/cases/web_engine.json`, `gate_web.json`). Rust is held to all of them, Python to those of
   what it still does.
 

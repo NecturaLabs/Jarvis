@@ -6,6 +6,7 @@ and what the chat keeps.
 """
 
 import contextlib
+import hashlib
 import io
 import itertools
 import json
@@ -35,10 +36,10 @@ from jarvis.pictures import Picture
 from jarvis.transcript import Transcript
 from jarvis_host.notes import NotesStore
 from jarvis_host.paths import host_state_dir
-from jarvis_host.webchat.proof import INTERRUPTED, digest
 from jarvis_host.webchat.sandbox import Limits
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.usage import Spent
+from jarvis_host.webchat.verification import INTERRUPTED
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 from jarvis_host.webchat.workspaces import WorkspaceError
@@ -531,8 +532,7 @@ class Asks:
     program: Path | None = None
     # Whether the profile's own Jarvis says what the model is told. Else a small script does.
     has_own_tools: bool = False
-    # What starts that Jarvis in its sandbox, without a network. None: it starts as ever.
-    starts: str | None = None
+    is_offline: bool = False  # that Jarvis has no network
     # The program in its place, and what the server watches videos with.
     tools: str = TOOLS
     videos: VideoHost | None = None
@@ -564,12 +564,10 @@ class Asks:
             ends = ["/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]
             beside = [*ends, sys.executable, str(root / "tools.py")]
             self.monkeypatch.setattr(turn_program.INSTEAD, "tools", beside)
-        elif self.starts is not None:
-            script = self.starts
+        elif self.is_offline:
 
             def started(command: list[str]) -> list[str]:
-                made = [part for part in command if part != "--share-net"]
-                return [*made[: made.index("-m")], "-c", script]
+                return [part for part in command if part != "--share-net"]
 
             self.monkeypatch.setattr(turn_program.INSTEAD, "tools", started)
         limits = self.limits or sandbox.setup.limits
@@ -927,13 +925,18 @@ def test_calls_that_begin_together_are_each_shown_with_their_own_end(asks: Asks)
     assert len(told.steps("tool_done")) == 3
 
 
+def _digest(words: str) -> str:
+    """The key by which the program knows the words of a request again."""
+    return hashlib.sha256(json.dumps(words).encode()).hexdigest()
+
+
 def test_the_next_request_goes_on_with_what_was_left_to_do(asks: Asks) -> None:
     words = "Make a page about the pier in the folder pier."
     record = {
         "version": 2,
         "run": "cd" * 16,
-        "task": digest(words),
-        "unfinished_goal": digest(words),
+        "task": _digest(words),
+        "unfinished_goal": _digest(words),
         "prior_project": "pier",
     }
 

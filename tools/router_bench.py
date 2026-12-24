@@ -72,6 +72,7 @@ from jarvis.audit import AuditLog
 from jarvis.jsonutil import obj, objs
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ChatModel, Delta, ModelStatus, StrataModel, Thinking
+from jarvis.operationdata import INDEX
 from jarvis.operations import Operation, Registry, Result
 from jarvis.policy import Origin
 from jarvis.secretfile import read_api_key
@@ -91,7 +92,6 @@ from jarvis_host.spotify.ops import SpotifyOps
 from jarvis_host.voices import SET_VOICE, VoiceControl
 from jarvis_host.web import browser
 from jarvis_host.webchat.store import Message
-from jarvis_host.webchat.toolhost import NAMES
 from jarvis_host.webchat.web_state import WebTurn
 
 if TYPE_CHECKING:
@@ -107,6 +107,8 @@ USUAL: tuple[Channel, ...] = ("voice", "chat")  # of a case that names none
 MODES: tuple[ToolMode, ...] = ("all", "routed")
 OUTCOMES: tuple[Outcome, ...] = ("right", "wrong_tool", "wrong_args", "no_tool", "extra", "error")
 # The core tools, by the names Jarvis Web's engine has for some of them too.
+# The operation behind each tool that Jarvis Web calls by another name.
+NAMES: dict[str, str] = {given: name for name, given in INDEX["web"]["renamed"].items()}
 CORE_TOOLS = frozenset({*CORE.tools, *(new for new, old in NAMES.items() if old in CORE.tools)})
 GROUP_NAMES = frozenset(group.name for group in GROUPS)
 CASE_GROUPS = GROUP_NAMES | {"core", "multi"}  # "multi": a request that needs more than one group

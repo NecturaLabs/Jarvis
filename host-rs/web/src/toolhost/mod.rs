@@ -6,50 +6,46 @@
 //!
 //! One JSON object a line. The server sends the set-up first ([`settings::First`]).
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calls that use it come next")
-)]
 mod edits;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calls that use it come next")
-)]
+mod host;
+mod inbox;
 mod record;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calls that use it come next")
-)]
 mod refused;
 mod settings;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calls that use it come next")
-)]
+mod shown;
 mod sites;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the calls that use it come next")
-)]
+mod state;
 mod tree;
 
 use std::{
-    io::{self, BufRead as _, Write as _},
+    io::{self, BufRead, BufReader},
     path::Path,
     process::ExitCode,
+    sync::{Arc, mpsc::Receiver},
 };
 
 use jarvis_agent::{notes, setup::classes, webprompt};
 use jarvis_operations::{Ask, Front, Operation, offered, web::catalogue};
+use jarvis_program::log;
 use jarvis_services::{Mode, Place, Strata};
 use jarvis_settings::folders::Folders;
 use jarvis_tools_guides::Library;
+use jarvis_tools_web::wire::{System, authorities};
 use serde_json::{Map, Value, json};
 
-use self::settings::First;
+use self::{
+    host::{Ground, Work},
+    inbox::Inbox,
+    settings::First,
+};
+use crate::engine::toolbox::{PACKAGES, PYTHON};
 
 /// The user's folder.
 const WORKSPACE: &str = "/workspace";
+/// The certificate authorities that the computer trusts.
+const PUBLIC: &str = "/etc/ssl/certs/ca-certificates.crt";
+/// The reader of pages.
+const READER: [&str; 5] = [PYTHON, "-P", "-s", "-m", "jarvis_host.reader"];
 /// The engine's tools that do what a guide asks of these.
 const GUIDED: [&str; 2] = ["read_file", "write_file"];
 
@@ -62,12 +58,11 @@ struct Profile {
 
 impl Profile {
     /// Reads the profile. An error says in a few words what of it cannot be used.
-    fn of(first: &First, folders: &Folders) -> Result<Self, String> {
-        let place = Place::of_web(folders).ok_or("a folder's name is no text")?;
+    fn of(first: &First, place: Place, folders: &Folders, root: &str) -> Result<Self, String> {
         let values = place.settings().map_err(|refused| refused.0)?.values;
         let shipped = jarvis_settings::parse("", folders).map_err(|refused| refused.said)?;
         let plugins = shipped.values["plugins"].clone();
-        let values = settings::under(first, values, plugins, &place);
+        let values = settings::under(first, values, plugins, &place, root);
         let there = settings::there(first, &values, &place);
         let there = there.ok_or("the settings of [files] cannot be used")?;
         classes(&values, &there)?;
@@ -77,6 +72,12 @@ impl Profile {
             values,
             tools,
         })
+    }
+
+    /// The user's folder.
+    fn root(&self) -> &str {
+        let root = self.values["files"]["workspace"].as_str();
+        root.unwrap_or(WORKSPACE)
     }
 
     /// What the server gives the engine: the instructions and the tools.
@@ -114,20 +115,45 @@ impl Profile {
 
 const FILE_TOOLS: [&str; 4] = ["list_dir", "read_file", "search_files", "write_file"];
 
-/// Serves one request's tools.
+/// The first line, and all that it needs before the first call.
+fn ready(
+    first: &str,
+    lines: impl BufRead + Send + 'static,
+) -> Result<(Work, Arc<Inbox>, Receiver<Value>), String> {
+    let first: First = serde_json::from_str(first).map_err(|error| error.to_string())?;
+    log::set_level(&first.log_level);
+    let folders = Folders::of_user().ok_or("there is no home folder")?;
+    let place = Place::of_web(&folders).ok_or("a folder's name is no text")?;
+    let profile = Profile::of(&first, place, &folders, WORKSPACE)?;
+    let described = if first.describe {
+        let lacks = "the settings of [strata] cannot be used";
+        profile.described(&first).ok_or(lacks)?
+    } else {
+        json!({})
+    };
+    let roots = authorities(Path::new(PUBLIC))?;
+    let wire = System::new(roots).map_err(|error| error.to_string())?;
+    let ground = Ground {
+        wire: Arc::new(wire),
+        reader: READER.map(str::to_owned).to_vec(),
+        packages: PACKAGES.into(),
+    };
+    let (inbox, calls) = Inbox::listen(lines, io::stdout());
+    inbox.beat();
+    let work = Work::new(first, profile, inbox.clone(), ground)?;
+    inbox.say(&json!({"ready": described}));
+    Ok((work, inbox, calls))
+}
+
+/// Serves one request's tools until the server's input ends.
 pub fn serve() -> ExitCode {
-    let mut lines = io::stdin().lock().lines();
-    let first = lines.next().and_then(Result::ok).unwrap_or_default();
-    let ready = serde_json::from_str::<First>(&first)
-        .map_err(|error| error.to_string())
-        .and_then(|first| {
-            let folders = Folders::of_user().ok_or("there is no home folder")?;
-            let profile = Profile::of(&first, &folders)?;
-            Ok(profile.described(&first))
-        });
-    match ready {
-        Ok(ready) => {
-            let _ = writeln!(io::stdout(), "{}", json!({"ready": ready}));
+    let mut lines = BufReader::new(io::stdin());
+    let mut first = String::new();
+    let _ = lines.read_line(&mut first);
+    match ready(&first, lines) {
+        Ok((mut work, inbox, calls)) => {
+            work.go_on(&calls);
+            inbox.end();
             ExitCode::SUCCESS
         }
         Err(why) => {

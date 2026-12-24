@@ -14,7 +14,7 @@ import httpx
 import pytest
 from webchat_answer import answer
 
-from jarvis.config import ModelConfig
+from jarvis.config import FilesConfig, ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.webchat.auth import AuthError, AuthStore, DiscordAuth, GoogleAuth, Identity
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
@@ -288,30 +288,17 @@ def test_spotify_flow_binds_to_the_signed_in_profile(
         finish(first, callback, "session-one", browser=state, state=state, code="code")
 
 
-def test_web_file_guide_names_only_the_workspace() -> None:
-    from jarvis import config as cfg_mod  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.skills import values_for  # ruff: ignore[import-outside-top-level]
-    from jarvis_host.webchat.webconfig import web_files  # ruff: ignore[import-outside-top-level]
-
-    owner = cfg_mod.Config()
-    web = owner.model_copy(update={"files": web_files(owner.files)})
-    filled = values_for(web, part_chars=4000)
-    assert filled["read_folders"] == filled["write_folders"] == "`/workspace`"
-    assert filled["settings_rule"] == "Hidden files and folders are shut."
-    assert "~/" not in filled["settings_rule"]
-
-
 def test_the_prompt_and_the_tools_are_those_of_the_sandbox(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from jarvis_host.webchat import webconfig  # ruff: ignore[import-outside-top-level]
+    import web_turn  # ruff: ignore[import-outside-top-level]
 
     ws = tmp_path / "workspace"
     ws.mkdir(mode=0o700)
     monkeypatch.setattr(
-        webconfig,
+        web_turn,
         "web_files",
-        lambda owner: owner.model_copy(
+        lambda: FilesConfig().model_copy(
             update={
                 "workspace": str(ws),
                 "read_roots": [str(ws)],

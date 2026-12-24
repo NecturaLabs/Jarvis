@@ -103,16 +103,39 @@ pub struct Memories {
     /// Where all of it lies but the user's details, which are settings.
     state: PathBuf,
     settings: String,
-    is_sandbox: bool,
+    /// Whose memories and whose sessions they are, as the toolbox is told.
+    whose: &'static str,
+    sessions: &'static str,
     session: String,
 }
 
+/// An account of Jarvis Web.
+const ACCOUNT: &str = "account";
+
 impl Memories {
+    /// Those of an account of Jarvis Web. A search of its chats leaves out this one.
+    pub fn of_web(place: &Place, session: &str) -> Self {
+        Self {
+            whose: ACCOUNT,
+            sessions: ACCOUNT,
+            ..Self::new(place, session)
+        }
+    }
+
+    fn person(&self) -> &'static str {
+        if self.whose == ACCOUNT {
+            "user"
+        } else {
+            "owner"
+        }
+    }
+
     pub fn new(place: &Place, session: &str) -> Self {
         Self {
             state: PathBuf::from(&place.state),
             settings: place.settings_file(),
-            is_sandbox: place.sandbox,
+            whose: "owner",
+            sessions: if place.sandbox { "sandbox" } else { "owner" },
             session: session.into(),
         }
     }
@@ -145,7 +168,7 @@ impl Memories {
                 "overlap": request.overlap,
                 "told_empty": moment.once.knows(EMPTY),
             },
-            "whose": "owner",
+            "whose": self.whose,
         });
         let names_language = asked.args.get("language").is_some_and(|it| it != "");
         if tool == STYLE && names_language {
@@ -185,7 +208,7 @@ impl Memories {
         } else {
             String::new()
         };
-        let with = [("left", &*left), ("id", &*id), ("person", "owner")];
+        let with = [("left", &*left), ("id", &*id), ("person", self.person())];
         let reason = fill(word(&WORDS["unknown"][name]), &with);
         let text = line(prefix(3), &reason, word(&WORDS["unknown"]["step"]));
         Done {
@@ -227,7 +250,7 @@ impl Memories {
                 "heard": request.foreign,
                 "scheduled": request.scheduled,
             },
-            "whose": if self.is_sandbox { "sandbox" } else { "owner" },
+            "whose": self.sessions,
             "current": session.unwrap_or("none"),
             "room": asked.desk.limits.tool_text_chars.saturating_sub(HEAD_ROOM),
         });
@@ -317,7 +340,8 @@ mod tests {
         let memories = Memories {
             state: folder.path().into(),
             settings: String::new(),
-            is_sandbox: false,
+            whose: "owner",
+            sessions: "owner",
             session: String::new(),
         };
         let told = |tool: &str, args: Value| {

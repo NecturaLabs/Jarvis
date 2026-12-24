@@ -20,13 +20,12 @@ import PIL
 
 import jarvis
 import jarvis_host
-from jarvis import contract, logfiles, paths
+from jarvis import __version__, contract, logfiles, paths
 from jarvis.model import REMOTE_CONNECT_S, ModelCancelledError, ModelError
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import filterswitch, steps, usrview, verification
+from jarvis_host.webchat import filterswitch, steps, verification
 from jarvis_host.webchat.reply_images import clean_reply_image
 from jarvis_host.webchat.sandbox import SOURCE, find_agent_browser
-from jarvis_host.webchat.toolhost import GATE
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -41,6 +40,8 @@ if TYPE_CHECKING:
     from jarvis_host.webchat.turns import Keeper
     from jarvis_host.webchat.web_state import WebTurn
 
+# The reverse engineering tool of the web chat, where it is installed.
+REA: Final = Path(sys.prefix).parent / "tools/rea/node_modules/rea-agents"
 NO_ENGINE: Final = "There is no usable engine."
 # Whether the engine's sandbox gets a systemd scope, which limits its memory.
 SCOPED: Final = True
@@ -61,6 +62,20 @@ def model_server(model: StrataModel) -> dict[str, object]:
         "connect_s": min(patience, REMOTE_CONNECT_S) if model.remote else patience,
         "is_remote": model.remote,
         "certificates": certifi.where() if model.tls_ca is None else str(model.tls_ca),
+    }
+
+
+def toolbox(agent_browser: Path | None, web: Path) -> dict[str, object]:
+    """Return what the sandbox of a request's tools gets of this computer. `web` runs them."""
+    browser = find_agent_browser(agent_browser)
+    return {
+        "host": str(SOURCE),
+        "jarvis": str(Path(jarvis.__file__).resolve().parents[1]),
+        "contracts": str(contract.FOLDER),
+        "python": sys.prefix,
+        "browser": str(browser) if browser else None,
+        "program": str(web),
+        "resolver": str(Path("/etc/resolv.conf").resolve()),
     }
 
 
@@ -146,8 +161,6 @@ class FrontTurn:
         """Return what this server has for every request. Nothing in it is of one account."""
         sandbox, setup, cfg = self.sandbox, self.sandbox.setup, model.config
         thinking, limits = cfg.thinking_temperature, setup.limits
-        rea, program = usrview.REA_PACKAGE, sandbox.tool_program()
-        browser = find_agent_browser(setup.agent_browser)
         return {
             "is_usable": sandbox.usable(),
             "engine": {
@@ -155,21 +168,11 @@ class FrontTurn:
                     "engine": str(sandbox.program),
                     "pillow": str(Path(PIL.__file__).parent),
                     "packages": [sys.prefix],
-                    "rea": str(rea) if (rea / "scripts/rea.mjs").is_file() else None,
+                    "rea": str(REA) if (REA / "scripts/rea.mjs").is_file() else None,
                     "is_scoped": SCOPED,
                 }
             },
-            "tools": {
-                "toolbox": {
-                    "host": str(SOURCE),
-                    "jarvis": str(Path(jarvis.__file__).resolve().parents[1]),
-                    "contracts": str(contract.FOLDER),
-                    "python": sys.prefix,
-                    "browser": str(browser) if browser else None,
-                    "program": str(program) if program else None,
-                    "resolver": str(Path("/etc/resolv.conf").resolve()),
-                }
-            },
+            "tools": {"toolbox": toolbox(setup.agent_browser, sandbox.web)},
             "modules": str(Path(jarvis_host.__file__).parents[1]),
             "model": model_server(model),
             "served": {
@@ -189,7 +192,7 @@ class FrontTurn:
             "coding": limits.coding,
             "shell_s": limits.shell_s,
             "setup": {
-                "in_rust": [GATE] if sandbox.tools.gate != "python" else [],
+                "version": __version__,
                 "spotify": setup.spotify_client_id,
                 "search_url": setup.search_url,
                 "videos": setup.videos is not None and setup.videos.offered(),

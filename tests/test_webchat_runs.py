@@ -14,6 +14,7 @@ from PIL import Image
 
 from jarvis.agent.constants import MAINTENANCE, STOPPED
 from jarvis.config import ModelConfig
+from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.webchat import runs
 from jarvis_host.webchat.chat import (
@@ -26,7 +27,6 @@ from jarvis_host.webchat.chat import (
 from jarvis_host.webchat.queue import Queued
 from jarvis_host.webchat.runs import BUSY_ELSEWHERE, NO_RUN, Run, runs_folder
 from jarvis_host.webchat.server import Server, Site
-from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.terms import TERMS_VERSION
 from jarvis_host.webchat.verification import LABEL
@@ -38,6 +38,8 @@ if TYPE_CHECKING:
 
     from jarvis.pictures import Picture
     from jarvis_host.webchat.web_state import WebTurn
+
+INCOMPLETE = "\n\n" + TEXTS["site_check"]["incomplete"]
 
 
 def _model() -> StrataModel:

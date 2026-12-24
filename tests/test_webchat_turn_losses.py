@@ -23,7 +23,7 @@ from test_webchat_turn_tools import (
 from webchat_engine import called, said
 
 from jarvis import contract
-from jarvis_host.webchat.proof import INTERRUPTED
+from jarvis_host.webchat.verification import INTERRUPTED
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT
 

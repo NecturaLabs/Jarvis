@@ -23,11 +23,11 @@ from jarvis import files as locks
 from jarvis.artifacts import SAID, stamp
 from jarvis.config import FilesConfig
 from jarvis.contract import FILES
-from jarvis.operations import OperationError, OperationRefusedError, Result
+from jarvis.operations import OperationError, Result
 from jarvis_host.pc.boundary import Boundary
 from jarvis_host.pc.files import FileOps
 from jarvis_host.rustartifacts import ArtifactOps
-from jarvis_host.webchat import edits, workspaces
+from jarvis_host.webchat import workspaces
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -441,21 +441,3 @@ def test_what_a_change_on_the_page_tells_of_the_file_is_read_before_another_can_
     told = changes[change]()["revision"]
     assert seen == [True]
     assert told == workspaces.file_revision(file.lstat())
-
-
-def test_a_chat_says_that_nothing_was_changed_in_a_folder_that_stays_held(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ops = _artifacts(tmp_path)
-    ops.create({**_NEW, "content": "old"})
-    boundary = Boundary.of(FilesConfig(workspace=str(tmp_path)), tmp_path.parent)
-    changes = edits.Edits(tmp_path, boundary)
-    changes.reads[tmp_path / NOTE] = workspaces.file_revision((tmp_path / NOTE).lstat())
-    delete = next(op for op in ops.operations() if op.name == "artifact_delete")
-    monkeypatch.setattr(locks, "FOLDER_WAIT_S", 0.1)
-    with (
-        _held((tmp_path / NOTE).parent),
-        pytest.raises(OperationRefusedError, match="Try again"),
-    ):
-        changes.write(delete, {"path": NOTE})
-    assert (tmp_path / NOTE).read_text("utf-8") == "old"

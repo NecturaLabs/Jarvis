@@ -1,4 +1,4 @@
-//! The tool for sites (`webchat/site_tools.py`). It only says what the server is to do, and the server gets
+//! The tool for sites. It only says what the server is to do, and the server gets
 //! that once the request came to its end.
 
 use std::path::Path;

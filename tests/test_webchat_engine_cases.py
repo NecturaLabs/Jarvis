@@ -22,13 +22,11 @@ from jarvis.policy import Origin
 from jarvis.redact import TYPING, typed
 from jarvis.transcript import Transcript, index_note
 from jarvis_host.enginelink import ask_model, completion, failure
-from jarvis_host.webchat import sandbox, seccomp, usrview
+from jarvis_host.webchat import seccomp
 from jarvis_host.webchat.webfilter import known, leaving
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    import pytest
 
     from jarvis.model import Delta
     from jarvis_host.webchat.store import Message
@@ -55,29 +53,6 @@ def _history(turns: list[dict[str, Any]]) -> list[Message]:
             {"role": "assistant", "content": turn["reply"], **kept},
         ]
     return lines
-
-
-def _grow(tree: dict[str, str], root: Path) -> None:
-    """Make the files, folders and links (`-> target`) of a case."""
-    for name, kind in tree.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if kind == "folder":
-            path.mkdir(exist_ok=True)
-        elif kind.startswith("-> "):
-            path.symlink_to(kind.removeprefix("-> "))
-        else:
-            path.write_text(kind)
-
-
-def test_a_sandbox_shows_of_the_programs_what_the_shared_cases_say(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    for number, case in enumerate(CASES["views"]):
-        _grow(case["tree"], root := tmp_path / str(number))
-        monkeypatch.setattr(usrview, "REA_PACKAGE", root / "rea")
-        view = usrview.build(root / "usr", root / "records")
-        assert [part.replace(str(root), "") for part in view] == case["options"], case["name"]
 
 
 def test_the_filter_of_a_command_is_the_one_in_the_shared_cases() -> None:
@@ -168,37 +143,6 @@ def _leaves(case: dict[str, Any]) -> dict[str, str] | None:
 def test_a_tool_sends_what_the_shared_cases_say() -> None:
     for case in CASES["leaving"]:
         assert _leaves(case) == case["leaves"], case
-
-
-def _toolbox(monkeypatch: pytest.MonkeyPatch, *, whole: bool) -> list[str]:
-    """Return the command that starts a request's other tools, for places that are the same
-    everywhere.
-    """
-    monkeypatch.setattr(sandbox, "view", lambda: ("--tmpfs", "/usr", "--remount-ro", "/usr"))
-    monkeypatch.setattr(sandbox, "SOURCE", Path("/packages/jarvis-host/src"))
-    monkeypatch.setattr(sandbox.contract, "FOLDER", Path("/contracts"))
-    monkeypatch.setattr("jarvis.__file__", "/packages/jarvis/src/jarvis/__init__.py")
-    monkeypatch.setattr(sandbox.sys, "prefix", "/venv")
-    with TemporaryDirectory() as folder:
-        (profile := Path(folder, "profile")).mkdir()
-        command = sandbox.worker_command(
-            profile,
-            Path("/files"),
-            agent_browser=Path("/agent-browser") if whole else None,
-            tool_program=Path("/jarvis-tools") if whole else None,
-        )
-    resolver = str(Path("/etc/resolv.conf").resolve())
-    parts = [part.replace(folder, "") for part in command]
-    # The first place is this computer's own.
-    return [
-        "/resolv.conf" if part == resolver and parts[at - 1] == "--ro-bind-try" else part
-        for at, part in enumerate(parts)
-    ]
-
-
-def test_the_tools_sandbox_holds_what_the_shared_cases_say(monkeypatch: pytest.MonkeyPatch) -> None:
-    for case in CASES["toolbox"]:
-        assert _toolbox(monkeypatch, whole=case["all"]) == case["command"]
 
 
 def _served(case: dict[str, Any], answer: Callable[[httpx.Request], httpx.Response]) -> StrataModel:

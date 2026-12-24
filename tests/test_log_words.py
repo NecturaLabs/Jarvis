@@ -21,7 +21,7 @@ from jarvis import logfiles, logline, steplog
 from jarvis.agent import Hooks
 from jarvis.agent.turn import Cues
 from jarvis.audit import AuditLog
-from jarvis.config import ModelConfig, ToolsConfig
+from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
 from jarvis_host.audio import Speaker as RealSpeaker
 from jarvis_host.audioerror import AudioError
@@ -257,7 +257,7 @@ def _send(
     """Send messages to a whole Jarvis Web on the real engine; return the last one's events."""
     monkeypatch.setattr(Handler, "_session_key", lambda _self: DIGEST)
     python = sandbox.Sandbox(_Folders(tmp_path / "workspaces"))
-    engine = RustEngine(python, PROGRAM, tools=ToolsConfig.without_program())
+    engine = RustEngine(python, PROGRAM)
     service = ChatService(strata.model(), sandbox=engine)
     server = Server(0, Site("", tmp_path / "web", service))
     before = set(threading.enumerate())

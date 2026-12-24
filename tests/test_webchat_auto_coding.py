@@ -1,36 +1,25 @@
 """One Web tool surface and one task across new and legacy conversations."""
 
 import json
-from concurrent.futures import ThreadPoolExecutor
-from threading import Event
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 import pytest
+import web_turn
 from test_web_browser import FakeAgentBrowser, FakeProxy, Page, Timers
 from webchat_answer import answer
 
-from jarvis import config, operations, paths
+from jarvis import config, paths
 from jarvis.config import ModelConfig
 from jarvis.longterm.store import MemoryStore
 from jarvis.model import ModelError, StrataModel
 from jarvis.operations import (
-    Operation,
     OperationError,
-    Registry,
-    Result,
-    inert,
-    request_scope,
 )
-from jarvis.policy import Origin
-from jarvis_host.app import files_boundary
 from jarvis_host.notes import NotesStore
 from jarvis_host.web.browser import Browser
 from jarvis_host.web.browserops import BrowserOps
-from jarvis_host.web.found import Found
-from jarvis_host.web.inspection import Observation
-from jarvis_host.webchat import download, sandbox, webconfig, wire
-from jarvis_host.webchat.proof import Proof
+from jarvis_host.webchat import sandbox, wire
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.store import Chats
 from jarvis_host.webchat.web_state import WebTurn
@@ -41,11 +30,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.store import Message
-
-
-def _said(proof: Proof) -> str:
-    proof.finish()
-    return " ".join(proof.notes())
 
 
 def _scope_call(label: str) -> list[dict[str, object]]:
@@ -190,9 +174,9 @@ def test_cloud_review_uses_only_available_tools(
     monkeypatch.setattr(config, "load", lambda: saved)
     root = tmp_path / "workspace"
     monkeypatch.setattr(
-        webconfig,
+        web_turn,
         "web_files",
-        lambda _: config.FilesConfig(
+        lambda: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
         ),
     )
@@ -227,9 +211,9 @@ def test_cloud_review_uses_only_available_tools(
 def _workspace(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
     root.mkdir(mode=0o700, exist_ok=True)
     monkeypatch.setattr(
-        webconfig,
+        web_turn,
         "web_files",
-        lambda _: config.FilesConfig(
+        lambda: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
         ),
     )
@@ -241,9 +225,9 @@ def test_worker_opens_files_whose_names_look_private(
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "password-reset.tsx").write_text("export const marker = 1")
-    real = webconfig.web_files
+    real = web_turn.web_files
     place = {"workspace": str(root), "read_roots": [str(root)], "write_roots": [str(root)]}
-    monkeypatch.setattr(webconfig, "web_files", lambda owner: real(owner).model_copy(update=place))
+    monkeypatch.setattr(web_turn, "web_files", lambda: real().model_copy(update=place))
     payloads: list[dict[str, Any]] = []
     model = _model(
         payloads,
@@ -326,56 +310,6 @@ def test_worker_keeps_artifact_content_verbatim(
     assert [p.read_bytes() for p in root.rglob("*") if p.is_file()] == [body.encode()]
 
 
-def test_verification_only_credits_the_observed_predicate_and_not_the_build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-    proof = Proof(
-        boundary,
-        root=root,
-        run="a" * 32,
-        words="Check scroll.",
-    )
-
-    def run(name: str, result: Result, **args: object) -> None:
-        op = Operation(name, "test", {"properties": {}}, lambda _: result, side_effect=False)
-        observed = proof.registry(Registry([op])).get(name)
-        assert observed is not None
-        got = observed.run(args)
-        if got.delivered:
-            got.delivered(inert(got.text))
-
-    with request_scope(foreign=False, words="Check scroll."):
-        run("browser_preview", Observation("loaded", Origin.WEB, build="b" * 64))
-        run(
-            "browser_act",
-            Observation(
-                "unchanged", Origin.WEB, ok=False, build="b" * 64, check="down", measured="y=0"
-            ),
-            expect="down",
-        )
-        run(
-            "browser_act",
-            Observation(
-                "stationary", Origin.WEB, build="b" * 64, check="stationary", measured="y=0"
-            ),
-            expect="stationary",
-        )
-    assert [c.state for c in proof.record.checks] == ["verified", "failed", "verified"]
-    assert "down" in _said(proof)
-    (root / "other.txt").write_text("concurrent edit")
-    report = _said(proof)
-    assert "down" in report
-    assert "unverified" in report
-    assert [c.state for c in proof.record.checks] == [
-        "unverified",
-        "failed",
-        "unverified",
-    ]
-
-
 def test_a_request_that_is_resumed_does_no_write_twice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -415,28 +349,6 @@ def test_a_request_that_is_resumed_does_no_write_twice(
     reply, calls = run({**latest, "state": {"version": "broken"}})
     assert not calls
     assert "interrupted" in reply.lower()
-
-
-def test_capture_and_scrolling_do_not_prove_the_control_changed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=root,
-        run="a" * 32,
-        words="Test filter",
-    )
-    for name, check in [("browser_preview", ""), ("browser_act", "stationary")]:
-        result = Observation("view", Origin.WEB, build="e" * 64, check=check, measured="y=0")
-        op = Operation(name, "test", {"properties": {}}, lambda _, r=result: r, side_effect=False)
-        guarded = proof.registry(Registry([op])).get(name)
-        assert guarded
-        observation = guarded.run({"element": "e1", "expect": check})
-        assert observation.delivered
-        observation.delivered("view")
-    assert "stationary" in _said(proof)
 
 
 def test_a_file_only_another_file_names_may_be_made(
@@ -543,47 +455,6 @@ def test_an_artifact_link_never_redirects_an_operation(
         assert "review=" not in str(calls[-1]["messages"])
 
 
-def test_failed_preview_cannot_verify_a_previous_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=root,
-        run="a" * 32,
-        words="Check page",
-    )
-
-    def open_page(args: dict[str, Any]) -> Result:
-        if args.get("path") == "missing":
-            raise OperationError("missing")
-        return Observation("loaded", Origin.WEB, build="e" * 64)
-
-    action = Observation("passed", Origin.WEB, build="e" * 64, check="fits")
-    ops = proof.registry(
-        Registry(
-            [
-                Operation(
-                    "browser_preview", "test", {"properties": {}}, open_page, side_effect=False
-                ),
-                Operation(
-                    "browser_act", "test", {"properties": {}}, lambda _: action, side_effect=False
-                ),
-            ]
-        )
-    )
-    view, act = ops.get("browser_preview"), ops.get("browser_act")
-    assert view
-    assert act
-    view.run({"path": "dist"})
-    (root / "index.html").write_text("updated")
-    with pytest.raises(OperationError):
-        view.run({"path": "missing"})
-    with pytest.raises(OperationError):
-        act.run({"expect": "fits"})
-
-
 @pytest.mark.parametrize(
     ("op", "args"),
     [
@@ -637,59 +508,6 @@ def test_a_write_alone_never_verifies_behavior(
     reply = answer(model, [], "Build a page", lambda _: None)
     assert (root / "index.html").exists()
     assert "unverified" in reply
-
-
-def test_unresolved_checks_survive_activity_and_are_replaced_only_on_retest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=root,
-        run="f" * 32,
-        words="Check page",
-    )
-
-    def observe(check: str, *, ok: bool = True, build: str = "a") -> None:
-        name = "browser_act" if check else "browser_preview"
-        result = Observation(
-            "checked", Origin.WEB, ok=ok, build=build * 64, check=check, measured="y=0"
-        )
-        op = Operation(name, "test", {"properties": {}}, lambda _: result, side_effect=False)
-        guarded = proof.registry(Registry([op])).get(name)
-        assert guarded
-        seen = guarded.run({"expect": check})
-        if seen.delivered:
-            seen.delivered(seen.text)
-
-    observe("")
-    observe("down", ok=False)
-    for _ in range(36):
-        observe("fits")
-    assert "down" in _said(proof)
-    observe("down")
-    assert not any(c.expected == "down" and c.state == "failed" for c in proof.record.checks)
-    (root / "source").write_text("changed")
-    with pytest.raises(OperationError):
-        observe("fits")
-    assert not any(c.state == "verified" for c in proof.record.checks)
-    capture = Operation(
-        "browser_screenshot",
-        "capture",
-        {"properties": {}},
-        lambda _: Result("stale", Origin.WEB),
-        side_effect=False,
-    )
-    guarded = proof.registry(Registry([capture])).get("browser_screenshot")
-    assert guarded
-    with pytest.raises(OperationError):
-        guarded.run({"private_preview": True})
-    with pytest.raises(OperationError, match="old build"):
-        observe("")
-    assert not any(c.state == "verified" for c in proof.record.checks)
-    observe("", build="b")
-    assert proof.record.checks[-1].state == "verified"
 
 
 def test_restricted_web_tools_do_not_advertise_search_and_listing(
@@ -1089,9 +907,9 @@ def test_web_rejects_path_changes_during_creation(
 ) -> None:
     root = tmp_path / "workspace"
     _workspace(monkeypatch, root)
-    file_options = webconfig.web_files(config.FilesConfig())
+    file_options = web_turn.web_files()
     file_options.deny.extend(["café", "café.txt"])
-    monkeypatch.setattr(webconfig, "web_files", lambda _: file_options)
+    monkeypatch.setattr(web_turn, "web_files", lambda: file_options)
     answer(
         _model([], ("write_file", {"path": name, "content": "data"})),
         [],
@@ -1247,9 +1065,9 @@ def test_web_model_can_request_a_new_workbook_and_reopen_it(
     root = tmp_path / "workspace"
     root.mkdir()
     monkeypatch.setattr(
-        webconfig,
+        web_turn,
         "web_files",
-        lambda _: config.FilesConfig(
+        lambda: config.FilesConfig(
             workspace=str(root), read_roots=[str(root)], write_roots=[str(root)], hidden_allow=[]
         ),
     )
@@ -1622,115 +1440,23 @@ def test_web_intent_receives_only_prior_user_context(
     assert "internal preview" in str(calls[0]["messages"]).lower()
 
 
-@pytest.mark.parametrize("intent", ["build", "none"])
-@pytest.mark.parametrize(("stage", "complete"), [(True, True), (False, True), (True, False)])
-@pytest.mark.parametrize("extra_artifact", ["none", "create", "new_path", "existing_path"])
-def test_site_worker_proposes_only_the_final_verified_build(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    intent: str,
-    *,
-    stage: bool,
-    complete: bool,
-    extra_artifact: str,
+def test_a_request_for_a_site_changes_no_artifact_that_is_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    (root / "demo").mkdir()
-    origin = "http://127.0.0.1:34444"
-    session = Browser(
-        "/bin/browser",
-        tmp_path / "preview",
-        idle_close_s=60,
-        run=FakeAgentBrowser(Page(url=origin + "/", text="Example")),
-        proxy=FakeProxy,
-        timer=Timers(),
-        origin=origin,
-        preview_build=lambda: "a" * 64,
-    )
-    monkeypatch.setattr(session, "observe", lambda: {"status": 200, "width": 390, "height": 844})
-    monkeypatch.setattr("jarvis_host.app.shutil.which", lambda _: "/bin/browser")
-    monkeypatch.setattr(
-        "jarvis_host.app.preview_starter", lambda *_a, **_k: lambda _: (session, origin + "/")
-    )
-
-    extra = root / "artifacts/notes/existing.md"
-    extra.parent.mkdir(parents=True)
-    extra.write_text("keep", encoding="utf-8")
-
-    def vote() -> list[dict[str, object]]:
-        return [
-            {
-                "type": "function",
-                "id": "intent",
-                "function": {
-                    "name": "workspace_intent",
-                    "arguments": json.dumps(
-                        {
-                            "label": "CHANGE",
-                            "site": intent,
-                            "project": "demo"
-                            if extra_artifact in {"new_path", "existing_path"}
-                            else "",
-                        }
-                    ),
-                },
-            }
-        ]
-
-    calls: list[dict[str, Any]] = []
+    _workspace(monkeypatch, tmp_path)
+    (tmp_path / "demo").mkdir()
+    kept = tmp_path / "artifacts/notes/existing.md"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("keep", encoding="utf-8")
     model = _model(
-        calls,
-        *(
-            [
-                (
-                    "artifact_create",
-                    dict[str, object](
-                        title="Extra", category="notes", kind="markdown", content="extra"
-                    ),
-                )
-            ]
-            if extra_artifact == "create" and intent == "build"
-            else []
-        ),
-        *(
-            [
-                (
-                    "write_file",
-                    dict[str, object](
-                        path="artifacts/notes/"
-                        + ("existing.md" if extra_artifact == "existing_path" else "extra.md"),
-                        content="bad",
-                    ),
-                )
-            ]
-            if extra_artifact in {"existing_path", "new_path"} and intent == "build"
-            else []
-        ),
-        ("write_file", {"path": "demo/index.html", "content": "<h1>Example</h1>"}),
-        ("browser_preview", {"path": "demo"}),
-        *([("site_manage", dict[str, object](action="build", path="demo"))] if stage else []),
-        scope_reply=vote,
-        final="I built and tested the page." if complete else "Here is the plan.",
-    )
-    sent: dict[str, object] = {}
-    answer(
-        model,
         [],
-        "Build demo" if intent == "build" else "Build demo as a draft only",
-        lambda _: None,
-        remembered=sent,
+        ("write_file", {"path": "artifacts/notes/existing.md", "content": "bad"}),
+        ("write_file", {"path": "demo/index.html", "content": "ok"}),
+        scope_reply=lambda: _project_vote({"label": "CHANGE", "site": "build", "project": "demo"}),
     )
-    assert (root / "demo/index.html").is_file()
-    assert not (root / "artifacts/notes/extra.md").exists()
-    assert extra.read_text() == "keep"
-    if intent == "none" or not stage or not complete:
-        assert "site_change" not in sent
-    else:
-        proposal = cast("dict[str,object]", sent["site_change"])
-        assert proposal["path"] == "demo"
-        assert proposal["visibility"] == "private"
-        assert "id" not in proposal
+    answer(model, [], "Build demo", lambda _: None)
+    assert (tmp_path / "demo/index.html").read_text() == "ok"
+    assert kept.read_text() == "keep"
 
 
 @pytest.mark.parametrize(
@@ -1869,67 +1595,6 @@ def test_expired_preview_reopens_for_observation_but_never_replays_an_action(
         assert opened == ["web", "demo", "demo"]
     finally:
         tools.reset()
-
-
-@pytest.mark.parametrize("problem", ["missing", "redirect", "cancelled", "http", "invalid"])
-def test_workspace_download_failure_leaves_no_partial_file_or_account_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, problem: str
-) -> None:
-    url = "https://example.org/start"
-    contacted: list[str] = []
-
-    def reply(req: httpx.Request) -> httpx.Response:
-        assert "cookie" not in req.headers
-        contacted.append(str(req.url))
-        if problem == "redirect":
-            return httpx.Response(302, headers={"location": "/again", "set-cookie": "demo=one"})
-        return httpx.Response(404 if problem == "http" else 200, content=b"test")
-
-    monkeypatch.setattr(
-        "jarvis.web.guard.public_client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
-    )
-    found = Found()
-    op = download.operation(tmp_path, found)
-    dest = tmp_path / "example.txt"
-    attempt: dict[str, object] = {"path": str(dest), "url": url}
-    if problem == "missing":
-        attempt = {"path": "example.txt", "result": 5}
-    if problem == "invalid":
-        attempt["result"] = 1
-    with pytest.raises(OperationError):
-        op.run(attempt)
-    with (
-        request_scope(
-            foreign=False, words=f"Download {url}", cancelled=lambda: problem == "cancelled"
-        ),
-        pytest.raises(OperationError),
-    ):
-        op.run(attempt)
-    assert not dest.exists()
-    assert bool(contacted) == (problem in {"redirect", "http"})
-
-
-def test_numbered_public_download_handles_a_redirect_and_an_absolute_destination(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    url = "https://example.org/start"
-
-    def reply(req: httpx.Request) -> httpx.Response:
-        assert "cookie" not in req.headers
-        if req.url.path == "/start":
-            return httpx.Response(302, headers={"location": "/sample", "set-cookie": "demo=one"})
-        return httpx.Response(200, content=b"example")
-
-    monkeypatch.setattr(
-        "jarvis.web.guard.public_client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
-    )
-    found = Found()
-    found.listed.items[1] = url
-    op = download.operation(tmp_path, found)
-    dest = tmp_path / "example.txt"
-    with request_scope(foreign=False, words="Download the first result."):
-        assert op.run({"path": str(dest), "result": 1}).ok
-    assert dest.read_bytes() == b"example"
 
 
 def test_web_routes_security_work_to_a_shipped_skill(
@@ -2593,97 +2258,6 @@ def test_invalid_web_reply_arguments_are_corrected_and_never_shown() -> None:
     assert reply == "The second planet is Venus."
 
 
-def test_failed_web_search_budget_is_per_request_and_tool(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-    called = []
-
-    def search(args: dict[str, Any]) -> Result:
-        called.append(args["query"])
-        if args["query"] == "empty":
-            return Result("No results.")
-        message = "Search unavailable."
-        raise OperationError(message)
-
-    def profile() -> Proof:
-        return Proof(
-            boundary,
-            root=root,
-            run="d" * 32,
-            words="Research",
-        )
-
-    registry = Registry(
-        [
-            Operation(name, "test", {"properties": {}}, search, side_effect=False)
-            for name in ("web_search", "reddit_search")
-        ]
-    )
-    proof = profile()
-    operation = proof.registry(registry).get("web_search")
-    assert operation
-    for query in ("one", "two"):
-        with pytest.raises(OperationError, match="unavailable"):
-            operation.run({"query": query})
-    assert operation.run({"query": "empty"}).ok
-    for query in ("three", "four", "five"):
-        with pytest.raises(OperationError, match="unavailable"):
-            operation.run({"query": query})
-    with pytest.raises(operations.OperationRefusedError):
-        operation.run({"query": "six"})
-    assert "six" not in called
-    assert operation.offered
-    assert not operation.offered()
-    for other in (
-        proof.registry(registry).get("reddit_search"),
-        profile().registry(registry).get("web_search"),
-    ):
-        assert other
-        assert other.run({"query": "empty"}).ok
-    proof.words_added()
-    assert operation.offered()
-    assert operation.run({"query": "empty"}).ok
-
-
-@pytest.mark.parametrize("steer", [False, True])
-def test_late_web_search_success_cannot_reopen_an_exhausted_tool(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, steer: bool
-) -> None:
-    root = tmp_path / "workspace"
-    _workspace(monkeypatch, root)
-    boundary = files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig())))
-    proof = Proof(boundary, root=root, run="a" * 32, words="Search")
-    running, finish = Event(), Event()
-
-    def search(args: dict[str, Any]) -> Result:
-        if args["query"] == "old":
-            running.set()
-            assert finish.wait(timeout=5)
-            return Result("Found.")
-        return Result("Unavailable.", ok=False)
-
-    op = Operation("web_search", "test", {"properties": {}}, search, side_effect=False)
-    operation = proof.registry(Registry([op])).get("web_search")
-    assert operation
-    assert operation.offered
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        pending = executor.submit(operation.run, {"query": "old"})
-        try:
-            assert running.wait(timeout=5)
-            if steer:
-                proof.words_added()
-            for query in ("one", "two", "three"):
-                assert not operation.run({"query": query}).ok
-            assert not operation.offered()
-        finally:
-            finish.set()
-        assert pending.result(timeout=5).ok
-    assert not operation.offered()
-
-
 @pytest.mark.parametrize("denied", [False, True])
 def test_plain_web_answers_keep_the_permitted_tools_and_respect_denials(
     monkeypatch: pytest.MonkeyPatch, denied: bool
@@ -2798,31 +2372,6 @@ def test_web_partial_inspection_still_reports_no_file_edit(
     model = _model([], ("read_file", {"path": "page", "from_line": 2}))
     reply = answer(model, [], "Check the second line.", lambda _: None)
     assert "No file edits were recorded" in reply
-
-
-@pytest.mark.parametrize("name", ["create_document", "edit_document"])
-def test_web_tracks_document_corrections_by_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    proof = Proof(
-        files_boundary(config.Config(files=webconfig.web_files(config.FilesConfig()))),
-        root=tmp_path,
-        run="b" * 32,
-        words="Prepare copies.",
-    )
-    results = iter([False, True, True])
-    op = Operation(name, "test", {"properties": {}}, lambda _: Result("result", ok=next(results)))
-    writer = proof.registry(Registry([op])).get(name)
-    assert writer is not None
-    source = {"path": "source.docx"} if name == "edit_document" else {}
-    with request_scope(foreign=False, words="Prepare copies."):
-        assert not writer.run({**source, "output": "one.docx"}).ok
-        assert writer.run({**source, "output": "two.docx"}).ok
-        assert "A file edit failed" in _said(proof)
-        assert writer.run({**source, "output": "one.docx"}).ok
-        assert "A file edit failed" not in _said(proof)
-    assert proof.outputs == {str(tmp_path / "one.docx"), str(tmp_path / "two.docx")}
 
 
 ICON = "Save a small icon as icon.svg. Ask me which plant first."

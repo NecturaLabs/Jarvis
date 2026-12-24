@@ -18,12 +18,10 @@ from jarvis.operations import (
     validate_args,
 )
 from jarvis.pictures import PictureCache
-from jarvis.web import guard
 from jarvis.web.page import Page
 from jarvis_host.web.browser import Shot
 from jarvis_host.web.browserops import BrowserOps
 from jarvis_host.web.found import Found, NotSentError
-from jarvis_host.webchat import download
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -149,22 +147,6 @@ def test_a_picture_a_search_listed_is_free_but_not_where_it_sends_on(
         _run(ops, tool, **args)
     assert net.sent == ["https://found.example/h.png"]
     assert net.asked == [AWAY]
-
-
-def test_a_download_that_sends_on_is_asked_about_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    net = Net(onward={START: AWAY})
-    client = httpx.Client(transport=httpx.MockTransport(net))
-    monkeypatch.setattr(guard, "public_client", lambda: client)
-    op = download.operation(tmp_path, net.found)
-    with (
-        request_scope(foreign=False, words=f"Keep {START} for me."),
-        pytest.raises(OperationRefusedError, match=WHY),
-    ):
-        op.run(validate_args(op, {"url": START, "path": "birds.html"}))
-    assert not list(tmp_path.iterdir())
-    assert (net.sent, net.asked) == ([START], [AWAY])
 
 
 class Tab:

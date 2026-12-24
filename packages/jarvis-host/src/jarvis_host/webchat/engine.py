@@ -10,9 +10,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NoReturn
 
-from jarvis import config
 from jarvis.model import ModelError
-from jarvis_host import enginelink, hostprogram, toolprogram
+from jarvis_host import enginelink, hostprogram
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -37,7 +36,7 @@ class EngineSandbox:
 
     setup: Sandbox
     program: Path
-    tools: config.ToolsConfig = field(default_factory=config.ToolsConfig.without_program)
+    web: Path = hostprogram.BUILT / "jarvis-web"  # which also runs a request's tools
     looked: _Program = field(default_factory=_Program, init=False)
 
     @property
@@ -54,19 +53,6 @@ class EngineSandbox:
         """
         msg = "Jarvis Web's front program does not run."
         raise ModelError(msg)
-
-    def tool_program(self) -> Path | None:
-        """Return the program for the tools, or None when there is none that can be used.
-
-        Pages of reports need it whatever the settings say. It is checked here, for its sandbox has
-        no sources to compare it with.
-        """
-        path = toolprogram.chosen(self.tools)
-        if why := toolprogram.problem(path):
-            shown = hostprogram.nameless(why, path)
-            log.warning("Jarvis Web's tools have no Rust program: %s.", shown)
-            return None
-        return path
 
     def usable(self) -> bool:
         """Whether the engine can be started. Nothing else decides it, at the start or later.

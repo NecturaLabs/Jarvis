@@ -11,7 +11,7 @@ from guides_read import osskills
 from kept_tools import NotesStore, PersonaStore, kept_program
 from scripted_model import ScriptedModel, call, say
 
-from jarvis import __version__, paths
+from jarvis import __version__, offers, paths
 from jarvis.agent import NO_ACTION, THINK_HARDER, Agent, Hooks, Limits
 from jarvis.audit import AuditLog
 from jarvis.config import (
@@ -1509,15 +1509,13 @@ def test_the_web_prompt_names_no_model_and_no_software_behind_jarvis() -> None:
 
 
 def test_only_the_desktop_chat_prompt_speaks_of_singing() -> None:
-    from jarvis_host.webchat.webconfig import UNAVAILABLE  # ruff: ignore[import-outside-top-level]
-
     # Web chat never sings, and a rule there about not singing made the model tell people asking
     # for a song's lyrics that it can't sing.
     web = system_prompt(Config(), "chat", via="web")
     desktop = system_prompt(Config(), "chat")
 
     assert not re.search(r"\bsing", web, re.IGNORECASE)
-    assert "sing" in UNAVAILABLE  # nor is the tool offered there
+    assert "sing" in offers.shut_out("web")  # nor is the tool offered there
     assert "- Only the voice service sings, so `sing` is offered only while it runs." in desktop
     assert "lyrics out instead.\n- Report what the tool results say" in desktop
 

@@ -64,6 +64,14 @@ pub fn typed(tool: &str, arguments: &Map<String, Value>, is_password: bool) {
     }
 }
 
+/// Whether what a call types is a password. `None` while the page did not say so.
+pub fn is_password(tool: &str, arguments: &Map<String, Value>) -> Option<bool> {
+    let words = number(arguments.get(typing(tool)?)?);
+    let known = known();
+    let (_, is_one) = known.iter().find(|(number, _)| *number == words)?;
+    Some(*is_one)
+}
+
 /// Leaves out of a call's arguments what it types, unless that is known to be no password.
 pub fn untyped(tool: &str, arguments: &mut Map<String, Value>) {
     let words = typing(tool).and_then(|argument| arguments.get_mut(argument));
@@ -97,7 +105,10 @@ mod tests {
     #[test]
     fn typed_words_are_left_out_until_the_page_said_that_they_are_no_password() {
         assert_eq!(kept("browser_act", "a heron"), TYPED);
+        assert_eq!(is_password("browser_act", &call("a heron")), None);
         typed("browser_act", &call(" a heron "), false);
+        assert_eq!(is_password("browser_act", &call("a heron")), Some(false));
+        assert_eq!(is_password("web_read", &call("a heron")), None);
         assert_eq!(kept("browser_act", "a heron"), "a heron");
         typed("browser_act", &call("a heron"), true);
         assert_eq!(kept("browser_act", "a heron"), TYPED);

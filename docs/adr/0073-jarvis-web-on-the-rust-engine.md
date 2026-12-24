@@ -73,8 +73,15 @@ With it went the way back to Python: the settings `engine` and `engine_accounts`
 configuration, and the worker's own file tools and commands. Undoing what a command did to a file went too. The engine
 undoes only its own edits, and tells the model so. `Proof` stays for what the user ruled out and for the tools beside the engine.
 
+### The tools beside the engine moved (2026-12-24)
+
+`jarvis-web tools` runs them, with the same checks
+([ADR 0072](0072-the-web-tools-move-to-rust.md), last amendment). `toolhost.py`, `Proof` and `SiteTools` above are now
+`host.rs`, `record.rs` and `sites.rs` under `host-rs/web/src/toolhost/`.
+
 ## Related
 
 - [ADR 0071](0071-the-engine-is-a-process.md): the protocol and what the other side must check
-- `host-rs/web/src/engine/`, where the files named above are, and `webchat/engine.py`, `turn_front.py`, `toolhost.py`
+- `host-rs/web/src/engine/`, where the files named above are, and `webchat/engine.py`, `turn_front.py`
+- `host-rs/web/src/toolhost/`: the tools beside the engine
 - [Web chat](../web-chat.md) and the [configuration](../configuration.md#webchat-the-programs-behind-jarvis-web)

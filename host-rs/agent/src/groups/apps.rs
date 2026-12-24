@@ -299,10 +299,11 @@ impl Group for Apps {
         }
     }
 
-    fn delivered(&self, asked: &Asked<'_>, read: &str) {
+    fn delivered(&self, asked: &Asked<'_>, read: &str) -> bool {
         if asked.tool.name == FINDS {
             self.listed.was_read(asked, read);
         }
+        false
     }
 }
 

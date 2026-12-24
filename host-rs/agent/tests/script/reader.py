@@ -2,13 +2,15 @@
 """Stands in for `jarvis-reader`: a browser whose every page has the same few elements.
 
 A page repeats what was typed into it, and one at `/deaf` ends the talk when something is clicked.
-One at `/still` never opens, and one at `/numb` never answers a click. One at `/check` is a
-verification screen. A preview is scrolled by the wheel alone. One of `idle` has closed by itself
-when it is first looked at, and one of `half` misses a part of its page.
+A page that is sent to it is all text without its marks. One at `/still` never opens, and one at
+`/numb` never answers a click. One at `/check` is a verification screen. A preview is scrolled by
+the wheel alone. One of `idle` has closed by itself when it is first looked at, and one of `half`
+misses a part of its page.
 """
 
 import json
 import os
+import re
 import socket
 import threading
 from pathlib import Path
@@ -32,12 +34,27 @@ def say_whole(lines: IO[bytes], words: dict[str, Any], picture: bytes = b"") -> 
     lines.flush()
 
 
-def hear_whole(lines: IO[bytes]) -> dict[str, Any]:
-    """Return what the other side sent so."""
-    left, came = sum(json.loads(lines.readline())["sizes"]), b""
-    while len(came) < left:
+def hear_parts(lines: IO[bytes]) -> tuple[bytes, bytes]:
+    """Return the words and the bytes that the other side sent so."""
+    words, more = json.loads(lines.readline())["sizes"]
+    came = b""
+    while len(came) < words + more:
         came += lines.read(json.loads(lines.readline())["bytes"])
-    return json.loads(came)
+    return came[:words], came[words:]
+
+
+def hear_whole(lines: IO[bytes]) -> dict[str, Any]:
+    """Return the words that the other side sent."""
+    return json.loads(hear_parts(lines)[0])
+
+
+def read(asked: dict[str, Any], ours: socket.socket) -> None:
+    """Make text of a page."""
+    lines = ours.makefile("rwb")
+    _, page = hear_parts(lines)
+    text = re.sub(r"<[^>]*>", " ", page.decode()).strip()
+    told = {"url": asked["url"], "title": "Tides", "text": text, "image": "", "images": []}
+    say_whole(lines, {"page": told})
 
 
 def view(url: str, typed: str) -> dict[str, Any]:
@@ -130,5 +147,6 @@ while True:
     words, sockets, _, _ = socket.recv_fds(server, 1 << 20, 1)
     if not words:
         break
-    ours = socket.socket(fileno=sockets[0])
-    threading.Thread(target=talk, args=(json.loads(words), ours), daemon=True).start()
+    asked, ours = json.loads(words), socket.socket(fileno=sockets[0])
+    does = read if asked["what"] == "page" else talk
+    threading.Thread(target=does, args=(asked, ours), daemon=True).start()

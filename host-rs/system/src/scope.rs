@@ -57,6 +57,8 @@ pub struct Stop {
     asker: Option<Arc<OwnedFd>>,
     /// What this one is a part of.
     whole: Option<Arc<Stop>>,
+    /// When the time for it is over.
+    until: Option<Instant>,
 }
 
 impl Stop {
@@ -79,6 +81,16 @@ impl Stop {
             set: Arc::default(),
             asker: self.asker.clone(),
             whole: Some(Arc::new(whole)),
+            until: None,
+        }
+    }
+
+    /// The same, which also stops at `until`.
+    #[must_use]
+    pub fn by(self, until: Instant) -> Self {
+        Self {
+            until: Some(until),
+            ..self
         }
     }
 
@@ -97,6 +109,7 @@ impl Stop {
     pub fn is_set(&self) -> bool {
         self.set.load(Ordering::Acquire)
             || self.whole.as_deref().is_some_and(Self::is_set)
+            || self.until.is_some_and(|until| until <= Instant::now())
             || self.asker.as_deref().is_some_and(is_closed)
     }
 }

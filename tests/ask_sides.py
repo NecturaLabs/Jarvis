@@ -18,12 +18,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Self, cast, override
 
 from ctl_cases import NAMED, without_a_library
-from webchat_engine import PROGRAM, TOOLS
+from webchat_engine import PROGRAM
+
+from jarvis_host import toolprogram
 
 if TYPE_CHECKING:
     import signal
     from pathlib import Path
 
+TOOLS = os.environ.get("JARVIS_TOOLS_PROGRAM", str(toolprogram.BUILT))
 HANGS_UP = b""  # the server ends the connection without a word
 type Answer = dict[str, Any] | bytes | Callable[[Model], object]
 KEY = "a-key-of-a-test"

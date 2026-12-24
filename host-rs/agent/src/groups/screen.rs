@@ -431,10 +431,11 @@ impl Group for Screen {
         }
     }
 
-    fn delivered(&self, asked: &Asked<'_>, read: &str) {
+    fn delivered(&self, asked: &Asked<'_>, read: &str) -> bool {
         if asked.tool.name == LISTS {
             self.listed.was_read(asked, read);
         }
+        false
     }
 }
 

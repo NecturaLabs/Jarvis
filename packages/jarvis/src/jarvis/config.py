@@ -6,7 +6,7 @@ import time
 import tomllib
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Self, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, cast
 from urllib.parse import urlsplit
 
 import tomlkit
@@ -885,7 +885,6 @@ class FilesConfig(_Section):
     deny: list[DenyEntry] = Field(default_factory=list[str])
     hidden_allow: list[SafeText] = Field(default_factory=lambda: list(DESKTOP_SETTINGS))
     workspace: RootPath = DEFAULT_WORKSPACE
-    opens_every_name: ClassVar[bool] = False  # no setting: a web chat's sandbox alone (ADR 0067)
 
     @model_validator(mode="after")
     def _workspace_is_not_protected(self) -> Self:

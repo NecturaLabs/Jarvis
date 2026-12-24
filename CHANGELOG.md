@@ -126,8 +126,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   leaves the checkout as it is. A rollback brings back the programs of before. A program built from other sources than the checkout has now is not used: Python does its work and the log says why. When your settings choose a
   program, `jarvisctl doctor` notes that it is missing and fails when it cannot be used.
 - The Rust engine answers the requests in Jarvis Web, with the same tools and the limits you set under `[chat]`.
-  `jarvis-tools` makes the web look-ups for it. Without a usable engine Jarvis Web says that it is under maintenance,
+  Without a usable engine Jarvis Web says that it is under maintenance,
   `jarvisctl doctor` fails and the log says why.
+- Jarvis Web's program, `jarvis-web`, now also runs the tools of a request: web look-ups, the browser, documents, artifacts,
+  sites, memories and Spotify. Python only reads pages for it. A long artifact can still be changed or deleted only once all
+  its parts were shown.
 - The Rust engine also works out your own requests, spoken and typed. Python still decides whether a tool may run,
   runs it and keeps the conversation. Python answers with `engine = "python"` under
   `[agent]`. Without a usable engine Jarvis says so and `jarvisctl doctor` fails. An update that would leave it without

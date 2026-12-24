@@ -17,18 +17,17 @@ from typing import TYPE_CHECKING, Any, cast
 import certifi
 import PIL
 import pytest
-from turn_line import Asks, Relay, TurnProgram
-from web_turn import AskedTurn, unscoped
+from turn_line import Asks, Relay, TurnProgram, tools_command
+from web_turn import AskedTurn
 
 import jarvis_host
-from jarvis import logfiles
+from jarvis import __version__, logfiles
 from jarvis.model import ModelCancelledError, ModelError, StrataModel
 from jarvis_host.hostprogram import log_level
-from jarvis_host.webchat import filterswitch, steps, verification
+from jarvis_host.webchat import filterswitch, steps, turn_front, verification
 from jarvis_host.webchat.engine import EngineSandbox
 from jarvis_host.webchat.reply_images import clean_reply_image
-from jarvis_host.webchat.sandbox import Sandbox, find_agent_browser
-from jarvis_host.webchat.toolhost import GATE
+from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.usage import Spent
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -42,6 +41,7 @@ if TYPE_CHECKING:
 
 HOST = Path(__file__).parents[1] / "host-rs"
 PROGRAM = Path(os.environ.get("JARVIS_TURN_PROGRAM", HOST / "target/debug/examples/turn"))
+WEB = Path(os.environ.get("JARVIS_WEB_PROGRAM", HOST / "target/debug/jarvis-web"))
 STOPS_S = 2
 CHAT = vars(StrataModel)["chat"]  # what it is before a test puts its own in its place
 
@@ -143,9 +143,8 @@ class _Ask:
         """The command of the tools beside the engine."""
         if isinstance(INSTEAD.tools, list):
             return INSTEAD.tools
-        browser = find_agent_browser(self.setup.agent_browser)
-        program = self.sandbox.tool_program()
-        real = unscoped(self.profile, self.workspace, agent_browser=browser, tool_program=program)
+        toolbox = turn_front.toolbox(self.setup.agent_browser, WEB)
+        real = tools_command(toolbox, self.profile, self.workspace)
         return real if INSTEAD.tools is None else INSTEAD.tools(real)
 
     def server(self, address: str) -> dict[str, object]:
@@ -191,7 +190,7 @@ class _Ask:
             "coding": limits.coding,
             "shell_s": limits.shell_s,
             "setup": {
-                "in_rust": [GATE] if sandbox.tools.gate != "python" else [],
+                "version": __version__,
                 "spotify": setup.spotify_client_id,
                 "search_url": setup.search_url,
                 "videos": setup.videos is not None and setup.videos.offered(),

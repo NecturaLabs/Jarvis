@@ -64,7 +64,8 @@ impl Web {
             reader: vec![reader.display().to_string()],
             packages: "/nonexistent".into(),
         };
-        let (groups, _) = groups::of_web(&desk.values, &home.place, web);
+        let relay: groups::Relay = Arc::new(|_, _| None);
+        let (groups, _) = groups::of_web(&desk.values, &home.place, "a", web, relay);
         Self {
             groups,
             desk,

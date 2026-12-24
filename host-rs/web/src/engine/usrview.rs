@@ -1,5 +1,4 @@
-//! What a sandbox shows of this computer: only the programs it may run. `webchat/usrview.py` in
-//! Rust.
+//! What a sandbox shows of this computer: only the programs it may run.
 //!
 //! /usr starts empty in the sandbox and gets back only the allowed tools, the folders that they, the
 //! compilers and the languages need, and the libraries and headers those use. Nobody in a sandbox
@@ -350,9 +349,8 @@ mod tests {
         }
     }
 
-    /// `tests/test_webchat_engine_cases.py` holds Python to the same.
     #[test]
-    fn only_the_allowed_programs_are_shown_as_in_python() -> anyhow::Result<()> {
+    fn only_the_allowed_programs_are_shown() -> anyhow::Result<()> {
         let cases: Value = serde_json::from_str(CASES)?;
         for case in cases["views"].as_array().context("no cases")? {
             let place = Private::new(&std::env::temp_dir(), "jarvis-web-")?;
@@ -380,7 +378,7 @@ mod tests {
         Ok(())
     }
 
-    /// Writes what is shown of this computer to a file, to be compared with Python's.
+    /// Writes what is shown of this computer to a file, to be compared with another build's.
     #[test]
     #[ignore = "run by hand, with JARVIS_VIEW naming the file"]
     fn this_computers_view() -> anyhow::Result<()> {

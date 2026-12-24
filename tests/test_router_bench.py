@@ -45,7 +45,6 @@ from jarvis.operations import ArgumentError, OperationError
 from jarvis.policy import TRUSTED_ORIGINS, Origin
 from jarvis.secretfile import write_private
 from jarvis.toolgroups import CORE, GROUPS
-from jarvis_host.webchat import toolhost
 
 __all__ = ["built_tools", "guides_program"]
 
@@ -57,8 +56,9 @@ if TYPE_CHECKING:
 
     from jarvis.model import ChatModel
 
+WEB_NAMES = router_bench.NAMES
 NAMES = {name for group in (CORE, *GROUPS) for name in group.tools}
-KNOWN = NAMES | {*toolhost.NAMES, *HERE}  # with those Jarvis Web's engine has of its own
+KNOWN = NAMES | {*WEB_NAMES, *HERE}  # with those Jarvis Web's engine has of its own
 # The core tools a request can name in its own words, besides every tool of a group.
 CORE_BY_NAME = frozenset(
     {

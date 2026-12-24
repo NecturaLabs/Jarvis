@@ -13,13 +13,13 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import pytest
 from PIL import Image
-from turn_program import RustEngine, require_turn
+from turn_program import WEB, RustEngine, require_turn
 
 from jarvis import contract
-from jarvis.config import ModelConfig, ToolsConfig
+from jarvis.config import ModelConfig
 from jarvis.model import ModelCancelledError, StrataModel
-from jarvis_host import toolprogram
 from jarvis_host.enginelink import BUILT, problem
+from jarvis_host.webchat import front
 from jarvis_host.webchat.sandbox import Sandbox
 from jarvis_host.webchat.shell import BWRAP
 from jarvis_host.webchat.videos import VideoHost
@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 REFUSED: str = next(iter(contract.filters().values()))["says"]
 LOOK_TOKENS = 64  # for a verdict; a second look has more
 PROGRAM = Path(os.environ.get("JARVIS_ENGINE_PROGRAM", BUILT))
-TOOLS = Path(os.environ.get("JARVIS_TOOLS_PROGRAM", toolprogram.BUILT))
 
 
 @cache
@@ -68,18 +67,18 @@ def require_engine() -> None:
 
 
 def require_tools() -> None:
-    """Skip where the tool program is not built, unless this run is to test it."""
-    if why := toolprogram.problem(TOOLS):
+    """Skip where the program of the tools is not built, unless this run is to test it."""
+    if why := front.problem(WEB):
         if os.environ.get("JARVIS_NEEDS_SANDBOX"):
             pytest.fail(why)
-        pytest.skip(f"build the tool program first: {why}")
+        pytest.skip(f"build jarvis-web first: {why}")
 
 
 @pytest.fixture
 def built_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Have what makes a sandbox itself, such as a benchmark, find `jarvis-tools` where it is."""
+    """Have what makes a sandbox itself, such as a benchmark, find `jarvis-web` where it is."""
     require_tools()
-    monkeypatch.setattr(toolprogram, "BUILT", TOOLS)
+    monkeypatch.setenv("JARVIS_WEB_PROGRAM", str(WEB))
 
 
 def said(text: str) -> dict[str, Any]:
@@ -242,12 +241,11 @@ def engine_sandbox(
     root: Path,
     *,
     search_url: str = "",
-    tools: ToolsConfig | None = None,
 ) -> RustEngine:
     """What answers every request with the turn in Rust and the real engine.
 
-    `search_url` and `tools` are the server's own settings. A small script stands for the browser
-    of its tools. Its sandbox is the real one, without the systemd scope around it that only limits
+    `search_url` is the server's own setting. A small script stands for the browser of its
+    tools. Its sandbox is the real one, without the systemd scope around it that only limits
     memory.
     """
     require_sandbox()
@@ -256,8 +254,7 @@ def engine_sandbox(
     browser = Path(__file__).with_name("webchat_browser.py")
     setup = Sandbox(folders, agent_browser=browser, search_url=search_url)
     require_tools()
-    given = ToolsConfig.without_program().model_copy(update={"program": str(TOOLS)})
-    return RustEngine(setup, PROGRAM, tools=tools or given)
+    return RustEngine(setup, PROGRAM, WEB)
 
 
 def with_model(monkeypatch: pytest.MonkeyPatch, model: ListModel) -> StrataModel:

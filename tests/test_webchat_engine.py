@@ -18,23 +18,20 @@ from test_webchat_seccomp import PROBE as SYSTEM_CALLS
 from test_webchat_seccomp import REFUSED as REFUSED_CALLS
 from webchat_engine import (
     REFUSED,
-    TOOLS,
     ListModel,
     called,
     engine_sandbox,
-    require_tools,
     said,
     with_model,
 )
 
 from jarvis import contract
 from jarvis.client import documents
-from jarvis.config import ToolsConfig
 from jarvis.contract import TEXTS
 from jarvis.model import ModelCancelledError
 from jarvis.pictures import Picture
-from jarvis_host.webchat import usrview
 from jarvis_host.webchat.steering import Steering
+from jarvis_host.webchat.turn_front import REA as REA_PACKAGE
 from jarvis_host.webchat.turn_memory import stopped_turn
 from jarvis_host.webchat.web_state import WebTurn
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
@@ -406,9 +403,7 @@ def test_two_searches_of_one_message_are_made_together(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
 ) -> None:
     url, askers = search
-    require_tools()
-    tools = ToolsConfig(spotify="python", program=str(TOOLS))
-    sandbox = engine_sandbox(tmp_path, search_url=url, tools=tools)
+    sandbox = engine_sandbox(tmp_path, search_url=url)
     profile = tmp_path / "profiles" / "p1"
     profile.mkdir(parents=True)
     asks = called("web_search", "first", query="high tide")
@@ -625,9 +620,7 @@ def test_a_host_only_outside_text_named_stays_shut_after_a_restart_too(
 def test_a_report_is_made_changed_and_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    require_tools()
-    tools = ToolsConfig(spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     path = "artifacts/research/tides.html"
@@ -658,9 +651,7 @@ def test_a_report_is_made_changed_and_shown(
 def test_documents_are_made_and_cleaned_inside_the_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    require_tools()
-    tools = ToolsConfig(spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     workspace = sandbox.workspaces.mount("p1")
     fields = [{"name": "Mail", "value": "mira@example.org"}, {"name": "City", "value": "Haifa"}]
@@ -701,9 +692,7 @@ def _on_a_report(
 
     Returns what the model was told, and the page before and after.
     """
-    require_tools()
-    tools = ToolsConfig(spotify="python", program=str(TOOLS))
-    sandbox, profile = engine_sandbox(tmp_path, tools=tools), tmp_path / "profiles/p1"
+    sandbox, profile = engine_sandbox(tmp_path), tmp_path / "profiles/p1"
     profile.mkdir(parents=True)
     page = sandbox.workspaces.mount("p1") / REPORT
     report = {"title": "Tide", "category": "research", "kind": "report", "sections": sections}
@@ -874,7 +863,7 @@ def test_the_programs_a_command_is_told_of_work_in_its_sandbox(
         commands[line] = ("42",)
     if Path("/usr/bin/node").is_file():
         commands["node -e 'console.log(7 * 7)'"] = ("49",)
-    if usrview.REA_PACKAGE.is_dir():
+    if REA_PACKAGE.is_dir():
         commands[REA] = ('"format":"elf"',)
     runs = [called("run_command", f"c{n}", command=line) for n, line in enumerate(commands)]
     model = ListModel([*runs, said("Done.")])

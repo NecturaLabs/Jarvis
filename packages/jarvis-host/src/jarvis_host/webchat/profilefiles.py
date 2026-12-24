@@ -1,6 +1,6 @@
 """How this server reaches the files of a web profile: never through a link.
 
-A profile's worker can write its folders `config/` and `state/` (`sandbox.worker_command`), and this
+A profile's worker can write its folders `config/` and `state/` (`turn_front.toolbox`), and this
 server, which runs outside that sandbox, keeps and reads files there too. A worker that was taken
 over could leave a link in place of a file or folder, to have the server read or change another
 account's files or the owner's. Two things keep that from working:

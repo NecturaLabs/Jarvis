@@ -59,21 +59,8 @@ def _loaded(code: str, names: tuple[str, ...]) -> list[str]:
     return json.loads(done.stderr.splitlines()[-1])
 
 
-# The tools of one web message, set up and described as the server asks for them.
-WEB_MESSAGE = """
-import io, json, sys
-from jarvis_host.webchat import toolhost
-
-sys.stdin = io.StringIO(json.dumps({"describe": True, "words": "Hello."}) + "\\n")
-said = []
-toolhost.serve(said.append)
-tools = {tool["schema"]["function"]["name"] for tool in said[0]["ready"]["tools"]}
-assert "web_read" in tools
-"""
-
-
-def test_a_web_message_loads_no_speech_or_number_libraries() -> None:
-    assert _loaded(WEB_MESSAGE, (*SPEECH, "jarvis_host.cli")) == []
+def test_the_reader_of_pages_loads_no_speech_or_number_libraries() -> None:
+    assert _loaded("import jarvis_host.reader.__main__", (*SPEECH, "jarvis_host.cli")) == []
 
 
 def test_the_inference_library_sends_and_keeps_no_telemetry(tmp_path: Path) -> None:

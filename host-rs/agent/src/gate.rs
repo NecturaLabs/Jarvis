@@ -98,26 +98,7 @@ impl Rules {
             withheld: asked.args.keys().cloned().collect(),
             ..Facts::default()
         });
-        let mut free = asked.args.clone();
-        jarvis_secrets::typed::untyped(&op.name, &mut free);
-        let tool = Tool {
-            name: op.name.clone(),
-            known: true,
-            side_effect: op.side_effect,
-            contained: op.contained,
-            sends_out: op.sends_out,
-            targets: op
-                .target_arguments()
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            unsteered: facts.is_unsteered,
-            serious: facts.serious,
-            hashed: op.hashed.clone(),
-            withheld: facts.withheld,
-            typed_words: jarvis_secrets::typed::types(&op.name) && free == *asked.args,
-            owner_only: None,
-        };
+        let tool = tool_of(asked, facts);
         let limits = self.actions.limits();
         let call = Call {
             place: self.place(asked),
@@ -308,6 +289,69 @@ impl Rules {
     }
 }
 
+/// A tool as the gate takes it, with what is known of this call alone.
+fn tool_of(asked: &Asked<'_>, facts: Facts) -> Tool {
+    let op = asked.tool;
+    let mut free = asked.args.clone();
+    jarvis_secrets::typed::untyped(&op.name, &mut free);
+    Tool {
+        name: op.name.clone(),
+        known: true,
+        side_effect: op.side_effect,
+        contained: op.contained,
+        sends_out: op.sends_out,
+        targets: op
+            .target_arguments()
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        unsteered: facts.is_unsteered,
+        serious: facts.serious,
+        hashed: op.hashed.clone(),
+        withheld: facts.withheld,
+        typed_words: jarvis_secrets::typed::types(&op.name) && free == *asked.args,
+        owner_only: None,
+    }
+}
+
+/// Why a call of Jarvis Web does not run that text of others may have steered, with the event and its line
+/// for the audit log. `root` is the user's folder there.
+pub fn steered(asked: &Asked<'_>, group: &dyn Group, root: &str) -> Option<(Done, String, Value)> {
+    let facts = caught(|| group.facts(asked)).unwrap_or_default();
+    let call = Call {
+        tool: tool_of(asked, facts),
+        args: asked.args.clone(),
+        bound: None,
+        asked: String::new(),
+        place: None,
+        request: (*asked.moment.request).clone(),
+        settings: Settings {
+            class: Switch::Safe,
+            profile: Profile::Live,
+            web_root: root.into(),
+            actions: Room {
+                limit: 0,
+                window_s: 0.into(),
+                full: false,
+            },
+        },
+    };
+    let decision = jarvis_gate::steered(&call)?;
+    let refusal = decision.refusal?;
+    let mut line = json!({"op": asked.tool.name});
+    let first = decision.lines.first().cloned().unwrap_or_default();
+    for name in ["reason", "arg", "origin"] {
+        if let Some(value) = first.get(name) {
+            line[name] = value.clone();
+        }
+    }
+    let event = first["event"]
+        .as_str()
+        .unwrap_or("tool_rejected")
+        .to_owned();
+    Some((Done::not(refusal.text, &refusal.category), event, line))
+}
+
 /// The arguments of a call as the audit log keeps them. `withheld` are those that its group named before
 /// it was bound (`audit_args` in `jarvis/failures.py`).
 pub fn logged(tool: &Operation, group: &dyn Group, args: &Args, mut withheld: Vec<String>) -> Args {
@@ -325,7 +369,7 @@ pub fn logged(tool: &Operation, group: &dyn Group, args: &Args, mut withheld: Ve
 }
 
 /// A fault of a tool ends its call alone.
-fn caught<T>(run: impl FnOnce() -> Result<T, Failed>) -> Result<T, Failed> {
+pub fn caught<T>(run: impl FnOnce() -> Result<T, Failed>) -> Result<T, Failed> {
     catch_unwind(AssertUnwindSafe(run))
         .unwrap_or_else(|_| Err(Failed::new(How::Broken, "PanicException")))
 }

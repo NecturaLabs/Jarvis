@@ -1443,7 +1443,7 @@ These need the program: the switches of mode and profile, the time, the weather,
 their own, and a download that runs when it crashes has failed), listing, searching, reading and writing your files,
 shell commands ([`[shell]`](#shell-an-opt-in-shell-command-off) and those in a project folder), listing, changing and closing windows, screenshots, opening programs,
 games and web pages, the PC's volume, media players and power, listing and stopping your running programs, how your
-PC is doing and the watches on it (three looks in a row without the program end a watch, and Jarvis says so), the PDF, Word and Excel files of Jarvis Web's accounts, what
+PC is doing and the watches on it (three looks in a row without the program end a watch, and Jarvis says so), what
 Jarvis saves as artifacts, what it keeps about you (memories, notes, how it talks, your details), the search of
 earlier sessions, reminders and scheduled requests, what Jarvis says of itself and
 its settings files, and the guides that `read_skill` and `os_skill` give the model: Jarvis's own, yours in
@@ -1451,6 +1451,8 @@ its settings files, and the guides that `read_skill` and `os_skill` give the mod
 without a usable program none is listed. What is due is said once the program answers. Of a key in `config.toml` that no setting has, such as a misspelt one, the value is left out. The
 switches of earlier versions, `calculate`, `documents`, `about`, `guides`, `artifacts`, `schedule`, `memory`,
 `media`, `pc`, `commands`, `processes` and `desktop`, are no longer read.
+
+Jarvis Web runs the tools of a request with its own program, `jarvis-web`, so `gate`, `spotify` and `program` change nothing there.
 
 ## `[webchat]`: the programs behind Jarvis Web
 

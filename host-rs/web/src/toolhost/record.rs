@@ -1,4 +1,4 @@
-//! What the user allows in one request, and what the tools saw of its work (`webchat/proof.py`).
+//! What the user allows in one request, and what the tools saw of its work.
 //!
 //! A todo or an answer never enters this record.
 

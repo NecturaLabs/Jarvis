@@ -5,7 +5,6 @@ import base64
 import html
 import json
 import operator
-import os
 import re
 from pathlib import Path
 from typing import Any, get_args
@@ -14,7 +13,6 @@ import messages
 import numpy as np
 import pytest
 
-import jarvis
 from jarvis import config, config_migrate, contract, model, operationdata, todos
 from jarvis_host import activity
 from jarvis_host.rustartifacts import ArtifactOps
@@ -27,13 +25,11 @@ from jarvis_host.webchat import (
     artifact_view,
     devices,
     gateway,
-    sandbox,
     speech,
     steps,
     titles,
     usage,
 )
-from jarvis_host.webchat.workspaces import WorkspaceError
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACTS = ROOT / "contracts"
@@ -57,32 +53,6 @@ def test_the_package_links_only_into_the_contracts() -> None:
         assert not link.readlink().is_absolute(), link
         assert link.resolve().is_relative_to(CONTRACTS), link
         assert link.resolve().is_file(), link
-
-
-def test_the_links_hold_in_the_web_sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sandbox, "view", list)  # the PC's own programs, slow to look up
-    command = sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
-    binds = {
-        command[at + 2]: Path(command[at + 1])
-        for at, word in enumerate(command)
-        if word == "--ro-bind"
-    }
-    inside = "/jarvis/packages/jarvis/src"
-    assert binds[inside] == Path(jarvis.__file__).resolve().parents[1]
-
-    for link in _links():
-        shown = Path(inside, link.relative_to(PACKAGE.parent)).parent / link.readlink()
-        folder, name = os.path.normpath(shown).split("/contracts/", 1)
-        assert binds[f"{folder}/contracts"] / name == link.resolve()
-
-
-def test_the_web_sandbox_shows_no_other_folder_as_the_contracts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sandbox, "view", list)
-    monkeypatch.setattr(contract, "FOLDER", tmp_path)
-    with pytest.raises(WorkspaceError, match="not the contracts folder"):
-        sandbox.worker_command(tmp_path / "profile", tmp_path / "workspace")
 
 
 def test_python_types_name_the_shared_choices() -> None:

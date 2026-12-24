@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection
 
 TEXTS: Final[dict[str, Any]] = contract.TEXTS["receipt"]
+INTERRUPTED: Final[str] = contract.TEXTS["service"]["interrupted"]
 LABEL: Final[str] = TEXTS["label"]
 KNOWN: Final[dict[str, str]] = TEXTS["known"]
 EDIT_FAILED: Final = KNOWN["edit_failed"]

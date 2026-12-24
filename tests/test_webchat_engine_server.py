@@ -26,11 +26,10 @@ from jarvis.model import ModelCancelledError, ModelError
 from jarvis.pictures import Picture
 from jarvis_host.enginelink import LONGEST_LINE, PROTOCOL
 from jarvis_host.webchat import webfilter
-from jarvis_host.webchat.proof import INTERRUPTED
 from jarvis_host.webchat.sandbox import Limits, Sandbox
-from jarvis_host.webchat.site_tools import INCOMPLETE
 from jarvis_host.webchat.steering import Steering
 from jarvis_host.webchat.turn_memory import stopped_turn
+from jarvis_host.webchat.verification import INTERRUPTED
 from jarvis_host.webchat.wire import ENGINE_CHECKPOINT, clean_checkpoint
 from jarvis_host.webchat.workspaces import WorkspaceError
 
@@ -38,6 +37,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from jarvis_host.webchat.workspaces import Workspaces
+
+INCOMPLETE = "\n\n" + TEXTS["site_check"]["incomplete"]
 
 pytestmark = pytest.mark.usefixtures("turn")
 RUN = "ab" * 16

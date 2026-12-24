@@ -1,5 +1,5 @@
 //! The tools the engine leaves to this server, run by a program of their own in a second sandbox of
-//! the same profile (`webchat/toolhost.py`).
+//! the same profile (`crate::toolhost`).
 //!
 //! It is started once for a request, when it is first needed, and ends with it. What it says is data:
 //! it runs only the calls it was given, and its questions are answered by this server's own record.
@@ -726,7 +726,7 @@ mod tests {
         assert_eq!(next(&mut comes).await, Said::Finished(None));
     }
 
-    /// `toolhost.py` decides all of them before it runs the first, so it is told how many follow.
+    /// The program decides all of them before it runs the first, so it is told how many follow.
     #[tokio::test]
     async fn calls_that_begin_together_are_told_together() {
         let (mut tools, mut comes) = tools(&format!("read -r setup; {ECHO}"));

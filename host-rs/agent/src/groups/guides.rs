@@ -158,6 +158,7 @@ fn filled_in(desk: &Desk) -> Option<Value> {
 pub struct Guides {
     library: Option<Arc<Library>>,
     session: String,
+    is_web: bool,
 }
 
 impl Guides {
@@ -165,6 +166,16 @@ impl Guides {
         Self {
             library: library(values, place),
             session: session.into(),
+            is_web: false,
+        }
+    }
+
+    /// Those of Jarvis Web, which has Jarvis's own guides alone and tells nothing of the computer.
+    pub fn of_web() -> Self {
+        Self {
+            library: Some(Arc::new(Library::of_web())),
+            session: String::new(),
+            is_web: true,
         }
     }
 
@@ -225,6 +236,11 @@ impl Guides {
                 "listed": asked.tool.parameters["properties"]["file"]["enum"],
                 "room": desk.limits.tool_text_chars,
             })),
+            ABOUT if self.is_web => Some(json!({"web": {
+                "name": desk.values["persona"]["name"],
+                "version": desk.version,
+                "context": desk.limits.context_tokens,
+            }})),
             ABOUT => Some(json!({"here": self.here(desk)?})),
             _ => Some(files(desk)?),
         }
@@ -241,7 +257,8 @@ fn files(desk: &Desk) -> Option<Value> {
 
 impl Group for Guides {
     fn has(&self, tool: &str) -> bool {
-        [READS, OMARCHY, ABOUT, FILES].contains(&tool)
+        let is_of_pc = [OMARCHY, FILES].contains(&tool);
+        [READS, ABOUT].contains(&tool) || (is_of_pc && !self.is_web)
     }
 
     fn run(&self, asked: &Asked<'_>) -> Result<Done, Failed> {

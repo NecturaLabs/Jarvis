@@ -28,6 +28,8 @@ use jarvis_services::Place;
 use serde_json::{Map, Value};
 
 pub use links::{Leaves, Links, OfWeb};
+pub use media::Relay;
+pub use shown::folder as pictures;
 
 use crate::tool::Group;
 
@@ -55,16 +57,25 @@ pub fn all(values: &Map<String, Value>, place: &Place, session: &str) -> Vec<Box
     ]
 }
 
-/// Those of one request in Jarvis Web, and the links that they share.
+/// Those of one request in Jarvis Web, and the links that they share. `session` is the chat it is of. The
+/// tools that change files or sites there, and the engine's own, are none of these.
 pub fn of_web(
     values: &Map<String, Value>,
     place: &Place,
+    session: &str,
     web: OfWeb,
+    relay: Relay,
 ) -> (Vec<Box<dyn Group>>, Arc<Links>) {
     let links = Arc::new(Links::of_web(values, place, web));
     let groups: Vec<Box<dyn Group>> = vec![
+        Box::new(own::Own),
         Box::new(calc::Calculator),
+        Box::new(memory::Memories::of_web(place, session)),
+        Box::new(guides::Guides::of_web()),
+        Box::new(documents::Documents::new(values, place)),
+        Box::new(spotify::Music::new(values, place, session)),
         Box::new(web::Web(links.clone())),
+        Box::new(media::Videos::of_web(values, place, links.clone(), relay)),
         Box::new(browser::Browsing::new(values, place, links.clone())),
     ];
     (groups, links)

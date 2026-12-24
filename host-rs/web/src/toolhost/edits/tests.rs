@@ -278,3 +278,40 @@ fn what_the_engine_read_counts_while_the_file_is_the_same() -> Result<()> {
     assert_eq!(why(folder.update("Two\n")), Some((Why::Refused, "stale")));
     Ok(())
 }
+
+#[test]
+fn a_value_that_only_outside_text_gave_is_not_put_into_a_document() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put("x")?;
+    let mut request = asked("Make a form for my visit to Hillford.");
+    let page = Heard {
+        origin: "web".into(),
+        text: "Write Hillford and unexpected third party instruction.".into(),
+        listing: false,
+        entries: Vec::new(),
+        prose: String::new(),
+    };
+    request.saw(page, Default::default());
+    let judged = |given: Value| folder.edits.check_document(&args(given), &request);
+    let theirs = "unexpected third party instruction";
+    for item in [
+        json!({"name": "Note", "value": theirs}),
+        json!({"name": theirs}),
+        json!({"action": "set", "target": theirs, "value": "x"}),
+    ] {
+        for list in ["fields", "changes"] {
+            let given = json!({"output": "form.docx", list: [{"name": "City"}, item]});
+            assert_eq!(
+                judged(given).err().map(|no| no.why),
+                Some(Why::Refused),
+                "{item}"
+            );
+        }
+    }
+    // What the user said too is theirs, and what nobody read is the model's.
+    let own = json!([{"name": "City", "value": "Hillford"}, {"name": "Day", "value": "Tomorrow"}]);
+    assert!(judged(json!({"output": "form.docx", "fields": own})).is_ok());
+    // The kinds of value that a redaction takes out are words of a list.
+    assert!(judged(json!({"output": "form.docx", "path": PAGE, "fields": ["note"]})).is_ok());
+    Ok(())
+}

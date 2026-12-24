@@ -9,9 +9,9 @@ mod beside;
 mod checks;
 mod download;
 mod events;
-mod heard;
+pub mod heard;
 mod kept;
-mod links;
+pub mod links;
 mod lookups;
 mod made;
 mod reads;
@@ -214,7 +214,7 @@ pub trait Programs: Send + Sync {
     fn engine(&self, asked: &TurnAsked, deny: Vec<String>) -> Later<'_, anyhow::Result<Prepared>>;
     /// What starts the tools beside it, with `said` as their standard error.
     fn tools(&self, asked: &TurnAsked, said: OwnedFd) -> Starts;
-    /// Where the Python modules of the tools are, while those are in Python.
+    /// Where the Python modules of what reads pages for the tools are.
     fn modules(&self) -> Option<PathBuf>;
 }
 
@@ -227,7 +227,7 @@ pub struct Server {
     pub shown: Arc<Shown>,
     /// The folders of whoever runs this, to read a profile's settings with.
     pub folders: jarvis_settings::folders::Folders,
-    /// What the tools beside the engine are told of this server: `in_rust`, `spotify`, `search_url`,
+    /// What the tools beside the engine are told of this server: `version`, `spotify`, `search_url`,
     /// `videos`.
     pub setup: Object,
     pub log_level: String,

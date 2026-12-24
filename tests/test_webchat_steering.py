@@ -10,9 +10,8 @@ import httpx
 import pytest
 from webchat_answer import answer
 
-from jarvis.config import ChatConfig, ModelConfig
+from jarvis.config import ModelConfig
 from jarvis.model import StrataModel
-from jarvis_host.webchat import webconfig
 from jarvis_host.webchat.chat import ChatBusyError, ChatService
 from jarvis_host.webchat.server import Server, Site
 from jarvis_host.webchat.steering import MAX_STEERS, Steering
@@ -61,24 +60,6 @@ def test_steering_holds_a_bounded_number_of_words() -> None:
     steering = Steering()
     assert all(steering.add(str(n)) for n in range(MAX_STEERS))
     assert not steering.add("one more")
-
-
-@pytest.mark.parametrize(
-    ("effort", "thinking", "ceiling"),
-    [("", None, None), ("none", "none", "high"), ("low", "low", "high"), ("high", "high", "high")],
-)
-def test_effort_limits_start_at_the_chosen_effort_and_keep_a_higher_ceiling(
-    effort: str, thinking: str | None, ceiling: str | None
-) -> None:
-    limits = webconfig.effort_limits(ChatConfig(), effort)
-    assert limits.get("thinking") == thinking
-    assert limits.get("thinking_max") == ceiling
-
-
-def test_effort_limits_raise_a_lower_ceiling_to_the_chosen_effort() -> None:
-    chat = ChatConfig(thinking="none", thinking_max="low")
-    assert webconfig.effort_limits(chat, "high") == {"thinking": "high", "thinking_max": "high"}
-    assert webconfig.effort_limits(chat, "extreme") == {}
 
 
 @pytest.mark.timeout(120)  # four engines, each in a sandbox of its own

@@ -17,7 +17,6 @@ import threading
 import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 import httpx
@@ -39,7 +38,7 @@ from jarvis.transcript import COLD_SUFFIX, PICTURES, SUFFIX, Transcript
 from jarvis_host.notes import NotesStore
 from jarvis_host.spotify.auth import TokenStore
 from jarvis_host.webchat import __main__ as entry
-from jarvis_host.webchat import memories, sandbox
+from jarvis_host.webchat import memories
 from jarvis_host.webchat.auth import AuthStore
 from jarvis_host.webchat.chat import ChatService
 from jarvis_host.webchat.coldstore import COLD_AFTER_S, freeze_quiet_sessions
@@ -62,6 +61,7 @@ from jarvis_host.webchat.workspaces import WorkspaceError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 SESSION: Final = "20261201-101500-abc123"
 CHAT: Final = "0" * 32
@@ -547,69 +547,3 @@ def test_a_profile_that_is_new_gets_its_folders(tmp_path: Path) -> None:
     assert memories.list_reply(root, "", ToolsConfig()).data["count"] == 0
     change(root, {"personality": "Short."})
     assert preferences(root)["personality"] == "Short."
-
-
-def test_a_worker_is_shown_only_what_it_needs_of_its_profile(
-    place: Place, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(sandbox, "view", tuple)
-    command = sandbox.worker_command(place.mine, place.profiles.parent / "workspace")
-    shown = {
-        command[at + 2]: Path(command[at + 1])
-        for at, word in enumerate(command)
-        if word == "--bind" and command[at + 2].startswith("/profile")
-    }
-    assert shown == {
-        f"/profile/{part}": place.mine / part
-        for part in (
-            "home",
-            "config",
-            "config/jarvis",
-            "state",
-            "state/jarvis",
-            "state/jarvis/checks",
-            "state/jarvis/transcripts",
-            "state/jarvis/transcripts/pictures",
-            "data",
-        )
-    }
-
-
-@pytest.mark.parametrize("part", ["home", "config", "config/jarvis", *STATE, TRANSCRIPTS])
-def test_a_worker_is_not_started_on_a_linked_folder(
-    place: Place, monkeypatch: pytest.MonkeyPatch, part: str
-) -> None:
-    monkeypatch.setattr(sandbox, "view", tuple)
-    (place.theirs / "home").mkdir(exist_ok=True)
-    place.link(part)
-    with pytest.raises(WorkspaceError):
-        sandbox.worker_command(place.mine, place.profiles.parent / "workspace")
-
-
-@pytest.mark.local
-def test_a_worker_cannot_replace_a_folder_the_server_works_in(place: Place) -> None:
-    workspace = place.profiles.parent / "workspace"
-    workspace.mkdir()
-    command = sandbox.worker_command(place.mine, workspace)
-    start = command.index("--", command.index("/usr/bin/bwrap") - 1) + 1
-    script = """
-import os, pathlib
-profile = pathlib.Path("/profile")
-print(sorted(item.name for item in profile.iterdir()))
-for part in ("state", "state/jarvis", "state/jarvis/transcripts", "config/jarvis"):
-    try:
-        (profile / part).rename((profile / part).with_name("moved"))
-    except OSError as error:
-        print(part, error.strerror)
-(profile / "state/jarvis/transcripts/new.txt").write_text("kept")
-(profile / "state/jarvis/transcripts/new.txt").rename(profile / "state/jarvis/transcripts/n")
-"""
-    end = command.index("-m")
-    done = subprocess.run(
-        [*command[start:end], "-c", script], capture_output=True, text=True, timeout=60, check=False
-    )
-    assert done.returncode == 0, done.stderr
-    lines = done.stdout.splitlines()
-    assert lines[0] == "['config', 'data', 'home', 'state']"
-    assert [line.rpartition(" ")[2] for line in lines[1:]] == ["busy"] * 4
-    assert (transcript_folder(place.mine) / "n").read_text() == "kept"
