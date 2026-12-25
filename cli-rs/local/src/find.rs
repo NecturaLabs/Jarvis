@@ -741,6 +741,11 @@ impl Local {
         let drives: Vec<_> = places.drives.iter().map(said).collect();
         let home = (places.home.iter()).map(|home| format!("The home folder is {}. ", said(home)));
         let mut out: String = home.collect();
+        out.push_str(if cfg!(windows) {
+            "Commands run in cmd.exe. One that uses PowerShell, such as Get-Content, runs in PowerShell; do not mix the two in one command. Tools of Unix such as tail, grep or sed are missing unless they were installed. "
+        } else {
+            "Commands run in /bin/sh. "
+        });
         if !drives.is_empty() {
             out.push_str(&format!("The drives are {}. ", drives.join(", ")));
         }

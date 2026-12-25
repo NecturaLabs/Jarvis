@@ -58,7 +58,8 @@ when Jarvis will read it. Press Up to take waiting messages back into the messag
 per line above anything you typed. Enter sends them again. Clear the box to drop them.
 A waiting command comes back alone, and only into an empty box.
 With nothing waiting, Up and Down step through your earlier input, also while Jarvis works.
-Ctrl+P picks a running background check to stop.
+While Jarvis waits for a command, the line below its status shows the newest thing the command printed, and Ctrl+B
+lets it go on [in the background](#local-edits-and-checks). Ctrl+P picks a command there to stop.
 
 Ctrl+Enter prioritizes one message. The others remain separate.
 A queued `/compact [focus]` runs after the current turn. Interrupt and compact
@@ -267,21 +268,24 @@ Jarvis checks that it can open the private audit log before dispatching an edit
 or command. It releases the lock after each write, even during a concurrent
 process launch. If another process holds the lock, Jarvis refuses the action.
 
-On Linux, **Send now** can leave an already authorized Python unit test
-running. Look for the job in the terminal to stop it separately. Jarvis
-keeps the same process, output limit and deadline. It checks project trust,
-sign-in and session ownership while it runs. Closing the session stops the job.
+A command can run in the background while Jarvis goes on: a server, a watcher or a long build that it starts
+that way, and any command that is not over after its time limit. The limit is `[chat]` `command_seconds`,
+180 seconds by default, and Jarvis can ask for up to ten minutes for one command. Ctrl+B, or **Send now** on a
+waiting message, moves the command that Jarvis waits for to the background. Three can be started there at once,
+each for four hours at most.
 
-This applies only to a direct system `python3 -m unittest` check, optionally
-with `discover`, in a trusted project. From the start, Bubblewrap runs the
-check without network access, with private scratch space and a read-only
-snapshot of up to 8 MiB and 1,024 entries. A changed or incomplete revision
-leaves the result unverified. A zero exit alone cannot prove the tests ran.
+- `/tasks` lists what runs, `/tasks stop b1` ends one. Ctrl+P picks one and Del stops it.
+- All that a command prints goes into a file in the private scratch folder of the chat. Of a long output Jarvis gets
+  the first and the last part, how many lines are missing between them, and the file. A command that prints more
+  than 256 MB is stopped.
+- When a background command ends, Jarvis hears of it at its next step. After an answer a new turn begins by itself, and
+  the conversation shows a notice instead of a message of yours. It has no more rights than the request before it.
+  After 20 such turns in a row Jarvis waits for you. What you write always goes first.
+- Everything in the background ends with the chat, with `/clear` or another chat, and when you sign out or remove
+  the folder from the trusted ones. `jarvis -p` and editors begin no turn by themselves.
 
-Commands that need approval, arbitrary shells, edits and servers stay in
-the foreground. So do checks when isolation is unavailable or the snapshot
-would omit files, including links or skipped folders. Set
-`background_checks = false` under `[client]` to keep all checks in the foreground.
+On Windows, a command with PowerShell cmdlets runs in PowerShell, any other in `cmd.exe`. On Linux and macOS commands
+run in `/bin/sh`.
 
 Use `jarvis --read-only` for planning or review. This also works with `-p` and
 `jarvis acp --read-only`. The agent can inspect trusted project files but cannot

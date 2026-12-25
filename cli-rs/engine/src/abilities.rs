@@ -14,6 +14,8 @@ pub struct Abilities {
     pub unlimited: bool,
     /// Keep trying while the model answers others, and longer after a lost connection.
     pub waits: bool,
+    /// When something in the background ends after an answer, a new turn begins by itself.
+    pub wakes: bool,
     /// Somebody is there to answer: a question with choices, or whether an edit was meant.
     pub asks: bool,
     /// Nobody is there to approve an edit, so one the user asked for runs in Ask mode too.

@@ -3,6 +3,8 @@ use super::*;
 
 /// The argument that holds a line for the user, in the calls that have one.
 const PROGRESS: &str = "progress";
+/// The longest that a call may ask to wait for its command.
+const LONGEST_WAIT: Duration = Duration::from_secs(600);
 /// Characters of what the other side adds to a result in its own words.
 const MAX_NOTE: usize = 8000;
 /// Bytes of file lists kept apart. What is longer counts as any other text.
@@ -138,7 +140,13 @@ fn reads(name: &str, from: Option<&str>) -> bool {
         None => {
             matches!(
                 name,
-                "read_file" | "list_files" | "search_files" | "run_command" | "disk_health"
+                "read_file"
+                    | "list_files"
+                    | "search_files"
+                    | "run_command"
+                    | "command_output"
+                    | "stop_command"
+                    | "disk_health"
             ) || tools::document(name)
                 || name.starts_with("workspace_")
                 || name.starts_with("artifact_")
@@ -319,7 +327,7 @@ impl<H: Host> Runtime<H> {
                 text: "Request timed out"
             }
         );
-        for report in ui.reports() {
+        for report in self.host.notices() {
             progress.state.outside.push(report.clone());
             progress.state.private = true;
             progress
@@ -1115,10 +1123,10 @@ impl<H: Host> Runtime<H> {
                 && (state.new_call(name, &args) || kept.is_some());
             let timeout = self.host.settings().command_seconds.clamp(1, 3600);
             let shell_timeout = Duration::from_secs(timeout as u64);
-            self.host
-                .set_timeout(self.deadline(limits).map_or(shell_timeout, |end| {
-                    shell_timeout.min(end.saturating_duration_since(self.host.instant()))
-                }));
+            let left = self.deadline(limits);
+            let left = left.map(|end| end.saturating_duration_since(self.host.instant()));
+            let longest = left.unwrap_or(shell_timeout.max(LONGEST_WAIT));
+            self.host.set_timeout(shell_timeout, longest);
             let tool_started = if early {
                 together.1
             } else {

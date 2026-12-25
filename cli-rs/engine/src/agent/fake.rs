@@ -193,7 +193,7 @@ impl Workspace for Fake {
     fn begin_turn(&mut self) {}
     fn user_words(&mut self, _words: &str) {}
     fn begin_message(&mut self) {}
-    fn set_timeout(&mut self, _command: Duration) {}
+    fn set_timeout(&mut self, _command: Duration, _longest: Duration) {}
     fn revisit_inspections(&mut self) {}
     fn finish_turn(&mut self, _interrupted: bool) -> Result<()> {
         Ok(())

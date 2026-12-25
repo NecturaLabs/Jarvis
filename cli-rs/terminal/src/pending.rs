@@ -170,7 +170,7 @@ impl App {
         self.send(json!({"type":"send_now","id":id,"session_id":self.data["session_id"]}));
     }
 
-    /// Ctrl+P picks a running check to stop.
+    /// Ctrl+P picks a command in the background to stop.
     pub(super) fn queue_key(&mut self, key: KeyEvent) -> bool {
         let jobs = &self.pending.jobs;
         if key.modifiers == M::CONTROL && key.code == K::Char('p') {
@@ -217,9 +217,9 @@ impl App {
             .position(|j| Some(&j.0) == self.pending.selected.as_ref())
             .map(|i| i + items.len());
         let hint = if focused.is_some() {
-            "↕ · Del stop check · Esc back"
+            "↕ · Del stop · Esc back"
         } else if items.is_empty() {
-            "Ctrl+P to stop a running check"
+            "Ctrl+P to stop a command"
         } else {
             "Press up to edit queued messages"
         };
@@ -231,7 +231,7 @@ impl App {
             let Some(p) = items.get(i) else {
                 let name = &self.pending.jobs[i - items.len()].1;
                 let prefix = if selected { "❯" } else { "·" };
-                let line = format!("{prefix} Running {name}");
+                let line = format!("{prefix} In the background: {name}");
                 rows.push(Row::new(&fit(&line, width), ink));
                 continue;
             };

@@ -104,8 +104,7 @@ impl LiveSnapshot {
         match result {
             Some(true) => {
                 if self.followups.settling && msg["type"] == "send_now" {
-                    #[cfg(target_os = "linux")]
-                    self.jobs.handoff(tx, &self.session_id);
+                    self.tasks.hand_off();
                     self.followups.interrupt = true;
                 } else {
                     cancel.store(true, Ordering::Release);

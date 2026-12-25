@@ -75,7 +75,7 @@ fn free_text<'a>(field: &Value, value: &'a Value, out: &mut Vec<&'a str>) {
 pub fn origin(name: &str) -> &'static str {
     if name.starts_with("web_") || name.starts_with("reddit_") {
         "web"
-    } else if name == "run_command" {
+    } else if matches!(name, "run_command" | "command_output" | "stop_command") {
         "shell"
     } else if name.starts_with("spotify_") {
         "spotify"
@@ -102,6 +102,8 @@ pub fn local(name: &str) -> bool {
                 | "search_files"
                 | "write_file"
                 | "run_command"
+                | "command_output"
+                | "stop_command"
                 | "calculate"
                 | "read_guide"
                 | "disk_health"
@@ -269,7 +271,15 @@ pub fn schemas(
                     | "write_file"
                     | "search_files"
                     | "run_command"
+                    | "command_output"
+                    | "stop_command"
             )
+        {
+            continue;
+        }
+        if own
+            && matches!(name, "command_output" | "stop_command")
+            && settings.denies("run_command")
         {
             continue;
         }

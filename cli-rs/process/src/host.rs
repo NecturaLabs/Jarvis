@@ -681,9 +681,9 @@ impl Workspace for Program {
             local.begin_message();
         }
     }
-    fn set_timeout(&mut self, command: Duration) {
+    fn set_timeout(&mut self, command: Duration, longest: Duration) {
         if let Some(local) = &mut self.local {
-            local.set_timeout(command);
+            local.set_timeout(command, longest);
         }
     }
     fn revisit_inspections(&mut self) {

@@ -65,7 +65,11 @@ impl<H: Host> Runtime<H> {
             out.push_str("\nUse todo_write for multi-step implementation; skip it for short read-only answers. Keep the list true as you go: as soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
         }
         if self.host.access() {
-            out.push_str(&format!("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. {}Start a server or watcher with & so the command returns. It keeps running until this chat closes.", self.host.this_pc()));
+            out.push_str(&format!("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. {}Start a server, a watcher or anything that takes minutes with background, and go on with other work meanwhile. {} Never sleep or run a command again to wait. Never call something done while it runs. What runs in the background ends when this chat is closed, so nothing from before a resume still runs.", self.host.this_pc(), if self.abilities.wakes {
+                "You are told when it ends, also after your answer: a new turn begins by itself then. So end your answer when only waiting is left, and say what still runs."
+            } else {
+                "Nothing calls you back after your answer, and what runs then ends with it: wait for it with command_output first."
+            }));
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
             }

@@ -52,6 +52,7 @@ pub fn abilities(channel: &str) -> Abilities {
         "interactive" => Abilities {
             unlimited: true,
             waits: true,
+            wakes: true,
             asks: true,
             auto_edits: true,
             changes_mode: true,
@@ -134,6 +135,7 @@ pub fn open(
     )
     .map_err(anyhow::Error::msg)?;
     local.set_one_shot(channel == "one-shot");
+    local.wakes = abilities(channel).wakes;
     local.audit_rules = p.audit_rules();
     // What is too old and cannot be deleted now is deleted at the next start.
     let _ = storage::audit_log(&p).expire();
@@ -457,8 +459,11 @@ impl Workspace for Client {
     fn begin_message(&mut self) {
         self.local.begin_message();
     }
-    fn set_timeout(&mut self, command: Duration) {
-        self.local.set_timeout(command);
+    fn set_timeout(&mut self, command: Duration, longest: Duration) {
+        self.local.set_timeout(command, longest);
+    }
+    fn notices(&mut self) -> Vec<String> {
+        self.local.tasks().notices()
     }
     fn revisit_inspections(&mut self) {
         self.local.revisit_inspections();

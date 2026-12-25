@@ -751,9 +751,9 @@ impl Session {
                 }))
     }
 
-    #[cfg(target_os = "linux")]
+    /// Whether this chat may go on with what it runs in the background.
     pub fn job_guard(&self, p: Profile) -> std::sync::Arc<dyn Fn() -> bool + Send + Sync> {
-        // No history, access token or file lease travels with a check.
+        // No history, access token or file lease travels with a command.
         let binding = Self {
             conv: Conversation {
                 sid: self.conv.sid.clone(),
@@ -1128,7 +1128,11 @@ impl Session {
             entries.push(json!({"role":"summary","content":"Earlier conversation summarized."}));
         }
         for (index, turn) in self.conv.turns().iter().enumerate() {
-            entries.push(json!({"role":"user","content":turn["request"]}));
+            let request = turn["request"].as_str().unwrap_or_default();
+            entries.push(match jarvis_engine::agent::woken_by(request) {
+                Some(news) => json!({"role":"notice","content":news}),
+                None => json!({"role":"user","content":turn["request"]}),
+            });
             let mut reply = json!({"role":"assistant","content":turn["reply"]});
             if self.editor && turn["activity"].is_array() {
                 reply["activity"] = turn["activity"].clone();

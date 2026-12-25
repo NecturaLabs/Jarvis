@@ -1,12 +1,14 @@
 use crate::{Error, LIMIT, Result, SCAN, instructions, valid_digest};
 use serde_json::Value;
 
-pub const TOOLS: [&str; 7] = [
+pub const TOOLS: [&str; 9] = [
     "list_files",
     "search_files",
     "read_file",
     "write_file",
     "run_command",
+    "command_output",
+    "stop_command",
     "read_guide",
     "calculate",
 ];
@@ -45,7 +47,12 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
             &["path", "content", "mode", "reason", "find", "append"],
             &["path", "content"],
         ),
-        "run_command" => (&["mode", "command"], &["command"]),
+        "run_command" => (
+            &["mode", "command", "background", "timeout_s", "watch"],
+            &["command"],
+        ),
+        "command_output" => (&["id", "wait_s"], &["id"]),
+        "stop_command" => (&["id"], &["id"]),
         "read_guide" => (&["id", "target", "offset"], &["id"]),
         "calculate" => (&["expression"], &["expression"]),
         _ => return Err(Error::denied("Unknown local tool.")),
@@ -74,7 +81,10 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
             "query" => length(1, 300),
             "glob" | "pattern" => length(1, 100),
             "command" => length(1, 4000),
-            "append" | "changed" | "regex" | "match_case" => value.is_boolean(),
+            "append" | "changed" | "regex" | "match_case" | "background" => value.is_boolean(),
+            "timeout_s" => number(1, 600),
+            "wait_s" => number(0, 60),
+            "watch" => length(1, 300),
             "context" => number(0, 3),
             "offset" => number(
                 0,
@@ -95,6 +105,7 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
                 matches!(value.as_str(), Some("content" | "files" | "count"))
             }
             "mode" => matches!(value.as_str(), Some("check" | "shell")),
+            "id" if name != "read_guide" => length(1, 20),
             "id" => value.as_str().and_then(instructions::guide).is_some(),
             "target" => matches!(
                 value.as_str(),

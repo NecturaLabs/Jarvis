@@ -809,7 +809,7 @@ fn a_request_begins_with_what_the_chat_learned_of_the_servers_count() {
     let asked = |ratio: Option<f64>, memory: usize| {
         let (mut rt, world) = chat(vec![say("Done.")]);
         rt.host.settings.compact_percent = 100; // nobody waits for a summary
-        rt.context = 32_768;
+        rt.context = 33_792;
         rt.host.settings.reply_tokens = 1024;
         rt.host.settings.thinking_tokens = 256;
         rt.host.settings.memory_tokens = Some(memory);
@@ -990,7 +990,7 @@ fn work_without_a_summary(
 ) -> (Rc<World>, Vec<Value>) {
     let steps = steps.map(|step| calls(&[step]));
     let (mut rt, world) = chat(steps.chain([say(reply)]).collect());
-    rt.context = 16_384;
+    rt.context = 17_408;
     rt.host.notes = Some(say("It went well."));
     let ran = Rc::new(std::cell::RefCell::new(vec![]));
     let runs = ran.clone();

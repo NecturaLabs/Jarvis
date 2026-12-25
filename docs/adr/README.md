@@ -97,3 +97,4 @@ heading, status and date, its amendment headings, and that this table gives the 
 | [0087](0087-a-small-process-reads-pages.md) | Read pages and drive the browser in a small process of Jarvis Web | proposed |
 | [0088](0088-the-terminal-client-is-the-only-acp-front.md) | Serve coding apps from the terminal client alone, and remove `jarvisctl acp` (supersedes 0023) | accepted |
 | [0089](0089-a-spoken-request-is-worked-out-in-rust.md) | Work out a spoken request in Rust, beside Python's microphone and voice | proposed |
+| [0090](0090-commands-run-beside-the-chat.md) | Let commands run beside the chat, and let their end begin a turn | accepted |

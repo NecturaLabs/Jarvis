@@ -578,7 +578,7 @@
         "type": "function",
         "function": {
           "name": "run_command",
-          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits.",
+          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits. Set background for a server, a watcher, a long build or another program that works for minutes: you get an ID at once and go on. A command that is not over after timeout_s moves to the background by itself.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -593,10 +593,88 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 4000
+              },
+              "background": {
+                "type": "boolean",
+                "description": "Do not wait for it"
+              },
+              "timeout_s": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 600,
+                "description": "How long to wait for it, 180 seconds by default"
+              },
+              "watch": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300,
+                "description": "With background: tell you of each line that matches this regular expression, such as error|listening on"
               }
             },
             "required": [
               "command"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "core",
+      "effect": true,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "command_output",
+          "description": "What a background command printed since the last look, and whether it still runs. With wait_s it waits for its end.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "description": "Its ID, such as b1"
+              },
+              "wait_s": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 60,
+                "description": "How long to wait for its end at most"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "core",
+      "effect": false,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "stop_command",
+          "description": "End a background command and all that it started.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20,
+                "description": "Its ID, such as b1"
+              }
+            },
+            "required": [
+              "id"
             ],
             "additionalProperties": false
           }

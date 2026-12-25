@@ -113,7 +113,13 @@ pub trait Workspace {
     /// for sums.
     fn also_read(&mut self, _text: &str) {}
     fn begin_message(&mut self);
-    fn set_timeout(&mut self, command: Duration);
+    /// How long a command is waited for unless it says otherwise, and how long at most.
+    fn set_timeout(&mut self, command: Duration, longest: Duration);
+    /// What happened beside the request since the last look, such as the end of a command in the
+    /// background. It is data, never the user's words.
+    fn notices(&mut self) -> Vec<String> {
+        vec![]
+    }
     /// The same file may be read again, after new words or a summary.
     fn revisit_inspections(&mut self);
     fn finish_turn(&mut self, interrupted: bool) -> Result<()>;
@@ -237,9 +243,6 @@ pub trait Interaction {
     fn emit(&mut self, event: Value);
     fn approve(&mut self, request: Value) -> String;
     fn settling(&mut self, _active: bool) {}
-    fn reports(&mut self) -> Vec<String> {
-        vec![]
-    }
     /// What the user added since the last look.
     fn steer(&mut self) -> Vec<Steer> {
         vec![]

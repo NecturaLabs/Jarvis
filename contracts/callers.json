@@ -54,6 +54,8 @@
     "search_files",
     "write_file",
     "run_command",
+    "command_output",
+    "stop_command",
     "disk_health",
     "create_document",
     "edit_document",

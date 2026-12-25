@@ -508,6 +508,7 @@ impl History {
                     block
                 }
                 "summary" => Block::new(Role::Info, clean(content)),
+                "notice" => Block::new(Role::Notice, clean(content)),
                 _ => continue,
             };
             block.expanded = self.all_open;

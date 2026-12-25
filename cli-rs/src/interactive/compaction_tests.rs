@@ -695,13 +695,16 @@ fn the_title_follows_a_new_topic_but_never_replaces_a_chosen_name() -> Result<()
 
 #[test]
 fn a_command_that_ran_out_of_time_does_not_end_the_request() -> Result<()> {
-    let steps = vec![call(1, "run_command", json!({"command":"sleep 5"}))];
+    let steps = vec![call(
+        1,
+        "run_command",
+        json!({"command":"sleep 5","timeout_s":1}),
+    )];
     let (server, _) = serve(steps, NOTES, false);
     let mut chat = Chat::with_server(&server)?;
     chat.rt.host.session.conv.meta["title"] = json!("Fixture");
     chat.rt.mode = "yolofr".into();
     chat.rt.host.local.set_mode("yolofr");
-    chat.rt.host.local.set_timeout(Duration::from_millis(200));
     let reply = chat
         .rt
         .turn("Try it.", &AtomicBool::new(false), &mut chat.ui)?;

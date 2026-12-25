@@ -3471,3 +3471,39 @@ fn scrolling_up_line_by_line_passes_blank_lines() {
     }
     assert_eq!(top, "● reply 0");
 }
+
+#[test]
+fn a_waited_for_command_shows_its_newest_line_and_ctrl_b_lets_it_go_on() {
+    let (mut app, sent) = start();
+    ctrl(&mut app, 'b');
+    assert!(sent.try_recv().is_err(), "nothing runs");
+    app.receive(json!({"type":"status","busy":true}));
+    app.receive(json!({"type":"progress","phase":"tool","name":"run_command"}));
+    app.receive(
+        json!({"type":"progress","phase":"tool","name":"run_command","line":"12 of 40 done"}),
+    );
+    let shown = screen(&mut app, 90, 16).join("\n");
+    assert!(shown.contains("⎿  12 of 40 done"), "{shown}");
+    assert!(!shown.contains("Ctrl+B"), "{shown}");
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(6)).unwrap();
+    app.busy.as_mut().unwrap().command.as_mut().unwrap().0 = long_ago;
+    let shown = screen(&mut app, 90, 16).join("\n");
+    assert!(
+        shown.contains("12 of 40 done · Ctrl+B to go on in the background"),
+        "{shown}"
+    );
+    ctrl(&mut app, 'b');
+    assert_eq!(sent.try_recv().unwrap(), json!({"type":"hand_off"}));
+    app.receive(json!({"type":"tool","name":"run_command","outcome":"ok"}));
+    assert!(!screen(&mut app, 90, 16).join("\n").contains("⎿  12 of 40"));
+}
+
+#[test]
+fn a_turn_that_began_by_itself_is_a_notice_in_an_opened_chat() {
+    let (tx, _sent) = channel();
+    let history = json!([{"role":"notice","content":"Background command b1 ended"},{"role":"assistant","content":"It is done."}]);
+    let mut app = App::new(json!({"session_id":"fixture","history":history}), tx);
+    let shown = screen(&mut app, 80, 16).join("\n");
+    assert!(shown.contains("Background command b1 ended"), "{shown}");
+    assert!(!shown.contains("❯ Background"), "{shown}");
+}

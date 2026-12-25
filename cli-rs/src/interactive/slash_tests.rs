@@ -23,6 +23,7 @@ impl Chat {
         let (tx, events) = mpsc::channel();
         let ui = Terminal {
             tx,
+            relay: mpsc::channel().0,
             rx: mpsc::channel().1,
             cancel: Arc::new(AtomicBool::new(false)),
             pending: Default::default(),
@@ -1992,233 +1993,252 @@ fn stale_priority_and_edit_never_cancel_or_change_another_chat() -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn preauthorized_discovery_is_isolated_from_the_start() -> Result<()> {
-    if !std::path::Path::new("/usr/bin/bwrap").exists() {
-        return Ok(());
+/// Replies of a model that calls a tool, and the plain ones.
+fn calls(name: &str, args: &Value) -> Value {
+    json!({"role":"assistant","tool_calls":[{"id":"one","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
+}
+
+fn waits(seconds: u32) -> String {
+    if cfg!(windows) {
+        format!("ping -n {} 127.0.0.1 > nul", seconds + 1)
+    } else {
+        format!("sleep {seconds}")
     }
+}
+
+/// A chat whose model answers with these, and what the model was sent.
+fn scripted(
+    replies: Vec<Value>,
+) -> Result<(Chat, thread::JoinHandle<Vec<Value>>, Receiver<Value>)> {
     let socket = std::net::TcpListener::bind("127.0.0.1:0")?;
     let mut chat = Chat::with_server(&format!("http://{}", socket.local_addr()?))?;
     chat.rt.change_mode("yolo")?;
     chat.rt.host.session.conv.meta["title"] = json!("Fixture");
+    let (relay, news) = mpsc::channel();
+    chat.ui.relay = relay;
     chat.ui.status(&chat.rt, false);
-    fs::write(
-        chat.rt.host.folder.join("test_fixture.py"),
-        r#"import os, unittest
-class Isolation(unittest.TestCase):
-    def test_project(self):
-        self.assertEqual(os.getcwd(), '/project')
-        self.assertFalse(os.access('.', os.W_OK))
-        self.assertEqual(os.listdir('/sys') if os.path.isdir('/sys') else [], [])
-        self.assertEqual(os.environ['HOME'], '/tmp')
-        with open('/tmp/scratch','w') as f:
-            f.write('ok')
-        print('ISOLATED_OK')
-"#,
-    )?;
-    let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
-    let server = gateway::serve(
-        socket,
-        vec![
-            json!({"role":"assistant","tool_calls":[{"id":"test","type":"function","function":{"name":"run_command","arguments":args.to_string()}}]}),
-            json!({"content":"Here is the exit status."}),
-        ],
-    );
+    Ok((chat, gateway::serve(socket, replies), news))
+}
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+#[test]
+fn the_end_of_a_background_command_begins_a_turn_of_its_own() -> Result<()> {
+    let script = format!("{} && echo MADE", waits(1));
+    let (mut chat, server, news) = scripted(vec![
+        calls("run_command", &json!({"command":script,"background":true})),
+        json!({"content":"It runs."}),
+        json!({"content":"It is made."}),
+    ])?;
+    let begun = Instant::now();
     chat.ui.process(
         &mut chat.rt,
-        json!({"type":"submit","text":"Run unit tests"}),
+        json!({"type":"submit","text":"Make it, but do not push"}),
     );
-    let calls = server.join().unwrap();
-    let last = calls[1]["messages"].as_array().unwrap().last().unwrap();
-    assert!(field(last, "content").contains("ISOLATED_OK"), "{last}");
-    assert_eq!(chat.rt.receipts[0]["exit_code"], 0);
-    assert!(!chat.rt.host.folder.join("__pycache__").exists());
+    // The answer did not wait for the command.
+    assert!(begun.elapsed() < Duration::from_secs(1), "{begun:?}");
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
+    let woken = news.recv_timeout(PATIENCE)?;
+    assert_eq!(woken["type"], "woken");
+    chat.ui.process(&mut chat.rt, woken.clone());
+    // The same word again finds nothing to tell.
+    chat.ui.process(&mut chat.rt, woken);
+    let sent = server.join().unwrap();
+    let last = sent[2]["messages"].as_array().unwrap().last().unwrap();
+    let last = field(last, "content");
+    assert!(
+        last.starts_with("(Automatic notice, not from the user.)"),
+        "{last}"
+    );
+    assert!(
+        last.contains("b1 ended with exit 0") && last.contains("MADE"),
+        "{last}"
+    );
+    assert!(sent[2].to_string().contains("do not push"));
+    let events: Vec<_> = chat.events.try_iter().collect();
+    let states: Vec<_> = (events.iter())
+        .filter(|event| event["type"] == "job")
+        .map(|event| field(event, "state"))
+        .collect();
+    assert_eq!(states, ["running", "completed"]);
+    // An opened chat shows it as a notice, never as something the user wrote.
+    let history = chat.rt.host.session.history();
+    assert_eq!(history.len(), 4, "{history:?}");
+    assert_eq!(history[2]["role"], "notice");
+    let shown = field(&history[2], "content");
+    assert!(
+        shown.starts_with("Background command b1 ended with exit 0 after"),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 1);
+    assert_eq!(history[3]["content"], "It is made.");
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn send_now_transfers_one_isolated_process_and_records_one_outcome() -> Result<()> {
-    if !std::path::Path::new("/usr/bin/bwrap").exists() {
-        return Ok(());
-    }
-    for terminal in [
-        "cancelled",
-        "unverified",
-        "timeout",
-        "completed",
-        "changed_owner",
-        "revoked",
-        "expired",
-        "teardown",
-    ] {
-        let mut chat = Chat::new()?;
-        chat.rt.change_mode("yolo")?;
-        chat.ui.status(&chat.rt, false);
-        jobs::install(&chat.ui, &mut chat.rt);
-        let sid = chat.rt.host.session.conv.sid.clone();
-        let long = matches!(
-            terminal,
-            "timeout" | "revoked" | "cancelled" | "expired" | "teardown"
-        );
-        let delay = if long { "60" } else { "0.3" };
-        fs::write(
-            chat.rt.host.folder.join("test_sample.py"),
-            format!(
-                "import unittest, time, os\nclass TestJob(unittest.TestCase):\n    def test_snapshot(self):\n        self.assertEqual(os.getcwd(), '/project')\n        time.sleep({delay})\n        print('FIXTURE_RESULT')\n"
-            ),
-        )?;
-        chat.rt
-            .host
-            .local
-            .set_timeout(Duration::from_secs(if terminal == "timeout" {
-                1
-            } else {
-                8
-            }));
-        let cancel = chat.ui.cancel.clone();
-        let args = json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"});
-        let path = chat.rt.host.folder.clone();
-        let state = chat.rt.host.p.state.clone();
-        let live = chat.ui.live.clone();
-        let tx = chat.ui.tx.clone();
-        chat.ui.settling(true);
-        let result = thread::scope(|scope| -> Result<Value> {
-            let local = &mut chat.rt.host.local;
-            let wait = scope.spawn(|| {
-                local.execute("run_command", &args, &[], &cancel, &mut |_| {
-                    panic!("unexpected approval")
-                })
-            });
-            let tx = tx.clone();
-            loop {
-                let event = chat.events.recv_timeout(Duration::from_secs(3))?;
-                if event["transferable"] == true {
-                    break;
-                }
-            }
-            let mut snapshot = live.lock().unwrap();
-            snapshot.route(
-                &json!({"type":"queue","id":"chosen","session_id":sid,"text":"next"}),
-                &tx,
-                &cancel,
-            );
-            snapshot.route(
-                &json!({"type":"send_now","id":"chosen","session_id":sid}),
-                &tx,
-                &cancel,
-            );
-            let start = chat.events.try_iter().find(|e| e["type"] == "job").unwrap();
-            assert_eq!(start["state"], "running");
-            assert_eq!(chat.events.try_recv()?["phase"], "stopping");
-            assert_eq!(chat.events.try_recv()?["items"][0]["id"], "chosen");
-            let id = field(&start, "id");
-            snapshot.jobs.stop("wrong-id");
-            match terminal {
-                "cancelled" => snapshot.jobs.stop(id),
-                "teardown" => snapshot.jobs.shutdown(),
-                "expired" => {
-                    let file = state.join("tester-auth.json");
-                    let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
-                    grant["expires_at"] = json!(1.0);
-                    crate::profile::atomic(&file, grant.to_string().as_bytes())?;
-                }
-                "revoked" => {
-                    jarvis_local::untrust(&path, &state).unwrap();
-                }
-                "unverified" => fs::write(path.join("later"), "new revision")?,
-                _ => {}
-            }
-            drop(snapshot);
-            let result = wait.join().unwrap();
-            assert_eq!(result["attempt"], id);
-            assert_eq!(result["background"], true);
-            Ok(result)
-        })?;
-        chat.ui.settling(false);
-        assert!(cancel.load(Ordering::Acquire));
-        let end = chat.events.recv_timeout(Duration::from_secs(5))?;
-        assert_eq!(end["id"], result["attempt"]);
-        assert_eq!(end["session_id"], sid);
-        assert_eq!(
-            end["state"],
-            if matches!(terminal, "revoked" | "expired" | "teardown") {
-                "cancelled"
-            } else if terminal == "changed_owner" {
-                "completed"
-            } else {
-                terminal
-            },
-            "{end}"
-        );
-        let rows: Vec<Value> = fs::read_to_string(state.join("audit.jsonl"))?
-            .lines()
-            .map(serde_json::from_str)
-            .collect::<std::result::Result<_, _>>()?;
-        assert_eq!(
-            rows.iter()
-                .filter(|r| r["event"] == "tool_outcome" && r["attempt"] == end["id"])
-                .count(),
-            1
-        );
-        assert_eq!(
-            rows.iter()
-                .filter(|r| r["event"] == "check_handoff")
-                .count(),
-            1
-        );
-        if terminal == "changed_owner" {
-            let file = state.join("tester-auth.json");
-            let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
-            grant["login_id"] = json!("other");
-            crate::profile::atomic(&file, grant.to_string().as_bytes())?;
-        }
-        let reports = chat.ui.reports();
-        if matches!(
-            terminal,
-            "cancelled" | "revoked" | "expired" | "teardown" | "changed_owner"
-        ) {
-            assert!(reports.is_empty());
-        } else {
-            assert!(reports[0].contains(terminal));
-        }
-        assert!(chat.ui.reports().is_empty());
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn check_name_never_bypasses_a_permission_prompt() -> Result<()> {
-    let mut chat = Chat::new()?;
-    chat.ui.status(&chat.rt, false);
-    jobs::install(&chat.ui, &mut chat.rt);
-    let mut prompts = 0;
-    let result = chat.rt.host.local.execute(
+fn what_ends_during_an_answer_is_told_at_its_next_step() -> Result<()> {
+    let first = calls(
         "run_command",
-        &json!({"mode":"check","command":"/usr/bin/python3 -m unittest discover"}),
-        &[],
-        &chat.ui.cancel,
-        &mut |event| {
-            assert_eq!(event["kind"], "command");
-            prompts += 1;
-            "deny".into()
-        },
+        &json!({"command":"echo EARLY","background":true}),
     );
-    assert_eq!(prompts, 1);
-    assert_eq!(result["category"], "denied");
-    assert!(!chat.events.try_iter().any(|e| e["transferable"] == true));
+    let second = calls("run_command", &json!({"command":waits(2)}));
+    let (mut chat, server, news) =
+        scripted(vec![first, second, json!({"content":"Both are over."})])?;
+    chat.ui
+        .process(&mut chat.rt, json!({"type":"submit","text":"Do both"}));
+    let sent = server.join().unwrap();
+    let told = sent[2]["messages"].to_string();
+    assert!(told.contains("This happened beside your work"), "{told}");
+    assert!(told.contains("b1 ended with exit 0"), "{told}");
+    // Its word still waits in the chat, and begins no turn any more.
+    chat.ui.process(&mut chat.rt, news.recv_timeout(PATIENCE)?);
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn disabling_background_checks_keeps_the_supervisor_out_of_the_dispatch_path() -> Result<()> {
+fn turns_begin_by_themselves_only_so_often_and_never_before_the_user() -> Result<()> {
+    let (mut chat, server, news) = scripted(vec![
+        calls(
+            "run_command",
+            &json!({"command":"echo OVER","background":true}),
+        ),
+        json!({"content":"It runs."}),
+        json!({"content":"Hello."}),
+    ])?;
+    chat.ui
+        .process(&mut chat.rt, json!({"type":"submit","text":"Start it"}));
+    let woken = news.recv_timeout(PATIENCE)?;
+    let sid = chat.rt.host.session.conv.sid.clone();
+    // Someone who writes meanwhile goes first.
+    let item = json!({"type":"queue","id":"mine","session_id":sid,"text":"Hi"});
+    let (tx, cancel) = (chat.ui.tx.clone(), chat.ui.cancel.clone());
+    chat.ui.live.lock().unwrap().route(&item, &tx, &cancel);
+    chat.ui.process(&mut chat.rt, woken.clone());
+    assert_eq!(chat.rt.host.session.conv.turns().len(), 1);
+    chat.ui.live.lock().unwrap().claim(&tx, false).unwrap();
+    // So does everyone after too many turns that nobody asked for.
+    chat.ui.live.lock().unwrap().woken = MOST_WOKEN;
+    let _ = chat.events.try_iter().count();
+    chat.ui.process(&mut chat.rt, woken.clone());
+    chat.ui.process(&mut chat.rt, woken);
+    let notices: Vec<_> = (chat.events.try_iter())
+        .filter(|event| event["type"] == "notice")
+        .collect();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(field(&notices[0], "text").contains("waits for you now"));
+    // What the user writes takes the news along, and counts from the start again.
+    chat.ui
+        .process(&mut chat.rt, json!({"type":"submit","text":"Hi"}));
+    let sent = server.join().unwrap();
+    let told = sent[2]["messages"].to_string();
+    assert!(told.contains("b1 ended with exit 0"), "{told}");
+    assert_eq!(chat.ui.live.lock().unwrap().woken, 0);
+    Ok(())
+}
+
+#[test]
+fn tasks_lists_and_stops_what_runs_and_another_chat_ends_it() -> Result<()> {
     let mut chat = Chat::new()?;
-    chat.rt.host.p.settings = "[client]\nbackground_checks = false".parse()?;
-    jobs::install(&chat.ui, &mut chat.rt);
-    assert!(chat.rt.host.local.supervisor.is_none());
+    chat.rt.change_mode("yolo")?;
+    chat.ui.status(&chat.rt, false);
+    chat.ui.follow(&chat.rt);
+    let _ = chat.events.try_iter().count();
+    assert_eq!(chat.notice("/tasks")?, "Nothing runs in the background.");
+    let run = |chat: &mut Chat, seconds: u32| {
+        let script = json!({"command":waits(seconds),"background":true});
+        let cancel = AtomicBool::new(false);
+        let local = &mut chat.rt.host.local;
+        let done = local.execute("run_command", &script, &[], &cancel, &mut |_| "yes".into());
+        assert_eq!(done["ok"], true, "{done}");
+        assert_eq!(chat.events.try_recv().unwrap()["state"], "running");
+    };
+    run(&mut chat, 30);
+    let list = chat.notice("/tasks")?;
+    assert!(
+        list.contains("b1 · ") && list.contains(" · is running for"),
+        "{list}"
+    );
+    assert!(chat.notice("/tasks stop b7")?.contains("'b7'"));
+    assert_eq!(chat.notice("/tasks stop b1")?, "b1 is being stopped.");
+    assert_eq!(chat.events.recv_timeout(PATIENCE)?["state"], "cancelled");
+    run(&mut chat, 31);
+    slash(&mut chat.rt, &mut chat.ui, "/clear")?;
+    let told = chat.events.try_iter().any(|event| {
+        event["type"] == "notice" && field(&event, "text").contains("stopped with the earlier chat")
+    });
+    assert!(told);
+    assert!(chat.rt.host.local.tasks().running().is_empty());
+    Ok(())
+}
+
+#[test]
+fn send_now_moves_the_command_to_the_background_and_goes_on() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.change_mode("yolo")?;
+    chat.ui.status(&chat.rt, false);
+    chat.ui.follow(&chat.rt);
+    let sid = chat.rt.host.session.conv.sid.clone();
+    chat.ui.settling(true);
+    let (live, tx, cancel) = (
+        chat.ui.live.clone(),
+        chat.ui.tx.clone(),
+        chat.ui.cancel.clone(),
+    );
+    let script = json!({"command":format!("echo at work && {}", waits(30))});
+    let result = thread::scope(|scope| -> Result<Value> {
+        let local = &mut chat.rt.host.local;
+        let signal = cancel.clone();
+        let wait = scope.spawn(move || {
+            local.execute("run_command", &script, &[], &signal, &mut |_| "yes".into())
+        });
+        loop {
+            let event = chat.events.recv_timeout(PATIENCE)?;
+            if event["line"] == "at work" {
+                break;
+            }
+        }
+        let mut live = live.lock().unwrap();
+        for kind in ["queue", "send_now"] {
+            let item = json!({"type":kind,"id":"chosen","session_id":sid,"text":"next"});
+            live.route(&item, &tx, &cancel);
+        }
+        drop(live);
+        Ok(wait.join().unwrap())
+    })?;
+    assert_eq!(
+        (&result["ok"], &result["task"]),
+        (&json!(true), &json!("b1"))
+    );
+    assert!(!cancel.load(Ordering::Acquire));
+    chat.ui.settling(false);
+    assert!(cancel.load(Ordering::Acquire));
+    Ok(())
+}
+
+/// Whoever is signed in next has no part in what runs.
+#[test]
+fn a_background_command_ends_untold_with_its_sign_in() -> Result<()> {
+    let mut chat = Chat::new()?;
+    chat.rt.change_mode("yolo")?;
+    chat.ui.status(&chat.rt, false);
+    chat.ui.follow(&chat.rt);
+    let _ = chat.events.try_iter().count();
+    let script = json!({"command":waits(30),"background":true});
+    let cancel = AtomicBool::new(false);
+    let local = &mut chat.rt.host.local;
+    let done = local.execute("run_command", &script, &[], &cancel, &mut |_| "yes".into());
+    assert_eq!(done["ok"], true, "{done}");
+    let file = chat.rt.host.p.state.join("tester-auth.json");
+    let mut grant: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    grant["login_id"] = json!("other");
+    crate::profile::atomic(&file, grant.to_string().as_bytes())?;
+    let begun = Instant::now();
+    while !chat.rt.host.local.tasks().running().is_empty() {
+        assert!(begun.elapsed() < PATIENCE);
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(chat.rt.host.local.tasks().notices().is_empty());
     Ok(())
 }
 

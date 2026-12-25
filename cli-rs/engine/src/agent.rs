@@ -45,7 +45,7 @@ use jarvis_contracts::TEXTS;
 pub use notes::added;
 pub use notes::added_words;
 pub use notes::named;
-pub use notes::{heard_at, overheard};
+pub use notes::{heard_at, overheard, woken_by};
 pub use receipts::display_outcome;
 use receipts::{
     denial, local_receipt, masked, public_receipt, steered_first, tool_event, tool_receipt,
@@ -429,6 +429,17 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         self.turn_parts(input, input, &[], Default::default(), cancel, ui)
+    }
+    /// A turn that began by itself: something beside the chat has news. Nobody wrote anything, so it
+    /// permits nothing that needs the user's own words.
+    pub fn woken(
+        &mut self,
+        news: &[String],
+        cancel: &AtomicBool,
+        ui: &mut dyn Interaction,
+    ) -> Result<String> {
+        let input = notes::woken(&news.join("\n\n"));
+        self.turn_parts(&input, "", news, Default::default(), cancel, ui)
     }
     pub fn turn_parts(
         &mut self,

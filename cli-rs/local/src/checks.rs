@@ -1,9 +1,9 @@
 use crate::{
     Error, Local, Mode, Result, action_hash, credential_input, digest,
     files::SKIP,
-    process::Stage,
+    process::{Stage, Way},
     storage::{self, Dir},
-    trust,
+    tasks, trust,
 };
 use serde_json::{Value, json};
 use std::{
@@ -393,31 +393,19 @@ impl Local {
                 "",
             )?;
         }
-        #[cfg(target_os = "linux")]
-        if check
-            && !needs_preview
-            && !self.journal.recovering()
-            && let Some(supervisor) = &self.supervisor
-            && let Some(job) = crate::isolated::Check::eligible(self, &stages)
-        {
-            self.check(cancel)?;
-            let before = self.inventory(cancel);
-            if let Some(result) = supervisor.run(job, cancel) {
-                let status = if result["ok"] == true && !before.incomplete {
-                    "verified"
-                } else if result["reason"] == "failed" {
-                    "failed"
-                } else {
-                    "unverified"
-                };
-                let actual = result["exit_code"]
-                    .as_i64()
-                    .map_or_else(|| "None".into(), |x| x.to_string());
-                self.journal
-                    .observe(&key, "exit", status, &actual, &before.key());
-                return Ok(result);
-            }
+        let background = args["background"] == true && !self.hosted;
+        let watch = args["watch"].as_str().map(tasks::pattern).transpose()?;
+        if background && let Some(why) = self.tasks().full() {
+            return Err(Error::blocked("background_full", &why));
         }
+        let asked = args["timeout_s"].as_u64().map(Duration::from_secs);
+        let way = Way {
+            script,
+            background,
+            watch: watch.as_ref(),
+            private,
+            limit: asked.unwrap_or(self.timeout).min(self.longest),
+        };
         let mut simple = false;
         if needs_preview {
             let mut review_write = false;
@@ -433,7 +421,7 @@ impl Local {
                     vec!["once", "session", "deny"]
                 };
                 let answer = approve(
-                    json!({"kind":"command","text":format!("Run local {mode} {script:?} outside a sandbox?"),"mode":mode,"command":script,"choices":choices}),
+                    json!({"kind":"command","text":format!("Run local {mode} {script:?} outside a sandbox{}?", if background {" and in the background"} else {""}),"mode":mode,"command":script,"choices":choices}),
                 );
                 self.check(cancel)?;
                 if answer == "session" && !self.editor && !self.turn.review_automatic {
@@ -469,10 +457,7 @@ impl Local {
             };
             stages = vec![stage];
         }
-        let mut result = self.run_stages(&stages, cancel);
-        if private {
-            result["text"] = json!("Shell output hidden: possible password input.");
-        }
+        let mut result = self.run_stages(&stages, way, cancel);
         let new = if self.allowed() {
             self.inventory(&AtomicBool::new(false))
         } else {
@@ -487,13 +472,15 @@ impl Local {
         let status = if result["uncertain"] == true {
             "uncertain"
         } else if result["ok"] == true {
+            // One that goes on in the background may still change files: it began, and that is recorded.
             "ok"
         } else if result["dispatched"] == true || result["reason"] == "launch_failed" {
             "failed"
         } else {
             "withheld"
         };
-        let (kind, verdict) = if !check {
+        let moved = result["task"].is_string();
+        let (kind, verdict) = if !check || moved {
             ("shell", "unverified")
         } else if status == "ok" {
             ("exit", "verified")
@@ -517,7 +504,9 @@ impl Local {
             result["reason"] = json!("receipt_failed");
             result["text"] = json!(e.text);
         }
-        let mut note = if check {
+        let mut note = if moved {
+            String::new()
+        } else if check {
             "Direct process exit only. Confirm tests ran and inspect failures.".to_owned()
         } else {
             "Shell exit only. Pipeline stages are unverified.".to_owned()

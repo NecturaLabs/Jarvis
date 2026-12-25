@@ -202,6 +202,7 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
     let lines = detail.lines().filter(|s| !s.trim().is_empty()).count();
     let key = match name {
         "run_command" => "command",
+        "command_output" | "stop_command" => "id",
         "web_read" => "url",
         "search_files" if args["query"].is_null() => "glob",
         "search_files" | "web_search" | "reddit_search" | "spotify_play" | "spotify_queue" => {
@@ -234,6 +235,8 @@ pub(super) fn describe(event: &mut Value, name: &str, args: &Value, result: &Val
     let mut label = match name {
         "run_command" if cfg!(windows) => "Shell".into(),
         "run_command" => "Bash".into(),
+        "command_output" => "Output".into(),
+        "stop_command" => "Stop".into(),
         "read_file" => "Read".into(),
         "write_file" => "Write".into(),
         "list_files" => "List".into(),

@@ -528,16 +528,6 @@ fn validate(settings: &DocumentMut) -> Result<Option<String>, String> {
             "Input should be 'none', 'low', 'medium' or 'high'",
         ));
     }
-    if client
-        .get("background_checks")
-        .is_some_and(|item| !item.is_bool())
-    {
-        return Err(validation(
-            "client.background_checks",
-            "bool_type",
-            "Input should be a valid boolean",
-        ));
-    }
     if let Some(temp_dir) = client.get("temp_dir") {
         let raw_dir = temp_dir.as_str().ok_or_else(|| {
             validation(

@@ -25,7 +25,6 @@ wake_enabled = false
 speak_replies = false
 effort = "high"
 temp_dir = ""
-background_checks = true
 ```
 
 An empty URL selects the release default. Use `jarvis server URL` to override it and
@@ -35,9 +34,8 @@ dictation and again to stop. `effort` sets the initial terminal effort selection
 `temp_dir` optionally overrides the base directory used for each CLI session's private
 scratch folder (`TMPDIR` and saved `<persisted-output>` files); leave it empty to use
 `JARVIS_TMPDIR` or the system temp directory.
-Set `background_checks = false` to keep every check in the foreground.
-On Linux the default lets Send now leave an [eligible isolated unit test](reference/chat.md#local-edits-and-checks)
-running. The setting grants no command permission.
+`background_checks` of earlier versions has no effect any more and can be deleted. Any command can now run
+[in the background](reference/chat.md#local-edits-and-checks).
 
 The gateway maps the effort level to the active model just as host chat does. The CLI uses
 `[coding] temperature` for sampling. Its default, `"model"`, leaves sampling to Strata.

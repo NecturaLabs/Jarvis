@@ -58,7 +58,13 @@ MUTATIONS = {
     "site_manage",
     "site_change",
 }
-RESEARCH_EFFECTS = MUTATIONS | {"run_command", "preview_open", "preview_interact", "preview_close"}
+RESEARCH_EFFECTS = MUTATIONS | {
+    "run_command",
+    "stop_command",
+    "preview_open",
+    "preview_interact",
+    "preview_close",
+}
 PREFERENCES = {"remember", "memory_save", "set_owner_details", "set_persona"}
 READERS = {"read_skill", "read_guide"}
 DISCOVERY = {"list_dir", "list_files", "search_files", "read_file"}

@@ -18,6 +18,12 @@ impl<H: Host> Runtime<H> {
         if !self.active() {
             return None;
         }
+        // A notice is no topic.
+        let notice = |text: &str| notes::woken_by(text).is_some();
+        let last = || self.host.conversation().turns().last()?["request"].as_str();
+        if request.or_else(last).is_some_and(notice) {
+            return None;
+        }
         let short = |text: &str| redacted(text).chars().take(800).collect::<String>();
         let text = |turn: &Value, key: &str| short(turn[key].as_str().unwrap_or_default());
         let turns = self.host.conversation().turns();

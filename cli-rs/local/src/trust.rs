@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 const TRUST: &str = "trusted-folders.json";
 
@@ -229,6 +230,15 @@ impl Local {
     pub fn allowed(&self) -> bool {
         self.bound() && (self.mode.automatic() && !self.editor || stored(&self.root, &self.state))
     }
+    /// Whether a command may go on that was allowed now, asked for as long as it runs.
+    pub(crate) fn standing(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let (root, state, identity) = (self.root.clone(), self.state.clone(), self.identity);
+        let automatic = self.mode.automatic() && !self.editor;
+        Arc::new(move || {
+            let same = Dir::open(&root, false).and_then(|dir| dir.identity());
+            same.is_ok_and(|id| id == identity) && (automatic || stored(&root, &state))
+        })
+    }
     pub(crate) fn protected(&self, path: &Path) -> bool {
         reserved(path)
             || self.protected.iter().any(|dir| under(path, dir))
@@ -282,16 +292,20 @@ impl Local {
             return false;
         }
         let normalized = Self::normalize_platform_alias(path);
-        let results_dir = dir.join(crate::scratch::TOOL_RESULTS);
-        if under(&normalized, &results_dir) {
-            return true;
-        }
-        let Ok(expected_results) = Dir::open(&results_dir, false).and_then(|d| d.identity()) else {
-            return false;
-        };
-        normalized.ancestors().any(|anc| {
-            Dir::open(anc, false).and_then(|d| d.identity()).ok() == Some(expected_results)
-        })
+        [crate::scratch::TOOL_RESULTS, crate::tasks::PRINTED]
+            .map(|name| dir.join(name))
+            .iter()
+            .any(|results| {
+                if under(&normalized, results) {
+                    return true;
+                }
+                let Ok(expected) = Dir::open(results, false).and_then(|d| d.identity()) else {
+                    return false;
+                };
+                normalized.ancestors().any(|anc| {
+                    Dir::open(anc, false).and_then(|d| d.identity()).ok() == Some(expected)
+                })
+            })
     }
     pub(crate) fn resolve(&self, raw: &str) -> Result<PathBuf> {
         let path = Path::new(raw.trim());

@@ -14,6 +14,7 @@
     "/status",
     "/compact",
     "/context",
+    "/tasks",
     "/exit"
   ],
   "about": {
@@ -33,6 +34,7 @@
     "/status": "Session and connection details",
     "/compact": "Summarize earlier turns (optional focus)",
     "/context": "Show context usage",
+    "/tasks": "Commands that run in the background",
     "/exit": "Exit Jarvis",
     "/memory": "Open saved memories",
     "/copy": "Copy the last assistant reply",

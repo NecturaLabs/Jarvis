@@ -22,9 +22,9 @@ use std::{
 };
 
 /// The commands in the order the menu offers them, with what each does.
-const COMMANDS: [(&str, &str); 15] = {
-    let names: [&str; 15] = jarvis_contracts::COMMANDS.at("cli").list();
-    let mut commands = [("", ""); 15];
+const COMMANDS: [(&str, &str); 16] = {
+    let names: [&str; 16] = jarvis_contracts::COMMANDS.at("cli").list();
+    let mut commands = [("", ""); 16];
     let mut at = 0;
     while at < commands.len() {
         let about = jarvis_contracts::COMMANDS.at("about").at(names[at]);
@@ -226,9 +226,8 @@ fn busy_slash_kind(text: &str) -> BusySlash {
     match cmd {
         "/help" | "/config" | "/options" | "/exit" | "/quit" => BusySlash::ImmediateUi,
         "/rename" if text.trim() == "/rename" => BusySlash::ImmediateUi,
-        "/status" | "/usage" | "/context" | "/effort" | "/rename" | "/wake" | "/spotify" => {
-            BusySlash::ImmediateWorker
-        }
+        "/status" | "/usage" | "/context" | "/tasks" | "/effort" | "/rename" | "/wake"
+        | "/spotify" => BusySlash::ImmediateWorker,
         "/clear" | "/resume" | "/compact" | "/model" => BusySlash::QueueAfterTurn,
         _ => BusySlash::Unknown,
     }
@@ -289,6 +288,8 @@ pub(crate) struct Busy {
     earlier_tokens: u64,
     pub steps: usize,
     pub phase: &'static str,
+    /// The command that Jarvis waits for: since when, and the newest line it printed.
+    pub command: Option<(Instant, String)>,
     /// Why the last call failed and when the next try starts, with its number and the limit.
     pub retry: Option<(String, Instant, u64, u64)>,
     first: Option<Instant>,
@@ -304,6 +305,7 @@ impl Busy {
             earlier_tokens: 0,
             steps: 0,
             phase: "Thinking",
+            command: None,
             retry: None,
             first: None,
         }
@@ -661,6 +663,11 @@ impl App {
                     }
                     _ => "Working",
                 };
+                let waits = matches!(field(&event, "name"), "run_command" | "command_output");
+                b.command = waits.then(|| {
+                    let since = b.command.take().map_or(b.changed, |(since, _)| since);
+                    (since, clean(field(&event, "line")))
+                });
             }
             "compacted" => self.history.compacted(field(&event, "summary")),
             "tool" => {
@@ -668,6 +675,7 @@ impl App {
                 b.changed = Instant::now();
                 b.steps += 1;
                 b.phase = "Working";
+                b.command = None;
                 // The answer shows a typed command's output, the task list shows itself, and
                 // loading more tools is not work the user asked about.
                 let ok = event["outcome"] == "ok";
@@ -1365,6 +1373,10 @@ impl App {
             K::PageUp | K::PageDown => {
                 self.history
                     .scroll(if code == K::PageUp { -page } else { page });
+                return;
+            }
+            K::Char('b') if ctrl && self.busy.as_ref().is_some_and(|b| b.command.is_some()) => {
+                self.send(json!({"type":"hand_off"}));
                 return;
             }
             K::Char('o') if ctrl => {

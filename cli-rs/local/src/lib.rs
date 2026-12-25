@@ -14,18 +14,18 @@ mod folders;
 mod fraction;
 mod instructions;
 #[cfg(target_os = "linux")]
-pub mod isolated;
-#[cfg(target_os = "linux")]
 pub mod layout;
 mod notes;
 mod pages;
 pub mod places;
+mod powershell;
 mod process;
 mod provenance;
 mod recovery;
 mod scratch;
 mod shut;
 mod storage;
+mod tasks;
 mod trust;
 
 pub use args::TOOLS;
@@ -50,6 +50,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub use storage::Dir as ProfileDir;
 use storage::{Dir, Identity};
+pub use tasks::{Event, Guard, Tasks};
 
 const LIMIT: usize = 256 * 1024;
 /// The longest file that is changed where nobody has to look the change over.
@@ -250,10 +251,9 @@ pub struct Local {
     pub patience: Duration,
     /// The home folder and the drives, if not those of this PC.
     pub places: Option<Places>,
-    #[cfg(unix)]
-    background: Vec<process::Background>,
-    #[cfg(target_os = "linux")]
-    pub supervisor: Option<std::sync::Arc<dyn isolated::Supervisor>>,
+    tasks: tasks::Owner,
+    /// A turn begins by itself when a command in the background ends.
+    pub wakes: bool,
     /// How commands start where another program of the same user must not reach this one.
     #[cfg(target_os = "linux")]
     pub confinement: Option<std::sync::Arc<confined::Confinement>>,
@@ -274,6 +274,7 @@ pub struct Local {
     /// Where the user is, for the times that a listing tells.
     pub zone: jiff::tz::TimeZone,
     timeout: Duration,
+    longest: Duration,
     budget: usize,
 }
 
@@ -301,8 +302,6 @@ impl Local {
         let journal = recovery::Journal::load(&state, session, project.clone(), folder)?;
         let mut local = Self {
             #[cfg(target_os = "linux")]
-            supervisor: None,
-            #[cfg(target_os = "linux")]
             confinement: None,
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
@@ -327,9 +326,10 @@ impl Local {
             cuts: Default::default(),
             patience: Duration::from_secs(5),
             places: None,
-            #[cfg(unix)]
-            background: vec![],
+            tasks: tasks::Owner(Tasks::default()),
+            wakes: false,
             timeout: Duration::from_secs(180),
+            longest: Duration::from_secs(600),
             budget: 20000,
         };
         local.reconcile();
@@ -427,8 +427,14 @@ impl Local {
             }
         }
     }
-    pub fn set_timeout(&mut self, timeout: Duration) {
-        self.timeout = timeout.min(Duration::from_secs(86400));
+    /// How long a command is waited for unless it says otherwise, and how long at most.
+    pub fn set_timeout(&mut self, timeout: Duration, longest: Duration) {
+        self.timeout = timeout.min(longest);
+        self.longest = longest;
+    }
+    /// The commands of this chat that run in the background.
+    pub fn tasks(&self) -> &Tasks {
+        &self.tasks.0
     }
     pub fn set_budget(&mut self, chars: usize) {
         self.budget = chars.clamp(256, SCAN);
@@ -556,6 +562,12 @@ impl Local {
             }
             return Ok(guide);
         }
+        if name == "command_output" {
+            return self.command_output(args, cancel);
+        }
+        if name == "stop_command" {
+            return self.stop_command(args);
+        }
         let action = matches!(name, "write_file" | "run_command");
         if action && matches!(self.mode, Mode::Plan | Mode::ReadOnly | Mode::Invalid) {
             return Err(Error::new(
@@ -662,7 +674,8 @@ impl Local {
         let mut shell = Value::Null;
         if name == "run_command"
             && args["mode"] == "check"
-            && args["command"].as_str().is_some_and(checks::needs_shell)
+            && (args["background"] == true
+                || args["command"].as_str().is_some_and(checks::needs_shell))
         {
             shell = args.clone();
             shell["mode"] = json!("shell");
@@ -735,7 +748,7 @@ impl Local {
             .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| random_id().unwrap_or_else(|_| digest(now().to_string())));
-        let receipt = json!({"event":if out["background"]==true {"check_handoff"}else{"tool_outcome"},"version":1,"attempt":attempt,
+        let receipt = json!({"event":"tool_outcome","version":1,"attempt":attempt,
             "op":op,"environment":"local","phase":if started{"run"}else{"gate"},"source":source,
             "reason":reason,"mode":mode,"changes":out["changes"].as_u64().unwrap_or(0),"incomplete":out["incomplete"]==true,
             "authorization":if started||reason=="launch_failed"{"allowed"}else{"withheld"},"started":started,

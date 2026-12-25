@@ -984,17 +984,34 @@ fn bounded_output_and_timeout_keep_the_actual_terminal_status() {
     assert_eq!(huge["exit_code"], 7);
     assert_eq!(huge["truncated"], true);
     assert!(huge["text"].as_str().unwrap().ends_with("error"));
-    l.set_timeout(std::time::Duration::from_millis(150));
+    // Past its time it goes on, and nothing about it is uncertain.
+    let longest = std::time::Duration::from_secs(600);
+    l.set_timeout(std::time::Duration::from_millis(150), longest);
     let r = call(&mut l, "run_command", json!({"command":"sleep 5"}));
-    assert_eq!(r["uncertain"], true);
-    assert_eq!(r["reason"], "timeout");
+    assert_eq!((&r["uncertain"], &r["task"]), (&json!(false), &json!("b1")));
     assert_eq!(r["started"], true);
-    assert_eq!(l.recovery()["uncertain"], 1);
-    // The model hears about it and works on.
-    assert_eq!(r["ends"], false);
-    l.set_timeout(std::time::Duration::from_secs(30));
     let next = call(&mut l, "run_command", json!({"command":"echo still here"}));
     assert_eq!(next["ok"], true, "{next}");
+    // One that the user stops may have done a part of its work.
+    let (cancel, stop) = (
+        AtomicBool::new(false),
+        std::time::Duration::from_millis(150),
+    );
+    l.set_timeout(std::time::Duration::from_secs(30), longest);
+    let r = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(stop);
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let script = json!({"command":"echo half; sleep 5"});
+        l.execute("run_command", &script, &[], &cancel, &mut |_| "yes".into())
+    });
+    assert_eq!(
+        (&r["uncertain"], &r["reason"]),
+        (&json!(true), &json!("cancelled"))
+    );
+    assert!(r["text"].as_str().unwrap().ends_with("half"), "{r}");
+    assert_eq!(l.recovery()["uncertain"], 1);
 }
 
 #[cfg(unix)]
@@ -2847,4 +2864,311 @@ fn a_passage_that_was_read_can_be_changed_without_the_rest() {
         let done = call(&mut l, "write_file", far);
         assert_eq!(done["ok"], true, "{mode}: {done}");
     }
+}
+
+/// A shell command that ends after some seconds, in the words of this system's shell.
+fn sleep(seconds: u32) -> String {
+    if cfg!(windows) {
+        format!("ping -n {} 127.0.0.1 > nul", seconds + 1)
+    } else {
+        format!("sleep {seconds}")
+    }
+}
+
+fn until(what: &str, mut holds: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !holds() {
+        assert!(start.elapsed().as_secs() < 20, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_command_in_the_background_returns_at_once_and_tells_of_its_end() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let start = std::time::Instant::now();
+    let script = format!("echo first && {} && echo last", sleep(2));
+    let begun = call(
+        &mut l,
+        "run_command",
+        json!({"command":script,"background":true}),
+    );
+    assert!(start.elapsed().as_millis() < 1500, "{:?}", start.elapsed());
+    assert_eq!((&begun["ok"], &begun["task"]), (&json!(true), &json!("b1")));
+    assert!(l.tasks().notices().is_empty());
+    until("no first line", || {
+        let look = call(&mut l, "command_output", json!({"id":"b1"}));
+        assert_eq!(look["ok"], true, "{look}");
+        look["text"] == "first"
+    });
+    // Nothing new, however often it is asked, and never a repeat.
+    for _ in 0..3 {
+        let look = call(&mut l, "command_output", json!({"id":"b1"}));
+        assert_eq!((&look["ok"], &look["text"]), (&json!(true), &json!("")));
+        assert_eq!(look["running"], true);
+    }
+    until("no notice", || l.tasks().has_notices());
+    let told = l.tasks().notices().join("");
+    assert!(told.contains("b1 ended with exit 0"), "{told}");
+    assert!(told.contains("first") && told.ends_with("last"), "{told}");
+    assert!(!l.tasks().has_notices());
+}
+
+#[test]
+fn waiting_for_a_command_ends_with_it_and_takes_its_notice() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script = format!("{} && echo made && exit 3", sleep(1));
+    call(
+        &mut l,
+        "run_command",
+        json!({"command":script,"background":true}),
+    );
+    let start = std::time::Instant::now();
+    let end = call(&mut l, "command_output", json!({"id":"b1","wait_s":30}));
+    assert!(start.elapsed().as_secs() < 10);
+    assert_eq!(
+        (&end["running"], &end["exit_code"]),
+        (&json!(false), &json!(3))
+    );
+    assert_eq!(end["text"], "made");
+    until("still listed", || l.tasks().running().is_empty());
+    assert!(!l.tasks().has_notices(), "its end is known already");
+    let unknown = call(&mut l, "command_output", json!({"id":"b9"}));
+    assert!(
+        unknown["text"].as_str().unwrap().contains("There are b1."),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn a_command_past_its_limit_goes_on_in_the_background() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script = format!("echo early && {} && echo late", sleep(3));
+    let moved = call(
+        &mut l,
+        "run_command",
+        json!({"command":script,"timeout_s":1}),
+    );
+    assert_eq!(
+        (&moved["ok"], &moved["uncertain"]),
+        (&json!(true), &json!(false)),
+        "{moved}"
+    );
+    let text = moved["model_text"].as_str().unwrap();
+    for part in [
+        "not over after 1 s",
+        "b1",
+        "early",
+        "Do not start it a second time",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    until("no notice", || l.tasks().has_notices());
+    let told = l.tasks().notices().join("");
+    assert!(
+        told.contains("exit 0") && told.ends_with("early\nlate"),
+        "{told}"
+    );
+}
+
+#[test]
+fn the_user_can_move_a_running_command_to_the_background() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let tasks = l.tasks().clone();
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let heard = lines.clone();
+    let hand = tasks.clone();
+    tasks.listen(move |event| {
+        if let jarvis_local::Event::Line(line) = &event {
+            heard.lock().unwrap().push(line.clone());
+            hand.hand_off();
+        }
+    });
+    let start = std::time::Instant::now();
+    let moved = call(
+        &mut l,
+        "run_command",
+        json!({"command":format!("echo at work && {}", sleep(15))}),
+    );
+    assert!(start.elapsed().as_secs() < 10);
+    assert!(
+        moved["text"]
+            .as_str()
+            .unwrap()
+            .contains("The user moved it"),
+        "{moved}"
+    );
+    assert_eq!(*lines.lock().unwrap(), ["at work"]);
+    let stopped = call(&mut l, "stop_command", json!({"id":"b1"}));
+    assert_eq!(stopped["running"], false, "{stopped}");
+    assert!(stopped["note"].as_str().unwrap().contains("was stopped"));
+    assert!(!l.tasks().has_notices(), "who stopped it knows");
+}
+
+#[test]
+fn lines_that_are_watched_for_are_told_while_it_runs() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script = format!("echo starting && echo listening on 80 && {}", sleep(15));
+    call(
+        &mut l,
+        "run_command",
+        json!({"command":script,"background":true,"watch":"listening on|error"}),
+    );
+    until("no notice", || l.tasks().has_notices());
+    let told = l.tasks().notices().join("");
+    assert!(
+        told.contains("listening on 80") && !told.contains("\nstarting"),
+        "{told}"
+    );
+    assert!(told.contains("is running for"), "{told}");
+    let wrong = call(
+        &mut l,
+        "run_command",
+        json!({"command":"echo x","background":true,"watch":"("}),
+    );
+    assert_eq!(wrong["ok"], false);
+}
+
+#[test]
+fn only_a_few_run_beside_the_chat_and_all_end_with_it() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    for n in 0..3 {
+        let script = format!("echo {n} && {} && echo x> made{n}", sleep(4));
+        let begun = call(
+            &mut l,
+            "run_command",
+            json!({"command":script,"background":true}),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+    }
+    let more = call(
+        &mut l,
+        "run_command",
+        json!({"command":"echo x","background":true}),
+    );
+    assert!(
+        more["text"].as_str().unwrap().contains("b1, b2, b3"),
+        "{more}"
+    );
+    assert_eq!(more["ends"], false);
+    let tasks = l.tasks().clone();
+    assert_eq!(tasks.running().len(), 3);
+    let start = std::time::Instant::now();
+    drop(l);
+    assert!(start.elapsed().as_secs() < 4);
+    assert!(tasks.running().is_empty() && tasks.notices().is_empty());
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    for n in 0..3 {
+        assert!(!f.root.join(format!("made{n}")).exists(), "{n} went on");
+    }
+}
+
+/// What a command starts and leaves running held its output open, so it was waited for until the
+/// time limit, also after the command itself had failed.
+#[test]
+fn a_command_is_over_when_it_is_whatever_it_left_running() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script = if cfg!(windows) {
+        "start /b ping -n 16 127.0.0.1 & echo gone & exit /b 3".to_owned()
+    } else {
+        "sleep 15 & echo gone; exit 3".to_owned()
+    };
+    let start = std::time::Instant::now();
+    let done = call(&mut l, "run_command", json!({"command":script}));
+    assert!(start.elapsed().as_secs() < 8, "{:?}", start.elapsed());
+    assert_eq!(done["exit_code"], 3, "{done}");
+    let text = done["text"].as_str().unwrap();
+    assert!(
+        text.contains("gone") && text.contains("in the background as b1"),
+        "{text}"
+    );
+    assert_eq!(l.tasks().running().len(), 1);
+    call(&mut l, "stop_command", json!({"id":"b1"}));
+    assert!(l.tasks().running().is_empty() && !l.tasks().has_notices());
+}
+
+#[test]
+fn a_long_output_shows_its_start_and_its_end_and_where_all_of_it_is() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let scratch = tempfile::tempdir().unwrap();
+    l.bind_scratch(
+        &jarvis_local::project_path(scratch.path()).unwrap(),
+        SESSION,
+    )
+    .unwrap();
+    let lines: String = (1..=5000).map(|n| format!("line {n}\n")).collect();
+    fs::write(f.root.join("long.txt"), lines).unwrap();
+    let show = if cfg!(windows) { "type" } else { "cat" };
+    let done = call(
+        &mut l,
+        "run_command",
+        json!({"command":format!("{show} long.txt; exit 0")}),
+    );
+    let done = if cfg!(windows) {
+        call(
+            &mut l,
+            "run_command",
+            json!({"command":format!("{show} long.txt")}),
+        )
+    } else {
+        done
+    };
+    let text = done["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("exit 0\nline 1\n") && text.ends_with("line 5000"),
+        "{text}"
+    );
+    assert!(text.contains("of 5000 lines are left out here"), "{text}");
+    let path = text
+        .split("All of it: ")
+        .nth(1)
+        .unwrap()
+        .split(']')
+        .next()
+        .unwrap();
+    let part = call(
+        &mut l,
+        "read_file",
+        json!({"path":path,"offset":2500,"lines":1}),
+    );
+    assert_eq!(part["text"], "line 2500\n", "{part}");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_cmdlet_runs_in_powershell_and_says_plainly_what_is_wrong() {
+    let f = Fixture::new();
+    fs::write(f.root.join("x.log"), "one\ntwo\ndrei \u{fc}\n").unwrap();
+    let mut l = f.local("yolo", false);
+    let last = call(
+        &mut l,
+        "run_command",
+        json!({"command":"Get-Content x.log -Encoding utf8 -Tail 2"}),
+    );
+    assert_eq!(last["text"], "exit 0\ntwo\ndrei \u{fc}", "{last}");
+    let missing = call(
+        &mut l,
+        "run_command",
+        json!({"command":"Get-Content no-such.log"}),
+    );
+    assert_eq!(missing["exit_code"], 1, "{missing}");
+    let text = missing["text"].as_str().unwrap();
+    assert!(
+        text.contains("no-such.log") && !text.contains("CLIXML"),
+        "{text}"
+    );
+    let code = call(
+        &mut l,
+        "run_command",
+        json!({"command":"Get-Date | Out-Null; cmd /c exit 7"}),
+    );
+    assert_eq!(code["exit_code"], 7, "{code}");
 }

@@ -8,6 +8,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Added
 
+- In the terminal client commands can run in the background, for hours: servers, watchers, long builds, and any command
+  that is not over in time, which was stopped before. Jarvis can look at the output, wait, stop it or be told of lines
+  that matter. When one ends after an answer, Jarvis goes on by itself. `/tasks` lists them, Ctrl+B sends the running
+  command there, and the status shows the newest line of a command
+  ([ADR 0090](docs/adr/0090-commands-run-beside-the-chat.md)). This replaces the sandboxed background run of Python unit
+  tests; `background_checks` under `[client]` has no effect any more.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and
@@ -249,10 +255,6 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   Enter queues `/compact`
   and Ctrl+Enter interrupts and compacts first. Resource readings have equal gaps.
   Unlimited T0 windows show a standard empty bar when space permits.
-- On Linux, Send now can keep an isolated, preauthorized Python unit test
-  running. Stop it separately in the terminal. A changed project leaves
-  the result unverified. Set `background_checks = false` under `[client]`
-  to keep every check in the foreground.
 - Local actions release audit, trust and recovery locks as soon as each write
   finishes. Starting another process no longer prolongs those locks.
 - Terminal, one-shot and editor sessions distinguish search, listing and file cursors.
@@ -1587,6 +1589,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- A command in the terminal client is over when it is, whatever it started and left running. On Windows Jarvis waited up to
+  three minutes for one that had already failed.
+- On Windows, commands with PowerShell cmdlets run in PowerShell instead of failing in `cmd.exe`, and Jarvis knows
+  which shell its commands run in.
+- Of a long output Jarvis gets the start and the end, how much is missing between them, and a file with all of it.
 - The terminal client and Jarvis Web read only the part of a file that they need. `read_file` begins at a line, says how long
   the file is, and gives an outline of a long one with line numbers. It took a line number for a place among the
   characters before, gave text from the wrong place and read the file again. A passage that was read can be changed

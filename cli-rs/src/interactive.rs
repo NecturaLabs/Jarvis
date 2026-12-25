@@ -1,8 +1,6 @@
 //! Own all non-rendering state on one worker. Route interrupts independently
 //! so a blocked gateway read or local command cannot hold the terminal.
 mod followups;
-#[cfg(target_os = "linux")]
-mod jobs;
 #[cfg(test)]
 mod slash_tests;
 use crate::{
@@ -33,8 +31,10 @@ use std::{
 #[derive(Clone, Default)]
 struct LiveSnapshot {
     followups: followups::Followups,
-    #[cfg(target_os = "linux")]
-    jobs: jobs::Jobs,
+    /// The commands of this chat that run in the background.
+    tasks: jarvis_local::Tasks,
+    /// Turns that began by themselves since the user last wrote.
+    woken: usize,
     profile: Option<Profile>,
     session_id: String,
     title: String,
@@ -50,11 +50,13 @@ struct LiveSnapshot {
 }
 
 impl LiveSnapshot {
-    fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) {
+    /// Returns how many commands ended because the chat is another one now.
+    fn sync(&mut self, rt: &Runtime, wake_listening: bool, context: ContextEstimate) -> usize {
         self.profile = Some(rt.host.p.clone());
+        let mut ended = 0;
         if self.session_id != rt.host.session.conv.sid {
-            #[cfg(target_os = "linux")]
-            self.jobs.shutdown();
+            self.tasks.close();
+            ended = self.tasks.closed();
             self.followups = followups::Followups::default();
             self.session_id = rt.host.session.conv.sid.clone();
         }
@@ -68,6 +70,7 @@ impl LiveSnapshot {
         self.context_pct = context.percent;
         self.effort = rt.effort.clone();
         self.wake_listening = wake_listening;
+        ended
     }
 }
 
@@ -78,8 +81,13 @@ enum StatusUpdate {
     ModelSelected,
 }
 
+/// How many turns in a row may begin by themselves before the user writes again.
+const MOST_WOKEN: usize = 20;
+
 struct Terminal {
     tx: Sender<Value>,
+    /// Leads back into `rx`.
+    relay: Sender<Value>,
     rx: Receiver<Value>,
     cancel: Arc<AtomicBool>,
     pending: VecDeque<Value>,
@@ -93,9 +101,9 @@ fn field<'a>(event: &'a Value, k: &str) -> &'a str {
 }
 impl Drop for Terminal {
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
-        if let Ok(live) = self.live.lock() {
-            live.jobs.shutdown();
+        let tasks = self.live.lock().map(|live| live.tasks.clone());
+        if let Ok(tasks) = tasks {
+            tasks.close();
         }
         // The input router also holds a sender until the display exits.
         let _ = self.tx.send(json!({"type":"exit"}));
@@ -128,11 +136,53 @@ impl Terminal {
         if matches!(kind, "interrupt" | "cancel") {
             self.cancel.store(false, Ordering::Release);
         }
-        #[cfg(target_os = "linux")]
-        jobs::install(self, rt);
+        self.follow(rt);
         if let Err(err) = handle(rt, self, event) {
             self.emit(json!({"type":"error","text":storage::redacted(&err.to_string())}));
         }
+    }
+    /// Hear of what the commands of this chat do, also after a turn.
+    fn follow(&mut self, rt: &Runtime) {
+        let tasks = rt.host.local.tasks().clone();
+        let (tx, relay) = (self.tx.clone(), self.relay.clone());
+        let session = rt.host.session.conv.sid.clone();
+        tasks.listen(move |event| {
+            let _ = match event {
+                jarvis_local::Event::Line(line) => tx.send(json!({"type":"progress","phase":"tool","name":"run_command","line":storage::redacted(&line)})),
+                jarvis_local::Event::Task(id, command, state) => tx.send(json!({"type":"job","session_id":session,"id":id,"name":storage::redacted(&command),"state":state})),
+                jarvis_local::Event::Notice => relay.send(json!({"type":"woken"})),
+            };
+        });
+        tasks.guard(rt.host.session.job_guard(rt.host.p.clone()));
+        if let Ok(mut live) = self.live.lock() {
+            live.tasks = tasks;
+        }
+    }
+    /// What the background commands have to tell, if a turn may begin with it. Whatever the user
+    /// sends goes first and takes the news along.
+    fn news(&mut self, rt: &Runtime) -> Vec<String> {
+        let tasks = rt.host.local.tasks();
+        if !tasks.has_notices() || !rt.active() || self.stopping {
+            return vec![];
+        }
+        let count = match self.live.lock() {
+            Ok(mut live) if !live.waiting() => {
+                live.woken += 1;
+                live.woken
+            }
+            _ => return vec![],
+        };
+        if count > MOST_WOKEN {
+            if count == MOST_WOKEN + 1 {
+                self.notice(format!("Jarvis went on by itself {MOST_WOKEN} times and waits for you now. Write something to go on."));
+            }
+            return vec![];
+        }
+        let news = tasks.notices();
+        let first = |text: &String| text.lines().next().unwrap_or_default().to_owned();
+        let titles: Vec<_> = news.iter().map(first).collect();
+        self.notice(titles.join("\n"));
+        news
     }
     fn defer(&mut self, msg: Value) {
         match field(&msg, "type") {
@@ -184,8 +234,14 @@ impl Terminal {
         let wake_listening = false;
         let context = rt.context_estimate();
         let percent = context.percent;
-        if let Ok(mut live) = self.live.lock() {
-            live.sync(rt, wake_listening, context);
+        let ended = (self.live.lock()).map_or(0, |mut live| live.sync(rt, wake_listening, context));
+        if ended > 0 {
+            let some = if ended == 1 {
+                "The command that ran in the background was".to_owned()
+            } else {
+                format!("{ended} commands that ran in the background were")
+            };
+            self.notice(format!("{some} stopped with the earlier chat."));
         }
         let mut data = json!({"type":"status","model":rt.host.model,"effort":rt.effort,"mode":rt.mode,"session_id":rt.host.session.conv.sid,
             "title":rt.host.session.conv.meta["title"],"context_pct":percent,
@@ -227,11 +283,6 @@ impl Interaction for Terminal {
         }
         self.choose(true, &msg, &choices)
             .unwrap_or_else(|| "deny".into())
-    }
-    #[cfg(target_os = "linux")]
-    fn reports(&mut self) -> Vec<String> {
-        let live = self.live.lock().unwrap();
-        live.jobs.reports(&live.session_id)
     }
     fn settling(&mut self, active: bool) {
         if let Ok(mut live) = self.live.lock() {
@@ -409,6 +460,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let live = Arc::new(Mutex::new(snapshot));
     let exiting = Arc::new(AtomicBool::new(false));
     let update_relay = relay.clone();
+    let wake_relay = relay.clone();
     let pending = jarvis_distribution::startup_update(move |build| {
         let _ = update_relay.send(json!({"type":"verified_update","target":format!("b{build}")}));
     });
@@ -421,12 +473,17 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let router = thread::spawn(move || {
         for message in input {
             let kind = field(&message, "type");
-            #[cfg(target_os = "linux")]
             if kind == "job_stop" {
                 if let Ok(live) = router_live.lock()
                     && message["session_id"] == live.session_id
                 {
-                    live.jobs.stop(field(&message, "id"));
+                    live.tasks.stop(field(&message, "id"));
+                }
+                continue;
+            }
+            if kind == "hand_off" {
+                if let Ok(live) = router_live.lock() {
+                    live.tasks.hand_off();
                 }
                 continue;
             }
@@ -469,6 +526,7 @@ pub fn run(p: Profile, folder: PathBuf, args: &Args) -> Result<Reply> {
     let worker = thread::spawn(move || -> Result<()> {
         let mut ui = Terminal {
             tx,
+            relay: wake_relay,
             rx,
             cancel,
             pending: VecDeque::new(),
@@ -555,6 +613,35 @@ fn choice_setting(cmd: &str) -> (&'static str, &'static str, &'static [&'static 
     }
 }
 
+/// `/tasks`: what runs in the background, or the end of one of them.
+fn tasks_said(tasks: &jarvis_local::Tasks, arg: &str) -> String {
+    let running = tasks.running();
+    if let Some(id) = arg.strip_prefix("stop") {
+        let id = id.trim();
+        return if tasks.stop(id) {
+            format!("{id} is being stopped.")
+        } else {
+            format!("Nothing runs in the background as '{id}'. Use /tasks for the list.")
+        };
+    }
+    if running.is_empty() {
+        return "Nothing runs in the background.".into();
+    }
+    let mut lines = vec!["Commands in the background:".to_owned()];
+    lines.extend(running.iter().map(|(id, command, how)| {
+        let command: String = command
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        format!("{id} · {} · {how}", storage::redacted(&command))
+    }));
+    lines.push("Stop one with /tasks stop and its name, or with Ctrl+P and Del.".into());
+    lines.join("\n")
+}
+
 fn handle_busy_slash(
     text: &str,
     live: &Arc<Mutex<LiveSnapshot>>,
@@ -573,6 +660,7 @@ fn handle_busy_slash(
         let _ = tx.send(json!({"type":"notice","text":msg}));
     };
     match cmd {
+        "/tasks" => send_notice(tasks_said(&snap.tasks, arg)),
         "/context" => {
             send_notice(if snap.context_report.is_empty() {
                 "Context report unavailable yet.".into()
@@ -792,8 +880,6 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             return Ok(());
         }
         "mode" => {
-            #[cfg(target_os = "linux")]
-            ui.live.lock().unwrap().jobs.shutdown();
             rt.change_mode(field(&event, "mode"))?;
             ui.status(rt, false);
             return Ok(());
@@ -843,7 +929,7 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
             ui.emit(json!({"type":"status","busy":false}));
             return Ok(());
         }
-        "submit" | "spoken" | "queue" | "steer" | "interrupt" => {}
+        "submit" | "spoken" | "queue" | "steer" | "interrupt" | "woken" => {}
         _ => return Ok(()),
     }
     let text = field(&event, "text");
@@ -865,15 +951,26 @@ fn handle(rt: &mut Runtime, ui: &mut Terminal, event: Value) -> Result<()> {
         ui.emit(json!({"type":"status","busy":false}));
         return Ok(());
     }
-    if text.trim().is_empty() && files.is_empty() {
+    let news = if kind == "woken" { ui.news(rt) } else { vec![] };
+    if text.trim().is_empty() && files.is_empty() && news.is_empty() {
         return Ok(());
+    }
+    if news.is_empty()
+        && let Ok(mut live) = ui.live.lock()
+    {
+        live.woken = 0;
     }
     if matches!(kind, "spoken" | "queue" | "steer" | "interrupt") {
         ui.emit(json!({"type":"accepted","id":event["id"],"text":text}));
         ui.emit(json!({"type":"status","busy":true}));
     }
+    if !news.is_empty() {
+        ui.emit(json!({"type":"status","busy":true}));
+    }
     let start = Instant::now();
-    let result = if command && text.starts_with('!') {
+    let result = if !news.is_empty() {
+        rt.woken(&news, &cancel, ui).map(|reply| (reply, false))
+    } else if command && text.starts_with('!') {
         rt.direct_command(text, &cancel, ui)
     } else {
         let submission = host::submission(files)?;
@@ -974,6 +1071,7 @@ fn slash(rt: &mut Runtime, ui: &mut Terminal, text: &str) -> Result<()> {
             Err(e) => ui.emit(json!({"type":"status","usage_text":e})),
         },
         "/context" => ui.notice(rt.context_estimate().report),
+        "/tasks" => ui.notice(tasks_said(rt.host.local.tasks(), arg)),
         "/compact" if rt.fold_count().is_none() => {
             ui.notice("Nothing to compact yet. The conversation is short.");
         }
@@ -1177,6 +1275,7 @@ mod tests {
         let (relay, rx) = mpsc::channel();
         let mut ui = Terminal {
             tx,
+            relay: relay.clone(),
             rx,
             cancel: Arc::new(AtomicBool::new(false)),
             pending: Default::default(),

@@ -367,7 +367,28 @@ impl App {
         let room = w.saturating_sub(cells(&details)).max(w.min(12));
         let mut line = Row::new(&fit(&label, room), Ink::Cyan);
         line.push(&fit(&details, w - line.width), Ink::Muted);
-        self.tasks(vec![line], w, most)
+        let mut rows = vec![line];
+        if let Some((since, newest)) = b.command.as_ref().filter(|_| most > 1 && !b.cancelled) {
+            let waited = since.elapsed().as_secs() >= 5;
+            let hint = if waited {
+                "Ctrl+B to go on in the background"
+            } else {
+                ""
+            };
+            let text = match (newest.is_empty(), waited) {
+                (true, _) => hint.to_owned(),
+                (false, true) if w >= 80 => {
+                    let room = w - 8 - cells(hint);
+                    format!("{} · {hint}", fit(newest, room))
+                }
+                _ => newest.clone(),
+            };
+            if !text.is_empty() {
+                rows.push(Row::new(&fit(&format!("  ⎿  {text}"), w), Ink::Muted));
+            }
+        }
+        let most = most - (rows.len() - 1);
+        self.tasks(rows, w, most)
     }
 
     fn tasks(&self, mut rows: Vec<Row>, w: usize, most: usize) -> Vec<Row> {

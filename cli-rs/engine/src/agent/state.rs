@@ -140,6 +140,8 @@ impl Turn {
         let defined = self.given.defined(name).is_some();
         match name {
             "no_action" => true,
+            // What a command printed is another thing each time.
+            "command_output" | "stop_command" if !defined => true,
             "read_guide" if !defined => self.seen.insert(Self::guide_key(args)),
             "list_files" | "search_files" | "read_file" | "web_search" | "web_read"
             | "reddit_search" | "reddit_read"
@@ -370,6 +372,12 @@ impl Turn {
         }
     }
     pub(super) fn stagnant(&mut self, name: &str, args: &Value, result: &Value) -> bool {
+        if name == "command_output" {
+            // Waiting is work. Asking again and again without it is not.
+            let waited = args["wait_s"].as_u64().unwrap_or(0) > 0;
+            let news = result["text"].as_str().is_some_and(|text| !text.is_empty());
+            return !waited && !news && result["running"] != false;
+        }
         if matches!(name, "list_files" | "search_files" | "read_file") {
             if result["ok"] != true {
                 return true;

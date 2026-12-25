@@ -1,25 +1,30 @@
-//! Commands are ordinary local processes. Only direct checks use argument vectors.
-use crate::Local;
-#[cfg(target_os = "linux")]
-use crate::confined;
-use jarvis_contracts::TEXTS;
-use serde_json::{Value, json};
-use std::io::{self, Read};
-#[cfg(unix)]
-use std::os::unix::{
-    io::AsFd,
-    process::{CommandExt, ExitStatusExt},
+//! Commands are ordinary local processes. Only direct checks use argument vectors. What a command
+//! prints goes into a file, so nothing that it leaves running can hold it up.
+use crate::{
+    Local,
+    storage::{Dir, Identity},
+    tasks::{self, HIDDEN, Moving},
 };
+use jarvis_contracts::TEXTS;
+use regex::Regex;
+use serde_json::{Value, json};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+#[cfg(unix)]
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 #[cfg(windows)]
-use std::os::windows::{io::AsRawHandle, process::CommandExt};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const STREAM: usize = 16000;
-const OUTPUT: usize = 32000;
-/// How long to keep collecting output once the command is over but something it started is not.
-#[cfg(unix)]
+/// The most the model gets of what one command printed. Of more it gets the start and the end.
+const SHOWN: usize = 16_000;
+const TEST_TAIL: u64 = 8_192;
+/// The most one may print. The file would fill the drive.
+const TOO_MUCH: u64 = 256 << 20;
+/// How long to wait for the first words of what a command started and left running.
 const LINGER: Duration = Duration::from_millis(300);
 
 pub enum Stage {
@@ -35,14 +40,19 @@ impl Stage {
                 cmd.args(&args[1..]);
                 Ok(cmd)
             }
+            #[cfg(unix)]
             Self::Shell(script) => {
-                #[cfg(unix)]
                 let mut cmd = Command::new("/bin/sh");
-                #[cfg(unix)]
                 cmd.arg("-c").arg(script);
-                #[cfg(windows)]
+                Ok(cmd)
+            }
+            #[cfg(windows)]
+            Self::Shell(script) if crate::powershell::speaks(script) => {
+                crate::powershell::command(script)
+            }
+            #[cfg(windows)]
+            Self::Shell(script) => {
                 let mut cmd = Command::new(system_tool("cmd.exe")?);
-                #[cfg(windows)]
                 cmd.raw_arg(format!("/d /s /c \"{script}\""));
                 Ok(cmd)
             }
@@ -51,202 +61,236 @@ impl Stage {
 }
 
 #[cfg(windows)]
-fn system_tool(name: &str) -> io::Result<std::path::PathBuf> {
+pub(crate) fn system_tool(name: &str) -> io::Result<PathBuf> {
     std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .map(|p| p.join("System32").join(name))
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
+/// A command with all that it started.
 #[cfg(unix)]
-fn stop(child: &mut Child) {
-    use rustix::process::{Pid, Signal, kill_process_group};
-    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+pub(crate) struct Tree(rustix::process::Pid);
+
+#[cfg(unix)]
+impl Tree {
+    fn of(child: &Child) -> io::Result<Self> {
+        Ok(Self(rustix::process::Pid::from_child(child)))
+    }
+    /// The exit code once the command itself is over, whatever it left running.
+    pub(crate) fn ended(&self, child: &mut Child) -> io::Result<Option<i32>> {
+        let status = child.try_wait()?;
+        Ok(status.map(|status| (status.code()).unwrap_or_else(|| -status.signal().unwrap_or(1))))
+    }
+    /// Whether anything of it still runs. The number of a group is not given to another one while it
+    /// has a member.
+    pub(crate) fn alive(&self) -> bool {
+        rustix::process::test_kill_process_group(self.0).is_ok()
+    }
+    pub(crate) fn kill(&self, child: Option<&mut Child>) {
+        let _ = rustix::process::kill_process_group(self.0, rustix::process::Signal::KILL);
+        if let Some(child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
+
+/// A command with all that it started. Windows ends all of it with this handle, also when Jarvis
+/// itself is ended.
+#[cfg(windows)]
+pub(crate) struct Tree(std::os::windows::io::OwnedHandle);
 
 #[cfg(windows)]
-fn stop(child: &mut Child) {
-    if child.try_wait().is_ok_and(|status| status.is_none())
-        && let Ok(path) = system_tool("taskkill.exe")
-        && let Ok(mut task) = Command::new(path)
-            .args(["/PID", &child.id().to_string(), "/T", "/F"])
-            .creation_flags(0x08000000)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-    {
-        let start = Instant::now();
-        while task.try_wait().is_ok_and(|s| s.is_none()) {
-            if start.elapsed() >= Duration::from_secs(3) {
-                let _ = task.kill();
-                let _ = task.wait();
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
+impl Tree {
+    fn of(child: &Child) -> io::Result<Self> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::*;
+        // SAFETY: both pointers may be null. The result is checked before it is owned.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return Err(io::Error::last_os_error());
         }
-    }
-}
-
-struct Pipe<R> {
-    reader: R,
-    bytes: Vec<u8>,
-    tail: Vec<u8>,
-    eof: bool,
-}
-
-impl<R: Read> Pipe<R> {
-    #[cfg(unix)]
-    fn new(reader: R) -> io::Result<Self>
-    where
-        R: AsFd,
-    {
-        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-        fcntl_setfl(&reader, fcntl_getfl(&reader)? | OFlags::NONBLOCK)?;
-        Ok(Self {
-            reader,
-            bytes: Vec::new(),
-            tail: Vec::new(),
-            eof: false,
-        })
-    }
-
-    #[cfg(windows)]
-    fn new(reader: R) -> io::Result<Self> {
-        Ok(Self {
-            reader,
-            bytes: Vec::new(),
-            tail: Vec::new(),
-            eof: false,
-        })
-    }
-
-    fn drain(&mut self) -> io::Result<bool>
-    where
-        R: PipeHandle,
-    {
-        if self.eof {
-            return Ok(false);
-        }
-        let mut buf = [0u8; 8192];
-        #[cfg(windows)]
+        // SAFETY: the call above made this handle, and nothing else owns it.
+        let job = unsafe { OwnedHandle::from_raw_handle(job) };
+        let mut rules = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        rules.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: `rules` has the type and the size that this class of information has.
+        let ruled = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&raw const rules).cast(),
+                size_of_val(&rules) as u32,
+            )
+        };
+        // SAFETY: both handles are alive.
+        if ruled == 0
+            || unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0
         {
-            use windows_sys::Win32::{Foundation::ERROR_BROKEN_PIPE, System::Pipes::PeekNamedPipe};
-            let mut available = 0;
-            // SAFETY: this pipe is owned by self, and available is a writable DWORD.
-            if unsafe {
-                PeekNamedPipe(
-                    self.reader.as_raw_handle(),
-                    std::ptr::null_mut(),
-                    0,
-                    std::ptr::null_mut(),
-                    &mut available,
-                    std::ptr::null_mut(),
-                )
-            } == 0
-            {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() == Some(ERROR_BROKEN_PIPE as i32) {
-                    self.eof = true;
-                    return Ok(false);
-                }
-                return Err(error);
-            }
-            if available == 0 {
-                return Ok(false);
-            }
+            return Err(io::Error::last_os_error());
         }
-        match self.reader.read(&mut buf) {
-            Ok(0) => {
-                self.eof = true;
-                Ok(false)
-            }
-            Ok(n) => {
-                const TAIL: usize = 4096;
-                let keep = n.min(TAIL);
-                self.tail
-                    .drain(..(self.tail.len() + keep).saturating_sub(TAIL));
-                self.tail.extend_from_slice(&buf[n - keep..n]);
-                self.bytes
-                    .extend_from_slice(&buf[..n.min(STREAM + 1 - self.bytes.len())]);
-                Ok(true)
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(e) => Err(e),
+        Ok(Self(job))
+    }
+    /// The exit code once the command itself is over, whatever it left running.
+    pub(crate) fn ended(&self, child: &mut Child) -> io::Result<Option<i32>> {
+        Ok(child.try_wait()?.map(|status| status.code().unwrap_or(1)))
+    }
+    /// Whether anything of it still runs.
+    pub(crate) fn alive(&self) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::*;
+        let mut told = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: `told` has the type and the size that this class of information has.
+        let asked = unsafe {
+            QueryInformationJobObject(
+                self.0.as_raw_handle(),
+                JobObjectBasicAccountingInformation,
+                (&raw mut told).cast(),
+                size_of_val(&told) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        asked != 0 && told.ActiveProcesses > 0
+    }
+    pub(crate) fn kill(&self, child: Option<&mut Child>) {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: the handle is alive.
+        unsafe {
+            windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0.as_raw_handle(), 1)
+        };
+        if let Some(child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
 
-#[cfg(unix)]
-use AsFd as PipeHandle;
-#[cfg(windows)]
-use AsRawHandle as PipeHandle;
-
-/// Processes a finished command left running, such as a development server.
-#[cfg(unix)]
-pub(crate) struct Background {
-    group: rustix::process::Pid,
-    gone: std::sync::Arc<AtomicBool>,
+/// The file with all that a command prints.
+pub(crate) struct Output {
+    path: PathBuf,
+    folder: Option<Identity>,
+    keep: bool,
 }
 
-#[cfg(unix)]
-impl Background {
-    /// Keep reading what they print, so a full or closed pipe never stops them.
-    fn watch(
-        group: rustix::process::Pid,
-        mut out: Pipe<std::process::ChildStdout>,
-        mut err: Pipe<std::process::ChildStderr>,
-    ) -> Self {
-        let gone = std::sync::Arc::new(AtomicBool::new(false));
-        let ended = gone.clone();
-        std::thread::spawn(move || {
-            loop {
-                // The group's number cannot be reused while a member is alive.
-                if !ended.load(Ordering::Acquire) && !alive(group) {
-                    ended.store(true, Ordering::Release);
-                }
-                while out.drain().is_ok_and(|more| more) | err.drain().is_ok_and(|more| more) {}
-                if ended.load(Ordering::Acquire) && out.eof && err.eof {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
+impl Output {
+    fn new(scratch: Option<&Path>) -> io::Result<Self> {
+        let folder = tasks::folder(scratch);
+        // Only the private folder of the chat is made here, never through a link.
+        let id = match scratch {
+            Some(_) => Some(Dir::open(&folder, true)?.identity()?),
+            None => None,
+        };
+        let name = format!("jarvis-{}.log", crate::random_id()?);
+        Ok(Self {
+            path: folder.join(name),
+            folder: id,
+            keep: false,
+        })
+    }
+    /// Where the command writes: both of its streams, in the order in which it prints.
+    fn streams(&self) -> io::Result<(Stdio, Stdio)> {
+        let mut options = File::options();
+        options.append(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&self.path)?;
+        Ok((file.try_clone()?.into(), file.into()))
+    }
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+    pub(crate) fn keep(&mut self, keep: bool) {
+        self.keep = keep;
+    }
+    fn len(&self) -> u64 {
+        std::fs::metadata(&self.path).map_or(0, |file| file.len())
+    }
+    pub(crate) fn too_much(&self) -> bool {
+        self.len() > TOO_MUCH
+    }
+    /// What it holds from a place on, and where that ends.
+    pub(crate) fn from(&self, at: u64, most: u64) -> (String, u64) {
+        Self::read(&self.path, at, most)
+    }
+    pub(crate) fn read(path: &Path, at: u64, most: u64) -> (String, u64) {
+        let mut bytes = vec![];
+        let read = File::open(path).and_then(|mut file| {
+            file.seek(SeekFrom::Start(at))?;
+            file.take(most).read_to_end(&mut bytes)
         });
-        Self { group, gone }
+        if read.is_err() {
+            return (String::new(), at);
+        }
+        // A letter whose end is not written yet waits for the next look.
+        let whole = match std::str::from_utf8(&bytes) {
+            Err(error) if error.error_len().is_none() => error.valid_up_to(),
+            _ => bytes.len(),
+        };
+        let text = String::from_utf8_lossy(&bytes[..whole]).into_owned();
+        (text.replace("\r\n", "\n"), at + whole as u64)
+    }
+    /// The end of it, from the start of a line where that is near.
+    pub(crate) fn tail(&self, most: usize) -> String {
+        let length = self.len();
+        let from = length.saturating_sub(most as u64);
+        let text = self.from(from, u64::MAX).0;
+        let text = match text.split_once('\n') {
+            Some((_, rest)) if from > 0 && !rest.trim().is_empty() => rest,
+            _ => &text,
+        };
+        text.trim().to_owned()
+    }
+    /// The newest line that says anything.
+    fn line(&self) -> String {
+        let tail = self.tail(600);
+        let line = tail
+            .rsplit(['\n', '\r'])
+            .find(|line| !line.trim().is_empty());
+        let line = line.unwrap_or_default().trim();
+        line.chars().filter(|c| !c.is_control()).take(200).collect()
+    }
+    /// The start and the end of a long text, and how much is left out between them.
+    pub(crate) fn shorten(text: &str, most: usize, path: &Path) -> String {
+        let count = text.chars().count();
+        if count <= most {
+            return text.to_owned();
+        }
+        let start = most / 4;
+        let at = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(at, _)| at);
+        let mut first = at(start);
+        first = text[..first]
+            .rfind('\n')
+            .filter(|&n| n > first / 2)
+            .unwrap_or(first);
+        let mut last = at(count - (most - start));
+        last += (text[last..].find('\n').map(|n| n + 1))
+            .filter(|&n| n < most / 4)
+            .unwrap_or(0);
+        let left = &text[first..last];
+        format!(
+            "{}\n[… {} of {} lines are left out here, {} characters. Narrow the command to what you need. All of it: {}]\n{}",
+            &text[..first],
+            left.lines().count(),
+            text.lines().count(),
+            left.chars().count(),
+            path.display(),
+            &text[last..]
+        )
     }
 }
 
-#[cfg(unix)]
-impl Drop for Background {
+impl Drop for Output {
     fn drop(&mut self) {
-        if !self.gone.load(Ordering::Acquire) {
-            let _ = rustix::process::kill_process_group(self.group, rustix::process::Signal::KILL);
+        let same = self.folder.is_none_or(|id| {
+            (self.path.parent()).and_then(|folder| Dir::open(folder, false).ok()?.identity().ok())
+                == Some(id)
+        });
+        if !self.keep && same {
+            let _ = std::fs::remove_file(&self.path);
         }
     }
-}
-
-#[cfg(unix)]
-fn alive(group: rustix::process::Pid) -> bool {
-    rustix::process::test_kill_process_group(group).is_ok()
-}
-
-/// The shell's exit status without reaping it, so its process group keeps its number.
-#[cfg(unix)]
-fn ended(child: &Child) -> bool {
-    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    matches!(
-        waitid(WaitId::Pid(Pid::from_child(child)), options),
-        Ok(Some(_))
-    )
 }
 
 struct Exit {
@@ -259,138 +303,129 @@ struct Exit {
     truncated: bool,
     /// What the program on the other side says about it, never output of the command.
     note: Option<String>,
+    /// Its ID, when it goes on in the background.
+    task: Option<String>,
 }
 
 impl Exit {
-    fn stopped(reason: &'static str, started: bool) -> Self {
+    fn stopped(reason: &'static str, started: bool, printed: &str) -> Self {
         let text = match reason {
             "timeout" => const { TEXTS.at("receipt").at("timed_out").words() },
             "cancelled" => "Command cancelled.",
             "launch_failed" => "Executable or working directory not found.",
+            "too_much" => "Command stopped: it printed more than 256 MB.",
             _ => "Could not collect command output.",
         };
+        let mut text = if started {
+            format!("{text} Inspect possible changes before proceeding.")
+        } else {
+            text.into()
+        };
+        if !printed.is_empty() {
+            text.push_str(&format!("\nWhat it printed until then:\n{printed}"));
+        }
         Self {
             code: None,
             test_tail: String::new(),
-            text: if started {
-                format!("{text} Inspect possible changes before proceeding.")
-            } else {
-                text.into()
-            },
+            text,
             reason,
             started,
             uncertain: started,
             truncated: false,
             note: None,
-        }
-    }
-
-    fn done(status: ExitStatus, stdout: &[u8], stderr: &[u8]) -> Self {
-        #[cfg(unix)]
-        let code = status
-            .code()
-            .unwrap_or_else(|| -status.signal().unwrap_or(1));
-        #[cfg(windows)]
-        let code = status.code().unwrap_or(1);
-        let mut text = format!("exit {code}");
-        for stream in [stdout, stderr] {
-            if !stream.is_empty() {
-                text.push('\n');
-                text.push_str(&String::from_utf8_lossy(
-                    &stream[..stream.len().min(STREAM)],
-                ));
-            }
-        }
-        Self {
-            code: Some(code),
-            test_tail: String::new(),
-            text: text.trim_end().to_owned(),
-            reason: if status.success() { "ok" } else { "failed" },
-            started: true,
-            uncertain: false,
-            truncated: stdout.len() > STREAM || stderr.len() > STREAM,
-            note: None,
+            task: None,
         }
     }
 }
 
+/// How one command is to run.
+#[derive(Clone, Copy)]
+pub(crate) struct Way<'a> {
+    pub script: &'a str,
+    /// Not waited for at all.
+    pub background: bool,
+    /// What lines of a background command to tell of.
+    pub watch: Option<&'a Regex>,
+    /// It may hold a password.
+    pub private: bool,
+    pub limit: Duration,
+}
+
+enum Look {
+    Ended(i32),
+    Stopped(&'static str),
+    HandedOff,
+    TimedOut,
+}
+
 impl Local {
-    fn collect(
-        active: impl Fn() -> bool,
+    /// Waits for a command: until it is over, whatever it left running, or no longer waited for.
+    fn attend(
+        &self,
         child: &mut Child,
+        tree: &Tree,
+        output: &Output,
         deadline: Instant,
         cancel: &AtomicBool,
-        #[cfg(unix)] mut background: Option<&mut Vec<Background>>,
-    ) -> io::Result<Exit> {
-        #[cfg(unix)]
-        let mut over: Option<Instant> = None;
-        let mut out = Pipe::new(child.stdout.take().unwrap())?;
-        let mut err = Pipe::new(child.stderr.take().unwrap())?;
-        let mut next_trust = Instant::now();
+    ) -> Look {
+        let tasks = &self.tasks.0;
+        let mut pause = Duration::from_millis(1);
+        let mut looked = Instant::now();
+        let mut line = String::new();
         loop {
-            if cancel.load(Ordering::Relaxed) {
-                return Ok(Exit::stopped("cancelled", true));
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Ok(Exit::stopped("timeout", true));
-            }
-            if now >= next_trust {
-                if !active() {
-                    return Ok(Exit::stopped("cancelled", true));
-                }
-                next_trust = now + Duration::from_millis(50);
-            }
-            let progress = out.drain()? | err.drain()?;
-            let closed = out.eof && err.eof;
-            // A server started with & keeps the pipes open after the command itself is over.
-            #[cfg(unix)]
-            let closed = closed
-                || background.is_some()
-                    && ended(child)
-                    && over.get_or_insert(now).elapsed() >= LINGER;
-            // Do not reap the group leader while its process group is still needed.
-            if closed && let Some(status) = child.try_wait()? {
-                let mut result = Exit::done(status, &out.bytes, &err.bytes);
-                result.test_tail = format!(
-                    "{}\n{}",
-                    String::from_utf8_lossy(&out.tail),
-                    String::from_utf8_lossy(&err.tail)
-                );
-                #[cfg(unix)]
-                if let Some(running) = background.take() {
-                    let group = rustix::process::Pid::from_child(child);
-                    if alive(group) {
-                        result.text.push_str(&format!(
-                            "\nStill running in the background. It stops when this chat closes. To stop it now: kill -- -{}",
-                            group.as_raw_nonzero()
-                        ));
-                        running.push(Background::watch(group, out, err));
+            match tree.ended(child) {
+                Ok(Some(code)) => {
+                    let over = Instant::now();
+                    while tree.alive() && over.elapsed() < LINGER {
+                        std::thread::sleep(Duration::from_millis(10));
                     }
+                    return Look::Ended(code);
                 }
-                return Ok(result);
+                Ok(None) => {}
+                Err(_) => return Look::Stopped("output_failed"),
             }
-            if !progress {
-                std::thread::sleep(Duration::from_millis(5));
+            if cancel.load(Ordering::Relaxed) {
+                return Look::Stopped("cancelled");
             }
+            if looked.elapsed() >= Duration::from_millis(50) {
+                if !self.allowed() {
+                    return Look::Stopped("cancelled");
+                }
+                if output.too_much() {
+                    return Look::Stopped("too_much");
+                }
+                let newest = output.line();
+                if newest != line {
+                    line = newest;
+                    tasks.tell(tasks::Event::Line(line.clone()));
+                }
+                looked = Instant::now();
+            }
+            if tasks.handed_off() {
+                return Look::HandedOff;
+            }
+            if Instant::now() >= deadline {
+                return Look::TimedOut;
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(20));
         }
     }
 
-    fn run_one(&mut self, stage: &Stage, deadline: Instant, cancel: &AtomicBool) -> Exit {
+    fn run_one(&mut self, stage: &Stage, way: Way, deadline: Instant, cancel: &AtomicBool) -> Exit {
         if !self.allowed() || cancel.load(Ordering::Relaxed) {
-            return Exit::stopped("cancelled", false);
+            return Exit::stopped("cancelled", false, "");
         }
         if Instant::now() >= deadline {
-            return Exit::stopped("timeout", false);
+            return Exit::stopped("timeout", false, "");
         }
         #[cfg(target_os = "linux")]
-        let mut confined = None;
-        #[cfg(target_os = "linux")]
         if let Some(rules) = &self.confinement {
-            match rules.command(stage, deadline.duration_since(Instant::now()), &self.reach) {
-                Ok(ready) => confined = Some(ready),
+            let left = deadline.duration_since(Instant::now());
+            let mut confined = match rules.command(stage, left, &self.reach) {
+                Ok(ready) => ready,
                 Err(_) => {
-                    let mut exit = Exit::stopped("launch_failed", false);
+                    let mut exit = Exit::stopped("launch_failed", false, "");
                     exit.text = "The sandbox for this command did not start.".into();
                     if let Some(folder) = &self.reach.folder {
                         let folder = folder.display();
@@ -398,35 +433,41 @@ impl Local {
                     }
                     return exit;
                 }
-            }
+            };
+            let result = self.launch(&mut confined.command, way, deadline, cancel);
+            return Exit {
+                note: self.reach.said(confined.end()),
+                ..result
+            };
         }
-        #[cfg(target_os = "linux")]
-        let result = match &mut confined {
-            Some(ready) => self.launch(&mut ready.command, deadline, cancel),
-            None => self.launch_here(stage, deadline, cancel),
-        };
-        #[cfg(not(target_os = "linux"))]
-        let result = self.launch_here(stage, deadline, cancel);
-        #[cfg(target_os = "linux")]
-        let result = Exit {
-            note: self.reach.said(confined.and_then(confined::Confined::end)),
-            ..result
-        };
-        result
-    }
-
-    fn launch_here(&mut self, stage: &Stage, deadline: Instant, cancel: &AtomicBool) -> Exit {
         match stage.command() {
-            Ok(mut cmd) => self.launch(&mut cmd, deadline, cancel),
-            Err(_) => Exit::stopped("launch_failed", false),
+            Ok(mut cmd) => self.launch(&mut cmd, way, deadline, cancel),
+            Err(_) => Exit::stopped("launch_failed", false, ""),
         }
     }
 
-    fn launch(&mut self, cmd: &mut Command, deadline: Instant, cancel: &AtomicBool) -> Exit {
-        cmd.current_dir(&self.root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+    fn launch(
+        &mut self,
+        cmd: &mut Command,
+        way: Way,
+        deadline: Instant,
+        cancel: &AtomicBool,
+    ) -> Exit {
+        let began = Instant::now();
+        let failed = |_: io::Error| Exit::stopped("launch_failed", false, "");
+        let output = Output::new(self.scratch_dir());
+        let mut output = match output.and_then(|output| Ok((output.streams()?, output))) {
+            Ok(((out, err), output)) => {
+                cmd.stdout(out).stderr(err);
+                output
+            }
+            Err(_) => {
+                let mut exit = Exit::stopped("launch_failed", false, "");
+                exit.text = "Not started. There is no room for what the command prints.".into();
+                return exit;
+            }
+        };
+        cmd.current_dir(&self.root).stdin(Stdio::null());
         if let Some(dir) = self.scratch_dir() {
             cmd.env("TMPDIR", dir);
             #[cfg(windows)]
@@ -447,53 +488,165 @@ impl Local {
         cmd.process_group(0);
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
-        let Ok(mut child) = cmd.spawn() else {
-            return Exit::stopped("launch_failed", false);
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(error) => return failed(error),
         };
-        #[cfg(unix)]
-        let mut background = vec![];
-        let result = Self::collect(
-            || self.allowed(),
-            &mut child,
-            deadline,
-            cancel,
-            #[cfg(unix)]
-            Some(&mut background),
-        )
-        .unwrap_or_else(|_| Exit::stopped("output_failed", true));
-        #[cfg(unix)]
-        self.background.append(&mut background);
-        if result.uncertain {
-            stop(&mut child);
-            let _ = child.kill();
-            let _ = child.wait();
+        // The files belong to the command alone from here on.
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
+        let tree = match Tree::of(&child) {
+            Ok(tree) => tree,
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Exit::stopped("output_failed", true, "");
+            }
+        };
+        // Asked for before this command began, it was meant for another one.
+        self.tasks.0.handed_off();
+        let look = if way.background {
+            Look::HandedOff
+        } else {
+            self.attend(&mut child, &tree, &output, deadline, cancel)
+        };
+        // In a sandbox a command ends with its request.
+        let stays = !self.hosted;
+        let printed = |output: &Output| output.from(0, u64::MAX).0;
+        let shown = |output: &Output| {
+            if way.private {
+                return (HIDDEN.to_owned(), false);
+            }
+            let all = printed(output);
+            let long = all.chars().count() > SHOWN;
+            (Output::shorten(all.trim_end(), SHOWN, output.path()), long)
+        };
+        match look {
+            Look::Ended(code) => {
+                let (text, truncated) = shown(&output);
+                let mut exit = Exit {
+                    code: Some(code),
+                    test_tail: output.tail(TEST_TAIL as usize),
+                    text: if way.private {
+                        text
+                    } else {
+                        format!("exit {code}\n{text}").trim_end().to_owned()
+                    },
+                    reason: if code == 0 { "ok" } else { "failed" },
+                    started: true,
+                    uncertain: false,
+                    truncated,
+                    note: None,
+                    task: None,
+                };
+                output.keep(truncated);
+                if tree.alive() {
+                    if stays {
+                        let id = self.tasks.0.add(Moving {
+                            command: way.script.to_owned(),
+                            child: None,
+                            tree,
+                            output,
+                            began,
+                            watch: None,
+                            private: way.private,
+                            standing: self.standing(),
+                        });
+                        exit.text.push_str(&format!(
+                            "\nStill running in the background as {id}. It stops when this chat closes, or with stop_command."
+                        ));
+                    } else {
+                        tree.kill(None);
+                    }
+                }
+                exit
+            }
+            Look::HandedOff | Look::TimedOut if stays => {
+                let (text, truncated) = shown(&output);
+                let id = self.tasks.0.add(Moving {
+                    command: way.script.to_owned(),
+                    child: Some(child),
+                    tree,
+                    output,
+                    began,
+                    watch: way.watch.cloned(),
+                    private: way.private,
+                    standing: self.standing(),
+                });
+                let why = match look {
+                    _ if way.background => format!("Started in the background as {id}."),
+                    Look::TimedOut => format!(
+                        "It is not over after {} s and goes on in the background as {id}.",
+                        way.limit.as_secs()
+                    ),
+                    _ => format!("The user moved it to the background, where it goes on as {id}."),
+                };
+                let so_far = if way.background || text.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nWhat it printed so far:\n{text}")
+                };
+                Exit {
+                    code: None,
+                    test_tail: String::new(),
+                    text: format!("{why}{so_far}"),
+                    reason: "background",
+                    started: true,
+                    uncertain: false,
+                    truncated,
+                    note: Some(format!(
+                        "Do not start it a second time. {} command_output shows what it printed and can wait for it, stop_command ends it.",
+                        if self.wakes {
+                            "You are told when it ends, also after your answer: then a new turn begins by itself."
+                        } else {
+                            "Nothing calls you back after your answer, and it ends with it: wait for it first."
+                        }
+                    )),
+                    task: Some(id),
+                }
+            }
+            look => {
+                tree.kill(Some(&mut child));
+                let reason = match look {
+                    Look::Stopped(reason) => reason,
+                    _ => "timeout",
+                };
+                let (text, truncated) = shown(&output);
+                output.keep(truncated);
+                Exit {
+                    truncated,
+                    ..Exit::stopped(reason, true, &text)
+                }
+            }
         }
-        result
     }
 
-    pub(crate) fn run_stages(&mut self, stages: &[Stage], cancel: &AtomicBool) -> Value {
+    pub(crate) fn run_stages(&mut self, stages: &[Stage], way: Way, cancel: &AtomicBool) -> Value {
+        const OUTPUT: usize = 32_000;
         let start = Instant::now();
-        let deadline = start + self.timeout;
+        let deadline = start + way.limit;
         let mut output = String::new();
         let mut truncated = false;
         let mut codes = vec![];
         let mut notes: Vec<String> = vec![];
         for (idx, stage) in stages.iter().enumerate() {
-            let result = self.run_one(stage, deadline, cancel);
+            let result = self.run_one(stage, way, deadline, cancel);
             let ok = result.code == Some(0);
+            let last = idx + 1 == stages.len();
             let started = idx > 0 || result.started;
-            let text = if stages.len() == 1 {
+            let mut text = if stages.len() == 1 {
                 result.text
             } else {
                 format!("Check {}/{} · {}", idx + 1, stages.len(), result.text)
             };
+            if result.task.is_some() && !last {
+                text.push_str("\nThe checks after it were not started.");
+            }
             if let Some(code) = result.code {
                 codes.push(code);
             }
             notes.extend(result.note.filter(|note| !notes.contains(note)));
             let too_long = output.len() + text.len() + 1 > OUTPUT;
             truncated |= result.truncated || too_long;
-            let last = idx + 1 == stages.len();
             if !ok || last && too_long {
                 output.insert_str(0, &format!("{text}\n"));
             } else if output.len() < OUTPUT {
@@ -503,31 +656,13 @@ impl Local {
             output.truncate(output.floor_char_boundary(OUTPUT));
             if !ok || last {
                 let note = (!notes.is_empty()).then(|| notes.join("\n"));
-                return json!({"ok":ok,"note":note,"test_tail":result.test_tail,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
-                    "elapsed":start.elapsed().as_secs_f64(),"reason":result.reason,"origin":"shell",
+                let moved = result.task.is_some();
+                return json!({"ok":ok || moved,"note":note,"test_tail":result.test_tail,"text":output.trim_end(),"exit_code":result.code,"exit_codes":codes,
+                    "elapsed":start.elapsed().as_secs_f64(),"reason":result.reason,"origin":"shell","task":result.task,
                     "dispatched":started,"acted":started,"truncated":truncated,"uncertain":result.uncertain,
-                    "category":if result.uncertain{"uncertain"}else if result.reason=="launch_failed"{"failed"}else{result.reason}});
+                    "category":if result.uncertain{"uncertain"}else if result.reason=="launch_failed"{"failed"}else if moved{"ok"}else{result.reason}});
             }
         }
         unreachable!("a validated command has a stage")
     }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn isolated_exit(
-    child: &mut Child,
-    deadline: Instant,
-    cancel: &AtomicBool,
-    active: impl Fn() -> bool,
-) -> io::Result<Value> {
-    let exit = Local::collect(active, child, deadline, cancel, None)?;
-    if exit.uncertain {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    Ok(
-        json!({"exit_code":exit.code,"ok":exit.code==Some(0),"dispatched":true,"origin":"shell","reason":exit.reason,
-        "category":exit.reason,"text":exit.text,"truncated":exit.truncated,"test_tail":exit.test_tail,
-        "note":"Isolated snapshot. Direct process exit only. Verify the tested behavior separately."}),
-    )
 }
