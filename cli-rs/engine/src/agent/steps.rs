@@ -328,7 +328,11 @@ impl<H: Host> Runtime<H> {
             }
         );
         for report in self.host.notices() {
-            progress.state.outside.push(report.clone());
+            // It quotes a command of the model's own, and is no more from outside than its output is
+            // where the chat waits for it.
+            if self.abilities.strict_targets {
+                progress.state.outside.push(report.clone());
+            }
             progress.state.private = true;
             progress
                 .messages

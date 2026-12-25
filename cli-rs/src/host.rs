@@ -363,8 +363,8 @@ impl Tools for Client {
             return Ok(refused);
         }
         if tools::media(call.name) {
-            let mut result = self.preview(&call, cancel, approve);
-            self.learn(call.name, &mut result);
+            let result = self.preview(&call, cancel, approve);
+            self.learn(call.name, &result);
             return Ok(result);
         }
         if tools::document(call.name) {
@@ -380,11 +380,8 @@ impl Tools for Client {
             reviewed,
             ..
         } = call;
-        let mut result = if name == "web_read" {
-            match self.page(args) {
-                Ok(args) => self.gateway.execute(name, &args, cancel),
-                Err(refused) => refused,
-            }
+        let result = if name == "web_read" {
+            self.gateway.execute(name, args, cancel)
         } else if name == "workspace_copy" {
             self.copy(args, cancel, approve)
         } else if !tools::local(name) {
@@ -395,7 +392,7 @@ impl Tools for Client {
         } else {
             self.local.execute(name, args, outside, cancel, approve)
         };
-        self.learn(name, &mut result);
+        self.learn(name, &result);
         Ok(result)
     }
     fn built(&mut self, output: &str) {
@@ -407,13 +404,8 @@ impl Tools for Client {
         cancel: &AtomicBool,
         searches: &mut SearchLimits,
     ) -> Value {
-        let mut result = match self.page(args) {
-            Ok(args) => self
-                .gateway
-                .read_with_search_limits(&args, cancel, searches),
-            Err(refused) => refused,
-        };
-        self.learn("web_read", &mut result);
+        let result = self.gateway.read_with_search_limits(args, cancel, searches);
+        self.learn("web_read", &result);
         result
     }
     fn read_results(
@@ -446,17 +438,11 @@ impl Workspace for Client {
     fn user_words(&mut self, words: &str) {
         self.local.user_words(words);
         self.has_web(); // Before this request is one of its turns.
-        self.gave(words);
         if self.for_callers {
             // Theirs are the only words of the request. A page that was read may not name what is
             // played, and a sum may be made of the numbers they said.
             self.local.user_words(&self.heard);
-            let heard = self.heard.clone();
-            self.gave(&heard);
         }
-    }
-    fn also_read(&mut self, text: &str) {
-        self.gave(text);
     }
     fn begin_message(&mut self) {
         self.local.begin_message();

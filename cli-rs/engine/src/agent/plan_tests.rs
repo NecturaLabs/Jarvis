@@ -389,7 +389,7 @@ fn plan_cannot_override_a_terminal_stop() {
         pending: 1,
         ..Default::default()
     };
-    let stop = json!({"ok":false,"ends":true,"reason":"unresolved_action","text":"No automatic retry is scheduled."});
+    let stop = json!({"ok":false,"ends":true,"reason":"cancelled","text":"Action cancelled."});
     turn.observe("run_command", &stop, true);
     assert_eq!(turn.stop.as_deref(), stop["text"].as_str());
     assert!(!turn.carry_on("Working", None, false, &mut vec![]));

@@ -517,6 +517,9 @@ fn command_status_inventory_repetition_and_outside_origin() {
         )["reason"],
         "outside_target"
     );
+    // Only that command is refused.
+    let other = call(&mut l, "run_command", json!({"command":"printf mine"}));
+    assert_eq!(other["ok"], true, "{other}");
     l.begin_turn();
     l.set_mode("yolofr");
     for _ in 0..2 {
@@ -594,7 +597,7 @@ fn arithmetic_and_embedded_guides() {
 }
 
 #[test]
-fn restart_reconciles_only_matching_pending_edits_and_never_replays() {
+fn restart_reconciles_only_matching_pending_edits() {
     for changed in [false, true] {
         let f = Fixture::new();
         let mut l = f.local("auto_edit", false);
@@ -613,15 +616,14 @@ fn restart_reconciles_only_matching_pending_edits_and_never_replays() {
         let mut resumed = f.local("auto_edit", false);
         assert_eq!(resumed.recovery()["pending"], if changed { 1 } else { 0 });
         call(&mut resumed, "read_file", json!({"path":"code"}));
-        let outcome = call(&mut resumed, "write_file", append);
-        if changed {
-            assert_eq!(outcome["ok"], true);
-            assert_eq!(resumed.recovery()["pending"], 1);
-            assert_eq!(fs::read_to_string(path).unwrap(), "external more");
+        assert_eq!(call(&mut resumed, "write_file", append)["ok"], true);
+        let (pending, now) = if changed {
+            (1, "external more")
         } else {
-            assert_eq!(outcome["reason"], "already_recorded");
-            assert_eq!(fs::read_to_string(path).unwrap(), "old more");
-        }
+            (0, "old more more")
+        };
+        assert_eq!(resumed.recovery()["pending"], pending);
+        assert_eq!(fs::read_to_string(path).unwrap(), now);
     }
 }
 
@@ -1105,7 +1107,7 @@ fn input_command_provenance_is_checked_against_external_text_only() {
 }
 
 #[test]
-fn rollback_history_survives_compaction_and_preserves_replay_protection() {
+fn rollback_history_survives_compaction() {
     let f = Fixture::new();
     let mut l = f.local("auto_edit", false);
     fs::write(f.root.join("code"), "old\nkeep").unwrap();
@@ -1134,7 +1136,7 @@ fn rollback_history_survives_compaction_and_preserves_replay_protection() {
         true
     );
     let rolled: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
-    assert_eq!(rolled["recorded"].as_array().unwrap().len(), 128);
+    assert_eq!(rolled["actions"].as_array().unwrap().len(), 1);
     assert_eq!(rolled["undo"]["code"]["before"], first["before"]);
     call(&mut resumed, "read_file", json!({"path":"code"}));
     assert_eq!(
@@ -1147,17 +1149,69 @@ fn rollback_history_survives_compaction_and_preserves_replay_protection() {
     );
     call(&mut resumed, "read_file", json!({"path":"code"}));
     assert_eq!(
-        call(&mut resumed, "write_file", edit())["reason"],
-        "already_recorded"
-    );
-    assert_eq!(
         fs::read_to_string(f.root.join("code")).unwrap(),
         "old\nkeep"
     );
+    assert_eq!(call(&mut resumed, "write_file", edit())["ok"], true);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_worked_before_an_interruption_runs_again_after_it() {
+    let f = Fixture::new();
+    for mode in ["shell", "check"] {
+        let again = json!({"mode":mode,"command":"printf ready"});
+        let mut l = f.local("yolo", false);
+        assert_eq!(call(&mut l, "run_command", again.clone())["ok"], true);
+        l.finish_turn(true).unwrap();
+        // The next message in the same chat, and the chat opened again.
+        for reopened in [false, true] {
+            if reopened {
+                l = f.local("yolo", false);
+            }
+            l.begin_turn();
+            let ran = call(&mut l, "run_command", again.clone());
+            assert_eq!((&ran["ok"], &ran["ends"]), (&json!(true), &json!(false)));
+            assert!(!l.commands_blocked());
+        }
+        l.finish_turn(false).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_runs_also_when_its_record_cannot_be_kept() {
+    let f = Fixture::new();
+    let mut first = f.local("yolo", false);
+    let mut second = f.local("yolo", false);
+    let run = |text: &str| json!({"command":format!("printf {text}")});
+    assert_eq!(call(&mut first, "run_command", run("one"))["ok"], true);
+    for text in ["two", "three"] {
+        let ran = call(&mut second, "run_command", run(text));
+        assert_eq!((&ran["ok"], &ran["ends"]), (&json!(true), &json!(false)));
+    }
+    assert_eq!(second.recovery()["unresolved"], 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn unconfirmed_actions_never_fill_the_record() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    call(&mut l, "run_command", json!({"command":"printf one"}));
+    drop(l);
+    let mut data: Value = serde_json::from_slice(&fs::read(f.task()).unwrap()).unwrap();
+    data["actions"][0]["status"] = json!("pending");
+    data["actions"] = json!(vec![data["actions"][0].clone(); 128]);
+    fs::write(f.task(), data.to_string()).unwrap();
+    let mut l = f.local("yolo", false);
+    let ran = call(&mut l, "run_command", json!({"command":"printf two"}));
+    assert_eq!(ran["ok"], true);
+    assert_eq!(l.recovery()["pending"], 32);
 }
 
 #[test]
-fn replay_of_completed_append_before_a_turn_finishes_is_refused_on_restart() {
+fn an_append_that_worked_before_a_restart_may_be_made_again() {
     let f = Fixture::new();
     let mut l = f.local("auto_edit", false);
     fs::write(f.root.join("code"), "old\nkeep").unwrap();
@@ -1167,10 +1221,7 @@ fn replay_of_completed_append_before_a_turn_finishes_is_refused_on_restart() {
     drop(l);
     let mut resumed = f.local("auto_edit", false);
     call(&mut resumed, "read_file", json!({"path":"code"}));
-    assert_eq!(
-        call(&mut resumed, "write_file", append)["reason"],
-        "already_recorded"
-    );
+    assert_eq!(call(&mut resumed, "write_file", append)["ok"], true);
 }
 
 #[cfg(unix)]
@@ -1553,6 +1604,8 @@ fn sudo_credential_input_distinguishes_program_flags_and_yolo_hides_output() {
         )["reason"],
         "credential_input"
     );
+    // Only that command is refused.
+    assert!(!ask.commands_blocked());
     let mut editor = f.local("yolo", true);
     assert_eq!(
         call(
@@ -3035,11 +3088,11 @@ fn lines_that_are_watched_for_are_told_while_it_runs() {
 }
 
 #[test]
-fn only_a_few_run_beside_the_chat_and_all_end_with_it() {
+fn at_most_20_run_beside_the_chat_and_all_end_with_it() {
     let f = Fixture::new();
     let mut l = f.local("yolo", false);
-    for n in 0..3 {
-        let script = format!("echo {n} && {} && echo x> made{n}", sleep(4));
+    for n in 0..20 {
+        let script = format!("echo {n} && {} && echo x> made{n}", sleep(8));
         let begun = call(
             &mut l,
             "run_command",
@@ -3053,18 +3106,18 @@ fn only_a_few_run_beside_the_chat_and_all_end_with_it() {
         json!({"command":"echo x","background":true}),
     );
     assert!(
-        more["text"].as_str().unwrap().contains("b1, b2, b3"),
+        more["text"].as_str().unwrap().contains("b19, b20"),
         "{more}"
     );
     assert_eq!(more["ends"], false);
     let tasks = l.tasks().clone();
-    assert_eq!(tasks.running().len(), 3);
+    assert_eq!(tasks.running().len(), 20);
     let start = std::time::Instant::now();
     drop(l);
-    assert!(start.elapsed().as_secs() < 4);
+    assert!(start.elapsed().as_secs() < 8);
     assert!(tasks.running().is_empty() && tasks.notices().is_empty());
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    for n in 0..3 {
+    std::thread::sleep(std::time::Duration::from_secs(9));
+    for n in 0..20 {
         assert!(!f.root.join(format!("made{n}")).exists(), "{n} went on");
     }
 }

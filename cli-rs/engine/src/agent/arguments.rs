@@ -4,6 +4,9 @@ use super::*;
 /// Longest section one `write_file` call may carry. The model is asked for shorter ones.
 pub(super) const MAX_WRITE: u64 = 64 * 1024;
 
+/// How long to wait. A longer time than can be waited is as good as the longest.
+const WAITS: [&str; 2] = ["timeout_s", "wait_s"];
+
 pub(super) fn trim_arg(value: &mut Value, key: &str) {
     if let Some(Value::String(text)) = value.get_mut(key) {
         *text = text.trim().to_owned();
@@ -31,6 +34,15 @@ pub(super) fn validate(schemas: &[Value], name: &str, args: &mut Value) -> bool 
         }
     }
     let parameters = &schema["function"]["parameters"];
+    for key in WAITS {
+        let range = &parameters["properties"][key];
+        if let (Some(least), Some(most)) = (range["minimum"].as_i64(), range["maximum"].as_i64())
+            && let Some(time) = args.get_mut(key)
+            && let Some(asked) = time.as_i64()
+        {
+            *time = json!(asked.clamp(least, most));
+        }
+    }
     if name != "write_file" {
         return tools::valid(parameters, args);
     }
@@ -111,6 +123,29 @@ pub(super) fn invalid_reason(schemas: &[Value], name: &str, args: &Value) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_past_its_range_is_no_reason_to_refuse_a_command() {
+        let spec = tools::CATALOG["tools"].as_array().unwrap();
+        let schemas: Vec<_> = spec.iter().map(|tool| tool["schema"].clone()).collect();
+        for (name, key, asked, given) in [
+            ("run_command", "timeout_s", json!(3600), json!(600)),
+            ("run_command", "timeout_s", json!(0), json!(1)),
+            ("run_command", "timeout_s", json!(30), json!(30)),
+            ("command_output", "wait_s", json!(300), json!(60)),
+        ] {
+            let mut args = json!({key:asked});
+            args[if name == "run_command" {
+                "command"
+            } else {
+                "id"
+            }] = json!("b1");
+            assert!(validate(&schemas, name, &mut args), "{args}");
+            assert_eq!(args[key], given);
+        }
+        let mut args = json!({"command":"ls","timeout_s":"long"});
+        assert!(!validate(&schemas, "run_command", &mut args));
+    }
 
     #[test]
     fn a_tool_that_needs_no_argument_says_which_one_was_wrong() {

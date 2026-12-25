@@ -17,8 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How many commands may be sent to the background at once.
-const MOST: usize = 3;
+/// How many commands may be sent to the background at once: more than any work needs, against a loop.
+const MOST: usize = 20;
 /// How long one may run there.
 pub(crate) const LONGEST: Duration = Duration::from_secs(4 * 3600);
 /// How often one is looked at.

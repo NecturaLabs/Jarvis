@@ -1,7 +1,7 @@
 //! What a look-up may carry off this PC, from the cases Python is held to as well.
 use jarvis_contracts::{Json, WEB};
 use jarvis_outgoing::{
-    Given, Known, hides, place_refusal, refusal, search_refusal, spelled, why, without_secrets,
+    Given, Known, hides, place_refusal, search_refusal, spelled, why, without_secrets,
 };
 use serde::Deserialize;
 use std::time::{Duration, Instant};
@@ -21,7 +21,7 @@ struct Case {
 }
 
 #[test]
-fn an_address_leaves_as_the_shared_cases_say() {
+fn the_log_shows_an_address_as_the_shared_cases_say() {
     let cases = include_str!("../../../contracts/cases/addresses.json");
     let cases: Vec<Case> = serde_json::from_str(cases).unwrap();
     assert!(!cases.is_empty());
@@ -41,9 +41,15 @@ fn an_address_leaves_as_the_shared_cases_say() {
         // A chat keeps them as this list, and takes them back from it.
         let given = Given::restored(given.newest());
         let asked = case.address.concat();
-        let why = (!case.why.is_empty()).then(|| SAID.at(&case.why).words());
-        let expected = why.map(|why| SAID.at("opened").words().replace("{why}", why));
-        assert_eq!(refusal(&asked, &given), expected, "{at}: {asked:?}");
+        let (is_given, is_hidden) = (given.has(&asked), hides(&asked, true));
+        let is_here = ["localhost", "127.", "[::1]"]
+            .iter()
+            .any(|host| asked.to_lowercase().contains(host));
+        if case.why.is_empty() {
+            assert!(is_given || !is_hidden || is_here, "{at}: {asked:?}");
+        } else {
+            assert!(is_hidden && !is_given, "{at}: {asked:?}");
+        }
     }
 }
 
@@ -205,12 +211,12 @@ fn a_long_address_is_looked_at_in_a_moment() {
         format!("%2{}%35", "%3".repeat(23_000)),
     ] {
         let address = format!("https://birds.example/?{nested}");
-        assert_eq!(refusal(&address, &Given::default()), None);
-        assert!(refusal(&format!("{address}67hp_{key}"), &Given::default()).is_some());
+        assert_eq!(without_secrets(&address, 1_000_000), address);
+        let secret = format!("{address}67hp_{key}");
+        assert!(!without_secrets(&secret, 1_000_000).contains(&key));
     }
     let long = format!("https://birds.example/?{}", "\u{fdfa}".repeat(200_000));
-    let told = refusal(&long, &Given::default()).unwrap();
-    assert!(told.contains(SAID.at("long").words()));
+    assert!(without_secrets(&long, 1_000_000).len() < long.len());
     // Without optimizing, on a busy computer, it takes a tenth of that.
     assert!(started.elapsed() < Duration::from_secs(8));
 }

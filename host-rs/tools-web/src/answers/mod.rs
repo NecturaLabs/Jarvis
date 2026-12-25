@@ -350,15 +350,14 @@ impl Conversation {
         self.admit(&address, setting)
     }
 
-    /// The address to open for `address`. One that the model put together is refused when it holds a
-    /// secret.
+    /// The address to open for `address`.
     pub fn admit(&self, address: &str, setting: &Setting) -> Result<String, Failure> {
         let mut found = self.found();
         let address = if setting.knows_given {
             if setting.hears {
                 found.hear(&setting.words);
             }
-            found.checked(address).map_err(Failure::refused)?
+            found.opened(address)
         } else {
             address.to_owned()
         };

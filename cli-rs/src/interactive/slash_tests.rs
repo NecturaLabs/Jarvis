@@ -2022,6 +2022,50 @@ fn scripted(
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// Its notice quotes the command. That counted as text from outside, so the same command was refused
+/// afterwards, and with it every other one.
+#[test]
+fn a_command_that_its_own_notice_quotes_can_be_started_again() -> Result<()> {
+    let serve = calls(
+        "run_command",
+        &json!({"command":"echo SERVED","background":true}),
+    );
+    let wait = |word: &str| {
+        let script = format!("{} && echo {word}", waits(1));
+        calls("run_command", &json!({"command":script}))
+    };
+    let (mut chat, server, news) = scripted(vec![
+        serve.clone(),
+        wait("one"),
+        serve.clone(),
+        wait("two"),
+        serve.clone(),
+        json!({"content":"It is up."}),
+        // And in a turn that such a notice began.
+        serve,
+        json!({"content":"It is up again."}),
+    ])?;
+    chat.ui.process(
+        &mut chat.rt,
+        json!({"type":"submit","text":"Start the site and start it again when it ends"}),
+    );
+    // The first ones tell of what the request itself took along.
+    while chat.rt.host.session.conv.turns().len() < 2 {
+        let woken = news.recv_timeout(PATIENCE)?;
+        chat.ui.process(&mut chat.rt, woken);
+    }
+    let sent = server.join().unwrap();
+    let last = sent[4]["messages"].to_string();
+    assert!(last.contains("Command: echo SERVED"), "{last}");
+    for request in [&sent[5], &sent[7]] {
+        let told = request["messages"].as_array().unwrap().iter().rev();
+        let told = told.clone().find(|row| row["role"] == "tool").unwrap();
+        let told = field(told, "content");
+        assert!(told.contains("Started in the background as b"), "{told}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_end_of_a_background_command_begins_a_turn_of_its_own() -> Result<()> {
     let script = format!("{} && echo MADE", waits(1));

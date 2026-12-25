@@ -23,11 +23,21 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   drawing. Other kinds, and a diagram that cannot be drawn whole, stay text under the name of their kind.
 - In the terminal client Jarvis can read and change a long report or plan section by section. The list of remote
   documents says which pages are reports or plans, once your server is updated as well.
+- Jarvis opens any public web address, in the terminal client, in Jarvis Web and by voice. It refused one with a long code in it, such as a
+  gist's, unless you or a page had given it letter for letter ([ADR 0009](docs/adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
+- After an interrupted request, the terminal client and Jarvis Web run a command again that had worked before. They refused it as "Already
+  recorded", blocked every other command and ended the request. A command that would need a password typed in no longer ends the request
+  either, and one runs also when Jarvis cannot save its own record of it.
+- A command that ran in the background can be started again, such as a server after a change. The notice of its end quotes it, which
+  counted as text from outside: the command was refused, and every other one for the rest of the request.
+- An answer after a command that went to the background is no longer doubted. It was sent back twice, so Jarvis did work again, and then
+  said that some actions had failed.
+- Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
+  longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,
   by drop or by paste, also while a request runs. Each shows its progress and can be cancelled. A file you sent opens from the chat. Each
-  is checked by its content in a
-  sandbox of its own. A zip or tar is kept without the programs in it, and you are told which. The terminal client gets no program
-  from your workspace either, and the page asks before it downloads one (ADR 0093).
+  is checked by its content in a sandbox of its own. A zip or tar is kept without the programs in it, and you are told which. The terminal
+  client gets no program from your workspace either, and the page asks before it downloads one (ADR 0093).
 - A picture sent in Jarvis Web is decoded in that sandbox, no longer in the server's own process.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and

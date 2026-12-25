@@ -8,20 +8,18 @@ tools with `ops_on`: every request of the program then ends at the `httpx` clien
 import dataclasses
 import threading
 from typing import TYPE_CHECKING, Any, override
-from urllib.parse import urlsplit
 
 import httpx
 import pytest
 from rust_relay import RELAYED, Handled, Relay
 
 from jarvis import contract
-from jarvis.operations import OperationRefusedError, Result, request_scope, validate_args
+from jarvis.operations import Result, request_scope, validate_args
 from jarvis_host.toolprogram import ToolProgram
 from jarvis_host.web import online
 from jarvis_host.web.found import REMEMBERED
 from jarvis_host.web.links import SEARCHES
 from jarvis_host.web.ops import WebOps
-from jarvis_host.web.outgoing import hides
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -40,8 +38,8 @@ SERVICE = "http://127.0.0.1:8888"  # where the search service is by default
 class Asked(WebOps):
     """The web tools, where a call without the built program skips its test.
 
-    An address is then let in when it was given or holds no secret, as the program has it, so that
-    the tests of what comes after it run all the same.
+    Any address is then let in, as the program has it, so that the tests of what comes after it run
+    all the same.
     """
 
     @property
@@ -54,9 +52,6 @@ class Asked(WebOps):
         if RELAYED:
             return super().admit(url)
         self.addresses.listen()
-        here = urlsplit(url).hostname in {"localhost", "127.0.0.1"}
-        if not here and url not in self._found.given and hides(url, whole=True):
-            raise OperationRefusedError(contract.WEB["outgoing"]["said"]["secret"])
         if self.check_sources:
             self._found.admit(url)
         with self._found.lock:

@@ -6,7 +6,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use jarvis_outgoing::{Given, canonical, refusal, spelled};
+use jarvis_outgoing::{Given, canonical, spelled};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -253,12 +253,13 @@ impl Found {
         self.given.has(address) || self.record.listed.holds(address)
     }
 
-    /// The address to open for `address`: a given one in its one spelling. Else why it is not opened.
-    pub fn checked(&self, address: &str) -> Result<String, String> {
+    /// The address to open for `address`: a given one in its one spelling, and the model's own as it is.
+    pub fn opened(&self, address: &str) -> String {
         if self.was_given(address) {
-            return Ok(spelled(address));
+            spelled(address)
+        } else {
+            address.to_owned()
         }
-        refusal(address, &self.given).map_or_else(|| Ok(address.to_owned()), Err)
     }
 
     // --- what was named and listed ----------------------------------------------------------

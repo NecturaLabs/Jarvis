@@ -1,12 +1,11 @@
-//! Which addresses the model may name: any that was given or is on this PC, and no other that
-//! carries a secret.
+//! Which addresses in a text carry a secret: a search may hold none, and the audit log keeps none.
 use std::sync::LazyLock;
 
 use jarvis_secrets::masked;
 use regex::Regex;
 
 use crate::{
-    FACTS, Given, SAID,
+    FACTS, SAID,
     alike::alike,
     given, shown,
     text::{in_name, is_digit, is_space},
@@ -44,39 +43,6 @@ static UUID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("(?i)(?:^|[^0-9a-z])[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:$|[^0-9a-z])")
         .unwrap()
 });
-/// However a browser reads it: a name and a password may stand before the host.
-static ON_THIS_PC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)^https?://(?:[^/?#@\\\s\x1c-\x1f]*@)?",
-        r"(?:(?:[a-z0-9-]+\.)*localhost|127(?:\.[0-9]{1,3}){3}|\[::1\])(?::[0-9]+)?(?:[/?#]|$)"
-    ))
-    .unwrap()
-});
-
-/// Why `address` may not be opened, unless it may. The words never hold it.
-pub fn refusal(address: &str, given: &Given) -> Option<String> {
-    if given.has(address) {
-        return None;
-    }
-    let address: String = address
-        .chars()
-        .filter(|c| !matches!(c, '\t' | '\r' | '\n')) // browsers drop them
-        .collect();
-    if ON_THIS_PC.is_match(&address) {
-        return None;
-    }
-    let long = is_long(&address);
-    let carried = if long { vec![] } else { carried(&address) };
-    let why = if long || carried.iter().any(|one| one.whole.chars().count() > SHOWN) {
-        const { SAID.at("long").words() }
-    } else if carried.iter().any(is_secret) {
-        const { SAID.at("secret").words() }
-    } else {
-        return None;
-    };
-    Some(const { SAID.at("opened").words() }.replace("{why}", why))
-}
-
 /// Whether an address holds a secret, or is too long to be checked for one.
 pub(crate) fn exposes(address: &str) -> bool {
     if is_long(address) {

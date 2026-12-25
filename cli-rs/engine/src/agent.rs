@@ -439,7 +439,13 @@ impl<H: Host> Runtime<H> {
         ui: &mut dyn Interaction,
     ) -> Result<String> {
         let input = notes::woken(&news.join("\n\n"));
-        self.turn_parts(&input, "", news, Default::default(), cancel, ui)
+        // As in a request that runs, it counts as text from outside only where all of that does.
+        let outside = if self.abilities.strict_targets {
+            news
+        } else {
+            &[]
+        };
+        self.turn_parts(&input, "", outside, Default::default(), cancel, ui)
     }
     pub fn turn_parts(
         &mut self,

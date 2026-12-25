@@ -194,8 +194,7 @@ the editor folder. `jarvis forget --everything` removes it. Closing a thread alo
 The client keeps private records in `sessions/recovery/` under its state folder.
 They can contain request text, progress, check results, paths of changed files and
 the previous bytes of files Jarvis edited. When the active record fills up, the client
-keeps hashes of earlier successful actions and the latest available undo record
-per file. It keeps unresolved actions in full. Once the smaller record is saved,
+keeps the newest unresolved actions and the latest available undo record per file. Once the smaller record is saved,
 Jarvis removes superseded copies that no remaining undo or action uses.
 The per-session budget is 16 MiB.
 The client removes files older than 24 hours when it next opens a runtime.
@@ -283,10 +282,9 @@ Questions that need the outside world ([ADR 0007](adr/0007-outside-services-for-
   a search result, PC audio) is in the conversation, nor when it holds an e-mail address, a phone number, an
   address on your network, the details you set in `[owner]`, or 20 characters or more of a long-term memory
   word for word that your own words of the request don't hold ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)).
-- **Web pages**: Jarvis opens pages only on public addresses. An address that you wrote, or that a search or a page showed in
-  the same conversation, opens as it is, and so does one from a preview, a file or a command until text of the web comes in. One that Jarvis put together itself is refused when
-  it holds something shaped like a key, a token, a password or a card number
-  ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md)). Your personal details are not looked for in an address or in
+- **Web pages**: Jarvis opens pages only on public addresses, and any of those that the model names, also one with a
+  long code in it, such as a share link. So a page that misleads the model could have it put something from the conversation
+  into an address ([ADR 0009](adr/0009-lookups-without-a-yes-and-searxng-idle.md), amended 2026-12-26). Your personal details are not looked for in an address or in
   what Jarvis types into a page's form: Jarvis is told to use them only when the conversation calls for it. The audit
   log keeps an address with a secret, and a key typed into a form, only as a length and a SHA-256. Jarvis checks the PC's own addresses and connected networks before
   opening a connection. If it cannot read that information, it refuses the connection. The site sees

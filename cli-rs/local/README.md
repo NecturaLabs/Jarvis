@@ -74,11 +74,10 @@ an ID in a different project fails. Keep state outside the project.
    redirect a denied local action to a service. Honor `commands_blocked()`
    even when the next command differs from the one refused.
 7. Call `finish_turn(false)` after a completed reply, or `finish_turn(true)`
-   for interruption. Until the completed reply is recorded, a restart keeps
-   replay protection. `recovery()` returns `pending`, `uncertain`, `unresolved`
+   for interruption. Nothing is refused because it was done before. `recovery()` returns `pending`, `uncertain`, `unresolved`
    counts, an action count, `recovering`, a safe summary and checks. Reopen the
-   same session to reconcile matching project edits. An unconfirmed command
-   blocks further commands. Inspect possible changes independently.
+   same session to reconcile matching project edits. Inspect possible changes
+   independently.
 
 ## Limits and verification
 

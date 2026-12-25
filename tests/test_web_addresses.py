@@ -1,4 +1,4 @@
-"""An address the model put together carries nothing private to a site; one it was given opens.
+"""Any address the model names opens, and the audit log keeps no secret one it was not given.
 
 The shared cases (`test_address_cases.py`) say which address is which. Here the tools are asked.
 """
@@ -103,12 +103,10 @@ def _run(
 
 @pytest.mark.parametrize("outside", [False, True])
 @pytest.mark.parametrize("tool", ["web_read", "see_pictures"])
-def test_an_address_with_a_key_is_not_asked_for(tool: str, *, outside: bool) -> None:
+def test_an_address_with_a_key_is_asked_for(tool: str, *, outside: bool) -> None:
     net = Net()
-    with pytest.raises(OperationRefusedError, match="looks like a key") as refused:
-        _run(net.ops(), tool, url=MADE_UP, outside=outside)
-    assert not net.sent
-    assert KEY not in str(refused.value)
+    _run(net.ops(), tool, url=MADE_UP, outside=outside)
+    assert net.sent == [MADE_UP]
 
 
 @pytest.mark.parametrize("url", DETAILS)
@@ -125,62 +123,10 @@ def test_a_search_still_may_not_carry_them_after_outside_text(query: str) -> Non
         _run(Net().ops(), "web_search", query=query, read=0)
 
 
-def test_an_address_on_this_pc_is_not_refused_for_its_token() -> None:
-    ops = Net().ops()
-    with request_scope(foreign=False):
-        for site in ("http://localhost:3000", "http://127.0.0.1:8000"):
-            link = f"{site}/login?token={KEY}"
-            assert ops.admit(link) == link
-        with pytest.raises(OperationRefusedError, match="a key"):
-            ops.admit(f"http://localhost.birds.example/login?token={KEY}")
-
-
-def test_an_address_in_the_owners_words_opens_also_in_a_later_request() -> None:
-    net = Net()
-    ops = net.ops()
-    assert _run(ops, "web_read", words=f"Read {SIGNED}.", url=SIGNED).ok
-    ops.reset()
-    with pytest.raises(OperationRefusedError):
-        _run(ops, "web_read", words="Read it again.", url=SIGNED)
-    _run(ops, "web_read", words=f"First my site, then {SIGNED}", url="https://birds.example/")
-    assert _run(ops, "web_read", words="Now the other one.", url=SIGNED).ok
-
-
-@pytest.mark.parametrize("where", ["url", "content", "title"])
-def test_an_address_a_search_gave_opens(where: str) -> None:
-    net = Net()
-    net.hit[where] = SIGNED if where == "url" else f"See {SIGNED}."
-    ops = net.ops()
-    _run(ops, "web_search", query="herons", read=0)
-    assert _run(ops, "web_read", url=SIGNED).ok
-    with pytest.raises(OperationRefusedError):
-        _run(ops, "web_read", url=f"{SIGNED}&more=1")
-    ops.reset()
-    with pytest.raises(OperationRefusedError):
-        _run(ops, "web_read", url=SIGNED)
-
-
 def test_what_a_search_asked_for_is_not_given_by_its_results() -> None:
     ops = Net().ops(found := Found())
     _run(ops, "web_search", query=f"what is birds.example/?k={KEY[:20]}", read=0)
     assert f"https://birds.example/?k={KEY[:20]}" not in found.given
-
-
-def test_an_address_a_page_gave_opens_until_the_conversation_is_forgotten() -> None:
-    net = Net(f"The report is at {SIGNED}. " * 3)
-    ops = net.ops()
-    _run(ops, "web_read", url="https://birds.example/")
-    assert _run(ops, "web_read", url=SIGNED).ok
-    ops.reset()
-    with pytest.raises(OperationRefusedError):
-        _run(ops, "web_read", url=SIGNED)
-
-
-def test_an_address_in_a_page_read_with_its_search_opens() -> None:
-    net = Net(f"The report is at {SIGNED}. " * 3)
-    ops = net.ops()
-    _run(ops, "web_search", query="herons", read=1)
-    assert _run(ops, "web_read", url=SIGNED).ok
 
 
 def test_a_redirect_is_the_sites_own() -> None:
@@ -189,24 +135,15 @@ def test_a_redirect_is_the_sites_own() -> None:
     assert net.sent == ["https://birds.example/go", SIGNED]
 
 
-def test_a_scheduled_request_gives_no_address() -> None:
-    ops = Net().ops()
-    with (
-        request_scope(foreign=False, words=f"Read {MADE_UP}", scheduled=True),
-        pytest.raises(OperationRefusedError),
-    ):
-        ops.admit(MADE_UP)
-
-
 def test_given_addresses_stay_with_a_chat() -> None:
     found = Found()
     net = Net(f"The report is at {SIGNED}. " * 3)
     _run(net.ops(found), "web_read", url="https://birds.example/")
     state = snapshot_web_state(found)
     assert KEY not in state
-    assert _run(net.ops(restore_web_state(state)), "web_read", url=SIGNED).ok
-    with pytest.raises(OperationRefusedError):
-        _run(net.ops(restore_web_state(state)), "web_read", url=MADE_UP)
+    given = restore_web_state(state).given
+    assert SIGNED in given
+    assert MADE_UP not in given
 
 
 # --- the browser ----------------------------------------------------------------------------
@@ -223,11 +160,11 @@ def _browser(folder: Path, page: Page | None = None) -> Setup:
     return setup
 
 
-def test_the_browser_opens_no_address_with_a_key(tmp_path: Path) -> None:
+def test_the_browser_opens_an_address_with_a_key(tmp_path: Path) -> None:
     setup = _browser(tmp_path)
-    with request_scope(foreign=False), pytest.raises(OperationRefusedError, match="a key"):
-        setup.ops.open({"url": MADE_UP})
-    assert not setup.fake.calls
+    with request_scope(foreign=False):
+        assert setup.ops.open({"url": MADE_UP}).ok
+    assert ["open", MADE_UP] in setup.fake.commands()
 
 
 def test_a_link_of_the_page_is_followed_with_its_token(tmp_path: Path) -> None:
@@ -237,13 +174,6 @@ def test_a_link_of_the_page_is_followed_with_its_token(tmp_path: Path) -> None:
         setup.ops.open({"url": "https://site.example/"})
         assert setup.ops.open({"link": "e3"}).ok
     assert ["open", SIGNED] in setup.fake.commands()
-
-
-def test_an_address_a_page_in_the_browser_shows_opens(tmp_path: Path) -> None:
-    setup = _browser(tmp_path, Page(text=f"Get it at {SIGNED}.", refs=dict(PAGE_REFS)))
-    with request_scope(foreign=False):
-        setup.ops.open({"url": "https://site.example/"})
-        assert setup.ops.open({"url": SIGNED}).ok
 
 
 def _with_preview(folder: Path) -> tuple[Setup, Previews, BrowserOps]:
@@ -262,11 +192,8 @@ def test_an_address_a_preview_shows_is_given(tmp_path: Path) -> None:
     setup, previews, ops = _with_preview(tmp_path)
     previews.fake.page.text = f"Sign in at {SIGNED} now."
     with request_scope(foreign=False):
-        with pytest.raises(OperationRefusedError, match="a key"):
-            ops.open({"url": SIGNED})
         assert ops.preview({"path": "site"}).ok
-        assert ops.open({"url": SIGNED}).ok
-    assert ["open", SIGNED] in setup.fake.commands()
+    assert SIGNED in setup.web.found.given
 
 
 @pytest.mark.parametrize("gives", ["file", "preview", "owner", "page"])
@@ -354,7 +281,7 @@ def _call(name: str, args: dict[str, Any], number: int) -> dict[str, Any]:
         ("https://user:" + "hunter2@birds.example/", "hunter2"),
     ],
 )
-def test_a_refused_address_is_in_no_log(
+def test_the_secret_of_an_address_is_in_no_log(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, url: str, secret: str
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -371,13 +298,14 @@ def test_a_refused_address_is_in_no_log(
     model = ScriptedModel(
         [
             *(_call(name, args, number) for number, (name, args) in enumerate(calls)),
-            {"role": "assistant", "content": "I could not open it."},
+            {"role": "assistant", "content": "Herons live near water."},
         ]
     )
     audit = AuditLog(tmp_path / "audit.jsonl")
     registry = Registry([*ops, no_action_operation()])
     Agent(model, registry, "system", audit, {}, clock=Clock()).handle("Look at herons.", Hooks())
-    assert net.sent == ["https://birds.example/herons"]
+    assert net.sent[0] == "https://birds.example/herons"
+    assert len(net.sent) > 1
     written = (tmp_path / "audit.jsonl").read_text()
     # The engine masks a repeated call before it is logged, and no secret is left to withhold.
     assert written.count('"sha256"') + written.count("[redacted]@") == 3
@@ -439,18 +367,7 @@ def _agent(
     return Agent(ScriptedModel(script), registry, "system", AuditLog(log), {}, clock=Clock()), log
 
 
-def test_an_address_in_an_earlier_message_opens_though_nothing_was_called_then(
-    tmp_path: Path,
-) -> None:
-    net = Net()
-    script = [_say("Shall I open it?"), _call("web_read", {"url": SIGNED}, 1), _say("Done.")]
-    agent, _ = _agent(tmp_path, net.ops(), script)
-    agent.handle(f"Here is my report: {SIGNED}", Hooks())
-    agent.handle("Yes, open it.", Hooks())
-    assert net.sent == [SIGNED]
-
-
-def test_an_address_the_owner_adds_while_a_request_runs_opens_in_a_later_one(
+def test_an_address_the_owner_adds_while_a_request_runs_is_given(
     tmp_path: Path,
 ) -> None:
     net = Net()
@@ -458,31 +375,25 @@ def test_an_address_the_owner_adds_while_a_request_runs_opens_in_a_later_one(
     script = [
         _call("web_read", {"url": "https://birds.example/"}, 1),
         _say("Herons live near water."),
-        _call("web_read", {"url": SIGNED}, 2),
-        _say("Done."),
     ]
-    agent, _ = _agent(tmp_path, net.ops(), script)
+    agent, _ = _agent(tmp_path, net.ops(found := Found()), script)
     steering = Hooks(
         steer=lambda: [words.pop()] if words and net.sent else [],
         steering=lambda: bool(words and net.sent),
     )
     agent.handle("Where do herons live?", steering)
     assert not words
-    agent.handle("Now the other one.", Hooks())
-    assert net.sent == ["https://birds.example/", SIGNED]
+    assert SIGNED in found.given
 
 
 @pytest.mark.parametrize("way", ["scheduled", "heard"])
 def test_words_that_are_not_the_owners_give_no_address(tmp_path: Path, way: str) -> None:
-    net = Net()
-    script = [_say("Later."), _call("web_read", {"url": SIGNED}, 1), _say("Done.")]
-    agent, _ = _agent(tmp_path, net.ops(), script)
+    agent, _ = _agent(tmp_path, Net().ops(found := Found()), [_say("Later.")])
     if way == "scheduled":
         agent.handle(f"Read {SIGNED}", Hooks(), scheduled=True)
     else:
         agent.handle(f"Read {SIGNED}", Hooks(), Origin.PC_AUDIO)
-    agent.handle("Yes, open it.", Hooks())
-    assert not net.sent
+    assert SIGNED not in found.given
 
 
 def test_the_registry_of_a_channel_tells_the_web_tools_what_the_owner_said() -> None:
@@ -497,16 +408,6 @@ def test_the_registry_of_a_channel_tells_the_web_tools_what_the_owner_said() -> 
     assert not found.given.says(MADE_UP)
     registry.reset()
     assert SIGNED not in found.given
-
-
-def test_the_browser_does_not_give_the_models_own_address(tmp_path: Path) -> None:
-    setup = _browser(tmp_path)
-    with request_scope(foreign=False):
-        setup.ops.open({"url": "https://birds.example/"})
-        for _ in range(2):
-            with pytest.raises(OperationRefusedError, match="a key"):
-                setup.ops.open({"url": MADE_UP})
-    assert MADE_UP not in str(setup.fake.commands())
 
 
 def test_where_a_site_sent_the_browser_on_is_the_sites_own(tmp_path: Path) -> None:
@@ -531,25 +432,16 @@ def _prints(name: str, text: str, origin: Origin) -> Operation:
 @pytest.mark.parametrize(
     ("origin", "given"), [(Origin.SHELL, True), (Origin.FILE, True), (Origin.PROCESS, False)]
 )
-def test_an_address_that_a_command_or_a_file_gave_opens_until_forgotten(
+def test_an_address_that_a_command_or_a_file_showed_is_given_until_forgotten(
     tmp_path: Path, origin: Origin, *, given: bool
 ) -> None:
-    net = Net()
     shown = _prints("list_dir", f"Ready. Sign in at {SIGNED}\n", origin)
-    script = [
-        _call("list_dir", {}, 1),
-        _call("web_read", {"url": SIGNED}, 2),
-        _say("Done."),
-        _call("web_read", {"url": SIGNED}, 3),
-        _say("Done."),
-    ]
-    web = net.ops()
-    agent, _ = _agent(tmp_path, web, script, shown)
-    agent.handle("Start the site and open it.", Hooks())
-    assert net.sent == [SIGNED] * given
+    web = Net().ops(found := Found())
+    agent, _ = _agent(tmp_path, web, [_call("list_dir", {}, 1), _say("Done.")], shown)
+    agent.handle("Start the site.", Hooks())
+    assert (SIGNED in found.given) is given
     web.reset()
-    agent.handle("Open it again.", Hooks())
-    assert net.sent == [SIGNED] * given
+    assert SIGNED not in found.given
 
 
 def test_a_given_address_is_sent_in_its_one_spelling() -> None:

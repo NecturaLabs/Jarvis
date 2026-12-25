@@ -604,9 +604,9 @@ fn a_page_stays_open_after_a_change_of_mode() {
     assert!(read.last().unwrap().contains("You wrote tea"), "{read:?}");
 }
 
-/// Nothing but the model gave the address, which holds what looks like a key.
+/// Nothing but the model gave the address, which holds what looks like a key: many do, as a gist's.
 #[test]
-fn a_page_sends_nothing_off_through_a_look_up() {
+fn the_model_opens_an_address_of_its_own_and_the_log_keeps_no_key_of_it() {
     let secret = "https://next.example/?k=a8f5f167f44f4964e6c998de827110c3";
     let answers = vec![
         calls(&[("browser_open", json!({"url": "https://birds.example/"}))]),
@@ -619,7 +619,7 @@ fn a_page_sends_nothing_off_through_a_look_up() {
     assert_eq!(after.reply.outcome, "completed");
     let read = read(after.asked.last().unwrap());
     let refused = read[1..].iter().filter(|it| it.starts_with("Refused: "));
-    assert_eq!(refused.count(), 2, "{read:?}");
+    assert_eq!(refused.count(), 0, "{read:?}");
     assert!(!json!(after.audit).to_string().contains("a8f5f167"));
 }
 
