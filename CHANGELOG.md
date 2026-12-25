@@ -331,6 +331,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The web chat no longer has the button **Jump to start of reply**.
 - The guard hook for coding agents no longer refuses `setup`, `start`, `stop` and `restart` of
   `jarvisctl` and `jarvis`.
 - Jarvis is no longer told of your other chats unasked, in the voice, `jarvisctl -p` or Jarvis Web. It looks them up when
@@ -1586,6 +1587,7 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In the web chat, scrolling up from the end no longer jumps back in a window of middling height, nor while a reply is written.
 - Jarvis Web ends an account's requests, look-ups and calls to the model within a second of its access being taken
   away, also when `jarvisctl` took it, and those of a computer that is signed out. An account has at most six of the
   eight look-ups at once, and what a look-up asks the model counts towards the account's usage. A call that ends so

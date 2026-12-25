@@ -219,6 +219,49 @@ const tests = {
     await settle();
     assert(Math.abs(conversation().scrollTop - 500) < 60, "one chat's place moved the reader in the next chat");
   },
+  async scrollUp() {
+    // The last reply is a little taller than the conversation, as in a window of middling height.
+    const reply = { ...messages[1], id: "last", turn: 41, content: "A paragraph of the last reply.\n\n".repeat(Math.ceil(innerHeight / 36)) };
+    chat({ messages: [...messages, reply] });
+    await wait(() => conversation()?.scrollHeight > 2000, "the chat was not drawn");
+    await settle();
+    const height = conversation().clientHeight;
+    const last = document.querySelector('[aria-label="Messages"]')!.lastElementChild!;
+    assert(last.clientHeight > height, `the reply is too short for this test: ${last.clientHeight} in ${height}`);
+    for (let step = 0; step < 24; step++) {
+      const before = conversation().scrollTop;
+      conversation().scrollTop = before - 12;
+      await settle();
+      assert(Math.abs(conversation().scrollTop - (before - 12)) < 2, `step ${step} up went from ${before} to ${conversation().scrollTop}`);
+      assert(conversation().clientHeight === height, `step ${step} up changed the height from ${height} to ${conversation().clientHeight}`);
+    }
+    // A reply that is still written does not pull a reader back who went up by one small step.
+    const growing = (parts: number) => ({ ...reply, id: "live", turn: 42, streaming: true, content: "Another paragraph of it.\n\n".repeat(parts) });
+    chat({ messages: [...messages, reply, growing(12)], busy: true });
+    await settle();
+    const away = () => conversation().scrollHeight - conversation().scrollTop - conversation().clientHeight;
+    assert(away() < 2, "a new reply is not followed");
+    conversation().scrollTop -= 30;
+    await settle();
+    const place = conversation().scrollTop;
+    chat({ messages: [...messages, reply, growing(20)], busy: true });
+    await settle();
+    assert(Math.abs(conversation().scrollTop - place) < 2, `the reply pulled the reader from ${place} to ${conversation().scrollTop}`);
+    await wait(() => button("Resume scrolling"), "no way back to the end");
+    press(button("Resume scrolling"));
+    await settle();
+    chat({ messages: [...messages, reply, growing(30)], busy: true });
+    await settle();
+    assert(away() < 2, "the reply is not followed again");
+    // So does going back down to the end by hand.
+    conversation().scrollTop -= 30;
+    await settle();
+    conversation().scrollTop += 30;
+    await settle();
+    chat({ messages: [...messages, reply, growing(40)], busy: true });
+    await settle();
+    assert(away() < 2, "the reply is not followed after a scroll back to the end");
+  },
   async openChat() {
     let down = false;
     const visited: string[] = [];

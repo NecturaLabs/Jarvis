@@ -530,6 +530,7 @@ export function ChatView({
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const messageListRef = React.useRef<HTMLOListElement | null>(null);
   const followRef = React.useRef(true);
+  const lastTopRef = React.useRef(0);
   const lastViewRef = React.useRef(chatViewKey);
   const lastStreamRef = React.useRef<string | undefined>(undefined);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -729,7 +730,6 @@ export function ChatView({
     if (failedRef.current && !loadError && !isMobileLayout && document.activeElement === document.body) inputRef.current?.focus();
     failedRef.current = Boolean(loadError);
   }, [loadError, isMobileLayout, inputRef]);
-  const [canJumpBack, setCanJumpBack] = React.useState(false);
   const placedRef = React.useRef<number | null>(null);
   const placedCountRef = React.useRef<number | null>(null);
   const hasMessages = !chatLoading && messages.length > 0;
@@ -742,20 +742,21 @@ export function ChatView({
       return;
     }
     if (followRef.current) el.scrollTop = el.scrollHeight;
-    const reply = messageListRef.current?.lastElementChild;
-    setCanJumpBack(Boolean(reply && reply.clientHeight > el.clientHeight &&
-      reply.getBoundingClientRect().top < el.getBoundingClientRect().top - 64));
     setShowJump(!followRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 64);
   }, [hasMessages]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el || !hasMessages) return;
-    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+    const away = el.scrollHeight - el.scrollTop - el.clientHeight;
+    // One small step up is enough to stop: a reply that is still written would pull the reader back.
+    const isGoingUp = el.scrollTop < lastTopRef.current && away > 2;
+    lastTopRef.current = el.scrollTop;
+    followRef.current = !isGoingUp && away <= 64;
     // A reply still being written grows below the place, so the place would not be there afterwards.
     if (chatId && (followRef.current || streamId)) readingPlaces.delete(chatId);
     else if (chatId) readingPlaces.set(chatId, { fromEnd: el.scrollHeight - el.scrollTop, count: messages.length });
-    setShowJump(!followRef.current);
+    setShowJump(away > 64);
   };
 
   React.useLayoutEffect(() => {
@@ -1350,16 +1351,6 @@ export function ChatView({
           )}
         </div>
 
-        {!showJump && canJumpBack && latest?.role === "assistant" && !isStreaming ? (
-          <button type="button" className="jump-to-start self-center mb-2 min-h-9 pointer-coarse:min-h-11 shrink-0 rounded-full border border-border bg-elevated px-3 text-xs whitespace-nowrap text-foreground shadow-float"
-            onClick={() => {
-              const question = messageListRef.current?.lastElementChild?.previousElementSibling;
-              followRef.current = false;
-              (question ?? messageListRef.current?.lastElementChild)?.scrollIntoView({ block: "start" });
-            }}>
-            Jump to start of reply
-          </button>
-        ) : null}
         {showJump ? <JumpToBottom streaming={isStreaming} onJump={scrollToBottom} /> : null}
       </div>
 

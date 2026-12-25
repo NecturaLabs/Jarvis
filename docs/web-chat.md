@@ -1178,7 +1178,7 @@ the workspace. Memory searches and draft text stay out of the URL.
 Each chat keeps its unsent text and images while you switch conversations in the same
 tab. A new chat has a separate draft. **Ask Jarvis** adds the file’s workspace path to your draft.
 Long conversations show recent turns first and fill in earlier turns as the browser
-has time. Use **Jump to start of reply** to reread the question and answer.
+has time.
 
 Charts support tap-to-inspect tooltips and
 stacked legends on narrow viewports, while tables and diagrams scroll horizontally without

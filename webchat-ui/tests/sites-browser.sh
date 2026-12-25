@@ -40,4 +40,4 @@ run_cases consent profile reviewPending device pause usage phoneSettings tooltip
 # A plain script has no module address: the page only reads it for the wake-word worker, unused here.
 bun build tests/page.browser.tsx --outfile "${root}/site.js" --target browser --format=iife \
   --define import.meta.env="{}" --define import.meta.url='"file:///"'
-run_cases windows todos chatFailure readingPlace openChat firstReply maintenance terms 'noAccess&access=denied'
+run_cases windows todos chatFailure readingPlace scrollUp openChat firstReply maintenance terms 'noAccess&access=denied'
