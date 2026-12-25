@@ -560,8 +560,8 @@ and a site that links to one does not publish.
 
 ### Conditional changes
 
-All chats in a profile use the same workspace. A targeted edit needs its exact unique passage
-in a delivered page of the current file. Appending, replacing or deleting an existing file still
+All chats in a profile use the same workspace. A targeted edit needs its exact passage, which
+the file holds once. Appending, replacing or deleting an existing file still
 requires a complete read. When the model first proposes a write or
 command, the server checks the request with the same model. The model identifies the requested actions, named project and any explicit request for sharing.
 The check cannot use workspace tools and does not see file contents or web results. It uses a

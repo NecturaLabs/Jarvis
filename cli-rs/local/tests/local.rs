@@ -1435,6 +1435,41 @@ fn a_check_that_needs_a_shell_runs_as_one() {
     }
 }
 
+/// Names to fill in, a change of folder and a variable in front mean something to a shell alone.
+#[cfg(unix)]
+#[test]
+fn what_only_a_shell_understands_works_in_a_check() {
+    for (script, shown) in [
+        ("cat notes/*.md", "first\nsecond"),
+        ("cat notes/?.md", "first\nsecond"),
+        ("cd notes && cat a.md", "first"),
+        ("KIND=b sh -c 'cat notes/$KIND.md'", "second"),
+        ("LC_ALL=C cat notes/a.md", "first"),
+        ("export KIND=b && cat notes/b.md", "second"),
+    ] {
+        let f = Fixture::new();
+        let mut l = f.local("yolo", false);
+        fs::create_dir(f.root.join("notes")).unwrap();
+        fs::write(f.root.join("notes/a.md"), "first\n").unwrap();
+        fs::write(f.root.join("notes/b.md"), "second\n").unwrap();
+        let args = json!({"mode":"check","command":script});
+        let result = call(&mut l, "run_command", args);
+        assert_eq!(result["ok"], true, "{script}: {result}");
+        assert_eq!(result["command_mode"], "shell", "{script}");
+        assert!(result["text"].as_str().unwrap().contains(shown), "{result}");
+    }
+    // In quotes the same marks are plain text, and the check stays one.
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let args = json!({"mode":"check","command":"printf '%s' '*.md' \"a?\" a~"});
+    let result = call(&mut l, "run_command", args);
+    assert_eq!(result["command_mode"], "check", "{result}");
+    assert!(
+        result["text"].as_str().unwrap().contains("*.mda?a~"),
+        "{result}"
+    );
+}
+
 /// One command that fails to start as asked ends no request and shuts out no other command.
 #[test]
 fn a_shell_that_fails_leaves_the_other_commands_open() {
@@ -2066,6 +2101,33 @@ fn rereading_part_of_a_changed_file_is_enough_to_edit_it() {
     call(&mut l, "search_files", json!({"path":"app","query":"2"}));
     let result = call(&mut l, "write_file", change);
     assert_eq!(result["ok"], true, "{result}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_a_command_printed_whole_can_be_replaced_in_one_call() {
+    let f = Fixture::new();
+    let mut l = f.local("yolofr", false);
+    fs::write(f.root.join("one"), "def one():\n    pass\n").unwrap();
+    fs::write(f.root.join("two"), "def two():\n    pass\n").unwrap();
+    fs::write(f.root.join("empty"), "").unwrap();
+    let print = |script: &str| json!({"command":script});
+    call(&mut l, "run_command", print("cat one; head -n 1 two"));
+    let new = |path: &str| json!({"path":path,"mode":"create","content":"new\n"});
+    for path in ["one", "empty"] {
+        let result = call(&mut l, "write_file", new(path));
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(fs::read_to_string(f.root.join(path)).unwrap(), "new\n");
+    }
+    // Of this one only a part was shown.
+    let result = call(&mut l, "write_file", new("two"));
+    assert_eq!(result["ok"], false, "{result}");
+
+    // What somebody else wrote since then was not shown.
+    call(&mut l, "run_command", print("cat two"));
+    fs::write(f.root.join("two"), "def two():\n    return 2\n").unwrap();
+    let result = call(&mut l, "write_file", new("two"));
+    assert_eq!(result["ok"], false, "{result}");
 }
 
 #[test]

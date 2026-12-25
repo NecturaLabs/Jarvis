@@ -372,7 +372,8 @@ Within one request, Jarvis can append to or make an exact edit in a file it
 created without reading it back while the bytes still match. The file can
 mention its own name. Approvals and the 256 KiB limit still apply. An exact edit
 needs a fragment that is in the file once, to the letter, and no read before it. To
-replace or continue any other file Jarvis reads it first or shows a diff for review. In Auto-accept edits and both YOLO modes, a match
+replace or continue any other file Jarvis reads it first or shows a diff for review. A command that printed the whole file
+counts as a read. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
@@ -427,7 +428,8 @@ command runner rejects direct attempts to stop processes by name with
 `pkill` or `killall`.
 
 Direct checks run one executable with arguments. An exit code describes that
-process alone. To check a rendered measurement, run the production build as a
+process alone. What only a shell understands, such as `*`, `cd` or a variable set
+in front, runs as a shell command. To check a rendered measurement, run the production build as a
 direct check and open its fresh output directory. An older build is available
 for inspection but cannot verify the current project. A shell pipeline can hide an earlier failure. After a timeout, check
 the files before continuing. Jarvis records which project entries changed and flags

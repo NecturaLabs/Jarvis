@@ -356,11 +356,17 @@ impl Local {
         }
         let automatic = !self.editor && (self.mode.automatic() || self.mode == crate::Mode::Auto);
         let mut normalized = normalized(args, &label, automatic, old)?;
-        // Whoever read the file knows it exists, so a whole new text is meant to replace it.
+        // Whoever read the file, or had a command print it whole, knows it exists, so a whole new
+        // text is meant to replace it. An empty file has nothing to lose.
+        let read = self.turn.inspections.get(&label).map(|seen| &seen.revision);
+        let shown = |old: &str| {
+            let old = old.trim();
+            old.is_empty() || self.turn.printed.iter().any(|text| text.contains(old))
+        };
         if automatic
             && normalized["mode"].as_str().unwrap_or("create") == "create"
-            && let (Some((_, now)), Some(seen)) = (&before, self.turn.inspections.get(&label))
-            && seen.revision == now.revision
+            && let (Some((_, now)), Some(old)) = (&before, old)
+            && (read == Some(&now.revision) || shown(old))
         {
             normalized["mode"] = json!("write");
         }

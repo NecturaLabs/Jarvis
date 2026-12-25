@@ -27,7 +27,24 @@ pub(crate) fn needs_shell(script: &str) -> bool {
     parse(script, true).is_err_and(|error| error.reason == "shell_only")
 }
 
+/// Whether a first word is no program: a change to the shell itself, or a variable set for what follows.
+fn shell_word(word: &str) -> bool {
+    const BUILT_IN: [&str; 14] = [
+        "cd", "export", "source", ".", "set", "unset", "eval", "alias", "ulimit", "umask", "wait",
+        "pushd", "popd", "shopt",
+    ];
+    let sets = word.split_once('=').is_some_and(|(name, _)| {
+        !name.starts_with(|c: char| c.is_ascii_digit())
+            && !name.is_empty()
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    sets || BUILT_IN.contains(&word)
+}
+
 fn check_words(words: &[String], check: bool) -> Result<()> {
+    if check && words.first().is_some_and(|word| shell_word(word)) {
+        return Err(shell_only());
+    }
     for word in words {
         let name = word
             .rsplit(['\\', '/'])
@@ -107,6 +124,10 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
                 return Err(shell_only());
             }
             break;
+        }
+        // Names to fill in and the home folder: passed on as they are, no program would find them.
+        if check && quote.is_none() && (matches!(ch, '*' | '?') || ch == '~' && !started) {
+            return Err(shell_only());
         }
         let control = "|;&<>\n()".contains(ch);
         if quote.is_some() || !control && !ch.is_whitespace() {
@@ -456,6 +477,9 @@ impl Local {
             stages = vec![stage];
         }
         let mut result = self.run_stages(&stages, way, cancel);
+        self.turn
+            .printed
+            .extend(result["text"].as_str().map(str::to_owned));
         let new = if self.allowed() {
             self.inventory(&AtomicBool::new(false))
         } else {

@@ -257,6 +257,8 @@ struct Turn {
     /// What of each file the model has in front of it.
     given: HashMap<String, pages::Given>,
     entries: HashMap<String, String>,
+    /// What the commands of this request printed, as the model was shown it.
+    printed: Vec<String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
     /// Files whose replacement by a much shorter text was questioned, and in which message.
