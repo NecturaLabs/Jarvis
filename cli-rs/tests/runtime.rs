@@ -1575,43 +1575,36 @@ fn oversized_final_call_gets_a_specific_correction_without_executing() {
 }
 
 #[test]
-fn only_started_commands_release_file_reads_and_preserve_other_duplicate_guards() {
-    for started in [false, true] {
-        let (tmp, mut client, socket) = fixture();
-        fs::write(tmp.path().join("project/code"), "intact").unwrap();
-        let read = call("read_file", json!({"path":"code"}));
-        let list = call("list_files", json!({}));
-        let command = if started {
-            json!({"mode":"check","command":"true"})
-        } else {
-            json!({"mode":"check","command":42})
-        };
-        let server = serve(
-            socket,
-            vec![
-                read.clone(),
-                list.clone(),
-                call("run_command", command),
-                read,
-                list,
-                json!({"role":"assistant","content":"No changes requested."}),
-            ],
-        );
-        let output = client
-            .args(["--agent", "--yolo", "-p", "Inspect code and run a check."])
-            .output()
-            .unwrap();
-        let data: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let steps = &data["tool_outcomes"];
-        assert_eq!(steps[2]["started"], started, "{steps}");
-        assert_eq!(
-            steps[3]["outcome"],
-            if started { "ok" } else { "repeated" },
-            "{steps}"
-        );
-        assert_eq!(steps[4]["outcome"], "repeated", "{steps}");
-        assert_eq!(server.join().unwrap().len(), 6);
-    }
+fn a_look_or_a_command_can_be_made_again() {
+    let (tmp, mut client, socket) = fixture();
+    fs::write(tmp.path().join("project/code"), "intact").unwrap();
+    let read = call("read_file", json!({"path":"code"}));
+    let list = call("list_files", json!({}));
+    let command = call("run_command", json!({"mode":"check","command":"true"}));
+    let server = serve(
+        socket,
+        vec![
+            read.clone(),
+            list.clone(),
+            command.clone(),
+            read,
+            list,
+            command,
+            json!({"role":"assistant","content":"No changes requested."}),
+        ],
+    );
+    let output = client
+        .args(["--agent", "--yolo", "-p", "Inspect code and run a check."])
+        .output()
+        .unwrap();
+    let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let steps = data["tool_outcomes"].as_array().unwrap();
+    assert_eq!(steps.len(), 6);
+    assert!(
+        steps.iter().all(|step| step["outcome"] == "ok"),
+        "{steps:?}"
+    );
+    assert_eq!(server.join().unwrap().len(), 7);
 }
 
 #[test]

@@ -495,22 +495,13 @@ impl Local {
         if recorded {
             let _ = self.journal.finish(status, &changed, gaps);
         }
-        let mut note = if moved {
-            String::new()
-        } else if check {
-            "Direct process exit only. Confirm tests ran and inspect failures.".to_owned()
-        } else {
-            "Shell exit only. Pipeline stages are unverified.".to_owned()
-        };
+        let mut note = vec![];
         if result["truncated"] == true {
-            note.push_str(" Output truncated.");
+            note.push("Output truncated.".to_owned());
         }
-        note.push_str(&format!(
-            " {} project changes observed. Shell changes cannot be restored.",
-            changed.len()
-        ));
-        if gaps {
-            note.push_str(" Inventory incomplete.");
+        if !changed.is_empty() {
+            let s = if changed.len() == 1 { "" } else { "s" };
+            note.push(format!("{} project change{s} observed.", changed.len()));
         }
         if check && status == "ok" && !old.cut && !new.cut {
             let builds: Vec<_> = new
@@ -521,11 +512,8 @@ impl Local {
                 .collect();
             result["builds"] = json!(builds);
         }
-        if let Some(said) = result["note"].as_str() {
-            note.push(' ');
-            note.push_str(said);
-        }
-        result["note"] = json!(note);
+        note.extend(result["note"].as_str().map(str::to_owned));
+        result["note"] = json!(note.join(" "));
         result["changes"] = json!(changed.len());
         result["changed"] = json!(&changed[..changed.len().min(50)]);
         result["incomplete"] = json!(gaps);

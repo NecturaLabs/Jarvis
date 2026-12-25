@@ -44,12 +44,13 @@ pub(crate) fn mismatch(op: &str) -> Error {
     )
 }
 pub(crate) fn page_note(revision: &str, offset: usize, more: bool, op: &str) -> String {
-    let end = if more {
-        format!("Truncated. Continue with offset={offset} and this revision.")
-    } else {
-        "Complete.".into()
-    };
-    format!("Local revision {revision} for {}. {end}", cursor(op))
+    if !more {
+        return "Complete.".into();
+    }
+    format!(
+        "Truncated. Continue with offset={offset} and revision={revision} ({}).",
+        cursor(op)
+    )
 }
 
 pub struct Inspection {
@@ -57,8 +58,8 @@ pub struct Inspection {
     /// How far it was read without a gap from its start.
     pub end: usize,
     pub message: u64,
-    /// The parts that were read: the start and end of each, and in which message.
-    pub(crate) pages: Vec<(usize, usize, u64)>,
+    /// The parts that were read: the start and end of each.
+    pub(crate) pages: Vec<(usize, usize)>,
 }
 
 impl Inspection {
@@ -69,19 +70,6 @@ impl Inspection {
             message: 0,
             pages: vec![],
         }
-    }
-    /// Whether the messages before this one read all of a part.
-    fn shows(&self, from: usize, to: usize, message: u64) -> bool {
-        let mut at = from;
-        while at < to {
-            let holds =
-                |page: &&(usize, usize, u64)| page.0 <= at && at < page.1 && page.2 < message;
-            match self.pages.iter().filter(holds).map(|page| page.1).max() {
-                Some(end) => at = end,
-                None => return false,
-            }
-        }
-        true
     }
 }
 
@@ -399,18 +387,17 @@ impl Local {
                         "Only part of this file was read. Read the rest before replacing it, or change one part with mode=edit.",
                     ));
                 }
-                let passage = normalized["find"].as_str().unwrap_or_default();
-                let shown = mode == "edit"
-                    && current_read
-                    && (old.and_then(|s| s.find(passage)))
-                        .is_some_and(|at| seen.shows(at, at + passage.len(), self.turn.message));
-                ready = shown || known && seen.message < self.turn.message;
+                ready = known && seen.message < self.turn.message;
             } else if let Some(rev) = self.turn.entries.get(&label)
                 && Some(rev) != current
             {
                 return Err(Error::stale());
             }
         }
+        // Whoever has a passage right to the letter has seen it, wherever that was.
+        let passage = normalized["find"].as_str().filter(|find| !find.is_empty());
+        ready |= mode == "edit"
+            && passage.is_some_and(|find| old.is_some_and(|s| s.matches(find).count() == 1));
         if before.as_ref().is_some_and(|(_, i)| i.mode & 0o222 == 0) {
             return Err(Error::invalid("File is read-only."));
         }
@@ -540,7 +527,10 @@ impl Local {
             )));
         }
         if before.as_ref().is_some_and(|(bytes, _)| *bytes == stored) {
-            return Err(Error::new("stale", "stale", "Already matches. No change."));
+            return Ok(
+                json!({"ok":true,"path":label,"bytes":stored.len(),"acted":false,"changes":0,
+                "changed":[],"text":format!("{label} holds exactly this already. Nothing changed.")}),
+            );
         }
         if self.one_shot && self.mode == crate::Mode::Ask && replace {
             self.turn.refused.insert(label);
@@ -562,11 +552,7 @@ impl Local {
             return Err(Error::new(
                 "stale",
                 "read_required",
-                if mode == "edit" {
-                    "Read the part of the current file that holds this passage before changing it."
-                } else {
-                    "Read the whole current file before editing."
-                },
+                "Read the whole current file before editing.",
             ));
         }
         let append = mode == "append";

@@ -114,6 +114,9 @@ pub(super) struct Turn {
     #[serde(default)]
     pub(super) over: bool,
     pub(super) evidence: HashSet<String>,
+    /// How often each command gave the same result since the last change to a file.
+    #[serde(default)]
+    pub(super) runs: HashMap<String, usize>,
     pub(super) inspection_keys: HashSet<String>,
     /// Previews and served sites, allowed again once the files may have changed.
     pub(super) view_keys: HashSet<String>,
@@ -127,6 +130,9 @@ pub(super) struct Turn {
     pub(super) opened_urls: HashSet<String>,
     pub(super) searches: SearchLimits,
 }
+
+/// How often a command may give the same result in one request before it counts as going nowhere.
+const SAME_RUNS: usize = 3;
 
 /// One name for a call. The first part of a guide is the same whether it is asked for by number.
 fn call_key(name: &str, args: &Value) -> String {
@@ -453,8 +459,20 @@ impl Turn {
             let key = json!([name, body]);
             return !self.evidence.insert(digest(&key.to_string()));
         }
+        if name == "write_file" && result["ok"] == true {
+            if result["changes"] == 0 {
+                return true;
+            }
+            self.runs.clear();
+        }
         if result["ok"] == true && matches!(name, "write_file" | "run_command") {
             self.evidence.clear();
+        }
+        if name == "run_command" && result["started"] == true {
+            let key = json!([args["command"], result["exit_code"], result["text"]]);
+            let times = self.runs.entry(digest(&key.to_string())).or_default();
+            *times += 1;
+            return *times > SAME_RUNS;
         }
         result["started"] != true
             && result["dispatched"] != true

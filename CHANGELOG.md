@@ -38,6 +38,14 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   that something was done and nothing ran at all, or nobody knows how it ended.
 - In the terminal client Jarvis is asked to lint code only in a project that has a linter set up. For a single script it used to fetch lint
   rules from the internet and try to install a linter, and then wrote its answer a second time.
+- In the terminal client Jarvis can look at the same thing again and run the same command again. A second look at a folder, or a test
+  run once more without a change, was refused as a duplicate. A command that gives the same result over and over still ends the work.
+- Jarvis changes a passage that it knows to the letter without reading the file again, such as one it saw in the output of a command.
+  Writing what a file holds already is no failure any more.
+- Jarvis reads code with its angle brackets as they are. They came as `&lt;` and `&gt;`, which it copied into edits that then failed.
+  Only what could end the quoted text or pass for a part of the chat is still changed.
+- Results in the terminal client carry shorter notes. A long revision number stood under each file, list and search, and under each
+  command that its exit code verifies little and that no file changed. That note once made Jarvis write a file a second time.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

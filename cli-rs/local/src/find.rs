@@ -5,8 +5,8 @@ use crate::{
     Error, Local, Result,
     encoding::readable,
     files::{SKIP, mismatch, page_note, size},
-    inert,
     places::{Places, unlikely},
+    quoted,
     storage::{Dir, Info, Kind, split},
     trust,
 };
@@ -110,7 +110,7 @@ impl Rows {
             self.count(path, info, &line);
             return;
         }
-        let cost = inert(&line).chars().count() + 1;
+        let cost = quoted(&line).chars().count() + 1;
         if self.entries.len() >= if excerpt.is_some() { 100 } else { 200 }
             || self.used + cost > self.budget.saturating_sub(ROOM)
         {

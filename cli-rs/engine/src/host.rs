@@ -136,6 +136,11 @@ pub trait Workspace {
     fn commands_blocked(&self) -> bool;
     /// Whether the mode lifts the limits on repeating this tool.
     fn unrestricted(&self, name: &str) -> bool;
+    /// Whether the same call of this tool may be made again: to look once more, or to run a command a
+    /// second time. The model knows why. One that brings nothing new over and over ends the work.
+    fn repeats(&self, _name: &str) -> bool {
+        false
+    }
     /// Whether a command does nothing but change files, so the edit mode covers it.
     fn automatic_file_command(&self, args: &Value) -> bool;
     /// Whether this value appears in text the user did not write.

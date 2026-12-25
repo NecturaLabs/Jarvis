@@ -311,7 +311,8 @@ else that looks left over. These are instructions to the model. The client enfor
 only through the permission mode: in Ask mode you approve each command first.
 
 If the conversation loses or shortens a guide page, the client allows one
-reread of that page. File writes and other actions keep their duplicate checks.
+reread of that page. Jarvis can look at the same thing again, run a command again and repeat a file
+write. Other actions keep their duplicate checks.
 
 If a file changes after inspection, the CLI lets Jarvis read its current
 contents before proposing the edit again. A refusal or an uncertain outcome
@@ -352,7 +353,7 @@ those of the Python host to the same answers in what both can do.
 `read_file` gives a part of a file by its lines (`offset` is the first one, `lines` how many). Without them a file of up
 to 12,000 characters comes whole; of a longer one Jarvis gets the first part, how many lines there are, and an outline of
 the rest with line numbers. Lines that a request was given already are not sent again while they are unchanged, unless Jarvis
-asks a second time. To change a passage it is enough to have read that passage.
+asks a second time. To change a passage, that passage to the letter is enough.
 
 A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000
@@ -361,14 +362,14 @@ larger complete call, the CLI splits the text at line or UTF-8 boundaries and
 applies the whole change atomically after review. An incomplete call leaves
 previous chunks intact. The CLI accepts `append: true` as an alternative
 to `mode: "append"` and rejects conflicting modes.
-Local revision numbers are for reading subsequent
-pages of the same file.
+A result names a revision only when it has a next page,
+so that all pages are of the same text.
 
 Within one request, Jarvis can append to or make an exact edit in a file it
 created without reading it back while the bytes still match. The file can
-mention its own name. Approvals and the 256 KiB limit still apply. For other
-edits Jarvis reads the current text or shows a diff for review. An exact edit
-needs a unique fragment. In Auto-accept edits and both YOLO modes, a match
+mention its own name. Approvals and the 256 KiB limit still apply. An exact edit
+needs a fragment that is in the file once, to the letter, and no read before it. To
+replace or continue any other file Jarvis reads it first or shows a diff for review. In Auto-accept edits and both YOLO modes, a match
 that spans the entire file follows the replacement rules. If a file changes during
 approval, read it again.
 
@@ -399,7 +400,8 @@ edits, service changes and commands.
 
 After three consecutive batches of invalid or duplicate calls that never
 started, Jarvis reports what remains. A successful guide read resets the
-count, as does steering. After three failed searches through the same
+count, as does steering. A command that gives the same result for the fourth time, with
+no file written in between, counts like such a call. After three failed searches through the same
 tool without a success in between, Jarvis stops using it until your next
 instruction. This includes searches made when a page has no readable text.
 An empty result counts as a success. Other permitted tools stay available.

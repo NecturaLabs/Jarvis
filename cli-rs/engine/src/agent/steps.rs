@@ -1128,7 +1128,7 @@ impl<H: Host> Runtime<H> {
             }
             // Counted as made even if its result is unknown, so the same action is refused.
             let fresh = (kept.is_some() || allowed && !vetoed)
-                && (state.new_call(name, &args) || kept.is_some());
+                && (state.new_call(name, &args) || kept.is_some() || self.host.repeats(name));
             let timeout = self.host.settings().command_seconds.clamp(1, 3600);
             let shell_timeout = Duration::from_secs(timeout as u64);
             let left = self.deadline(limits);

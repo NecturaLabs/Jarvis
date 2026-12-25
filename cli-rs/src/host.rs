@@ -473,6 +473,11 @@ impl Workspace for Client {
     fn unrestricted(&self, name: &str) -> bool {
         self.local.unrestricted_local(name)
     }
+    fn repeats(&self, name: &str) -> bool {
+        let looks = |name| tools::lookup(name).is_some_and(|tool| tool["effect"] != true);
+        let kept = matches!(name, "todo_write" | "read_guide" | "use_tools");
+        matches!(name, "run_command" | "write_file") || !kept && looks(name)
+    }
     fn automatic_file_command(&self, args: &Value) -> bool {
         self.local.automatic_file_command(args)
     }

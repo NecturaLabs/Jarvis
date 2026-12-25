@@ -81,6 +81,48 @@ fn inert(text: &str) -> String {
     text.replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Whether a text that begins with `<` could end the data it stands in or pass for a part of the chat.
+pub(crate) fn forges(text: &str) -> bool {
+    const TAGS: [&str; 16] = [
+        "data",
+        "persisted-output",
+        "heard",
+        "tool",
+        "function",
+        "parameter",
+        "think",
+        "reasoning",
+        "system",
+        "user",
+        "assistant",
+        "jarvis",
+        "start_of_turn",
+        "end_of_turn",
+        "bos",
+        "eos",
+    ];
+    let name = text[1..].trim_start();
+    let name = name.strip_prefix('/').unwrap_or(name).trim_start();
+    name.starts_with('|')
+        || TAGS.iter().any(|tag| {
+            let start = name.get(..tag.len());
+            start.is_some_and(|start| start.eq_ignore_ascii_case(tag))
+        })
+}
+
+/// Text of a file or a command between the marks of data. Its brackets stay as they are, so that
+/// code reads as it is written, except where they could end the data or pass for a part of the chat.
+pub(crate) fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        out.push_str(if forges(&rest[at..]) { "&lt;" } else { "<" });
+        rest = &rest[at + 1..];
+    }
+    out + rest
+}
+
 fn action_hash(op: &str, args: &Value) -> String {
     // Keep Python's sorted, ASCII-escaped identity even when the application uses preserve_order.
     let mut canonical = json!({"args":args,"op":op});
@@ -223,10 +265,7 @@ struct Turn {
     reviews: HashMap<String, (String, u64)>,
     edit_denied: bool,
     command_stop: bool,
-    seen: HashMap<String, u64>,
-    pages: HashMap<PathBuf, HashSet<String>>,
     denied: HashSet<String>,
-    actions: u64,
     numbers: calc::Sources,
 }
 
@@ -416,17 +455,9 @@ impl Local {
     /// New direction or lost context permits rereading, never replaying effects.
     pub fn revisit_inspections(&mut self) {
         self.turn.given.clear();
-        for key in self.turn.pages.drain().flat_map(|(_, keys)| keys) {
-            self.turn.seen.remove(&key);
-        }
     }
     fn forget_pages(&mut self, path: &std::path::Path) {
         self.turn.given.remove(&self.label(path));
-        if let Some(pages) = self.turn.pages.remove(path) {
-            for key in pages {
-                self.turn.seen.remove(&key);
-            }
-        }
     }
     /// How long a command is waited for unless it says otherwise, and how long at most.
     pub fn set_timeout(&mut self, timeout: Duration, longest: Duration) {
@@ -578,10 +609,7 @@ impl Local {
             ));
         }
         let key = action_hash(name, args);
-        if !self.mode.unrestricted()
-            && (self.turn.seen.get(&key) == Some(&self.turn.actions)
-                || self.turn.denied.contains(&key))
-        {
+        if !self.mode.unrestricted() && self.turn.denied.contains(&key) {
             return Err(Error::new(
                 "repeated",
                 "repeated",
@@ -610,20 +638,6 @@ impl Local {
             self.files(name, args, cancel, approve)
         };
         if let Ok(out) = &result {
-            if out["acted"] == true {
-                self.turn.actions += 1;
-            }
-            if matches!(name, "list_files" | "search_files" | "read_file")
-                && let Ok(path) = self.resolve(
-                    args["path"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("."),
-                )
-            {
-                self.turn.pages.entry(path).or_default().insert(key.clone());
-            }
-            self.turn.seen.insert(key, self.turn.actions);
             self.remember(out);
             if let Some(text) = out["text"].as_str() {
                 self.turn.numbers.stage(text);
@@ -759,7 +773,7 @@ impl Local {
         let text = out["text"].as_str().unwrap_or_default();
         let mut model = match out["origin"].as_str() {
             Some(origin @ ("file" | "shell")) => {
-                format!("<data origin=\"{origin}\">{}</data>", inert(text))
+                format!("<data origin=\"{origin}\">{}</data>", quoted(text))
             }
             _ => inert(text),
         };
@@ -770,7 +784,7 @@ impl Local {
         if let Some(outline) = out["outline"].as_str() {
             model.push_str(&format!(
                 "\nWhat the rest holds, by line:\n<data origin=\"file\">{}</data>",
-                inert(outline)
+                quoted(outline)
             ));
         }
         out["model_text"] = json!(model);

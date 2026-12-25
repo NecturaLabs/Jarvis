@@ -2,8 +2,9 @@
 //! byte. When one ends, a notice waits for the model: for its next step, or for a turn that begins
 //! by itself.
 use crate::{
-    Error, Local, Result, inert,
+    Error, Local, Result,
     process::{Output, Tree},
+    quoted,
 };
 use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
@@ -554,7 +555,7 @@ fn told(table: &mut Table, id: &str, budget: usize) -> Value {
     let (mut text, end) = Output::read(&task.file, from, u64::MAX);
     task.told = end;
     let room = budget.saturating_sub(600);
-    if inert(&text).chars().count() > room {
+    if quoted(&text).chars().count() > room {
         text = Output::shorten(&text, room, &task.file);
     }
     if task.private {
