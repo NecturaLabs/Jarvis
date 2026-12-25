@@ -50,6 +50,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   line, such as that a server listens, ends when the line comes. Jarvis used to wait on for seconds and was then told of the line again.
 - One look at a small project in the terminal client also lists the files in its folders. A search takes a pattern given in the wrong
   field, where the call was refused.
+- Jarvis no longer saves a wish that you never had. It once noted by itself that the user wants compliments, for every later chat. A
+  note now has to share a word with what you wrote in the chat.
+- In the terminal client Jarvis reads its guides beside its first look at the files, not in a step of their own, makes several edits
+  and the test for them in one step, and may run tests to find a cause. It is shown its task list after eight steps of work, no longer
+  after two, and is not told to doubt a search that finds nothing once it changed a file.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

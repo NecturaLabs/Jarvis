@@ -1,8 +1,9 @@
 //! The task list, the linter and the last look over the work, before an answer is final.
 use super::*;
 
-/// Steps of work in a row before the model is shown its unchanged task list.
-pub(super) const STALE_LIST: usize = 2;
+/// Steps of work in a row before the model is shown its unchanged task list. Shown sooner, the list
+/// took a step of its own after every other change.
+pub(super) const STALE_LIST: usize = 8;
 
 impl Turn {
     /// Follow whether the code written so far has been through a linter.

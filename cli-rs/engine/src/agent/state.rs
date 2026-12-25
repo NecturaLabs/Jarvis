@@ -497,7 +497,8 @@ impl Turn {
                 )
             )
     }
-    /// A second look in vain asks for thought, not for a wider search.
+    /// A second look in vain asks for thought, not for a wider search. Once this request changed a file,
+    /// such a look is a check that nothing was left over.
     pub(super) fn fruitless_hint(
         &mut self,
         name: &str,
@@ -520,7 +521,8 @@ impl Turn {
             // Looking around says nothing of whether the search is a good one.
             _ => return None,
         };
-        self.in_vain = if vain { self.in_vain + 1 } else { 0 };
+        let checks = !self.touched.is_empty();
+        self.in_vain = if vain && !checks { self.in_vain + 1 } else { 0 };
         match self.in_vain {
             2 => Some(notes::NOTHING_FOUND),
             // Said again after each further one, as nothing else ends the search.

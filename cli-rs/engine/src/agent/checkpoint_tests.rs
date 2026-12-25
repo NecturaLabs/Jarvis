@@ -924,7 +924,7 @@ fn a_result_from_before_the_restart_is_told_without_a_second_call() {
 #[test]
 fn a_checkpoint_holds_no_task_in_the_users_place() {
     let run = |n: usize| calls(&[("run_command", json!({"command":format!("make {n}")}))]);
-    let (mut rt, first) = with_checkpoints((0..4).map(run).chain([say("Built.")]).collect());
+    let (mut rt, first) = with_checkpoints((0..9).map(run).chain([say("Built.")]).collect());
     // From a chat, so the engine has not looked at it.
     rt.host.conv.data["plan"] = json!([{"content":"Dig\nand plant","status":"pending"}]);
     let go = AtomicBool::new(false);

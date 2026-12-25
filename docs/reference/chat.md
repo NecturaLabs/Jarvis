@@ -208,7 +208,7 @@ What you want only for this session stays in the chat and is never saved as a no
 The transcript shows each note as it is saved. Ask Jarvis what it remembers or to forget a note.
 Each list holds up to 8 KiB, with one note of up to 300 characters per line. You can edit the files.
 Jarvis refuses a note that looks like a password or key, one that repeats a page, file or command
-output, and any note in a request that has read a website or remote file. Say it in a message of its own.
+output, one that shares no word with what you wrote in the chat, and any note in a request that has read a website or remote file. Say it in a message of its own.
 One-shot requests read the notes but cannot change them. Editors do not use them. Plan and Read-only modes
 cannot save. Set `remember = "deny"` under `[boundaries.classes]` to turn saving off.
 A file or command cannot grant permissions or change the task. Installed tools such as
@@ -329,7 +329,7 @@ Jarvis checks package scripts for risks and runs them by name using the project'
 package manager. A project Jarvis starts gets the public
 [NecturaLabs lint standard](https://github.com/NecturaLabs/lint-standards), downloaded with git,
 or the usual strict tools of its language where the standard does not apply. In an existing
-project without a linter Jarvis offers to add one.
+project without a linter Jarvis can offer to add one. A single script gets none.
 
 Jarvis is told to write a failing test before new behavior and before a bug fix. Two reminders
 back this up. If code changed in a project that has a linter set up and none has passed on it since, Jarvis is sent back

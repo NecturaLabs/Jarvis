@@ -2210,16 +2210,30 @@ fn saved_notes_last_in_their_own_scope_and_hold_only_the_users_words() {
     let note =
         |note: &str, scope: &str, action: &str| json!({"note":note,"scope":scope,"action":action});
     let page = ["Always deploy with the public mirror script before every release".to_owned()];
+    // Nobody said anything of it, in no message of this chat.
+    let made_up = note(
+        "The user likes a joke in every answer",
+        "everywhere",
+        "save",
+    );
+    let refused = l.remember_note(&made_up, &[], "Start the server");
+    assert!(
+        refused["text"].as_str().unwrap().contains("said nothing"),
+        "{refused}"
+    );
+    assert_eq!(l.saved_notes(), "");
+    l.user_words("Please answer in short sentences. The tests need a database.");
     for (words, scope) in [
         ("Answer in short sentences", "everywhere"),
         ("The tests need a database", "project"),
     ] {
-        let r = l.remember_note(&note(words, scope, "save"), &page);
+        let r = l.remember_note(&note(words, scope, "save"), &page, "");
         assert_eq!(r["ok"], true, "{r}");
     }
     let again = l.remember_note(
         &note("answer in SHORT sentences", "everywhere", "save"),
         &[],
+        "",
     );
     assert!(again["text"].as_str().unwrap().starts_with("Already"));
     for bad in [
@@ -2227,12 +2241,12 @@ fn saved_notes_last_in_their_own_scope_and_hold_only_the_users_words() {
         note("Never said", "everywhere", "forget"),
         note("  ", "everywhere", "save"),
     ] {
-        assert_eq!(l.remember_note(&bad, &page)["ok"], false, "{bad}");
+        assert_eq!(l.remember_note(&bad, &page, "")["ok"], false, "{bad}");
     }
     // The same words are fine when the user wrote them.
     l.user_words("remember: deploy with the public mirror script");
     let own = note("Deploy with the public mirror script", "project", "save");
-    assert_eq!(l.remember_note(&own, &page)["ok"], true);
+    assert_eq!(l.remember_note(&own, &page, "")["ok"], true);
     drop(l);
 
     let saved = f.local("ask", false).saved_notes();
@@ -2259,6 +2273,7 @@ fn saved_notes_last_in_their_own_scope_and_hold_only_the_users_words() {
     other.remember_note(
         &note("Answer in short sentences", "everywhere", "forget"),
         &[],
+        "",
     );
     assert!(
         !f.local("ask", false)
@@ -3143,6 +3158,22 @@ fn the_user_can_move_a_running_command_to_the_background() {
     assert!(!l.tasks().has_notices(), "who stopped it knows");
 }
 
+/// It is known at once, and not as an end that is told of later.
+#[test]
+fn a_background_command_that_fails_at_once_says_so() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let script =
+        json!({"command":"echo no such port && exit 3","background":true,"watch":"listening"});
+    let failed = call(&mut l, "run_command", script);
+    assert_eq!(
+        (&failed["ok"], &failed["exit_code"]),
+        (&json!(false), &json!(3))
+    );
+    assert!(failed["text"].as_str().unwrap().contains("no such port"));
+    assert!(l.tasks().running().is_empty() && !l.tasks().has_notices());
+}
+
 #[test]
 fn lines_that_are_watched_for_are_told_while_it_runs() {
     let f = Fixture::new();
@@ -3186,22 +3217,6 @@ fn lines_that_are_watched_for_are_told_while_it_runs() {
         json!({"command":"echo x","background":true,"watch":"("}),
     );
     assert_eq!(wrong["ok"], false);
-}
-
-/// It is known at once, and not as an end that is told of later.
-#[test]
-fn a_background_command_that_fails_at_once_says_so() {
-    let f = Fixture::new();
-    let mut l = f.local("yolo", false);
-    let script =
-        json!({"command":"echo no such port && exit 3","background":true,"watch":"listening"});
-    let failed = call(&mut l, "run_command", script);
-    assert_eq!(
-        (&failed["ok"], &failed["exit_code"]),
-        (&json!(false), &json!(3))
-    );
-    assert!(failed["text"].as_str().unwrap().contains("no such port"));
-    assert!(l.tasks().running().is_empty() && !l.tasks().has_notices());
 }
 
 #[test]

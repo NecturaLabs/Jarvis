@@ -191,6 +191,18 @@ pub fn owned(side: Side, value: &str, owner: &str, all: bool) -> bool {
     mine > 0 && mine * if all { 1 } else { 2 } >= words.len()
 }
 
+/// Whether a value has anything to do with the user's words: one of the words that say what it does,
+/// or in a script that joins its words, two letters in a row.
+pub fn touches(side: Side, value: &str, owner: &str) -> bool {
+    let (value, text) = (plain(side, value), plain(side, owner));
+    let said = Words::new(&text);
+    telling(&value).into_iter().any(|word| {
+        let letters: Vec<_> = word.chars().collect();
+        let mut pairs = letters.windows(2).map(String::from_iter);
+        said.has(word) || !word.is_ascii() && pairs.any(|pair| text.contains(&pair))
+    })
+}
+
 /// Which of these texts has a word of the value that the user did not say.
 pub fn word_from<T: AsRef<str>>(
     side: Side,
@@ -220,6 +232,24 @@ mod tests {
             #[cfg(feature = "host")]
             Side::Host,
         ]
+    }
+
+    #[test]
+    fn a_note_has_something_to_do_with_what_was_said() {
+        let said = "Start the server on port 80 and leave it running. Call me Dan from now on.";
+        for (value, touches_it) in [
+            ("The user wants to be called Dan.", true),
+            ("Servers go on port 80.", true),
+            ("The user prefers a compliment in English.", false),
+        ] {
+            assert_eq!(touches(Side::Client, value, said), touches_it, "{value}");
+        }
+        assert!(touches(
+            Side::Client,
+            "用户喜欢简短的回答",
+            "以后请给我简短的回答"
+        ));
+        assert!(!touches(Side::Client, "用户喜欢猫", "打开服务器"));
     }
 
     #[test]

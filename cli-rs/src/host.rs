@@ -476,7 +476,8 @@ impl Workspace for Client {
     fn repeats(&self, name: &str) -> bool {
         let looks = |name| tools::lookup(name).is_some_and(|tool| tool["effect"] != true);
         let kept = matches!(name, "todo_write" | "read_guide" | "use_tools");
-        matches!(name, "run_command" | "write_file") || !kept && looks(name)
+        let again = matches!(name, "run_command" | "write_file") || !kept && looks(name);
+        again && !self.for_callers
     }
     fn automatic_file_command(&self, args: &Value) -> bool {
         self.local.automatic_file_command(args)
@@ -541,7 +542,13 @@ impl Workspace for Client {
         if self.for_callers {
             return not_for_callers();
         }
-        self.local.remember_note(args, seen)
+        let conv = &self.session.conv;
+        let earlier = conv.turns().iter().map(|turn| &turn["request"]);
+        let chat: Vec<_> = earlier
+            .chain([&conv.data["summary"]])
+            .filter_map(Value::as_str)
+            .collect();
+        self.local.remember_note(args, seen, &chat.join("\n"))
     }
     fn has_scratch(&self) -> bool {
         self.local.scratch_dir().is_some()

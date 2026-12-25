@@ -829,16 +829,21 @@ fn a_task_list_left_behind_is_shown_to_the_model_again() {
         ..Default::default()
     };
     // Reading comes first and is no progress yet. After a change, a round of it is one step.
-    assert_eq!(turn.stale_list("read_file", true, &conv), None);
-    assert_eq!(turn.stale_list("run_command", true, &conv), None);
+    for _ in 0..9 {
+        assert_eq!(turn.stale_list("read_file", true, &conv), None);
+    }
+    for _ in 0..7 {
+        assert_eq!(turn.stale_list("run_command", true, &conv), None);
+    }
     assert_eq!(turn.stale_list("read_file", false, &conv), None);
     let note = turn.stale_list("read_file", true, &conv).unwrap();
     assert!(note.contains("- [>] Set up\n- [ ] Test it"), "{note}");
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
     assert_eq!(turn.stale_list("todo_write", true, &conv), None);
     // It waits for the last call of a group.
-    assert_eq!(turn.stale_list("write_file", false, &conv), None);
-    assert_eq!(turn.stale_list("write_file", false, &conv), None);
+    for _ in 0..9 {
+        assert_eq!(turn.stale_list("write_file", false, &conv), None);
+    }
     turn.plan_entries = Some(vec![json!({"content":"Set up","status":"completed"})]);
     assert_eq!(turn.stale_list("write_file", true, &conv), None);
 }
@@ -883,4 +888,9 @@ fn a_second_search_in_vain_is_told_to_doubt_what_it_assumes() {
         hint("run_command", &grep, &nothing),
         Some(notes::NOTHING_FOUND)
     );
+    // After a change, finding nothing is what was hoped for.
+    turn.touched.push("lamp.py".into());
+    for _ in 0..4 {
+        assert_eq!(turn.fruitless_hint("run_command", &grep, &nothing), None);
+    }
 }
