@@ -32,6 +32,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   counted as text from outside: the command was refused, and every other one for the rest of the request.
 - An answer after a command that went to the background is no longer doubted. It was sent back twice, so Jarvis did work again, and then
   said that some actions had failed.
+- A typed answer stands as Jarvis wrote it, in the terminal client and in Jarvis Web. A check of its words took true reports for claims
+  that nothing showed, such as "Verified:" before the result of a check that ran. It sent them back twice, which cost steps and made them
+  vague, and then added a note that some actions had failed. Spoken answers are still checked, and a typed one is sent back once when it
+  says that something was done and nothing ran at all.
+- In the terminal client Jarvis is asked to lint code only in a project that has a linter set up. For a single script it used to fetch lint
+  rules from the internet and try to install a linter, and then wrote its answer a second time.
 - Up to 20 commands run in the background at once in the terminal client, no longer 3. A longer wait than can be waited is cut to the
   longest, where the command was refused before.
 - In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,

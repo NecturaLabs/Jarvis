@@ -735,7 +735,7 @@ impl<H: Host> Runtime<H> {
                         quiet: false,
                     }));
                 }
-                Err(correction) if *corrections < tries_for(speaks) && !last_step => {
+                Err(correction) if *corrections == 0 && !last_step => {
                     *corrections += 1;
                     *rejected = Some(messages.len());
                     messages.extend(second_try(&draft, &correction));
@@ -1220,9 +1220,7 @@ impl<H: Host> Runtime<H> {
                         Ok(answer) => {
                             return Ok(Some(Answered::new(answer, messages.len() - 1)));
                         }
-                        Err(correction)
-                            if *corrections < tries_for(self.abilities.speaks) && !last_step =>
-                        {
+                        Err(correction) if *corrections == 0 && !last_step => {
                             *corrections += 1;
                             messages.pop();
                             *rejected = Some(messages.len());
@@ -1343,7 +1341,10 @@ impl<H: Host> Runtime<H> {
                 }
             }
             state.note_lint(kind, &args, &result);
-            state.unlinted &= self.abilities.lints;
+            if state.unlinted && kind == "write_file" {
+                let path = args["path"].as_str().unwrap_or_default();
+                state.unlinted = self.abilities.lints && self.host.has_linter(path);
+            }
             let ok = result["ok"] == true;
             if ok && self.given.acts(name) {
                 state.actions.push(name.to_owned());

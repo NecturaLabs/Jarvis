@@ -482,6 +482,9 @@ impl Workspace for Client {
     fn starts_project(&self, path: &str) -> bool {
         self.local.starts_project(path)
     }
+    fn has_linter(&self, path: &str) -> bool {
+        self.local.has_linter(path)
+    }
     fn revision_key(&self, path: &str) -> Option<String> {
         self.local.revision_key(path)
     }

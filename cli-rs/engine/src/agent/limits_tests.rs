@@ -33,8 +33,7 @@ fn whatever_the_last_step_brings_the_request_ends_with_an_answer() {
     for (last, wanted) in [
         (say("High at nine."), "High at nine."),
         (recorded, "High at nine."),
-        // Nothing was sent, and there is no second try.
-        (say("I sent the email."), "I couldn't confirm"),
+        (say("I sent the email."), "I sent the email."),
         (say(""), OVER),
         (cut_call(), OVER),
         (calls(&[read(2)]), OVER),
@@ -241,6 +240,7 @@ fn a_restart_keeps_what_is_used_up_and_says_so_again() {
     ];
     let (mut rt, world) = limited(script, 3, 50);
     rt.abilities.checkpoints = true;
+    rt.abilities.speaks = true;
     ask(&mut rt);
     let (_, _, state) = world.kept.borrow().last().unwrap().clone();
     assert_eq!(state["progress"]["state"]["over"], true);
@@ -330,18 +330,19 @@ fn the_tests_of_a_defined_command_count() {
 }
 
 #[test]
-fn code_is_sent_to_a_linter_only_where_the_ability_says_so() {
-    for lints in [true, false] {
+fn code_is_sent_to_a_linter_only_where_the_project_has_one() {
+    for (able, has) in [(true, true), (true, false), (false, true)] {
         let write = json!({"path":"price.py","mode":"create","content":"total = 3\n"});
         let written = calls(&[("write_file", write)]);
         let (mut rt, world) = chat(vec![written, say("Saved."), say("Saved, not linted.")]);
         define(&mut rt, "write_file", "file");
-        rt.abilities.lints = lints;
+        rt.abilities.lints = able;
+        world.no_linter.store(!has, Ordering::Release);
         ask(&mut rt);
         let asked = json!(world.asked.borrow().last()).to_string();
         assert_eq!(
             asked.contains("no linter has passed on it"),
-            lints,
+            able && has,
             "{asked}"
         );
     }

@@ -220,10 +220,8 @@ five-reminder limit. Reminders grant no extra access and do not retry
 blocked commands. When Jarvis changes files or runs commands three times without
 updating its list, the CLI shows it the list again.
 
-Before a final answer appears, the CLI compares its claims with what ran. A
-passing test run, build or browser check supports saying so until a file changes.
-Jarvis gets two chances to correct an answer. After that you see its own words with a note
-on what could not be confirmed.
+A final answer appears as Jarvis wrote it. The steps above it show what ran and how it ended. Only an
+answer that tells of something done when nothing ran goes back to Jarvis, once.
 
 A path taken from command output can trigger `outside_target` even with
 `--yolo`. Jarvis can discover files with the project listing and search tools,

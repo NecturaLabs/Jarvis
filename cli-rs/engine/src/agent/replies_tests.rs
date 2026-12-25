@@ -104,13 +104,13 @@ fn a_call_in_place_of_the_rest_keeps_the_words_beside_it() {
 
 #[test]
 fn every_answer_of_a_request_has_all_its_parts() {
-    // The first one is rejected, as nothing was sent.
+    // Said aloud, the first one is rejected, as nothing was sent.
     let long = |text: &str, end: &str| {
         let parts = (0..10).map(|n| cut(&format!("{text} {n}. ")));
         parts.chain([say(end)]).collect::<Vec<_>>()
     };
     let script = [long("Tide", "I sent the email."), long("Ebb", "End.")].concat();
-    let said = answer(script, |_| {});
+    let said = answer(script, |rt| rt.abilities.speaks = true);
     assert!(
         said.starts_with("Ebb 0.") && said.ends_with("Ebb 9. End."),
         "{said}"
@@ -215,4 +215,64 @@ impl Interaction for Hears<'_> {
     fn approve(&mut self, _: Value) -> String {
         "refuse".into()
     }
+}
+
+/// Words that the check of a spoken answer sends back: a true report of work, one of a step that failed,
+/// and one of something that no call of this request did.
+#[test]
+fn a_typed_answer_stands_as_the_model_wrote_it() {
+    let run = |command: &str| calls(&[("run_command", json!({"command":command}))]);
+    for answer in [
+        "Fixed. Verified: share(100, 2) gives 50 and share(10, 3) gives 3.",
+        "I renamed the key and tested it. The linter is not installed, so nothing was linted.",
+        "I called the remember tool yesterday and saved your note.",
+        "The first build failed. I fixed the key, and the tests passed.",
+    ] {
+        let (mut rt, world) = chat(vec![
+            run("make"),
+            run("make test"),
+            say(answer),
+            say("Other."),
+        ]);
+        rt.host.runs = Box::new(|_, _, args| {
+            let ok = args["command"] != "make";
+            json!({"ok":ok,"text":"Ran.","started":true,"exit_code":i64::from(!ok),"reason":if ok {"ok"} else {"failed"}})
+        });
+        let mut ui = person(|_| "once");
+        let said = rt
+            .turn("Mend it", &AtomicBool::new(false), &mut ui)
+            .unwrap();
+        assert_eq!(said, answer);
+        assert_eq!(world.asked.borrow().len(), 3, "{answer}");
+    }
+}
+
+#[test]
+fn a_typed_answer_that_tells_of_a_deed_when_nothing_ran_goes_back_once() {
+    let claim = "I've saved the word heron for every chat.";
+    for (second, wanted) in [
+        ("I have not saved it.", "I have not saved it."),
+        (claim, claim),
+    ] {
+        let (mut rt, world) = chat(vec![say(claim), say(second), say("Other.")]);
+        let mut ui = person(|_| "once");
+        let said = rt
+            .turn("Remember heron", &AtomicBool::new(false), &mut ui)
+            .unwrap();
+        assert_eq!(said, wanted);
+        assert_eq!(world.asked.borrow().len(), 2);
+    }
+}
+
+/// Whoever only hears an answer cannot look at the steps above it.
+#[test]
+fn a_spoken_answer_still_needs_something_behind_it() {
+    let (mut rt, world) = chat(vec![say("I sent the email."), say("I sent the email.")]);
+    rt.abilities.speaks = true;
+    let mut ui = person(|_| "once");
+    let said = rt
+        .turn("Send it", &AtomicBool::new(false), &mut ui)
+        .unwrap();
+    assert!(said.starts_with("I couldn't confirm"), "{said}");
+    assert_eq!(world.asked.borrow().len(), 2);
 }

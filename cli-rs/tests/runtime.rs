@@ -494,15 +494,14 @@ fn editor_limit_still_stops_at_max_steps() {
 }
 
 #[test]
-fn failed_check_cannot_be_reported_as_a_verified_success() {
+fn a_failed_check_shows_beside_the_answer_that_stands() {
     let (_tmp, mut command, socket) = fixture();
-    let claim = json!({"role":"assistant","content":"I verified the interaction."});
+    let claim = "I verified the interaction.";
     let server = serve(
         socket,
         vec![
             call("run_command", json!({"mode":"check","command":"false"})),
-            claim.clone(),
-            claim,
+            json!({"role":"assistant","content":claim}),
         ],
     );
     let result = command
@@ -510,9 +509,11 @@ fn failed_check_cannot_be_reported_as_a_verified_success() {
         .output()
         .unwrap();
     let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_ne!(reply["reply"], "I verified the interaction.");
-    assert_eq!(server.join().unwrap().len(), 3);
-    assert_eq!(reply["tool_outcomes"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["reply"], claim);
+    assert_eq!(server.join().unwrap().len(), 2);
+    let outcomes = reply["tool_outcomes"].as_array().unwrap();
+    assert_eq!(outcomes.len(), 1);
+    assert_eq!(outcomes[0]["exit_code"], 1, "{outcomes:?}");
 }
 
 #[test]
@@ -1806,6 +1807,7 @@ fn a_call_that_is_always_too_long_ends_with_a_plain_error() {
 fn a_linter_is_not_asked_for_when_the_user_rules_out_commands() {
     for (limit, calls, answer) in [("forbidden", 3, "Changed."), ("free", 4, "Not linted.")] {
         let (tmp, mut client, socket) = fixture();
+        fs::write(tmp.path().join("project/ruff.toml"), "").unwrap();
         let peer = serve(
             socket,
             vec![

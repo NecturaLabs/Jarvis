@@ -150,6 +150,10 @@ pub trait Workspace {
     }
     fn document_allowed(&self, args: &Value, outside: &[String]) -> bool;
     fn starts_project(&self, path: &str) -> bool;
+    /// Whether the project that this file belongs to has a linter set up.
+    fn has_linter(&self, _path: &str) -> bool {
+        false
+    }
     /// One name for a file, however its path is written.
     fn revision_key(&self, path: &str) -> Option<String>;
     /// Whether a file that was read now holds something else, so that it may be read again.

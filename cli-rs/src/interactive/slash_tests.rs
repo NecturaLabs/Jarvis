@@ -2377,8 +2377,6 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
             json!({"role":"assistant","content":"Writing the page.","tool_calls":call("a", json!({"path":"page","mode":"create","content":long}))}),
             json!({"role":"assistant","content":"I tested it. <think>private</think>","tool_calls":call("b", json!({"content":"x"}))}),
             json!({"role":"assistant","content":claim}),
-            json!({"role":"assistant","content":claim}),
-            json!({"role":"assistant","content":claim}),
         ],
     );
     chat.events.try_iter().for_each(drop);
@@ -2401,12 +2399,9 @@ fn a_long_task_shows_its_words_and_keeps_its_own_answer() -> Result<()> {
     assert_eq!(steps[1]["outcome"], "failed");
     assert_eq!(steps[1]["summary"], "Error: Not run: path is missing.");
     assert!(requests[2].to_string().contains("path is missing"));
-    // The model sees the answer it has to correct, once.
-    let last = requests[4]["messages"].to_string();
-    assert_eq!(last.matches(claim).count(), 1, "{last}");
     let answer = events.iter().find(|e| e["type"] == "answer").unwrap();
-    assert!(field(answer, "text").starts_with(claim), "{answer}");
-    assert!(field(answer, "text").contains("Note: I couldn't confirm"));
+    // Two steps of it stand above, and the second one shows that it failed.
+    assert_eq!(field(answer, "text"), claim);
     assert_eq!(answer["blocked"], 0);
     let saved = chat.rt.host.session.conv.turns().last().unwrap().clone();
     assert!(!saved["work"].to_string().contains(claim), "{saved}");

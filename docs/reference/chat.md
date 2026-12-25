@@ -328,8 +328,8 @@ or the usual strict tools of its language where the standard does not apply. In 
 project without a linter Jarvis offers to add one.
 
 Jarvis is told to write a failing test before new behavior and before a bug fix. Two reminders
-back this up. If code changed and no linter has passed on it since, Jarvis is sent back
-before it answers, up to three times while it keeps working on the findings. After a task with a
+back this up. If code changed in a project that has a linter set up and none has passed on it since, Jarvis is sent back
+before it answers, up to three times while it keeps working on the findings. It installs no linter for this. After a task with a
 list or with three or more code files, it audits its own result once against your request.
 The reminders ask the model for the work and do not prove that it was done well.
 
@@ -438,7 +438,7 @@ of a public static folder. Give it the exact entry path, for example
 and needs permission for both commands and previews. It binds to `127.0.0.1`,
 lets the OS choose a free port unless you request one, and checks that the root
 returns the copied page before sharing the URL. The client keeps the checked
-address in the reply even if it drops an unsupported claim about other tests.
+address in the reply.
 It leaves your browser closed.
 Only public web assets belong in the folder. Hidden files and links are refused,
 and the refusal names the first file in the way.

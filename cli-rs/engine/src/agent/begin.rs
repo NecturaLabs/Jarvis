@@ -323,6 +323,7 @@ impl<H: Host> Runtime<H> {
         progress.guard = claims::Guard::after(self.host.conversation().turns());
         progress.guard.given = self.given.clone();
         progress.guard.status.clone_from(&self.abilities.status);
+        progress.guard.typed = !self.abilities.speaks;
         if let Some((args, result)) = progress.ran.take() {
             progress.prompt = format!("{input}\n\n{TYPED_COMMAND}");
             progress.messages[WORK_BEGINS - 1]["content"] = json!(progress.prompt);

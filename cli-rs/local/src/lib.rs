@@ -823,6 +823,49 @@ impl Local {
             && !MANIFESTS.iter().any(|name| self.root.join(name).exists())
     }
 
+    /// Whether a linter is set up for a file of this project: in its folder or one above it.
+    pub fn has_linter(&self, path: &str) -> bool {
+        const SETTINGS: [&str; 17] = [
+            ".lint",
+            "Cargo.toml",
+            "go.mod",
+            "ruff.toml",
+            ".ruff.toml",
+            ".flake8",
+            ".pylintrc",
+            "biome.json",
+            "biome.jsonc",
+            ".oxlintrc.json",
+            "eslint.config.js",
+            "eslint.config.mjs",
+            "eslint.config.ts",
+            ".golangci.yml",
+            ".rubocop.yml",
+            ".clang-tidy",
+            ".pre-commit-config.yaml",
+        ];
+        // Files that hold more than a linter's settings, and what shows that they hold those.
+        const PARTS: [(&str, &str); 4] = [
+            ("package.json", "lint"),
+            ("pyproject.toml", "[tool.ruff"),
+            ("pyproject.toml", "[tool.pylint"),
+            ("Makefile", "\nlint:"),
+        ];
+        let Ok(path) = self.resolve(path) else {
+            return false;
+        };
+        let folders = path.ancestors().skip(1);
+        folders
+            .take_while(|folder| folder.starts_with(&self.root))
+            .any(|folder| {
+                SETTINGS.iter().any(|name| folder.join(name).exists())
+                    || PARTS.iter().any(|(name, sign)| {
+                        storage::read(&folder.join(name), LIMIT)
+                            .is_ok_and(|(text, _)| String::from_utf8_lossy(&text).contains(sign))
+                    })
+            })
+    }
+
     /// Where a new project belongs. Left to find out, the model chose differently each time.
     fn new_project_place(&self) -> &'static str {
         match self.root_empty() {

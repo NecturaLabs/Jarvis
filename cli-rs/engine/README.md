@@ -23,9 +23,9 @@ trust and the saved chat still hold. The engine asks before each step and every 
 ask a question or go past the limits, and what the program can show. All are off by default. No rule
 depends on the name of a channel.
 
-With the ability `drafts` an answer is shown while it is written, as far as the checks on its claims
-let it through. With `speaks` it is said sentence by sentence instead, each past the same checks and none
-twice. With `checkpoints` the engine hands `Store::checkpoint` its state at each step and
+With the ability `drafts` an answer is shown while it is written. With `speaks` it is said sentence by
+sentence instead, each past the checks on its claims and none twice. A typed answer goes back
+only when it tells of something done and nothing ran: the steps that led to it stand above it. With `checkpoints` the engine hands `Store::checkpoint` its state at each step and
 around each action, and `Runtime::resume` goes on from it in another process. An action that was
 running is reported to the model as unknown, never repeated.
 
@@ -59,7 +59,7 @@ trusted process returns.
 - `agent/window.rs` fits a request in the window. `agent/summary.rs` replaces older work with notes.
 - `agent/speech.rs` says an answer while it is written. `sentences.rs` finds where a sentence ends and `openers.rs` drops
   stock words at an answer's edges.
-- `claims.rs` compares what an answer says was done with what the tools reported.
+- `claims.rs` cleans an answer, and compares what a spoken one says was done with what the tools reported.
 - `../secrets` recognizes a command that carries a password. The engine masks it and the local tools refuse it.
 
 `cli-rs/src/host.rs` implements `Host` for the client. `interactive.rs`, `acp.rs` and `main.rs`

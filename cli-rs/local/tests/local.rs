@@ -3403,3 +3403,45 @@ fn a_copy_never_replaces_a_file_and_never_takes_a_key_along() {
         assert_eq!(refused["reason"], "read_only");
     }
 }
+
+#[test]
+fn a_linter_counts_only_where_the_project_has_one() {
+    let base = tempfile::tempdir().unwrap();
+    let project = base.path().join("project");
+    fs::create_dir_all(project.join("app/src")).unwrap();
+    fs::create_dir_all(project.join("script")).unwrap();
+    let local = Local::new(
+        project.clone(),
+        base.path().join("state"),
+        SESSION,
+        "yolo",
+        false,
+    )
+    .unwrap();
+    fs::write(
+        project.join("app/package.json"),
+        r#"{"scripts":{"build":"tsc"}}"#,
+    )
+    .unwrap();
+    assert!(!local.has_linter("app/src/main.ts"));
+    fs::write(
+        project.join("app/package.json"),
+        r#"{"scripts":{"lint":"biome check"}}"#,
+    )
+    .unwrap();
+    assert!(local.has_linter("app/src/main.ts"));
+    assert!(!local.has_linter("script/twins.py"));
+    fs::write(
+        project.join("pyproject.toml"),
+        "[project]\nname = \"tides\"\n",
+    )
+    .unwrap();
+    assert!(!local.has_linter("script/twins.py"));
+    fs::write(
+        project.join("pyproject.toml"),
+        "[tool.ruff.lint]\nselect = [\"ALL\"]\n",
+    )
+    .unwrap();
+    assert!(local.has_linter("script/twins.py"));
+    assert!(!local.has_linter("../elsewhere/main.rs"));
+}
