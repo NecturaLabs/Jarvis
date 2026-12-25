@@ -34,7 +34,8 @@ import { ReplyContent } from "@/components/ReplyContent";
 import { LoadError } from "@/components/ui/load-error";
 import { Button } from "@/components/ui/button";
 import { ActionsSkeleton, Bar, DocumentSkeleton, FilesListSkeleton, Skeleton } from "@/components/ui/skeleton";
-import { documentUpload } from "@/lib/documentUpload";
+import { PendingFiles } from "@/components/Attachments";
+import { dropped, NO_FOLDERS } from "@/lib/attachments";
 import { failureText } from "@/lib/connection";
 import { ALLOWED_IMAGE_TYPES, call, formatBytes, formatDiskQuota, MAX_IMAGE_BYTES } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -47,6 +48,7 @@ import {
 import type {
   ExpandedVisualPayload,
   LightboxState,
+  PendingFile,
   WorkspaceDirData,
   WorkspaceFileData,
 } from "@/types";
@@ -84,7 +86,13 @@ interface FilesViewProps {
   mobileDetailOpen: boolean;
   onDownload: (path: string, format: "raw" | "zip", filename: string) => void;
   onRequestRename: (file: WorkspaceFileData) => void;
-  onUploadDocument: (body: Awaited<ReturnType<typeof documentUpload>>) => Promise<void>;
+  /** Files on their way into the workspace, and those that did not get there. */
+  uploads: PendingFile[];
+  /** What was uploaded last, for a moment. */
+  uploaded?: string;
+  onUpload: (files: File[]) => void;
+  onRemoveUpload: (localId: string) => void;
+  onRetryUpload: (localId: string) => void;
   onSaveFile: (file: WorkspaceFileData, content: string) => Promise<void>;
   onArtifacts: () => void;
   onAskJarvis: (path: string) => void;
@@ -135,7 +143,11 @@ export function FilesView({
   mobileDetailOpen: showingFile,
   onDownload,
   onRequestRename,
-  onUploadDocument,
+  uploads,
+  uploaded = "",
+  onUpload,
+  onRemoveUpload,
+  onRetryUpload,
   onSaveFile,
   onArtifacts,
   onAskJarvis,
@@ -144,29 +156,9 @@ export function FilesView({
   onDirtyChange,
 }: FilesViewProps) {
   const picker = React.useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = React.useState(false);
-  const [uploadMessage, setUploadMessage] = React.useState("");
   const [uploadError, setUploadError] = React.useState("");
-  React.useEffect(() => {
-    if (!uploadMessage || uploading) return;
-    const timer = window.setTimeout(() => setUploadMessage(""), 6000);
-    return () => window.clearTimeout(timer);
-  }, [uploadMessage, uploading]);
-  const upload = async (file: File) => {
-    setUploading(true);
-    setUploadError("");
-    setUploadMessage("Uploading document…");
-    try {
-      const body = await documentUpload(file, currentPath);
-      await onUploadDocument(body);
-      setUploadMessage("Uploaded " + body.path);
-    } catch (error) {
-      setUploadMessage("");
-      setUploadError(failureText(error, "Could not upload the document."));
-    } finally {
-      setUploading(false);
-    }
-  };
+  const [dragOver, setDragOver] = React.useState(false);
+  const takesFiles = canEdit && Boolean(dirData);
   const [more, setMore] = React.useState(false);
   const [copyError, setCopyError] = React.useState(false);
   const [wrapped, setWrapped] = React.useState(false);
@@ -507,21 +499,22 @@ export function FilesView({
                 ref={picker}
                 type="file"
                 hidden
-                accept=".pdf,.xlsx,.docx"
-                aria-label="Choose a PDF, Word or Excel document"
+                multiple
+                aria-label="Choose files to upload"
                 onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
+                  const files = Array.from(event.currentTarget.files ?? []);
                   event.currentTarget.value = "";
-                  if (file && !uploading) void upload(file);
+                  setUploadError("");
+                  onUpload(files);
                 }}
               />
               <Button
                 variant="default"
                 type="button"
                 size="sm"
-                disabled={uploading || !dirData}
-                title="Upload a PDF, Word or Excel document up to 16 MB"
-                aria-label="Upload document"
+                disabled={!takesFiles}
+                title="Upload files of up to 50 MB into this folder"
+                aria-label="Upload files"
                 onClick={() => picker.current?.click()}
                 className="main-action min-h-9 px-3"
               >
@@ -584,12 +577,32 @@ export function FilesView({
         <LoadError text={errorText} retrying={loadingDir} onRetry={() => onLoadDir(currentPath)} className="file-error" />
       ) : null}
 
-      <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && !uploadMessage && "sr-only")}>
-        {downloadNote || uploadMessage}
+      <PendingFiles files={uploads} label="Uploads" removes="Dismiss" onRemove={onRemoveUpload} onRetry={onRetryUpload}
+        className="file-uploads max-h-[30dvh] overflow-y-auto" />
+
+      <p role="status" className={cn("border-b border-border px-4 py-2 text-sm text-muted-foreground tabular-nums", !downloadNote && !uploaded && "sr-only")}>
+        {downloadNote || uploaded}
       </p>
 
       <div className={cn("flex min-h-0 flex-1", mobileDetailOpen && "md:grid md:grid-cols-[minmax(17rem,34%)_minmax(0,1fr)]")}>
-        <div ref={list} className={cn(
+        <div ref={list} data-dragging={dragOver || undefined}
+          onDragOver={(event) => {
+            if (!takesFiles || !event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragOver(false);
+          }}
+          onDrop={(event) => {
+            setDragOver(false);
+            if (!takesFiles || !event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            const { files, hasFolder } = dropped(event.dataTransfer);
+            setUploadError(hasFolder ? NO_FOLDERS : "");
+            onUpload(files);
+          }}
+          className={cn(
           "folder-pane min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain",
           mobileDetailOpen && "hidden border-e border-border md:block",
         )}>

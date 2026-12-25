@@ -1918,9 +1918,9 @@ fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
 
 #[test]
 fn a_file_is_sent_and_fetched_as_it_is() {
-    let (server, worker) = serve(7, |i, r, s| {
+    let (server, worker) = serve(9, |i, r, s| {
         let (path, _) = r.route.split_once('?').unwrap();
-        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 5]));
+        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 7]));
         match i {
             0 => {
                 assert_eq!((&*r.method, &*r.raw), ("POST", &[0, 255, b'{'][..]));
@@ -1931,6 +1931,11 @@ fn a_file_is_sent_and_fetched_as_it_is() {
             2 => respond(s, 409, "", r#"{"error":"File exists."}"#),
             3 => respond(s, 422, "", r#"{"error":"Programs are not kept here."}"#),
             4 => respond(s, 500, "", ""),
+            5 => reply(
+                s,
+                json!({"path":"plans/a b.png","size":2,"note":"Left out: a.exe"}),
+            ),
+            6 => reply(s, json!({"path":"plans/a b.png","size":2})),
             _ => respond(s, 200, "", "12345"),
         }
     });
@@ -1947,6 +1952,12 @@ fn a_file_is_sent_and_fetched_as_it_is() {
         assert_eq!(said["reason"], reason, "{said}");
         assert!(said["text"].as_str().unwrap().contains(words), "{said}");
     }
+    let less = send();
+    assert_eq!(
+        (&less["ok"], &less["note"], &less["bytes"]),
+        (&json!(true), &json!("Left out: a.exe"), &json!(2))
+    );
+    assert_eq!(send()["ok"], false); // cut short, and nobody says why
     assert_eq!(g.fetch_whole("a.png", 5, &RUN).unwrap(), b"12345");
     let refused = g.fetch_whole("a.png", 4, &RUN).unwrap_err();
     assert_eq!(refused["ok"], false);

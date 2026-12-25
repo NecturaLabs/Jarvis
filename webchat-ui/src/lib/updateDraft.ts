@@ -1,6 +1,6 @@
 /**
  * The message being written when the page reloads for an update: its text in sessionStorage, its
- * attached images as files in IndexedDB (too large for sessionStorage), both taken back once after
+ * attachments as files in IndexedDB (too large for sessionStorage), both taken back once after
  * the reload. Storage the browser refuses (a private window, blocked site data) loses only the draft.
  */
 

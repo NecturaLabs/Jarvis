@@ -1135,3 +1135,11 @@ async fn a_name_that_waits_is_never_asked_for_once_the_access_is_gone() {
         drop(taken);
     }
 }
+
+#[test]
+fn a_chat_that_begins_with_a_file_has_the_name_of_it() {
+    let line = |name: &str| ATTACHED.replace("{path}", &format!("attachments/{name}"));
+    assert_eq!(first_title(&line("plan [2].pdf")), "plan [2].pdf");
+    let words = format!("Compare these\n\n{}", line("a.txt"));
+    assert_eq!(first_title(&words), "Compare these");
+}

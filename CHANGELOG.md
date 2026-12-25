@@ -23,9 +23,12 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   drawing. Other kinds, and a diagram that cannot be drawn whole, stay text under the name of their kind.
 - In the terminal client Jarvis can read and change a long report or plan section by section. The list of remote
   documents says which pages are reports or plans, once your server is updated as well.
-- Jarvis Web takes files of any kind but programs, up to 50 MB each, also while a request runs. Each is checked by its content in a
+- In Jarvis Web you can attach files of any kind but programs to a message, up to 10 of 50 MB each, and upload them in Files, by button,
+  by drop or by paste, also while a request runs. Each shows its progress and can be cancelled. A file you sent opens from the chat. Each
+  is checked by its content in a
   sandbox of its own. A zip or tar is kept without the programs in it, and you are told which. The terminal client gets no program
-  from your workspace either (ADR 0093).
+  from your workspace either, and the page asks before it downloads one (ADR 0093).
+- A picture sent in Jarvis Web is decoded in that sandbox, no longer in the server's own process.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and

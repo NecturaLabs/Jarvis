@@ -1,6 +1,6 @@
-//! What an uploaded file is. An archive that somebody made is opened by a process of its own, which sees no
-//! folder, has no network and little memory, and gets the bytes on its input (ADR 0093). This server only
-//! passes them on.
+//! What an uploaded file is. An archive or a picture that somebody made is opened by a process of its own,
+//! which sees no folder, has no network and little memory, and gets the bytes on its input (ADR 0093). This
+//! server only passes them on.
 
 use std::{
     ffi::OsString,
@@ -12,8 +12,9 @@ use std::{
     time::Duration,
 };
 
-use jarvis_contracts::{Json, TEXTS};
+use jarvis_contracts::{CHOICES, Json, TEXTS};
 use jarvis_kinds::{Kept, Refusal, listed};
+use jarvis_pictures::{self as pictures, Picture};
 use jarvis_system::scope::launcher;
 use rustix::process::{Resource, Rlimit, setrlimit};
 use serde_json::{Value, json};
@@ -24,6 +25,9 @@ use crate::engine::sandbox::{BASH, BWRAP, CLOSES, ISOLATED, Line, wait};
 
 /// The word that this program is started with.
 pub const WORD: &str = "look";
+const PICTURE: &str = "picture";
+/// What a picture is made into.
+const MADE: [&str; 2] = CHOICES.at("reply_picture_type").list();
 const PROGRAM: &str = "/jarvis-web";
 const SAID: Json = TEXTS.at("kinds");
 /// How long one may take with the sandbox around it. The look itself ends before that.
@@ -53,14 +57,21 @@ pub fn keep(name: &str, bytes: &[u8]) -> io::Result<Looked> {
     if is_text(bytes) {
         return Ok(Looked::Fine);
     }
+    answered(name, &given("keep", name, bytes)?)
+}
+
+/// Reads a picture and makes it anew from its pixels, or says why it is none.
+pub fn picture(bytes: &[u8]) -> io::Result<Result<Picture, String>> {
+    pictured(&given(PICTURE, "", bytes)?)
+}
+
+/// Has the program look at `bytes`.
+fn given(how: &str, name: &str, bytes: &[u8]) -> io::Result<Vec<u8>> {
     let (input, mut from) = io::pipe()?;
-    let run = |input: Stdio| {
-        thread::scope(|all| {
-            all.spawn(move || from.write_all(bytes)); // it may end before it read all
-            asked("keep", name, input)
-        })
-    };
-    answered(name, &run(input.into())?)
+    thread::scope(|all| {
+        all.spawn(move || from.write_all(bytes)); // it may end before it read all
+        asked(how, name, input.into())
+    })
 }
 
 /// Looks at a file that leaves for a computer, as it is.
@@ -76,14 +87,41 @@ fn is_text(bytes: &[u8]) -> bool {
     bytes.iter().all(is_written) && std::str::from_utf8(bytes).is_ok()
 }
 
+fn odd() -> io::Error {
+    io::ErrorKind::InvalidData.into()
+}
+
+/// Its line, and the bytes behind that.
+fn parts(said: &[u8]) -> io::Result<(Value, &[u8])> {
+    let mut start = said.iter().take(LONGEST_LINE);
+    let end = start.position(|byte| *byte == b'\n').ok_or_else(odd)?;
+    Ok((serde_json::from_slice(&said[..end])?, &said[end + 1..]))
+}
+
+fn pictured(said: &[u8]) -> io::Result<Result<Picture, String>> {
+    let (line, bytes) = parts(said)?;
+    if let Some(why) = line["refused"].as_str() {
+        return Ok(Err(why.to_owned()));
+    }
+    let side = |name: &str| line[name].as_u64().and_then(|side| side.try_into().ok());
+    let mime = MADE.into_iter().find(|mime| line["mime"] == **mime);
+    let is_whole = line["bytes"].as_u64() == Some(bytes.len() as u64);
+    let (Some(mime), Some(width), Some(height), true) =
+        (mime, side("width"), side("height"), is_whole)
+    else {
+        return Err(odd());
+    };
+    let bytes = bytes.to_vec();
+    Ok(Ok(Picture {
+        mime,
+        bytes,
+        width,
+        height,
+    }))
+}
+
 fn answered(name: &str, said: &[u8]) -> io::Result<Looked> {
-    let odd = || io::Error::from(io::ErrorKind::InvalidData);
-    let end = said
-        .iter()
-        .take(LONGEST_LINE)
-        .position(|byte| *byte == b'\n');
-    let (line, rest) = said.split_at(end.ok_or_else(odd)?);
-    let line: Value = serde_json::from_slice(line)?;
+    let (line, rest) = parts(said)?;
     if let Some(why) = line["refused"].as_str() {
         return Ok(Looked::Refused(why.to_owned()));
     }
@@ -95,7 +133,7 @@ fn answered(name: &str, said: &[u8]) -> io::Result<Looked> {
     }
     let words = SAID.at("left_out").words().replace("{name}", name);
     let words = words.replace("{names}", &listed(&names));
-    Ok(Looked::Anew(rest[1..].to_vec(), words))
+    Ok(Looked::Anew(rest.to_vec(), words))
 }
 
 /// Has the program say what the file on its input is.
@@ -136,21 +174,21 @@ fn asked(how: &str, name: &str, input: Stdio) -> io::Result<Vec<u8>> {
     said.map_err(|_| io::Error::other("nobody read it"))?
 }
 
-/// `jarvis-web look keep|see NAME`: reads a file, and writes one line about it. After that comes the archive
-/// without the programs in it, if some are left out.
+/// `jarvis-web look keep|see|picture NAME`: reads a file, and writes one line about it. After that comes the
+/// archive without the programs in it, if some are left out, or the picture made anew.
 pub fn serve() -> ExitCode {
     let words: Vec<OsString> = std::env::args_os().skip(2).collect();
     let [how, name] = &*words else {
         return ExitCode::FAILURE;
     };
     let name = name.to_string_lossy();
-    match said(how == "keep", &name) {
+    match said(&how.to_string_lossy(), &name) {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::FAILURE,
     }
 }
 
-fn said(keeps: bool, name: &str) -> io::Result<()> {
+fn said(how: &str, name: &str) -> io::Result<()> {
     for (what, most) in [
         (Resource::As, MEMORY),
         (Resource::Cpu, PROCESSOR_S),
@@ -166,17 +204,32 @@ fn said(keeps: bool, name: &str) -> io::Result<()> {
     }
     let input: OwnedFd = io::stdin().as_fd().try_clone_to_owned()?;
     let mut input = File::from(input);
-    let kept = if keeps {
-        let mut bytes = Vec::new();
-        input
-            .take(LARGEST_FILE as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        jarvis_kinds::keep(name, &bytes)
-    } else {
-        jarvis_kinds::look(name, &mut input).map(|()| Kept::default())
-    };
     let line = |line: Value| format!("{line}\n");
     let mut out = io::stdout().lock();
+    let mut whole = || {
+        let mut bytes = Vec::new();
+        let read = (&mut input)
+            .take(LARGEST_FILE as u64 + 1)
+            .read_to_end(&mut bytes);
+        read.map(|_| bytes)
+    };
+    let kept = match how {
+        PICTURE => {
+            let told = match pictures::prepare(&whole()?) {
+                Ok(made) => {
+                    let size = made.bytes.len();
+                    let told = json!({"mime": made.mime, "width": made.width, "height": made.height, "bytes": size});
+                    (told, made.bytes)
+                }
+                Err(why) => (json!({"refused": why.words()}), Vec::new()),
+            };
+            out.write_all(line(told.0).as_bytes())?;
+            out.write_all(&told.1)?;
+            return out.flush();
+        }
+        "keep" => jarvis_kinds::keep(name, &whole()?),
+        _ => jarvis_kinds::look(name, &mut input).map(|()| Kept::default()),
+    };
     match kept {
         Ok(kept) => {
             out.write_all(line(json!({"left_out": kept.left_out})).as_bytes())?;
@@ -194,6 +247,24 @@ fn said(keeps: bool, name: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_comes_whole_or_not_at_all() {
+        let read = |said: &[u8]| pictured(said).ok();
+        let head = b"{\"mime\":\"image/png\",\"width\":2,\"height\":3,\"bytes\":4}\n";
+        let made = read(&[head.as_slice(), b"\x89PNG"].concat());
+        let made = made.unwrap().unwrap();
+        assert_eq!(
+            (made.mime, made.width, made.height, &*made.bytes),
+            ("image/png", 2, 3, b"\x89PNG".as_slice())
+        );
+        assert!(read(&[head.as_slice(), b"\x89PN"].concat()).is_none());
+        assert_eq!(
+            read(b"{\"refused\":\"No.\"}\n").unwrap().err(),
+            Some("No.".to_owned())
+        );
+        assert!(read(b"{\"mime\":\"text/html\",\"width\":2,\"height\":3,\"bytes\":0}\n").is_none());
+    }
 
     #[test]
     fn its_answer_is_read_with_the_archive_behind_it() {

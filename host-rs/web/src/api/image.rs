@@ -11,7 +11,7 @@ use std::{
 use bytes::Bytes;
 use http::StatusCode;
 use jarvis_contracts::{CHOICES, Json, TEXTS};
-use jarvis_pictures::{self as pictures, PICTURE};
+use jarvis_pictures::PICTURE;
 use jarvis_program::log::{Event, Level, Outcome};
 use serde_json::{Map, json};
 use tokio::task::spawn_blocking;
@@ -22,6 +22,7 @@ use crate::{
     link::Question,
     runs,
     store::usage::Way,
+    workspace::looked::{self, NOT_CHECKED},
 };
 
 pub const PATH: &str = "/api/image";
@@ -202,13 +203,12 @@ impl Api {
         if let Some(refused) = self.meter_of("web", account, Way::Up, body.len() as i64, true)? {
             return Ok(refused);
         }
-        let picture = match pictures::prepare(body) {
-            Ok(picture) => picture,
-            Err(wrong) => {
-                return Ok(Said::error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    &wrong.words(),
-                ));
+        let picture = match looked::picture(body) {
+            Ok(Ok(picture)) => picture,
+            Ok(Err(why)) => return Ok(Said::error(StatusCode::UNPROCESSABLE_ENTITY, &why)),
+            Err(error) => {
+                super::upload::unchecked(request, &error);
+                return Ok(super::files::no(NOT_CHECKED));
             }
         };
         Ok(match runs::keep(self.life.root(), account, &picture) {

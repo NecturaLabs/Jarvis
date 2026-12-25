@@ -13,6 +13,8 @@ import {
 } from "@/lib/icons";
 import { EffortPicker, DraftEffort } from "@/components/EffortPicker";
 import { FollowUpQueue } from "@/components/FollowUpQueue";
+import { PendingFiles, SentFiles } from "@/components/Attachments";
+import { dropped, splitFiles } from "@/lib/attachments";
 import { NoticeLine } from "@/components/NoticeLine";
 import { LimitNotice } from "@/components/UsageView";
 import { LoadError } from "@/components/ui/load-error";
@@ -52,6 +54,7 @@ import type {
   EffortLevel,
   ExpandedVisualPayload,
   LightboxState,
+  PendingFile,
   PendingImage,
   Profile,
   Notice,
@@ -99,6 +102,7 @@ interface ChatViewProps {
   onOpenOtherRun: () => void;
   onStopOtherRun: () => void;
   pendingImages: PendingImage[];
+  pendingFiles: PendingFile[];
   recording: boolean;
   playingTurn: number | null;
   loadingTurn: number | null;
@@ -122,8 +126,11 @@ interface ChatViewProps {
   onSaveQueued: (id: string, text: string) => Promise<boolean>;
   onRemoveQueued: (id: string) => void;
   onNewChat: () => void;
-  onAttachFiles: (files: File[]) => void;
+  onAttachFiles: (files: File[], hasFolder?: boolean) => void;
   onRemoveImage: (localId: string) => void;
+  onRemoveFile: (localId: string) => void;
+  onRetryFile: (localId: string) => void;
+  onOpenFile?: (path: string) => void;
   onToggleMic: () => void;
   voice: Voice;
   wakePhrases: string[];
@@ -176,19 +183,22 @@ export function ComposerStatus({ text }: { text: string }) {
 }
 
 /** The same target sends the draft, or stops an active reply when there is no draft. */
-export function ComposerAction({ busy, empty, label, onStop, onSend }: {
+export function ComposerAction({ busy, empty, uploading = false, label, onStop, onSend }: {
   busy: boolean;
   empty: boolean;
+  /** The message waits for its files. */
+  uploading?: boolean;
   label: string;
   onStop: () => void;
   onSend: () => void;
 }) {
   if (!busy && empty) return null;
   const stop = busy && empty;
+  const held = uploading && !stop;
   return (
-    <Button size="icon-touch"
-      aria-label={stop ? "Stop reply" : label} title={stop ? "Stop reply (Esc)" : label}
-      className="rounded-full" onClick={stop ? onStop : onSend}>
+    <Button size="icon-touch" aria-disabled={held || undefined}
+      aria-label={stop ? "Stop reply" : label} title={stop ? "Stop reply (Esc)" : held ? "Files are still uploading" : label}
+      className="rounded-full aria-disabled:opacity-50" onClick={stop ? onStop : onSend}>
       {stop ? <Square className="size-4 fill-current" aria-hidden="true" />
         : <ArrowUp className="size-5" aria-hidden="true" />}
     </Button>
@@ -249,6 +259,7 @@ export const MessageRow = React.memo(function MessageRow({
   pinned = false,
   asked = "",
   live,
+  onOpenFile,
 }: {
   msg: ChatMessage;
   today?: string;
@@ -275,6 +286,8 @@ export const MessageRow = React.memo(function MessageRow({
   blocked?: boolean;
   /** What this reply's run waits for, while it runs. */
   live?: LiveRun;
+  /** Opens a file that the message names. */
+  onOpenFile?: (path: string) => void;
 }) {
   const [loadingSteps, setLoadingSteps] = React.useState(false);
   const copyText = msg.role === "user"
@@ -282,7 +295,8 @@ export const MessageRow = React.memo(function MessageRow({
       .filter((part) => part.trim()).join("\n\n")
     : msg.content;
   const { notice, copied, copy } = useReplyCopy(copyText, msg.role === "user" ? "Message" : "Reply");
-  const langSource = msg.role === "assistant" && msg.content.trim().length < 40 && asked ? asked : msg.content;
+  const own = splitFiles(msg.content).words;
+  const langSource = msg.role === "assistant" && own.trim().length < 40 && asked ? asked : own;
   const lang = React.useMemo(() => detectReplyLanguage(langSource), [langSource]);
   if (msg.role === "system") {
     return (
@@ -320,6 +334,7 @@ export const MessageRow = React.memo(function MessageRow({
   }
 
   if (msg.role === "user") {
+    const sent = splitFiles(msg.content);
     return (
       <li className="flex min-w-0 flex-col justify-self-end max-w-[min(88%,34rem)] sm:max-w-[min(82%,34rem)]">
         <span className="sr-only">You</span>
@@ -353,9 +368,10 @@ export const MessageRow = React.memo(function MessageRow({
               ))}
             </div>
           ) : null}
-          {msg.content ? (
+          <SentFiles paths={sent.paths} onOpen={onOpenFile} className={sent.words ? "mb-2" : undefined} />
+          {sent.words ? (
             <p dir="auto" className="m-0 whitespace-pre-wrap break-words">
-              <BidiText text={msg.content} />
+              <BidiText text={sent.words} />
             </p>
           ) : null}
           {msg.steers?.filter((steer) => steer.taken).map((steer, i) => (
@@ -489,6 +505,7 @@ export function ChatView({
   onOpenOtherRun,
   onStopOtherRun,
   pendingImages,
+  pendingFiles,
   recording,
   playingTurn,
   loadingTurn,
@@ -511,6 +528,9 @@ export function ChatView({
   onNewChat,
   onAttachFiles,
   onRemoveImage,
+  onRemoveFile,
+  onRetryFile,
+  onOpenFile,
   onToggleMic,
   voice,
   wakePhrases,
@@ -612,7 +632,10 @@ export function ChatView({
   const canMic = Boolean(
     profile.speech && typeof navigator.mediaDevices?.getUserMedia === "function" && "AudioWorkletNode" in window,
   );
-  const draftEmpty = !inputValue.trim() && pendingImages.length === 0;
+  const attachments = pendingImages.length + pendingFiles.length;
+  const draftEmpty = !inputValue.trim() && !attachments;
+  const attachLabel = profile.sandbox ? "Attach files" : "Attach image";
+  const canAttach = Boolean(profile.vision || profile.sandbox);
   // Steers the running reply has not read yet wait above the box, as queued words do.
   const liveRequest = busy ? [...messages].reverse().find((m) => m.role === "user") : undefined;
   const pendingSteers = (liveRequest?.steers ?? []).filter((s) => !s.taken && !s.id).map((s) => s.text);
@@ -627,7 +650,7 @@ export function ChatView({
     let last = "";
     return messages.map((msg) => {
       const before = last;
-      if (msg.role === "user") last = msg.content;
+      if (msg.role === "user") last = splitFiles(msg.content).words;
       return before;
     });
   }, [messages]);
@@ -644,7 +667,7 @@ export function ChatView({
   const newestReply = messages.findLastIndex((msg) => msg.role === "assistant");
 
   const slashItems = React.useMemo<SlashSuggestion[]>(() => {
-    if (pendingImages.length || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
+    if (attachments || slashDismissed || !inputValue.startsWith("/") || inputValue.includes("\n")) {
       return [];
     }
     const space = inputValue.indexOf(" ");
@@ -674,7 +697,7 @@ export function ChatView({
       about: c.about,
       execute: !c.choices,
     }));
-  }, [slashDismissed, inputValue, slashCommands, pendingImages.length]);
+  }, [slashDismissed, inputValue, slashCommands, attachments]);
 
   React.useEffect(() => {
     setSlashIndex(0);
@@ -816,7 +839,7 @@ export function ChatView({
     }
   };
 
-  const compact = busy && !inputValue.includes("\n") && !pendingImages.length && /^\/compact(?:\s|$)/i.test(inputValue.trim());
+  const compact = busy && !inputValue.includes("\n") && !attachments && /^\/compact(?:\s|$)/i.test(inputValue.trim());
   const sendMode = compact ? "queue" : "interrupt and send";
   const submitCompact = (interrupt: boolean) => {
     onInputChange("");
@@ -890,14 +913,14 @@ export function ChatView({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!profile.vision) return;
-    const files = Array.from(e.clipboardData?.items || [])
-      .filter((item) => item.kind === "file" && ALLOWED_IMAGE_TYPES.has(item.type))
-      .map((item) => item.getAsFile())
-      .filter((f): f is File => Boolean(f));
-    if (files.length) {
+    if (!canAttach || !e.clipboardData) return;
+    const { files, hasFolder } = dropped(e.clipboardData);
+    // Beside words only a picture counts, and only for a model that sees it: else the words are meant.
+    const hasWords = !profile.sandbox || e.clipboardData.types.includes("text/plain");
+    const taken = hasWords ? files.filter((file) => profile.vision && ALLOWED_IMAGE_TYPES.has(file.type)) : files;
+    if (taken.length || hasFolder) {
       e.preventDefault();
-      onAttachFiles(files);
+      onAttachFiles(taken, hasFolder);
     }
   };
 
@@ -941,7 +964,7 @@ export function ChatView({
       observer.disconnect();
       row.removeAttribute("data-expanded");
     };
-  }, [inputRef, inputValue, layout, isMobileLayout, busy, profile.vision, recording, handsFree, canMic, profile.hands_free, draftEmpty]);
+  }, [inputRef, inputValue, layout, isMobileLayout, busy, canAttach, recording, handsFree, canMic, profile.hands_free, draftEmpty]);
 
   // The running reply's todo list sits above the message box until its run ends.
   const pinned = pinnedTodos(messages);
@@ -1039,7 +1062,7 @@ export function ChatView({
             <RunStatus live={activity} calls={calls.length}
               stepRunning={Boolean(running)}
               phase={running?.label || (reply?.content ? "Replying…" : undefined)}
-              lang={detectReplyLanguage(liveRequest?.content ?? "")} reduceMotion={reduceMotion} />
+              lang={detectReplyLanguage(splitFiles(liveRequest?.content ?? "").words)} reduceMotion={reduceMotion} />
           )}
 
           <FollowUpQueue
@@ -1073,7 +1096,7 @@ export function ChatView({
         >
           <div
             onDragOver={(e) => {
-              if (!profile.vision) return;
+              if (!canAttach) return;
               if (Array.from(e.dataTransfer?.types || []).includes("Files")) {
                 e.preventDefault();
                 setDragOver(true);
@@ -1084,11 +1107,11 @@ export function ChatView({
             }}
             onDrop={(e) => {
               setDragOver(false);
-              if (!profile.vision) return;
-              const files = Array.from(e.dataTransfer?.files || []);
-              if (files.length) {
+              if (!canAttach || !e.dataTransfer) return;
+              const { files, hasFolder } = dropped(e.dataTransfer);
+              if (files.length || hasFolder) {
                 e.preventDefault();
-                onAttachFiles(files);
+                onAttachFiles(files, hasFolder);
               }
             }}
             data-dragging={dragOver || undefined}
@@ -1115,12 +1138,15 @@ export function ChatView({
               </div>
             ) : null}
 
+            <PendingFiles files={pendingFiles} label="Files of this message" onRemove={onRemoveFile} onRetry={onRetryFile}
+              className="max-h-[30dvh] overflow-y-auto px-2 pt-2" />
+
             <div dir="ltr" className="composer-row flex min-w-0 flex-wrap items-end gap-1.5">
-              {profile.vision ? (
+              {canAttach ? (
                 <button
                   type="button"
-                  title="Attach image"
-                  aria-label="Attach image"
+                  title={attachLabel}
+                  aria-label={attachLabel}
                   onClick={() => fileInputRef.current?.click()}
                   className="hit-expand composer-control inline-grid size-9 shrink-0 place-items-center rounded-full border motion-safe:active:scale-[0.96]"
                 >
@@ -1164,7 +1190,7 @@ export function ChatView({
                 ref={fileInputRef}
                 id="image-input"
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                accept={profile.sandbox ? undefined : [...ALLOWED_IMAGE_TYPES].join()}
                 multiple
                 hidden
                 onChange={(e) => {
@@ -1209,7 +1235,7 @@ export function ChatView({
                     <AudioLines className="size-5" aria-hidden="true" />
                   </button>
                 ) : null}
-                <ComposerAction busy={busy} empty={draftEmpty}
+                <ComposerAction busy={busy} empty={draftEmpty} uploading={pendingFiles.some((file) => !file.id && !file.error)}
                   label={busy ? (compact ? "Queue message" : "Interrupt and send") : send.aria}
                   onStop={onStop} onSend={() => submitEnter(false)} />
               </div>
@@ -1345,6 +1371,7 @@ export function ChatView({
                   onDismissNote={onDismissSystemNote}
                   onOpenLightbox={onOpenLightbox}
                   onExpandVisual={onExpandVisual}
+                  onOpenFile={onOpenFile}
                 />
               ))}
             </ol>

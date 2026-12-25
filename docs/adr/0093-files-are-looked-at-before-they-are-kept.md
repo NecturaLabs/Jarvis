@@ -27,6 +27,8 @@ Chosen option: 1.
   Documents with macros, archives with a password, damaged ones and kinds that are not read here do not pass, with what to do instead.
 - `jarvis-web look` does this in `bwrap`: without a network, a folder, or more than 1 GiB of memory and 20 seconds of the processor. The
   server passes bytes on and never opens an archive. If the look fails, the file is not kept.
+- It decodes a picture for the model the same way and hands back its pixels as a new PNG or JPEG. That copy, made by the sandbox, waits with the
+  chats of the account.
 - A file for a message waits in `.uploads` on the account's own workspace disk for a day at most. When the message is taken in, the file
   moves to `attachments/`, and the message gets a line with its path. So the model, the queue, and the kept chat need nothing new.
 - The look runs for what the page and the terminal client send. The terminal client gets no program from a workspace, since it would lie

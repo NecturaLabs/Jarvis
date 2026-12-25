@@ -47,7 +47,10 @@ impl Client {
                     "this computer"
                 };
                 let path = result["path"].as_str().unwrap_or(&to);
-                result["text"] = json!(format!("Copied to {place}: {path} ({size} bytes)."));
+                let size = result["bytes"].as_u64().unwrap_or(size as u64);
+                let note = result["note"].as_str().map(|note| format!(" {note}"));
+                let note = note.unwrap_or_default();
+                result["text"] = json!(format!("Copied to {place}: {path} ({size} bytes).{note}"));
                 result["origin"] = json!("tool_status");
                 result["dispatched"] = json!(true);
                 result
