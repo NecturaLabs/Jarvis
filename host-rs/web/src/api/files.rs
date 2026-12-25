@@ -374,6 +374,9 @@ impl Api {
             (true, _) => workspace::list(&root, path).map(|mut list| {
                 list.insert("used".to_owned(), used);
                 list.insert("size".to_owned(), WORKSPACE.into());
+                if asked.is_from_computer() && path.starts_with("artifacts") {
+                    gateway::name_kinds(&root, &mut list);
+                }
                 list
             }),
             (false, _) => {

@@ -1595,6 +1595,12 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 200
+              },
+              "section": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120,
+                "description": "Of a long report or plan: the name of one section"
               }
             },
             "required": [
@@ -1756,7 +1762,7 @@
         "type": "function",
         "function": {
           "name": "artifact_create",
-          "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Any other web page is a Site (site_change).",
+          "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Findings or a comparison to keep or pass on is a report. Any other web page is a Site (site_change).",
           "parameters": {
             "type": "object",
             "properties": {
@@ -1901,7 +1907,7 @@
         "type": "function",
         "function": {
           "name": "artifact_update",
-          "description": "Update a remote document after a complete workspace_read. Of a report or plan give only what changes, and of any other its whole content.",
+          "description": "Update a remote document after reading it with workspace_read, of a long report the sections that change. Of a report or plan give only what changes, and of any other its whole content.",
           "parameters": {
             "type": "object",
             "properties": {

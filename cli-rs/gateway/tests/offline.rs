@@ -1998,3 +1998,105 @@ fn a_rename_names_the_file_that_was_listed() {
     assert_eq!(rename("docs/a.txt", "more/b.txt")["dispatched"], false);
     worker.join().unwrap();
 }
+
+#[test]
+fn a_long_report_is_read_and_changed_by_section() {
+    let path = "artifacts/plans/garden.html";
+    let long = "A <b>pond</b>. ".repeat(4_000);
+    let section = |name: &str, content: &str| json!({"name":name,"icon":"goal","content":content});
+    let goal = section("Goal", "Water.");
+    let report =
+        json!({"kind":"plan","title":"Garden","sections":[goal, section("Digging", &long)]});
+    let sent = |mark: &str| {
+        json!({"path":path,"content":"<!doctype html>","report":report,"revision":mark.repeat(64),
+            "truncated":true,"complete":false,"binary":false,"conditional_delete":true})
+    };
+    let (one, two) = (sent("a"), sent("b"));
+    let (server, worker) = serve(9, move |i, r, s| match i {
+        0..=2 | 4 | 5 | 7 => {
+            assert!(r.route.contains("/file?"), "{i}: {}", r.route);
+            reply(s, if i < 5 { one.clone() } else { two.clone() })
+        }
+        _ => {
+            assert!(r.route.ends_with("/update"), "{i}: {}", r.route);
+            let mark = if i == 3 { "a" } else { "b" };
+            assert_eq!(r.body["revision"], mark.repeat(64));
+            reply(s, json!({"path":path,"size":27_010}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let update = |sections: Value| json!({"path":path,"sections":sections});
+    let read = |g: &mut Gateway, section: Option<&str>| {
+        let args = section.map_or(
+            json!({"path":path}),
+            |name| json!({"path":path,"section":name}),
+        );
+        g.execute("workspace_read", &args, &RUN)
+    };
+    let refused = |g: &mut Gateway, args: Value| {
+        let said = g.execute("artifact_update", &args, &RUN);
+        assert_eq!(said["reason"], "stale", "{said}");
+        assert_eq!(said["dispatched"], false);
+    };
+    // Its outline names the sections, and what they hold is not there.
+    let outline = read(&mut g, None);
+    let text = outline["text"].as_str().unwrap();
+    assert!(
+        text.contains("\"Digging\"") && !text.contains("pond"),
+        "{text}"
+    );
+    assert_eq!(outline["truncated"], true);
+    assert!(outline["note"].as_str().unwrap().contains("outline"));
+    refused(&mut g, update(json!([goal])));
+    refused(&mut g, update(json!([section(" Goal\u{7} ", "None.")])));
+    let part = read(&mut g, Some("Goal"));
+    assert_eq!(part["text"], goal.to_string());
+    refused(&mut g, update(json!([goal, section("Digging", "None.")])));
+    let delete = g.execute("artifact_delete", &json!({"path":path}), &RUN);
+    assert_eq!(delete["ok"], false);
+    // A section that is there is no new one, whatever was read before it.
+    let none = read(&mut g, Some("Goals"));
+    assert!(none["text"].as_str().unwrap().contains("Goal, Digging"));
+    let done = g.execute("artifact_update", &update(json!([goal])), &RUN);
+    assert_eq!(done["ok"], true, "{done}");
+    // Each change needs a new look, and all of it one version.
+    refused(&mut g, update(json!([goal])));
+    read(&mut g, Some("Goal"));
+    read(&mut g, None);
+    refused(&mut g, update(json!([goal])));
+    let both = json!({"path":path,"status":"Begun","sections":[section("Fish", "Two.")]});
+    assert_eq!(g.execute("artifact_update", &both, &RUN)["ok"], true);
+    read(&mut g, Some("Goal"));
+    let args = update(json!([goal]));
+    assert_eq!(g.execute("artifact_update", &args, &RUN)["ok"], true);
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_list_says_which_pages_are_reports() {
+    let row = |name: &str| json!({"kind":"file","path":format!("artifacts/plans/{name}"),"size":3});
+    let (server, worker) = serve(2, move |i, _, s| {
+        let mut plan = row("garden.html");
+        let mut said = json!({});
+        if i == 0 {
+            plan["artifact"] = json!("plan");
+            said["artifact_kinds"] = json!(true);
+        }
+        said["entries"] = json!([plan, row("own.html"), row("a.md")]);
+        reply(s, said)
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let mut list = || {
+        let said = g.execute("artifact_list", &json!({"category":"plans"}), &RUN);
+        said["text"].as_str().unwrap().to_owned()
+    };
+    let now = list();
+    assert!(now.contains("garden.html (plan, 3 bytes)"), "{now}");
+    assert!(
+        now.contains("own.html (web page, not a report, 3 bytes)"),
+        "{now}"
+    );
+    let before = list(); // from an older server
+    assert!(before.contains("garden.html (html, 3 bytes)"), "{before}");
+    worker.join().unwrap();
+}

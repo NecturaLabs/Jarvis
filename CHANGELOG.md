@@ -21,6 +21,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   be updated as well.
 - Reports and plans draw Mermaid flowcharts and sequence diagrams, in light and dark. Their text stands below each
   drawing. Other kinds, and a diagram that cannot be drawn whole, stay text under the name of their kind.
+- In the terminal client Jarvis can read and change a long report or plan section by section. The list of remote
+  documents says which pages are reports or plans, once your server is updated as well.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and

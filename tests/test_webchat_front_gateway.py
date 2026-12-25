@@ -326,6 +326,19 @@ needs_reports = pytest.mark.skipif(
 
 
 @needs_reports
+def test_a_computer_is_told_which_pages_are_reports(side: Side) -> None:
+    page = files_of(side) / "artifacts/research/own.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("<p>Made elsewhere</p>")
+    assert " 200 " in words(side, _change("create", {"path": TIDES, "report": REPORT}))
+    listed = words(side, ask(f"{WORKSPACE}files?path=artifacts/research"))
+    assert '"artifact_kinds":true' in listed.replace(" ", "")
+    assert listed.count('"artifact"') == 1
+    assert '"artifact":"report"' in listed.replace(" ", "")
+    assert "artifact_kinds" not in words(side, ask(f"{WORKSPACE}files"))
+
+
+@needs_reports
 def test_a_computer_makes_the_same_reports(side: Side) -> None:
     page = files_of(side) / OLD_PAGE
     page.parent.mkdir(parents=True, exist_ok=True)
