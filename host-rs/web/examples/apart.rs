@@ -76,6 +76,12 @@ fn change(known: &mut Value, by: Value) {
 }
 
 fn main() -> anyhow::Result<ExitCode> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == workspace::looked::WORD)
+    {
+        return Ok(workspace::looked::serve());
+    }
     let words: Vec<_> = env::args_os().skip(1).collect();
     let (Some((python, words)), Some(behind)) = (words.split_first(), env::var_os("JARVIS_BEHIND"))
     else {

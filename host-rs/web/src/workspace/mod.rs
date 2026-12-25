@@ -7,6 +7,8 @@
 pub mod change;
 pub mod download;
 pub mod fetch;
+pub mod looked;
+pub mod waiting;
 
 use std::{
     io,
@@ -34,8 +36,9 @@ const MOST_COUNTED: usize = 100_000;
 const LONGEST_PATH: usize = LIMITS.at("file_path").at("characters").whole();
 const DEEPEST: usize = LIMITS.at("file_path").at("depth").whole();
 const LONGEST_NAME: usize = 255;
-/// At the top of a workspace, never files of it: the disk's own and the commands' scratch folder.
-const OF_THE_SYSTEM: [&str; 2] = ["lost+found", ".tmp"];
+/// At the top of a workspace, never files of it: the disk's own, the commands' scratch folder, and what was
+/// uploaded for a message that is not sent yet.
+const OF_THE_SYSTEM: [&str; 3] = ["lost+found", ".tmp", waiting::FOLDER];
 /// Letters that make, or look as if they make, a path.
 const PATH_MARKS: [char; 5] = ['/', '\\', '\u{2044}', '\u{2215}', '\u{29f8}'];
 

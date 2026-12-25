@@ -27,6 +27,7 @@ pub mod spotify;
 #[cfg(test)]
 mod tests;
 mod turn_sites;
+mod upload;
 mod voice;
 mod waiting;
 
@@ -161,7 +162,7 @@ impl Said {
     }
 
     /// The words of an [`Said::error`], or "".
-    fn words(&self) -> String {
+    pub(super) fn words(&self) -> String {
         let Content::Whole(body) = &self.body else {
             return String::new();
         };
@@ -364,6 +365,7 @@ fn route(is_post: bool, path: &str) -> Option<Route> {
         (true, "/api/files/create") => {
             Member(|api, asked, user| api.create_file(asked, &user.profile))
         }
+        (true, "/api/attachment/remove") => Member(Api::drop_file),
         (true, "/api/files/save") => Member(|api, asked, user| api.save_file(asked, &user.profile)),
         (true, "/api/files/rename") => {
             Member(|api, asked, user| api.rename_file(asked, &user.profile))
@@ -458,7 +460,12 @@ pub fn patience(path: &str, length: usize) -> Patience {
 
 /// Whether `path` takes a file as it is, and not JSON.
 pub fn is_file(path: &str) -> bool {
-    is_picture(path) || is_recording(path)
+    is_picture(path) || is_recording(path) || upload::is_upload(path)
+}
+
+/// Whether what is sent to `path` has a query.
+pub fn takes_query(path: &str) -> bool {
+    is_form(path) || upload::is_upload(path)
 }
 
 /// Whether `path` takes a picture as it is, and not JSON.
@@ -481,6 +488,9 @@ pub fn largest_body(is_post: bool, path: &str) -> Option<usize> {
     if is_post && is_picture(path) {
         return Some(image::LARGEST);
     }
+    if is_post && upload::is_upload(path) {
+        return Some(upload::LARGEST);
+    }
     route(is_post, path).map(|_| match path {
         "/api/files/save" | "/api/artifacts/create" | "/api/artifacts/save" => LARGEST_EDIT,
         "/api/files/create" => LARGEST_FILE,
@@ -497,6 +507,8 @@ pub fn not_whole(path: &str, is_slow: bool) -> Said {
         image::not_whole(is_slow)
     } else if is_recording(path) {
         voice::not_whole(is_slow)
+    } else if upload::is_upload(path) {
+        upload::not_whole(is_slow)
     } else {
         unreadable(path)
     }
@@ -553,6 +565,8 @@ pub struct Api {
     speech: Option<Arc<Speech>>,
     room: Rooms,
     uploads: Arc<image::Uploads>,
+    /// The same for files of any kind.
+    sent_files: Arc<image::Uploads>,
     /// Pictures that are decoded now: each takes much memory.
     decoding: Arc<Semaphore>,
     chats_open: Arc<gateway::chat::Open>,
@@ -654,6 +668,7 @@ impl Api {
             chats_open: Arc::default(),
             room: Rooms::default(),
             uploads: Arc::default(),
+            sent_files: Arc::new(upload::uploads()),
             decoding: Arc::new(Semaphore::new(image::DECODED_AT_ONCE)),
             downloads: Arc::new(Semaphore::new(most)),
             walks: Walks::default(),
@@ -688,8 +703,11 @@ impl Api {
         let is_wrong = wanted.call.as_ref().is_some_and(|call| call.is_wrong);
         if is_file(&wanted.path) {
             let (api, wanted) = (Arc::clone(self), wanted.clone());
+            let request = request.to_owned();
             let taken = spawn_blocking(move || {
-                if is_recording(&wanted.path) {
+                if upload::is_upload(&wanted.path) {
+                    api.takes_file(&wanted, length, &request)
+                } else if is_recording(&wanted.path) {
                     api.takes_recording(&wanted, length)
                 } else {
                     api.takes_picture(&wanted, length)
@@ -794,6 +812,9 @@ impl Api {
         }
         if is_picture(&wanted.path) {
             return self.picture(wanted, body, request).await;
+        }
+        if upload::is_upload(&wanted.path) {
+            return self.file_sent(wanted, body, request).await;
         }
         let (api, wanted, request) = (Arc::clone(self), wanted.clone(), request.to_owned());
         let done = spawn_blocking(move || {

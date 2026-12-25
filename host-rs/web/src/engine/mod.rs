@@ -11,7 +11,7 @@ mod lines;
 mod network;
 mod outside;
 pub mod sandbox;
-mod scratch;
+pub mod scratch;
 mod seccomp;
 pub mod shut;
 mod told;

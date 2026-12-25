@@ -1,0 +1,17 @@
+[package]
+name = "jarvis-kinds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "What a file from outside is by its content, so that no program comes in or goes out as something else"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }
+jarvis-contracts = { path = "../../cli-rs/contracts" }
+tar = { version = "=0.4.47", default-features = false }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -62,10 +62,10 @@ const TMP_FD: i32 = 3;
 /// Said of a command when not all that the user shut can be kept from it.
 const UNMASKED: &str = TEXTS.at("command").at("unmasked").words();
 
-const BASH: &str = "/usr/bin/bash";
+pub const BASH: &str = "/usr/bin/bash";
 /// Runs before the sandbox and becomes it. It closes every open file above the number in `$1`: one of
 /// this server's that was not made to end here would go along otherwise.
-const CLOSES: &str = r#"last=$1; shift
+pub const CLOSES: &str = r#"last=$1; shift
 for open in /proc/self/fd/*; do open=${open##*/}; [ "$open" -le "$last" ] || exec {open}>&-; done
 exec -- "$@""#;
 
@@ -439,7 +439,7 @@ pub async fn start(
 }
 
 /// Waits for a program to end, for as long as `limit`.
-fn wait(child: &Child, limit: Duration) {
+pub fn wait(child: &Child, limit: Duration) {
     let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
     let handle = pid.and_then(|pid| pidfd_open(pid, PidfdFlags::empty()).ok());
     if let (Some(handle), Ok(limit)) = (handle, Timespec::try_from(limit)) {

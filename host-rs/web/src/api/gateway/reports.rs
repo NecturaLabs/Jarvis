@@ -45,8 +45,13 @@ pub fn whole(mut known: Known<'_>) -> serde_json::Result<Map<String, Value>> {
 
 /// Whether a file is a web page among the artifacts. What saves the file says where it is `kept`: a
 /// path can be sent in many ways. One where no file can be is no page, and is refused as any other.
-fn is_page(kept: Done<String>) -> bool {
+pub fn is_page(kept: Done<String>) -> bool {
     kept.is_ok_and(|path| path.starts_with("artifacts/") && kind(&path) == "html")
+}
+
+/// What is said to a web page for the artifacts that comes as a file: its content could be anything.
+pub fn no_page() -> Said {
+    bad("page")
 }
 
 fn bad(name: &str) -> Said {

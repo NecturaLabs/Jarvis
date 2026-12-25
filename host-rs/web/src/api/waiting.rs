@@ -98,12 +98,17 @@ impl Api {
         };
         let is_named = |run: &Arc<Run>| run.is_named(request, chat);
         let running = self.life.run_of(profile, None).filter(is_named);
-        let item = self.queued(asked, user, words)?;
+        let attached = match self.attaches(&asked.body, profile)? {
+            Ok(attached) => attached,
+            Err(said) => return Ok(said),
+        };
+        let item = self.queued(asked, user, &attached.below(words))?;
         let is_identified = asked.body.get("identified") == Some(&Value::Bool(true));
         if let Some(run) = &running
             && self.has_workspaces()?
             && self.life.adds(run, &item)
         {
+            attached.sent();
             let mut said = json!({"steered": true});
             if is_identified {
                 run.tell_steers();
@@ -123,6 +128,7 @@ impl Api {
         {
             return Ok(full());
         }
+        attached.sent();
         let view = self.tell_queue(profile, &chat);
         // The request may have ended meanwhile.
         Handle::current().block_on(self.life.start_next(profile, None));
@@ -198,11 +204,16 @@ impl Api {
         {
             return Ok(no_run());
         }
+        let attached = match self.attaches(body, profile)? {
+            Ok(_) if kind == Kind::Compact && body.contains_key("files") => return Ok(invalid()),
+            Ok(attached) => attached,
+            Err(said) => return Ok(said),
+        };
         let item = Queued {
             kind,
             priority: interrupts,
             images,
-            ..self.queued(asked, user, &words)?
+            ..self.queued(asked, user, &attached.below(&words))?
         };
         let place = match at {
             _ if interrupts => Place::First,
@@ -212,6 +223,7 @@ impl Api {
         if self.life.queues.add(profile, &chat, item, place).is_err() {
             return Ok(full());
         }
+        attached.sent();
         let mut view = self.tell_queue(profile, &chat);
         if let Some(run) = active {
             let how = Manner {

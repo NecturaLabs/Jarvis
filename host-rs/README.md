@@ -37,6 +37,7 @@ Serves Jarvis Web, with Python behind it
 | `api/profile.rs` | An account's personality and voices, in its own `config.toml` |
 | `api/memories.rs` | An account's memories and instructions: listed, searched and forgotten |
 | `api/image.rs` | A picture for a message: who may send one now |
+| `api/upload.rs` | A file of any kind, for a message, for Files or from a computer |
 | `api/diagnostics.rs`, `hardware.rs` | Which services work now, and what this PC is |
 | `api/room.rs` | How many bytes of large bodies are held at once, and how long to wait for one |
 | `api/known.rs` | JSON of which only known fields are read |
@@ -51,7 +52,7 @@ Serves Jarvis Web, with Python behind it
 | `api/gateway/research.rs`, `recent.rs` | What a computer looks up: what it may ask, what may leave, and the filters with the user's last words. `jarvis-reader` does the look-up over `link::Talk` |
 | `api/spotify.rs` | An account's Spotify: its sign-in from the page or a computer, and what a computer asks |
 | `api/gateway/calls.rs`, `messages.rs` | A computer's model calls: the wait for a turn, what goes to the model server and what that cost |
-| `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, and a file fetched from the web for a request (`fetch.rs`) |
+| `workspace/` | What is done to those files: lists and previews, changes, downloads as they are or as a zip, a file fetched from the web for a request (`fetch.rs`), what an uploaded file is (`looked.rs`), and files that wait for their message (`waiting.rs`) |
 | `api/shared.rs`, `pages/` | Artifacts as visitors see them, their sign-in for that alone, and Markdown as safe HTML |
 | `accounts/src/access.rs`, `usage.rs`, `words.rs` | Who may enter, their sign-ins and sessions, and what each account used of its tier, for `jarvisctl webchat` too |
 | `web/src/start.rs` | `jarvis-web serve`: reads what a site is served with, and starts Python behind it for what only Python does |
@@ -484,3 +485,9 @@ skipped, or fail with `JARVIS_NEEDS_SANDBOX`.
 The `Host programs` workflow
 (`.github/workflows/host-programs.yml`) runs all of them where the programs are built. The `Rust
 advisories` workflow looks up known vulnerabilities in the locked crates, as `tools/check.sh` does with `cargo-deny`.
+
+## `kinds`: what a file is
+
+Tells programs, macros and archives that cannot be read from everything else, by their content
+([ADR 0093](../docs/adr/0093-files-are-looked-at-before-they-are-kept.md)). `keep` also gives a zip or tar without the programs in it.
+`jarvis-web look` runs it in a sandbox.

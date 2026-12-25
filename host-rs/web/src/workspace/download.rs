@@ -196,6 +196,25 @@ pub fn file(root: Inside, path: &str) -> Done<Download> {
     })
 }
 
+impl Download {
+    /// The file that is offered, still as it was found.
+    pub fn opened(&self) -> Done<File> {
+        let What::File {
+            parts,
+            revision: found,
+        } = &self.what
+        else {
+            return Err(Wrong::Value);
+        };
+        let (file, info) = regular(&self.root, parts)?;
+        if revision(&info) == *found {
+            Ok(file)
+        } else {
+            Err(Wrong::Stale)
+        }
+    }
+}
+
 /// Offers a folder, or the whole workspace. Its files are listed first, so that what the zip holds
 /// is known before a byte is sent. That may take a while and some memory: see `Walks`.
 pub fn folder(root: Inside, path: &str) -> Done<Download> {

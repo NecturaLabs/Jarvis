@@ -28,6 +28,10 @@
   "personality": {
     "characters": 4000
   },
+  "attachment": {
+    "bytes": 52428800,
+    "per_message": 10
+  },
   "picture": {
     "per_message": 4,
     "bytes": 10485760,

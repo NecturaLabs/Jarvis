@@ -132,6 +132,47 @@
     "large_embedded": "The embedded build exceeds 64 MiB. Reduce or bundle its assets.",
     "large": "The final build exceeds 64 MiB."
   },
+  "attachment": {
+    "line": "[Attached file: {path}]",
+    "name": "Name the file.",
+    "large": "This file is too large (50 MB limit).",
+    "slow": "The upload was too slow. Try again.",
+    "cut": "The upload ended too early. Try again.",
+    "busy": "Another file is still uploading.",
+    "often": "Too many uploads. Wait a few minutes.",
+    "many": "Attach up to {most} files.",
+    "gone": "An attached file is no longer here. Attach it again.",
+    "not_kept": "The file could not be kept. Your workspace may be full."
+  },
+  "kinds": {
+    "program": "{name} is {what}. Programs are not kept or passed on here. Source code and scripts are.",
+    "holds": "{name} holds programs: {names}. Leave them out and try again. Source code and scripts may stay.",
+    "macros": "{name} has macros, which run by themselves. Save it without them, for example as .docx or .xlsx.",
+    "locked": "{name} is locked with a password, so nobody can check what it holds. Take the password off first.",
+    "shut": "{name} is {what}, which cannot be checked here. Pack its files as a plain zip.",
+    "damaged": "{name} cannot be opened. It may be damaged or cut short.",
+    "too_much": "{name} takes too long to check. Split it into smaller archives.",
+    "left_out": "Left out of {name}, because programs are not kept: {names}",
+    "warning": "{name} holds a program. Run it only if you know where it came from.",
+    "more": "{count} more",
+    "not_checked": "The file could not be checked. Try again.",
+    "what": {
+      "windows": "a Windows program",
+      "linux": "a Linux program",
+      "mac": "a Mac program",
+      "android": "an Android app",
+      "ios": "an iPhone app",
+      "shortcut": "a Windows shortcut, which starts a program",
+      "package": "an installer or app package",
+      "disk_mac": "a Mac disk image",
+      "disk": "a disk image",
+      "seven": "a 7z archive",
+      "rar": "a RAR archive",
+      "cab": "a CAB archive",
+      "packed": "a compressed file",
+      "archive": "an archive"
+    }
+  },
   "files": {
     "unavailable": "Workspace files are unavailable here.",
     "not_mounted": "This workspace is unavailable.",

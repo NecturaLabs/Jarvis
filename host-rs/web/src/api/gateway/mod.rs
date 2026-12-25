@@ -8,7 +8,7 @@ pub mod chat;
 mod messages;
 mod recent;
 mod reports;
-pub use reports::name_kinds;
+pub use reports::{is_page, name_kinds, no_page};
 pub mod research;
 pub mod voice;
 mod words;
