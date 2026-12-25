@@ -154,6 +154,18 @@ fn the_web_words_a_tool_for_its_user_and_names_it_as_the_engine_does() {
     for own in ["remember", "run_command", "read_file", "no_action"] {
         assert!(!names.contains(&json!(own)), "{own}");
     }
+    // What changes the user's own workspace alone is held to no rule on whose words named it.
+    let is_checked = |name: &str| {
+        let mut tools = said["tools"].as_array().unwrap().iter();
+        let tool = tools.find(|tool| tool["schema"]["function"]["name"] == name);
+        tool.unwrap_or_else(|| panic!("{name}"))["checked"] == true
+    };
+    for name in ["artifact_update", "create_document", "site_manage"] {
+        assert!(is_checked(name), "{name}");
+    }
+    for name in ["keep_instruction", "web_search"] {
+        assert!(!is_checked(name), "{name}");
+    }
     assert!(
         said["described"]["run_command"]
             .as_str()

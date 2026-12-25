@@ -131,7 +131,7 @@
   "rules": {
     "task_rule": {
       "desktop": "- When the request maps to a tool, call it. Never ask for permission or whether to do what was asked, a step\n  it needs first included: do it.",
-      "web": "- For questions, plans, ideas, descriptions, advice and comparisons alone, answer in chat. For review only, inspect and report. Never save or modify anything unless requested. Leave incidental defects alone. Preserve unrelated work. State assumptions. Clarify only material gaps. Finish independent work. Report failed, blocked or unverified checks."
+      "web": "- For questions, plans, ideas, descriptions, advice and comparisons alone, answer in chat. For review only, inspect and report. Do what the conversation calls for in the workspace without asking first, within the limits the user states. Leave incidental defects alone. Preserve unrelated work. State assumptions. Clarify only material gaps. Finish independent work. Report failed, blocked or unverified checks."
     },
     "search_rule": {
       "desktop": "- Search with the owner's words, fixing obvious mishearings or typos of names.",

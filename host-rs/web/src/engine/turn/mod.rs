@@ -141,6 +141,10 @@ pub struct TurnAsked {
     pub sites: Value,
     /// The address of the site that the chat's latest replies delivered, or "".
     pub chat_site: String,
+    /// The same with where it is, as the user opens it.
+    pub site_link: String,
+    /// What the model is told beside the user's words when that site is offline now, or "".
+    pub offline: String,
     /// The chat changed something after that.
     pub chat_went_on: bool,
     /// It had begun to change a site when a restart cut it. Whoever asks tells how that ended.
@@ -535,6 +539,7 @@ impl<'a> Run<'a> {
             "web_owner": asked.is_owner,
             "sites": asked.sites,
             "chat_site": asked.chat_site,
+            "site_link": asked.site_link,
             "chat_went_on": asked.chat_went_on,
             "words": words.join("\n"),
             "log_level": server.log_level,

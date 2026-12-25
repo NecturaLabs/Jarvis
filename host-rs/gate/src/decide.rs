@@ -10,7 +10,8 @@ use crate::{
     listing::is_printed,
     refusal::source,
     request::told,
-    shown, workspace,
+    shown,
+    web::allow::is_contained,
 };
 
 /// The argument that holds a path.
@@ -240,6 +241,9 @@ pub fn steered(call: &Call) -> Option<Decision> {
         return None; // the very call that the request made before any outside text came in
     }
     let web = !settings.web_root.is_empty();
+    if web && is_contained(&tool.name) {
+        return None;
+    }
     let targets = if tool.unsteered {
         &[][..]
     } else {
@@ -250,12 +254,7 @@ pub fn steered(call: &Call) -> Option<Decision> {
             continue;
         };
         let is_path = key == PATH;
-        let from = if web && is_path {
-            workspace::source(value, &settings.web_root, request)
-        } else {
-            named_by(value, is_path, web, &owner, call)
-        };
-        if let Some(from) = from {
+        if let Some(from) = named_by(value, is_path, web, &owner, call) {
             let rule = if web {
                 "web"
             } else if is_path {
@@ -322,7 +321,7 @@ fn named_by<'a>(
     if let Some(at) = unsaid.first_in(&texts) {
         return Some(&request.heard[at].origin);
     }
-    // What it no longer keeps may have named it. Jarvis Web has a rule of its own for its files.
+    // What it no longer keeps may have named it.
     let lost = request.lost.first().filter(|_| !web);
     lost.filter(|_| !named(value, owner, is_path))
         .map(String::as_str)

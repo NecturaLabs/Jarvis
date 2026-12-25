@@ -93,6 +93,36 @@ others, 13 ended at the limit of 12 seconds while the PC was busy, and the rest 
 word for the site, as Spanish and Japanese allow, points at none. No run let another site change. Where a request is
 about no site, the answer has 39 tokens (median), as before this change.
 
+## Amendment (2026-12-25): the workspace needs no request
+
+"Sure" to "Want me to also make it a hosted site?" was read as a request without a change, since the check knows only the
+user's own words, and every file was refused. The owner decided that nothing in the workspace takes a request: it
+is the account's own, and nobody else can reach it. This replaces "unrequested file writes are still declined" and "file edits
+stay in the named project" above.
+
+- The label of the check refuses no file and makes no command read-only. A site request no longer rules out an artifact.
+- What the user rules out holds: `no_changes`, `no_commands` and `only_project`. A limit to a folder that the words do not
+  hold leaves only what they name.
+- A build that only the user can open takes no wish either: a new private site, or an update of one, unless the words name
+  another site. Opening one to everyone, changing what others see, and renaming, restoring or ending one still need
+  the user's own words. This holds too when the check does not finish: only such a private build goes ahead.
+- Whose words named a file no longer counts there. After a search or a page, a change was refused when what had been read
+  used the words of the file's name, also of a report that Jarvis had just made. The rule of ADR 0042 now leaves alone every
+  tool that changes only the workspace, its previews and its sites (`web_writers` and `web_contained` in `contracts/choices.json`),
+  and the engine's own `write_file` in Web. It stays for Spotify, memories, standing instructions and requests for later.
+- A limit stops nothing unless the check quotes it from the user's words (`limit_words`). "Public artifact it", after "also
+  review your work beforehand", was read as a wish for no commands and no changes. `no_changes` of a request that goes on does
+  not hold either once the user asks for a change of a site.
+- A call that was refused before it began may come again once another one worked, as "preview it first" asks for.
+- `site_manage` without an ID of a site says how to host the page instead of asking for an ID that there is none of.
+- The prompt and `artifact_create` no longer tell the model to save or change files only on request. This has not been
+  measured with the tool benchmark.
+- "Do not host it yet" is left to the model, and to the question whether the work is done that is asked before a build is hosted.
+- Considered: telling the check what Jarvis had offered. It would have let text from a page reach the check, through the
+  question that Jarvis ends with.
+- **Bad, accepted:** a question can end in a file that the user did not ask for, and a planted page can make the model change or
+  delete files of that account. A command could do so before.
+
 ## Consequences
 
 - **Good:** a dependency install works after Jarvis has read the project.

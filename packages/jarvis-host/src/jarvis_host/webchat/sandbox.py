@@ -94,8 +94,25 @@ class Limits:
 
     @classmethod
     def from_config(cls, cfg: config.Config, shell_s: int = 300) -> Limits:
-        """Take the budgets from `cfg`."""
-        return cls(_budgets(cfg.chat), _budgets(cfg.coding.chat), shell_s)
+        """Take the budgets from `cfg`.
+
+        What the model may think, write and remember is what `cli-rs/src/settings.rs` gives the
+        terminal client.
+        """
+        chat, coding = _budgets(cfg.chat), _budgets(cfg.coding.chat)
+        coding["memory_tokens"] = None  # only `[chat]` limits it
+        raised = max(
+            cfg.chat.thinking_raised_tokens,
+            cfg.coding.chat.thinking_raised_tokens or 0,
+            cfg.coding.reasoning_budget_tokens,
+        )
+        chat["thinking_tokens"] = min(cfg.chat.thinking_tokens, raised)
+        chat["thinking_raised_tokens"] = raised
+        usual = config.CodingChatConfig()
+        reply = cfg.coding.chat.reply_tokens or usual.reply_tokens
+        chat["reply_tokens"] = coding["reply_tokens"] = reply
+        chat["tool_text_chars"] = coding["tool_text_chars"] = usual.tool_text_chars
+        return cls(chat, coding, shell_s)
 
     def request(self) -> dict[str, object]:
         """Return what the tools are told, which check it again."""

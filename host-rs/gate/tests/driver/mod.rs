@@ -42,7 +42,7 @@ pub fn change(case: &Value) -> Value {
     let mut work = work(case);
     work.bind_target(|path| is_file(case, path));
     let args = case["args"].as_object().unwrap();
-    work.answer(&text(&case["scope"]), &text(&case["tool"]), args)
+    work.answer(&text(&case["tool"]), args)
 }
 
 /// The request of a case, which grows while the model answers.

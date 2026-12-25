@@ -826,20 +826,25 @@ def test_a_file_is_written_and_changed_where_the_words_ask_for_it(asks: Asks) ->
     assert told.checks
 
 
+@pytest.mark.parametrize("ruled_out", [False, True])
 @pytest.mark.parametrize("label", ["READ", "CHANGE", "FILES", "SHELL", "COMMAND", "nonsense"])
-def test_what_the_words_do_not_ask_for_is_refused(asks: Asks, label: str) -> None:
+def test_only_what_the_user_rules_out_is_refused(
+    asks: Asks, label: str, *, ruled_out: bool
+) -> None:
     told = asks.ask(
         called("write_file", path="notes/new.md", content="x\n"),
-        allows(label),
+        allows(label, no_changes=ruled_out, limit_words="say"),
         *([allows(label)] * 4 if label == "nonsense" else []),
         called("run_command", command="echo x > made.txt; cat notes/piers.md"),
         said("So it is."),
         words="What do the notes say?",
         place=written(NOTES),
     )
-    if label == "READ":
-        assert "notes/new.md" not in told.files
-        assert told.steps("tool_done")[0]["outcome"] == "blocked"
+    # An answer that is none rules nothing out.
+    is_open = not ruled_out or label == "nonsense"
+    assert ("notes/new.md" in told.files) is is_open
+    assert label == "nonsense" or ("made.txt" in told.files) is is_open
+    assert (told.steps("tool_done")[0]["outcome"] == "blocked") is not is_open
 
 
 @pytest.mark.parametrize(

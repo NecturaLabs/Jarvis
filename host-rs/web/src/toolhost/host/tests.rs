@@ -516,8 +516,9 @@ fn calls_that_may_not_run_say_so() {
         "fields": [{"name": "High", "value": "noon"}],
     });
     let led = bench.call_after("create_document", form, page);
-    assert_eq!(led["ok"], false);
-    assert!(!account.at("workspace/drop").exists());
+    // Whose words named a file of the user's own workspace is nothing to go by.
+    assert_eq!(led["ok"], true, "{led}");
+    assert!(account.at("workspace/drop/tides-leak.docx").exists());
     let events = ["tool_denied", "tool_rejected", "tool_call"];
     let noted: Vec<_> = account.noted(&events);
     let noted: Vec<_> = noted.iter().map(|line| text(line, "event")).collect();
@@ -528,7 +529,7 @@ fn calls_that_may_not_run_say_so() {
             "tool_denied",
             "tool_denied",
             "tool_rejected",
-            "tool_rejected"
+            "tool_call"
         ]
     );
 }
@@ -1300,7 +1301,7 @@ fn a_document_stays_in_the_folder_and_out_of_the_settings_of_agents() {
 }
 
 #[test]
-fn no_document_is_made_where_the_words_only_read() {
+fn no_document_is_made_where_the_user_ruled_out_changes() {
     let account = Account::new("");
     let mut bench = account.serves_with(json!({"words": "What are the tides?"}));
     let form = json!({
@@ -1308,7 +1309,8 @@ fn no_document_is_made_where_the_words_only_read() {
     });
     bench.calls(json!({"id": "d", "name": "create_document", "args": form}));
     bench.next("scope");
-    bench.send(&json!({"scoped": {"label": "READ", "task": {"words": "What are the tides?"}}}));
+    let task = json!({"words": "What are the tides?", "no_changes": "yes"});
+    bench.send(&json!({"scoped": {"label": "READ", "task": task}}));
     let said = bench.next("result");
     assert_eq!(said["ok"], false, "{said}");
     assert!(!account.at("workspace/tides.docx").exists());

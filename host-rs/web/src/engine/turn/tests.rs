@@ -206,6 +206,8 @@ impl Place {
             web_state: String::new(),
             sites: json!([]),
             chat_site: "/s/bay/".to_owned(),
+            site_link: "https://chat.example/s/bay/".to_owned(),
+            offline: String::new(),
             chat_went_on: true,
             has_changed_a_site: false,
             is_owner: false,
@@ -997,6 +999,15 @@ async fn work_that_may_have_gone_wrong_is_not_told_as_complete() {
         (json!({}), true),
         (json!({"uncertain": true}), false),
         (json!({"failed": [{"op": "write_file"}]}), false),
+        (
+            json!({"failed": [{"name": "write_file", "target": "site/index.html"}]}),
+            false,
+        ),
+        // It was written where a page belongs instead.
+        (
+            json!({"failed": [{"name": "write_file", "target": "artifacts/html/tides.html"}]}),
+            true,
+        ),
         (json!({"open_tasks": ["Test it"]}), false),
     ] {
         let mut proof = json!({"changed": ["a.md"], "built": true});
@@ -1034,6 +1045,7 @@ async fn the_tools_are_told_which_site_the_chat_delivered() {
     let begins = told.find(|line| line.get("sites").is_some()).unwrap();
     assert_eq!(begins["chat_site"], "/s/bay/");
     assert_eq!(begins["chat_went_on"], true);
+    assert_eq!(begins["site_link"], "https://chat.example/s/bay/");
 }
 
 #[tokio::test]

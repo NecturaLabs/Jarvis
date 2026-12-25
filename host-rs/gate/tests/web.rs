@@ -5,8 +5,8 @@ mod driver;
 
 use jarvis_gate::web::{
     Task,
-    allow::Work,
-    check::{Check, Now, Reply, Step},
+    allow::{Work, is_misplaced},
+    check::{Check, Message, Now, Reply, Step, digest},
 };
 use serde_json::{Map, Value, json};
 
@@ -108,7 +108,8 @@ fn a_second_call_is_not_let_through_while_the_model_is_asked() {
     assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
     assert!(matches!(check.begin(&now), Step::TakeTurn));
     assert!(matches!(check.turn(&now, |_| false), Step::Ask { .. }));
-    let answer = says(&json!({"label": "READ", "no_changes": true}));
+    let answer =
+        says(&json!({"label": "READ", "no_changes": true, "limit_words": "Change nothing"}));
     let done = check.answered(&answer, &now, |_| false);
     assert!(matches!(done, Step::Done(label) if label == "READ"));
     // What was decided about these words holds, and the model is not asked again.
@@ -161,7 +162,108 @@ fn a_folder_is_found_in_the_longest_words() {
     let answer = says(&json!({"label": "CHANGE", "project": "shop"}));
     check.answered(&answer, &now, |_| false);
     assert_eq!(check.work.project(), "shop");
+    check.work.task.set("only_project", "yes");
+    assert!(check.work.in_project("shop/config.json"));
     assert!(!check.work.in_project("other/config.json"));
+}
+
+#[test]
+fn a_limit_to_a_folder_outlives_a_claim_that_is_dropped() {
+    for claim in [
+        json!({"label": "CHANGE", "project": "shop", "only_project": true, "continuation": true}),
+        json!({"label": "CHANGE", "project": "store", "only_project": true}),
+    ] {
+        let work = Work {
+            root: "/workspace".into(),
+            ..Work::default()
+        };
+        let mut check = Check::new(work, &[], ("", ""), 600.0);
+        let now = at("Go on, but change nothing outside shop.");
+        check.begin(&now);
+        check.turn(&now, |_| false);
+        check.answered(&says(&claim), &now, |_| false);
+        assert!(check.work.in_project("shop/index.html"), "{claim}");
+        assert!(!check.work.in_project("notes.md"), "{claim}");
+    }
+}
+
+#[test]
+fn only_a_limit_that_the_user_said_stops_anything() {
+    let said = |text: &str| Message {
+        role: "user".into(),
+        content: text.into(),
+        stopped: false,
+        acted: false,
+    };
+    let limits = |before: &str, words: &str, claim: Value| {
+        let reply = Message {
+            role: "assistant".into(),
+            ..said("I began.")
+        };
+        let history = [said(before), reply];
+        let left = digest(before);
+        let mut check = Check::new(Work::default(), &history, (&left, &left), 600.0);
+        let now = at(words);
+        check.begin(&now);
+        check.turn(&now, |_| false);
+        check.answered(&says(&claim), &now, |_| false);
+        let is = |limit| check.work.task.is(limit);
+        (is("no_commands"), is("no_changes"))
+    };
+    let review = "also review your work beforehand";
+    let share = "public artifact it please";
+    let both = |quote: &str, goes_on: bool, site: &str| {
+        json!({"label": "CHANGE", "site": site, "public_request": share, "no_commands": true,
+            "no_changes": true, "limit_words": quote, "continuation": goes_on})
+    };
+    // A guess: no words for it, or those of the message before.
+    assert_eq!(
+        limits(review, share, both("", false, "public")),
+        (false, false)
+    );
+    assert_eq!(
+        limits(review, share, both(review, false, "public")),
+        (false, false)
+    );
+    // What goes on keeps its limits, but a wish for a change now is no wish for none.
+    let earlier = "Look at the page, no commands and no edits";
+    assert_eq!(
+        limits(
+            earlier,
+            "go on",
+            both("no commands and no edits", true, "none")
+        ),
+        (true, true)
+    );
+    assert_eq!(
+        limits(
+            earlier,
+            share,
+            both("no commands and no edits", true, "public")
+        ),
+        (true, false)
+    );
+    // The user's own words now.
+    let now = "Say what is wrong with it, but change nothing and run nothing";
+    let quote = "change nothing and run nothing";
+    assert_eq!(
+        limits(review, now, both(quote, false, "none")),
+        (true, true)
+    );
+}
+
+#[test]
+fn only_a_page_among_the_artifacts_is_misplaced() {
+    for (name, path, is_one) in [
+        ("write_file", "artifacts/html/tides.html", true),
+        ("write_file", "/workspace/./artifacts/tides.HTM", true),
+        ("write_file", "artifacts/notes/tides.md", false),
+        ("write_file", "site/artifacts/tides.html", false),
+        ("write_file", "/artifacts/tides.html", false),
+        ("artifact_update", "artifacts/html/tides.html", false),
+    ] {
+        assert_eq!(is_misplaced(name, path), is_one, "{name} {path}");
+    }
 }
 
 #[test]
@@ -176,7 +278,7 @@ fn a_limit_that_names_no_folder_holds_to_what_the_user_named() {
         work
     };
     let may = |work: &Work, tool: &str, args: Value| {
-        let answer = work.answer("CHANGE", tool, args.as_object().unwrap());
+        let answer = work.answer(tool, args.as_object().unwrap());
         (answer["ok"] == true, answer["read_only"] == true)
     };
     let one = limited("Change only plans/notes.md, nothing else.");

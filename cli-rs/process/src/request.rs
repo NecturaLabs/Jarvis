@@ -531,7 +531,7 @@ pub fn local(start: &Start, place: &Place, unattended: bool) -> Result<jarvis_lo
         local.confinement.clone_from(&place.confinement);
     }
     local.set_one_shot(unattended);
-    local.commands_checked = start.checks;
+    local.actions_checked = start.checks;
     local.hosted = start.checks;
     local.shut = jarvis_local::Shut::new(&start.shut.names, &start.shut.paths)
         .map_err(anyhow::Error::msg)?;

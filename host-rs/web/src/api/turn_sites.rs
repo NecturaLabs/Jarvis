@@ -36,10 +36,15 @@ impl Sites for Api {
     /// ended, and it changes none again.
     fn begin(&self, profile: &str, request: &str, goes_on: bool) -> anyhow::Result<Begun> {
         let sites = &self.hosting.sites;
+        let origin = self.hosting.origin().to_owned();
         if goes_on {
             let (sites, is_claimed) = sites.kept(profile, request)?;
             let changed = is_claimed.then(|| SAID.at("unconfirmed").words());
-            return Ok(Begun { sites, changed });
+            return Ok(Begun {
+                sites,
+                origin,
+                changed,
+            });
         }
         let rows = sites.of(profile)?;
         let rows = rows
@@ -47,6 +52,7 @@ impl Sites for Api {
             .map(|(site, views)| Self::entry("", site, *views));
         Ok(Begun {
             sites: sites.keep(profile, request, &rows.collect())?,
+            origin,
             changed: None,
         })
     }

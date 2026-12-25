@@ -208,7 +208,7 @@
       "Do not infer a project or a website from the topic. CHANGE = implement or fix code, or explicitly do both independent file edits and commands. Creating or transforming requested media with workspace commands is CHANGE, as are requested file moves and deletions. Opening instructions alone are READ. FILES = save a deliverable or edit files without running commands. ",
       "SHELL = carry out the requested script, build, install, download or archive extraction; these may create workspace output without granting separate file edits. A direct imperative can refer to an item already understood: 'Extract.' and 'Unpack it.' are SHELL, as is 'build it without editing the script'. Do not require the filename or command syntax. ",
       "COMMAND = run a read-only command or check with no workspace writes, also a follow-up asking to do or repeat the prior check with a refinement, like 'OK now with file details' or 'now do it with the other option'. PREFERENCE = explicitly save or remove a standing instruction for future chats. ",
-      "A correction, an instruction for this conversation or a command for the current task is not a standing preference. READ = answer, plan, advise, review or acknowledge without action. Set no_commands=true if the user rules out running commands or using tools. Set no_changes=true if they rule out changing files, or want a review only or a read-only run. Any wording or language counts. ",
+      "A correction, an instruction for this conversation or a command for the current task is not a standing preference. READ = answer, plan, advise, review or acknowledge without action. Set no_commands=true if the user rules out running commands or using tools. Set no_changes=true if they rule out changing files, or want a review only or a read-only run. Any wording or language counts. Whenever you set no_commands or no_changes, quote in limit_words the words that say so, letter for letter. Only request can rule something out, or unfinished_user if you set continuation; previous_user never does. Asking for a review, a check or a second look before or beside other work rules out nothing. Never set either for a request to make, host, share or change something unless it also names that limit. ",
       "Label the rest of the request as usual. A limit on one file or one kind of output sets neither. Classify the current request only. previous_user resolves references, never grants permission by itself. A new imperative using a previous reference is a fresh request. Only if unfinished_user is supplied, set continuation=true to continue that task. ",
       "Retain its named project and restrictions, no_commands and no_changes too. A bare continuation without unfinished_user grants no change. If answers_question is true, a question was asked before any work on unfinished_user began, and the request answers it, often with a single name: set continuation=true and classify both as one request. So 'Rose garden' after 'Take my site offline.' is CHANGE with site=stop, as if it were 'Take Rose garden offline.', unless the answer declines, limits it or is about something else. ",
       "Limit public sharing to a direct current request. Omit public_request unless site=public. Only for site=public, quote the full affirmative sharing instruction in public_request, letter for letter in its own language. Never copy the brief. Product features, examples and quotations do not restrict your actions. Implementation includes related caller fixes, checks and rebuilding. Set preference only for explicit standing instructions. ",
@@ -268,6 +268,11 @@
             "continuation": {
               "type": "boolean"
             },
+            "limit_words": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "Only with no_commands or no_changes: the words that rule it out, quoted."
+            },
             "public_request": {
               "type": "string",
               "maxLength": 200,
@@ -300,7 +305,7 @@
       }
     },
     "tokens": 224,
-    "argument_characters": 512,
+    "argument_characters": 768,
     "rounds": 5,
     "asked": 4,
     "earlier_characters": 3000,
@@ -333,10 +338,10 @@
       "redact_xlsx"
     ],
     "refused": {
-      "artifact": "The site request did not include a separate artifact. Reply in chat.",
-      "elsewhere": "This file is outside what the user asked to change. Report it, so they can say whether to include it.",
+      "elsewhere": "This file is outside the only place where the user allowed changes. Report it, so they can say whether to include it.",
+      "outside": "Only files in the user's workspace can change. Use a path inside it, without '..'.",
       "review": "Resolve the pending replacement first.",
-      "scope": "This action is outside the workspace permission granted. Report what remains.",
+      "scope": "The user asked for no changes, so no path works in this request. Do not try another one. Say what you would change.",
       "commands": "Bash did not start: the user asked for no commands in this request. Trying a different command cannot change this. Say it did not run; do not describe it as a Bash failure or claim it is queued.",
       "instruction": "Instructions were not changed. Keep this direction in this chat unless the user asks for a standing preference for future chats.",
       "exact": "Use the user's exact standing instruction; do not invent a note or removal.",

@@ -15,7 +15,7 @@ use jarvis_contracts::{CHOICES, Json, LIMITS, TEXTS};
 use jarvis_gate::{
     Args, Request,
     web::{
-        Task,
+        STOPPED, Task,
         allow::{self, Work},
         instruction,
     },
@@ -334,20 +334,19 @@ impl Record {
         Ok((done, Some(number)))
     }
 
-    /// Holds an edit to the user's words.
+    /// Holds an edit to what the user ruled out.
     fn allow(&mut self, name: &str, args: &Args, ask: Ask<'_>) -> Result<(), No> {
-        let label = self.scope(ask)?;
+        if self.scope(ask)? == STOPPED {
+            return Err(No::new(
+                Why::Stopped,
+                REFUSED.at("cancelled").words(),
+                "cancelled",
+            ));
+        }
         self.work.reviews = !self.edits.reviews.is_empty();
-        let allowed = self.work.allow(&label, name, args);
-        let extra = REFUSED.at("artifact").words();
-        allowed.map(|_| ()).map_err(|allow::No { text, reason }| {
-            let why = if text == extra {
-                Why::Extra
-            } else {
-                Why::Refused
-            };
-            No::new(why, text, reason)
-        })
+        let allowed = self.work.allow(name, args);
+        let refused = |allow::No { text, reason }| No::new(Why::Refused, text, reason);
+        allowed.map(|_| ()).map_err(refused)
     }
 
     /// Puts the parts of an artifact together. None when more of them are to come.
@@ -382,17 +381,13 @@ impl Record {
     }
 
     fn performed(&mut self, call: Call<'_>, run: Run<'_>) -> Result<Done, No> {
-        let Call {
-            tool,
-            args,
-            request,
-        } = call;
+        let Call { tool, args, .. } = call;
         let name = &*tool.name;
         if WRITERS.contains(&name) {
             let done = if name.starts_with("artifact_") {
-                Done::of(self.edits.write(name, args, request)?)
+                Done::of(self.edits.write(name, args)?)
             } else {
-                self.edits.check_document(args, request)?;
+                self.edits.check_document(args)?;
                 run(args)?
             };
             if args.contains_key("part") {

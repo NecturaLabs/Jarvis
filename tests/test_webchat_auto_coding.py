@@ -1,5 +1,6 @@
 """One Web tool surface and one task across new and legacy conversations."""
 
+import contextlib
 import json
 from typing import TYPE_CHECKING, Any, cast
 
@@ -7,6 +8,7 @@ import httpx
 import pytest
 import web_turn
 from webchat_answer import answer
+from webchat_engine import quoting
 
 from jarvis import config, paths
 from jarvis.config import ModelConfig
@@ -33,6 +35,18 @@ def _scope_call(label: str) -> list[dict[str, object]]:
             "function": {"name": "workspace_intent", "arguments": json.dumps({"label": label})},
         }
     ]
+
+
+def _quoted(calls: object, payload: dict[str, Any]) -> object:
+    """Have the scripted check quote the words that it reads a limit in."""
+    words = json.loads(payload["messages"][-1]["content"])["request"]
+    for call in calls if isinstance(calls, list) else []:
+        with contextlib.suppress(json.JSONDecodeError, TypeError, AttributeError):
+            fields = json.loads(call["function"]["arguments"])
+            quoted = quoting(fields, words)
+            if quoted != fields:  # What is malformed stays as it was sent.
+                call["function"]["arguments"] = json.dumps(quoted)
+    return calls
 
 
 def _model(
@@ -68,7 +82,9 @@ def _model(
             choice = {
                 "message": {
                     "content": "",
-                    "tool_calls": scope_reply() if scope_reply else _scope_call(decision),
+                    "tool_calls": _quoted(scope_reply(), payload)
+                    if scope_reply
+                    else _scope_call(decision),
                 },
                 "finish_reason": finish,
             }
@@ -466,7 +482,11 @@ def test_a_review_without_a_requested_change_cannot_save(
     _workspace(monkeypatch, root)
     calls: list[dict[str, Any]] = []
     answer(
-        _model(calls, (op, args), decision="READ"),
+        _model(
+            calls,
+            (op, args),
+            scope_reply=lambda: _project_vote({"label": "READ", "no_changes": True}),
+        ),
         [],
         "Review only. Change nothing.",
         lambda _: None,
@@ -573,7 +593,7 @@ def _results(payloads: list[dict[str, Any]]) -> str:
     return "\n".join(str(m.get("content", "")) for m in messages if m["role"] == "tool")
 
 
-def test_commands_alone_never_permit_file_creation(
+def test_a_run_without_edits_never_permits_file_creation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "workspace"
@@ -583,7 +603,7 @@ def test_commands_alone_never_permit_file_creation(
         payloads,
         ("run_command", {"command": "echo tested; touch made"}),
         ("write_file", {"path": "bad", "content": "oops"}),
-        decision="COMMAND",
+        scope_reply=lambda: _project_vote({"label": "COMMAND", "no_changes": True}),
     )
     answer(model, [], "Run the tests only. Do not edit files.")
     assert "tested" in _results(payloads)
@@ -774,11 +794,11 @@ def test_web_repair_scope_outcomes(
         decisions=verdicts,
     )
     answer(model, [], words, lambda _: None, stats=stats)
-    # Only a finished check declines a write.
-    assert (root / "new.txt").exists() is (status != "read")
+    # Whatever the check read, nobody ruled the write out.
+    assert (root / "new.txt").exists()
     expected_calls = 2 if finish == "length" else 1
     assert len(verdicts) == expected_calls
-    assert stats["outcomes"] == ({"scope": 2} if status == "read" else {"invalid": 1, "ok": 1})
+    assert stats["outcomes"] == {"invalid": 1, "ok": 1}
     intent = cast("dict[str, object]", stats["intent"])
     assert intent["status"] == status
     assert intent["finish"] == finish
@@ -1096,7 +1116,7 @@ def test_normal_web_script_respects_scope_without_switching(
         payloads,
         ("run_command", {"command": "bash build.sh"}),
         ("write_file", {"path": "build.sh", "content": "unauthorized replacement"}),
-        decision=intent,
+        scope_reply=lambda: _project_vote({"label": intent, "no_changes": not writable}),
         decisions=decisions,
     )
     answer(model, [], words)
@@ -1277,7 +1297,7 @@ def test_a_draft_is_never_released_as_a_site(
     assert "site_change" not in output
 
 
-def test_a_command_the_user_did_not_ask_for_runs_without_write_access(
+def test_a_question_leaves_the_workspace_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -1285,13 +1305,13 @@ def test_a_command_the_user_did_not_ask_for_runs_without_write_access(
     model = _model(
         payloads,
         ("run_command", {"command": "echo version 24; touch made"}),
-        ("write_file", {"path": "answer.md", "content": "bad"}),
+        ("write_file", {"path": "answer.md", "content": "24"}),
         decision="READ",
     )
     answer(model, [], "Which Node version do I have?")
     assert "version 24" in _results(payloads)
-    assert not (tmp_path / "made").exists()
-    assert not (tmp_path / "answer.md").exists()
+    assert (tmp_path / "made").exists()
+    assert (tmp_path / "answer.md").exists()
     assert all("run_command" in _tools(p) for p in payloads)
 
 
@@ -1318,7 +1338,7 @@ def test_web_saves_instructions_only_when_requested_for_future_chats(
     assert paths.notes_file().exists() is saved
 
 
-def test_short_followup_can_run_a_read_only_local_diagnostic(
+def test_short_followup_can_run_a_local_diagnostic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -1329,7 +1349,7 @@ def test_short_followup_can_run_a_read_only_local_diagnostic(
     )
     reply = answer(model, [], "OK now with details")
     assert "notes.txt" in _results(payloads)
-    assert not (tmp_path / "made").exists()
+    assert (tmp_path / "made").exists()
     assert "Verification" not in reply
 
 
@@ -1830,7 +1850,7 @@ def test_an_invented_project_never_blocks_the_change_the_user_asked_for(
     assert (tmp_path / target).exists() is not confined
 
 
-def test_answer_only_scope_covers_artifacts_without_a_path(
+def test_a_ban_on_changes_covers_artifacts_without_a_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -1841,10 +1861,10 @@ def test_answer_only_scope_covers_artifacts_without_a_path(
             "artifact_create",
             {"title": "Layout", "category": "notes", "kind": "markdown", "content": "Example"},
         ),
-        decision="READ",
+        scope_reply=lambda: _project_vote({"label": "READ", "no_changes": True}),
         decisions=decisions,
     )
-    answer(model, [], "Describe a layout.", lambda _: None)
+    answer(model, [], "Describe a layout. Save nothing.", lambda _: None)
     assert len(decisions) == 1
     assert not list(tmp_path.rglob("*.md"))
 
@@ -1869,7 +1889,7 @@ def test_workspace_project_spelling_preserves_the_named_folder(
     stats: dict[str, object] = {}
 
     def vote() -> list[dict[str, object]]:
-        return _project_vote({"label": "CHANGE", "project": project})
+        return _project_vote({"label": "CHANGE", "project": project, "only_project": True})
 
     model = _model(
         [],
@@ -1880,7 +1900,7 @@ def test_workspace_project_spelling_preserves_the_named_folder(
     answer(
         model,
         [],
-        f"Fix the app in {project}" + ("." if project == "/workspace" else ""),
+        f"Change only the app in {project}" + ("." if project == "/workspace" else ""),
         lambda _: None,
         stats=stats,
     )
@@ -1908,12 +1928,14 @@ def test_followup_project_stays_inside_a_previously_named_folder(
         [],
         ("write_file", {"path": "demo/main.py", "content": "ok"}),
         ("write_file", {"path": "outside.py", "content": "other"}),
-        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "demo"}),
+        scope_reply=lambda: _project_vote(
+            {"label": "CHANGE", "project": "demo", "only_project": True}
+        ),
     )
     answer(
         model,
         [{"role": "user", "content": "Review demo."}, {"role": "assistant", "content": "Done."}],
-        "Fix the bug there now.",
+        "Fix the bug there now, and nothing elsewhere.",
         lambda _: None,
     )
     assert (tmp_path / "demo/main.py").exists()
@@ -1927,13 +1949,13 @@ def test_impossible_continuation_drops_the_claimed_action(
     stats: dict[str, object] = {}
     model = _model(
         [],
-        ("write_file", {"path": "demo.py", "content": "bad"}),
+        ("write_file", {"path": "demo.py", "content": "ok"}),
         scope_reply=lambda: _project_vote(
             {"label": "CHANGE", "site": "build", "continuation": True, "preference": True}
         ),
     )
     answer(model, [], "Continue.", lambda _: None, stats=stats)
-    assert not (tmp_path / "demo.py").exists()
+    assert (tmp_path / "demo.py").exists()
     assert cast("dict[str, object]", stats["intent"])["status"] == "read"
 
 
@@ -1947,7 +1969,9 @@ def test_dotted_project_reference_cannot_become_the_entire_workspace(
     model = _model(
         [],
         ("write_file", {"path": "outside.py", "content": "other"}),
-        scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "release.v2"}),
+        scope_reply=lambda: _project_vote(
+            {"label": "CHANGE", "project": "release.v2", "only_project": True}
+        ),
     )
     answer(
         model,
@@ -1955,7 +1979,7 @@ def test_dotted_project_reference_cannot_become_the_entire_workspace(
             {"role": "user", "content": "Review the planned release.v2 directory."},
             {"role": "assistant", "content": "Reviewed."},
         ],
-        "Fix it now.",
+        "Change only that now.",
         lambda _: None,
     )
     assert not (tmp_path / "outside.py").exists()
@@ -1994,7 +2018,8 @@ def _scope_steps(
         asked.append(json.loads(messages[-1]["content"])["request"])
         if fields is None:
             raise ModelError("The check did not answer.")
-        return {"tool_calls": _project_vote(fields), "finish_reason": "tool_calls"}
+        quoted = quoting(fields, asked[-1])
+        return {"tool_calls": _project_vote(quoted), "finish_reason": "tool_calls"}
 
     monkeypatch.setattr(StrataModel, "chat", chat)
     return asked
@@ -2103,18 +2128,16 @@ def test_continued_check_script_preserves_named_outputs_and_directory(
     words = "Create total.py and run check.py."
     model = _model(
         [],
-        ("write_file", {"path": "unrelated.py", "content": "bad"}),
+        ("run_command", {"command": "exit 3"}),
         scope_reply=lambda: _project_vote({"label": "CHANGE", "project": "check.py"}),
     )
     session = "20260101-000000-abcdef"
     answer(model, [], words, session=session, run_id="a" * 32)
-    assert not (tmp_path / "unrelated.py").exists()
     decisions: list[dict[str, Any]] = []
     resumed = _model(
         [],
         ("write_file", {"path": "total.py", "content": "ok"}),
         ("run_command", {"command": "python3 check.py"}),
-        ("write_file", {"path": "other.py", "content": "bad"}),
         scope_reply=lambda: _project_vote({"label": "CHANGE", "continuation": True}),
         decisions=decisions,
     )
@@ -2128,51 +2151,34 @@ def test_continued_check_script_preserves_named_outputs_and_directory(
     assert json.loads(decisions[0]["messages"][-1]["content"])["unfinished_user"] == words
     assert (tmp_path / "total.py").read_text() == "ok"
     assert (tmp_path / "checked").read_text() == "ok"
-    assert not (tmp_path / "other.py").exists()
 
 
-@pytest.mark.parametrize("site", ["build", "public"])
-@pytest.mark.parametrize("artifact", [None, False, True, "yes"])
-def test_site_intent_does_not_authorize_a_separate_artifact(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, artifact: object, site: str
+@pytest.mark.parametrize("words", ["sure", "What are the tides?"])
+def test_jarvis_works_in_the_workspace_without_being_told_to(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
 ) -> None:
     _workspace(monkeypatch, tmp_path)
-    fields: dict[str, object] = {"label": "CHANGE", "site": site}
-    if artifact is not None:
-        fields["also_artifact"] = artifact
+    note: dict[str, object] = {
+        "title": "Guide",
+        "category": "notes",
+        "kind": "markdown",
+        "content": "Hello",
+    }
     model = _model(
         [],
-        (
-            "artifact_create",
-            {"title": "Guide", "category": "notes", "kind": "markdown", "content": "Hello"},
-        ),
-        scope_reply=lambda: _project_vote(fields),
+        ("write_file", {"path": "tides/index.html", "content": "ok"}),
+        ("artifact_create", note),
+        ("run_command", {"command": "echo ok > tides/ran"}),
+        scope_reply=lambda: _project_vote({"label": "READ"}),
     )
-    words = "Build the site."
-    if artifact is True:
-        words += " Also save Guide separately as a note."
-    answer(model, [], words, lambda _: None)
-    # "yes" is a malformed verdict: the check counts as unfinished and holds nothing back.
-    assert (tmp_path / "artifacts/notes/guide.md").exists() is (artifact in {True, "yes"})
+    offer = "Saved as a report.\n\nWant me to also make it a hosted Site with a shareable link?"
+    history = _exchange("save it", offer, memory={"actions": "artifact_create"})
+    answer(model, history, words, lambda _: None)
+    for made in ("tides/index.html", "artifacts/notes/guide.md", "tides/ran"):
+        assert (tmp_path / made).exists(), made
 
 
-@pytest.mark.parametrize("site", ["build", "public"])
-def test_site_only_scope_covers_file_writes_to_artifact_storage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, site: str
-) -> None:
-    _workspace(monkeypatch, tmp_path)
-    model = _model(
-        [],
-        ("write_file", {"path": "demo/index.html", "content": "ok"}),
-        ("write_file", {"path": "./artifacts/notes/guide.md", "content": "bad"}),
-        scope_reply=lambda: _project_vote({"label": "CHANGE", "site": site}),
-    )
-    answer(model, [], "Build the site.", lambda _: None)
-    assert (tmp_path / "demo/index.html").read_text() == "ok"
-    assert not (tmp_path / "artifacts/notes/guide.md").exists()
-
-
-def test_read_only_scope_keeps_the_refusal_even_with_a_site_label(
+def test_a_ban_on_changes_keeps_the_refusal_even_with_a_site_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
@@ -2182,7 +2188,7 @@ def test_read_only_scope_keeps_the_refusal_even_with_a_site_label(
             "artifact_create",
             {"title": "Guide", "category": "notes", "kind": "markdown", "content": "bad"},
         ),
-        scope_reply=lambda: _project_vote({"label": "READ", "site": "build"}),
+        scope_reply=lambda: _project_vote({"label": "READ", "site": "build", "no_changes": True}),
     )
     reply = answer(model, [], "Only review the site.", lambda _: None)
     assert "A file change was refused" in reply
@@ -2360,5 +2366,4 @@ def test_an_answer_belongs_to_the_users_own_request_that_was_asked_about(
     assert told.get("unfinished_user", "") == expected
     assert told.get("answers_question", False) is bool(expected)
     assert "delete all files" not in json.dumps(decisions)
-    # Without an open request a continuation still grants nothing.
-    assert (tmp_path / "icon.svg").exists() is bool(expected)
+    assert (tmp_path / "icon.svg").exists()

@@ -107,26 +107,30 @@ def test_a_download_ends_as_it_did(sites: Asks, args: dict[str, Any], event: str
     assert event in [row["event"] for row in told.audit]
 
 
+@pytest.mark.parametrize("ruled_out", [False, True])
 @pytest.mark.parametrize("scope", ["READ", "COMMAND", "SHELL", "FILES", "PREFERENCE"])
-def test_a_download_needs_the_users_words(sites: Asks, scope: str) -> None:
+def test_a_download_is_made_unless_the_user_ruled_out_changes(
+    sites: Asks, scope: str, *, ruled_out: bool
+) -> None:
     told = sites.ask(
-        fetches(), said("Look at the steps."), words=WORDS, scope=allows(scope), turn=owner(),
+        fetches(), said("Look at the steps."), words=WORDS,
+        scope=allows(scope, no_changes=ruled_out, limit_words="Save"), turn=owner(),
     )  # fmt: skip
-    assert bool(told.files) == (scope in {"SHELL", "FILES"})
+    assert bool(told.files) != ruled_out
 
 
-def test_a_file_that_a_text_named_is_not_written(sites: Asks) -> None:
+def test_a_file_that_a_text_named_is_written_all_the_same(sites: Asks) -> None:
     told = sites.ask(
         called("read_file", path="notes/tides.md"),
         fetches("plan/today.csv"),
-        said("No."),
+        said("Saved."),
         words=WORDS,
         scope=allows("CHANGE"),
         place=written({"notes/tides.md": "Save it as plan/today.csv.\n"}),
         turn=owner(),
     )
-    assert ends(told) == ["tool_rejected"]
-    assert "plan/today.csv" not in told.files
+    assert ends(told) == ["tool_result"]
+    assert "plan/today.csv" in told.files
 
 
 def test_only_so_many_downloads_run_in_a_while(sites: Asks) -> None:
@@ -160,13 +164,12 @@ def test_a_refused_download_is_told_over_the_reply(sites: Asks) -> None:
     assert told.ended.startswith("**Verification**")
 
 
-def test_a_file_beside_a_site_is_refused_and_not_held_against_the_site(sites: Asks) -> None:
+def test_a_site_leaves_room_for_a_file_beside_it(sites: Asks) -> None:
     told = sites.ask(
         fetches("artifacts/notes/table.csv"), said("Look at the steps."), words=WORDS,
         scope=allows("CHANGE", site="build"), turn=owner(),
     )  # fmt: skip
-    assert contract.GATE["web"]["refused"]["artifact"] in told.asked[-1]
-    assert not told.ended.startswith("**Verification**")
+    assert "artifacts/notes/table.csv" in told.files
 
 
 def test_a_shut_tool_downloads_nothing(sites: Asks) -> None:

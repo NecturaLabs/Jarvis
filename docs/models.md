@@ -232,7 +232,8 @@ word problem. The Web default changed to `high` on 2026-12-20 by user choice. Th
 efforts it is the quickest and makes the fewest extra calls, and against `none` it needs a third fewer
 model calls a request. The 512-token cap was reached in 3 of 640 tool requests and once in the word
 problems, and in 18 of 366 live chat requests that thought at `low` (2026-12-08 to 12-09), so the chat's
-thinking budgets (`thinking_tokens` 512, `thinking_raised_tokens` 1024) stay; `strata.reasoning_budget_tokens`
+thinking budgets of that day (`thinking_tokens` 512, `thinking_raised_tokens` 1024) stayed. They are 1024 and 4096 since, and Jarvis Web
+thinks as long as the terminal client from 2026-12-25 on ([web chat](web-chat.md)). `strata.reasoning_budget_tokens`
 only caps a request that names no budget, which Jarvis's never are. At `low`, the 65,536-token window was as
 quick as 49,152 on the same cases that morning (2.07 against 2.01 s median, 5.17 against 5.35 s p90).
 

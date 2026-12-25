@@ -1,7 +1,8 @@
 //! What the user's words allow in a web chat (ADR 0066, 0067).
 //!
 //! The model is asked once what a request wants ([`check`]), with the user's own words alone. Every edit
-//! and command is held to its answer ([`allow`]), and so is a standing instruction ([`instruction`]).
+//! and command is held to what they ruled out ([`allow`]), and a standing instruction to what they asked
+//! for ([`instruction`]).
 
 pub mod allow;
 pub mod check;
@@ -38,6 +39,8 @@ impl Task {
 pub const UNFINISHED: &str = "UNFINISHED";
 /// The label of words that ask for no change.
 pub const READ: &str = "READ";
+/// The label of a request that was stopped or is over: nothing may begin any more.
+pub const STOPPED: &str = "STOPPED";
 
 /// The words of a refusal.
 fn refused(name: &str) -> &'static str {

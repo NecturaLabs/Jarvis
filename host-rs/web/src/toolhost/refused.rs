@@ -13,8 +13,6 @@ pub enum Why {
     Refused,
     /// The exact replacement can be made once the model sends its code back.
     Review,
-    /// A page or report that the user's words leave out. It says nothing about the rest of the work.
-    Extra,
     /// It may or may not have been done.
     Uncertain,
     /// It ended with its request, or was withdrawn.

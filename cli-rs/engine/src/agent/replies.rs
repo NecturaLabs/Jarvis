@@ -62,7 +62,7 @@ pub(super) fn measured_completion(
         timeout,
     )?;
     let rate = (span >= Duration::from_millis(200) && chars >= 4)
-        .then(|| chars as f64 / 4. / span.as_secs_f64());
+        .then_some(chars as f64 / 4. / span.as_secs_f64());
     Ok((response, rate))
 }
 

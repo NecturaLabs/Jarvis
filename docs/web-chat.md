@@ -345,8 +345,12 @@ Once a site expires, its link returns 404 while keeping your workspace files and
 intact. Tell Jarvis to serve the site again or choose **Put online** in **Sites** to bring
 it back.
 
+When you stop a site or its time runs out, Jarvis reads in the chat that its link no longer works, whatever an earlier
+reply said. Ask for it again and Jarvis hosts the same folder under a new link.
+
 Ask for changes in your own words, in any language: the title, address or folder of a site, or just "take it offline" for
-the site whose link the chat last gave you. If the chat has given you none, words without a name mean your only
+the site whose link the chat last gave you. Jarvis also makes a new site, or updates one that only you can open, without such
+words. If the chat has given you none, words without a name mean your only
 site, but never open it to everyone. "Make it public" also needs the site's name once the chat has changed files or run
 commands after it gave you the link. If Jarvis cannot tell which site you mean, it changes nothing, says so and asks. You can answer
 with the title alone. Visitors keep the last release while Jarvis works.
@@ -426,12 +430,10 @@ support different claims. Jarvis should identify which it read and flag gaps
 that affect the answer.
 
 Every Web chat has one workspace and one set of tools, including older conversations.
-The effort you choose applies throughout the chat. Ask for a review to leave files
-alone, or request an implementation to include related edits, tests and rebuilds.
-Running an existing script allows its workspace outputs. Request separate edits if
-you need those too. Tell Jarvis in any words or language to run no commands or change no files, and
-the check that reads your request enforces it. If the first check cannot finish, only the model follows
-it. The server checks what you requested. Material it reads cannot grant permission.
+The effort you choose applies throughout the chat. Jarvis may change anything in your
+workspace, which nobody else can reach, without asking first. Tell Jarvis in any words or language to run no commands or change no files, and
+the check that reads your request enforces it, if it can quote where you said so. If the first check cannot finish, only the model follows
+it. Material that Jarvis reads cannot open a site to others.
 When Jarvis did nothing but ask you something, your answer continues your own earlier request, so it may do
 what that request asked for. What Jarvis offered in its question never counts.
 
@@ -565,17 +567,15 @@ The check cannot use workspace tools and does not see file contents or web resul
 temperature of zero for this decision, leaving reply settings alone. After you steer the request, the server checks again before the next proposed
 action. Each check counts toward usage.
 
-The check blocks a command only if you asked for none. If you asked for no change, a command runs with a
-read-only workspace, and Jarvis creates or edits no file. If the check cannot finish, commands and file
-changes go ahead within the limits it already found, but no site changes.
+The check blocks a command only if you asked for none. If you ruled out changes, a command runs with a
+read-only workspace, and Jarvis creates or edits no file. Else the whole workspace may change, whatever you asked. If the check cannot finish, commands and file
+changes go ahead within the limits it already found. Of sites, only one that nobody but you can open is then built or updated.
 
-Naming a project folder limits file edits to it and to whatever else you name. Commands may write
-anywhere in the workspace, because package managers and Git also write outside the folder they run in. Say
-that nothing outside the folder may change to confine commands to it as well.
-A direct follow-up such as “Extract” can authorize the action without repeating an archive name.
+Naming a project folder limits nothing. Say that nothing outside the folder may change to confine file edits and commands
+to it.
 Already requested steps do not need another approval. A suggestion does not queue anything. Steps records routine command exits; chat notices report
 current failures or preview observations, not unrelated earlier checks.
-When you ask only to run checks, the command sees a read-only workspace and gets its
+When you ask to run checks and change nothing, the command sees a read-only workspace and gets its
 own temporary folder. A refused file change fails on its own and leaves commands alone.
 
 Before replacing a whole file, the model is told which lines would go and must make the same
@@ -742,7 +742,7 @@ the newest one's own work. Only when that fails, or is not enough, is the oldest
 
 The server sets a single deadline using the longest of `[chat]`’s
 `max_seconds` and `thorough_seconds` and `[coding.chat]`’s `max_seconds`, plus
-two minutes for cleanup. Fields left at their chat defaults get long-task budgets. The profile cannot change the server’s limits.
+two minutes for cleanup. Time, step and call limits left at their chat defaults get long-task ones. The profile cannot change the server’s limits.
 
 ### Restarts
 
@@ -1067,7 +1067,10 @@ keyboard, open the panel with Enter, Space, Up or Down, set the level with the a
 End, and close it with Enter, Escape or Tab; a click on the button closes it too. On a phone, choose the level directly in **Chat options**. It sets how hard Jarvis thinks at the start of each request in that chat, as
 `client.effort` does in the terminal, and Jarvis may still think harder on a hard request. Each chat keeps its own effort,
 including one chosen while a reply runs; a new chat starts at **High** (see
-[Thinking in the web chat](models.md#thinking-in-the-web-chat)). The chat shows the latest 100 exchanges. It loads the
+[Thinking in the web chat](models.md#thinking-in-the-web-chat)). The model has the same budgets as in the terminal client,
+read from the same keys of the server's settings: at **High** a step may think for the most of `chat.thinking_raised_tokens`,
+`coding.chat.thinking_raised_tokens` and `coding.reasoning_budget_tokens` (8,192 tokens as they ship), a reply may take `coding.chat.reply_tokens`, a tool result 20,000 characters, and earlier
+exchanges may take most of the context unless `chat.memory_tokens` says less. The chat shows the latest 100 exchanges. It loads the
 eight most recent activity logs when opened. Choose **Show earlier steps** on
 an older reply to fetch its log. Earlier exchanges may remain in model context
 as a summary or short excerpts. These are lossy. The separate transcript

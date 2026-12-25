@@ -381,6 +381,7 @@ impl Check {
         now: &Now,
         is_file: impl Fn(&str) -> bool,
     ) -> Step {
+        unlimited(&mut asking.candidate, &asking.words, &self.unfinished);
         if self.metrics["status"] == *label.to_lowercase() {
             let candidate = &mut asking.candidate;
             label = bind(
@@ -509,20 +510,24 @@ fn decode(calls: &Value, task: &mut Task) -> Option<String> {
         }
     }
     task.set("public_request", text("public_request").unwrap_or_default());
+    task.set("limit_words", text("limit_words").unwrap_or_default());
     task.set("site", site);
     task.set("project", text("project").unwrap_or_default());
     if let Some(meant) = text("site_meant") {
         task.set("site_meant", meant);
         task.set("site_words", strip(text("site_words").unwrap_or_default()));
     }
-    let alone = site != "none" && !task.is("also_artifact");
-    task.set("site_only", if alone { "yes" } else { "no" });
     Some(label)
 }
 
-/// Drops what the check claimed, but not a limit that the user set.
+/// Drops what the check claimed, but not a limit that the user set. Of one to a folder, only what they name
+/// may change then.
 fn declined(candidate: &mut Task) -> String {
+    let is_limited = candidate.is("only_project");
     candidate.0.retain(|key, _| lists(&FACTS.web.limits, key));
+    if is_limited {
+        candidate.set("only_project", "yes");
+    }
     READ.into()
 }
 
@@ -535,6 +540,21 @@ fn shares(quote: &str, said: &str) -> bool {
     let plain = words::instruction_text(quote);
     let plain = strip(&plain);
     !plain.is_empty() && said.contains(quote) && words::instruction_text(said).contains(plain)
+}
+
+/// Drops a limit that the check cannot show in the user's words: a wrong guess would stop all of the work.
+/// One of a request that goes on holds too, unless these words ask for a change themselves.
+fn unlimited(candidate: &mut Task, said: &str, unfinished: &str) {
+    let quote = strip(candidate.get("limit_words")).to_owned();
+    candidate.0.remove("limit_words");
+    let is_new = shares(&quote, said);
+    let goes_on = candidate.is("continuation") && shares(&quote, unfinished);
+    for limit in &FACTS.web.limits {
+        let is_open = limit == "no_changes" && !matches!(candidate.get("site"), "" | "none");
+        if candidate.is(limit) && !is_new && (is_open || !goes_on) {
+            candidate.set(limit, "no");
+        }
+    }
 }
 
 /// Holds what the model claims to what the user wrote: a wish to publish, work to go on with, a folder.

@@ -766,7 +766,7 @@ the served model on the backend.
 | `vram_reserve_mib`, `memory_max` | `4096`, `"44G"` | The same keys of `[strata]`, for coding mode only; unset (`0`, `""`): `[strata]`'s |
 | `expert_vram_gib` | unset | The same key of `[strata]`, for coding mode only; unset (absent): `[strata]`'s |
 | `kv_resident`, `keep_in_ram`, `pictures`, `effort_position` | unset | The same keys of `[strata]`, for coding mode only; unset (absent): `[strata]`'s. Here `0` and `""` count as set: `kv_resident = 0` leaves the run config's own, whatever `[strata]` sets. A switch that changes one restarts the model server. Pinned RAM from a larger `kv_resident` counts against `memory_max`, so raise that too |
-| `reasoning_budget_tokens` | `4096` | Strata's cap on thinking in coding mode |
+| `reasoning_budget_tokens` | `4096` | Strata's cap on thinking in coding mode. It also raises what the terminal client and Jarvis Web, which have no modes, may think at `high` |
 | `tools_off` | `[]` | Tools not offered in coding mode |
 | `write_roots` | `[]` | Folders Jarvis may also write in coding mode, besides `files.write_roots` |
 | `prompt` | `""` | Your own instructions for programming work, added to the prompt in coding mode |
@@ -879,7 +879,9 @@ counts are set so high that no run meets them, and the no-progress guard (`no_pr
 that goes nowhere. When a long run's messages outgrow the model's window, old call arguments and results are
 cut first, then the work so far is summarised by the model and the run goes on by itself from the summary,
 with your words, the todo list and what it read still marked as they were. Desktop chat and the web
-chat share this; the web chat's profiles all get the same budget. The voice's is small on purpose: a spoken, `jarvisctl -p` or
+chat share these; the web chat's profiles all get the same ones. What the model may think, write and remember in the web chat is
+what the terminal client gives it ([web chat](web-chat.md)), so `tool_text_chars`, `memory_tokens` and `thinking_tokens`
+here, and `reply_tokens` and `tool_text_chars` of `[chat]`, do not change it there. The voice's is small on purpose: a spoken, `jarvisctl -p` or
 scheduled request stays a quick command with its short memory, and only gets room to write a file.
 `coding.chat.auto` also governs the web chat, where each chat keeps its own mode and, since no model loads
 there, the model also leaves coding mode once the conversation has moved off programming (ADR 0051). `auto` is

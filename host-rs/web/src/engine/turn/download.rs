@@ -27,8 +27,6 @@ const REFUSED: Json = Json::new(include_str!("../../../../../contracts/gate.json
     .at("web")
     .at("refused");
 const UNSURE: &str = REFUSED.at("unsure").words();
-/// Said of a file that was no part of the site the user asked for. The site is no less finished for it.
-const APART: &str = REFUSED.at("artifact").words();
 const HOW: [&str; 5] = Json::new(REPLIES).at("failed_call").list();
 const UNCERTAIN: Json = Json::new(REPLIES).at("uncertain_call");
 /// The home of a request's sandbox.
@@ -226,9 +224,6 @@ impl Downloads {
                 leaves: &Asks(self.judge.as_deref()),
                 // `Beside::leaves` had it judged, unless a search that was allowed listed it.
                 is_judged: true,
-                is_named_outside: &|path| {
-                    jarvis_gate::names_a_file(path, WORKSPACE, &request).is_some()
-                },
                 is_asked: true, // Nothing else begins a request of Jarvis Web.
                 words: &words,
                 listed: &listed,
@@ -293,7 +288,6 @@ impl Downloads {
         };
         self.note(json!({"event": event, "action": action, "error": kept}))
             .await;
-        let is_apart = text == APART;
         let (begins, usual) = if is_refused {
             (HOW[0], "denied")
         } else {
@@ -307,7 +301,7 @@ impl Downloads {
         } else {
             told(false, &line(begins, &text, ""), reason)
         };
-        (result, (!is_apart).then_some("unsaved"))
+        (result, Some("unsaved"))
     }
 }
 

@@ -38,13 +38,10 @@ impl Local {
     }
 
     pub(crate) fn outside_target(&self, name: &str, args: &Value) -> Option<&'static str> {
-        if self.mode.unrestricted() {
+        if self.mode.unrestricted() || self.actions_checked {
             return None;
         }
         let command = name == "run_command";
-        if command && self.commands_checked {
-            return None;
-        }
         let target = args[if command { "command" } else { "path" }].as_str()?;
         let unsaid = Unsaid::new(Side::Client, target, &self.turn.owner);
         if unsaid.is_empty() {

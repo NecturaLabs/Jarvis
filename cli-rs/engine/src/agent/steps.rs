@@ -1310,6 +1310,8 @@ impl<H: Host> Runtime<H> {
             }
             if result["ok"] == true {
                 state.worked(name, &args);
+            } else if fresh && result["started"] != true && result["uncertain"] != true {
+                state.turned_away(name, &args);
             }
             let call_stagnant = state.stagnant(kind, &args, &result);
             rejected_batch &= call_stagnant;

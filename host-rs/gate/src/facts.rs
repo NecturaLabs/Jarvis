@@ -1,9 +1,6 @@
 //! What Python and Rust must agree on, from `contracts/gate.json`.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::LazyLock,
-};
+use std::{collections::HashMap, sync::LazyLock};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -16,7 +13,6 @@ pub static FACTS: LazyLock<Facts> = LazyLock::new(|| {
 #[derive(Deserialize)]
 pub struct Facts {
     pub tools: Tools,
-    pub compared: Compared,
     pub origins: Origins,
     reasons: HashMap<String, String>,
     pub refused: HashMap<String, Said>,
@@ -51,11 +47,6 @@ pub struct Tools {
     /// What is kept of such words until the page was asked, and the argument that says it was.
     pub typed: String,
     pub asked: String,
-}
-
-#[derive(Deserialize)]
-pub struct Compared {
-    pub quotes: BTreeMap<char, char>,
 }
 
 #[derive(Deserialize)]

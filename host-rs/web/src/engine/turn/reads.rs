@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use jarvis_gate::Heard;
+use jarvis_gate::{Heard, web::allow::is_misplaced};
 use jarvis_program::{
     log::{Event as Log, Level, as_code},
     pyjson::dumps,
@@ -325,9 +325,10 @@ impl Reads {
         self.save().await
     }
 
-    /// What stands beside the user's words: which pictures there are, and what the memory holds.
+    /// What stands beside the user's words: which pictures there are, whether the chat's site went offline, and
+    /// what the memory holds.
     pub async fn stands_beside(&mut self, asked: &TurnAsked) -> Vec<String> {
-        let mut beside = vec![attached(asked).await];
+        let mut beside = vec![attached(asked).await, asked.offline.clone()];
         if self.beside.tools.has("memory_search") {
             let (words, profile) = (asked.words.clone(), asked.profile.clone());
             // Later than this it is of no use, and it ends by itself.
@@ -799,19 +800,21 @@ impl Reads {
         &self.seen | &self.outside.origins()
     }
 
-    /// Whether the engine saw nothing of the work asked for fail, stay open or end unknown.
-    async fn is_complete(&self, proof: &Object) -> bool {
+    /// Whether the engine saw nothing of the work asked for fail, stay open or end unknown. Once the change of
+    /// a site is ready, what Sites refused before it is settled: a request makes one change.
+    fn is_complete(proof: &Object, has_site: bool) -> bool {
         let is_set = |name: &str| proof.get(name).is_some_and(|it| !is_nothing(it));
         if is_set("uncertain") || is_set("open_tasks") {
             return false;
         }
         let failed = proof.get("failed").and_then(Value::as_array);
-        for action in failed.into_iter().flatten().filter_map(Value::as_object) {
-            if !self.checks.allowed().is_beyond_a_site(action).await {
-                return false;
-            }
-        }
-        true
+        let failed = failed.into_iter().flatten().filter_map(Value::as_object);
+        let words = |action: &Object, name: &str| {
+            let words = action.get(name).and_then(Value::as_str);
+            words.unwrap_or_default().to_owned()
+        };
+        let mut failed = failed.map(|action| (words(action, "name"), words(action, "target")));
+        failed.all(|(name, target)| is_misplaced(&name, &target) || (has_site && name == SITES))
     }
 
     /// Notes which tools the engine was offered, for the notes over the reply.
@@ -862,7 +865,7 @@ impl Reads {
         let context = context.map(|(event, is_estimate)| (event, *is_estimate, turns));
         let (made, ms) = self.written;
         let stats = events::stats(made, ms / 1000.0, context);
-        self.is_done = is_completed && self.is_complete(&finish.proof).await;
+        self.is_done = is_completed && Self::is_complete(&finish.proof, self.made.is_site_ready());
         let pages = changed.and_then(Value::as_array).into_iter().flatten();
         let mut pages = pages.filter_map(Value::as_str);
         let has_pages = pages.any(|path| path.ends_with(".html"));

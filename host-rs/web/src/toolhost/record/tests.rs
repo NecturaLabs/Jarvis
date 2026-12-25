@@ -361,15 +361,17 @@ fn a_fault_holds_what_would_follow_and_a_stop_does_not() -> Result<()> {
 }
 
 #[test]
-fn a_file_is_changed_only_when_the_words_ask_for_a_change() -> Result<()> {
-    for (label, may) in [
-        ("COMMAND", false),
-        ("READ", false),
-        ("NONE", false),
-        ("UNFINISHED", true),
+fn a_file_is_changed_unless_the_user_ruled_it_out_or_stopped() -> Result<()> {
+    for (label, no_changes, may) in [
+        ("COMMAND", "no", true),
+        ("READ", "no", true),
+        ("UNFINISHED", "no", true),
+        ("CHANGE", "yes", false),
+        ("STOPPED", "no", false),
     ] {
         let mut turn = Turn::new(&[])?;
         turn.label = label;
+        turn.record.work.task.set("no_changes", no_changes);
         let form = json!({"title": "Intake", "output": "form.docx", "fields": []});
         let mut has_run = false;
         let call = Call {
@@ -396,13 +398,8 @@ fn a_file_is_changed_only_when_the_words_ask_for_a_change() -> Result<()> {
 }
 
 #[test]
-fn an_artifact_that_a_site_leaves_out_does_not_spoil_the_site() -> Result<()> {
+fn an_artifact_that_the_user_ruled_out_is_told_as_refused() -> Result<()> {
     let mut turn = Turn::new(&[])?;
-    turn.record.work.task.set("site_only", "yes");
-    let made = turn.edit("artifact_create", note(json!({"content": "one"})));
-    assert_eq!(why(made), REFUSED.at("artifact").words());
-    assert_eq!(turn.said(), "");
-    turn.record.work.task = Task::default();
     turn.record.work.task.set("no_changes", "yes");
     assert!(
         turn.edit("artifact_create", note(json!({"content": "one"})))

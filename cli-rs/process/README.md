@@ -78,7 +78,7 @@ From the engine:
 | `hello` | `version`, `engine` | The version in use |
 | `model_call` | `id`, `body`, `timeout_ms` | Get a reply from the model |
 | `tool_call` | `id`, `call`, `name`, `args`, `approved`, `outside`, `reviewed`, `automatic`, `following` | Run a tool, once the `following` calls after this one are here and decided too (see `concurrent` below). `approved` lists the hashes of the approvals given for it, as a hint: only a yes you recorded yourself counts. `outside` holds what was read since the last call from the web, Spotify, previews, remote files and parts that are not the user's, but no ordinary result of a file tool or command. For `remember` it holds everything the request and the chat have read, files and commands included |
-| `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here. The other side then decides alone on a command whose words also stand in text from outside |
+| `check` | `id`, `name`, `args` | With `checks` in `start`: may this edit or command begin here? Asked before every `write_file` and `run_command` that runs here. The other side then decides alone on one whose file or command also stand in text from outside |
 | `cut_call` | `id`, `name`, `arguments` | The length limit cut this call of a `partial` tool. `arguments` is the text as far as it came |
 | `read_results` | `id`, `found`, `query`, `count` | Open the first pages of a search |
 | `approve` | `id`, `call`, `hash`, `action` | Ask the user about exactly this action. `hash` is the SHA-256, in lowercase hex, of its JSON in UTF-8 with sorted keys, no spaces between tokens and no escapes for letters outside ASCII |

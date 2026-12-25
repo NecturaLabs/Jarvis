@@ -133,6 +133,7 @@ fn definition(tool: &Operation) -> Value {
         "verbatim": sorted(tool.verbatim.iter().map(String::as_str).collect()),
         "origin": origin(&tool.name),
         "concurrent": tool.concurrent,
+        "checked": is_contained(&tool.name),
     })
 }
 
@@ -142,10 +143,19 @@ fn sorted(mut names: Vec<&str>) -> Vec<&str> {
     names
 }
 
+fn is_listed(tool: &str, list: &str) -> bool {
+    let list = elsewhere(list).and_then(Value::as_array);
+    list.is_some_and(|names| names.iter().any(|name| name == tool))
+}
+
+/// Whether all that a tool changes is the user's own workspace, whoever named it. The server checks it alone.
+fn is_contained(tool: &str) -> bool {
+    is_listed(tool, "choices.web_writers") || is_listed(tool, "choices.web_contained")
+}
+
 /// Where a tool's results come from, unless the result itself says otherwise.
 fn origin(tool: &str) -> &'static str {
-    let writers = elsewhere("choices.web_writers").and_then(Value::as_array);
-    if writers.is_some_and(|writers| writers.iter().any(|writer| writer == tool)) {
+    if is_listed(tool, "choices.web_writers") {
         return "file"; // The engine counts it among the changes of the workspace.
     }
     let origins = &INDEX.web.origins;

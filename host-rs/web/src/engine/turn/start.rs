@@ -117,13 +117,18 @@ impl Budgets {
 
     /// A budget as the whole number that the engine reads. None: it is not set.
     pub fn whole(&self, name: &str) -> Option<u64> {
+        self.given(name).filter(|value| *value != 0)
+    }
+
+    /// The same where 0 is a number like others.
+    fn given(&self, name: &str) -> Option<u64> {
         let value = self.0.get(name)?.as_f64()?;
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "0 to 10^7"
         )]
-        (value != 0.0).then_some(value as u64)
+        Some(value as u64)
     }
 }
 
@@ -279,7 +284,7 @@ fn limits(budgets: &Budgets, shell_s: u64) -> Object {
         ("max_tool_calls", whole("max_tool_calls")),
         ("no_progress_calls", whole("no_progress_calls")),
         ("tool_text_chars", whole("tool_text_chars")),
-        ("memory_tokens", whole("memory_tokens")),
+        ("memory_tokens", budgets.given("memory_tokens")),
         ("max_seconds", whole("max_seconds").or(Some(NO_LIMIT_S))),
         ("compact_percent", whole("auto_compact_percent")),
         ("command_seconds", Some(shell_s)),
@@ -386,6 +391,19 @@ mod tests {
         let chat = json!({"thinking_tokens": 9000, "thinking_raised_tokens": 100});
         let line = super::limits(&Budgets::of(&limits(&chat, &json!({}))), 60);
         assert_eq!(line["thinking_raised_tokens"], 9000);
+    }
+
+    #[test]
+    fn a_chat_that_may_remember_nothing_is_not_one_without_a_limit() {
+        let told = |tokens| {
+            let chat = json!({"memory_tokens": tokens});
+            super::limits(
+                &Budgets::of(&limits(&chat, &json!({"memory_tokens": null}))),
+                60,
+            )
+        };
+        assert_eq!(told(json!(0))["memory_tokens"], 0);
+        assert!(!told(Value::Null).contains_key("memory_tokens"));
     }
 
     #[test]

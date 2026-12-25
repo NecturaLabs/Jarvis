@@ -125,9 +125,6 @@ pub struct Fetch<'a> {
     /// Whether the web filter judged this call's address, or an allowed search listed it
     /// (`filter::leaving`). If not, `leaves` is asked about it first.
     pub is_judged: bool,
-    /// Whether outside text or a namesake named this file, by its path in the workspace
-    /// (`workspace_source` in Python). The turn knows what the request has read.
-    pub is_named_outside: &'a (dyn Fn(&str) -> bool + Send + Sync),
     /// Whether the user asked for it now: it was not scheduled, and no text from outside asked.
     pub is_asked: bool,
     /// The user's own words in this request.
@@ -153,10 +150,6 @@ impl Fetch<'_> {
             return Err(NotSaved::new(How::Refused, said, "blocked"));
         }
         let path = self.target(asked).await?;
-        if (self.is_named_outside)(&path) {
-            let said = CHANGE.at("named_outside").words();
-            return Err(NotSaved::new(How::Refused, said, "target"));
-        }
         let address = self.address(args)?;
         // Before anything leaves for a file that could not be kept.
         let path = change::saved(&path).map_err(|wrong| NotSaved::of_file(&wrong))?;
@@ -613,8 +606,6 @@ mod tests {
         listed: Value,
         before: Before,
         is_judged: bool,
-        /// The file that outside text named.
-        outside: &'static str,
         held: Arc<()>,
     }
 
@@ -651,7 +642,6 @@ mod tests {
                     is_counted: true,
                 },
                 is_judged: true,
-                outside: "",
                 held: Arc::default(),
                 folder,
             })
@@ -665,7 +655,6 @@ mod tests {
             let fetch = Fetch {
                 before: self.before,
                 is_judged: self.is_judged,
-                is_named_outside: &|path| path == self.outside,
                 held: self.held.clone(),
                 client: &self.client,
                 leaves: &self.closed,
@@ -840,19 +829,6 @@ mod tests {
             assert_eq!(told(place.run(&case).await)["how"], "refused");
             assert!(lock(&place.net.seen).sent.is_empty());
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_file_that_outside_text_named_is_not_made() -> anyhow::Result<()> {
-        let case = asks(&serde_json::from_str(BIRD)?);
-        let mut place = Place::new(&hosts(), &case)?;
-        place.outside = "new/bird.bin";
-        let told = told(place.run(&case).await);
-        assert_eq!(told["text"], CHANGE.at("named_outside").words());
-        assert_eq!(told["reason"], "target");
-        assert!(lock(&place.net.seen).sent.is_empty());
-        assert_eq!(place.held()?, json!({}));
         Ok(())
     }
 

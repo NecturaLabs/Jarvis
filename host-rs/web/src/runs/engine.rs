@@ -18,7 +18,7 @@ use std::{
 
 use anyhow::Context as _;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use jarvis_contracts::TEXTS;
+use jarvis_contracts::{Json, TEXTS};
 use jarvis_model::spent::Spent;
 use jarvis_program::log::{Event, Level};
 use jarvis_tools_web::wire::{Later, Wire};
@@ -51,7 +51,9 @@ use crate::{
 
 type Object = Map<String, Value>;
 
-const UNCONFIRMED: &str = TEXTS.at("site_receipt").at("unconfirmed").words();
+const RECEIPT: Json = TEXTS.at("site_receipt");
+const UNCONFIRMED: &str = RECEIPT.at("unconfirmed").words();
+const OFFLINE: &str = RECEIPT.at("offline").words();
 
 /// How many events may wait for the worker.
 const EVENTS: usize = 8;
@@ -280,6 +282,8 @@ impl Asked {
             web_state: self.web_state,
             sites: self.sites,
             chat_site: self.chat_site,
+            site_link: String::new(),
+            offline: String::new(),
             chat_went_on: self.chat_went_on,
             has_changed_a_site: false,
             is_owner: self.is_owner,
@@ -400,6 +404,8 @@ pub struct Receipt {
 /// The sites a request begins with.
 pub struct Begun {
     pub sites: Value,
+    /// Where all sites are.
+    pub origin: String,
     /// What the reply says of a change that the request had begun when a restart cut it.
     pub changed: Option<&'static str>,
 }
@@ -506,6 +512,10 @@ impl Engines {
             if let Some(began) = began {
                 (asked.sites, changed) = (began.sites, began.changed);
                 asked.has_changed_a_site = changed.is_some();
+                if !asked.chat_site.is_empty() {
+                    asked.site_link = format!("{}{}", began.origin, asked.chat_site);
+                }
+                asked.offline = offline(&asked.sites, &asked.chat_site, &asked.site_link);
             }
             let rows = asked.sites.clone();
             let end = turn::turn(&server, asked, events, turns, inbox, stopped).await;
@@ -553,6 +563,18 @@ impl Engines {
             spent: Spent::default(),
             inbox,
         })
+    }
+}
+
+/// What the model is told of the site that the chat delivered last, when it is offline now: it would take its
+/// own words of then for how things are. `link` is the site's whole address.
+fn offline(sites: &Value, chat_site: &str, link: &str) -> String {
+    let mut rows = sites.as_array().into_iter().flatten();
+    let is_live = rows.any(|row| row["url"] == chat_site && row["live"] == true);
+    if chat_site.is_empty() || is_live {
+        String::new()
+    } else {
+        OFFLINE.replace("{url}", link)
     }
 }
 
@@ -736,6 +758,23 @@ impl Engaged<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_site_of_the_chat_that_is_gone_is_told_as_offline() {
+        let link = "https://chat.example/sites/bay/";
+        let row = |live: bool| json!({"url": "/sites/bay/", "live": live});
+        let other = json!({"url": "/sites/tides/", "live": true});
+        for (rows, chat_site, is_told) in [
+            (json!([row(true), other]), "/sites/bay/", false),
+            (json!([other]), "/sites/bay/", true),
+            (json!([row(false)]), "/sites/bay/", true), // its time ran out
+            (json!([]), "", false),
+        ] {
+            let told = offline(&rows, chat_site, link);
+            assert_eq!(told.contains(link), is_told, "{rows}: {told}");
+            assert_eq!(told.is_empty(), !is_told);
+        }
+    }
 
     #[test]
     fn each_checkpoint_waits_until_it_is_kept_itself() {

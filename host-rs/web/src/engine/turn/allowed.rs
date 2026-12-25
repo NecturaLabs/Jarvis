@@ -12,6 +12,7 @@ use std::{
 };
 
 use jarvis_gate::web::{
+    self,
     allow::Work,
     check::{Check, Message, Now, Reply, Step, digest},
 };
@@ -31,8 +32,6 @@ type Object = Map<String, Value>;
 
 const VERSION: u8 = 2;
 const MOST_BYTES: usize = 65_536;
-const READ: &str = "READ";
-const WORKSPACE: &str = "/workspace/";
 pub const STOPPED: &str =
     jarvis_contracts::Json::new(include_str!("../../../../../contracts/gate.json"))
         .at("web")
@@ -285,8 +284,8 @@ impl Allowed {
     /// The answer to the engine about an edit or a command.
     pub async fn answer(&self, name: &str, args: &Object) -> Value {
         let answer = self.with(async |check| {
-            let scope = self.label(check).await?;
-            Some(check.work.answer(&scope, name, args))
+            self.label(check).await?;
+            Some(check.work.answer(name, args))
         });
         let stopped = || json!({"ok": false, "text": STOPPED, "reason": "cancelled"});
         answer.await.flatten().unwrap_or_else(stopped)
@@ -303,31 +302,7 @@ impl Allowed {
         scope
             .await
             .flatten()
-            .unwrap_or_else(|| (READ.to_owned(), Object::new()))
-    }
-
-    /// Whether an action was a separate artifact where the user asked for a site alone. It was
-    /// refused, and the site is no less finished without it.
-    pub async fn is_beyond_a_site(&self, action: &Object) -> bool {
-        let state = self.state.lock().await;
-        let is_alone = state
-            .check
-            .as_ref()
-            .is_some_and(|check| check.work.task.is("site_only"));
-        let words = |name: &str| action.get(name).and_then(Value::as_str).unwrap_or_default();
-        let target = words("target");
-        let target = target.strip_prefix(WORKSPACE).unwrap_or(target);
-        // Of a path that leads out of the user's folder the first part says so.
-        let mut folders = Vec::from_iter(target.starts_with('/').then_some(""));
-        for part in target.split('/') {
-            match part {
-                "" | "." => {}
-                ".." if folders.last().is_some_and(|last| *last != "..") => drop(folders.pop()),
-                part => folders.push(part),
-            }
-        }
-        is_alone
-            && (folders.first() == Some(&"artifacts") || words("name").starts_with("artifact_"))
+            .unwrap_or_else(|| (web::STOPPED.to_owned(), Object::new()))
     }
 
     /// How the check went, in numbers and fixed words, for the usage page.
@@ -410,7 +385,15 @@ mod tests {
     const WORDS: &str = "Make a page about the pier in the folder pier.";
 
     fn says(label: &str) -> Does {
-        let args = json!({"label": label}).to_string();
+        answers(&json!({"label": label}))
+    }
+
+    fn rules_out_changes() -> Does {
+        answers(&json!({"label": "READ", "no_changes": true, "limit_words": "only tell me"}))
+    }
+
+    fn answers(args: &Value) -> Does {
+        let args = args.to_string();
         let call = json!({"id": "c", "type": "function", "function": {"name": "workspace_intent", "arguments": args}});
         let message = json!({"role": "assistant", "content": null, "tool_calls": [call]});
         let said = json!({"choices": [{"message": message, "finish_reason": "tool_calls"}]});
@@ -494,7 +477,7 @@ mod tests {
     #[tokio::test]
     async fn the_model_is_asked_once_for_the_same_words_and_again_when_some_are_added() {
         let place = Place::new();
-        let does = vec![says("CHANGE"), says("READ")];
+        let does = vec![says("CHANGE"), rules_out_changes()];
         let (allowed, stand) = place.allowed("r", "Write the page.", does).await;
         for _ in 0..2 {
             assert_eq!(allowed.answer("write_file", &edit()).await["ok"], true);
@@ -535,7 +518,7 @@ mod tests {
             (&late["ok"], &late["reason"]),
             (&json!(false), &json!("cancelled"))
         );
-        assert_eq!(allowed.scope().await, ("READ".to_owned(), Object::new()));
+        assert_eq!(allowed.scope().await, ("STOPPED".to_owned(), Object::new()));
     }
 
     #[tokio::test]
@@ -546,31 +529,6 @@ mod tests {
         let args = json!({"command": "make"});
         let answer = allowed.answer("run_command", args.as_object().unwrap());
         assert_eq!(answer.await["reason"], "cancelled");
-    }
-
-    #[tokio::test]
-    async fn only_the_users_own_folder_of_artifacts_is_beyond_a_site() {
-        let place = Place::new();
-        let (allowed, _stand) = place.allowed("r", WORDS, Vec::new()).await;
-        let is_beyond = async |target: &str, name: &str| {
-            let action = json!({"target": target, "name": name});
-            let action = action.as_object().unwrap();
-            allowed.is_beyond_a_site(action).await
-        };
-        assert!(!is_beyond("artifacts/a.md", "write_file").await);
-        let mut check = allowed.begun().await;
-        check.work.task.set("site_only", "yes");
-        allowed.state.lock().await.check = Some(check);
-        for (target, name, is_one) in [
-            ("artifacts/a.md", "write_file", true),
-            ("/workspace/./x/../artifacts/a.md", "write_file", true),
-            ("", "artifact_create", true),
-            ("site/artifacts/a.md", "write_file", false),
-            ("/artifacts/a.md", "write_file", false),
-            ("../artifacts/a.md", "write_file", false),
-        ] {
-            assert_eq!(is_beyond(target, name).await, is_one, "{target} {name}");
-        }
     }
 
     #[tokio::test]

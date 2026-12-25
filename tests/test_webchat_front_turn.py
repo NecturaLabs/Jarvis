@@ -370,6 +370,43 @@ def test_a_chat_goes_on_with_the_site_it_made(server: _Serves) -> None:
     assert gone["text"] == f"Which one?\n\n{unsure}"
 
 
+def test_a_site_that_the_user_stopped_is_not_told_as_online_and_is_hosted_again(
+    server: _Serves,
+) -> None:
+    site = _online(server)["site"]
+    assert wait_until(lambda: not server.model.answers)
+    words = "Publish the site Tides for everybody."
+    site = _changed(server, site, words, action="public")["site"]
+    offline = SAID["offline"].format(url=SITE + site["url"]).encode()
+    # While it is online nothing says otherwise.
+    assert not any(offline in asked for asked in server.model.asked)
+    key = site["url"].split("/")[2]
+    server.posts("/api/sites/delete", {"id": key, "revision": site["revision"]})
+    assert server.gets(site["url"]).status_code == 404
+
+    before = len(server.model.asked)
+    words = "Make it public please."
+    server.model.scope = allows("CHANGE", site="public", public_request=words)
+    server.model.answers = [
+        called("site_manage", "i", action="inspect", id=key),  # refused: it is gone
+        called("site_manage", "l", action="list"),
+        called("browser_preview", path="tides/index.html"),
+        called("site_manage", action="build", path="tides", title="Tides"),
+        said("Your site is ready."),
+        called("site_completion", complete=True) | {"content": None},
+    ]
+    again = server.asks(words, chat=server.chat)
+    asked = server.model.asked[before:]
+    # It stands beside the words, not in what the chat holds as text of others.
+    now = json.loads(asked[0])["messages"][-1]["content"]
+    assert words in now
+    assert offline.decode() in now
+    assert any(b"None of the user's sites is online now" in said for said in asked)
+    assert again["site"]["visibility"] == "public"
+    assert again["site"]["url"] != site["url"]
+    assert server.gets(again["site"]["url"]).text == PAGE
+
+
 def test_a_chat_that_made_something_since_opens_no_older_site(server: _Serves) -> None:
     site = _online(server)["site"]["url"].split("/")[2]
     assert wait_until(lambda: not server.model.answers)

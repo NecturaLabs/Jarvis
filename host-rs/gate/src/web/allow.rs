@@ -25,6 +25,8 @@ const ARTIFACTS: &str = "artifacts";
 struct Choices {
     /// The tools that write a file.
     web_writers: Vec<String>,
+    /// The others that change nothing but the user's own workspace, their previews and their sites.
+    web_contained: Vec<String>,
     kind_extension: std::collections::HashMap<String, Vec<String>>,
 }
 
@@ -32,6 +34,12 @@ static CHOICES: LazyLock<Choices> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../contracts/choices.json"))
         .expect("contracts/choices.json holds the writers")
 });
+
+/// Whether all that a tool changes in Jarvis Web is the user's own. Nobody else has anything there, so it
+/// does not matter whose words named a file.
+pub fn is_contained(tool: &str) -> bool {
+    lists(&CHOICES.web_writers, tool) || lists(&CHOICES.web_contained, tool)
+}
 
 /// The sentences that other parts say, too.
 struct Texts {
@@ -160,20 +168,20 @@ impl Work {
             && !WHOLE.into_iter().any(names_all)
     }
 
-    /// Whether a file is one that the request is about: in the folder the user named, or named by them.
+    /// Whether a file may change. All of the user's folder may, unless they said what alone does: a folder, or
+    /// what they named.
     pub fn in_project(&self, value: &str) -> bool {
         let root = Pure::new(&self.root);
         let target = root.join(value);
         if !target.is_inside(&root) {
             return false;
         }
-        let project = self.project();
-        let is_by_name = self.is_limited_to_names();
-        if !is_by_name && target.below(&root.join(&project)).is_some() {
+        if !self.task.is("only_project") {
             return true;
         }
-        if !is_by_name && self.task.is("only_project") {
-            return false; // "only shop, not config.json" names a file to keep it out
+        if !self.is_limited_to_names() {
+            // "only shop, not config.json" names a file to keep it out
+            return target.below(&root.join(&self.project())).is_some();
         }
         let texts = self.texts();
         let below = &target.parts[root.parts.len()..];
@@ -183,55 +191,48 @@ impl Work {
         (1..=below.len()).any(|parts| words::names_file(&below[..parts].join("/"), &texts))
     }
 
-    /// Holds an edit or a command to the user's words, whose check gave `scope`. Gives what a command is
-    /// limited to besides.
-    pub fn allow(&self, scope: &str, name: &str, args: &Args) -> Result<Limits, No> {
+    /// Holds an edit or a command to what the user ruled out. Else everything in their folder may change:
+    /// nobody but them has anything there. Gives what a command is limited to besides.
+    pub fn allow(&self, name: &str, args: &Args) -> Result<Limits, No> {
         if name == "run_command" {
-            return self.command(scope, args);
+            return self.command(args);
         }
-        let facts = &FACTS.web;
-        let is_document = lists(&facts.documents, name);
+        let is_document = lists(&FACTS.web.documents, name);
         let destination = if is_document { "output" } else { "path" };
         let given = args.get(destination).map(shown::text);
         let root = Pure::new(&self.root);
         let target = root.join(given.as_deref().unwrap_or_default());
-        let changes = lists(&facts.changes, scope);
-        let may_write = !self.task.is("no_changes")
-            && changes
-            && (scope != "SHELL" || name == "workspace_download");
-        let artifacts = root.join(ARTIFACTS);
-        let is_artifact = name.starts_with("artifact_") || target.below(&artifacts).is_some();
-        if name == "write_file" && is_artifact && is_page(target.name()) {
+        if name == "write_file" && is_page_of_artifacts(&root, &target) {
             let text = TEXTS.page.clone();
             return Err(No {
                 text,
                 reason: "target",
             });
         }
-        if may_write && target.is_inside(&root) && is_artifact && self.task.is("site_only") {
-            return Err(no("artifact", "scope"));
+        if self.task.is("no_changes") || !lists(&CHOICES.web_writers, name) {
+            return Err(no("scope", "scope"));
         }
-        if given
-            .as_deref()
-            .is_some_and(|given| !self.in_project(given))
+        if let Some(given) = &given
+            && !self.in_project(given)
         {
-            return Err(no("elsewhere", "target"));
+            let is_inside = target.is_inside(&root);
+            return Err(no(
+                if is_inside { "elsewhere" } else { "outside" },
+                "target",
+            ));
         }
         if is_document && self.reviews {
             return Err(no("review", "denied"));
         }
-        if may_write && lists(&CHOICES.web_writers, name) {
-            return Ok(Limits::of(args));
-        }
-        Err(no("scope", "scope"))
+        Ok(Limits::of(args))
     }
 
-    fn command(&self, scope: &str, args: &Args) -> Result<Limits, No> {
+    fn command(&self, args: &Args) -> Result<Limits, No> {
         if self.task.is("no_commands") {
             return Err(no("commands", "scope"));
         }
         let mut limits = Limits::of(args);
-        if !lists(&FACTS.web.changes, scope) || self.task.is("no_changes") {
+        if self.task.is("no_changes") {
             limits.read_only = true;
         }
         // A build, a package manager and Git also write outside the folder they run in, so naming a
@@ -254,13 +255,13 @@ impl Work {
     }
 
     /// The answer to the engine about an edit or a command.
-    pub fn answer(&self, scope: &str, name: &str, args: &Args) -> Value {
+    pub fn answer(&self, name: &str, args: &Args) -> Value {
         let mut args = args.clone();
         if let Some(Value::String(path)) = args.get_mut("path") {
             let short = path.trim_matches(super::check::is_space);
             *path = short.strip_prefix(WORKSPACE).unwrap_or(short).into();
         }
-        match self.allow(scope, name, &args) {
+        match self.allow(name, &args) {
             Err(No { text, reason }) => json!({"ok": false, "text": text, "reason": reason}),
             Ok(Limits {
                 read_only: true, ..
@@ -319,6 +320,18 @@ pub fn is_something(value: &Value) -> bool {
         Value::Array(items) => !items.is_empty(),
         Value::Object(items) => !items.is_empty(),
     }
+}
+
+/// Whether a file is a web page in the folder of artifacts, which only the artifact tools write.
+fn is_page_of_artifacts(root: &Pure, target: &Pure) -> bool {
+    target.below(&root.join(ARTIFACTS)).is_some() && is_page(target.name())
+}
+
+/// Whether the engine was refused a file only for its place, by the path it gave: the page belongs elsewhere,
+/// and that it was tried there says nothing of the rest of the work.
+pub fn is_misplaced(name: &str, path: &str) -> bool {
+    let root = Pure::new(WORKSPACE);
+    name == "write_file" && is_page_of_artifacts(&root, &root.join(path))
 }
 
 /// Whether a file is a web page by its name.

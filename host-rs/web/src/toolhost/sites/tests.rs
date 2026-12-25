@@ -112,6 +112,17 @@ fn sites_are_listed_shown_and_changed_by_their_id() -> Result<()> {
         (list.text, &*list.origin),
         (json!([row]).to_string(), "file")
     );
+    // An earlier reply may say otherwise.
+    let lists = |rows: &[Value], turn: &mut Turn| {
+        let mut sites = Sites::new(rows.to_vec(), String::new(), false);
+        run(&mut sites, turn, json!({"action": "list"})).map(|done| done.text)
+    };
+    let none = SAID.at("none_hosted").words();
+    assert_eq!(lists(&[], &mut turn).unwrap(), none);
+    let mut expired = row.clone();
+    expired["live"] = false.into();
+    let told = lists(&[expired], &mut turn).unwrap();
+    assert!(told.ends_with(SAID.at("only_live").words()), "{told}");
     let shown = run(
         &mut sites,
         &mut turn,
@@ -124,6 +135,18 @@ fn sites_are_listed_shown_and_changed_by_their_id() -> Result<()> {
         json!({"action": "inspect", "id": "b".repeat(32)}),
     );
     assert!(other.is_err_and(|why| why.contains("matching site")));
+    // Without an ID it is a page that is not hosted yet.
+    for action in ["public", "private", "rename"] {
+        let given = json!({"action": action, "path": "artifacts/research/tides.html"});
+        let why = run(&mut sites, &mut turn, given);
+        assert!(
+            why.is_err_and(|why| why.contains("action=build")),
+            "{action}"
+        );
+    }
+    let page = json!({"action": "build", "path": "artifacts/research/tides.html"});
+    let why = run(&mut sites, &mut turn, page);
+    assert!(why.is_err_and(|why| why.contains("copy the page there as index.html")));
     let words = "Rename Lantern bay to Spring.";
     set(
         &mut turn,
@@ -425,6 +448,104 @@ fn a_new_site_is_seen_by_whom_the_words_say() -> Result<()> {
 }
 
 #[test]
+fn only_the_server_says_that_a_site_did_not_change() {
+    let said = "Hosted it again.\n\nSite staging completed. Final verification is incomplete.\n\n\
+                Sites made no change. Completion was not verified.";
+    assert_eq!(without_ours(said), "Hosted it again.");
+    for ours in [
+        SAID.at("incomplete").words(),
+        SAID.at("unchanged").words(),
+        UNVERIFIED,
+    ] {
+        assert_eq!(without_ours(&format!("Built.\n\n{ours}")), "Built.");
+    }
+    let plain = "Built.\n\nNo other site changed.\n";
+    assert_eq!(without_ours(plain), plain);
+}
+
+#[test]
+fn a_site_of_the_chat_that_went_offline_is_hosted_again_as_it_is() -> Result<()> {
+    let hosts = |link: &str, rows: Vec<Value>| {
+        let mut turn = Turn::new(&[("demo/index.html", "Lights")]).unwrap();
+        turn.preview("demo", "a").unwrap();
+        turn.label = "CHANGE";
+        let words = "make it public again please";
+        let task = [("words", words), ("scope", "CHANGE"), ("site", "public")];
+        set(&mut turn, &task);
+        let mut sites = Sites::new(rows, link.into(), false);
+        let build = json!({"action": "build", "path": "demo"});
+        run(&mut sites, &mut turn, build)
+            .map(|_| sites.finished(&turn.record).cloned().unwrap_or_default())
+    };
+    let again = hosts("/s/gone/", vec![tides()]).unwrap();
+    assert_eq!(
+        (&again["visibility"], &again["path"], &again["id"]),
+        (&json!("public"), &json!("demo"), &Value::Null)
+    );
+    // Without one, or while it is online, a folder that nobody named is not shown to everybody.
+    for (link, rows) in [("", vec![tides()]), ("/s/bay/", vec![bay()])] {
+        assert!(hosts(link, rows).is_err_and(|why| why.contains("verified output")));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_build_that_only_the_user_sees_needs_no_wish_of_theirs() -> Result<()> {
+    let built = |rows: Vec<Value>, label: &'static str, task: &[(&str, &str)]| {
+        let mut turn = Turn::new(&[("demo/index.html", "Lights")]).unwrap();
+        turn.preview("demo", "a").unwrap();
+        turn.label = label;
+        set(
+            &mut turn,
+            &[("words", "sure"), ("scope", label), ("site", "none")],
+        );
+        set(&mut turn, task);
+        let mut sites = Sites::new(rows, String::new(), false);
+        let build = json!({"action": "build", "path": "demo"});
+        run(&mut sites, &mut turn, build)
+            .map(|_| sites.finished(&turn.record).cloned().unwrap_or_default())
+    };
+    let seen_by = |who: &str| {
+        let mut row = site("a", "Garden", "demo");
+        row["visibility"] = who.into();
+        vec![row, tides()]
+    };
+    let new = built(Vec::new(), "READ", &[]).unwrap();
+    assert_eq!(new["visibility"], "private");
+    let updated = built(seen_by("private"), "READ", &[]).unwrap();
+    assert_eq!(
+        (&updated["id"], &updated["visibility"]),
+        (&site("a", "", "")["id"], &Value::Null)
+    );
+    // What others see, another site that the words name, a limit and a stop.
+    assert_eq!(
+        built(seen_by("public"), "READ", &[]).unwrap_err(),
+        NOT_ASKED
+    );
+    let other = [("words", "Look at Tide tables")];
+    assert_eq!(
+        built(seen_by("private"), "READ", &other).unwrap_err(),
+        WHICH
+    );
+    let limit = [("no_changes", "yes")];
+    assert_eq!(built(Vec::new(), "READ", &limit).unwrap_err(), NOT_ASKED);
+    assert!(built(Vec::new(), UNFINISHED, &limit).is_err());
+    // Nobody could tell what the words ask for, or they only ask to keep it private.
+    let private = [("words", "Fix it, keep it private"), ("site", "private")];
+    for (label, task) in [(UNFINISHED, &[][..]), ("CHANGE", &private)] {
+        let updated = built(seen_by("private"), label, task).unwrap();
+        assert_eq!(updated["path"], "demo", "{label}");
+    }
+    assert!(built(seen_by("public"), UNFINISHED, &[]).is_err());
+    // A wish to share in words that ask for no change opens nothing.
+    let shared = [("words", "Make it public"), ("site", "public")];
+    let new = built(Vec::new(), "READ", &shared).unwrap();
+    assert_eq!(new["visibility"], "private");
+    assert_eq!(built(Vec::new(), "STOPPED", &[]).unwrap_err(), NOT_ASKED);
+    Ok(())
+}
+
+#[test]
 fn a_site_that_is_yet_to_be_made_is_none_of_those_there_are() -> Result<()> {
     let words = "Make a site like Lantern bay and let anyone see it.";
     let asks = Asks::of(words).with("site_meant", "new");
@@ -529,6 +650,25 @@ fn a_build_is_hosted_only_for_a_reply_of_finished_work() -> Result<()> {
     assert_eq!(plan, None);
     assert!(reply.starts_with("Built.\n\nSites made no change."));
     assert_eq!(asked, ["Built.", "Built."]);
+    Ok(())
+}
+
+#[test]
+fn a_build_of_ones_own_is_hosted_also_when_the_check_says_nothing_of_sites() -> Result<()> {
+    // As after a check that did not finish, or that went on with a request that is not there.
+    for label in [UNFINISHED, "READ"] {
+        let mut turn = Turn::new(&[("demo/index.html", "Lights")])?;
+        turn.preview("demo", "a").unwrap();
+        turn.label = label;
+        set(&mut turn, &[("words", "sure"), ("scope", label)]);
+        let mut sites = Sites::new(Vec::new(), String::new(), false);
+        let build = json!({"action": "build", "path": "demo"});
+        run(&mut sites, &mut turn, build).unwrap();
+        turn.record.is_complete = true;
+        let (reply, plan) = sites.deliver(&turn.record, "Built.".into(), &mut |_| true);
+        assert_eq!(reply, "Built.");
+        assert_eq!(plan.unwrap_or_default()["visibility"], "private");
+    }
     Ok(())
 }
 

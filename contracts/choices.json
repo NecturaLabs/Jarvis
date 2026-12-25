@@ -385,6 +385,7 @@
     "workspace_download",
     "write_file"
   ],
+  "web_contained": ["browser_act", "site_manage"],
   "web_checks": ["browser_act", "browser_preview", "browser_screenshot", "run_command"],
   "web_transient": ["browser_act", "no_action", "switch_model", "think_harder", "todo_write"],
   "agent_format_on": ["1", "true", "yes", "on"]

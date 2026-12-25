@@ -258,6 +258,11 @@ impl Links {
         }
     }
 
+    /// Notes an address that this server made itself, which is no secret to it.
+    pub fn made(&self, address: &str) {
+        lock(&self.known).given.read(address);
+    }
+
     /// Hears what a file, a command or a preview showed. Once text of the web is in the conversation, a
     /// page could have had the model write an address there and read it back.
     pub fn gave(&self, text: &str) {
@@ -853,5 +858,12 @@ mod tests {
         links.heard("and https://birds.example/herons");
         links.unsaid(&news["given"]);
         assert_eq!(given(&links.news()), 2);
+        // Once text of the web is there, only the server's own addresses are known without a doubt.
+        links.found("https://birds.example/tides", &[], false);
+        links.news();
+        links.gave("https://birds.example/from-a-file");
+        assert_eq!(given(&links.news()), 0);
+        links.made("https://chat.example/sites/bay/");
+        assert_eq!(given(&links.news()), 1);
     }
 }

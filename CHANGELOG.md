@@ -1587,7 +1587,24 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web works in your workspace without being told to. It refused every file when the check of your words read no
+  request for a change in them, as after "sure" to something it had offered. Now it saves files, runs commands with write
+  access and hosts sites that only you can open, unless you rule that out. Opening a site to others, and changing one that they
+  see, still need your own words.
+- Jarvis Web changes a file in your workspace also when a page or search that it read has the words of the file's name. It
+  refused that, even for a report it had just made. Asked to make a saved page public, it is now told how to host it.
+- Jarvis Web keeps to "no commands" and "no changes" only where you said so. It guessed them from an earlier message, and then
+  could do nothing. A step that it was told to prepare first may be tried again after that.
+- Jarvis Web no longer calls a site online that you have stopped or whose time ran out. It took its own earlier reply for how
+  things are now. It reads now that the link is dead, hosts the same folder again when you ask, and may open the link of the
+  chat's own site to check it. A look at a site that is gone no longer keeps the new one from going online.
+- A finished site goes online also when the reply offers a correction or an extra that you did not ask for. The check before
+  hosting took that for unfinished work. It now also holds back a site that you wanted as a draft or not hosted yet.
 - In the web chat, scrolling up from the end no longer jumps back in a window of middling height, nor while a reply is written.
+- The model has the same budgets in Jarvis Web as in the terminal client. At **High** a step stopped thinking at 4,096 tokens;
+  now it has 8,192, or more where `coding.reasoning_budget_tokens` or a `thinking_raised_tokens` says so. Earlier exchanges may
+  take most of the context, as `chat.memory_tokens` says, and no longer 40,000 tokens at most. `chat.reply_tokens`,
+  `chat.tool_text_chars` and `coding.chat.tool_text_chars` no longer change what it may write or read there.
 - Jarvis Web ends an account's requests, look-ups and calls to the model within a second of its access being taken
   away, also when `jarvisctl` took it, and those of a computer that is signed out. An account has at most six of the
   eight look-ups at once, and what a look-up asks the model counts towards the account's usage. A call that ends so

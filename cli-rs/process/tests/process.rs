@@ -2866,6 +2866,44 @@ fn a_tool_whose_calls_the_other_side_checks_is_not_refused_here() {
     other.next("finish");
 }
 
+/// "Open the preview first" is no answer for good.
+#[test]
+fn a_call_that_the_other_side_did_not_begin_may_come_again_after_another_worked() {
+    let mut other = Other::new(false);
+    other.hello();
+    let list = [
+        definition("write_down", true, json!({"checked":true})),
+        definition("look_up", false, json!({})),
+    ];
+    other.start("r1", "Host it", json!({"tools":list}));
+    let host = || json!({"query":"harbour"});
+    other.calls("write_down", host());
+    let ask = other.next("tool_call");
+    let refused = json!({"result":{"ok":false,"started":false,"text":"Look at it first."}});
+    other.answer(&ask, "tool_result", refused);
+    other.calls("write_down", host());
+    let call = other.next("model_call");
+    assert!(last(&call).contains("already made"), "{}", last(&call));
+    other.asks_for(&call, "look_up", &json!({"query":"harbour"}));
+    let ask = other.next("tool_call");
+    other.answer(
+        &ask,
+        "tool_result",
+        json!({"result":{"ok":true,"text":"Fine."}}),
+    );
+    other.calls("write_down", host());
+    let ask = other.next("tool_call");
+    assert_eq!(ask["name"], "write_down");
+    other.answer(
+        &ask,
+        "tool_result",
+        json!({"result":{"ok":true,"text":"Hosted."}}),
+    );
+    other.calls("write_down", host());
+    let call = other.next("model_call");
+    assert!(last(&call).contains("already made"), "{}", last(&call));
+}
+
 #[test]
 fn a_target_in_a_list_is_a_target() {
     let mut other = Other::new(false);

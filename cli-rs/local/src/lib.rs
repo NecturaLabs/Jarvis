@@ -249,8 +249,9 @@ pub struct Local {
     /// Where the next command may write, among what `confinement` allows.
     #[cfg(target_os = "linux")]
     pub reach: confined::Reach,
-    /// Another program decides on each command, by what the user asked for and the hosts it reaches.
-    pub commands_checked: bool,
+    /// Another program decides on each edit and command: whose words name a file is nothing to go by where
+    /// all that can change is the user's own.
+    pub actions_checked: bool,
     /// What the user's settings say of the audit log.
     pub audit_rules: auditlog::Rules,
     /// Works as in Jarvis Web, where nobody sees a change before it is made: reading a part of a
@@ -294,7 +295,7 @@ impl Local {
             confinement: None,
             #[cfg(target_os = "linux")]
             reach: confined::Reach::default(),
-            commands_checked: false,
+            actions_checked: false,
             audit_rules: auditlog::Rules::default(),
             hosted: false,
             shut: shut::Shut::default(),

@@ -260,7 +260,7 @@ impl Host {
     fn failed(&self, no: No, asked: &Asked<'_>, digest: &str) -> Done {
         let how = match no.why {
             Why::Failed => How::Failed,
-            Why::Refused | Why::Review | Why::Extra => How::Refused,
+            Why::Refused | Why::Review => How::Refused,
             Why::Uncertain => How::Uncertain,
             Why::Stopped => How::Stopped,
             Why::Broken => How::Broken,
@@ -457,6 +457,7 @@ impl Work {
             failed: HashMap::new(),
         };
         let went_on = first.chat_went_on != Some(false);
+        links.made(&first.site_link);
         let request = Request {
             words: vec![first.words],
             keeps: usize::MAX,

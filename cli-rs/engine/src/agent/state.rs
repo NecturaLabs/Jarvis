@@ -117,6 +117,10 @@ pub(super) struct Turn {
     pub(super) view_keys: HashSet<String>,
     /// Commands, allowed again once something has changed: a test after its fix.
     pub(super) command_keys: HashSet<String>,
+    /// Calls that the other side refused before they began, allowed again once another call worked: what
+    /// they lacked may be there.
+    #[serde(default)]
+    pub(super) refused_keys: HashSet<String>,
     pub(super) search_urls: HashSet<String>,
     pub(super) opened_urls: HashSet<String>,
     pub(super) searches: SearchLimits,
@@ -324,7 +328,19 @@ impl Turn {
     /// Note a call that worked. The same one again is no progress, even where it may be repeated.
     pub(super) fn worked(&mut self, name: &str, args: &Value) {
         if name != "no_action" {
-            self.progressed |= self.made.insert(digest(&format!("{name}:{args}")));
+            let is_new = self.made.insert(digest(&format!("{name}:{args}")));
+            self.progressed |= is_new;
+            if is_new {
+                for key in self.refused_keys.drain() {
+                    self.seen.remove(&key);
+                }
+            }
+        }
+    }
+    /// Note a call that the other side did not begin.
+    pub(super) fn turned_away(&mut self, name: &str, args: &Value) {
+        if self.given.marked(name, "checked") {
+            self.refused_keys.insert(call_key(name, args));
         }
     }
     /// Count an answer whose calls have all ended. True once too many in a row made nothing new.

@@ -84,6 +84,8 @@ pub struct First {
     /// The sites of the account, the one of the chat, and whether it changed something after that.
     pub sites: Vec<Value>,
     pub chat_site: String,
+    /// The whole address of the chat's site, online or not.
+    pub site_link: String,
     pub chat_went_on: Option<bool>,
 }
 

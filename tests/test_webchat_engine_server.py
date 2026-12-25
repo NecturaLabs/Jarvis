@@ -359,7 +359,7 @@ def test_an_edit_or_command_waits_for_the_servers_yes(line: Line) -> None:
     def check(key: str, name: str, **args: object) -> dict[str, Any]:
         return {"type": "check", "id": key, "name": name, "args": args}
 
-    model = ListModel([], scope={"label": "READ"})
+    model = ListModel([], scope={"label": "READ", "no_changes": True})
     line.ask(
         check("k1", "write_file", path="/workspace/a.txt", content="x", mode="create"),
         {"wait": "checked"},
@@ -474,7 +474,7 @@ def test_lookups_are_counted_over_a_restart_until_the_user_says_more(line: Line)
 
 def test_a_thorough_look_gets_its_time_and_steps_once(line: Line) -> None:
     _limited(line, max_lookups=1, thorough_lookups=5, max_seconds=60, thorough_seconds=100,
-             no_progress_calls=7, tool_text_chars=3000)  # fmt: skip
+             no_progress_calls=7)  # fmt: skip
     model = ListModel([called("tide_table", "c1", depth="thorough")])
     ask = {"type": "model_call", "id": "m1", "body": {"messages": [], "stream": True}}
     save = {"type": "checkpoint", "state": {"at": 1}}
@@ -487,7 +487,7 @@ def test_a_thorough_look_gets_its_time_and_steps_once(line: Line) -> None:
     assert "more" not in second
     (before,) = line.told("start")
     assert before["limits"]["no_progress_calls"] == 7
-    assert before["limits"]["tool_text_chars"] == 3000
+    assert before["limits"]["tool_text_chars"] == 20000
     # The engine keeps what it was granted, or finds it with the result after a restart.
     finished = cast("dict[str, Any]", line.saved[-1]["finished"])
     assert finished["c1"]["more"] == first["more"]
@@ -896,6 +896,55 @@ def test_the_users_limits_hold(line: Line) -> None:
     line.ask(DONE)
     (start,) = line.told("start")
     assert (start["limits"]["max_steps"], start["limits"]["max_seconds"]) == (50, 700)
+
+
+@pytest.mark.parametrize(
+    ("coding", "tokens"),
+    [
+        (config.CodingConfig(), 8192),
+        (config.CodingConfig(reasoning_budget_tokens=12288), 12288),
+        (config.CodingConfig(chat=config.CodingChatConfig(thinking_raised_tokens=9000)), 9000),
+    ],
+)
+def test_the_model_has_the_budgets_of_the_terminal_client(
+    line: Line, coding: config.CodingConfig, tokens: int
+) -> None:
+    # `cli-rs/src/settings.rs` takes the most of the same three settings.
+    line.limits = Limits.from_config(config.Config(coding=coding))
+    line.ask(DONE)
+    (start,) = line.told("start")
+    limits = start["limits"]
+    assert (limits["thinking_tokens"], limits["thinking_raised_tokens"]) == (1024, tokens)
+    assert (limits["reply_tokens"], limits["tool_text_chars"]) == (8192, 20000)
+    assert limits["compact_percent"] == 80
+    assert "memory_tokens" not in limits  # most of the window
+
+
+def test_a_setting_that_the_terminal_client_does_not_read_changes_no_budget(line: Line) -> None:
+    line.limits = Limits.from_config(
+        config.Config(
+            chat=config.ChatConfig(
+                reply_tokens=500, tool_text_chars=900, thinking_tokens=9000, memory_tokens=0
+            ),
+            coding=config.CodingConfig(
+                chat=config.CodingChatConfig(reply_tokens=700, tool_text_chars=50000)
+            ),
+        )
+    )
+    line.ask(DONE)
+    (start,) = line.told("start")
+    limits = start["limits"]
+    assert (limits["reply_tokens"], limits["tool_text_chars"]) == (700, 20000)
+    # The least effort never thinks more than the most, which keeps its own.
+    assert (limits["thinking_tokens"], limits["thinking_raised_tokens"]) == (8192, 8192)
+    assert limits["memory_tokens"] == 0
+
+
+def test_the_chat_may_carry_only_what_its_own_setting_says(line: Line) -> None:
+    _limited(line, memory_tokens=9000)
+    line.ask(DONE)
+    (start,) = line.told("start")
+    assert start["limits"]["memory_tokens"] == 9000
 
 
 def test_the_meter_is_kept_with_the_reply(line: Line) -> None:

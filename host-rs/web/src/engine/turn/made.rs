@@ -43,6 +43,8 @@ pub struct Calls {
     pub receipts: Receipts,
     /// Whether the change of a site was made ready.
     staged: Staged,
+    /// Whether the last change of a site that was tried is ready.
+    is_site_ready: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -130,8 +132,11 @@ impl Calls {
         self.receipts
             .ended(&made.name, &made.args, how, exit_code(event));
         let does = made.args.get("action").and_then(Value::as_str);
-        if made.name == SITES && how == "ok" && !does.is_some_and(|does| LOOKS.contains(&does)) {
-            self.staged = Staged::Now;
+        if made.name == SITES && !does.is_some_and(|does| LOOKS.contains(&does)) {
+            self.is_site_ready = how == "ok";
+            if self.is_site_ready {
+                self.staged = Staged::Now;
+            }
         }
         if made.name == "read_file"
             && how == "ok"
@@ -169,6 +174,10 @@ impl Calls {
         let staged = (self.staged != Staged::No).then(|| ("staged", true.into()));
         let kept = kept.into_iter().chain(staged);
         kept.map(|(name, value)| (name.to_owned(), value)).collect()
+    }
+
+    pub fn is_site_ready(&self) -> bool {
+        self.is_site_ready
     }
 
     /// Whether a restart took away the change of a site that was ready.
@@ -232,6 +241,26 @@ mod tests {
         // Another call of the same name.
         calls.answered(&answer(&[("b", "calculate", "")]));
         assert_eq!(calls.ends("b").unwrap().name, "calculate");
+    }
+
+    #[test]
+    fn the_last_change_of_a_site_that_was_tried_says_whether_one_is_ready() {
+        let mut calls = Calls::default();
+        for (action, how, is_ready) in [
+            ("inspect", "failed", false),
+            ("build", "failed", false),
+            ("build", "ok", true),
+            ("list", "ok", true),
+            ("inspect", "failed", true),
+            ("public", "failed", false),
+        ] {
+            let made = Made {
+                name: SITES.to_owned(),
+                args: event(json!({"action": action})),
+            };
+            calls.ended("a", &made, &event(json!({"outcome": how})));
+            assert_eq!(calls.is_site_ready(), is_ready, "{action} {how}");
+        }
     }
 
     #[test]

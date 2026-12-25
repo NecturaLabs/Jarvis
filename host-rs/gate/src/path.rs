@@ -57,7 +57,8 @@ impl<'a> Pure<'a> {
         self.parts.last().copied().unwrap_or_default()
     }
 
-    pub fn text(&self) -> String {
+    #[cfg(test)]
+    fn text(&self) -> String {
         let text = format!("{}{}", self.root, self.parts.join("/"));
         if text.is_empty() { ".".into() } else { text }
     }

@@ -519,7 +519,7 @@ def test_look_ups_side_by_side_are_each_noted_as_text_of_the_web(
     ("scope", "written"),
     [
         ({"label": "CHANGE"}, ["all", "shop/one", "new.txt"]),
-        ({"label": "READ"}, []),
+        ({"label": "READ"}, ["all", "shop/one", "new.txt"]),
         ({"label": "CHANGE", "no_commands": True}, ["new.txt"]),
         ({"label": "CHANGE", "no_changes": True}, []),
         ({"label": "CHANGE", "project": "shop", "only_project": True}, ["shop/one"]),
@@ -687,6 +687,50 @@ def test_a_report_is_made_changed_and_shown(
     assert "Checked" in page
     results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
     assert section["content"] in results[2]
+
+
+def _after_a_search(path: str, found: str) -> ListModel:
+    """Look something up, then change what is in the workspace by it."""
+    look = called("web_search", "high", query="high tide")
+    look["tool_calls"] += called("web_search", "low", query="low tide")["tool_calls"]
+    changed = [{"name": "Answer", "content": found}]
+    fields = [{"name": "Tide", "value": found}]
+    return ListModel(
+        [
+            called("artifact_list", "show", path=path),
+            look,
+            called("artifact_update", "fix", path=path, sections=changed),
+            called("write_file", "note", path="noon.md", content=found),
+            called("create_document", "form", output="noon.docx", title="Noon", fields=fields),
+            called("artifact_list", "again", path=path),
+            called("artifact_delete", "drop", path=path),
+            said("It is checked."),
+        ]
+    )
+
+
+def test_what_a_page_names_can_be_changed_in_the_users_own_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, search: tuple[str, list[str]]
+) -> None:
+    sandbox, profile = engine_sandbox(tmp_path, search_url=search[0]), tmp_path / "profiles/p1"
+    profile.mkdir(parents=True)
+    workspace = sandbox.workspaces.mount("p1")
+    path, found = "artifacts/research/noon.html", "High at noon."
+    section = {"name": "Answer", "icon": "summary", "content": "High at one."}
+    report = {"title": "Noon", "category": "research", "kind": "report", "sections": [section]}
+    made = ListModel([called("artifact_create", "make", **report), said("Saved.")])
+    _ask(sandbox, profile, with_model(monkeypatch, made), "Save a report on the tides.")
+    assert (workspace / path).is_file()
+    model = _after_a_search(path, found)
+    _, steps, _ = _ask(sandbox, profile, with_model(monkeypatch, model), "Review your work.")
+
+    results = [m["content"] for m in model.asked[-1] if m["role"] == "tool"]
+    assert all(found in result for result in results[1:3]), results
+    outcomes = [step["outcome"] for step in steps if step["kind"] == "tool_done"]
+    assert outcomes == ["done"] * 8, results
+    assert (workspace / "noon.md").read_text(encoding="utf-8") == found
+    assert (workspace / "noon.docx").is_file()
+    assert not (workspace / path).exists()
 
 
 def test_documents_are_made_and_cleaned_inside_the_sandbox(

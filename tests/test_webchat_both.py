@@ -380,7 +380,7 @@ def test_a_command_runs_and_says_how_it_ended(web: Program) -> None:
     ("scope", "written"),
     [
         ({"label": "CHANGE"}, ["all", "new.txt", "shop/one", "tides.docx"]),
-        ({"label": "READ"}, []),
+        ({"label": "READ"}, ["all", "new.txt", "shop/one", "tides.docx"]),
         ({"label": "CHANGE", "no_commands": True}, ["new.txt", "tides.docx"]),
         ({"label": "CHANGE", "no_changes": True}, []),
         ({"label": "CHANGE", "project": "shop", "only_project": True}, ["shop/one"]),
@@ -1103,7 +1103,7 @@ def test_what_was_decided_is_in_the_audit_log(web: Program) -> None:
             said("It is not written."),
             said("It is not written."),
         ],
-        scope={"label": "READ"},
+        scope={"label": "READ", "no_changes": True},
     )
     web.ask(model, "Only look.")
     (log,) = web.profile().rglob("audit.jsonl")

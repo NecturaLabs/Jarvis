@@ -118,6 +118,12 @@ def judged(ask: Callable[..., dict[str, Any]], asked: dict[str, Any]) -> dict[st
     return called("verdict", "v", verdict=verdict) | {"content": None}
 
 
+def quoting(fields: dict[str, Any], words: str) -> dict[str, Any]:
+    """Have a check that reads a limit quote the words it was in, as it must."""
+    is_limited = fields.get("no_commands") or fields.get("no_changes")
+    return fields | {"limit_words": words[:200]} if is_limited else fields
+
+
 @dataclass
 class ListModel:
     """Gives its answers in order and keeps what it was asked.
@@ -153,7 +159,8 @@ class ListModel:
         """
         if more.get("require_tool") == "workspace_intent":
             self.scopes.append(json.loads(messages[1]["content"]))
-            return called("workspace_intent", "scope", **self.scope) | {"content": None}
+            fields = quoting(self.scope, self.scopes[-1]["request"])
+            return called("workspace_intent", "scope", **fields) | {"content": None}
         if more.get("require_tool") == "site_completion":
             return called("site_completion", "vote", complete=True) | {"content": None}
         if more.get("require_tool") == "judge":

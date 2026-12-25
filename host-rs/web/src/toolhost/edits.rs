@@ -12,7 +12,7 @@ use std::{
 };
 
 use jarvis_contracts::{Json, LIMITS, TEXTS, artifacts::is_path};
-use jarvis_gate::{Args, Request, is_from_outside, names_a_file};
+use jarvis_gate::Args;
 use jarvis_system::inside::Inside;
 use jarvis_tools_pc::{boundary::Boundary, plaintext::Encoding};
 use regex_lite::Regex;
@@ -128,37 +128,11 @@ impl Edits {
         }
     }
 
-    /// Refuses a target that only outside text has named.
-    pub fn check_name(&self, path: &str, request: &Request) -> Result<(), No> {
-        let root = self.root.to_string_lossy();
-        let target = self.root.join(path);
-        let named = names_a_file(&target.to_string_lossy(), &root, request);
-        named.map_or(Ok(()), |_| Err(no("named_outside", "target")))
-    }
-
-    /// Holds a document to the same rules: where it is made, that its source is the file it names, and
-    /// that nothing goes into it which only outside text gave.
-    pub fn check_document(&self, args: &Args, request: &Request) -> Result<(), No> {
+    /// Holds a document to the same rules: where it is made, and that its source is the file it names.
+    pub fn check_document(&self, args: &Args) -> Result<(), No> {
         let word = |name: &str| args.get(name).and_then(Value::as_str);
         let output = word("output").unwrap_or_default();
         self.writable(output)?;
-        self.check_name(output, request)?;
-        let lists = ["changes", "fields"].into_iter();
-        let mut items = lists
-            .filter_map(|name| args.get(name)?.as_array())
-            .flatten();
-        let is_theirs = |item: &Value| {
-            let mut values = ["name", "target", "value"].into_iter();
-            values.any(|key| {
-                item[key]
-                    .as_str()
-                    .is_some_and(|it| is_from_outside(it, request))
-            })
-        };
-        if items.any(is_theirs) {
-            let text = TEXTS.at("document").at("unverified").words();
-            return Err(No::refused(text, "target"));
-        }
         let Some(source) = word("path") else {
             return Ok(());
         };
@@ -259,7 +233,7 @@ impl Edits {
 
     /// Makes, changes or deletes an artifact. `prepare` has bound the page of a report to `args`. Gives
     /// what the model reads.
-    pub fn write(&mut self, tool: &str, args: &Args, request: &Request) -> Result<String, No> {
+    pub fn write(&mut self, tool: &str, args: &Args) -> Result<String, No> {
         let word = |name: &str| args.get(name).and_then(Value::as_str);
         let is_new = tool == "artifact_create";
         let path = if is_new {
@@ -274,7 +248,6 @@ impl Edits {
             return Err(no("refused", ""));
         }
         self.writable(&path)?;
-        self.check_name(&path, request)?;
         let content = word("content").unwrap_or_default();
         if content.contains('\0') || content.len() > LARGEST_ARTIFACT {
             return Err(No::refused("Use text within the file size limit.", ""));

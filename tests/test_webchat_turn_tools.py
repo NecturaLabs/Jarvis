@@ -480,7 +480,9 @@ def test_what_is_added_changes_what_may_be_done(beside: Asks) -> None:
     told = beside.ask(
         called("run_command", command="touch one"), allows("CHANGE"),
         called("run_command", "c2", command="touch two"),
-        called("run_command", "c3", command="touch two"), allows("READ"), said("I left it."),
+        called("run_command", "c3", command="touch two"),
+        allows("READ", no_changes=True, limit_words="change nothing more"),
+        said("I left it."),
         words="Make one and two.", turn=owner(), adds={3: "No, stop: change nothing more."},
     )  # fmt: skip
     assert "one" in told.files

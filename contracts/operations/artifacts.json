@@ -58,7 +58,7 @@
         "additionalProperties": false
       },
       "web": {
-        "more": " Only on request: a description or idea belongs in chat. Content may come in parts: part=1 first, more=true until last.",
+        "more": " Needs no request. A plain answer or idea belongs in chat. Content may come in parts: part=1 first, more=true until last.",
         "properties": {
           "overwrite": null,
           "content": {"maxLength": "{limits.artifact.bytes}"},
