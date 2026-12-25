@@ -18,6 +18,7 @@ pub mod isolated;
 #[cfg(target_os = "linux")]
 pub mod layout;
 mod notes;
+mod pages;
 pub mod places;
 mod process;
 mod provenance;
@@ -209,6 +210,8 @@ struct Turn {
     evidence: Vec<provenance::Evidence>,
     outside: HashSet<String>,
     inspections: HashMap<String, files::Inspection>,
+    /// What of each file the model has in front of it.
+    given: HashMap<String, pages::Given>,
     entries: HashMap<String, String>,
     created: HashMap<String, String>,
     refused: HashSet<String>,
@@ -411,11 +414,13 @@ impl Local {
     }
     /// New direction or lost context permits rereading, never replaying effects.
     pub fn revisit_inspections(&mut self) {
+        self.turn.given.clear();
         for key in self.turn.pages.drain().flat_map(|(_, keys)| keys) {
             self.turn.seen.remove(&key);
         }
     }
     fn forget_pages(&mut self, path: &std::path::Path) {
+        self.turn.given.remove(&self.label(path));
         if let Some(pages) = self.turn.pages.remove(path) {
             for key in pages {
                 self.turn.seen.remove(&key);
@@ -762,6 +767,12 @@ impl Local {
         if let Some(note) = out["note"].as_str().filter(|s| !s.is_empty()) {
             model.push('\n');
             model.push_str(note);
+        }
+        if let Some(outline) = out["outline"].as_str() {
+            model.push_str(&format!(
+                "\nWhat the rest holds, by line:\n<data origin=\"file\">{}</data>",
+                inert(outline)
+            ));
         }
         out["model_text"] = json!(model);
         out["audit_saved"] = json!(

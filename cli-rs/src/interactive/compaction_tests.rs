@@ -8,7 +8,11 @@ fn call(n: usize, name: &str, args: Value) -> Value {
         "function":{"name":name,"arguments":args.to_string()}}]})
 }
 fn read(n: usize) -> Value {
-    call(n, "read_file", json!({"path":format!("f{n}.txt")}))
+    call(
+        n,
+        "read_file",
+        json!({"path":format!("f{n}.txt"),"lines":9999}),
+    )
 }
 fn is_summary(request: &Value) -> bool {
     request["messages"][0]["content"]

@@ -1689,7 +1689,7 @@ fn long_turn_summarizes_in_prompt_only_with_safe_failure_fallback() -> Result<()
                 format!("start {path} {} end", "content ".repeat(2000)),
             )?;
         }
-        let read = |path: &str| json!({"role":"assistant","tool_calls":[{"index":0,"id":path,"type":"function","function":{"name":"read_file","arguments":json!({"path":path}).to_string()}}]});
+        let read = |path: &str| json!({"role":"assistant","tool_calls":[{"index":0,"id":path,"type":"function","function":{"name":"read_file","arguments":json!({"path":path,"lines":9999}).to_string()}}]});
         let server = gateway::serve(
             socket,
             vec![

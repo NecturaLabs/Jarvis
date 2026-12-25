@@ -1,5 +1,5 @@
 use crate::{
-    EDIT, Error, LIMIT, Local, MISSING, NO_ACCESS, Result, SCAN, action_hash, digest,
+    EDIT, Error, LIMIT, Local, MISSING, NO_ACCESS, Result, action_hash, digest,
     encoding::{Encoding, decode},
     inert,
     storage::{self, Dir, Info, absent, split},
@@ -58,10 +58,18 @@ pub struct Inspection {
     pub end: usize,
     pub message: u64,
     /// The parts that were read: the start and end of each, and in which message.
-    pages: Vec<(usize, usize, u64)>,
+    pub(crate) pages: Vec<(usize, usize, u64)>,
 }
 
 impl Inspection {
+    pub(crate) fn new(revision: &str) -> Self {
+        Self {
+            revision: revision.to_owned(),
+            end: 0,
+            message: 0,
+            pages: vec![],
+        }
+    }
     /// Whether the messages before this one read all of a part.
     fn shows(&self, from: usize, to: usize, message: u64) -> bool {
         let mut at = from;
@@ -139,110 +147,6 @@ impl Local {
                     self.turn.entries.insert(p.into(), rev.into());
                 }
             }
-        }
-        Ok(result)
-    }
-
-    fn read_page(&mut self, path: &Path, args: &Value) -> Result<Value> {
-        let (bytes, info) = storage::read(path, SCAN)?;
-        if args.get("revision").is_some_and(|v| v != &info.revision) {
-            return Err(mismatch("read_file"));
-        }
-        let (content, encoding) = decode(&bytes)?;
-        let mut start = args["offset"].as_u64().unwrap_or(0) as usize;
-        let from = args["from_line"].as_u64().unwrap_or(1) as usize;
-        if from > 1 {
-            let (pos, _) = content
-                .match_indices('\n')
-                .nth(from - 2)
-                .ok_or_else(|| Error::invalid("No lines at this position."))?;
-            start = content[..=pos].chars().count();
-        }
-        let byte = if start == 0 {
-            0
-        } else {
-            content
-                .char_indices()
-                .nth(start)
-                .ok_or_else(|| {
-                    Error::invalid(
-                        "The file ends before that offset. An offset counts characters. To start at a line, use from_line.",
-                    )
-                })?
-                .0
-        };
-        let mut room = self.budget.saturating_sub(204);
-        let mut lines = args["lines"].as_u64().unwrap_or(u64::MAX);
-        let mut end = byte;
-        let mut offset = start;
-        for ch in content[byte..].chars() {
-            let width = if matches!(ch, '<' | '>') { 4 } else { 1 };
-            if room < width || lines == 0 {
-                break;
-            }
-            if ch == '\n' {
-                lines -= 1;
-            }
-            room -= width;
-            end += ch.len_utf8();
-            offset += 1;
-        }
-        if byte == end && end < content.len() {
-            return Err(Error::invalid("Insufficient room to deliver this page."));
-        }
-        let page = &content[byte..end];
-        let line = content[..byte].bytes().filter(|&b| b == b'\n').count() + 1;
-        let more = end < content.len();
-        let label = self.label(path);
-        let seen = self.turn.inspections.remove(&label);
-        let known = seen.is_some();
-        let mut seen = seen.filter(|s| s.revision == info.revision);
-        let mut pages = seen
-            .as_mut()
-            .map_or(vec![], |s| std::mem::take(&mut s.pages));
-        pages.push((byte, end, self.turn.message));
-        if byte == 0 || seen.as_ref().is_some_and(|s| s.end == byte) {
-            seen = Some(Inspection {
-                revision: info.revision.clone(),
-                end,
-                message: self.turn.message,
-                pages,
-            });
-        } else if let Some(seen) = &mut seen {
-            seen.pages = pages;
-        } else if known || self.hosted {
-            // A page from the middle shows the file as it is now, though not all of it.
-            seen = Some(Inspection {
-                revision: info.revision.clone(),
-                end: 0,
-                message: self.turn.message,
-                pages,
-            });
-        }
-        let whole = seen.as_ref().is_some_and(|s| s.end == content.len());
-        if let Some(seen) = seen {
-            self.turn.inspections.insert(label.clone(), seen);
-        }
-        let own = self
-            .turn
-            .created
-            .get(&label)
-            .is_some_and(|d| *d == digest(&content));
-        let mut result = json!({"ok":true,"text":page,"path":label,"origin":"file",
-            "note":page_note(&info.revision,offset,more,"read_file"),"revision":info.revision,
-            "next_offset":offset,"truncated":more,"whole":whole,"reference":format!("{label} · line {line} · revision {}",&info.revision[..12])});
-        if encoding == Encoding::Unknown {
-            let note = result["note"].as_str().unwrap_or_default();
-            result["note"] = json!(format!(
-                "{note} This is no UTF-8 text. What could not be read shows as \u{fffd}, and the file cannot be changed here."
-            ));
-        }
-        if self.in_tool_results(path) {
-            result["persisted_output"] = json!(true);
-        }
-        if own {
-            result["entries"] = json!([{"namespace":"local","source":"read_file","path":label,"revision":info.revision}]);
-            result["prose"] = json!("");
         }
         Ok(result)
     }
@@ -496,8 +400,7 @@ impl Local {
                     ));
                 }
                 let passage = normalized["find"].as_str().unwrap_or_default();
-                let shown = self.hosted
-                    && mode == "edit"
+                let shown = mode == "edit"
                     && current_read
                     && (old.and_then(|s| s.find(passage)))
                         .is_some_and(|at| seen.shows(at, at + passage.len(), self.turn.message));
@@ -659,7 +562,7 @@ impl Local {
             return Err(Error::new(
                 "stale",
                 "read_required",
-                if self.hosted && mode == "edit" {
+                if mode == "edit" {
                     "Read the part of the current file that holds this passage before changing it."
                 } else {
                     "Read the whole current file before editing."

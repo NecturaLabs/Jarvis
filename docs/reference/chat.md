@@ -344,6 +344,11 @@ number of matching lines in each. It reads files of up to 2 MB, follows no link,
 names such as `*.md`, and with `changed` tells when each file changed. `contracts/cases/files.json` holds these tools and
 those of the Python host to the same answers in what both can do.
 
+`read_file` gives a part of a file by its lines (`offset` is the first one, `lines` how many). Without them a file of up
+to 12,000 characters comes whole; of a longer one Jarvis gets the first part, how many lines there are, and an outline of
+the rest with line numbers. Lines that a request was given already are not sent again while they are unchanged, unless Jarvis
+asks a second time. To change a passage it is enough to have read that passage.
+
 A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000
 characters in one call and appends the rest of a longer one. For a

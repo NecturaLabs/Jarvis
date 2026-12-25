@@ -336,9 +336,9 @@ fn the_other_side_learns_which_file_was_read_whole() {
         json!({"tools":tools(&["read_file"], "here"),"abilities":abilities}),
     );
     for (args, whole) in [
-        (json!({"path":"notes.txt","from_line":2}), false),
-        (json!({"path":"notes.txt","lines":1}), false),
-        (json!({"path":"notes.txt","offset":4}), true), // on from there, so now all of it
+        (json!({"path":"notes.txt","offset":2}), false),
+        (json!({"path":"notes.txt","lines":1}), true), // both parts are all of it
+        (json!({"path":"notes.txt"}), true),
     ] {
         other.calls("read_file", args);
         let told = other.find(|line| line["event"]["type"] == "result")["event"].clone();
@@ -356,7 +356,7 @@ fn every_page_of_a_file_somebody_changed_can_be_read_again() {
     let file = other.project().join("notes.txt");
     let pages = [
         json!({"path":"notes.txt","lines":1}),
-        json!({"path":"notes.txt","offset":4}),
+        json!({"path":"notes.txt","offset":2}),
     ];
     let start = json!({"tools":tools(&["read_file"], "here")});
     other.start("r1", "What does notes.txt say?", start);

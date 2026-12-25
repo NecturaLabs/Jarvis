@@ -380,9 +380,12 @@ impl Turn {
             let revision = |row: &Value| {
                 digest(&json!(["complete", row["path"], row["revision"]]).to_string())
             };
-            if args["offset"].as_u64().unwrap_or(0) == 0 {
+            // read_file counts lines, from one.
+            let first = u64::from(name == "read_file");
+            if args["offset"].as_u64().unwrap_or(0) <= first {
                 if name == "read_file"
                     && args["from_line"].as_u64().unwrap_or(1) == 1
+                    && args["from_char"].as_u64().unwrap_or(1) == 1
                     && result["truncated"] == false
                 {
                     self.evidence.insert(revision(result));

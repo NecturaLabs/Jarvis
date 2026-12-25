@@ -143,7 +143,7 @@ fn explicit_trust_and_fixed_read_only() {
 }
 
 #[test]
-fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
+fn exact_edit_needs_its_passage_read_and_restore_checks_postimage() {
     let f = Fixture::new();
     fs::write(f.root.join("code"), "old\r\nkeep\r\n").unwrap();
     let mut l = f.local("auto_edit", false);
@@ -154,7 +154,11 @@ fn exact_edit_needs_current_complete_read_and_restore_checks_postimage() {
     let first = call(&mut l, "read_file", json!({"path":"code","lines":1}));
     assert_eq!(first["text"], "old\r\n");
     assert_eq!(first["whole"], false);
-    assert_eq!(call(&mut l, "write_file", edit())["ok"], false);
+    let unseen = json!({"path":"code", "mode":"edit","find":"keep","content":"kept"});
+    assert_eq!(
+        call(&mut l, "write_file", unseen)["reason"],
+        "read_required"
+    );
     let second = call(
         &mut l,
         "read_file",
@@ -335,7 +339,7 @@ fn validate_before_prompt_and_mask_receipts() {
 }
 
 #[test]
-fn files_are_paged_by_characters_and_discovery_is_scoped() {
+fn one_long_line_is_paged_by_characters_and_discovery_is_scoped() {
     let f = Fixture::new();
     let mut l = f.local("ask", false);
     let text = "<é>".repeat(6000);
@@ -346,18 +350,19 @@ fn files_are_paged_by_characters_and_discovery_is_scoped() {
     assert!(page["model_text"].as_str().unwrap().contains("&lt;é&gt;"));
     let mut next = page;
     let mut delivered = String::new();
-    for index in 0..3 {
+    loop {
         assert!(next["model_text"].as_str().unwrap().chars().count() <= 20000);
         delivered.push_str(next["text"].as_str().unwrap());
-        assert_eq!(next["next_offset"], delivered.chars().count());
-        assert_eq!(next["truncated"], index != 2);
-        if index != 2 {
-            next = call(
-                &mut l,
-                "read_file",
-                json!({"path":"code","offset":next["next_offset"],"revision":next["revision"]}),
-            );
+        if next["truncated"] == false {
+            break;
         }
+        assert_eq!(next["next_offset"], 1);
+        assert_eq!(next["next_char"], delivered.chars().count() + 1);
+        next = call(
+            &mut l,
+            "read_file",
+            json!({"path":"code","offset":1,"from_char":next["next_char"],"revision":next["revision"]}),
+        );
     }
     assert_eq!(delivered, text);
     let list = call(&mut l, "list_files", json!({}));
@@ -2481,7 +2486,7 @@ fn many_large_files_never_fill_the_record() {
     let back = |path: &str| json!({"path":path,"mode":"restore","content":""});
     for (path, ok) in [("part7", true), ("part0", false)] {
         l.set_budget(8 << 20);
-        call(&mut l, "read_file", json!({"path":path}));
+        call(&mut l, "read_file", json!({"path":path,"lines":9}));
         l.begin_message();
         assert_eq!(call(&mut l, "write_file", back(path))["ok"], ok, "{path}");
     }
@@ -2680,4 +2685,166 @@ fn a_search_ends_with_links_in_a_circle_and_at_once_when_stopped() {
         &mut |_| "once".into(),
     );
     assert_eq!(stopped["reason"], "cancelled");
+}
+
+/// `lines` lines, of which every hundredth begins a function.
+fn code(lines: usize) -> String {
+    let line = |n: usize| {
+        if n % 100 == 1 {
+            format!("fn part_{n}() {{\n")
+        } else {
+            format!("    line {n};\n")
+        }
+    };
+    (1..=lines).map(line).collect()
+}
+
+#[test]
+fn a_part_of_a_file_is_read_by_its_lines() {
+    let f = Fixture::new();
+    fs::write(f.root.join("app.rs"), code(913)).unwrap();
+    let mut l = f.local("ask", false);
+    let page = call(
+        &mut l,
+        "read_file",
+        json!({"path":"app.rs","offset":120,"lines":3}),
+    );
+    assert_eq!(
+        page["text"],
+        "    line 120;\n    line 121;\n    line 122;\n"
+    );
+    let note = page["note"].as_str().unwrap();
+    assert!(
+        note.contains("Lines 120-122 of 913. Continue with offset=123"),
+        "{note}"
+    );
+    assert_eq!(page["outline"], Value::Null);
+    let end = call(&mut l, "read_file", json!({"path":"app.rs","offset":913}));
+    assert_eq!(
+        (&end["text"], &end["truncated"]),
+        (&json!("    line 913;\n"), &json!(false))
+    );
+    // What was taken for a place among the characters says what it is.
+    let past = call(&mut l, "read_file", json!({"path":"app.rs","offset":1342}));
+    assert_eq!(past["ok"], false);
+    assert!(
+        past["text"].as_str().unwrap().contains("has 913 lines"),
+        "{past}"
+    );
+}
+
+#[test]
+fn a_long_file_gives_its_first_part_and_where_the_rest_is() {
+    let f = Fixture::new();
+    fs::write(f.root.join("app.rs"), code(2000)).unwrap();
+    let mut l = f.local("ask", false);
+    let page = call(&mut l, "read_file", json!({"path":"app.rs"}));
+    let text = page["text"].as_str().unwrap();
+    assert!(
+        text.len() <= 8000 && text.ends_with(";\n"),
+        "{}",
+        text.len()
+    );
+    let next = page["next_offset"].as_u64().unwrap();
+    assert_eq!(next as usize, text.lines().count() + 1);
+    let model = page["model_text"].as_str().unwrap();
+    assert!(
+        model.contains(&format!("Lines 1-{} of 2000", next - 1)),
+        "{model}"
+    );
+    let outline = page["outline"].as_str().unwrap();
+    assert!(
+        outline.contains("1901 fn part_1901()") && !outline.contains("line"),
+        "{outline}"
+    );
+    assert!(model.ends_with(&format!("{outline}</data>")));
+    // A shorter one comes whole, and says so.
+    l.begin_turn();
+    fs::write(f.root.join("app.rs"), code(500)).unwrap();
+    let page = call(&mut l, "read_file", json!({"path":"app.rs"}));
+    assert_eq!(
+        (&page["truncated"], &page["whole"]),
+        (&json!(false), &json!(true))
+    );
+    assert!(
+        page["note"]
+            .as_str()
+            .unwrap()
+            .contains("Complete: 500 lines.")
+    );
+}
+
+#[test]
+fn an_outline_names_headings_keys_types_and_functions() {
+    let f = Fixture::new();
+    let mut l = f.local("ask", false);
+    for (name, line) in [
+        ("a.md", "## Wind and tide"),
+        ("a.toml", "[harbour.gates]"),
+        ("a.yaml", "harbour:"),
+        ("a.json", "  \"harbour\": {"),
+        ("a.py", "    async def leave(self, at):"),
+        ("a.ts", "export const leave = async () => {"),
+        ("A.cs", "    public async Task<int> LeaveAsync(int at)"),
+        ("a.sql", "CREATE TABLE harbours ("),
+    ] {
+        let filler = "some words, and more of them = 1\n".repeat(400);
+        fs::write(f.root.join(name), format!("{filler}{line}\n{filler}")).unwrap();
+        let page = call(&mut l, "read_file", json!({"path":name}));
+        assert_eq!(page["outline"], format!("401 {}", line.trim()), "{name}");
+    }
+}
+
+#[test]
+fn what_was_given_already_is_not_sent_again_until_it_changed_or_is_asked_for_anew() {
+    let f = Fixture::new();
+    fs::write(f.root.join("app"), code(300)).unwrap();
+    let mut l = f.local("ask", false);
+    let part = |from: u64, lines: u64| json!({"path":"app","offset":from,"lines":lines});
+    call(&mut l, "read_file", json!({"path":"app"}));
+    let again = call(&mut l, "read_file", part(10, 5));
+    assert_eq!((&again["ok"], &again["text"]), (&json!(true), &json!("")));
+    assert!(again["note"].as_str().unwrap().contains("Not sent again"));
+    let anew = call(&mut l, "read_file", part(10, 6));
+    assert!(anew["text"].as_str().unwrap().contains("line 15;"));
+    fs::write(f.root.join("app"), code(301)).unwrap();
+    let changed = call(&mut l, "read_file", part(11, 2));
+    assert!(
+        changed["text"].as_str().unwrap().contains("line 11;"),
+        "{changed}"
+    );
+    // The words of the page may be gone when earlier work was summarized.
+    call(&mut l, "read_file", part(50, 9));
+    l.revisit_inspections();
+    let after = call(&mut l, "read_file", part(51, 2));
+    assert!(
+        after["text"].as_str().unwrap().contains("line 51;"),
+        "{after}"
+    );
+}
+
+#[test]
+fn a_passage_that_was_read_can_be_changed_without_the_rest() {
+    for mode in ["auto_edit", "yolo"] {
+        let f = Fixture::new();
+        fs::write(f.root.join("app"), code(3000)).unwrap();
+        let mut l = f.local(mode, false);
+        l.begin_message();
+        let far =
+            json!({"path":"app","mode":"edit","find":"line 2500;","content":"line 2500; // kept"});
+        let refused = call(&mut l, "write_file", far.clone());
+        assert!(
+            refused["text"].as_str().unwrap().contains("this passage"),
+            "{refused}"
+        );
+        l.begin_message();
+        call(
+            &mut l,
+            "read_file",
+            json!({"path":"app","offset":2495,"lines":10}),
+        );
+        l.begin_message();
+        let done = call(&mut l, "write_file", far);
+        assert_eq!(done["ok"], true, "{mode}: {done}");
+    }
 }

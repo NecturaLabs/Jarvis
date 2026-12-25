@@ -404,7 +404,7 @@
         "type": "function",
         "function": {
           "name": "read_file",
-          "description": "Read local text from a one-based line, optionally limiting line count.",
+          "description": "Read a text file, or the part of it you need. Give offset and lines when you know where to look, from a search, an outline or an error. Without them a file of up to 12000 characters comes whole; of a longer one you get the first part, its length and an outline with line numbers.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -416,21 +416,25 @@
               "offset": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 16777216
-              },
-              "revision": {
-                "type": "string",
-                "pattern": "[a-f0-9]{64}"
-              },
-              "from_line": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 262144
+                "maximum": 16777216,
+                "description": "Number of the line to begin at, from 1"
               },
               "lines": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 262144
+                "maximum": 262144,
+                "description": "How many lines"
+              },
+              "from_char": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16777216,
+                "description": "Where to begin in a very long line, as the note of the page before says"
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "[a-f0-9]{64}",
+                "description": "To go on with the same state of the file"
               }
             },
             "required": [

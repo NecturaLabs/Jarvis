@@ -1587,6 +1587,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The terminal client and Jarvis Web read only the part of a file that they need. `read_file` begins at a line, says how long
+  the file is, and gives an outline of a long one with line numbers. It took a line number for a place among the
+  characters before, gave text from the wrong place and read the file again. A passage that was read can be changed
+  without reading the rest, and what a request was given already is not sent twice.
 - The terminal client finds projects, folders and files without being told where they are. A search by name also matches
   folders, begins with what is nearest, goes on to your home folder and the other built-in drives in YOLO and YOLOFR, and
   ends after 5 seconds with what it found and how to go on. It used to walk everything below the open folder,

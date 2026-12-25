@@ -17,7 +17,14 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
     let (allowed, required): (&[&str], &[&str]) = match name {
         "list_files" => (&["path", "offset", "revision", "pattern", "changed"], &[]),
         "read_file" => (
-            &["path", "offset", "revision", "from_line", "lines"],
+            &[
+                "path",
+                "offset",
+                "revision",
+                "from_line",
+                "from_char",
+                "lines",
+            ],
             &["path"],
         ),
         "search_files" => (
@@ -45,9 +52,6 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
     };
     if required.iter().any(|k| !object.contains_key(*k)) {
         return Err(invalid());
-    }
-    if object.contains_key("from_line") && object.contains_key("offset") {
-        return Err(Error::invalid("Use offset or from_line, not both."));
     }
     for (key, value) in object {
         if !allowed.contains(&key.as_str()) {
@@ -81,6 +85,7 @@ pub fn validate(name: &str, args: &Value, editor: bool) -> Result<()> {
                 },
             ),
             "lines" | "from_line" => number(1, LIMIT as u64),
+            "from_char" => number(1, SCAN as u64),
             "revision" => value.as_str().is_some_and(valid_digest),
             "mode" if name == "write_file" => matches!(
                 value.as_str(),
