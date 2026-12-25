@@ -28,7 +28,7 @@ maintainer's PC").
     link, never the config, the state or the models; `uninstall --agent` without `--yes` only reads what
     would go.
 
-  Keep agent runs away from the owner's live setup. To try one, point `XDG_CONFIG_HOME`,
+  Keep agent runs away from the owner's live setup unless they ask for one of these. To try one, point `XDG_CONFIG_HOME`,
   `XDG_STATE_HOME` and `XDG_DATA_HOME` at a temporary folder and cut the audio; `setup`, `wake`,
   `language add|remove` and `uninstall` still call `systemctl --user`, so do not run them even then.
 - For the inline client use `jarvis --no-voice` in a detached tmux session on a private socket.

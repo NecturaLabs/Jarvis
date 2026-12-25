@@ -331,6 +331,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- The guard hook for coding agents no longer refuses `setup`, `start`, `stop` and `restart` of
+  `jarvisctl` and `jarvis`.
 - Jarvis is no longer told of your other chats unasked, in the voice, `jarvisctl -p` or Jarvis Web. It looks them up when
   what you say calls for it, also when you name no word of them ("what did we talk about last time?"). A chat that began
   with pasted text can now be found without a word to search for, too

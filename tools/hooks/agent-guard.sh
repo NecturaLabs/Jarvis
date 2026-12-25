@@ -8,8 +8,7 @@
 #   - anything else: exit 0 with no output, meaning no decision.
 # Input that cannot be read is refused with exit 2, so the guard never passes a command it could not check.
 #
-# Refused: `setup|start|stop|restart` of `jarvisctl` or `jarvis` (they act on the owner's user units), their
-# `run|ask|chat|speech-test` and `jarvisctl -p` unless XDG_CONFIG_HOME and XDG_STATE_HOME are set in the
+# Refused: `run|ask|chat|speech-test` of `jarvisctl` or `jarvis` and `jarvisctl -p` unless XDG_CONFIG_HOME and XDG_STATE_HOME are set in the
 # same command to a folder under a scratch root ($JARVIS_AGENT_SCRATCH, $TMPDIR, /tmp or /var/tmp),
 # `pkill`, `killall`, `pgrep | xargs kill`, `git add -A`, `git add .`, `git checkout .`, `git clean`,
 # `git reset --hard` and `--no-verify`.
@@ -128,10 +127,6 @@ scan() {
   parsed=$(parse "$1")
   skeleton=$(grep -av "^${unit}" <<<"${parsed}" || true)
   matches() { grep -Eq -- "$1" <<<"${skeleton}"; }
-
-  if matches "${jarvis}(setup|start|stop|restart)${end}"; then
-    deny "These Jarvis commands act on the owner's user units and config, even with XDG folders changed: the owner runs them (run-silent skill)."
-  fi
 
   if matches "${start}(pkill|killall)${end}" || matches "pgrep[^|]*[|][[:space:]]*xargs[[:space:]]+(sudo[[:space:]]+)?kill" || matches "kill[[:space:]]+[^;&|]*[$][(][[:space:]]*(pgrep|pidof)"; then
     deny "Never stop a process by name or pattern. Stop only a process you started, by the PID you recorded at launch: kill <pid>."
