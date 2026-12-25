@@ -97,6 +97,25 @@ const MEMORY: &str = "state/jarvis/memory.sqlite";
 const STATE: &str = "state/jarvis";
 const PERSONA: &str = "persona.json";
 
+/// What the engine of `request` is told of a call to the model.
+pub fn model_said(
+    request: &str,
+    id: String,
+    said: &Result<Value, crate::engine::model::Failed>,
+) -> Value {
+    let mut line = match said {
+        Ok(answer) => json!({"type": "model_result", "response": completion(answer)}),
+        Err(why) => {
+            let mut line = why.told();
+            line["type"] = "model_error".into();
+            line
+        }
+    };
+    line["request"] = request.into();
+    line["id"] = id.into();
+    line
+}
+
 /// The words of a request that ended with none of the engine's.
 fn without_reply(code: &str, error: &str) -> Result<String, Ends> {
     match lines::failed(code, error) {
@@ -170,6 +189,15 @@ pub struct Finished {
     is_staged: bool,
 }
 
+/// The summary in the engine's `chat`, if one was made of the chat that it was `sent`. The engine counts the
+/// exchanges it was given, the chat all it has: a summary covered `folded` of them before.
+pub fn summed(chat: &Value, sent: &Object, folded: u64) -> Option<Object> {
+    let mut summary = chat::kept_summary(chat, sent)?;
+    let covered = summary.get("folded").and_then(Value::as_u64)?;
+    summary.insert("folded".to_owned(), (folded + covered).into());
+    chat::clean_summary(&summary.into())
+}
+
 /// What is left of a request.
 pub struct Over {
     /// Where it is recorded.
@@ -177,6 +205,7 @@ pub struct Over {
     /// What the chat keeps of one without a reply.
     pub memory: Option<Object>,
     pub summary: Option<Object>,
+    pub known: Option<Object>,
     pub links: Links,
 }
 
@@ -230,8 +259,8 @@ pub struct Reads {
     memory: Option<Object>,
     /// The summary of the chat that the request made.
     summary: Option<Object>,
-    /// How many tokens the model server counts for each one that the engine estimates.
-    pub ratio: Option<f64>,
+    /// What else the chat keeps for the engine.
+    keeps: Option<Object>,
 }
 
 impl Reads {
@@ -290,7 +319,7 @@ impl Reads {
             checkpoint,
             memory: None,
             summary: None,
-            ratio: None,
+            keeps: None,
         };
         // The texts stand in their order. Of the web's text that is not among them nobody knows when it came.
         let texts = || rows.iter().flatten();
@@ -339,17 +368,14 @@ impl Reads {
             kept: self.kept,
             memory: self.memory,
             summary,
+            known: self.keeps,
             links: self.links,
         }
     }
 
-    /// The summary in the engine's `chat`, if the request made one. The engine counts the exchanges it was
-    /// given, the chat all it has.
+    /// The summary in the engine's `chat`, if the request made one.
     fn summed(&self, chat: &Value) -> Option<Object> {
-        let mut summary = chat::kept_summary(chat, &self.chat)?;
-        let covered = summary.get("folded").and_then(Value::as_u64)?;
-        summary.insert("folded".to_owned(), (self.folded + covered).into());
-        chat::clean_summary(&summary.into())
+        summed(chat, &self.chat, self.folded)
     }
 
     /// Notes what the chat before it brought, and that this engine answers it. The summary of the chat
@@ -552,16 +578,7 @@ impl Reads {
                 took,
             } => (id, said, is_the_reply, took),
         };
-        let mut line = match &said {
-            Ok(answer) => json!({"type": "model_result", "response": completion(answer)}),
-            Err(why) => {
-                let mut line = why.told();
-                line["type"] = "model_error".into();
-                line
-            }
-        };
-        line["request"] = self.request.as_str().into();
-        line["id"] = id.into();
+        let line = model_said(&self.request, id, &said);
         if let Ok(answer) = said {
             let spent = Spent::read(&answer["usage"]);
             self.events.tell(TurnEvent::Spent(spent)).await?;
@@ -870,7 +887,7 @@ impl Reads {
     /// Takes the engine's word that the request is over.
     async fn finish(&mut self, finish: lines::Finish) -> Result<Finished, Ends> {
         self.is_over = true;
-        self.ratio = finish.chat["meta"]["token_ratio"].as_f64();
+        self.keeps = finish.chat.is_object().then(|| chat::known(&finish.chat));
         self.summary = self.summed(&finish.chat);
         let changed = finish.proof.get("changed"); // Before a restart, too.
         let memory = self.remembered(&finish.turn);

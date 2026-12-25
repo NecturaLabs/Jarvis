@@ -18,10 +18,11 @@ use crate::words::is_space;
 
 type Object = Map<String, Value>;
 
-/// Bytes of one kept turn, as Python writes JSON.
-const MOST_KEPT: usize = 256 * 1024;
-/// Bytes of kept turns that one request carries, the newest first.
-const MOST_SENT: usize = 384 * 1024;
+/// Bytes of one kept turn, as Python writes JSON. The engine sums up what the model cannot read at once, so
+/// this only keeps one turn from filling the disk.
+const MOST_KEPT: usize = LIMITS.at("kept_turn").at("bytes").whole();
+/// Bytes of kept turns that one request carries, the newest first. The engine reads lines of 64 MiB.
+const MOST_SENT: usize = 24 * 1024 * 1024;
 const LONGEST_SUMMARY: usize = 16 * 1024;
 const MOST_FOLDED: u64 = 10_000;
 const LONGEST_THOUGHT: usize = 1500;
@@ -29,6 +30,9 @@ const LONGEST_THOUGHT: usize = 1500;
 const LONGEST_MARK: usize = 256;
 const MOST_TOUCHED: usize = 50;
 const LONGEST_PATH: usize = 256;
+const MOST_GROUPS: usize = 32;
+/// A hash, as the engine names a history.
+const LONGEST_TRIED: usize = 64;
 /// Seconds since 1970 past any real save.
 const LATEST: f64 = 1e11;
 
@@ -96,8 +100,19 @@ struct Turn {
     work_through: Option<u64>,
 }
 
-/// `start.chat.data`: the turns that are not folded yet, and the summary of the others.
-pub fn data(turns: &[Exchange], summary: Option<&Value>) -> anyhow::Result<Object> {
+/// `start.chat.data`: the turns that are not folded yet, the summary of the others, and what is `known` of
+/// the chat beside them (`known`).
+pub fn data(turns: &[Exchange], summary: Option<&Value>, known: &Object) -> anyhow::Result<Object> {
+    let mut data = summed_up(turns, summary)?;
+    for name in ["touched", "groups"] {
+        if let Some(value) = known.get(name) {
+            data.insert(name.to_owned(), value.clone());
+        }
+    }
+    Ok(data)
+}
+
+fn summed_up(turns: &[Exchange], summary: Option<&Value>) -> anyhow::Result<Object> {
     let turns = turns
         .iter()
         .zip(sent(turns))
@@ -146,7 +161,49 @@ pub fn marks(data: &Object) -> Vec<&'static str> {
     marks
 }
 
-/// The turn of a `finish` as the chat keeps it, without its work when it is too long.
+/// What the chat keeps for its next request beside its turns and its summary: the files that were written, the
+/// groups of tools that were loaded, how the model server counts tokens (`token_ratio`), and the history that
+/// could not be summed up (`tried`). `chat` is that of a `finish`.
+pub fn known(chat: &Value) -> Object {
+    clean_known(&json!({
+        "touched": chat["data"]["touched"],
+        "groups": chat["data"]["groups"],
+        "token_ratio": chat["meta"]["token_ratio"],
+        "tried": chat["tried"],
+    }))
+}
+
+/// The same from the chat's file, within its limits.
+pub fn clean_known(raw: &Value) -> Object {
+    let mut clean = Object::new();
+    for (name, most) in [("touched", MOST_TOUCHED), ("groups", MOST_GROUPS)] {
+        let names = names(raw.get(name), most);
+        if !names.is_empty() {
+            clean.insert(name.to_owned(), names.into());
+        }
+    }
+    if let Some(ratio) = raw["token_ratio"].as_f64() {
+        clean.insert("token_ratio".to_owned(), ratio.into());
+    }
+    let is_hash = |it: &&str| {
+        it.len() == LONGEST_TRIED && it.bytes().all(|letter| letter.is_ascii_hexdigit())
+    };
+    if let Some(tried) = raw["tried"].as_str().filter(is_hash) {
+        clean.insert("tried".to_owned(), tried.into());
+    }
+    clean
+}
+
+/// A list of names, each cut to its longest. The engine keeps the newest.
+fn names(raw: Option<&Value>, most: usize) -> Vec<Value> {
+    let all = list(raw).iter().take(most);
+    let all = all.filter_map(|name| Some(strip(name.as_str()?)));
+    let all = all.filter(|name| !name.is_empty());
+    all.map(|name| first(name, LONGEST_PATH).into()).collect()
+}
+
+/// The turn of a `finish` as the chat keeps it. When it is too long the work goes that its summary covers, then
+/// all of the work. The summary of the work stays.
 pub fn kept_turn(told: &Value) -> Option<Object> {
     let mut turn = told.as_object().filter(|turn| !turn.is_empty())?.clone();
     turn.remove("activity"); // The chat keeps the steps itself.
@@ -161,11 +218,42 @@ pub fn kept_turn(told: &Value) -> Option<Object> {
     if fits(&turn) {
         return Some(turn);
     }
+    for is_all in [false, true] {
+        if let Some(lean) = without_work(&turn, is_all).filter(fits) {
+            return Some(lean);
+        }
+    }
     turn.retain(|key, _| !WORK.contains(&key.as_str()));
     if fits(&turn) {
         return Some(turn);
     }
     Some(turn_marks(&turn)).filter(|marks| !marks.is_empty())
+}
+
+/// A turn whose work was summed up, without what the summary covers, or without any of the work. An empty
+/// message stands for what is gone, since a summary always covers one.
+fn without_work(turn: &Object, is_all: bool) -> Option<Object> {
+    let summary = turn.get("work_summary").and_then(Value::as_str);
+    summary.filter(|summary| !summary.is_empty())?;
+    let work = list(turn.get("work"));
+    let through = turn.get("work_through").and_then(Value::as_u64)?;
+    let through = usize::try_from(through).ok()?;
+    if through == 0 || through > work.len() {
+        return None;
+    }
+    let left = if is_all { &[] } else { &work[through..] };
+    if left
+        .first()
+        .is_some_and(|message| message["role"] == "tool")
+    {
+        return None; // The model's server refuses a result without its call.
+    }
+    let gone = json!({"role": "assistant", "content": ""});
+    let mut lean = turn.clone();
+    let work: Vec<_> = std::iter::once(gone).chain(left.iter().cloned()).collect();
+    lean.insert("work".to_owned(), work.into());
+    lean.insert("work_through".to_owned(), 1.into());
+    Some(lean)
 }
 
 /// Whether a turn is short enough to be kept.
@@ -239,13 +327,7 @@ pub fn clean_summary(raw: &Value) -> Option<Object> {
     if !todos.is_empty() {
         clean.insert("todos".to_owned(), todos.into());
     }
-    let touched: Vec<Value> = list(raw.get("touched"))
-        .iter()
-        .take(MOST_TOUCHED)
-        .filter_map(|path| Some(strip(path.as_str()?)))
-        .filter(|path| !path.is_empty())
-        .map(|path| first(path, LONGEST_PATH).into())
-        .collect();
+    let touched = names(raw.get("touched"), MOST_TOUCHED);
     if !touched.is_empty() {
         clean.insert("touched".to_owned(), touched.into());
     }
@@ -282,7 +364,8 @@ fn turn_marks(kept: &Object) -> Object {
         .collect()
 }
 
-/// What each turn is sent with: the newest whole, as many as fit together, the others by their marks.
+/// What each turn is sent with: the newest whole, as many as fit together, those before them without the work that
+/// their own summary covers, and the oldest by their marks.
 fn sent(turns: &[Exchange]) -> Vec<Option<Object>> {
     let marks: Vec<Object> = turns
         .iter()
@@ -297,13 +380,24 @@ fn sent(turns: &[Exchange]) -> Vec<Option<Object>> {
         .rev()
         .map(|(turn, marks)| {
             let kept = turn.memory.as_ref()?;
-            let more = size(kept).saturating_sub(size_of(&marks));
-            room = room.and_then(|left| left.checked_sub(more));
-            if room.is_some() {
-                Some(kept.clone())
-            } else {
-                Some(marks).filter(|marks| !marks.is_empty())
+            let after = |room: Option<usize>, kept: &Object| {
+                room?.checked_sub(size(kept).saturating_sub(size_of(&marks)))
+            };
+            let left = after(room, kept);
+            if left.is_some() {
+                room = left;
+                return Some(kept.clone());
             }
+            for is_all in [false, true] {
+                let lean = without_work(kept, is_all);
+                let left = lean.as_ref().and_then(|lean| after(room, lean));
+                if left.is_some() {
+                    room = left;
+                    return lean;
+                }
+            }
+            room = None;
+            Some(marks).filter(|marks| !marks.is_empty())
         })
         .collect();
     sent.reverse();
@@ -649,7 +743,7 @@ mod tests {
         for case in cases("chats")? {
             let turns = case["turns"].as_array().context("no turns")?;
             let turns = turns.iter().map(exchange).collect::<Result<Vec<_>, _>>()?;
-            let data = data(&turns, Some(&case["summary"]))?;
+            let data = data(&turns, Some(&case["summary"]), &Object::new())?;
             assert_eq!(json!(marks(&data)), case["marks"], "{}", case["name"]);
             assert_eq!(Value::Object(data), case["data"], "{}", case["name"]);
         }
@@ -685,6 +779,93 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    fn worked(long: usize, through: u64) -> Object {
+        let said = |text: String| json!({"role": "assistant", "content": text});
+        let work = [said("old".repeat(long)), said("new".to_owned())];
+        let turn = json!({
+            "request": "Go on", "reply": "Done.", "actions": "Edit file", "outside": "file",
+            "work": work, "work_summary": "Two pages are written.", "work_through": through,
+        });
+        turn.as_object().cloned().unwrap()
+    }
+
+    #[test]
+    fn a_turn_that_is_too_long_keeps_the_summary_of_its_work() {
+        let whole = worked(10, 1);
+        assert_eq!(kept_turn(&whole.clone().into()), Some(whole));
+        // What the summary covers goes first.
+        let lean = kept_turn(&worked(MOST_KEPT, 1).into()).unwrap();
+        assert_eq!(lean["work"][1]["content"], "new");
+        assert_eq!(
+            (&lean["work_summary"], &lean["work_through"]),
+            (&json!("Two pages are written."), &json!(1))
+        );
+        // Then all of the work, where the newest of it is too long by itself.
+        let mut turn = worked(1, 1);
+        turn["work"][1]["content"] = "new".repeat(MOST_KEPT).into();
+        let least = kept_turn(&turn.clone().into()).unwrap();
+        assert_eq!(least["work"].as_array().unwrap().len(), 1);
+        assert_eq!(least["work_summary"], "Two pages are written.");
+        // The engine reads both with the summary.
+        for kept in [lean, least] {
+            let turn = Exchange {
+                request: "Go on".to_owned(),
+                reply: "Done.".to_owned(),
+                is_stopped: false,
+                memory: Some(kept),
+            };
+            let sent = data(&[turn], None, &Object::new()).unwrap();
+            assert_eq!(sent["turns"][0]["work_summary"], "Two pages are written.");
+            assert_eq!(sent["turns"][0]["work_through"], 1);
+        }
+        // Work that nothing sums up can only go as a whole.
+        let plain = kept_turn(&worked(MOST_KEPT, 0).into()).unwrap();
+        assert!(!plain.contains_key("work") && !plain.contains_key("work_summary"));
+        assert_eq!(plain["reply"], "Done.");
+    }
+
+    #[test]
+    fn older_turns_give_way_with_the_work_that_their_summary_covers() {
+        let turn = |memory: Object| Exchange {
+            request: "Go on".to_owned(),
+            reply: "Done.".to_owned(),
+            is_stopped: false,
+            memory: Some(memory),
+        };
+        let most = MOST_KEPT / 3 - 1000;
+        let turns: Vec<_> = (0..8).map(|_| turn(worked(most, 1))).collect();
+        let sent = sent(&turns);
+        let length = |at: usize| size(sent[at].as_ref().unwrap());
+        assert!(length(7) > most && length(3) > most);
+        assert!(length(0) < 1000);
+        for memory in &sent {
+            let memory = memory.as_ref().unwrap();
+            assert_eq!(memory["work_summary"], "Two pages are written.");
+        }
+        assert!(sent.iter().flatten().map(size).sum::<usize>() <= MOST_SENT);
+    }
+
+    #[test]
+    fn what_is_known_of_a_chat_is_read_within_its_limits() {
+        let tried = "a".repeat(64);
+        let paths: Vec<_> = (0..60).map(|n| format!("{n}.md")).collect();
+        let raw = json!({
+            "touched": paths, "groups": ["preview", "", 3], "token_ratio": 1.5, "tried": tried, "more": 1,
+        });
+        let known = clean_known(&raw);
+        assert_eq!(known["touched"].as_array().unwrap().len(), MOST_TOUCHED);
+        assert_eq!(known["groups"], json!(["preview"]));
+        assert_eq!(
+            (&known["token_ratio"], &known["tried"]),
+            (&json!(1.5), &json!(tried))
+        );
+        assert!(!known.contains_key("more"));
+        let odd = json!({"touched": "a.md", "groups": null, "token_ratio": "1", "tried": "../x"});
+        for raw in [odd, json!(null), json!([1])] {
+            assert_eq!(clean_known(&raw), Object::new(), "{raw}");
+        }
     }
 
     #[test]

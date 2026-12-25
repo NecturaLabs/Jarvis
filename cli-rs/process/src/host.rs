@@ -65,7 +65,7 @@ pub struct Program {
     marks: RandomState,
     /// The user said no to a command there, so no other one runs in this request.
     no_commands: bool,
-    summarized: RefCell<HashSet<String>>,
+    summarized: RefCell<String>,
     /// The user's words cut an answer that is being said.
     speaks: bool,
     /// Whom the instructions work for.
@@ -122,7 +122,7 @@ impl Program {
             told: HashSet::new(),
             marks: RandomState::new(),
             no_commands: false,
-            summarized: RefCell::default(),
+            summarized: RefCell::new(start.chat.tried),
             speaks: abilities.speaks,
             person: abilities.person.clone(),
             numbers: Numbers::default(),
@@ -823,6 +823,11 @@ impl Workspace for Program {
     }
 }
 impl Program {
+    /// The history that could not be summarized, by its hash, or "". The next request brings it.
+    pub fn tried(&self) -> String {
+        self.summarized.borrow().clone()
+    }
+
     fn offers_files(&self, name: &str) -> bool {
         name != "calculate" && self.offered.contains(name)
     }
@@ -865,10 +870,10 @@ impl Store for Program {
         Ok(Box::new(()))
     }
     fn check_compaction_claim(&self, input: &str) -> Result<bool> {
-        Ok(!self.summarized.borrow().contains(input))
+        Ok(*self.summarized.borrow() != jarvis_engine::conversation::digest(input))
     }
     fn record_compaction_attempt(&self, input: &str) -> Result<()> {
-        self.summarized.borrow_mut().insert(input.to_owned());
+        self.summarized.replace(jarvis_engine::conversation::digest(input));
         Ok(())
     }
     fn backup_for_compaction(&self) -> Result<()> {

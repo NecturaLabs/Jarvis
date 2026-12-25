@@ -410,6 +410,25 @@ class Chats(_ChatDatabase):
                 return clean_summary(cleaned)
             return cleaned
 
+    def known(self, key: str) -> dict[str, Any]:
+        """Return what the chat keeps for the engine beside its turns and its summary.
+
+        That is the files it wrote, the tools it loaded, how the model server counts tokens and the
+        history that could not be summed up. The front program reads it within its limits.
+        """
+        with self._open() as db:
+            row = db.execute("SELECT snapshot FROM chat_engine WHERE chat = ?", (key,)).fetchone()
+        with contextlib.suppress(ValueError):
+            if row is not None and isinstance(known := json.loads(row[0]), dict):
+                return known
+        return {}
+
+    def keep_known(self, key: str, known: dict[str, Any] | None) -> None:
+        """Save what the engine knows of the chat now, when nothing else of its request is kept."""
+        if known is not None:
+            with self._open() as db:
+                _keep_known(db, key, known)
+
     def keep_summary(self, key: str, summary: dict[str, Any] | None) -> None:
         """Save the summary that a request made of the chat, when nothing else of it is kept."""
         if summary is not None:
@@ -436,6 +455,7 @@ class Chats(_ChatDatabase):
         todos: Sequence[dict[str, str]] | None = None,
         memory: dict[str, Any] | None = None,
         summary: dict[str, Any] | None = None,
+        known: dict[str, Any] | None = None,
         context: object = None,
         request: str = "",
         stopped: bool = False,
@@ -501,6 +521,7 @@ class Chats(_ChatDatabase):
                 )
             if summary is not None:
                 _save_summary(db, key, turn, summary)
+            _keep_known(db, key, known)
             refs = [ReplyImage(id=uuid4().hex, caption=image.name) for image in images]
             if refs:
                 db.executemany(
@@ -650,6 +671,16 @@ def _measured(context: object) -> tuple[int, int] | None:
     return None
 
 
+def _keep_known(db: sqlite3.Connection, key: str, known: dict[str, Any] | None) -> None:
+    """Save what the engine knows of a chat that is there. None changes nothing."""
+    if known is not None:
+        db.execute(
+            "INSERT INTO chat_engine SELECT id, ? FROM chat WHERE id = ? "
+            "ON CONFLICT(chat) DO UPDATE SET snapshot = excluded.snapshot",
+            (json.dumps(known, ensure_ascii=False), key),
+        )
+
+
 def _remember_eviction(db: sqlite3.Connection, key: str) -> None:
     """Cover the oldest exchange before it leaves the chat's bounded history."""
     row = db.execute(
@@ -663,16 +694,17 @@ def _remember_eviction(db: sqlite3.Connection, key: str) -> None:
     ).fetchone()
     if old and old[0] >= row[0]:
         return
-    previous = ""
+    before: dict[str, Any] = {}
     if old:
         with contextlib.suppress(ValueError, TypeError):
-            previous = str((clean_summary(json.loads(old[1])) or {}).get("summary", ""))
-    kept_prev = trim_tail_boundary(previous, 14000)
+            before = clean_summary(json.loads(old[1])) or {}
+    kept_prev = trim_tail_boundary(str(before.get("summary", "")), 14000)
     prefix = f"{kept_prev}\n" if kept_prev else ""
     note = f"{prefix}Earlier exchange (excerpt): {row[1][:1000]}\n{row[2][:1000]}"
+    left = {name: before[name] for name in ("todos", "touched") if name in before}
     db.execute(
         "INSERT OR REPLACE INTO chat_memory_summary VALUES (?,?,?)",
-        (key, row[0], json.dumps({"summary": note, "outside": True, "private": True})),
+        (key, row[0], json.dumps({"summary": note, "outside": True, "private": True, **left})),
     )
 
 

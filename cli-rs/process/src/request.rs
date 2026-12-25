@@ -483,6 +483,10 @@ fn ended(
         .map(|key| (key.to_owned(), data[key].clone()))
         .collect();
     out["chat"] = json!({"data":chat,"meta":{}});
+    let tried = rt.host.tried();
+    if !tried.is_empty() {
+        out["chat"]["tried"] = json!(tried);
+    }
     for key in ["title", "auto_title", "token_ratio"] {
         if !rt.host.conv.meta[key].is_null() {
             out["chat"]["meta"][key] = rt.host.conv.meta[key].clone();

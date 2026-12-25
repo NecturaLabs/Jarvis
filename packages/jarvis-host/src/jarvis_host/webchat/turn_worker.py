@@ -334,6 +334,7 @@ def _command(service: ChatService, program: _Program, chats: Chats, asked: Asked
 
 def _compact(service: ChatService, program: _Program, chats: Chats, asked: Asked) -> None:
     ticket = program.ticket
+    ticket.request = asked["request"]
     try:
         with service.lent(ticket, None, ENDS_WITHIN_S):
             body, status = compact_held(service, chats, asked["chat"], asked["focus"], ticket)

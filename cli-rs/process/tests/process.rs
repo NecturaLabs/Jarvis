@@ -1771,6 +1771,49 @@ fn the_user_can_have_the_chat_summarized() {
     assert_eq!(other.next("finish")["code"], "invalid_start");
 }
 
+/// Each request has a process or a chat of its own, so the other side keeps what was tried.
+#[test]
+fn a_history_that_could_not_be_summarized_is_not_tried_with_each_request() {
+    let mut other = Other::new(false);
+    other.hello();
+    let mut start = json!({"chat":long_chat(4000),"window":8192,
+        "abilities":{"channel":"web","outside":"web","steps":true}});
+    other.start("r1", "And part 4?", start.clone());
+    let asks = |call: &Value| {
+        call["body"]["messages"]
+            .to_string()
+            .contains("Write the notes")
+    };
+    let mut summaries = 0;
+    let mut call = other.next("model_call");
+    while asks(&call) {
+        summaries += 1;
+        other.answer(
+            &call,
+            "model_error",
+            json!({"text":"It is too long.","code":""}),
+        );
+        call = other.next("model_call");
+    }
+    assert!(summaries > 0);
+    other.says(&call, "Part 4 is short.");
+    let tried = other.next("finish")["chat"]["tried"].clone();
+    assert_eq!(tried.as_str().unwrap().len(), 64);
+
+    start["chat"]["tried"] = tried.clone();
+    other.start("r2", "And part 4?", start.clone());
+    let call = other.next("model_call");
+    assert!(!asks(&call));
+    other.says(&call, "Part 4 is short.");
+    assert_eq!(other.next("finish")["chat"]["tried"], tried);
+
+    // The chat went on, so there is more to summarize.
+    let turns = start["chat"]["data"]["turns"].as_array_mut().unwrap();
+    turns.push(json!({"request":"Part 5","reply":"tide ".repeat(4000)}));
+    other.start("r3", "And part 4?", start);
+    assert!(asks(&other.next("model_call")));
+}
+
 #[test]
 fn a_defined_tool_can_only_raise_the_effort_and_only_for_the_request() {
     let mut other = Other::new(false);

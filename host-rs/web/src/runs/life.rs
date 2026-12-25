@@ -1147,15 +1147,20 @@ impl Life {
             }
             let asked = Asked::Compact {
                 profile,
+                request: &request,
                 chat,
                 focus,
             };
-            let work = self.work(&asked).await?;
-            let stopped = async {
-                ticket.stop.wait().await;
-                ticket.told()
+            let mut work = self.work(&asked).await?;
+            let said = match work.sums_up(&ticket, &self.engines).await {
+                Ok(said) => said,
+                Err(error) => {
+                    // What the engine used counts, whatever became of the worker.
+                    let (spent, written) = (work.uncounted, 0);
+                    block_in_place(|| self.count(profile, &request, Cost { spent, written }));
+                    return Err(error.into());
+                }
             };
-            let said = work.answer(stopped).await?;
             let cost = Cost::deserialize(&said)?;
             block_in_place(|| self.count(profile, &request, cost));
             let status = said["status"]

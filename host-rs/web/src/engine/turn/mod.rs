@@ -7,6 +7,7 @@
 mod allowed;
 mod beside;
 mod checks;
+mod compact;
 mod download;
 mod events;
 pub mod heard;
@@ -14,7 +15,6 @@ mod kept;
 pub mod links;
 mod lookups;
 mod made;
-pub mod ratio;
 mod reads;
 mod resumed;
 pub mod start;
@@ -57,7 +57,6 @@ use self::{
     kept::Kept,
     links::Links,
     lookups::Lookups,
-    ratio::Ratios,
     reads::{Finished, Reads, With},
     start::Start,
     videos::Watched,
@@ -125,6 +124,10 @@ pub struct TurnAsked {
     /// The whole chat before it, and the summary of its oldest exchanges.
     pub history: Vec<Exchange>,
     pub summary: Option<Value>,
+    /// What else the chat keeps for the engine (`chat::known`).
+    pub known: Object,
+    /// Only the chat is summed up, with what the user wants kept in mind, or "". There are no words then.
+    pub compact: Option<String>,
     pub pictures: Arc<[Picture]>,
     /// The effort that was chosen, or "".
     pub effort: String,
@@ -157,6 +160,18 @@ pub struct TurnAsked {
     pub videos: Option<Arc<dyn Videos>>,
 }
 
+impl TurnAsked {
+    /// The chat as the engine is given it, and how many exchanges before it a summary covers.
+    fn chat(&self) -> anyhow::Result<(Object, u64)> {
+        let folded = self.summary.as_ref().and_then(|it| it["folded"].as_u64());
+        let folded = folded.unwrap_or(0);
+        let from = usize::try_from(folded).unwrap_or(usize::MAX);
+        let unfolded = self.history.get(from..).unwrap_or_default();
+        let chat = chat::data(unfolded, self.summary.as_ref(), &self.known)?;
+        Ok((chat, folded))
+    }
+}
+
 /// How a request ended.
 #[derive(Debug, Default, PartialEq)]
 pub struct Replied {
@@ -174,6 +189,8 @@ pub struct TurnEnd {
     pub web_state: Option<String>,
     /// The summary of the chat's oldest exchanges that the request made, however it ended.
     pub summary: Option<Object>,
+    /// What else the chat keeps for the engine. None changes nothing.
+    pub known: Option<Object>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -196,6 +213,7 @@ impl From<How> for TurnEnd {
             how,
             web_state: None,
             summary: None,
+            known: None,
         }
     }
 }
@@ -245,7 +263,6 @@ pub struct Server {
     pub networks: PathBuf,
     /// The file with the filters that are switched on and off.
     pub filters: PathBuf,
-    pub ratios: Ratios,
 }
 
 /// The line of the caller, with what this request waited in it.
@@ -414,6 +431,9 @@ pub async fn turn(
             memory: None,
         });
     }
+    if let Some(focus) = &asked.compact {
+        return compact::sums_up(server, &asked, focus, events, turns, stop).await;
+    }
     if !asked.pictures.is_empty() && !asked.sees {
         return told(UNREAD_PICTURES);
     }
@@ -432,6 +452,7 @@ pub async fn turn(
         how,
         web_state: links.kept(&asked.words, has_reply),
         summary: run.summary,
+        known: run.known,
     }
 }
 
@@ -463,6 +484,7 @@ struct Run<'a> {
     /// What the chat keeps of a request that gave no reply.
     memory: Option<Object>,
     summary: Option<Object>,
+    known: Option<Object>,
     links: Option<Links>,
 }
 
@@ -485,6 +507,7 @@ impl<'a> Run<'a> {
             limit: Duration::from_secs_f64(start::longest_s(&server.limits)),
             memory: None,
             summary: None,
+            known: None,
             links: None,
         }
     }
@@ -727,13 +750,8 @@ impl<'a> Run<'a> {
         log.close().await;
         tools_log.close().await;
         ended(has_ended, began.elapsed());
-        if let Some(ratio) = reads.ratio {
-            let asked = self.asked;
-            let ratios = &self.server.ratios;
-            ratios.keep(&asked.profile, &asked.session, ratio);
-        }
         let reply = reads.over();
-        (self.memory, self.summary) = (reply.memory, reply.summary);
+        (self.memory, self.summary, self.known) = (reply.memory, reply.summary, reply.known);
         self.links = Some(reply.links);
         let reply = reply.kept;
         let replied = said?;
@@ -750,12 +768,7 @@ impl<'a> Run<'a> {
     ) -> Result<Replied, Ends> {
         let (asked, server) = (self.asked, self.server);
         let budgets = start::Budgets::of(&server.limits);
-        let folded = asked.summary.as_ref().and_then(|it| it["folded"].as_u64());
-        let folded = folded.unwrap_or(0);
-        let from = usize::try_from(folded).unwrap_or(usize::MAX);
-        let unfolded = asked.history.get(from..).unwrap_or_default();
-        let chat =
-            chat::data(unfolded, asked.summary.as_ref()).map_err(|error| workspace(&error))?;
+        let (chat, folded) = asked.chat().map_err(|error| workspace(&error))?;
         if asked.resume.is_none() {
             talk.reads.kept.asked(asked).await;
         }
@@ -796,7 +809,8 @@ impl<'a> Run<'a> {
             sees: asked.sees,
             shell_s: server.limits.shell_s,
             chat: &chat,
-            ratio: server.ratios.of(&asked.profile, &asked.session),
+            known: &asked.known,
+            compact: None,
             shut: &prepared.shut,
             resume: resumed,
         };

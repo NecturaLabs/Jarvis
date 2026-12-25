@@ -217,8 +217,10 @@ pub struct Start<'a> {
     pub sees: bool,
     pub shell_s: u64,
     pub chat: &'a Object,
-    /// What the engine learned of the chat's tokens before.
-    pub ratio: Option<f64>,
+    /// What else the chat keeps for the engine (`chat::known`).
+    pub known: &'a Object,
+    /// Only the chat is summed up, with this kept in mind. No tool is offered then.
+    pub compact: Option<&'a str>,
     pub shut: &'a Value,
     /// What a request goes on with that a restart cut.
     pub resume: Option<Value>,
@@ -234,7 +236,8 @@ impl Start<'_> {
             .collect();
         let pictures: Vec<_> = self.pictures.iter().map(data_url).collect();
         let prompt = said.get("prompt").and_then(Value::as_str).unwrap_or("");
-        let meta = self.ratio.map(|ratio| ("token_ratio", ratio));
+        let known = |name: &str| self.known.get(name).cloned();
+        let meta = known("token_ratio").map(|ratio| ("token_ratio", ratio));
         let mut line = json!({
             "type": "start",
             "request": self.request,
@@ -264,6 +267,13 @@ impl Start<'_> {
             "tools": tools(said),
             "instructions": {"system": prompt},
         });
+        if let Some(tried) = known("tried") {
+            line["chat"]["tried"] = tried;
+        }
+        if let Some(focus) = self.compact {
+            line["compact"] = focus.into();
+            line["tools"] = json!([]);
+        }
         if !self.logged.is_empty() {
             line["log_request"] = self.logged.into();
         }

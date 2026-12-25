@@ -183,6 +183,8 @@ process cannot start with its arguments, plain text after the line says why and 
 - **`ran`** in `start` is a call of a defined tool that already ran for this request, with `name`, `args` and `result`, such as a plain
   command. The model reads it as its own.
 - **`chat.data.groups`**, if given, holds the tool groups that the last request loaded. The next one begins with them, and `finish` returns the new list.
+- **`chat.tried`** in `finish` names a history that could not be summarized. Send it with the next request of the chat, or each
+  request tries the same history again.
 - **Silence.** `chat.idle_ms` says how long nobody has used the chat. After more than `limits.forget_after` seconds the request begins a
   new one. After more than `limits.forget_outside_after` seconds what text from outside marks goes: turns that read such text or private
   files, those answered while it was in the chat, and a summary of them. The task list and the list of written files go with them. `forgotten` in `finish` then says which `turns` went, by their

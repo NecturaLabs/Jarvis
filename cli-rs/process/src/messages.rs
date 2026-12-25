@@ -208,6 +208,8 @@ pub struct Chat {
     pub meta: Map<String, Value>,
     /// How long nobody has used it, for `limits.forget_after`.
     pub idle_ms: u64,
+    /// `chat.tried` of the last `finish`: a history that could not be summarized is not tried again.
+    pub tried: String,
 }
 
 #[derive(Deserialize)]

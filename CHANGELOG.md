@@ -335,6 +335,10 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   build, roll back and remove the native binaries without clearing your profile.
 ### Changed
 
+- `/compact` in Jarvis Web, typed or by its button, is now done by the engine as in the terminal client: up to ten minutes,
+  longer notes, checked for their headings, and your words after `/compact` come before the usual rules.
+- Jarvis Web keeps up to 4 MiB of one reply's work for the next request, 256 KiB before, and sends up to 24 MiB of them.
+  What is longer loses the work that is summarized already, never the summary.
 - Jarvis Web no longer puts a line marked Verification over a reply. What failed is in Steps, and Jarvis says it in the
   reply itself. Only that nobody knows how the last action ended is still added.
 - Jarvis Web goes by your own time zone for the day, the time and the clock of its tools. The page tells it with each
@@ -1595,6 +1599,8 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- Jarvis Web knew the files it wrote in a chat only from a summary, so the first summary left older ones out. It also tried
+  to summarize the same history with every request after that had failed.
 - Jarvis Web summarized a long chat again and again. A summary was lost when its request was stopped or failed, and
   the second summary of a chat was often not kept.
 - Jarvis Web was told nothing of its file tools, because their lines in its instructions named other tools.

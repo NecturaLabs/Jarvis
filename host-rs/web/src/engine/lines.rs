@@ -103,6 +103,9 @@ pub struct Finish {
     pub turn: Value,
     #[serde(default)]
     pub chat: Value,
+    /// Whether a chat that was to be summed up has a new summary.
+    #[serde(default)]
+    pub compacted: bool,
     #[serde(default)]
     pub receipts: Vec<Object>,
     #[serde(default)]

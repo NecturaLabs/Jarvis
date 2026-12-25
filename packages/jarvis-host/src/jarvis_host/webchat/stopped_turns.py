@@ -43,6 +43,7 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
     partial = (web_turn.changed or web_turn.partial).strip()
     if not partial and not web_turn.steps.acted() and not replaced:
         kept.chats.keep_summary(kept.key, web_turn.summary)
+        kept.chats.keep_known(kept.key, web_turn.known)
         return False
     kept.chats.add(
         kept.key,
@@ -59,6 +60,7 @@ def keep(kept: Kept, *, replaced: bool) -> bool:
         request=web_turn.run_id,
         memory=stopped_turn(web_turn, kept.words, partial),
         summary=web_turn.summary,
+        known=web_turn.known,
         stopped=True,
     )
     return True

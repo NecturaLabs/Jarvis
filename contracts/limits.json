@@ -210,6 +210,9 @@
     "forgotten_at_once": 100,
     "query_characters": 200
   },
+  "kept_turn": {
+    "bytes": 4194304
+  },
   "look_up": {
     "bytes": 16384,
     "at_once": 8,

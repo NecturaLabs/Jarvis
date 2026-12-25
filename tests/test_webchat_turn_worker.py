@@ -19,6 +19,7 @@ import httpx
 import pytest
 from agent_words import MAINTENANCE, STOPPED
 from PIL import Image
+from summed import Sums
 from waiting import wait_until
 from web_site import Site
 
@@ -41,7 +42,7 @@ CASES = json.loads(FILE.read_text(encoding="utf-8"))
 
 
 @dataclass
-class _Engine:
+class _Engine(Sums):
     """Stands in for the engine: does what the test says with what a request gets."""
 
     does: Callable[[SimpleNamespace], str]
@@ -436,7 +437,9 @@ def test_a_message_waits_only_so_long_for_work_that_does_not_end(
     said = program.begin(_message(request="f" * 32)).rest()
     assert [line["say"] for line in said] == ["event", "over", "end"]
     assert said[0]["values"] == {"error": chaterrors.BUSY}
-    answer = program.begin({"do": "compact", "profile": PROFILE, "chat": CHAT, "focus": ""}).rest()
+    answer = program.begin(
+        {"do": "compact", "profile": PROFILE, "request": REQUEST, "chat": CHAT, "focus": ""}
+    ).rest()
     assert answer[0]["value"]["status"] == 409
     lets_go.set()
     program.engine(lambda _turn: "Here.")
@@ -515,8 +518,10 @@ def test_a_chat_is_summed_up_for_the_button_and_for_a_message(
         return {"content": words}
 
     monkeypatch.setattr(StrataModel, "chat", chat)
+    program.engine(lambda _turn: "")
     _long_chat(program)
-    button: dict[str, object] = {"do": "compact", "profile": PROFILE, "chat": CHAT, "focus": ""}
+    button: dict[str, object] = {"do": "compact", "profile": PROFILE, "chat": CHAT}
+    button |= {"request": REQUEST, "focus": ""}
     answer, end = program.begin(button).rest()
     assert (answer["value"]["status"], answer["value"]["body"]["compacted"]) == (200, True)
     assert end == {"say": "end"}

@@ -87,7 +87,8 @@
         "chat": {
           "data": {},
           "meta": {},
-          "idle_ms": 1000
+          "idle_ms": 1000,
+          "tried": "0b1c2d"
         },
         "instructions": {
           "system": "You are Jarvis.",
@@ -407,7 +408,8 @@
         "turn": {},
         "chat": {
           "data": {},
-          "meta": {}
+          "meta": {},
+          "tried": "0b1c2d"
         },
         "receipts": [
           {}

@@ -737,7 +737,8 @@ A request remembers what earlier requests in its chat did, not only what they sa
 starts afresh, so its last line also carries the turn the agent kept of the request (its tool
 calls and the results and pages they returned, up to 256 KiB; a larger one is kept without them).
 The server keeps it with the reply (`turn_memory`, removed with the reply or the chat, never sent
-to the page) and gives the newest back with the next request, up to 384 KiB in all; the engine
+to the page) and gives the newest back with the next request, up to 4 MiB of one turn and 24 MiB
+in all. What is longer first loses the work that its own summary covers. The engine
 reads each as a saved conversation's turn, in the words the chat shows, and marks it outside or
 private whenever its work holds such text. A follow-up therefore answers from a page an earlier
 request read instead of searching and reading it again; the remembered conversation's room
@@ -1032,8 +1033,11 @@ before that was kept shows a guess from its words, marked `~`. Users can also ru
 (`POST /api/chats/compact`) between replies to fold the conversation, and what its tools returned, into a structured summary
 (keeping an earlier request's open tasks and the touched files in the prompt) without removing visible turns from the chat.
 The newest exchanges stay word for word while they take under 30% of the window. A longer one is summarized as well.
-A summary lists what you asked for, decisions, files, errors, open tasks, where the work stopped and the next step, in up to
-2,000 tokens. An answer of a few words is not accepted as one.
+The engine writes it, as in the terminal client: the same code and the same notes, asked for or automatic. Words after
+`/compact` come before its usual rules. A summary lists what you asked for, decisions, files, errors, open tasks, where the
+work stopped and the next step. Notes without those headings are asked for again, and then the chat stays as it was.
+With each chat the server also keeps the files Jarvis wrote, how the model counts its tokens, and which history could not
+be summarized, so that not every request tries it again.
 You can also choose **Compact** in **Context window**. On a phone, open **Chat options** to find it.
 During a reply, Enter queues the command. Ctrl+Enter (Cmd+Enter on a Mac) or **Interrupt and compact**
 in the context panel stops the reply and compacts first. The page reports the outcome without

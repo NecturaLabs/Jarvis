@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
 # What a request may change files with.
 _CHANGES = frozenset({*contract.CHOICES["web_writers"], "run_command"})
-MAX_TURN_MEMORY = 256 * 1024  # bytes of one kept turn, as JSON
+MAX_TURN_MEMORY: int = contract.LIMITS["kept_turn"]["bytes"]  # of one kept turn, as JSON
 MAX_SUMMARY_CHARS = 16 * 1024  # characters of a persisted cross-turn conversation summary
 MAX_FOLDED_TURNS = 10_000
 MAX_STOPPED_ACTIONS = 900  # characters of what a stopped request did, as the next one reads it

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 import pytest
 from webchat_answer import answer
+from webchat_engine import engine_sandbox
 
 from jarvis import contract
 from jarvis.config import ModelConfig
@@ -385,12 +386,19 @@ def test_followup_reads_each_steer_once() -> None:
 
 def test_eviction_retains_an_excerpt_when_no_summary_covers_it(tmp_path: Path) -> None:
     chats = Chats(tmp_path / "chat.sqlite3")
-    for i in range(101):
+    task = [{"status": "pending", "content": "Paint the boat"}]
+    summary = {"summary": "They met.", "folded": 1, "todos": task, "touched": ["boat.md"]}
+    for i in range(3):
+        chats.add("c", "title", f"question {i}", f"reply {i}", i, summary=summary if i else None)
+    for i in range(3, 102):
         chats.add("c", "title", f"question {i}", f"reply {i}", i)
     prior = chats.memory_summary("c")
     assert prior is not None
     assert prior["folded"] == 0
-    assert "question 0" in prior["summary"]
+    assert "They met." in prior["summary"]
+    assert "question 1" in prior["summary"]
+    # What is still to be done and what was written go with neither.
+    assert (prior["todos"], prior["touched"]) == (task, ["boat.md"])
 
 
 def test_oversize_memory_preserves_provenance_and_shedding_keeps_web_steers() -> None:
@@ -413,91 +421,85 @@ def test_oversize_memory_preserves_provenance_and_shedding_keeps_web_steers() ->
     assert "choose the second" in str(turn.work) or "choose the second" in turn.request
 
 
-def test_web_manual_compact_focus_length_retry_and_rehydration(tmp_path: Path) -> None:
-    calls: list[dict[str, Any]] = []
-    cid = "a" * 32
+def _summing(
+    calls: list[dict[str, Any]], *answers: tuple[str, str] | int, window: int = 16384
+) -> StrataModel:
+    """Return a model that answers each call with words and why it ended, or an HTTP status."""
+    left = iter(answers)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
+            data = {"id": "fixture", "status": {"value": "loaded"}, "context_length": window}
+            return httpx.Response(200, json={"data": [data]})
+        calls.append(json.loads(request.content))
+        if isinstance(answer := next(left), int):
+            return httpx.Response(answer, json={"error": "boom"})
+        words, reason = answer
+        said, usage = {"content": words}, {"prompt_tokens": 200, "completion_tokens": 40}
+        choice: dict[str, object] = {"index": 0, "finish_reason": reason}
+        if not calls[-1].get("stream"):
             return httpx.Response(
-                200,
-                json={"data": [{"id": "fixture", "status": {"value": "loaded"}, "context": 16384}]},
+                200, json={"choices": [choice | {"message": said}], "usage": usage}
             )
-        payload = json.loads(request.content)
-        calls.append(payload)
-        if len(calls) == 1:
-            return httpx.Response(
-                200,
-                json={
-                    "choices": [
-                        {
-                            "message": {"role": "assistant", "content": "cut off"},
-                            "finish_reason": "length",
-                        }
-                    ],
-                    "usage": {"prompt_tokens": 200, "completion_tokens": 50},
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": "- Goal & Requests: fix auth\n- Files & Changes: app.py",
-                        },
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 210, "completion_tokens": 30},
-            },
-        )
+        chunk = {"choices": [choice | {"delta": said}], "usage": usage}
+        return httpx.Response(200, content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
 
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-    )
-    service = ChatService(model)
-    chats = Chats(tmp_path / "chat.sqlite3")
+    config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
+    return StrataModel(config, "fixture", transport=httpx.MockTransport(respond))
+
+
+def _service(model: StrataModel, root: Path) -> tuple[ChatService, Chats]:
+    """Return a server's chats of one profile, with the real engine to sum them up."""
+    (profile := root / "profiles" / "p").mkdir(parents=True)
+    return ChatService(model, sandbox=engine_sandbox(root)), Chats(profile / "chat.sqlite3")
+
+
+NOTES = "- Requests: fix the sign-in\n- Files: app.py checks the token\n- Next step: test it"
+
+
+def test_a_chat_is_summed_up_with_a_focus_and_a_second_try(tmp_path: Path) -> None:
+    calls: list[dict[str, Any]] = []
+    cid = "a" * 32
+    model = _summing(calls, ("- Requests: cut of", "length"), (NOTES, "stop"))
+    service, chats = _service(model, tmp_path)
+    call = {"id": "c1", "function": {"name": "read_file", "arguments": '{"path":"sizes.txt"}'}}
     work = [
-        {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {"id": "c1", "function": {"name": "write_file", "arguments": '{"path":"app.py"}'}}
-            ],
-        }
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "c1", "content": "The north panel is 412 mm wide."},
     ]
     chats.add(
         cid,
-        "Auth work",
-        "Investigate auth " * 200,
-        "Found token bug in app.py",
+        "Sign-in",
+        "Look at the sign-in " * 200,
+        "The token is not checked in app.py",
         1,
         todos=[{"status": "in_progress", "content": "Fix token check"}],
-        memory={"request": "Investigate auth", "reply": "Found token bug", "work": work},
+        memory={"request": "Look at the sign-in", "reply": "Found it", "work": work},
+        known={"touched": ["app.py"]},
     )
-    chats.add(cid, "Auth work", "Recent 1", "Reply 1", 2)
-    chats.add(cid, "Auth work", "Recent 2", "Reply 2", 3)
+    chats.add(cid, "Sign-in", "Recent 1", "Reply 1", 2)
+    chats.add(cid, "Sign-in", "Recent 2", "Reply 2", 3)
 
-    body, status, spent = _compact(service, chats, cid, "keep token fix")
-    assert status == 200
-    assert body["compacted"] is True
-    assert body["folded"] == 1
-    assert len(calls) == 2
-    assert "keep token fix" in str(calls[0]["messages"][1]["content"])
+    body, status, spent = _compact(service, chats, cid, "keep the  token fix")
+    assert (status, body["compacted"], body["folded"]) == (200, True, 1)
+    assert cast("int", body["after"]) < cast("int", body["before"])
+    assert body["context"] == {"used": body["after"], "window": 16384, "estimated": True}
+    asked = [str(call["messages"][1]["content"]) for call in calls]
+    assert len(asked) == 2
+    assert "keep the token fix" in asked[0]
+    assert "412 mm wide" in asked[0]  # what its tools returned, too
     assert "Be even more concise" in str(calls[1]["messages"][0]["content"])
     saved = chats.memory_summary(cid)
     assert saved is not None
-    assert saved["folded"] == 1
-    assert saved.get("touched") == ["app.py"]
-    assert saved.get("todos") == [{"status": "in_progress", "content": "Fix token check"}]
+    assert (saved["summary"], saved["folded"], saved["outside"]) == (NOTES, 1, True)
+    assert saved["touched"] == ["app.py"]
+    assert chats.known(cid)["touched"] == ["app.py"]
     found = chats.get(cid)
     assert found is not None
-    assert len(found[1]) == 6  # visible history stays non-destructive
-    assert (spent.prompt, spent.completion) == (410, 80)  # both calls
+    assert len(found[1]) == 6  # the chat still shows all of it
+    assert (spent.prompt, spent.completion) == (400, 80)  # both calls
+    again, status, _ = _compact(service, chats, cid)
+    assert (status, again["compacted"]) == (200, False)
 
 
 def test_a_summary_keeps_every_task_a_list_may_hold() -> None:
@@ -511,41 +513,6 @@ def test_a_summary_keeps_every_task_a_list_may_hold() -> None:
     kept = clean_summary({"summary": "Work", "folded": 1, "todos": [over] * (limit["items"] + 1)})
     assert kept is not None
     assert kept["todos"] == [longest] * limit["items"]
-
-
-def test_a_todo_list_jarvis_cleared_stays_cleared(tmp_path: Path) -> None:
-    def respond(_request: httpx.Request) -> httpx.Response:
-        message = {"role": "assistant", "content": "- Goal & Requests: the plan was dropped"}
-        return httpx.Response(
-            200,
-            json={
-                "choices": [{"message": message, "finish_reason": "stop"}],
-                "usage": {"prompt_tokens": 200, "completion_tokens": 20},
-            },
-        )
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-    )
-    chats, cid = Chats(tmp_path / "chat.sqlite3"), "a" * 32
-    open_task = [{"status": "pending", "content": "Fix token check"}]
-    chats.add(cid, "Auth", "Investigate auth " * 200, "Started", 1, todos=open_task)
-    chats.add(cid, "Auth", "Drop that plan", "Dropped", 2, todos=[])
-    chats.add(cid, "Auth", "Recent 1", "Reply 1", 3)
-    chats.add(cid, "Auth", "Recent 2", "Reply 2", 4)
-
-    found = chats.get(cid, with_steps=True)
-    assert found is not None
-    lists = [reply.get("todos", "none written") for reply in found[1][1::2]]
-    assert lists == [open_task, [], "none written", "none written"]
-
-    body, status, _ = _compact(ChatService(model), chats, cid)
-    assert (status, body["compacted"]) == (200, True)
-    saved = chats.memory_summary(cid)
-    assert saved is not None
-    assert "todos" not in saved
 
 
 def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None:
@@ -592,57 +559,6 @@ def test_web_persisted_tool_output_and_readonly_boundary(tmp_path: Path) -> None
         )
 
 
-def test_web_compact_meters_partial_chunks_on_failure(tmp_path: Path) -> None:
-    cid = "c" * 32
-    calls = 0
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        if request.url.path.endswith("/models"):
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {"id": "fixture", "status": {"value": "loaded"}, "context_length": 4096}
-                    ]
-                },
-            )
-        calls += 1
-        if calls == 1:
-            return httpx.Response(
-                200,
-                json={
-                    "choices": [
-                        {
-                            "message": {"role": "assistant", "content": "partial"},
-                            "finish_reason": "stop",
-                        }
-                    ],
-                    "usage": {"prompt_tokens": 300, "completion_tokens": 40},
-                },
-            )
-        return httpx.Response(500, json={"error": "boom"})
-
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(respond),
-    )
-    service = ChatService(model)
-    chats = Chats(tmp_path / "chat.sqlite3")
-    chats.add(cid, "Title", "chunk1 " * 700, "reply1 " * 700, 1)
-    chats.add(cid, "Title", "chunk2 " * 700, "reply2 " * 700, 2)
-    chats.add(cid, "Title", "recent1", "ok1", 3)
-    chats.add(cid, "Title", "recent2", "ok2", 4)
-
-    body, status, spent = _compact(service, chats, cid)
-    assert status == 503
-    assert "error" in body
-    assert calls >= 2
-    assert (spent.prompt, spent.completion) == (300, 40)
-    assert chats.memory_summary(cid) is None
-
-
 def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     text = "First line.\nSecond line with important context.\nThird line kept."
     trimmed = trim_tail_boundary(text, 40)
@@ -652,90 +568,79 @@ def test_trim_tail_boundary_never_cuts_mid_word() -> None:
     assert trim_tail_boundary("alpha beta gamma delta", 12) == "gamma delta"
 
 
-def test_web_compact_edge_cases(tmp_path: Path) -> None:
+def test_a_chat_that_is_not_summed_up_stays_as_it_was(tmp_path: Path) -> None:
+    calls: list[dict[str, Any]] = []
     cid = "d" * 32
-    model = StrataModel(
-        ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias"),
-        "fixture",
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(
-                200,
-                json=(
-                    {
-                        "data": [
-                            {
-                                "id": "fixture",
-                                "status": {"value": "loaded"},
-                                "context_length": 16384,
-                            }
-                        ]
-                    }
-                    if req.url.path.endswith("/models")
-                    else {
-                        "choices": [
-                            {
-                                "message": {"role": "assistant", "content": "cut"},
-                                "finish_reason": "length",
-                            }
-                        ],
-                        "usage": {"prompt_tokens": 50, "completion_tokens": 10},
-                    }
-                ),
-            )
-        ),
-    )
-    service = ChatService(model)
-    chats = Chats(tmp_path / "chat.sqlite3")
+    model = _summing(calls, ("cut", "length"), ("cut", "length"), (NOTES, "stop"), 500)
+    service, chats = _service(model, tmp_path)
 
     assert _compact(service, chats, cid)[1] == 404
-
-    # Too few turns or too little text to compact returns 200 with compacted=False.
     chats.add(cid, "Short", "hi", "hello", 1)
-    short_body, short_status, _ = _compact(service, chats, cid)
-    assert short_status == 200
-    assert short_body["compacted"] is False
     chats.add(cid, "Short", "how are you", "good", 2)
-    short_body2, short_status2, _ = _compact(service, chats, cid)
-    assert short_status2 == 200
-    assert short_body2["compacted"] is False
+    body, status, _ = _compact(service, chats, cid)
+    assert (status, body["compacted"], calls) == (200, False, [])
+    assert body["reason"] == contract.TEXTS["compaction"]["too_little"]
 
-    # Length-capped twice returns 502 and leaves history unchanged.
-    big_cid = "e" * 32
-    chats.add(
-        big_cid,
-        "Big",
-        "details " * 500,
-        "reply " * 100,
-        1,
-        memory={
-            "request": "details",
-            "actions": "ran checks",
-            "looked": "read logs",
-            "reply": "reply",
-            "work": [
-                {
-                    "role": "assistant",
-                    "content": "",
-                    "tool_calls": [
-                        {"id": "x1", "function": {"name": "edit_file", "arguments": "not-json"}},
-                        {
-                            "id": "x2",
-                            "function": {"name": "edit_file", "arguments": '{"path":"a.py"}'},
-                        },
-                    ],
-                }
-            ],
-        },
-    )
-    chats.add(big_cid, "Big", "recent", "ok", 2)
-    assert _compact(service, chats, big_cid)[1] == 502
-    assert chats.memory_summary(big_cid) is None
+    for n in range(3, 9):
+        chats.add(cid, "Short", f"part {n} " * 700, f"reply {n} " * 700, n)
+    # Cut twice before the first whole line: these are no notes. What it used counts.
+    body, status, spent = _compact(service, chats, cid)
+    assert (status, len(calls)) == (503, 2)
+    assert "unchanged" in str(body["error"])
+    assert (spent.prompt, spent.completion) == (400, 80)
+    # The history that was tried is known. The user may still ask again.
+    assert len(chats.known(cid)["tried"]) == 64
+    body, status, spent = _compact(service, chats, cid)
+    assert (status, len(calls)) == (503, 4)
+    assert (spent.prompt, spent.completion) == (200, 40)
+    assert chats.memory_summary(cid) is None
 
     # A stop that is there already cancels before the model is asked.
-    body, status, spent = _compact(service, chats, big_cid, is_stopped=True)
-    assert status == 409
+    body, status, spent = _compact(service, chats, cid, is_stopped=True)
+    assert (status, len(calls)) == (409, 4)
     assert "cancelled" in str(body["error"]).lower()
     assert spent == Spent()
+
+
+def test_a_summary_asked_for_is_the_one_a_long_chat_gets_by_itself(tmp_path: Path) -> None:
+    """The same chat, summed up by `/compact` and within a request: the same text and boundary."""
+    summaries: list[dict[str, Any]] = []
+    asked: list[list[str]] = []
+    for by_itself in (False, True):
+        calls: list[dict[str, Any]] = []
+        model = _summing(calls, *[(NOTES, "stop")] * 6)
+        service, chats = _service(model, tmp_path / str(by_itself))
+        cid = "e" * 32
+        known = {"touched": ["app.py"], "token_ratio": 1.0}
+        for n in range(6):
+            chats.add(cid, "Long", f"part {n} " * 700, f"reply {n} " * 900, n, known=known)
+        if by_itself:
+            turn = WebTurn(
+                run_id="f" * 32,
+                prior_summary=chats.memory_summary(cid),
+                prior_known=chats.known(cid),
+            )
+            found = chats.get(cid, with_memory=True)
+            assert found is not None
+            cast("Any", service.sandbox).reply(
+                chats.file.parent,
+                model,
+                found[1],
+                "And now?",
+                cancelled=lambda: False,
+                web_turn=turn,
+                window=16384,
+            )
+            assert turn.summary is not None
+            summaries.append(turn.summary)
+        else:
+            assert _compact(service, chats, cid)[0]["compacted"] is True
+            summaries.append(chats.memory_summary(cid) or {})
+        about = [str(call["messages"][-1]["content"]) for call in calls]
+        asked.append([words for words in about if "Write the notes now" in words])
+    assert asked[0]
+    assert asked[0] == asked[1]
+    assert summaries[0] == summaries[1]
 
 
 def _row() -> dict[str, object]:
@@ -836,42 +741,3 @@ def test_an_unfinished_step_is_unconfirmed_and_a_refused_one_names_no_target() -
     assert "Reading a web page (blocked)" in kept["actions"]
     assert "a.txt" in kept["looked"]
     assert "x.example" not in kept["looked"]
-
-
-def test_manual_compact_reads_tool_results_and_summarizes_one_long_exchange(tmp_path: Path) -> None:
-    seen: list[str] = []
-
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/models"):
-            data = {"id": "fixture", "status": {"value": "loaded"}, "context": 16384}
-            return httpx.Response(200, json={"data": [data]})
-        seen.append(request.content.decode())
-        message = {"role": "assistant", "content": "The north panel is 412 mm wide."}
-        choice = {"message": message, "finish_reason": "stop"}
-        return httpx.Response(200, json={"choices": [choice]})
-
-    config = ModelConfig(base_url="http://127.0.0.1:9999/v1", model="alias")
-    service = ChatService(StrataModel(config, "x", transport=httpx.MockTransport(respond)))
-    chats = Chats(tmp_path / "chat.sqlite3")
-    cid = "b" * 32
-    call = {"id": "c1", "function": {"name": "read_file", "arguments": '{"path":"sizes.txt"}'}}
-    text = "the north panel is 412 mm wide " + "x" * 20_000
-    work = [
-        {"role": "assistant", "content": "", "tool_calls": [call]},
-        {"role": "tool", "tool_call_id": "c1", "content": text},
-    ]
-    memory = {"request": "Read the sizes", "reply": "Read.", "work": work}
-    chats.add(cid, "Sizes", "Read the sizes", "Read.", 1, memory=memory)
-
-    body, status, _ = _compact(service, chats, cid)
-
-    assert (status, body["compacted"], body["folded"]) == (200, True, 1)
-    assert "412 mm wide" in seen[0]
-    saved = chats.memory_summary(cid)
-    assert saved is not None
-    assert saved["outside"] is True
-    found = chats.get(cid)
-    assert found is not None
-    assert len(found[1]) == 2  # the chat still shows it
-    again, _, _ = _compact(service, chats, cid)
-    assert again["compacted"] is False

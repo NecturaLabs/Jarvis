@@ -103,7 +103,8 @@
       "CREATE TABLE IF NOT EXISTS chat_context (chat TEXT PRIMARY KEY, used INTEGER NOT NULL, window INTEGER NOT NULL, FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE)",
       "CREATE TABLE IF NOT EXISTS turn_link (turn INTEGER PRIMARY KEY REFERENCES turn(seq) ON DELETE CASCADE, request TEXT NOT NULL, estimated INTEGER NOT NULL, active INTEGER)",
       "CREATE INDEX IF NOT EXISTS turn_request ON turn_link(request)",
-      "CREATE TABLE IF NOT EXISTS chat_memory_summary (chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL, FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE)"
+      "CREATE TABLE IF NOT EXISTS chat_memory_summary (chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, snapshot TEXT NOT NULL, FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE)",
+      "CREATE TABLE IF NOT EXISTS chat_engine (chat TEXT PRIMARY KEY, snapshot TEXT NOT NULL, FOREIGN KEY (chat) REFERENCES chat(id) ON DELETE CASCADE)"
     ],
     "columns": []
   }

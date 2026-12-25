@@ -103,44 +103,14 @@ class FrontTurn:
 
         The change of a site that it proposed is made by then, and the reply says so.
         """
-        setup = self.sandbox.setup
-        workspace = setup.workspaces.mount(profile.name)
-        known = logfiles.current()
-        asked: dict[str, object] = {
-            "profile": str(profile),
+        workspace = self.sandbox.setup.workspaces.mount(profile.name)
+        asked = self._asked(profile, history, web_turn, more) | {
             "workspace": str(workspace),
-            "request": web_turn.run_id,
-            "logged": known.get("request", ""),
-            "account": known.get("account", ""),
-            "session": more["session"],
             "words": words,
-            "history": [
-                {
-                    "request": user["content"],
-                    "reply": reply["content"],
-                    "is_stopped": bool(reply.get("stopped")),
-                    "memory": reply.get("memory"),
-                }
-                for user, reply in zip(history[::2], history[1::2], strict=True)
-            ],
-            "summary": web_turn.prior_summary,
             "pictures": [
                 {"name": one.name, "mime": one.mime, "data": base64.b64encode(one.data).decode()}
                 for one in pictures
             ],
-            "effort": more["effort"],
-            "timezone": web_turn.timezone,
-            "sees": more["vision"],
-            "window": more["window"],
-            "resume": more["resume"],
-            "goes_on": web_turn.recovering,
-            "web_state": web_turn.previous,
-            "sites": [],  # it has them itself
-            "chat_site": web_turn.chat_site,
-            "chat_went_on": web_turn.chat_went_on,
-            "is_owner": web_turn.web_owner,
-            "watches": setup.videos is not None,
-            "todos": web_turn.todos,
         }
         ended: dict[str, Any] = {}
         over = threading.Event()
@@ -157,6 +127,72 @@ class FrontTurn:
         finally:
             over.set()
         return self._ends(ended, web_turn, stats)
+
+    def compact(  # ruff: ignore[too-many-parameters] - one chat and who hears of it
+        self,
+        profile: Path,
+        model: StrataModel,
+        history: list[Message],
+        focus: str,
+        *,
+        web_turn: WebTurn,
+        stats: dict[str, object],
+        **more: Any,  # ruff: ignore[any-type] - as `reply` has it
+    ) -> None:
+        """Have the engine sum the chat up, with `focus` kept in mind.
+
+        The new summary is `web_turn.summary` then, or None when there was too little to sum up.
+        `stats` has the tokens `before` and `after`. It raises what `reply` raises.
+        """
+        ended: dict[str, Any] = {}
+        workspace = self.sandbox.setup.workspaces.mount(profile.name)
+        asked = self._asked(profile, history, web_turn, more)
+        asked |= {"workspace": str(workspace), "compact": focus}
+        for said in self.front.follow(asked, self.server(model)):
+            if said["say"] == "told":
+                self._hear(said["kind"], said["value"], web_turn, stats, more)
+            else:
+                ended = said
+        self._ends(ended, web_turn, stats)
+
+    def _asked(
+        self, profile: Path, history: list[Message], web_turn: WebTurn, more: dict[str, Any]
+    ) -> dict[str, object]:
+        """Return what the program is asked, without words."""
+        known = logfiles.current()
+        return {
+            "profile": str(profile),
+            "request": web_turn.run_id,
+            "logged": known.get("request", ""),
+            "account": known.get("account", ""),
+            "session": more["session"],
+            "words": "",
+            "history": [
+                {
+                    "request": user["content"],
+                    "reply": reply["content"],
+                    "is_stopped": bool(reply.get("stopped")),
+                    "memory": reply.get("memory"),
+                }
+                for user, reply in zip(history[::2], history[1::2], strict=True)
+            ],
+            "summary": web_turn.prior_summary,
+            "known": web_turn.prior_known,
+            "pictures": [],
+            "effort": more["effort"],
+            "timezone": web_turn.timezone,
+            "sees": more.get("vision", False),
+            "window": more["window"],
+            "resume": more.get("resume"),
+            "goes_on": web_turn.recovering,
+            "web_state": web_turn.previous,
+            "sites": [],  # it has them itself
+            "chat_site": web_turn.chat_site,
+            "chat_went_on": web_turn.chat_went_on,
+            "is_owner": web_turn.web_owner,
+            "watches": self.sandbox.setup.videos is not None,
+            "todos": web_turn.todos,
+        }
 
     def server(self, model: StrataModel) -> dict[str, object]:
         """Return what this server has for every request. Nothing in it is of one account."""
@@ -266,6 +302,7 @@ class FrontTurn:
             WorkspaceError: its sandbox could not be made.
         """
         turn.memory, turn.summary = said.get("memory"), said.get("summary")
+        turn.known = said.get("known")
         turn.current = said.get("web_state")
         turn.site = said.get("site") or {}
         turn.changed = said["text"] if said.get("is_changed") else ""

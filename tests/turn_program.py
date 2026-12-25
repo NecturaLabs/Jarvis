@@ -123,6 +123,8 @@ class _Ask:
                 for user, reply in zip(self.history[::2], self.history[1::2], strict=True)
             ],
             "summary": turn.prior_summary if turn else None,
+            "known": turn.prior_known if turn else {},
+            "compact": more.get("compact"),
             "pictures": [
                 {"name": one.name, "mime": one.mime, "data": base64.b64encode(one.data).decode()}
                 for one in self.pictures
@@ -226,6 +228,7 @@ class _Ask:
         if self.turn is not None:
             self.turn.memory, self.turn.summary = said.get("memory"), said.get("summary")
             self.turn.current = said.get("web_state")
+            self.turn.known = said.get("known")
         if isinstance(self.turn, AskedTurn):
             self.turn.site_change = said.get("site_change") or {}
         self.stats.update(said.get("stats") or {})
@@ -272,7 +275,8 @@ def python_answers(model: StrataModel) -> Asks | None:
 @contextlib.contextmanager
 def _address(model: StrataModel) -> Generator[str]:
     """Where the model is asked: at its server, or here if a test answers in its place."""
-    if (chat := python_answers(model)) is None:
+    chat = python_answers(model)
+    if chat is None and model.transport is None:
         yield model.config.base_url
         return
     with Relay(model, chat=chat) as relay:
@@ -327,7 +331,35 @@ def reply(  # ruff: ignore[too-many-parameters] - one request and who hears of i
     return ask.ends(said)
 
 
+def compact(  # ruff: ignore[too-many-parameters] - one chat and who hears of it
+    self: EngineSandbox,
+    profile: Path,
+    model: StrataModel,
+    history: list[Message],
+    focus: str,
+    *,
+    web_turn: WebTurn,
+    stats: dict[str, object],
+    **more: Any,  # ruff: ignore[any-type] - whatever else a request has
+) -> None:
+    """Have the engine sum a chat up. It raises what `FrontTurn.compact` raises."""
+    reply(
+        self,
+        profile,
+        model,
+        history,
+        "",
+        cancelled=lambda: False,
+        web_turn=web_turn,
+        stats=stats,
+        compact=focus,
+        **more,
+    )
+
+
 class RustEngine(EngineSandbox):
     """An `EngineSandbox` that answers without a server."""
+
+    compact = compact
 
     reply = reply  # ty: ignore[incompatible-method-override] - a request is always asked so

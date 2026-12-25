@@ -369,7 +369,7 @@ CHANGE = {"id": "s1", "name": "Tides", "action": "update"}
 
 
 @pytest.mark.parametrize("complete", [True, False, None])
-def test_what_the_tools_say_of_their_work_stands_over_the_reply(
+def test_what_the_tools_did_of_a_site_is_kept_and_the_reply_told_as_it_is(
     beside: Asks, complete: bool | None
 ) -> None:
     how = {"notes": ["Checked it.", 5], "checked": True, "site_change": CHANGE}
@@ -385,7 +385,8 @@ def test_what_the_tools_say_of_their_work_stands_over_the_reply(
     verified = [one["verified"] for one in told.tools if "verified" in one]
     assert verified == ([] if complete is None else [complete, False])
     assert told.site_change == CHANGE
-    assert "Checked it." in told.ended
+    assert told.ended.startswith("It is there.")
+    assert "Checked it." not in told.ended
 
 
 @pytest.mark.parametrize("how", ["long", "none", "gone", "failed"])

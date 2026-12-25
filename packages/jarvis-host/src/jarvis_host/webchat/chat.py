@@ -6,7 +6,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from jarvis.model import ModelCancelledError, ModelError, ModelStatus
@@ -281,6 +281,7 @@ class ChatService:
             reply = self._finish_reply(reply, stream_speaker)
             if reply is None:
                 chats.keep_summary(key, web_turn.summary)
+                chats.keep_known(key, web_turn.known)
                 return None
             extra: dict[str, object] = {"site": web_turn.site} if web_turn.site else {}
             if steered:
@@ -307,6 +308,7 @@ class ChatService:
                 request=web_turn.run_id,
                 memory=web_turn.memory,
                 summary=web_turn.summary,
+                known=web_turn.known,
                 context=stats.get("context"),
             ):
                 extra["reply_images"] = shown
@@ -365,6 +367,7 @@ class ChatService:
             recovering=resume is not None,
             run_id=ticket.request if ticket else "",
             prior_summary=chats.memory_summary(key) if key and self.sandbox is not None else None,
+            prior_known=chats.known(key) if key else {},
             checkpoint=resume.checkpoint if resume is not None else None,
         )
         if ticket and (job := self._runs.get(ticket.profile)) is not None:
@@ -573,6 +576,40 @@ class ChatService:
             raise ChatStoppedError
         return (
             visible_answer(reply) if self.sandbox is not None and isinstance(reply, str) else reply
+        )
+
+    def compact(  # ruff: ignore[too-many-parameters] - one chat, what is known of it, and who asks
+        self,
+        chats: Chats,
+        history: list[Message],
+        focus: str,
+        web_turn: WebTurn,
+        stats: dict[str, object],
+        *,
+        key: str,
+        ticket: Ticket,
+    ) -> None:
+        """Have the engine sum a chat up (`FrontTurn.compact`).
+
+        Raises:
+            ModelError: there is no engine.
+        """
+        sandbox: Any = self.sandbox  # a test's stand-in answers itself
+        if sandbox is None:
+            msg = "There is no engine."
+            raise ModelError(msg)
+        real = isinstance(sandbox, EngineSandbox) and can_ask(self.model)
+        answers = FrontTurn(sandbox, ticket.keeper) if real else sandbox
+        answers.compact(
+            chats.file.parent,
+            self.model,
+            history,
+            focus,
+            web_turn=web_turn,
+            stats=stats,
+            session=chats.session(key),
+            effort=chats.effort(key),
+            window=self.model_status().context,
         )
 
     def _sandbox_reply(  # ruff: ignore[too-many-parameters] - one turn and its stream callbacks

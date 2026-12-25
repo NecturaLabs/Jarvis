@@ -32,7 +32,6 @@ from sums import operations as calc_operations
 from test_sing_score import rows
 from worked_files import FileOps, kept_program
 
-import jarvis.summaries
 from jarvis import shortcuts
 from jarvis.audit import AuditLog
 from jarvis.config import AgentConfig, ChatConfig, Config, FilesConfig, MemoryDetail
@@ -1071,7 +1070,7 @@ def test_a_conversation_over_its_budget_is_summarized_before_the_next_request() 
     assert "Keep the facts, not how the replies were worded." in summary_call[0]["content"]
     assert "request 0" in summary_call[1]["content"]
     assert model.tools_offered[8] == 0
-    assert model.max_tokens[8] == jarvis.summaries.SUMMARY_TOKENS
+    assert model.max_tokens[8] == 700
     after = model.seen[9]
     assert "They talked about kettles." in after[1]["content"]
     assert all("request 0" not in str(m["content"]) for m in after[1:])

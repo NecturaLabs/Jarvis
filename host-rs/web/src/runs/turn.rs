@@ -57,6 +57,8 @@ pub enum Asked<'a> {
     /// Summing a chat up for the page's button. The answer is the one the page gets.
     Compact {
         profile: &'a str,
+        /// The number that the worker asks the engine with.
+        request: &'a str,
         chat: &'a str,
         focus: &'a str,
     },
@@ -198,6 +200,22 @@ pub trait Hears {
     fn cut(&mut self);
 }
 
+/// Nobody follows the work: there is no page that shows its events.
+struct Nobody;
+
+impl Hears for Nobody {
+    fn event(&mut self, _kind: &str, _values: Map<String, Value>) {}
+    async fn checkpoint(&mut self, _state: Box<RawValue>) {}
+    fn title(&mut self, _title: Title) {}
+    fn cut(&mut self) {}
+}
+
+/// How a piece of work ended.
+enum Done {
+    Over(Over),
+    Answer(Value),
+}
+
 /// One piece of work under way. When this is dropped the worker stops, and saves nothing.
 pub struct Work {
     lines: BufReader<OwnedReadHalf>,
@@ -271,13 +289,39 @@ impl Work {
         hears: &mut impl Hears,
         engines: &Engines,
     ) -> io::Result<Over> {
+        match self.works(ticket, inbox, hears, engines, false).await? {
+            Done::Over(over) => Ok(over),
+            Done::Answer(_) => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+
+    /// Has a chat summed up, for which the worker asks the engine as for a reply. What the page gets.
+    pub async fn sums_up(&mut self, ticket: &Ticket, engines: &Engines) -> io::Result<Value> {
+        let inbox = Inbox::default(); // Nothing is added to it.
+        match self
+            .works(ticket, &inbox, &mut Nobody, engines, true)
+            .await?
+        {
+            Done::Answer(answer) => Ok(answer),
+            Done::Over(_) => Err(io::ErrorKind::InvalidData.into()),
+        }
+    }
+
+    async fn works(
+        &mut self,
+        ticket: &Ticket,
+        inbox: &Inbox,
+        hears: &mut impl Hears,
+        engines: &Engines,
+        is_answered: bool,
+    ) -> io::Result<Done> {
         let mut engaged = None;
-        let over = self.follow(ticket, inbox, hears, engines, &mut engaged);
-        let over = over.await;
+        let follows = self.follow(ticket, inbox, hears, engines, &mut engaged, is_answered);
+        let done = follows.await;
         if let Some(engaged) = engaged {
             self.uncounted = engaged.end().await; // Nobody is left to hear of it.
         }
-        over
+        done
     }
 
     async fn follow<'a>(
@@ -287,7 +331,8 @@ impl Work {
         hears: &mut impl Hears,
         engines: &Engines,
         engaged: &mut Option<Engaged<'a>>,
-    ) -> io::Result<Over> {
+        is_answered: bool,
+    ) -> io::Result<Done> {
         let (mut is_stopped, mut wants, mut ahead) = (false, false, None);
         let mut has_begun = false;
         let mut pings = pings();
@@ -355,7 +400,8 @@ impl Work {
                     Said::Reads => inbox.read(),
                     Said::Ending => ticket.ends(),
                     Said::Title(title) => hears.title(title),
-                    Said::Over(over) => return Ok(over),
+                    Said::Over(over) => return Ok(Done::Over(over)),
+                    Said::Answer(answer) if is_answered => return Ok(Done::Answer(answer)),
                     Said::Engine(asked) if !has_begun && asked.asked.is_for(ticket) => {
                         has_begun = true; // What a request does is not done twice.
                         let turns = Arc::new(ticket.calls());
@@ -1087,11 +1133,13 @@ pub(super) mod tests {
         assert_eq!(heard["meta"], json!({"chat": "c"}));
         let compact = Asked::Compact {
             profile: "a",
+            request: "r",
             chat: "c",
             focus: "dates",
         };
         let (_work, mut worker) = begin(&compact).await;
-        let heard = json!({"do": "compact", "profile": "a", "chat": "c", "focus": "dates"});
+        let heard =
+            json!({"do": "compact", "profile": "a", "request": "r", "chat": "c", "focus": "dates"});
         assert_eq!(worker.hear().await, heard);
         let recover = Asked::Recover {
             profile: "a",

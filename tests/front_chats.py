@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import httpx
 from front_files import Box
 from front_sides import Side, get, post
+from summed import Sums
 from waiting import wait_until
 
 from jarvis.model import ModelCancelledError
@@ -24,7 +25,7 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class Working(Box):
+class Working(Sums, Box):
     """A sandbox in which a request works until the test ends it, or its server does."""
 
     ends: dict[str, str | Exception] = field(default_factory=dict[str, str | Exception])

@@ -109,6 +109,7 @@ struct Place {
     /// The links that the last request left.
     links: Mutex<Option<String>>,
     summary: Mutex<Option<Object>>,
+    known: Mutex<Option<Object>>,
 }
 
 fn kinds(events: &[TurnEvent]) -> Vec<&'static str> {
@@ -175,7 +176,6 @@ impl Place {
             wire: Arc::new(network::tests::Net),
             networks: "/nonexistent".into(),
             filters: folder.path().join("filters"),
-            ratios: Ratios::default(),
         };
         Self {
             folder,
@@ -184,6 +184,7 @@ impl Place {
             stop: watch::Sender::new(false),
             links: Mutex::default(),
             summary: Mutex::default(),
+            known: Mutex::default(),
         }
     }
 
@@ -199,6 +200,8 @@ impl Place {
             words: "When is high water?".to_owned(),
             history: Vec::new(),
             summary: None,
+            known: Object::new(),
+            compact: None,
             pictures: Arc::new([]),
             effort: String::new(),
             timezone: String::new(),
@@ -251,6 +254,7 @@ impl Place {
             .unwrap();
         *self.links.lock().unwrap() = end.web_state;
         *self.summary.lock().unwrap() = end.summary;
+        *self.known.lock().unwrap() = end.known;
         (end.how, seen)
     }
 
@@ -296,38 +300,40 @@ fn failed(why: Why) -> How {
     How::Failed { why, memory: None }
 }
 
+/// What the engine learned of a chat goes with it, so a restart of the server forgets none of it.
 #[tokio::test]
-async fn the_next_request_of_a_chat_knows_how_its_tokens_are_counted() {
-    let learns = |outcome: &str, meta: &str| {
-        format!(
-            r#"say '"type": "finish", "outcome": "{outcome}", "reply": "At noon.", "chat": {{"data": {{}}, "meta": {meta}}}'"#
-        )
-    };
-    let mut place = Place::new("").await;
-    let mut begins = async |engine: String, session: &str| {
-        place.server.programs = Arc::new(Scripts {
-            engine,
-            tools: TOOLS.to_owned(),
-            is_usable: true,
-            may_run: true,
-        });
-        let mut asked = place.asked();
-        session.clone_into(&mut asked.session);
-        let _ = fs::remove_file(place.folder.path().join("p1/heard"));
+async fn the_next_request_of_a_chat_begins_with_what_the_last_one_learned() {
+    let tried = "0f".repeat(32);
+    let known =
+        json!({"token_ratio": 1.25, "touched": ["a.md"], "groups": ["preview"], "tried": tried});
+    for outcome in ["completed", "stopped", "failed"] {
+        let finish = format!(
+            r#"say '"type": "finish", "outcome": "{outcome}", "reply": "At noon.", "chat": {{"data": {{"touched": ["a.md"], "groups": ["preview"]}}, "meta": {{"token_ratio": 1.25}}, "tried": "{tried}"}}'"#
+        );
+        let place = Place::new(&finish).await;
+        place.ends(place.asked(), None).await;
+        let kept = place.known.lock().unwrap().take();
+        assert_eq!(kept, known.as_object().cloned(), "{outcome}");
+        assert_eq!(
+            place.heard()[1]["chat"],
+            json!({"data": {"turns": []}, "meta": {}})
+        );
+
+        let place = Place::new(DONE).await;
+        let asked = TurnAsked {
+            known: chat::clean_known(&known),
+            ..place.asked()
+        };
         place.ends(asked, None).await;
-        place.heard()[1]["chat"]["meta"].clone()
-    };
-    let first = begins(learns("completed", r#"{"token_ratio": 1.25}"#), "one").await;
-    assert_eq!(first, json!({}));
-    let next = begins(learns("completed", "{}"), "one").await;
-    assert_eq!(next, json!({"token_ratio": 1.25}));
-    // What is not learned anew stays, and one that was stopped has learned, too.
-    let next = begins(learns("stopped", r#"{"token_ratio": 0.9}"#), "one").await;
-    assert_eq!(next, json!({"token_ratio": 1.25}));
-    let next = begins(learns("completed", "{}"), "one").await;
-    assert_eq!(next, json!({"token_ratio": 0.9}));
-    let another = begins(learns("completed", "{}"), "two").await;
-    assert_eq!(another, json!({}));
+        let chat = json!({
+            "data": {"turns": [], "touched": ["a.md"], "groups": ["preview"]},
+            "meta": {"token_ratio": 1.25},
+            "tried": tried,
+        });
+        assert_eq!(place.heard()[1]["chat"], chat);
+        // This engine said nothing of the chat, which changes nothing.
+        assert_eq!(place.known.lock().unwrap().take(), None);
+    }
 }
 
 #[tokio::test]
@@ -1566,7 +1572,7 @@ async fn a_turn_that_grows_as_it_is_cut_short_still_fits_the_chat() {
     let engine = python(
         r#"
 receipts = [{"op": f"{n:080}", "certain": False} for n in range(50)]
-say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"}, receipts=receipts)
+say("finish", outcome="stopped", turn={"actions": "a" * 4193160, "outside": "web"}, receipts=receipts)
 "#,
     );
     let place = Place::new(&engine).await;
@@ -1579,7 +1585,7 @@ say("finish", outcome="stopped", turn={"actions": "a" * 261000, "outside": "web"
     };
     assert_eq!(memory["outside"], "web");
     let size = serde_json::to_string(&memory).unwrap().len();
-    assert!(size <= 256 * 1024, "{size}");
+    assert!(size <= 4 * 1024 * 1024, "{size}");
 }
 
 #[tokio::test]
@@ -1621,5 +1627,85 @@ async fn a_summary_is_kept_however_the_request_ends() {
         assert_eq!(summary["summary"], "They plan the harbour.", "{script}");
         // One was covered before, and the engine counts from there.
         assert_eq!(summary["folded"], 3, "{script}");
+    }
+}
+
+/// A chat of five exchanges to sum up, of which a summary covers the first.
+fn sums_up(place: &Place) -> TurnAsked {
+    let exchange = |n: usize| chat::Exchange {
+        request: format!("Question {n}?"),
+        reply: "Yes.".to_owned(),
+        is_stopped: false,
+        memory: None,
+    };
+    TurnAsked {
+        words: String::new(),
+        history: (0..5).map(exchange).collect(),
+        summary: Some(json!({"summary": "They met.", "folded": 1})),
+        compact: Some("the harbour".to_owned()),
+        ..place.asked()
+    }
+}
+
+#[tokio::test]
+async fn a_chat_is_summed_up_by_the_engine_with_no_tool_and_no_request() {
+    let script = r#"
+say("model_call", id="m1", body={"messages": [], "stream": True})
+take()
+say("event", event={"type": "compacted", "of": "chat", "before": 900, "after": 90, "failed": False})
+say("finish", outcome="completed", reply="", compacted=True, chat={"data":
+    {"summary": "They plan the harbour.", "summary_upto": 2, "plan": [], "touched": ["a.md"]}})
+"#;
+    let place = Place::new(&python(script)).await;
+    let (how, events) = place.ends(sums_up(&place), None).await;
+    let How::Reply(done) = how else {
+        panic!("{how:?}")
+    };
+    let stats = json!({"compacted": true, "before": 900, "after": 90});
+    assert_eq!(Value::Object(done.stats), stats);
+    assert!(done.text.is_empty() && done.memory.is_none());
+    assert_eq!(kinds(&events), ["spent"]); // It counts for the account.
+    let summary = place.summary.lock().unwrap().take().unwrap();
+    assert_eq!(
+        (&summary["summary"], &summary["folded"]),
+        (&json!("They plan the harbour."), &json!(3))
+    );
+    let heard = place.heard();
+    let start = &heard[1];
+    assert_eq!(start["compact"], "the harbour");
+    assert_eq!((&start["tools"], &start["parts"]), (&json!([]), &json!([])));
+    assert_eq!(start["chat"]["data"]["turns"].as_array().unwrap().len(), 4);
+    assert_eq!(start["chat"]["data"]["summary"], "They met.");
+    // No tools were started for it, and its transcript says nothing of it.
+    let folder = place.folder.path();
+    assert!(!folder.join("p1/told").exists());
+    assert!(!folder.join("p1/state/jarvis/transcripts").exists());
+}
+
+#[tokio::test]
+async fn a_chat_that_is_not_summed_up_keeps_what_it_had() {
+    let too_little = r#"say '"type": "finish", "outcome": "completed", "compacted": false, "chat": {"data": {"summary": "They met.", "summary_upto": 0}}'"#;
+    let place = Place::new(too_little).await;
+    let (how, _) = place.ends(sums_up(&place), None).await;
+    let How::Reply(done) = how else {
+        panic!("{how:?}")
+    };
+    assert_eq!(Value::Object(done.stats), json!({"compacted": false}));
+    assert_eq!(place.summary.lock().unwrap().take(), None);
+
+    let fails = r#"say '"type": "finish", "outcome": "failed", "error": "Could not summarize earlier turns"'"#;
+    let asks = r#"say '"type": "model_call", "id": "m1", "body": {"messages": [], "stream": true}'; take; sleep 60"#;
+    let acts = r#"say '"type": "tool_call", "id": "q1", "call": "c1", "name": "web_search", "args": {}, "following": 0'; sleep 60"#;
+    for (script, stops_at, ends) in [
+        (fails, None, failed(Why::Model)),
+        ("exit 0", None, failed(Why::Model)),
+        ("say broken", None, failed(Why::Workspace)),
+        (acts, None, failed(Why::Workspace)), // It has no tool to call.
+        (asks, Some("spent"), How::Stopped { memory: None }),
+    ] {
+        let place = Place::new(script).await;
+        let (how, _) = place.ends(sums_up(&place), stops_at).await;
+        assert_eq!(how, ends, "{script}");
+        assert_eq!(place.summary.lock().unwrap().take(), None, "{script}");
     }
 }

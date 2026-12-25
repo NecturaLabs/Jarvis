@@ -275,7 +275,7 @@ def test_a_part_of_a_long_file_is_changed_and_a_file_keeps_its_encoding(web: Pro
     model = ListModel(
         [
             called("write_file", "w1", path="long.txt", **change),
-            called("read_file", "r1", path="long.txt", from_line=19_999),
+            called("read_file", "r1", path="long.txt", offset=19_999),
             called("write_file", "w2", path="long.txt", **change),
             called("read_file", "r2", path="wide.txt"),
             called("write_file", "w3", path="wide.txt", mode="append", content="é\n"),
@@ -442,7 +442,7 @@ def test_a_file_opens_whatever_its_name_looks_like(web: Program) -> None:
     assert (files / ".env").read_text() == "PORT=3000\n"
 
 
-def test_an_edit_that_never_ran_is_told_though_another_one_did(web: Program) -> None:
+def test_an_edit_that_never_ran_is_in_the_steps_though_another_one_did(web: Program) -> None:
     files = web.files()
     for name in ("first", "second"):
         (files / name).write_text("old line\n")
@@ -462,16 +462,15 @@ def test_an_edit_that_never_ran_is_told_though_another_one_did(web: Program) -> 
         "new line\n",
         "old line\n",
     ]
-    assert "An edit did not run" in told.reply
-    assert "Changes saved." in told.reply
+    assert told.outcomes == ["done", "done", "failed", "failed", "done"]
+    assert told.reply == "Both are new."
 
 
-def test_a_request_that_only_read_says_that_nothing_was_edited(web: Program) -> None:
+def test_a_reply_after_only_a_read_is_told_as_it_is(web: Program) -> None:
     (web.files() / "main.jsx").write_text("const match = false;\n")
-    model = ListModel(
-        [called("read_file", path="main.jsx"), said("I made it true."), said("It is false.")]
-    )
+    model = ListModel([called("read_file", path="main.jsx"), said("It is false.")])
     told = web.ask(model, "Fix main.jsx.")
+    assert told.outcomes == ["done"]
     assert told.reply == "It is false."
 
 
@@ -803,25 +802,28 @@ def test_an_artifact_read_in_part_stays_as_it_is_until_the_rest_was_read(web: Pr
 
 def test_every_page_of_an_artifact_somebody_changed_can_be_read_again(web: Program) -> None:
     line = "The tide is high at noon and low at six, and the harbour is calm.\n"
-    file, seen = _earlier(web, line * 500), list[str]()
+    file, refused = _earlier(web, line * 500), list[str]()
 
     def step(messages: list[dict[str, Any]]) -> dict[str, Any]:
-        """Read the two pages, delete it once somebody changed it, and do the same again."""
-        seen.append(messages[-1]["content"])
-        if len(seen) % 3 == 1:
-            page = re.search(r"offset=(\d+)", seen[0])
-            assert page is not None
-            return called("read_file", f"r{len(seen)}", path=TIDES, offset=int(page[1]))
-        if len(seen) == 2:
-            file.write_text(line.replace("noon", "nine") * 500)
-        if len(seen) % 3 == 2:
-            return called("artifact_delete", f"d{len(seen)}", path=TIDES)
-        return called("read_file", f"r{len(seen)}", path=TIDES)
+        """Read on to the end and delete it, once more after somebody changed it in between."""
+        last, name = messages[-1]["content"], f"c{len(messages)}"
+        if part := re.search(r"Continue with offset=(\d+)", last):
+            return called("read_file", name, path=TIDES, offset=int(part[1]))
+        if last.startswith("[S"):
+            if not refused:
+                file.write_text(line.replace("noon", "nine") * 500)
+            return called("artifact_delete", name, path=TIDES)
+        refused.append(last)
+        return called("read_file", name, path=TIDES)
 
     read = called("read_file", "r0", path=TIDES)
-    web.ask(ListModel([read, *[step] * 5, said("Deleted.")]), "Delete my artifact tides.md.")
-    assert "the file changed" in seen[2]
-    assert "nine" in seen[4], seen[4]
+    model = ListModel([read, *[step] * 7, said("Deleted.")])
+    web.ask(model, "Delete my artifact tides.md.")
+    results = _results(model)
+    assert len(results) == 8, results
+    assert "the file changed" in results[3]
+    assert refused == [results[3]]
+    assert all("nine" in part for part in results[4:7])
     assert not file.exists()
 
 

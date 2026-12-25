@@ -13,6 +13,7 @@ import pytest
 from front_files import Box, Workspaces
 from front_server import needs_program
 from front_sides import Side, get, post, serving
+from summed import Sums
 from waiting import settle, wait_until
 from web_site import TERMS_VERSION
 
@@ -69,7 +70,7 @@ def _loaded(_request: httpx.Request) -> httpx.Response:
 
 
 @dataclass
-class _Worker(Box):
+class _Worker(Sums, Box):
     """A sandbox whose requests hold the model until the test ends each by its words."""
 
     ends: dict[str, threading.Event] = field(default_factory=dict[str, threading.Event])

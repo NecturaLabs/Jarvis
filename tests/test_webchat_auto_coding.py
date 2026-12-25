@@ -495,7 +495,7 @@ def test_a_review_without_a_requested_change_cannot_save(
     assert not _made(root)
 
 
-def test_a_write_alone_never_verifies_behavior(
+def test_a_reply_after_a_write_is_told_as_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "workspace"
@@ -509,7 +509,7 @@ def test_a_write_alone_never_verifies_behavior(
     )
     reply = answer(model, [], "Build a page", lambda _: None)
     assert (root / "index.html").exists()
-    assert "unverified" in reply
+    assert reply == "Here is the plan."
 
 
 def test_restricted_web_tools_do_not_advertise_search_and_listing(
@@ -1247,7 +1247,7 @@ def test_a_limit_the_check_reads_holds_in_any_wording(
     told = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
     assert ("it 2 ran" in told[-1]) is not no_commands
     assert not (tmp_path / "made").exists()  # it ran with the workspace read-only
-    assert ("You asked for no commands" in reply) is no_commands
+    assert reply == "Here is the plan."  # what was refused is in the steps
     assert all("run_command" in _tools(p) for p in payloads)
     (vote,) = votes  # the user's words reach the check as they are, and only the check reads them
     assert json.loads(vote["messages"][-1]["content"]) == {"request": words}
@@ -1745,7 +1745,7 @@ def test_web_rejects_an_entire_file_as_a_fragment_then_accepts_a_narrow_fix(
     assert "only the replacement" in calls[2]["messages"][-1]["content"]
 
 
-def test_web_correction_does_not_hide_another_unresolved_write(
+def test_a_write_that_was_refused_is_told_though_another_one_is_corrected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = tmp_path / "project"
@@ -1753,8 +1753,9 @@ def test_web_correction_does_not_hide_another_unresolved_write(
     for file in ("first", "second"):
         (root / file).write_text("old line", encoding="utf-8")
     bad = {"mode": "write", "find": "old", "content": "new"}
+    payloads: list[dict[str, Any]] = []
     model = _model(
-        [],
+        payloads,
         ("read_file", {"path": "first"}),
         ("read_file", {"path": "second"}),
         ("write_file", {**bad, "path": "first"}),
@@ -1764,7 +1765,10 @@ def test_web_correction_does_not_hide_another_unresolved_write(
     reply = answer(model, [], "Fix first and second.", lambda _: None)
     assert (root / "first").read_text(encoding="utf-8") == "new line"
     assert (root / "second").read_text(encoding="utf-8") == "old line"
-    assert "invalid" in reply.lower()
+    told = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
+    assert told[2:4] == ["Only an exact edit can use find."] * 2
+    assert told[4].startswith("Wrote")
+    assert reply == "Here is the plan."
 
 
 def test_workspace_vote_does_not_request_a_copy_of_a_long_nonpublic_brief(
@@ -2182,16 +2186,18 @@ def test_a_ban_on_changes_keeps_the_refusal_even_with_a_site_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
+    payloads: list[dict[str, Any]] = []
     model = _model(
-        [],
+        payloads,
         (
             "artifact_create",
             {"title": "Guide", "category": "notes", "kind": "markdown", "content": "bad"},
         ),
         scope_reply=lambda: _project_vote({"label": "READ", "site": "build", "no_changes": True}),
     )
-    reply = answer(model, [], "Only review the site.", lambda _: None)
-    assert "A file change was refused" in reply
+    answer(model, [], "Only review the site.", lambda _: None)
+    (told,) = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
+    assert told.startswith("Refused: The user asked for no changes")
     assert not (tmp_path / "artifacts/notes/guide.md").exists()
 
 
@@ -2307,19 +2313,24 @@ def test_unsuccessful_write_result_never_counts_as_saved(
     model = _model(payloads, ("write_file", {"path": "shut/page", "content": "sample"}))
     reply = answer(model, [], "Create shut/page.")
     assert len(payloads) == 2
-    assert "Changes saved" not in reply
-    assert "An edit did not run" in reply
+    (told,) = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
+    assert told == "Permission denied for this file or folder."
+    assert reply == "Here is the plan."
     assert not list((tmp_path / "shut").iterdir())
 
 
-def test_web_partial_inspection_still_reports_no_file_edit(
+def test_a_part_of_a_file_is_read_and_the_reply_is_told_as_it_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _workspace(monkeypatch, tmp_path)
     (tmp_path / "page").write_text("first\nsecond\n")
-    model = _model([], ("read_file", {"path": "page", "from_line": 2}))
+    payloads: list[dict[str, Any]] = []
+    model = _model(payloads, ("read_file", {"path": "page", "offset": 2}))
     reply = answer(model, [], "Check the second line.", lambda _: None)
-    assert "No file edits were recorded" in reply
+    (told,) = [m["content"] for m in payloads[-1]["messages"] if m["role"] == "tool"]
+    assert "second" in told
+    assert "first" not in told
+    assert reply == "Here is the plan."
 
 
 ICON = "Save a small icon as icon.svg. Ask me which plant first."

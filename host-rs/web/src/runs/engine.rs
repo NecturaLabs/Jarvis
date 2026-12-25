@@ -36,7 +36,7 @@ use super::{
 };
 use crate::{
     engine::{
-        chat::Exchange,
+        chat::{self, Exchange},
         model::{Client, Served},
         sandbox::{self, Lent, Prepared},
         shut::Shut,
@@ -72,6 +72,12 @@ pub struct Asked {
     words: String,
     history: Vec<Said>,
     summary: Option<Value>,
+    /// What else the chat keeps for the engine.
+    #[serde(default)]
+    known: Value,
+    /// Only the chat is summed up, with this kept in mind.
+    #[serde(default)]
+    compact: Option<String>,
     pictures: Vec<Sent>,
     effort: String,
     /// Where the user is, or "" for where this computer is.
@@ -277,6 +283,8 @@ impl Asked {
             words: self.words,
             history: history.collect(),
             summary: self.summary,
+            known: chat::clean_known(&self.known),
+            compact: self.compact,
             pictures: pictures.collect::<anyhow::Result<_>>()?,
             effort: self.effort,
             timezone: self.timezone,
@@ -347,7 +355,6 @@ impl Has {
             wire,
             networks: "/proc/net".into(),
             filters: self.filters,
-            ratios: turn::ratio::Ratios::default(),
         })
     }
 }
@@ -498,6 +505,7 @@ impl Engines {
         let (events, told) = mpsc::channel(EVENTS);
         let (stops, stopped) = watch::channel(stop.is_set());
         let sites = self.sites.get().and_then(Weak::upgrade);
+        let sites = sites.filter(|_| asked.compact.is_none()); // A summary has none.
         let owners = self.owners.clone();
         let (listed, left) = (todos.clone(), stopped.clone());
         inbox.read();
@@ -630,6 +638,7 @@ fn ended(end: TurnEnd) -> Value {
     };
     said["web_state"] = end.web_state.into();
     said["summary"] = end.summary.into();
+    said["known"] = end.known.into();
     said
 }
 
