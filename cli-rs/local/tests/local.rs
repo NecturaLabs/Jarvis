@@ -2524,3 +2524,160 @@ fn what_the_settings_shut_is_in_no_tool() {
     }
     assert!(jarvis_local::Shut::new(&["*".repeat(1 << 20)], &[]).is_err());
 }
+
+/// A made-up PC: a home folder that is the open one, and a second drive.
+fn home_and_drive(f: &Fixture, mode: &str) -> Local {
+    let mut l = f.local(mode, false);
+    let root = jarvis_local::project_path(&f.root).unwrap();
+    l.places = Some(jarvis_local::places::Places {
+        home: Some(root),
+        drives: vec![f.other.clone()],
+        closed: vec![f.other.join("net")],
+    });
+    l
+}
+
+fn folder(path: PathBuf) {
+    fs::create_dir_all(path).unwrap();
+}
+
+#[test]
+fn a_project_is_found_by_name_wherever_it_is() {
+    let f = Fixture::new();
+    folder(f.root.join("work/atlas-web/src"));
+    folder(f.other.join("Projects/Borealis/src"));
+    folder(f.other.join("net/Borealis"));
+    fs::write(f.other.join("Projects/Borealis/borealis.sln"), "x").unwrap();
+    let mut l = home_and_drive(&f, "yolo");
+    let found = call(&mut l, "search_files", json!({"glob":"*atlas*"}));
+    assert_eq!(found["text"], "work/atlas-web/", "{found}");
+    // It is on the other drive, and nobody has to say so.
+    let found = call(&mut l, "search_files", json!({"glob":"borealis*"}));
+    let there = l.shown_args(&json!({"path":f.other.join("Projects/Borealis")}))["path"].clone();
+    let there = there.as_str().unwrap().replace('\\', "/");
+    let text = found["text"].as_str().unwrap();
+    assert_eq!(text, format!("{there}/\n{there}/borealis.sln"), "{found}");
+    let note = found["note"].as_str().unwrap();
+    assert!(
+        note.contains("removable drive") && note.contains("net"),
+        "{note}"
+    );
+    // The folder that is open comes first where it is a project of its own.
+    let mut l = home_and_drive(&f, "yolo");
+    l.places.as_mut().unwrap().home = None;
+    folder(f.root.join("Borealis"));
+    let found = call(&mut l, "search_files", json!({"glob":"borealis"}));
+    assert_eq!(found["text"], "Borealis/", "{found}");
+    fs::remove_dir(f.root.join("Borealis")).unwrap();
+    let found = call(&mut l, "search_files", json!({"glob":"BOREALIS"}));
+    assert_eq!(found["text"], format!("{there}/"), "{found}");
+}
+
+#[test]
+fn a_search_beyond_the_open_folder_stays_where_the_user_would_be_asked() {
+    let f = Fixture::new();
+    folder(f.other.join("Borealis"));
+    for mode in ["ask", "auto_edit", "read_only"] {
+        let mut l = home_and_drive(&f, mode);
+        let found = call(&mut l, "search_files", json!({"glob":"borealis"}));
+        assert_eq!(found["text"], "No entries.", "{mode}: {found}");
+        let note = found["note"].as_str().unwrap();
+        assert!(note.contains("Only the open folder was searched"), "{note}");
+    }
+    let mut l = home_and_drive(&f, "yolo");
+    l.hosted = true;
+    let found = call(&mut l, "search_files", json!({"glob":"borealis"}));
+    assert_eq!(found["text"], "No entries.", "{found}");
+    // A folder that was named is the only one searched.
+    folder(f.root.join("docs"));
+    let mut l = home_and_drive(&f, "yolo");
+    let found = call(
+        &mut l,
+        "search_files",
+        json!({"glob":"borealis","path":"docs"}),
+    );
+    assert_eq!(found["text"], "No entries.", "{found}");
+    let note = found["note"].as_str().unwrap();
+    assert!(note.contains("*borealis*"), "{note}");
+}
+
+#[test]
+fn what_lies_near_comes_first_and_caches_last() {
+    let f = Fixture::new();
+    for path in [
+        ".cache/a/plan.md",
+        "b/c/d/plan.md",
+        "b/plan.md",
+        "z/plan.md",
+    ] {
+        let path = f.root.join(path);
+        folder(path.parent().unwrap().into());
+        fs::write(path, "plan").unwrap();
+    }
+    let mut l = home_and_drive(&f, "yolo");
+    for args in [
+        json!({"glob":"plan.md"}),
+        json!({"query":"plan","mode":"files"}),
+    ] {
+        let found = call(&mut l, "search_files", args);
+        assert_eq!(
+            found["text"], "b/plan.md\nz/plan.md\nb/c/d/plan.md\n.cache/a/plan.md",
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn a_search_that_takes_too_long_tells_what_it_has_and_goes_on() {
+    let f = Fixture::new();
+    for n in 0..60 {
+        folder(f.root.join(format!("f{n:02}/deep")));
+        fs::write(f.root.join(format!("f{n:02}/deep/needle{n:02}")), "x").unwrap();
+    }
+    let mut l = f.local("ask", false);
+    let mut args = json!({"glob":"needle*"});
+    let mut found = vec![];
+    let mut pages = 0;
+    l.patience = std::time::Duration::from_micros(300);
+    loop {
+        let page = call(&mut l, "search_files", args.clone());
+        assert_eq!(page["ok"], true, "{page}");
+        found.extend(
+            (page["text"].as_str().unwrap().lines())
+                .filter(|line| *line != "No entries.")
+                .map(str::to_owned),
+        );
+        pages += 1;
+        if page["truncated"] == false {
+            break;
+        }
+        assert!(page["note"].as_str().unwrap().contains("Stopped after"));
+        args["offset"] = page["next_offset"].clone();
+        args["revision"] = page["revision"].clone();
+        assert!(pages < 5000, "it never ends");
+    }
+    let all: Vec<_> = (0..60)
+        .map(|n| format!("f{n:02}/deep/needle{n:02}"))
+        .collect();
+    assert_eq!(found, all);
+    assert!(pages > 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_search_ends_with_links_in_a_circle_and_at_once_when_stopped() {
+    let f = Fixture::new();
+    folder(f.root.join("a/b"));
+    std::os::unix::fs::symlink(&f.root, f.root.join("a/b/again")).unwrap();
+    let mut l = f.local("ask", false);
+    let found = call(&mut l, "search_files", json!({"glob":"b"}));
+    assert_eq!(found["text"], "a/b/", "{found}");
+    let stopped = l.execute(
+        "search_files",
+        &json!({"query":"x"}),
+        &[],
+        &AtomicBool::new(true),
+        &mut |_| "once".into(),
+    );
+    assert_eq!(stopped["reason"], "cancelled");
+}

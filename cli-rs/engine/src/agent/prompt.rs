@@ -65,7 +65,7 @@ impl<H: Host> Runtime<H> {
             out.push_str("\nUse todo_write for multi-step implementation; skip it for short read-only answers. Keep the list true as you go: as soon as a task is done, mark it completed and the next one in_progress, in the same response as your next call.");
         }
         if self.host.access() {
-            out.push_str("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. Start a server or watcher with & so the command returns. It keeps running until this chat closes.");
+            out.push_str(&format!("\nFile tools and commands already start in the open project folder on this PC. Use relative paths such as src/main.ts, with . for the folder itself. Never guess an absolute path. If one is needed, run pwd. {}Start a server or watcher with & so the command returns. It keeps running until this chat closes.", self.host.this_pc()));
             if !matches!(self.mode.as_str(), "plan" | "read_only") {
                 out.push_str("\nWhere a new project goes: list the open folder first. If it is empty, hidden files aside, build the project directly in it. If it holds anything else, make one new folder named after the project and keep every file of it in there, unless the user names a place or is extending what is already there. Say in the answer which folder it is in.");
             }

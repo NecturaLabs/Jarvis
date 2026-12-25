@@ -504,6 +504,9 @@ impl Workspace for Client {
     fn interrupted_changes(&self) -> String {
         self.local.interrupted_changes()
     }
+    fn this_pc(&self) -> String {
+        self.local.this_pc()
+    }
     fn opening(&self) -> Option<String> {
         self.for_callers.then(|| {
             let clock = if self.settings().day_clock {

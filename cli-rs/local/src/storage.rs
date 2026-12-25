@@ -120,6 +120,17 @@ pub fn absent<T>(value: io::Result<T>) -> io::Result<Option<T>> {
     }
 }
 
+/// What a folder says a name in it is.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Kind {
+    Folder,
+    File,
+    /// A link, a device and the like.
+    Other,
+    /// Some file systems do not tell.
+    Unknown,
+}
+
 pub struct Dir {
     file: File,
     #[cfg(windows)]
@@ -280,17 +291,42 @@ impl Dir {
     }
 
     pub fn visit(&self, mut visit: impl FnMut(Option<&str>) -> bool) -> io::Result<()> {
+        self.visit_kinds(|name, _| visit(name))
+    }
+
+    /// Like `visit`, with what the folder itself says each name is. That costs nothing more, where
+    /// `metadata` looks at every one of them.
+    pub(crate) fn visit_kinds(
+        &self,
+        mut visit: impl FnMut(Option<&str>, Kind) -> bool,
+    ) -> io::Result<()> {
         #[cfg(unix)]
         for entry in at::Dir::read_from(&self.file)? {
             let entry = entry?;
             let name = entry.file_name().to_str().ok();
-            if !matches!(name, Some("." | "..")) && !visit(name) {
+            let kind = match entry.file_type() {
+                at::FileType::Directory => Kind::Folder,
+                at::FileType::RegularFile => Kind::File,
+                at::FileType::Unknown => Kind::Unknown,
+                _ => Kind::Other,
+            };
+            if !matches!(name, Some("." | "..")) && !visit(name, kind) {
                 break;
             }
         }
         #[cfg(windows)]
         for entry in std::fs::read_dir(&self.path)? {
-            if !visit(entry?.file_name().to_str()) {
+            let entry = entry?;
+            let kind = entry.file_type().map_or(Kind::Unknown, |kind| {
+                if kind.is_symlink() {
+                    Kind::Other
+                } else if kind.is_dir() {
+                    Kind::Folder
+                } else {
+                    Kind::File
+                }
+            });
+            if !visit(entry.file_name().to_str(), kind) {
                 break;
             }
         }

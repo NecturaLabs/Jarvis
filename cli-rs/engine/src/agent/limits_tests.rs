@@ -371,3 +371,22 @@ fn the_user_can_quote_a_note_of_the_engine() {
     let kept = state["progress"]["messages"].to_string();
     assert!(kept.contains("- [ ] Dig"), "{kept}");
 }
+
+#[test]
+fn the_next_request_knows_which_search_was_stopped() {
+    let search = calls(&[("search_files", json!({"glob":"*atlas*"}))]);
+    let (mut rt, world) = chat(vec![calls(&[read(1)]), search, say("It is in the attic.")]);
+    let stop = Rc::new(AtomicBool::new(false));
+    let pressed = stop.clone();
+    rt.host.runs = Box::new(move |_, name, _| {
+        pressed.store(name == "search_files", Ordering::Release);
+        json!({"ok":true,"text":"Nothing yet.","started":true})
+    });
+    rt.turn("Find the atlas", &stop, &mut person(|_| "once"))
+        .unwrap_err();
+    stop.store(false, Ordering::Release);
+    ask(&mut rt);
+    let asked = json!(world.asked.borrow().last()).to_string();
+    assert!(asked.contains("*atlas*"), "{asked}");
+    assert!(asked.contains(notes::NO_RESULT), "{asked}");
+}

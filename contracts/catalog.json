@@ -450,7 +450,7 @@
         "type": "function",
         "function": {
           "name": "search_files",
-          "description": "Search files for text, or find files by name with glob alone. Optional path limits results to a file or folder.",
+          "description": "Search files for text, or find files and folders by name with glob alone, such as *report*. A folder ends with /. What is nearest comes first. A call takes 5 seconds at most and says what is left. Optional path limits results to a file or folder. A name without a path is also looked for in the home folder and on all drives where the user lets you read them.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -478,7 +478,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 100,
-                "description": "Only files named like this, such as *.py or src/*.py"
+                "description": "Only names like this, such as *.py, src/*.py or *part of a name*"
               },
               "mode": {
                 "type": "string",

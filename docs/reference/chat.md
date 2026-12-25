@@ -332,12 +332,17 @@ Frontend design includes React and Apple guidance for
 matching targets. These short guides ship with the client. An untrusted editor
 session has no project guides, local files, commands or previews, even with `--yolo`.
 
-`search_files` finds text, files by name (`glob`), or both, in a file or folder (`path`). It can read the text as a
+`search_files` finds text, files and folders by name (`glob` alone), or text in files of that name, in a file or
+folder (`path`). What is nearest to the start comes first; hidden folders, caches and folders of the system come last
+when the start is your home folder or a drive. One call takes at most 5 seconds. It then gives what it found, says how
+far it got, and can go on from there. In YOLO and YOLOFR a name without a path is also looked for in your home folder and
+on the other built-in drives; the other modes search the open folder and name the places Jarvis can ask you for. Network
+and removable drives are searched only when named. It can read the text as a
 regular expression, keep to the exact case, show up to three lines around a match, and give only the files or the
 number of matching lines in each. It reads files of up to 2 MB, follows no link, leaves out `.git`, `.venv`,
 `node_modules` and `__pycache__`, and says which folders and how many files it passed over. `list_files` shows hidden files and links too, can keep to
 names such as `*.md`, and with `changed` tells when each file changed. `contracts/cases/files.json` holds these tools and
-those of the Python host to the same answers.
+those of the Python host to the same answers in what both can do.
 
 A text file of several lines ends with a line break, unless the file had none before.
 A write creates a file by default. Jarvis sends a file of up to about 12,000

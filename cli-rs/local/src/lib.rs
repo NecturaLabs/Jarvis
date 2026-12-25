@@ -18,6 +18,7 @@ pub mod isolated;
 #[cfg(target_os = "linux")]
 pub mod layout;
 mod notes;
+pub mod places;
 mod process;
 mod provenance;
 mod recovery;
@@ -37,6 +38,7 @@ pub use trust::{
 };
 
 use auditlog::AuditLog;
+use places::Places;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use shut::Shut;
@@ -239,6 +241,12 @@ pub struct Local {
     journal: recovery::Journal,
     scratch: Option<(PathBuf, Identity)>,
     turn: Turn,
+    /// Searches that were cut and can go on, the newest first.
+    cuts: std::collections::VecDeque<find::Cut>,
+    /// How long one search may take before it tells what it has.
+    pub patience: Duration,
+    /// The home folder and the drives, if not those of this PC.
+    pub places: Option<Places>,
     #[cfg(unix)]
     background: Vec<process::Background>,
     #[cfg(target_os = "linux")]
@@ -313,6 +321,9 @@ impl Local {
             journal,
             scratch: None,
             turn: Turn::default(),
+            cuts: Default::default(),
+            patience: Duration::from_secs(5),
+            places: None,
             #[cfg(unix)]
             background: vec![],
             timeout: Duration::from_secs(180),

@@ -1587,6 +1587,11 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- The terminal client finds projects, folders and files without being told where they are. A search by name also matches
+  folders, begins with what is nearest, goes on to your home folder and the other built-in drives in YOLO and YOLOFR, and
+  ends after 5 seconds with what it found and how to go on. It used to walk everything below the open folder,
+  caches first, which took very long from a home folder and never found a folder. Searching for text uses several threads.
+  Jarvis also knows which drives the PC has, and a request that you stop keeps in mind what it was looking for.
 - In the terminal client and in Jarvis Web, a check that needs a shell runs, in every permission mode. A command such as
   `cmd /c "build.exe > log.txt 2>&1"` given as a check was refused, and the request ended there. It now runs as a shell
   command, asks for approval as one and does not count as a passed check.

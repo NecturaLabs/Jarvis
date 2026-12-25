@@ -77,11 +77,21 @@ impl<H: Host> Runtime<H> {
             return Ok(());
         }
         // A call whose result never came would make the saved work invalid.
+        let mut whole = work.to_vec();
         if let Some(last) = work.iter().rposition(has_calls) {
-            let calls = work[last]["tool_calls"].as_array().map_or(0, Vec::len);
-            let results = work[last..].iter().filter(|v| v["role"] == "tool").count();
-            if results < calls {
+            let calls = work[last]["tool_calls"].as_array().into_iter().flatten();
+            let open: Vec<_> = calls
+                .map(|call| &call["id"])
+                .filter(|id| !work[last..].iter().any(|v| v["tool_call_id"] == **id))
+                .collect();
+            if !open.is_empty() {
                 work = &work[..last];
+                // The next request knows by it what was tried and led nowhere.
+                whole.extend(
+                    open.into_iter().map(
+                        |id| json!({"role":"tool","tool_call_id":id,"content":notes::NO_RESULT}),
+                    ),
+                );
             }
         }
         let mut actions = state.actions.clone();
@@ -121,7 +131,7 @@ impl<H: Host> Runtime<H> {
             spoken,
             ..state
         };
-        self.record(&request, reply, work, &state, Some(kind))
+        self.record(&request, reply, &whole, &state, Some(kind))
     }
     pub(super) fn record(
         &mut self,

@@ -159,6 +159,10 @@ pub trait Workspace {
     fn opening(&self) -> Option<String> {
         None
     }
+    /// What to know of this PC before looking for something on it or running a command there.
+    fn this_pc(&self) -> String {
+        String::new()
+    }
     /// The user's own instruction files.
     fn preferences(&self) -> Value;
     fn saved_notes(&self) -> String;
