@@ -2165,7 +2165,7 @@ fn tasks_lists_and_stops_what_runs_and_another_chat_ends_it() -> Result<()> {
     run(&mut chat, 31);
     slash(&mut chat.rt, &mut chat.ui, "/clear")?;
     let told = chat.events.try_iter().any(|event| {
-        event["type"] == "notice" && field(&event, "text").contains("stopped with the earlier chat")
+        event["type"] == "notice" && field(&event, "text").contains("stopped with the chat")
     });
     assert!(told);
     assert!(chat.rt.host.local.tasks().running().is_empty());

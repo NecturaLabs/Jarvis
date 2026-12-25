@@ -281,6 +281,7 @@ each for four hours at most.
 - When a background command ends, Jarvis hears of it at its next step. After an answer a new turn begins by itself, and
   the conversation shows a notice instead of a message of yours. It has no more rights than the request before it.
   After 20 such turns in a row Jarvis waits for you. What you write always goes first.
+- The line-based chat shows such a turn, too, and then asks for your next message again.
 - Everything in the background ends with the chat, with `/clear` or another chat, and when you sign out or remove
   the folder from the trusted ones. `jarvis -p` and editors begin no turn by themselves.
 

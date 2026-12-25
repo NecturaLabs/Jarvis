@@ -94,7 +94,7 @@ pub fn run(initial: Value, tx: Sender<Value>, rx: Receiver<Value>) -> io::Result
             initial,
             tx,
             rx,
-            io::stdin().lock(),
+            io::BufReader::new(io::stdin()),
             io::stdout().lock(),
             tty,
         );
