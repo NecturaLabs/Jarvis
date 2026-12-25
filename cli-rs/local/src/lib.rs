@@ -642,6 +642,16 @@ impl Local {
         approve: &mut dyn FnMut(Value) -> String,
     ) -> Value {
         let start = Instant::now();
+        // A check that needs a shell is a shell command, in its approval and records too.
+        let mut shell = Value::Null;
+        if name == "run_command"
+            && args["mode"] == "check"
+            && args["command"].as_str().is_some_and(checks::needs_shell)
+        {
+            shell = args.clone();
+            shell["mode"] = json!("shell");
+        }
+        let args = if shell.is_null() { args } else { &shell };
         if !self.turn.batch {
             self.turn.numbers.next_message();
             self.turn.message += 1;
@@ -678,8 +688,7 @@ impl Local {
         let terminal = name == "run_command"
             && matches!(
                 reason.as_str(),
-                "shell_check"
-                    | "credential_input"
+                "credential_input"
                     | "unresolved_action"
                     | "already_recorded"
                     | "receipt_failed"

@@ -17,7 +17,7 @@ impl<H: Host> Runtime<H> {
         *recorded = true;
         let reply = &claims::cited(reply, &self.places);
         self.record(input, reply, work, state, None)?;
-        ensure!(state.stop.is_none() && !state.inspection_only, "{reply}");
+        ensure!(state.stop.is_none(), "{reply}");
         self.outcome = "completed".into();
         Ok(reply.clone())
     }

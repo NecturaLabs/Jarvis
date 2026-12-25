@@ -310,7 +310,7 @@ impl Busy {
     }
     pub fn rate(&self) -> Option<f64> {
         let seconds = self.first?.elapsed().as_secs_f64();
-        (seconds >= 0.2 && self.chars >= 4).then(|| self.chars as f64 / 4. / seconds)
+        (seconds >= 0.2 && self.chars >= 4).then_some(self.chars as f64 / 4. / seconds)
     }
     fn tokens(&self) -> u64 {
         self.earlier_tokens

@@ -374,7 +374,9 @@ fn a_checkpoint_of_the_first_format_can_be_read() {
             let fields = state.pointer(part).unwrap().as_object().unwrap();
             fields.keys().cloned().collect()
         };
-        let gone: Vec<_> = names(&old).difference(&names(&now)).cloned().collect();
+        let mut gone: Vec<_> = names(&old).difference(&names(&now)).cloned().collect();
+        // Nothing reads it any more: a check that needs a shell runs since then.
+        gone.retain(|name| name != "inspection_only");
         assert!(gone.is_empty(), "{part}: {gone:?}");
     }
 }
@@ -842,7 +844,6 @@ fn every_note_of_the_engine_is_known_again() {
         notes::PICTURE_GONE.to_owned(),
         notes::NO_WORDS.to_owned(),
         notes::NO_EVIDENCE.to_owned(),
-        notes::NOT_CHECKED.to_owned(),
         notes::report("exit <1>"),
         both(&notes::open_tasks(3), notes::REVIEW),
         both(&notes::lint(asked), notes::REVIEW),

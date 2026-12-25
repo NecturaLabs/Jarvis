@@ -140,11 +140,7 @@ impl Turn {
         self.pending > 0 && !self.reminded && self.reminders < 5
     }
     pub(super) fn lint_due(&self) -> bool {
-        !self.tasks_due()
-            && !self.inspection_only
-            && self.unlinted
-            && self.lint_moved
-            && self.lint_asks < 3
+        !self.tasks_due() && self.unlinted && self.lint_moved && self.lint_asks < 3
     }
     pub(super) fn carry_on(
         &mut self,
@@ -159,7 +155,7 @@ impl Turn {
         }
         let tasks = self.tasks_due();
         // Open tasks come first. Checking half-finished work would only have to be repeated.
-        let work = !tasks && !self.inspection_only;
+        let work = !tasks;
         let lint = self.lint_due();
         let large = self.code_files.len() >= 3
             || !self.code_files.is_empty()

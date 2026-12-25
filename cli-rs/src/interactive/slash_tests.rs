@@ -1085,7 +1085,7 @@ fn receipt_categories_distinguish_uncertain_cancelled_and_failed() {
     for (outcome, reason, certain, expected) in [
         ("ok", "ok", true, "ok"),
         ("denied", "denied", true, "blocked"),
-        ("blocked", "shell_check", true, "blocked"),
+        ("blocked", "credential_input", true, "blocked"),
         ("failed", "nonzero_exit", true, "failed"),
         ("denied", "network", true, "failed"),
         ("failed", "cancelled", true, "cancelled"),

@@ -1587,6 +1587,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
 
 ### Fixed
 
+- In the terminal client and in Jarvis Web, a check that needs a shell runs, in every permission mode. A command such as
+  `cmd /c "build.exe > log.txt 2>&1"` given as a check was refused, and the request ended there. It now runs as a shell
+  command, asks for approval as one and does not count as a passed check.
 - Jarvis Web works in your workspace without being told to. It refused every file when the check of your words read no
   request for a change in them, as after "sure" to something it had offered. Now it saves files, runs commands with write
   access and hosts sites that only you can open, unless you rule that out. Opening a site to others, and changing one that they

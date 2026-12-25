@@ -20,7 +20,6 @@ const NO_PROGRESS: &str = TEXTS.at("limits").at("no_progress").words();
 pub fn stalled(count: usize) -> String {
     NO_PROGRESS.replace("{count}", &count.to_string())
 }
-pub const NOT_CHECKED: &str = "The check did not run. Do not retry. Finish independent file inspection, then report what remains unverified.";
 pub const REVIEW: &str = "(Automatic reminder, not from the user. Do not mention it.) Audit your work before you answer, as a strict reviewer who did not write it. \
                  Read the user's request again and check each part of it against the files as they are now, not as you remember them. \
                  Look for wrong or missing behavior, unhandled errors, edge cases, security problems, code used nowhere, leftovers of yours, \
@@ -235,7 +234,6 @@ pub fn made_here(text: &str, asked: &str) -> bool {
         LIST_KEPT,
         NO_WORDS,
         NO_EVIDENCE,
-        NOT_CHECKED,
         REVIEW,
         &format!("{NOTED} {HEARD_SOME}"),
         &format!("{NOTED} {HEARD_NONE}"),
@@ -291,7 +289,6 @@ mod tests {
             REPORT.into(),
             NO_WORDS.into(),
             NO_EVIDENCE.into(),
-            NOT_CHECKED.into(),
             REVIEW.into(),
             LIST_KEPT.into(),
             list("[ ] one"),

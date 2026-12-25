@@ -574,7 +574,7 @@
         "type": "function",
         "function": {
           "name": "run_command",
-          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence. Stop on failure. Shell pipelines do not verify individual exits.",
+          "description": "Run on the local machine, outside a sandbox. Use check for direct executables or an && sequence, which stops at the first failure. A check that needs a shell runs as shell, whose pipelines do not verify individual exits.",
           "parameters": {
             "type": "object",
             "properties": {

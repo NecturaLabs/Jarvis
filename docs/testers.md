@@ -191,7 +191,7 @@ the Linux guest's readings **WSL**. They can differ from Windows Task Manager.
 
 On Windows, `Exit 0` means the shell returned zero. Check the file or other
 expected result before relying on it. A blocked action never started.
-A skipped call can be a duplicate or a shell submitted as a direct check.
+A skipped call can be a duplicate.
 
 Join direct checks with `&&` to run them in order under one approval. The
 first failed step stops the sequence. Shell pipelines provide a shell exit
@@ -200,10 +200,8 @@ with possible sudo password input can run. Jarvis hides the command in
 receipts and hides its output. It does not ask you to approve a hidden
 command. Direct checks, editor calls and `!` commands still refuse sudo
 password input. Keep passwords out of commands and chat.
-A shell interpreter submitted as a direct check returns `shell_check` before
-anything starts. The request counts as failed. If tasks remain open, Jarvis can
-inspect files and report what it could not verify. Otherwise the request ends.
-Jarvis cannot retry the command during this request.
+A check that needs a shell, such as `cmd /c`, a pipe or a redirect, runs as a
+shell command and does not count as a passed check.
 
 The session keeps a record of each action. A pending action has no final receipt. An
 uncertain action may have run. These records allow retries. Jarvis checks what changed

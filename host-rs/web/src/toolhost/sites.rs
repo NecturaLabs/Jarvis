@@ -37,10 +37,10 @@ const NEW: &str = MEANT[2];
 /// The checks of the words that let files change.
 const CHANGES: [&str; 3] = ["CHANGE", "FILES", "SHELL"];
 /// What the server says at the end of a reply whose site did not change.
-const UNVERIFIED: &str = "Sites made no change. Completion was not verified.";
+const UNVERIFIED: &str = SAID.at("unverified").words();
 /// How its lines on that end.
 const OURS: [&str; 3] = [
-    "Sites made no change.",
+    SAID.at("unchanged").words(),
     "Final verification is incomplete.",
     "Completion was not verified.",
 ];

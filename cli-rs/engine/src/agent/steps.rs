@@ -974,7 +974,6 @@ impl<H: Host> Runtime<H> {
                 self.narrate(progress, tools, ui);
             }
         }
-        let inspecting = progress.state.inspection_only;
         let mut rejected_batch = true;
         // Calls up to this one began together, at this time.
         let mut together = (0, self.host.instant());
@@ -1089,7 +1088,7 @@ impl<H: Host> Runtime<H> {
                 ..
             } = &mut *progress;
             // A terminal stop cancels the rest of this batch. Each call still gets a receipt.
-            let stopped = state.stop.is_some() || inspecting != state.inspection_only;
+            let stopped = state.stop.is_some();
             let counted = !stopped && Turn::counts_call(name, self.host.unrestricted(name));
             *calls += usize::from(counted);
             let refused = !limits.unlimited
@@ -1343,7 +1342,7 @@ impl<H: Host> Runtime<H> {
                     state.touched.push(path.to_owned());
                 }
             }
-            state.observe(name, &result, fresh, limits.last(step));
+            state.observe(name, &result, fresh);
             if defined.is_some() && result["retry"] == true {
                 state.forget_call(name, &args);
             }
@@ -1588,9 +1587,6 @@ impl<H: Host> Runtime<H> {
                 }
             }
             let _ = self.host.audit(&json!({"event":"quiet_overruled"}));
-        }
-        if !inspecting && state.inspection_only {
-            messages.push(json!({"role":"user","content":notes::NOT_CHECKED}));
         }
         // Results are data to the model. A reminder there was read and ignored.
         if let Some(reminder) = reminder {

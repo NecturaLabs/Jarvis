@@ -92,7 +92,6 @@ pub(super) struct Turn {
     /// How the model came to its latest reply.
     pub(super) thought: String,
     pub(super) stop: Option<String>,
-    pub(super) inspection_only: bool,
     pub(super) rejected_batches: u8,
     /// Each call that worked, kept for the whole request: `seen` lets one be made again.
     #[serde(default)]
@@ -309,7 +308,7 @@ impl Turn {
     pub(super) fn counts_call(name: &str, unrestricted: bool) -> bool {
         name != "no_action" && !unrestricted
     }
-    pub(super) fn observe(&mut self, name: &str, result: &Value, fresh: bool, last: bool) {
+    pub(super) fn observe(&mut self, name: &str, result: &Value, fresh: bool) {
         self.note_progress(name, result["ok"] == true, fresh);
         if fresh && (result["ok"] == true || result["dispatched"] == true) {
             self.searches
@@ -317,12 +316,8 @@ impl Turn {
         }
         if self.given.kind(name) == "run_command" && result["ends"] == true && result["ok"] != true
         {
-            if result["reason"] == "shell_check" && self.pending > 0 && !last {
-                self.inspection_only = true;
-            } else {
-                let text = result["text"].as_str().unwrap_or("Command stopped.");
-                self.stop = Some(redacted(text));
-            }
+            let text = result["text"].as_str().unwrap_or("Command stopped.");
+            self.stop = Some(redacted(text));
         }
     }
     /// Note a call that worked. The same one again is no progress, even where it may be repeated.
@@ -559,17 +554,9 @@ impl Turn {
                 && self.given.defined(name).is_none()
     }
     pub(super) fn offered(&self, name: &str) -> bool {
-        if self.searches.exhausted(self.given.kind(name))
+        !(self.searches.exhausted(self.given.kind(name))
             || self.vetoed(name)
-            || self.denied && self.blocked_after_denial(name)
-        {
-            return false;
-        }
-        !self.inspection_only
-            || matches!(
-                name,
-                "no_action" | "todo_write" | "read_file" | "list_files" | "search_files"
-            ) && !self.changes(name)
+            || self.denied && self.blocked_after_denial(name))
     }
     pub(super) fn note_progress(&mut self, name: &str, ok: bool, fresh: bool) {
         if name != "no_action" {

@@ -322,11 +322,7 @@ fn validate_before_prompt_and_mask_receipts() {
         ("run_command", json!({"command":"true && pkill example"})),
         (
             "run_command",
-            json!({"command":"true | true","mode":"check"}),
-        ),
-        (
-            "run_command",
-            json!({"command":"echo ok && sh -c true","mode":"check"}),
+            json!({"command":"sh -c true && pkill example","mode":"check"}),
         ),
     ] {
         let result = call(&mut l, name, args);
@@ -334,7 +330,7 @@ fn validate_before_prompt_and_mask_receipts() {
         assert_eq!(result["tool_outcome"]["started"], false);
     }
     let audit = fs::read_to_string(f.state.join("audit.jsonl")).unwrap();
-    assert_eq!(audit.lines().count(), 7);
+    assert_eq!(audit.lines().count(), 6);
     assert!(!audit.contains("private"));
 }
 
@@ -1189,25 +1185,89 @@ fn blocked_check_cannot_erase_a_failure_and_file_changes_expire_passes() {
     assert!(checks.iter().any(|v| v["status"] == "unverified"));
 }
 
+/// A check that needs a shell runs as a shell command: the request goes on, and nothing counts it as a
+/// passed check.
 #[cfg(unix)]
 #[test]
-fn direct_checks_reject_shell_wrappers_before_an_approval() {
+fn a_check_that_needs_a_shell_runs_as_one() {
+    for mode in ["ask", "auto_edit", "yolo", "yolofr"] {
+        for (at, script) in [
+            "sh -c 'printf one > out.txt 2>&1 & wait; printf two >> out.txt'",
+            "env -i /bin/sh -c 'printf onetwo > out.txt'",
+            "true && printf onetwo | cat > out.txt",
+            "word=two; printf \"one$word\" > out.txt",
+            "printf one > out.txt\nprintf two >> out.txt",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let f = Fixture::new();
+            let mut l = f.local(mode, false);
+            let mut asked = vec![];
+            let result = l.execute(
+                "run_command",
+                &json!({"mode":"check","command":script}),
+                &[],
+                &AtomicBool::new(false),
+                &mut |prompt| {
+                    asked.push(prompt["mode"].clone());
+                    "once".into()
+                },
+            );
+            assert_eq!(result["ok"], true, "{mode} {at}: {result}");
+            assert_eq!(result["ends"], false);
+            assert_eq!(result["command_mode"], "shell");
+            assert_eq!(result["tool_outcome"]["mode"], "shell");
+            assert_eq!(
+                fs::read_to_string(f.root.join("out.txt")).unwrap(),
+                "onetwo"
+            );
+            assert!(asked.iter().all(|mode| mode == "shell"), "{asked:?}");
+            assert_eq!(
+                l.recovery()["checks"][0]["status"],
+                "unverified",
+                "{}",
+                l.recovery()
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_check_that_needs_a_shell_runs_as_one() {
     for script in [
-        "env -i /bin/sh -c true",
-        "true && pwsh.exe",
-        "cmd /c echo example",
-        "true && echo x | cat",
+        r#"cmd /c "echo one > out.txt 2>&1 & echo two >> out.txt""#,
+        "echo one > out.txt && echo two >> out.txt",
     ] {
         let f = Fixture::new();
-        let mut l = f.local("ask", false);
+        let mut l = f.local("yolofr", false);
         let result = call(
             &mut l,
             "run_command",
             json!({"mode":"check","command":script}),
         );
-        assert_eq!(result["started"], false);
-        assert_eq!(l.recovery()["actions"], 0);
+        assert_eq!(result["ok"], true, "{result}");
+        assert_eq!(result["command_mode"], "shell");
+        let text = fs::read_to_string(f.root.join("out.txt")).unwrap();
+        assert_eq!(text.split_whitespace().collect::<Vec<_>>(), ["one", "two"]);
     }
+}
+
+/// One command that fails to start as asked ends no request and shuts out no other command.
+#[test]
+fn a_shell_that_fails_leaves_the_other_commands_open() {
+    let f = Fixture::new();
+    let mut l = f.local("yolo", false);
+    let failed = call(
+        &mut l,
+        "run_command",
+        json!({"mode":"check","command":"bash no-such-file.sh"}),
+    );
+    assert_eq!(failed["ok"], false);
+    assert_eq!(failed["ends"], false);
+    let next = call(&mut l, "run_command", json!({"command":"echo on"}));
+    assert_eq!(next["ok"], true, "{next}");
 }
 
 #[test]

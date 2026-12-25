@@ -390,38 +390,9 @@ fn plan_cannot_override_a_terminal_stop() {
         ..Default::default()
     };
     let stop = json!({"ok":false,"ends":true,"reason":"unresolved_action","text":"No automatic retry is scheduled."});
-    turn.observe("run_command", &stop, true, false);
+    turn.observe("run_command", &stop, true);
     assert_eq!(turn.stop.as_deref(), stop["text"].as_str());
     assert!(!turn.carry_on("Working", None, false, &mut vec![]));
-}
-
-#[test]
-fn skipped_check_only_allows_inspection_with_work_left() {
-    let result = json!({"ok":false,"ends":true,"reason":"shell_check","text":"Check not started."});
-    for (pending, last) in [(0, false), (1, true), (1, false)] {
-        let mut turn = Turn {
-            pending,
-            ..Default::default()
-        };
-        turn.observe("run_command", &result, true, last);
-        if pending == 0 || last {
-            assert_eq!(turn.stop.as_deref(), Some("Check not started."));
-            continue;
-        }
-        assert!(turn.inspection_only);
-        assert!(turn.stop.is_none());
-        for tool in tools::CATALOG["tools"].as_array().unwrap() {
-            let name = tool["schema"]["function"]["name"].as_str().unwrap();
-            assert_eq!(
-                turn.offered(name),
-                matches!(
-                    name,
-                    "no_action" | "todo_write" | "read_file" | "list_files" | "search_files"
-                ),
-                "{name}"
-            );
-        }
-    }
 }
 
 #[test]
@@ -583,15 +554,15 @@ fn blocked_searches_stop_without_blocking_independent_work() {
     let mut turn = Turn::default();
     let blocked = json!({"ok":false,"reason":"blocked","dispatched":true});
     for _ in 0..2 {
-        turn.observe("web_search", &blocked, true, false);
+        turn.observe("web_search", &blocked, true);
     }
     assert!(turn.offered("web_search"));
-    turn.observe("web_search", &json!({"ok":true}), true, false);
+    turn.observe("web_search", &json!({"ok":true}), true);
     for _ in 0..2 {
-        turn.observe("web_search", &blocked, true, false);
+        turn.observe("web_search", &blocked, true);
     }
     assert!(turn.offered("web_search"));
-    turn.observe("web_search", &blocked, true, false);
+    turn.observe("web_search", &blocked, true);
     assert!(!turn.offered("web_search"));
     assert!(turn.offered("read_file"));
     assert!(turn.offered("web_read"));

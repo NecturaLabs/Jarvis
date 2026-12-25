@@ -13,6 +13,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Why `parse` cannot split a check into direct commands: only a shell can run it.
+fn shell_only() -> Error {
+    Error::new(
+        "invalid",
+        "shell_only",
+        "mode=check takes direct commands, alone or joined with &&.",
+    )
+}
+
+/// Whether a command given as a check runs only in a shell.
+pub(crate) fn needs_shell(script: &str) -> bool {
+    parse(script, true).is_err_and(|error| error.reason == "shell_only")
+}
+
 fn check_words(words: &[String], check: bool) -> Result<()> {
     for word in words {
         let name = word
@@ -44,11 +58,7 @@ fn check_words(words: &[String], check: bool) -> Result<()> {
             ) || exe.ends_with(".bat")
                 || exe.ends_with(".cmd"))
         {
-            return Err(Error::new(
-                "invalid",
-                "shell_check",
-                "A shell interpreter cannot run as a direct check.",
-            ));
+            return Err(shell_only());
         }
         if !matches!(exe, "env" | "command" | "sudo" | "exec" | "!" | "nohup")
             && !word.starts_with('-')
@@ -64,13 +74,8 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
     if script.trim().is_empty() || script.contains('\0') {
         return Err(Error::invalid("A command needs an executable."));
     }
-    let syntax = || {
-        Error::invalid(
-            "mode=check takes direct commands, alone or joined with &&. Use mode=shell for pipes, redirects and variables.",
-        )
-    };
     if check && script.contains(['$', '\n', '\r', '\x60']) {
-        return Err(syntax());
+        return Err(shell_only());
     }
     let mut stages = Vec::new();
     let mut args = Vec::new();
@@ -99,7 +104,7 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
                 continue;
             }
             if check {
-                return Err(syntax());
+                return Err(shell_only());
             }
             break;
         }
@@ -118,7 +123,7 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
         }
         if check {
             if ch != '&' || chars.next() != Some('&') || args.first().is_none_or(String::is_empty) {
-                return Err(syntax());
+                return Err(shell_only());
             }
             check_words(&args, true)?;
             stages.push(Stage::Direct(std::mem::take(&mut args)));
@@ -133,7 +138,7 @@ fn parse(script: &str, check: bool) -> Result<Vec<Stage>> {
     check_words(&args, check)?;
     if check {
         if quote.is_some() || args.first().is_none_or(String::is_empty) {
-            return Err(syntax());
+            return Err(shell_only());
         }
         stages.push(Stage::Direct(args));
     } else {
