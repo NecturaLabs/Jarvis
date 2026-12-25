@@ -146,14 +146,23 @@ def _with(mark: str) -> list[str]:
 
 
 def test_nothing_a_command_started_outlives_its_server(asks: Asks, *, is_owner: bool) -> None:
-    mark = f"98765.{os.getpid()}{int(is_owner)}"  # seconds to sleep, which nobody else does
-    leaves = f"setsid nohup sleep {mark} >/dev/null 2>&1 & (setsid sleep {mark} &) ; sleep {mark}"
+    mark = f"stays-{os.getpid()}-{int(is_owner)}"
+    # As a daemon does it: a session of its own, and the parent gone. The sandbox has no setsid.
+    leaves_its_parent = "os.fork() and os._exit(0)"
+    daemon = (
+        f"import os, time; {leaves_its_parent}; os.setsid(); {leaves_its_parent}; time.sleep(99)"
+    )
+    waits = "import time; time.sleep(99)"
+    leaves = (
+        f"python3 -c '{daemon}' {mark}; nohup python3 -c '{waits}' {mark} >/dev/null 2>&1 & "
+        f"python3 -c '{waits}' {mark}"
+    )
     seen: list[str] = []
     is_over = threading.Event()
 
     def looks() -> None:
         while not is_over.wait(0.05):
-            seen.extend(_with(mark))
+            seen[:] = max(seen, _with(mark), key=len)
 
     threading.Thread(target=looks, daemon=True).start()
     told = asks.ask(
@@ -165,8 +174,8 @@ def test_nothing_a_command_started_outlives_its_server(asks: Asks, *, is_owner: 
         scope=allows("CHANGE"),
     )
     is_over.set()
-    assert "Started in the background as b1" in told.heard
-    assert seen
+    assert "Started in the background as b1" in str(told.asked)
+    assert len(seen) >= 3, seen  # the daemon, the one without a terminal and the command itself
     until = time.monotonic() + GONE_S
     while (left := _with(mark)) and time.monotonic() < until:
         time.sleep(0.05)
