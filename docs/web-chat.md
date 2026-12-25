@@ -1124,6 +1124,8 @@ blocks the chat draws, and the local preview (`--local`) gets the same instructi
   view, lightbox expansion, and PNG/SVG export.
 - **Diagrams** (`mermaid` fenced blocks): vector flowcharts, sequence diagrams, state diagrams,
   pie charts, and timelines with **Diagram/Source** tabs, lightbox expansion, and PNG/SVG export.
+  A report draws flowcharts and sequence diagrams itself (`host-rs/reports/src/diagram/`), since it runs no
+  script but its own: the text stands below the drawing, and what cannot be drawn whole stays text.
   Text trees and sketches (`ascii`, `diagram`, `tree`, or box-drawing blocks) render in a tight
   left-to-right monospaced frame without line numbers or wrapping.
 - **Math**: inline (`$...$`, `\(...\)`) and display (`$$...$$`, `\[...\]`) LaTeX is typeset by

@@ -28,7 +28,7 @@
           },
           "sections": {
             "type": "array",
-            "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, and Mermaid stays text. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
+            "description": "Of a report or plan, in Markdown without HTML. A quote that opens the first section is the main point. ```figures with label: value lines shows large numbers. ```chart draws chart JSON as in chat, ```mermaid a flowchart or sequence diagram. [1] links to source 1. In a plan, a heading above - [x] tasks is a phase.",
             "maxItems": "{limits.report.sections}",
             "items": {
               "type": "object",

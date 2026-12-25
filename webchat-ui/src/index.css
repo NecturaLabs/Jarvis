@@ -1265,6 +1265,28 @@ main[tabindex="-1"]:focus-visible { outline: none; }
   border-radius: 0.75rem;
   background: #ffffff;
 }
+/* A report or a site is a page of its own: it gets the window below one line that says what it is. */
+.doc-shell:has(.document > .artifact-frame) {
+  block-size: 100dvh;
+
+  .doc-bar { inline-size: 100%; padding-block: 0.25rem; }
+  .document {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-block-size: 0;
+    inline-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+  }
+  /* The page in the frame shows its own title. */
+  h1 { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .version-note { max-inline-size: none; margin: 0; padding: 0 1rem 0.5rem; border: 0; overflow-wrap: anywhere; }
+  .artifact-frame { flex: 1; min-block-size: 0; border-width: 1px 0 0; border-radius: 0; }
+}
 .artifact-code {
   margin: 0;
   padding: 1rem;

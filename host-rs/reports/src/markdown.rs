@@ -7,7 +7,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag};
 use crate::{
     Kind, Result, Source, Wrong,
     chart::Chart,
-    code,
+    code, diagram,
     html::{Html, cut, escaped, leads_somewhere_safe},
     icons::{CHECK, CODE, OPEN, SELECT},
 };
@@ -370,10 +370,20 @@ fn fenced(html: &mut Html, info: &str, code: &str, place: &Place<'_>) {
         html.seen(code);
         return;
     }
+    let is_diagram = info == "mermaid";
+    if is_diagram && let Some(drawing) = diagram::read(code) {
+        drawing.show(html, code);
+        html.seen(info);
+        return;
+    }
     let label = if info.is_empty() { place.name } else { info };
     html.tag("<figure class=\"snippet\"><figcaption>");
     html.tag(&CODE.drawn(17));
-    html.say(code::name(info));
+    html.say(if is_diagram {
+        diagram::name(code)
+    } else {
+        code::name(info)
+    });
     html.seen(info);
     html.tag("\n  <button hidden=\"\" class=\"select-code\">");
     html.tag(&SELECT.drawn(17));
