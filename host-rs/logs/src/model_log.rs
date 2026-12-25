@@ -32,6 +32,7 @@ pub fn moved(file: &Path, logs: &Path, full: u64) -> io::Result<u64> {
     }
     let size = old.metadata()?.len();
     if size <= full {
+        old.unlock()?; // closed only, a program that starts just now could still hold it
         return Ok(0);
     }
     let now = ZonedDateTime::now();
@@ -48,5 +49,6 @@ pub fn moved(file: &Path, logs: &Path, full: u64) -> io::Result<u64> {
         return Err(error);
     }
     old.set_len(0)?;
+    old.unlock()?;
     Ok(size)
 }
