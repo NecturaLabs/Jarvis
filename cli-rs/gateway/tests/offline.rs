@@ -45,6 +45,7 @@ struct Request {
     route: String,
     bearer: String,
     body: Value,
+    raw: Vec<u8>,
 }
 
 fn receive(socket: &TcpStream) -> Request {
@@ -58,6 +59,7 @@ fn receive(socket: &TcpStream) -> Request {
     let method = fields.next().unwrap().to_owned();
     let route = fields.next().unwrap().to_owned();
     let mut bearer = String::new();
+    let mut kind = String::new();
     let mut length = 0;
     for line in (&mut reader).lines() {
         let header = line.unwrap();
@@ -67,13 +69,14 @@ fn receive(socket: &TcpStream) -> Request {
         let (key, value) = header.split_once(':').unwrap();
         match key.to_ascii_lowercase().as_str() {
             "authorization" => bearer = value.trim().into(),
+            "content-type" => kind = value.trim().into(),
             "content-length" => length = value.trim().parse().unwrap(),
             _ => (),
         }
     }
     let mut raw = vec![0; length];
     reader.read_exact(&mut raw).unwrap();
-    let body = if length == 0 {
+    let body = if length == 0 || kind == "application/octet-stream" {
         Value::Null
     } else {
         serde_json::from_slice(&raw).unwrap()
@@ -83,6 +86,7 @@ fn receive(socket: &TcpStream) -> Request {
         route,
         bearer,
         body,
+        raw,
     }
 }
 
@@ -1909,5 +1913,88 @@ fn a_report_is_sent_and_shown_as_what_it_is_made_from() {
     ] {
         assert_eq!(g.execute(name, &args, &RUN)["ok"], false, "{args}");
     }
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_file_is_sent_and_fetched_as_it_is() {
+    let (server, worker) = serve(7, |i, r, s| {
+        let (path, _) = r.route.split_once('?').unwrap();
+        assert_eq!(path.rsplit('/').next(), Some(["upload", "download"][i / 5]));
+        match i {
+            0 => {
+                assert_eq!((&*r.method, &*r.raw), ("POST", &[0, 255, b'{'][..]));
+                assert!(r.route.ends_with("?path=plans%2Fa+b.png"), "{}", r.route);
+                reply(s, json!({"path":"plans/a b.png","size":3}));
+            }
+            1 => respond(s, 404, "", ""),
+            2 => respond(s, 409, "", r#"{"error":"File exists."}"#),
+            3 => respond(s, 422, "", r#"{"error":"Programs are not kept here."}"#),
+            4 => respond(s, 500, "", ""),
+            _ => respond(s, 200, "", "12345"),
+        }
+    });
+    let (_state, g) = fixture(&server, FRESH);
+    let send = || g.send_file("plans/a b.png", &[0, 255, b'{'], &RUN);
+    assert_eq!(send()["acted"], true);
+    for (reason, words) in [
+        ("blocked", "too old"),
+        ("blocked", "nothing was replaced"),
+        ("blocked", "Programs are not kept here."),
+        ("uncertain", "could not confirm"),
+    ] {
+        let said = send();
+        assert_eq!(said["reason"], reason, "{said}");
+        assert!(said["text"].as_str().unwrap().contains(words), "{said}");
+    }
+    assert_eq!(g.fetch_whole("a.png", 5, &RUN).unwrap(), b"12345");
+    let refused = g.fetch_whole("a.png", 4, &RUN).unwrap_err();
+    assert_eq!(refused["ok"], false);
+    for path in ["../a", "/a", "a//b", ""] {
+        assert_eq!(g.send_file(path, b"1", &RUN)["dispatched"], false);
+        assert_eq!(g.fetch_whole(path, 5, &RUN).unwrap_err()["ok"], false);
+    }
+    worker.join().unwrap();
+}
+
+#[test]
+fn a_rename_names_the_file_that_was_listed() {
+    let revision = "b".repeat(64);
+    let held = revision.clone();
+    let (server, worker) = serve(5, move |i, r, s| match i {
+        0 | 2 | 3 | 4 => {
+            assert!(r.route.ends_with("/files?path=docs"), "{}", r.route);
+            reply(
+                s,
+                json!({"entries":[{"kind":"dir","path":"docs/old","size":0},
+                    {"kind":"file","path":"docs/a.txt","size":1,"revision":held}]}),
+            )
+        }
+        _ => {
+            assert!(r.route.ends_with("/workspace/rename"));
+            let asked = json!({"path":"docs/a.txt","name":"b.txt","revision":held});
+            assert_eq!(r.body, asked);
+            reply(s, json!({"path":"docs/b.txt"}))
+        }
+    });
+    let (_state, mut g) = fixture(&server, FRESH);
+    let mut rename = |path: &str, name: &str| {
+        g.execute("workspace_rename", &json!({"path":path,"name":name}), &RUN)
+    };
+    let done = rename("docs/a.txt", "b.txt");
+    assert_eq!(done["text"], "Renamed remote docs/a.txt to docs/b.txt.");
+    assert_eq!(done["acted"], true);
+    for (path, name) in [
+        ("docs/none.txt", "b"),
+        ("docs/old", "b"),
+        ("docs/A.txt", "b"),
+    ] {
+        let refused = rename(path, name);
+        assert_eq!(
+            (&refused["ok"], &refused["acted"]),
+            (&json!(false), &json!(false))
+        );
+    }
+    assert_eq!(rename("docs/a.txt", "more/b.txt")["dispatched"], false);
     worker.join().unwrap();
 }

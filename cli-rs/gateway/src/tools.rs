@@ -27,7 +27,13 @@ pub(crate) fn disabled() -> Failure {
     Failure::new("tool_disabled", "This tool is disabled.")
 }
 
-fn failure(error: Failure, name: &str, origin: &str, action: bool, for_callers: bool) -> Value {
+pub(crate) fn failure(
+    error: Failure,
+    name: &str,
+    origin: &str,
+    action: bool,
+    for_callers: bool,
+) -> Value {
     let uncertain = action && error.dispatched && (error.status == 0 || error.status >= 500);
     let reason = match (uncertain, error.status, error.code.as_str()) {
         (true, _, _) => "uncertain",
@@ -47,7 +53,7 @@ fn failure(error: Failure, name: &str, origin: &str, action: bool, for_callers: 
             "The server could not confirm the change. Check its outcome before retrying."
         }
         "stale" if error.status == 409 => {
-            if name.starts_with("site_") {
+            if name.starts_with("site_") || name == "workspace_rename" {
                 &error.message
             } else {
                 "Remote conflict. Read the file again and reconcile changes."
@@ -101,6 +107,7 @@ impl Gateway {
                 name,
                 "workspace_write"
                     | "workspace_delete"
+                    | "workspace_rename"
                     | "artifact_create"
                     | "artifact_update"
                     | "artifact_delete"
@@ -125,9 +132,8 @@ impl Gateway {
                     self.lookup(name, args, cancel, searches)
                 }
                 "workspace_list" | "workspace_read" | "workspace_write" | "workspace_delete"
-                | "artifact_create" | "artifact_update" | "artifact_list" | "artifact_delete" => {
-                    self.workspace(name, args, cancel)
-                }
+                | "workspace_rename" | "artifact_create" | "artifact_update" | "artifact_list"
+                | "artifact_delete" => self.workspace(name, args, cancel),
                 "site_list" | "site_change" => self.sites(name, args, cancel),
                 "spotify_play"
                 | "spotify_pause"

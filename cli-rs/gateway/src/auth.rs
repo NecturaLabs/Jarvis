@@ -189,6 +189,24 @@ impl Session {
         })
     }
 
+    /// Sends a file as it is.
+    pub(crate) fn send_bytes(
+        &self,
+        route: &str,
+        data: &[u8],
+        budget: Budget<'_>,
+    ) -> Result<Response> {
+        self.authenticated(budget, false, |access| {
+            let request = self
+                .http
+                .post(format!("{}{route}", self.server))
+                .header("Content-Type", "application/octet-stream")
+                .body(data.to_vec())
+                .bearer_auth(access);
+            http::send(request, budget)
+        })
+    }
+
     pub(crate) fn authenticated<T>(
         &self,
         budget: Budget<'_>,

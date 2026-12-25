@@ -1679,6 +1679,82 @@
       "schema": {
         "type": "function",
         "function": {
+          "name": "workspace_copy",
+          "description": "Copy one file of any kind, up to 50 MB, between this computer and the user's files in Jarvis Web. A copy never replaces a file.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "to_web",
+                  "to_computer"
+                ]
+              },
+              "from": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "The file to copy"
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "The new file. Without it the name stays, in the folder that is open here or at the top there"
+              }
+            },
+            "required": [
+              "direction",
+              "from"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "workspace",
+      "effect": true,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
+          "name": "workspace_rename",
+          "description": "Give a remote file another name in its folder.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "Only the new name"
+              }
+            },
+            "required": [
+              "path",
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "group": "workspace",
+      "effect": true,
+      "targets": null,
+      "verbatim": []
+    },
+    {
+      "schema": {
+        "type": "function",
+        "function": {
           "name": "artifact_create",
           "description": "Create a remote document on explicit request: a report or plan, whose page Jarvis designs from your sections, or Markdown or code in content. Any other web page is a Site (site_change).",
           "parameters": {

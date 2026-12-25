@@ -256,13 +256,21 @@ pub(crate) fn send(request: RequestBuilder, budget: Budget<'_>) -> Result<Respon
     Err(Failure::refusal(status, &headers, &body))
 }
 
-pub(crate) fn read(mut response: Response, budget: Budget<'_>) -> Result<Vec<u8>> {
+pub(crate) fn read(response: Response, budget: Budget<'_>) -> Result<Vec<u8>> {
+    read_up_to(response, budget, MAX_RESPONSE)
+}
+
+pub(crate) fn read_up_to(
+    mut response: Response,
+    budget: Budget<'_>,
+    most: usize,
+) -> Result<Vec<u8>> {
     budget
         .wait(async {
             let mut bytes = Vec::new();
             while let Some(chunk) = response.chunk().await.map_err(|_| Failure::lost())? {
                 budget.check()?;
-                if bytes.len() + chunk.len() > MAX_RESPONSE {
+                if bytes.len() + chunk.len() > most {
                     return Err(Failure::new(
                         "too_large",
                         "Gateway response exceeded the size limit.",

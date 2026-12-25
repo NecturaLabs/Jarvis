@@ -33,7 +33,7 @@ pub(crate) struct Revision {
     reviewed: AtomicBool,
 }
 
-fn valid_path(path: &str) -> bool {
+pub(crate) fn valid_path(path: &str) -> bool {
     path.chars().count() <= MAX_PATH
         && path.split('/').count() <= MAX_DEPTH
         && !path.contains('\\')
@@ -44,7 +44,7 @@ fn valid_path(path: &str) -> bool {
 }
 
 /// A path as the server writes it: accents joined to their letters (NFC).
-fn composed(path: &str) -> String {
+pub(crate) fn composed(path: &str) -> String {
     path.nfc().collect()
 }
 
@@ -111,7 +111,8 @@ fn fields(name: &str, args: &Value) -> Result<Value> {
 }
 
 impl Gateway {
-    fn fetch_file(&self, endpoint: &str, path: &str, cancel: &AtomicBool) -> Result<Value> {
+    /// The address of a route for this path.
+    pub(crate) fn route_of(&self, endpoint: &str, path: &str) -> Result<String> {
         let mut route = format!("/gateway/v1/workspace/{endpoint}");
         if !path.is_empty() {
             let mut base = Url::parse(self.server()).map_err(|_| invalid_args())?;
@@ -119,6 +120,16 @@ impl Gateway {
             route.push('?');
             route.push_str(base.query().ok_or_else(invalid_args)?);
         }
+        Ok(route)
+    }
+
+    pub(crate) fn fetch_file(
+        &self,
+        endpoint: &str,
+        path: &str,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
+        let route = self.route_of(endpoint, path)?;
         self.session.json("GET", &route, &Value::Null, cancel)
     }
 
@@ -493,6 +504,9 @@ impl Gateway {
         };
         if !valid_path(path) || (name.starts_with("artifact_") && !is_artifact(path)) {
             return Err(invalid_args());
+        }
+        if name == "workspace_rename" {
+            return self.rename(path, required(args, "name")?, cancel);
         }
         if name == "workspace_read" {
             // As given: a file whose stored name is decomposed opens under that name only.

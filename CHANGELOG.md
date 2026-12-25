@@ -16,6 +16,9 @@ Jarvis has no tagged releases yet; everything below is unreleased. Once releases
   tests; `background_checks` under `[client]` has no effect any more.
 - The terminal client has a guide for work with databases: the schema and the project's docs first, then small exact
   queries.
+- In the terminal client Jarvis can copy a file of any kind, up to 50 MB, from your computer to your files in Jarvis Web or
+  back, and rename a file there. A copy never replaces a file, and keys and logins stay on your computer. Your server has to
+  be updated as well.
 - Jarvis Web starts with its Rust program instead of Python. The program reads the settings, makes the files of
   accounts, trusts the certificate authorities of your system, deletes pictures and recordings that nobody sent and
   compresses quiet chats. Without a usable program Jarvis Web does not start: `jarvisctl webchat serve` and

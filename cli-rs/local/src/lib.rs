@@ -7,6 +7,7 @@ mod calc;
 mod checks;
 #[cfg(target_os = "linux")]
 pub mod confined;
+pub mod copies;
 mod encoding;
 mod files;
 mod find;
